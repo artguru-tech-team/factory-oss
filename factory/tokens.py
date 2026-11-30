@@ -47,7 +47,7 @@ MODEL_ALIASES = {
 }
 
 
-T3_KEYS = ("thread", "parentThread", "gone", "parentGone")  # Open in T3 fields carried to the Tokens table
+T3_KEYS = ("thread", "parentThread")  # Open in T3 fields carried to the Tokens table
 
 
 def normalize_model(model):
@@ -743,8 +743,6 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "project": r_info.get("project") if r_info else None,
                     "parent": parent_hc,
                     "parentThread": rows_by_hc.get(parent_hc, {}).get("thread") if parent_hc else None,
-                    "gone": False if r_info else None,
-                    "parentGone": False if (parent_hc and parent_hc in rows_by_hc) else None,
                 }
 
     # Finding 3: Build table directly from events
@@ -787,8 +785,6 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "parent": None,
                     "thread": None,
                     "parentThread": None,
-                    "gone": None,
-                    "parentGone": None,
                     "sids": {sid},
                     "events": ev_list,
                 }
@@ -847,8 +843,6 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "parent": p_hc,
                     "thread": r.get("thread"),
                     "parentThread": rows_by_hc.get(p_hc, {}).get("thread") if p_hc else None,
-                    "gone": False,
-                    "parentGone": False if (p_hc and p_hc in rows_by_hc) else None,
                     "input": None, "output": None, "cache": None, "cache_write": None, "tot": None, "cost": None,
                     "unmetered": True,
                     "why": f"Tokens counted in parent session {r['parent']}.",
@@ -864,8 +858,6 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "parent": None,
                     "thread": r.get("thread"),
                     "parentThread": None,
-                    "gone": False if r.get("thread") else None,
-                    "parentGone": None,
                     "input": None, "output": None, "cache": None, "cache_write": None, "tot": None, "cost": None,
                     "unmetered": True,
                     "why": why,

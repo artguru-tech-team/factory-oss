@@ -24,13 +24,13 @@
 | `agents[].t3Status` | none | the T3 run status as T3 wrote it (T3 rows only) | the build warning and `factory doctor` count the `unknown` rows by it, so they agree with the page |
 | `agents[].hc` | typed | role digit (1 thread, 2 delegate, 3 subagent) + the shortest sha1 prefix of the thread id (3+ characters) not already taken, older threads first | unique, and a newer thread never changes an older one's handle |
 | `agents[].thread` | none | the T3 thread id | traceability |
-| `t3` | none | `{"url", "env"}` from config `t3.url` and `environment-id` beside `statev2.sqlite`, or `null` when either is missing (never included in `office-public.json`) | "Open in T3" session links (`<url>/<env>/<thread>`) |
 | `agents[].phase` | the phase index the agent works on | dropped | T3 has no such link, and the page never read it |
 | `tokens` | none | `{window, scannedAt, claudeAll, note}` | the Tokens view says what the counts cover and how old the scan is |
+| `t3` | none | `{"url", "env", "closed"}` from config `t3.url` and `environment-id` beside `statev2.sqlite`, `closed` = the thread ids the page names that T3 no longer has open (empty when T3 cannot be read); `null` when the address or env id is missing (never included in `office-public.json`) | "Open in T3" session links (`<url>/<env>/<thread>`) |
 | `agentRates` | none | `[{provider, model, runs, ok}]`, worst first | the Agents view's 7-day success rate strip (`t3.success_rates`: completed / completed, failed, interrupted or rolled back, over runs finished in 7 days) |
 | `agentsDown` | none | `{error, at}` or null | T3 could not be read: the Agents view shows the last good read (`agents-last.json`, time `at`) with every state Unavailable; every row's `state` is `unknown` |
 | `tokenHistory` | none | `{"24h": {...}, "7d": {...}, "30d": {...}}` | Tokens view KPI metrics, stacked bar chart, and per-window agent tables |
-| `agentTokens` | none | array of 24 h agent table rows (`hc`, `who`, `provider`, `model`, `project`, `parent`, `input`, `output`, `cache`, `cache_write`, `tot`, `cost`, `unmetered`, `why`) | Tokens view 24 h per-agent token and cost breakdown (per-window tables stored in `tokenHistory[window].agents`) |
+| `agentTokens` | none | array of 24 h agent table rows (`hc`, `who`, `provider`, `model`, `project`, `parent`, `thread`, `parentThread`, `input`, `output`, `cache`, `cache_write`, `tot`, `cost`, `unmetered`, `why`) | Tokens view 24 h per-agent token and cost breakdown (per-window tables stored in `tokenHistory[window].agents`) |
 | `tokenWarnings` | none | array of token-source warning strings | shown as a banner above the Tokens view; error box only when no source loaded at all |
 | `projectCosts` | none | `{"summary": {...}, "projects": [...]}` | Cost accounting joined to projects: token volume, cost in USD/EUR, completed plan units, merged PR count, autopilot goals, cost per merged PR, cost per plan unit, cost per goal |
 | "Tokens today" | calendar day | "last 24 h" | a rolling window does not empty at midnight UTC |

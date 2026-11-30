@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from contextlib import closing
 
 from . import store
 from .store import FactoryError, iso
@@ -62,6 +63,17 @@ def environment_id(path=None):
     if not val or any(c.isspace() for c in val) or "/" in val:
         return None
     return val
+
+
+def closed_threads(tids):
+    """The ids in tids that T3 no longer has open (archived, deleted or unknown). Empty when T3
+    cannot be read: a read failure must not grey out every Open in T3 button."""
+    try:
+        with closing(connect()) as con:
+            _, live = load_threads(con)
+    except Exception:
+        return []
+    return sorted(t for t in set(tids) if t not in live)
 
 
 def connect(path=None):
@@ -545,8 +557,6 @@ def thread_attribution_map(con, products, projects):
             "project": project,
             "parent": hcs.get(parent_tid) if parent_tid else None,
             "parentThread": parent_tid or None,
-            "gone": bool(t.get("gone")),
-            "parentGone": bool(threads[parent_tid].get("gone")) if parent_tid and parent_tid in threads else None,
         }
     return mapped, hcs
 

@@ -127,11 +127,10 @@ main{padding:0 16px 96px;min-width:0}
 .t3b{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:6px;border:1px solid var(--graphite);background:transparent;color:var(--mist);font-size:12px;white-space:nowrap;cursor:pointer;text-decoration:none;flex:none}
 .t3b:hover{background:var(--wash);color:var(--paper)}
 .t3b.ic{width:26px;padding:0;justify-content:center}
-.t3b.dis{opacity:.4;cursor:not-allowed;pointer-events:none}
+.t3b.dis,.t3p.dis{opacity:.4;cursor:not-allowed;text-decoration:none}
 .t3b.chip{height:18px;width:18px;border-radius:9999px;border-color:transparent;background:transparent;color:var(--fog);padding:0;justify-content:center;margin-left:-2px}
 .t3p{font-size:11px;color:var(--fog);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .t3p:hover{color:var(--paper)}
-.tipw{position:relative;display:inline-flex;flex:none}
 .chipw{display:inline-flex;align-items:center;gap:2px}
 .sel-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sel-row .select{flex:1;min-width:160px}
@@ -152,7 +151,8 @@ main{padding:0 16px 96px;min-width:0}
 .ib{border-top:.5px solid var(--graphite)}
 .ib:first-of-type{border-top:0}
 .ib-top{display:flex;align-items:flex-start;gap:6px;padding-right:14px}
-.ib-top>.t3b,.ib-top>.tipw{margin-top:8px}
+.ib-top>.t3b{margin-top:8px}
+.ib-top:hover{background:var(--wash2)}
 .ib-row{display:flex;gap:10px;align-items:flex-start;flex:1;min-width:0;padding:10px 0 10px 14px;background:none;border:0;text-align:left;cursor:pointer}
 .ib-row:hover{background:var(--wash2)}
 .ib.open .ib-top{background:var(--wash2)}
@@ -346,9 +346,9 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
 .prtag{font:10.5px var(--mono);color:var(--fog);border:1px solid var(--line);border-radius:4px;padding:0 5px;height:18px;display:inline-flex;align-items:center;white-space:nowrap}
 .goal{font-size:12px;color:var(--fog);margin-top:2px;line-height:1.4;overflow-wrap:anywhere;max-width:46ch}
 .thread{font:10.5px var(--mono);color:var(--ash);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stt{display:inline-flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12.5px}
+.stt{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap}
 .next .due{font:11.5px var(--mono);color:var(--mist);white-space:nowrap}.next .sub{font:10.5px var(--mono);color:var(--ash);margin-top:2px;white-space:nowrap}
-.acts{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
+.acts{display:flex;align-items:center;justify-content:flex-end;gap:8px}
 .row-off .goal{color:var(--ash)}
 .ev-list{display:grid;gap:6px}
 .ev-opt{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border-radius:8px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer}
@@ -2063,27 +2063,16 @@ function leverIcon(k){
   return `<svg class="prio" viewBox="0 0 16 16" aria-label="Applied by default"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-dasharray="2.4 2"/><path d="M5.4 8.2l1.7 1.7 3.5-3.6" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 const ICON_EXT='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7 9M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>';
-const t3Open=(tid,rowState)=>{
-  if(!tid||rowState==="gone")return false;
-  if(rowState&&rowState!=="unknown")return true;
-  return (DATA.agents||[]).some(a=>a.thread===tid)||(DATA.autopilot?.sessions||[]).some(s=>s.thread===tid);
-};
-function t3Btn(tid,kind="btn",label="Open in T3",hc=null,rowState=undefined){
-  if(!DATA.t3||!DATA.t3.url||!DATA.t3.env||!tid)return "";
-  const url=`${DATA.t3.url}/${DATA.t3.env}/${tid}`;
-  const closed=!t3Open(tid,rowState);
-  if(kind==="text"){
-    return closed
-      ?`<span class="t3p ash" title="Session closed in T3" data-tip="Session closed in T3" tabindex="0" role="link" aria-disabled="true">${esc(label)}</span>`
-      :`<a class="t3p" href="${esc(url)}" target="_blank" rel="noopener" ${T("Open in T3")}>${esc(label)}</a>`;
-  }
-  const cls=`t3b${kind==="ic"?" ic":kind==="chip"?" chip":""}`;
+// Open in T3: DATA.t3 = {url, env, closed}; null hides every button. A session T3 no longer has open
+// is in DATA.t3.closed and gets a disabled button.
+function t3Btn(tid,kind="btn",label="Open in T3",hc=null){
+  if(!DATA.t3||!tid)return "";
+  const cls=kind==="text"?"t3p":`t3b${kind==="ic"?" ic":kind==="chip"?" chip":""}`;
   const txt=kind==="ic"||kind==="chip"?"":esc(label);
-  if(closed){
-    return `<span class="tipw" title="Session closed in T3" data-tip="Session closed in T3" tabindex="0"><span class="${cls} dis" role="link" aria-disabled="true" aria-label="Open in T3: session closed in T3">${ICON_EXT}${txt}</span></span>`;
-  }
-  const who=hc||"session";
-  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Open ${esc(who)} in T3" ${kind==="btn"?"":T("Open in T3")}>${ICON_EXT}${txt}</a>`;
+  if((DATA.t3.closed||[]).includes(tid))
+    return `<span class="${cls} dis" role="link" aria-disabled="true" aria-label="${esc(label)}: session closed in T3" ${Tf("Session closed in T3")}>${kind==="text"?"":ICON_EXT}${txt}</span>`;
+  const url=`${DATA.t3.url}/${encodeURIComponent(DATA.t3.env)}/${encodeURIComponent(tid)}`;
+  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${esc(label)}${hc?": "+esc(hc):""}" ${kind==="btn"?"":T(label)}>${kind==="text"?"":ICON_EXT}${txt}</a>`;
 }
 const agentChip=(a,down=false,inLink=false)=>`<span class="agent" ${(inLink?T:Tf)(`${a.hc} ${a.who} · ${a.provider} ${a.model}: ${down===true?"State unavailable":ST[a.state]}`)}><i class="dot d-${down===true?"unavail":a.state}"></i>${esc(a.hc)}</span>`;
 const chips=(p,inLink=false,withT3=false)=>agentsOf(p).filter(a=>a.state!=="done").map(a=>{const c=agentChip(a,false,inLink),b=withT3?t3Btn(a.thread,"chip","Open in T3",a.hc):"";return b?`<span class="chipw">${c}${b}</span>`:c}).join("");
@@ -2591,7 +2580,7 @@ function agentsBox(p){
     return `<div class="it">${agentChip(a)}<span style="min-width:0;flex:1">${esc(a.task)}<div class="fog" style="font-size:12px">${esc(a.provider)} · ${esc(a.model)} · ${num(fmtTok(a.tokens),"Tokens scanned for this session.")}${pHandle?` · child of <span class="mono">${esc(pHandle)}</span>${pLink?" "+pLink:""}`:""}</div></span>${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div>`;
   }).join("")+starting;
   const ap=apProject(p.id),apDead=Boolean(ap&&ap.enabled&&(ap.state==="gone"||ap.state==="failed")),apOn=Boolean(ap&&ap.enabled&&!apDead);  // a gone or failed session is never nudged
-  const apRowHTML=(!list&&apOn)?(()=>{const st=apStateOf(ap.thread),dot=AP_DOT[ap.state||st.state]||"d-done",paused=Boolean(DATA.autopilot&&DATA.autopilot.paused),next=paused?"paused":ap.every_hours>0?(ap.next_due?hm(ap.next_due)+" UTC":"next run"):"timer off",name=st.task||(ap.thread||"").slice(0,12);return `<div class="it"><i class="dot ${dot}" style="margin-top:6px"></i><span style="min-width:0;flex:1">Autopilot drives this session<div class="fog" style="font-size:12px">${esc(name)} · next nudge ${esc(next)}</div></span>${t3Btn(ap.thread,"btn","Open in T3",null,ap.state)}</div>`})():"";
+  const apRowHTML=(!list&&apOn)?(()=>{const st=apStateOf(ap.thread),dot=AP_DOT[ap.state||st.state]||"d-done",paused=Boolean(DATA.autopilot&&DATA.autopilot.paused),next=paused?"paused":ap.every_hours>0?(ap.next_due?hm(ap.next_due)+" UTC":"next run"):"timer off",name=st.task||(ap.thread||"").slice(0,12);return `<div class="it"><i class="dot ${dot}" style="margin-top:6px"></i><span style="min-width:0;flex:1">Autopilot drives this session<div class="fog" style="font-size:12px">${esc(name)} · next nudge ${esc(next)}</div></span>${t3Btn(ap.thread)}</div>`})():"";
   return `<div class="box side-list"><h2>Agents ${list||apOn?`<button class="btn sm" type="button" data-assign="${esc(p.id)}" ${T("Assign another agent session to this project.")}>+ Assign</button>`:""}</h2>${list||apRowHTML||`<div class="as-empty"><p style="color:var(--orange)">${apDead?`Autopilot session ${ap.state==="gone"?"is gone":"failed"}: nothing will move this project.`:"No agent and no autopilot: nothing will move this project."}</p><button class="btn primary" type="button" data-assign="${esc(p.id)}">Assign an agent</button></div>`}</div>`;
 }
 function viewProject(id){
@@ -2908,12 +2897,12 @@ function viewAgents(prod){
       <td class="c-state">${stateCell(a, down)}</td>
       <td class="c-since num mono fog" ${Tf((a.since ? a.since.slice(0,16).replace("T"," ") : "")+" UTC — time since session started or last changed.")}>${ago(a.since)}<span class="only-m"> · ${fmtTok(a.tokens)}</span></td>
       <td class="c-tokens num mono" ${Tf("Tokens recorded for this session in "+DATA.tokens.window+".")}>${fmtTok(a.tokens)}</td>
-      <td class="c-action num" style="vertical-align:middle;padding-right:12px"><div class="acts" style="gap:6px;flex-wrap:wrap;align-items:flex-start">${actionBtn}${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div></td>
+      <td class="c-action num" style="vertical-align:middle;padding-right:12px"><div class="acts" style="gap:6px;flex-wrap:wrap">${actionBtn}${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div></td>
     </tr>
     ${isOpen ? `<tr class="agent-msg-tr" id="agent-tray-${esc(a.hc)}"><td colspan="8" class="agent-msg-td">${renderAgentMessagePanel(a)}</td></tr>` : ''}`;
   }).join("") : `<tr class="empty-tr"><td colspan="8">No agent matches this filter. <button class="linkbtn" type="button" data-clear>Clear filters</button></td></tr>`;
 
-  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: no T3 address is set. Run <code>factory config set t3.url &lt;address&gt;</code> to turn it on.</div>` : "";
+  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: run <code>factory config set t3.url &lt;address&gt;</code> with the address you open T3 at. Already set? Check the build warnings: the address is invalid or T3's environment id cannot be read.</div>` : "";
   const banner = down ? bannerHtml(down) : "";
   const ratesHtml = down ? "" : rateStrip(rows, rates);
 
@@ -3217,16 +3206,14 @@ function viewTokens(prod,sec="by-day"){
             const rawParent=w.parent||a.parent;
             const parentHandle=rawParent&&rawParent!==a.hc?rawParent:null;
             const agentThread=w.thread||a.thread||(DATA.agents||[]).find(x=>x.hc===a.hc)?.thread||null;
-            const agentState=a.gone===true?"gone":a.gone===false?"done":undefined;
             const pRow=parentHandle?(agList.find(x=>x.hc===parentHandle)||(DATA.agents||[]).find(x=>x.hc===parentHandle)):null;
             const parentTid=w.parentThread||a.parentThread||pRow?.thread||null;
-            const parentState=(a.parentGone===true||pRow?.gone===true)?"gone":(a.parentGone===false||pRow?.gone===false)?"done":undefined;
-            const parentLink=parentTid?t3Btn(parentTid,"text","Open parent in T3",parentHandle,parentState):"";
+            const parentLink=t3Btn(parentTid,"text","Open parent in T3",parentHandle);
             return `<tr>
               <td>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                   <span class="badge" style="font-family:var(--mono)" ${Tf("Agent handle.")}>${esc(a.hc)}</span>
-                  ${t3Btn(agentThread,"ic","Open in T3",a.hc,agentState)}
+                  ${t3Btn(agentThread,"ic","Open in T3",a.hc)}
                   <span style="font-weight:510;color:var(--paper)">${esc(a.who)}</span>
                   ${a.project?`<a href="#/p/${esc(a.project)}" style="margin-left:auto;font-size:12px;color:var(--fog);text-decoration:underline;text-underline-offset:2px">${esc(pObj?.name||a.project)}</a>`:""}
                 </div>
@@ -3978,7 +3965,7 @@ function apRow(p){
     <td><div class="acts">
       <label ${T(p.goal_status==='set'||p.goal?'Toggle autopilot for this project':'Set a goal first')}><input type="checkbox" class="toggle" ${p.enabled?"checked":""}${paused||(p.goal_status!=="set"&&!p.goal)?" disabled":""} data-ap-toggle="${esc(p.project)}" aria-label="Autopilot"></label>
       <button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-edit="${esc(p.project)}">${isReview?"Review":"Edit"}</button>
-      ${t3Btn(p.thread,"btn","Open in T3",null,p.state)}
+      ${t3Btn(p.thread)}
       ${send}
     </div></td>
   </tr>`;
@@ -4090,7 +4077,7 @@ function apSyncAddT3(){
   const el=$("#apAddT3"),sel=$("#apAddThread");
   if(!el||!sel)return;
   const tid=sel.value;
-  el.innerHTML=tid?t3Btn(tid,"btn","Open in T3"):"";
+  el.innerHTML=t3Btn(tid);
   el.hidden=!el.innerHTML;
 }
 
@@ -8220,7 +8207,7 @@ document.addEventListener("click",e=>{
   const edit=e.target.closest("[data-ap-edit]");if(edit){openApEdit(edit.dataset.apEdit);return}
   const hist=e.target.closest("[data-ap-hist]");if(hist){openApHist(hist.dataset.apHist);return}
   const pv=e.target.closest("[data-ap-pv]");if(pv){apPreview=pv.dataset.apPv;apRefreshPreview();return}
-  const row=e.target.closest("[data-ap-row]");if(row&&!e.target.closest("button,label,input,a,.tipw")){openApHist(row.dataset.apRow);return}
+  const row=e.target.closest("[data-ap-row]");if(row&&!e.target.closest("button,label,input,a,.t3b")){openApHist(row.dataset.apRow);return}
   const retry=e.target.closest("[data-ap-retry]");if(retry){location.reload();return}
   const closeBtn=e.target.closest("[data-ap-drawer-close]");if(closeBtn){closeApDrawer();return}
   const send=e.target.closest("[data-ap-send]");if(send){apSendNow(send.dataset.apSend);return}

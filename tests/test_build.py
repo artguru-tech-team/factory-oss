@@ -112,8 +112,13 @@ class CollectTest(unittest.TestCase):
             config.set_value("t3.url", "https://t3.example.com/")
             config.set_value("office.publicProducts", '["bk"]', as_json=True)
             config.set_value("office.hiddenProjects", '[]', as_json=True)
-            d = build.collect(NOW)
-            self.assertEqual(d["t3"], {"url": "https://t3.example.com", "env": "env-1234"})
+            with mock.patch.object(build.t3, "closed_threads", return_value=["thr-x"]) as closed:
+                d = build.collect(NOW)
+            self.assertEqual(d["t3"], {"url": "https://t3.example.com", "env": "env-1234", "closed": ["thr-x"]})
+            self.assertEqual(list(build._thread_ids({"levers": [{"thread": "a"}, {"thread": None}],
+                                                     "x": {"rows": [{"parentThread": "b", "thread": "c"}]}})),
+                             ["a", "b", "c"])
+            closed.assert_called_once()
 
             pub_in = build.public_view(d)
             self.assertNotIn("t3", pub_in)
@@ -427,7 +432,7 @@ process.stdout.write(JSON.stringify(res));
         self.assertEqual(res["noTimeNotKept"], "Already handled by the agent.")
 
     def test_built_page_open_in_t3_rendering(self):
-        # Execute the built page JS in node to verify Open in T3 button states and unset hint
+        # Execute the built page JS in node to verify the T3 link states and the unset hint
         base = {
             "builtAt": "2026-10-27T12:00:00Z",
             "products": {"bk": {"name": "Acme"}},
@@ -451,9 +456,9 @@ process.stdout.write(JSON.stringify(res));
                                      "byProvider": {"Claude": 100}, "bars": [{"label": "12h", "total": 100, "providers": {"Claude": 100}}],
                                      "agents": [
                                          {"hc": "1A01", "who": "Thread", "provider": "Claude", "model": "sonnet", "project": "b",
-                                          "thread": "thr-live", "gone": False, "input": 100, "output": 0, "cache": 0, "cache_write": 0, "tot": 100, "cost": None, "unmetered": False},
+                                          "thread": "thr-live", "input": 100, "output": 0, "cache": 0, "cache_write": 0, "tot": 100, "cost": None, "unmetered": False},
                                          {"hc": "3C03", "who": "Subagent", "provider": "Claude", "model": "sonnet", "project": "b",
-                                          "thread": "thr-sub", "parent": "1A01", "parentThread": "thr-live", "gone": False, "parentGone": False,
+                                          "thread": "thr-sub", "parent": "1A01", "parentThread": "thr-live",
                                           "input": None, "output": None, "cache": None, "cache_write": None, "tot": None, "cost": None, "unmetered": True},
                                      ]},
                              "sourcesLoaded": True},
@@ -475,7 +480,8 @@ process.stdout.write(JSON.stringify(res));
             "answers": {}, "prs": {}, "log": [], "provColors": {}, "warnings": [],
         }
         res_by_mode = {}
-        for mode, t3_val in (("set", {"url": "https://t3.example.com", "env": "env-0000"}), ("unset", None)):
+        for mode, t3_val in (("set", {"url": "https://t3.example.com", "env": "env-0000",
+                                      "closed": ["thr-closed", "thr-gone"]}), ("unset", None)):
             path = build.render({**base, "t3": t3_val})
             node_script = f'''
 const fs = require("fs");
@@ -497,13 +503,14 @@ const ctx = vm.createContext({{
   console: console,
 }});
 vm.runInContext(scriptMatch[1], ctx);
-ctx.openLever = "d1";
+vm.runInContext('openLever = "d1"', ctx);  // a let binding: set it inside the context
 const out = {{
   liveBtn: ctx.t3Btn("thr-live", "btn", "Open in T3", "1A01"),
   closedBtn: ctx.t3Btn("thr-closed", "btn", "Open in T3", "1X00"),
   noneBtn: ctx.t3Btn(null, "btn", "Open in T3"),
   inboxHtml: ctx.inbox("bk", false),
   agentsHtml: ctx.viewAgents("bk"),
+  projHtml: vm.runInContext('agentsBox(DATA.projects[0])', ctx),
   tokensHtml: ctx.viewTokens("bk", "by-agent"),
   apHtml: ctx.viewAutopilotTab("bk"),
   sprintHtml: ctx.viewSprint("bk"),
@@ -516,7 +523,15 @@ process.stdout.write(JSON.stringify(out));
         self.assertIn('href="https://t3.example.com/env-0000/thr-live"', s["liveBtn"])
         self.assertIn('target="_blank" rel="noopener"', s["liveBtn"])
         self.assertIn('aria-disabled="true"', s["closedBtn"])
-        self.assertIn('title="Session closed in T3"', s["closedBtn"])
+        self.assertIn('data-tip="Session closed in T3"', s["closedBtn"])
+        self.assertNotIn("href", s["closedBtn"])
+        live = 'href="https://t3.example.com/env-0000/thr-live"'
+        self.assertEqual(s["inboxHtml"].count(live), 2)  # row icon and the open item's labelled button
+        self.assertIn('aria-label="Open in T3: session closed in T3"', s["inboxHtml"])  # thr-closed item
+        self.assertIn(live, s["agentsHtml"])
+        self.assertIn('href="https://t3.example.com/env-0000/thr-sub"', s["agentsHtml"])
+        self.assertIn(live, s["projHtml"])
+        self.assertIn("child of", s["projHtml"])
         self.assertEqual(s["noneBtn"], "")
         self.assertNotIn("factory config set t3.url", s["agentsHtml"])
         self.assertIn('href="https://t3.example.com/env-0000/thr-live"', s["tokensHtml"])
@@ -527,7 +542,7 @@ process.stdout.write(JSON.stringify(out));
         u = res_by_mode["unset"]
         for k in ("liveBtn", "closedBtn", "noneBtn"):
             self.assertEqual(u[k], "")
-        for k in ("inboxHtml", "agentsHtml", "tokensHtml", "apHtml", "sprintHtml"):
+        for k in ("inboxHtml", "agentsHtml", "projHtml", "tokensHtml", "apHtml", "sprintHtml"):
             self.assertNotIn("t3b", u[k])
             self.assertNotIn("t3p", u[k])
         self.assertIn("factory config set t3.url &lt;address&gt;", u["agentsHtml"])

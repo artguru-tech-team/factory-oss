@@ -626,7 +626,7 @@ def collect(now=None):
         warnings.append(f"t3.url: {e}")
     t3_env = t3.environment_id()
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
-    return {
+    data = {
         "builtAt": iso(now),
         "t3": t3_cfg,
         "assign": assign_block,
@@ -656,6 +656,22 @@ def collect(now=None):
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
+    if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
+        t3_cfg["closed"] = t3.closed_threads(_thread_ids(data))
+    return data
+
+
+def _thread_ids(obj):
+    """Every T3 thread id the page data names (values of "thread" and "parentThread" keys)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("thread", "parentThread") and isinstance(v, str) and v:
+                yield v
+            else:
+                yield from _thread_ids(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _thread_ids(v)
 
 
 def public_view(data):
