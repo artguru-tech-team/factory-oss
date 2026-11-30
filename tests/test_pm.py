@@ -3987,8 +3987,10 @@ class Fill(Base):
         pm.set_auto(busy=1, cap=30)
         self.proj("p1", "R1")
         self.proj("p2", "R2")
-        self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
-        later = self.T + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
+        # 09:00 server-local, so "later" stays on the same day as the cap counts it (not after 22:00)
+        t0 = self.T.astimezone().replace(hour=9, minute=0, second=0).astimezone(timezone.utc)
+        self.assertEqual(pm.fill(t0)["sent"], ["p1"])
+        later = t0 + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
         self.assertEqual(pm.fill(later, dry=True)["sent"], ["p2"])
         self.proj("p3", "R3")
         pm.set_auto(busy=3, cap=2)  # 1 used today: room for one more, p3 is held
