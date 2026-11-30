@@ -466,14 +466,26 @@ class FitStatefulTest(unittest.TestCase):
             r2 = fit.run(now=NOW + timedelta(days=7))
         self.assertEqual([p["id"] for p in r2["pairs"]], ["acme-a:acme-b"])
 
-        # Reopen and dismiss -> removes from pairs and planPairs
+        # Reopen and dismiss -> out of pairs and of every run; Restore brings it back for good
         proj_c.pop("closedAt")
         store.save_project(proj_c)
         with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
             fit.run(now=NOW + timedelta(days=7))
         fit.dismiss("acme-a:acme-c")
-        self.assertNotIn("acme-a:acme-c", fit.state()["planPairs"])
         self.assertNotIn("acme-a:acme-c", [p["id"] for p in fit.data()["pairs"]])
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(now=NOW + timedelta(days=8))
+        self.assertNotIn("acme-a:acme-c", [p["id"] for p in fit.data()["pairs"]])
+        fit.restore()
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(now=NOW + timedelta(days=14))
+        self.assertIn("acme-a:acme-c", [p["id"] for p in fit.data()["pairs"]])
+
+        # Asking about a plan-only pair names the clash, not shared files
+        fit.ask("acme-a:acme-c", now=NOW)
+        it = next(i for i in store.inbox()["items"] if "acme-a:acme-c" in i["context"])
+        self.assertIn("their plans clash", it["title"])
+        self.assertNotIn("none listed", it["context"])
 
     def test_plan_pair_merges_with_file_pair_as_both(self):
         # 1. File pair exists first -> add_plan_pair upgrades it to source="both" immediately

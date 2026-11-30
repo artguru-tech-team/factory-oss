@@ -415,7 +415,7 @@ def dismiss(pair_id):
                 dismissed.append(pair_id)
         elif pair_id not in dismissed:
             raise FactoryError(f"no fit pair {pair_id!r} (run: factory pm fit)")
-        st["planPairs"].pop(pair_id, None)
+        # planPairs keeps the pair: `dismissed` hides it from every run, and Restore brings it back for good
         st["dismissed"] = sorted(set(dismissed))
         st["dismissedPairs"] = dismissed_pairs
         store.write(FIT_REL, st)
@@ -474,10 +474,14 @@ def ask(pair_id, now=None):
     name_b = names.get(pair["b"], pair["b"])
     files = pair.get("files") or []
     first_file = files[0] if files else "shared files"
-    title = f"Reconcile {name_a} and {name_b}: both change {first_file}"
-    file_lines = "\n".join(f"- {f}" for f in files) if files else "- (none listed)"
-    context = (f"Fit pair {pair_id}. Open PRs for {name_a} ({pair['a']}) and {name_b} ({pair['b']}) both touch:\n"
-               f"{file_lines}")
+    reason = pair.get("reason") or (pair.get("why") if pair.get("source") == "plan" else None)
+    if files:
+        title = f"Reconcile {name_a} and {name_b}: both change {first_file}"
+        context = (f"Fit pair {pair_id}. Open PRs for {name_a} ({pair['a']}) and {name_b} ({pair['b']}) both touch:\n"
+                   + "\n".join(f"- {f}" for f in files) + (f"\nFrom the plans: {reason}" if reason else ""))
+    else:
+        title = f"Reconcile {name_a} and {name_b}: their plans clash"
+        context = f"Fit pair {pair_id}, read from the plans of {name_a} ({pair['a']}) and {name_b} ({pair['b']}): {reason}"
     options = [
         ["a", f"Change {name_a}'s plan"],
         ["b", f"Change {name_b}'s plan"],
