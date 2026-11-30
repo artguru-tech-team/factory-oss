@@ -543,8 +543,10 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .err-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:510;color:var(--red);margin-bottom:8px}
 .err-desc{font-size:13px;line-height:1.5;color:var(--mist);margin:0 0 16px}
 
+.up-kpis{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:16px 0}
 @media (max-width:720px){
   .tok-kpis{grid-template-columns:1fr 1fr}
+  .up-kpis{grid-template-columns:1fr}
   .chart-panel{padding:12px}
 }
 
@@ -7339,7 +7341,7 @@ const GROUPS={
  ship:{label:"Ship",icon:"ship",prod:true,tabs:[["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR","planned"],["metrics","Metrics","prototype"]]},
- health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime","prototype"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
+ health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
  settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies","planned",[["levels","Action levels","planned"],["review","Review routing","planned"]]],["coverage","Coverage"]]}
 };
 const navGroups=()=>Object.keys(GROUPS).filter(k=>!GROUPS[k].hidden);
@@ -7399,6 +7401,7 @@ function navView(r){
     case "usage/tokens":case "usage/spend":return "tokens";
     case "usage/quota":return "quota";
     case "health/jobs":return "jobs";
+    case "health/uptime":return "uptime";
     case "settings/general":return "settings";
     case "settings/coverage":return "coverage";
     default:return "";
@@ -7464,7 +7467,6 @@ const STUB_WHAT={
  "projects/suggestions":"What users asked for in the public office, with votes; agents take items from here.",
  "usage/cost":"Cost per merged pull request, by product, from token and quota data.",
  "usage/metrics":"Factory metrics over time: time to green, merge rate, cost per merged pull request, interventions.",
- "health/uptime":"Uptime monitors per product, alerts and cron heartbeats in one place.",
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
  "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
@@ -7478,7 +7480,6 @@ const STUB_INFO={
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
  "usage/cost":{terms:["cost per pr","cost accounting"],protoTerms:["cost per pr"],why:"See which work costs the most before it ships."},
  "usage/metrics":{terms:["metrics","factory metrics"],protoTerms:["factory metrics","metrics"],why:"Know whether the factory is getting faster or just busier."},
- "health/uptime":{terms:["uptime"],protoTerms:["uptime"],why:"Know a product is down before an external report arrives."},
  "health/infra":{terms:["infra"],protoTerms:["infra"],why:"Automate routine server checks, restarts, and disk or TLS alerts."},
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
@@ -7637,6 +7638,67 @@ function viewJobs(){
   const body=svJobsTables(sv);
   return digestRow+(body||`<div class="box" style="margin-top:16px"><p class="fog" style="font-size:13px;margin:0">No job snapshot yet: it appears after the next supervisor run.</p></div>`);
 }
+function viewUptime(){
+  const up=DATA.uptime||{configured:false,error:null,groups:[],alerts:[]};
+  const fmtU24=v=>typeof v==="number"&&isFinite(v)?Number((v*100).toFixed(2))+"%":"—";
+  const upPill=m=>{
+    const st=m.status;
+    const [lbl,col,bg,tip]=st===1?["UP","var(--green)","rgba(39,166,68,.12)","Monitor is up."]
+      :st===0?["DOWN","var(--red)","rgba(235,87,87,.14)","Monitor is down."]
+      :st===2?["PENDING","var(--orange)","rgba(242,153,74,.14)","Monitor check is pending."]
+      :st===3?["MAINTENANCE","var(--fog)","var(--wash)","Monitor is in maintenance."]
+      :["UNKNOWN","var(--ash)","var(--wash)","No recent heartbeat."];
+    const extra=[m.msg,m.time].filter(Boolean).join(" · ");
+    return `<span class="badge" style="color:${col};background:${bg}" ${Tf(extra?tip+" "+extra:tip)}>${lbl}</span>`;
+  };
+  let top="";
+  if(!up.configured){
+    top=`<div class="box" style="margin-top:16px"><h2>Monitors by product ${measuredLbl("Uptime Kuma status page")}</h2>
+      <p class="fog" style="font-size:13px;margin:6px 0 10px">No monitors yet. Configure Uptime Kuma to show product monitor groups:</p>
+      <pre class="mono" style="margin:0;font-size:12px;color:var(--mist);white-space:pre-wrap;overflow-wrap:anywhere">factory config set uptime.url https://status.example.com
+factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
+  }else if(up.error){
+    top=`<div class="banner stop" role="status" style="margin:16px 0"><div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read Uptime Kuma</div><p class="fog" style="font-size:13px;margin:0"><span class="mono" ${Tf("Error returned when fetching the Uptime Kuma status page.")}>${esc(up.error)}</span></p></div>`;
+  }else{
+    const groups=Array.isArray(up.groups)?up.groups:[];
+    const allMon=groups.flatMap(g=>Array.isArray(g.monitors)?g.monitors:[]);
+    const total=allMon.length,upCount=allMon.filter(m=>m.status===1).length,downCount=allMon.filter(m=>m.status===0).length;
+    const pings=allMon.map(m=>m.ping).filter(v=>typeof v==="number"&&isFinite(v));
+    const healthPct=total?Math.round(100*upCount/total)+"%":"—";
+    const healthSub=total===0?"No monitors":downCount===0?`<span style="color:var(--green)">All systems operational</span>`:`<span style="color:var(--red)" ${Tf("Monitors currently in DOWN state.")}>${downCount} down</span>`;
+    const avgPing=pings.length?Math.round(pings.reduce((a,b)=>a+b,0)/pings.length)+" ms":"—";
+    const pingSub=pings.length?`<span ${Tf("Monitors with a recorded latency ping.")}>across ${pings.length} monitor${pings.length===1?"":"s"}</span>`:"No ping data";
+    const tiles=`<div class="up-kpis">
+      <div class="tok-kpi"><div class="lbl">Overall health</div><div class="val" ${Tf("Percentage of monitors currently up.")}>${healthPct}</div><div class="sub">${healthSub}</div></div>
+      <div class="tok-kpi"><div class="lbl">Active monitors</div><div class="val" ${Tf("Total monitors across all product groups.")}>${total}</div><div class="sub" ${Tf("Number of product groups on the status page.")}>${groups.length} group${groups.length===1?"":"s"}</div></div>
+      <div class="tok-kpi"><div class="lbl">Avg response time</div><div class="val" ${Tf("Mean response latency over monitors with a ping.")}>${avgPing}</div><div class="sub">${pingSub}</div></div>
+    </div>`;
+    const cards=groups.length?groups.map(g=>{
+      const ms=Array.isArray(g.monitors)?g.monitors:[];
+      const uVals=ms.map(m=>m.uptime24).filter(v=>typeof v==="number"&&isFinite(v));
+      const gUptime=uVals.length?fmtU24(uVals.reduce((a,b)=>a+b,0)/uVals.length):"—";
+      const gDown=ms.filter(m=>m.status===0).length;
+      const rows=ms.length?ms.map(m=>{
+        const pingStr=typeof m.ping==="number"&&isFinite(m.ping)?Math.round(m.ping)+" ms":"—";
+        return `<tr><td><span ${T("Monitor name from Uptime Kuma.")}>${esc(m.name)}</span></td><td>${upPill(m)}</td><td class="num mono" ${Tf("Latest response latency reported by Uptime Kuma.")}>${pingStr}</td><td class="num mono" ${Tf("Share of checks up over the last 24 hours.")}>${fmtU24(m.uptime24)}</td></tr>`;
+      }).join(""):`<tr><td colspan="4" class="fog">No monitors in this group.</td></tr>`;
+      return `<details class="box qb-acc" open><summary><h2><span ${T("Product group from Uptime Kuma.")}>${esc(g.name||"Unnamed")}</span> <span class="ct" ${T("Monitors in this group.")}>${ms.length}</span>${gDown?` <span class="badge" style="color:var(--red);background:rgba(235,87,87,.14)" ${T("Monitors currently down in this group.")}>${gDown} down</span>`:""}</h2><span class="mono" style="font-size:12px;color:${gDown?"var(--orange)":"var(--green)"}" ${Tf("Mean 24-hour uptime across monitors in this group.")}>${gUptime} <span class="fog">24 h</span></span></summary><div style="margin-top:8px;overflow:auto"><table class="tbl stack"><thead><tr><th>Monitor</th><th>Status</th><th class="num">Ping</th><th class="num" ${Tf("Share of checks up over the last 24 hours.")}>Uptime 24 h</th></tr></thead><tbody>${rows}</tbody></table></div></details>`;
+    }).join(""):`<div class="box"><p class="fog" style="font-size:13px;margin:0">No monitor groups on this status page.</p></div>`;
+    top=tiles+`<h2>Monitors by product ${measuredLbl("Uptime Kuma status page")}</h2>`+cards;
+  }
+  const alerts=Array.isArray(up.alerts)?up.alerts:[];
+  const openIds=new Set((DATA.levers||[]).map(l=>l.id));
+  const alertsBody=alerts.length?`<div class="box" style="padding:0;overflow:auto"><table class="tbl stack"><thead><tr><th>Time</th><th>Monitor</th><th>Event</th><th>Inbox</th></tr></thead><tbody>${alerts.map(a=>{
+    const isDown=a.status===0||a.status==="down";
+    const evTip=(isDown?"Uptime Kuma reported monitor down.":"Uptime Kuma reported monitor recovered.")+(a.msg?" "+a.msg:"");
+    const stBadge=`<span class="badge" style="${isDown?"color:var(--red);background:rgba(235,87,87,.14)":"color:var(--green);background:rgba(39,166,68,.12)"}" ${Tf(evTip)}>${isDown?"Down":"Recovered"}</span>`;
+    const when=a.at?`<span class="mono fog" ${Tf("UTC timestamp when the alert webhook arrived.")}>${esc(svWhen(a.at))} (${ago(a.at)} ago)</span>`:"—";
+    const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:"—"))}</span>`;
+    const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="#/all/inbox/waiting" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Inbox > Waiting.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="#/all/inbox/history" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Inbox > History.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
+    return `<tr><td>${when}</td><td>${mName}</td><td>${stBadge}</td><td>${itemCell}</td></tr>`;
+  }).join("")}</tbody></table></div>`:`<div class="box"><p class="fog" style="font-size:13px;margin:0">No alerts yet.</p></div>`;
+  return top+`<h2>Inbox alerts ${measuredLbl("uptime.jsonl webhook log")}</h2>`+alertsBody;
+}
 const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V9.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.5 9.5l2-4.5h7l2 4.5h-3l-1 1.5H6.5l-1-1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
  projects:'<rect x="2.5" y="2.5" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="8.9" y="2.5" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="8.9" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/>',
  ship:'<path d="M2.5 8h9M8.5 4.5L12 8l-3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
@@ -7693,6 +7755,7 @@ const HOW_TO_READ={
  "usage/quota/dispatcher":"Live simulation of which account and model family the dispatcher would pick next, and why other routes are skipped. Toggle the checkboxes to test Claude-only or private-code constraints.",
  "usage/spend":"Estimated USD and EUR spend for the selected window across projects or agents, using the documented model price table at a fixed exchange rate.",
  "health/jobs":"Scheduled cron jobs, their max age or expected window, last run time, and support digest daily spend vs cap. Amber means late and red means failing.",
+ "health/uptime":"Uptime monitors per product from Uptime Kuma, plus recent down and recovery alerts filed to the Inbox. Green is up, red is down, amber is pending, and grey is maintenance.",
  "settings/general/office":"Link to the pixel-art office view served from this factory, when installed.",
  "settings/coverage":"Complete route map showing every group, tab, and sub-tab with its build mark, followed by where every legacy section moved."
 };
@@ -7785,6 +7848,7 @@ function render(){
     :route.view==="waiting"?viewWaiting()
     :route.view==="coverage"?viewCoverage()
     :route.view==="jobs"?viewJobs()
+    :route.view==="uptime"?viewUptime()
     :route.view==="settings"?viewSettingsGeneral(route)
     :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")

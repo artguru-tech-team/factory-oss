@@ -293,7 +293,7 @@ def inbox():
     return read("inbox.json", {"seq": 0, "items": [], "resolved": []})
 
 
-def add_ask_item(project, kind, title, short, context, options, reco, why, sender, thread, at=None):
+def add_ask_item(project, kind, title, short, context, options, reco, why, sender, thread, at=None, extra=None):
     """Insert one open inbox item (under store.lock()): the shared write path for every ask."""
     with lock():
         box = inbox()
@@ -301,6 +301,8 @@ def add_ask_item(project, kind, title, short, context, options, reco, why, sende
         item = {"id": ("a" if kind == "action" else "d") + str(box["seq"]), "project": project, "kind": kind,
                 "title": title, "short": short, "from": sender, "thread": thread, "at": at or now_iso(),
                 "context": context, "options": options, "reco": reco, "why": why}
+        if isinstance(extra, dict):
+            item.update(extra)
         box["items"].append(item)
         write("inbox.json", box)
     return item
