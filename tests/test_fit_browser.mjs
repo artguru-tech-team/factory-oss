@@ -215,6 +215,18 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   await page.waitForFunction(() => !document.querySelector("#drawer").open, null, { timeout: 5000 });
   check(!(await page.evaluate(() => document.querySelector("#drawer").open)), "Escape closes drawer opened from fit check");
 
+  // Gamma product scope -> plan-reading pair preserved across fit run, shows reason and "from plan reading"
+  await page.goto(url + "#/gamma/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await waitStable(page);
+  const gammaPair = await page.evaluate(() => {
+    const r = document.querySelector('[data-fit-pair="gamma-auth:gamma-roles"]');
+    return r ? r.textContent.replace(/\s+/g, " ").trim() : "";
+  });
+  check(gammaPair.includes("Session auth") && gammaPair.includes("Role switcher"),
+    `gamma plan pair renders feature names: "${gammaPair}"`);
+  check(gammaPair.includes("from plan reading") && gammaPair.includes("Both rewrite session cookies on login"),
+    `gamma plan pair renders fog label and reason: "${gammaPair}"`);
+
   check(errors.length === 0, `fit interactions runtime errors: ${errors.join("; ")}`);
   await page.close();
 }
@@ -222,7 +234,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
 // ---- 3. 390 px mobile: no horizontal overflow ----
 {
   const { page, errors } = await newPage({ width: 390, height: 844 });
-  for (const h of ["#/acme/projects/sprint/fit", "#/all/projects/sprint/fit", "#/beta/projects/sprint/fit"]) {
+  for (const h of ["#/acme/projects/sprint/fit", "#/all/projects/sprint/fit", "#/beta/projects/sprint/fit", "#/gamma/projects/sprint/fit"]) {
     await page.goto(url + h, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);

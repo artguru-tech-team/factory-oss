@@ -6,18 +6,19 @@ State lives in fit.json.
 """
 from datetime import datetime, timezone
 
-from . import pm, sources, store
+from . import pm, relay, sources, store
 from .store import FactoryError
 
 FIT_REL = "fit.json"
 ASK_SENDER = "pm-fit"
 NOT_A_CONFLICT = "d"  # the ask's option that dismisses the pair, like the page's Not a conflict
 HUB_MIN = 4  # ponytail: a file 4+ open features of one product change is a hub (cli, the page), not a clash; make it config if a product needs another bar
+REASON_MAX = 300
 
 
 def state():
     """fit.json, refused unless it has {lastRun, pairs, dismissed, asked}."""
-    data = store.read(FIT_REL, {"lastRun": None, "pairs": [], "dismissed": [], "dismissedPairs": {}, "asked": {}})
+    data = store.read(FIT_REL, {"lastRun": None, "pairs": [], "dismissed": [], "dismissedPairs": {}, "asked": {}, "planPairs": {}})
     if not isinstance(data, dict):
         raise FactoryError(f"{store.path(FIT_REL)} is not a fit check state file: fix or restore it")
     last_run = data.get("lastRun")
@@ -25,6 +26,7 @@ def state():
     dismissed = data.setdefault("dismissed", [])
     dismissed_pairs = data.setdefault("dismissedPairs", {})
     asked = data.setdefault("asked", {})
+    plan_pairs = data.setdefault("planPairs", {})
     ok = (
         (last_run is None or isinstance(last_run, str))
         and isinstance(pairs, list)
@@ -35,6 +37,8 @@ def state():
         and all(isinstance(k, str) and isinstance(v, dict) for k, v in dismissed_pairs.items())
         and isinstance(asked, dict)
         and all(isinstance(k, str) and (v is None or isinstance(v, str)) for k, v in asked.items())
+        and isinstance(plan_pairs, dict)
+        and all(isinstance(k, str) and isinstance(v, dict) for k, v in plan_pairs.items())
     )
     if not ok:
         raise FactoryError(f"{store.path(FIT_REL)} is not a fit check state file: fix or restore it")
@@ -91,6 +95,10 @@ def _why_line(files):
     return f"Both change {head}" + (f" and {more} more" if more > 0 else "")
 
 
+def _open_build(p):
+    return p.get("kind") == "build" and not p.get("closedAt") and not pm.done(p)
+
+
 def fit_pairs(projects, files_by_pr, dismissed=(), hubs=None):
     """Pure overlap detector across open, non-done build projects of the same product.
 
@@ -103,7 +111,7 @@ def fit_pairs(projects, files_by_pr, dismissed=(), hubs=None):
     files_by_pr = files_by_pr or {}
     by_product = {}
     for p in projects or ():
-        if p.get("kind") != "build" or p.get("closedAt") or pm.done(p):
+        if not _open_build(p):
             continue
         pid = p.get("id")
         prod = p.get("product")
@@ -174,7 +182,7 @@ def _normalize_projects(projects, products):
     out = []
     for p in projects:
         prod = p.get("product")
-        if prod not in products or p.get("kind") != "build" or p.get("closedAt") or pm.done(p):
+        if prod not in products or not _open_build(p):
             continue
         default_repo = (products[prod].get("repos") or [None])[0]
         refs = [sources.pr_key(r, default_repo) for r in _project_pr_refs(p)]
@@ -188,6 +196,131 @@ def _asked(st):
     return {k: v for k, v in st["asked"].items() if isinstance(v, str) and v}
 
 
+def _merge_plan_pair(pairs, plan_pair):
+    """Merge one plan pair into `pairs`: enrich a file pair to source='both' or add/replace the plan pair."""
+    pid = plan_pair["id"]
+    reason = plan_pair["why"]
+    existing = next((p for p in pairs if p.get("id") == pid), None)
+    if existing is not None:
+        if existing.get("files"):
+            existing["reason"] = reason
+            existing["source"] = "both"
+        else:
+            existing.update(plan_pair)
+    else:
+        pairs.append(dict(plan_pair))
+
+
+def add_plan_pair(a, b, reason, now=None):
+    """Add or update a plan-reading conflict pair between two open build projects of the same product."""
+    if not isinstance(a, str) or not a.strip() or not isinstance(b, str) or not b.strip():
+        raise FactoryError("two project ids are required")
+    a, b = a.strip(), b.strip()
+    if a == b:
+        raise FactoryError("cannot pair a project with itself")
+    if not isinstance(reason, str):
+        raise FactoryError("reason is required")
+    reason = reason.strip()
+    if not reason:
+        raise FactoryError("reason is required")
+    if len(reason) > REASON_MAX:
+        raise FactoryError(f"reason must be at most {REASON_MAX} characters (got {len(reason)})")
+
+    by_id = {p.get("id"): p for p in store.projects() if isinstance(p, dict) and p.get("id")}
+    for pid in (a, b):
+        if pid not in by_id:
+            raise FactoryError(f"unknown project {pid!r}")
+    pa, pb = by_id[a], by_id[b]
+    for pid, proj in ((a, pa), (b, pb)):
+        if proj.get("closedAt"):
+            raise FactoryError(f"project {pid!r} is closed")
+        if proj.get("kind") != "build":
+            raise FactoryError(f"project {pid!r} is not a build project")
+        if pm.done(proj):
+            raise FactoryError(f"project {pid!r} is already done")
+    prod_a, prod_b = pa.get("product"), pb.get("product")
+    if not prod_a or prod_a != prod_b:
+        raise FactoryError(f"projects {a!r} and {b!r} belong to different products ({prod_a!r} vs {prod_b!r})")
+
+    id_a, id_b = sorted((a, b))
+    pair_id = f"{id_a}:{id_b}"
+    now_str = store.iso(now or datetime.now(timezone.utc))
+    plan_pair = {
+        "id": pair_id,
+        "product": prod_a,
+        "a": id_a,
+        "b": id_b,
+        "files": [],
+        "why": reason,
+        "source": "plan",
+        "at": now_str,
+    }
+    with store.lock():
+        st = state()
+        if pair_id in st["dismissed"]:
+            raise FactoryError(f"pair {pair_id!r} is dismissed: restore it first")
+        asked = _asked(st)
+        if pair_id in _answered_not_a_conflict(asked, _answers()):
+            raise FactoryError(f"pair {pair_id!r} was answered not a conflict")
+        st["planPairs"][pair_id] = plan_pair
+        _merge_plan_pair(st["pairs"], plan_pair)
+        if pair_id in asked:
+            for p in st["pairs"]:
+                if p.get("id") == pair_id:
+                    p["asked"] = asked[pair_id]
+        st["pairs"].sort(key=lambda p: (p.get("product", ""), p.get("id", "")))
+        store.write(FIT_REL, st)
+    return dict(plan_pair)
+
+
+def plans():
+    """Text summary of open, non-done build projects per product and current fit pairs (pure read, no gh)."""
+    products = store.products()
+    by_product = {}
+    for p in store.projects():
+        prod = p.get("product")
+        if prod not in products or not _open_build(p):
+            continue
+        by_product.setdefault(prod, []).append(p)
+
+    lines = []
+    for prod in sorted(by_product):
+        prod_name = products[prod].get("name") or prod
+        lines.append(f"== {prod_name} ({prod}) ==")
+        default_repo = (products[prod].get("repos") or [None])[0]
+        for p in sorted(by_product[prod], key=lambda item: item["id"]):
+            lines.append(f"- {p['id']}: {p.get('name') or p['id']}")
+            phases = [
+                f"{ph.get('name', '?')} {ph.get('merged', 0)}/{ph.get('total', 0)}"
+                for ph in (p.get("phases") or [])
+            ]
+            lines.append(f"  phases: {', '.join(phases) if phases else 'none'}")
+            nxt = [str(x) for x in (p.get("next") or []) if x is not None and str(x).strip()]
+            lines.append(f"  next: {'; '.join(nxt) if nxt else 'none'}")
+            refs = []
+            for r in _project_pr_refs(p):
+                try:
+                    refs.append(sources.pr_key(r, default_repo))
+                except FactoryError:
+                    refs.append(str(r))
+            lines.append(f"  prs: {', '.join(refs) if refs else 'none'}")
+    if not lines:
+        lines.append("No open build projects.")
+
+    lines.append("")
+    lines.append("== Current fit pairs ==")
+    cur = data()
+    if cur.get("error"):
+        lines.append(f"error: {cur['error']}")
+    elif cur.get("pairs"):
+        for pair in cur["pairs"]:
+            extra = f" (plan: {pair['reason']})" if pair.get("reason") else ""
+            lines.append(f"- {pair['id']}: {pair.get('why') or ''}{extra}")
+    else:
+        lines.append("none")
+    return "\n".join(lines)
+
+
 def _compute(st, norm_projects, files_by_pr):
     """This run's pairs (tagged with the inbox id each was asked under), the asked map, and the hubs.
     A pair the owner answered Not a conflict stays out for good; it is not in `dismissed`, so
@@ -196,6 +329,14 @@ def _compute(st, norm_projects, files_by_pr):
     hidden = set(st["dismissed"]) | _answered_not_a_conflict(asked, _answers())
     hubs = {}
     pairs = fit_pairs(norm_projects, files_by_pr, hidden, hubs)
+    eligible = {p["id"] for p in norm_projects}
+    for pid, pp in (st.get("planPairs") or {}).items():
+        if pid in hidden:
+            continue
+        if pp.get("a") not in eligible or pp.get("b") not in eligible:
+            continue
+        _merge_plan_pair(pairs, pp)
+    pairs.sort(key=lambda p: (p.get("product", ""), p.get("id", "")))
     for p in pairs:
         if p["id"] in asked:
             p["asked"] = asked[p["id"]]
@@ -237,10 +378,23 @@ def run(dry=False, now=None):
         st = state()
         pairs, asked, hubs = _compute(st, norm_projects, files_by_pr)
         new = {"lastRun": now_str, "pairs": pairs, "dismissed": list(st["dismissed"]),
-               "dismissedPairs": dict(st["dismissedPairs"]), "asked": asked, "hubs": hubs}
+               "dismissedPairs": dict(st["dismissedPairs"]), "asked": asked, "hubs": hubs,
+               "planPairs": dict(st["planPairs"])}
         if warnings:
             new["skipped"] = warnings
         store.write(FIT_REL, new)
+    try:
+        thread = pm.agent_thread()
+        if thread:
+            shared = sum(1 for p in pairs if p.get("files"))
+            msg = (
+                f"Weekly fit check ran: {shared} pairs from shared files. "
+                "Read the open plans with `factory pm fit --plans` and add the pairs that clash "
+                'in behaviour with `factory pm fit-add A B --reason "..."`.'
+            )
+            relay.enqueue_message(thread, msg, kind=pm.PING_KIND, label="PM")
+    except Exception as e:
+        warnings.append(f"could not notify PM agent: {e or type(e).__name__}")
     return {"lastRun": now_str, "pairs": pairs, "dismissed": new["dismissed"], "asked": asked,
             "hubs": hubs, "dry": False, "warnings": warnings}
 
@@ -261,6 +415,7 @@ def dismiss(pair_id):
                 dismissed.append(pair_id)
         elif pair_id not in dismissed:
             raise FactoryError(f"no fit pair {pair_id!r} (run: factory pm fit)")
+        # planPairs keeps the pair: `dismissed` hides it from every run, and Restore brings it back for good
         st["dismissed"] = sorted(set(dismissed))
         st["dismissedPairs"] = dismissed_pairs
         store.write(FIT_REL, st)
@@ -319,10 +474,14 @@ def ask(pair_id, now=None):
     name_b = names.get(pair["b"], pair["b"])
     files = pair.get("files") or []
     first_file = files[0] if files else "shared files"
-    title = f"Reconcile {name_a} and {name_b}: both change {first_file}"
-    file_lines = "\n".join(f"- {f}" for f in files) if files else "- (none listed)"
-    context = (f"Fit pair {pair_id}. Open PRs for {name_a} ({pair['a']}) and {name_b} ({pair['b']}) both touch:\n"
-               f"{file_lines}")
+    reason = pair.get("reason") or (pair.get("why") if pair.get("source") == "plan" else None)
+    if files:
+        title = f"Reconcile {name_a} and {name_b}: both change {first_file}"
+        context = (f"Fit pair {pair_id}. Open PRs for {name_a} ({pair['a']}) and {name_b} ({pair['b']}) both touch:\n"
+                   + "\n".join(f"- {f}" for f in files) + (f"\nFrom the plans: {reason}" if reason else ""))
+    else:
+        title = f"Reconcile {name_a} and {name_b}: their plans clash"
+        context = f"Fit pair {pair_id}, read from the plans of {name_a} ({pair['a']}) and {name_b} ({pair['b']}): {reason}"
     options = [
         ["a", f"Change {name_a}'s plan"],
         ["b", f"Change {name_b}'s plan"],

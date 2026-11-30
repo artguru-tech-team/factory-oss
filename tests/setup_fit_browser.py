@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import pm, serve, store, t3
+from factory import fit, pm, serve, store, t3
 from tests import datasource_env
 
 NOW = datetime.now(timezone.utc)
@@ -105,6 +105,7 @@ def seed():
     store.write("products.json", {
         "acme": {"name": "Acme", "workspaces": [], "repos": ["acme/app"], "run_labels": []},
         "beta": {"name": "Beta", "workspaces": [], "repos": ["beta/app"], "run_labels": []},
+        "gamma": {"name": "Gamma", "workspaces": [], "repos": ["gamma/app"], "run_labels": []},
     })
     pm.set_thread("t-pm-agent")  # a fit ask needs the PM agent thread
     save_build("acme-checkout", "acme", "Checkout flow", ["acme/app#101"])
@@ -113,6 +114,9 @@ def seed():
     save_build("acme-legacy", "acme", "Legacy billing", ["acme/app#104"], closed_at=ago(2))
     save_build("beta-search", "beta", "Beta search", ["beta/app#201"])
     save_build("beta-tags", "beta", "Beta tags", ["beta/app#202"])
+    save_build("gamma-auth", "gamma", "Session auth", [])
+    save_build("gamma-roles", "gamma", "Role switcher", [])
+    fit.add_plan_pair("gamma-auth", "gamma-roles", "Both rewrite session cookies on login", now=NOW)
 
 
 def setup_temp_factory():
