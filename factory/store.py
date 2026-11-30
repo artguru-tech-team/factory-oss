@@ -307,7 +307,7 @@ def insert_ask_item(project, kind, title, short, context, options, reco, why, se
     item = {"id": ("a" if kind == "action" else "d") + str(box["seq"]), "project": project, "kind": kind,
             "title": title, "short": short, "from": sender, "thread": thread, "at": at or now_iso(),
             "context": context, "options": options, "reco": reco, "why": why}
-    for k, v in (extra or {}).items():
+    for k, v in (extra.items() if isinstance(extra, dict) else ()):
         item.setdefault(k, v)
     box["items"].append(item)
     write("inbox.json", box)

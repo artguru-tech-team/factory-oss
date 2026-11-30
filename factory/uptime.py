@@ -17,9 +17,16 @@ MAX_MSG = 2000  # Kuma's message, as kept in the inbox and the log
 MAX_READ = 2 << 20  # bytes read from one status-page response
 
 
+def _read_capped(resp):
+    body = resp.read(MAX_READ + 1)
+    if len(body) > MAX_READ:
+        raise ValueError(f"status page larger than {MAX_READ >> 20} MB")
+    return body
+
+
 def _http_get(url, timeout=TIMEOUT):
     with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return resp.read(MAX_READ)
+        return _read_capped(resp)
 
 
 def _fetch_json(fetch, url):
@@ -28,7 +35,7 @@ def _fetch_json(fetch, url):
         return res
     if hasattr(res, "read"):
         with res:
-            res = res.read(MAX_READ)
+            res = _read_capped(res)
     if isinstance(res, (bytes, bytearray)):
         res = res.decode("utf-8")
     if isinstance(res, str):
@@ -123,7 +130,7 @@ def handle_alert(payload):
         return 503, {"error": "uptime.project is not configured"}
     try:
         hidden = store.why_hidden(store.find_project(project))
-    except store.FactoryError:
+    except (store.FactoryError, KeyError, TypeError):  # a malformed project file is no project either
         return 503, {"error": f"uptime.project names no project: {project!r}"}
     if hidden:  # the page would drop its items
         return 503, {"error": f"uptime.project {project!r} is not on the page: {hidden}"}
@@ -156,7 +163,7 @@ def recent_alerts(n=20):
             f.seek(0, os.SEEK_END)
             start = max(0, f.tell() - 256 * 1024)
             f.seek(start)
-            tail = f.read().decode("utf-8", "replace").splitlines()
+            tail = f.read().decode("utf-8", "replace").split("\n")  # not splitlines: U+2028 may sit in a msg
         if start:
             tail = tail[1:]  # it began mid-line
     except FileNotFoundError:

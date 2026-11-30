@@ -137,7 +137,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `review.trusted` | GitHub logins (a JSON list or comma-separated) whose `factory/review=success` commit status counts as a clean review: for the plugin's merge gate hook (`FACTORY_REVIEW_TRUSTED` overrides it there) and for `factory feature` merges. Set but naming no login: nothing merges; the hook also refuses when the key cannot be read (set `FACTORY_HOME` in the agent's environment) | Unset (the gh user's login) |
 | `uptime.url` | Base URL of the Uptime Kuma instance (e.g. `https://status.example.com`) for job heartbeats and the Health > Uptime view | Unset |
 | `uptime.status_page` | Public status page slug in Uptime Kuma read by Health > Uptime | Unset |
-| `uptime.project` | Project id that Uptime Kuma down alerts file urgent inbox items under (`POST /api/alerts` returns 503 if unset) | Unset |
+| `uptime.project` | Project id that Uptime Kuma down alerts file urgent inbox items under (`POST /api/alerts` returns 503 if unset or not a project the page shows) | Unset |
 | `uptime.thread` | Optional T3 thread id attached to inbox items created from Uptime Kuma down alerts | Unset |
 
 Users without the T3 app can run sessions with headless Claude Code (`claude -p` on `PATH`) by setting `factory config set runner.backend claude`. Each run lives under `$FACTORY_HOME/runs/<run_id>/`, with status derived from its exit code and `out.jsonl` transcript and follow-ups resumed via `--resume`. Override the binary or extra CLI flags with `runner.claude.bin` and `runner.claude.args` (`--as-json`).

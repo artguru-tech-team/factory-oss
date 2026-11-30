@@ -7666,7 +7666,7 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
     const pings=allMon.map(m=>m.ping).filter(v=>typeof v==="number"&&isFinite(v));
     const known=upCount+downCount,other=total-known;
     const healthPct=known?Math.round(100*upCount/known)+"%":"—";
-    const healthSub=total===0?"No monitors":known===0?`<span class="fog" ${Tf("No monitor is up or down yet: all pending, in maintenance or without a heartbeat.")}>${other} pending or paused</span>`:downCount===0?`<span style="color:var(--green)">All systems operational</span>${other?` <span class="fog" ${Tf("Pending, in maintenance or without a heartbeat: left out of the percentage.")}>· ${other} pending or paused</span>`:""}`:`<span style="color:var(--red)" ${Tf("Monitors currently in DOWN state.")}>${downCount} down</span>`;
+    const healthSub=total===0?"No monitors":known===0?`<span class="fog" ${Tf("No monitor is up or down yet: all pending, in maintenance or without a heartbeat.")}>${other} pending or paused</span>`:downCount===0?`<span style="color:var(--green)">All systems operational</span>${other?` <span class="fog" ${Tf("Pending, in maintenance or without a heartbeat: left out of the percentage.")}>· ${other} pending or paused</span>`:""}`:`<span style="color:var(--red)" ${Tf("Monitors currently in DOWN state.")}>${downCount} down</span>${other?` <span class="fog" ${Tf("Pending, in maintenance or without a heartbeat: left out of the percentage.")}>· ${other} pending or paused</span>`:""}`;
     const avgPing=pings.length?Math.round(pings.reduce((a,b)=>a+b,0)/pings.length)+" ms":"—";
     const pingSub=pings.length?`<span ${Tf("Monitors with a recorded latency ping.")}>across ${pings.length} monitor${pings.length===1?"":"s"}</span>`:"No ping data";
     const tiles=`<div class="up-kpis">
@@ -7695,7 +7695,7 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
       :["Notice","color:var(--fog);background:var(--wash)","A Kuma message without a heartbeat: its Test button or a certificate warning."];
     const stBadge=`<span class="badge" style="${evCss}" ${Tf(evTip0+(a.msg?" "+a.msg:""))}>${ev}</span>`;
     const when=a.at?`<span class="mono fog" ${Tf("UTC timestamp when the alert webhook arrived.")}>${esc(svWhen(a.at))} (${ago(a.at)} ago)</span>`:"—";
-    const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:a.status==null&&a.msg?a.msg.slice(0,60):"—"))}</span>`;
+    const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:a.status==null&&a.msg?String(a.msg).slice(0,60):"—"))}</span>`;
     const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="#/all/inbox/waiting" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Inbox > Waiting.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="#/all/inbox/history" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Inbox > History.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
     return `<tr><td>${when}</td><td>${mName}</td><td>${stBadge}</td><td>${itemCell}</td></tr>`;
   }).join("")}</tbody></table></div>`:`<div class="box"><p class="fog" style="font-size:13px;margin:0">No alerts yet.</p></div>`;

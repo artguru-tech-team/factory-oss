@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -75,6 +76,25 @@ class UptimeAlertTest(unittest.TestCase):
         rows = uptime.recent_alerts(n=5000)
         self.assertTrue(all(r.get("monitor") == 9 for r in rows))
         self.assertLess(len(rows), 1000)
+
+    def test_malformed_project_file_is_503_not_500(self):
+        store.write("products/old/projects/bad.json", {"product": "old", "name": "Bad", "phases": []})
+        code, body = uptime.handle_alert(_kuma_payload(status=0, monitor_id=1))
+        self.assertEqual(code, 200)  # the configured project still files
+        config.set_value("uptime.project", "acme-run")
+        store.write("products/acme/projects/acme-run.json", {"id": "acme-run", "product": "acme"})
+        self.assertEqual(uptime.handle_alert(_kuma_payload(status=0, monitor_id=2))[0], 503)
+
+    def test_line_separator_in_msg_keeps_the_row(self):
+        uptime.handle_alert({"heartbeat": None, "monitor": None, "msg": "a\u2028b"})
+        self.assertEqual(uptime.recent_alerts()[0]["msg"], "a\u2028b")
+
+    def test_status_page_over_the_cap_says_so(self):
+        config.set_value("uptime.url", "https://status.example.com")
+        config.set_value("uptime.status_page", "acme")
+        big = io.BytesIO(b" " * (uptime.MAX_READ + 1))
+        st = uptime.status(fetch=lambda url, timeout: big)
+        self.assertIn("larger than", st["error"])
 
     def test_extra_never_replaces_a_core_key(self):
         it = store.add_ask_item("acme-run", "urgent", "t", "s", "c", [], "a", "w", "me", None,
