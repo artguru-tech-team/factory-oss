@@ -113,6 +113,65 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(prod["thread"], "t3-123")
         self.assertEqual(prod["red_paths"], ["apps/payments/**", "infra/**"])
 
+    def test_product_set_repo(self):
+        self.ok(
+            "release", "product", "add", "app",
+            "--repo", "acme/app",
+            "--flow", "release-branch",
+            "--project", "c2e",
+        )
+        self.ok("release", "product", "set", "app", "--repo", "acme/new-app")
+        state = release.release()
+        self.assertEqual(state["products"]["app"]["repo"], "acme/new-app")
+
+    def test_product_set_bad_repo_refused(self):
+        self.ok(
+            "release", "product", "add", "app",
+            "--repo", "acme/app",
+            "--flow", "release-branch",
+            "--project", "c2e",
+        )
+        code, _, err = run("release", "product", "set", "app", "--repo", "no-slash")
+        self.assertNotEqual(code, 0)
+        self.assertIn("repo", err)
+        code, _, err = run("release", "product", "set", "app", "--repo", "acme/app!")
+        self.assertNotEqual(code, 0)
+        self.assertIn("repo", err)
+
+    def test_product_set_yellow_path(self):
+        self.ok(
+            "release", "product", "add", "app",
+            "--repo", "acme/app",
+            "--flow", "release-branch",
+            "--project", "c2e",
+        )
+        self.ok(
+            "release", "product", "set", "app",
+            "--yellow-path", ".github/workflows/**", "infra/**",
+        )
+        state = release.release()
+        self.assertEqual(state["products"]["app"]["yellow_paths"], [".github/workflows/**", "infra/**"])
+
+    def test_yellow_path_validation_rejects_bad_value(self):
+        self.ok(
+            "release", "product", "add", "app",
+            "--repo", "acme/app",
+            "--flow", "release-branch",
+            "--project", "c2e",
+        )
+        with store.lock():
+            good = release.release()
+        for bad in ("not-a-list", ["ok", 1], 7):
+            with store.lock():
+                st = release.release()
+                st["products"]["app"]["yellow_paths"] = bad
+                release.save_release(st)
+            with self.assertRaises(FactoryError):
+                release.release()
+            with store.lock():
+                release.save_release(good)
+        self.assertNotIn("yellow_paths", release.release()["products"]["app"])
+
     @mock.patch.object(sources, "gh_json")
     def test_unreleased_reads_past_250_commits(self, mock_gh):
         shas = [f"c{i}" for i in range(260)]
@@ -851,6 +910,58 @@ class ReleaseScoreTest(unittest.TestCase):
         color, reasons = release.score_pr(pr, red_paths=["apps/payments/**"])
         self.assertEqual(color, "red")
         self.assertIn("red path apps/payments/**", reasons)
+
+    def test_workflow_only_is_yellow_with_yellow_paths(self):
+        pr = {
+            "number": 14,
+            "title": "CI only",
+            "files": [".github/workflows/ci.yml"],
+            "changed": 10,
+            "filesComplete": True,
+            "labels": [],
+            "patch": "",
+        }
+        color, reasons = release.score_pr(pr)
+        self.assertEqual(color, "red")
+        self.assertIn("infra", reasons)
+
+        color, reasons = release.score_pr(pr, yellow_paths=[".github/workflows/**"])
+        self.assertEqual(color, "yellow")
+        self.assertIn("infra (yellow path .github/workflows/**)", reasons)
+        self.assertNotIn("infra", reasons)
+
+    def test_yellow_path_does_not_override_red_path(self):
+        pr = {
+            "number": 15,
+            "title": "CI only",
+            "files": [".github/workflows/ci.yml"],
+            "changed": 10,
+            "filesComplete": True,
+            "labels": [],
+            "patch": "",
+        }
+        color, reasons = release.score_pr(
+            pr, red_paths=[".github/workflows/**"], yellow_paths=[".github/workflows/**"]
+        )
+        self.assertEqual(color, "red")
+        self.assertIn("red path .github/workflows/**", reasons)
+
+    def test_migration_still_red_with_workflow_yellow_paths(self):
+        pr = {
+            "number": 16,
+            "title": "Migration and CI",
+            "files": [
+                "libs/prisma-schema/prisma/migrations/20261101_x/migration.sql",
+                ".github/workflows/ci.yml",
+            ],
+            "changed": 10,
+            "filesComplete": True,
+            "labels": [],
+            "patch": "",
+        }
+        color, reasons = release.score_pr(pr, yellow_paths=[".github/workflows/**"])
+        self.assertEqual(color, "red")
+        self.assertIn("migration", reasons)
 
     def test_big_diff_is_yellow(self):
         pr_401 = {

@@ -87,9 +87,13 @@ def _has_test_file(files: list[str]) -> bool:
     return False
 
 
-def score_pr(pr: dict, red_paths: list[str] | None = None) -> tuple[str, list[str]]:
+def score_pr(
+    pr: dict, red_paths: list[str] | None = None, yellow_paths: list[str] | None = None
+) -> tuple[str, list[str]]:
     if red_paths is None:
         red_paths = []
+    if yellow_paths is None:
+        yellow_paths = []
 
     red_reasons: list[str] = []
     yellow_reasons: list[str] = []
@@ -107,7 +111,14 @@ def score_pr(pr: dict, red_paths: list[str] | None = None) -> tuple[str, list[st
     files = pr.get("files") or []
     for f in files:
         for kind, globs in _RED_KINDS:
-            if any(_match_glob(f, pat) for pat in globs):
+            if not any(_match_glob(f, pat) for pat in globs):
+                continue
+            # A built-in red kind that also matches a product yellow path is
+            # yellow instead of red; explicit red_paths still win (see below).
+            yellow_glob = next((p for p in yellow_paths if _match_glob(f, p)), None)
+            if yellow_glob is not None:
+                _add(yellow_reasons, f"{kind} (yellow path {yellow_glob})")
+            else:
                 _add(red_reasons, kind)
 
     for pattern in red_paths:
@@ -204,6 +215,8 @@ def _is_valid_product(prod, name: str = ""):
         and (prod.get("thread") is None or isinstance(prod.get("thread"), str))
         and isinstance(prod.get("red_paths"), list)
         and all(isinstance(x, str) for x in prod.get("red_paths"))
+        and isinstance(prod.get("yellow_paths", []), list)
+        and all(isinstance(x, str) for x in prod.get("yellow_paths", []))
         and isinstance(prod.get("project"), str)
         and prod.get("mode") in ALLOWED_MODES
     ):
@@ -378,8 +391,16 @@ def product_set(a):
             if a.mode not in ALLOWED_MODES:
                 raise FactoryError(f"unknown mode {a.mode!r} (choose from {', '.join(ALLOWED_MODES)})")
             cur["mode"] = a.mode
+        if getattr(a, "repo", None) is not None:
+            if not re.match(r"^[\w.-]+/[\w.-]+$", a.repo):
+                raise FactoryError(
+                    f"--repo must be OWNER/REPO (for example acme/app), got {a.repo!r}"
+                )
+            cur["repo"] = a.repo
         if getattr(a, "red_path", None) is not None:
             cur["red_paths"] = list(a.red_path)
+        if getattr(a, "yellow_path", None) is not None:
+            cur["yellow_paths"] = list(a.yellow_path)
         _apply_meta(cur, a)
         save_release(data)
     return cur, f"ok: product {a.name} updated"
@@ -1317,8 +1338,9 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                 shipped_set = set(state.get("shipped_prs", {}).get(name, []))
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
+                yellow_paths = prod_cfg.get("yellow_paths", [])
                 for pr in prs:
-                    color, score_reasons = score_pr(pr, red_paths)
+                    color, score_reasons = score_pr(pr, red_paths, yellow_paths)
                     pr["color"] = color
                     pr["scoreReasons"] = score_reasons
                 ci = ci_green(prod_cfg, base_sha)
