@@ -3987,8 +3987,9 @@ class Fill(Base):
         pm.set_auto(busy=1, cap=30)
         self.proj("p1", "R1")
         self.proj("p2", "R2")
-        self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
-        later = self.T + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
+        t0 = self.T.replace(hour=10, minute=0, second=0)  # "later" must stay on the same UTC day as t0
+        self.assertEqual(pm.fill(t0)["sent"], ["p1"])
+        later = t0 + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
         self.assertEqual(pm.fill(later, dry=True)["sent"], ["p2"])
         self.proj("p3", "R3")
         pm.set_auto(busy=3, cap=2)  # 1 used today: room for one more, p3 is held
