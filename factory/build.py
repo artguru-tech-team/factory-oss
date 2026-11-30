@@ -625,6 +625,8 @@ def collect(now=None):
     except FactoryError as e:
         warnings.append(f"t3.url: {e}")
     t3_env = t3.environment_id()
+    if t3_url and not t3_env:
+        warnings.append(f"t3.url is set but the T3 environment id cannot be read next to {t3.db_path()}: Open in T3 is off")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     data = {
         "builtAt": iso(now),
@@ -657,7 +659,11 @@ def collect(now=None):
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
-        t3_cfg["closed"] = t3.closed_threads(_thread_ids(data))
+        try:
+            t3_cfg["closed"] = t3.closed_threads(_thread_ids(data))
+        except Exception as e:  # T3 unreadable: grey nothing out, but say why
+            t3_cfg["closed"] = []
+            data["warnings"].append(f"Open in T3: cannot read T3 to find closed sessions: {e}")
     return data
 
 

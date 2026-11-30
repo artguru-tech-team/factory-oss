@@ -66,13 +66,10 @@ def environment_id(path=None):
 
 
 def closed_threads(tids):
-    """The ids in tids that T3 no longer has open (archived, deleted or unknown). Empty when T3
-    cannot be read: a read failure must not grey out every Open in T3 button."""
-    try:
-        with closing(connect()) as con:
-            _, live = load_threads(con)
-    except Exception:
-        return []
+    """The ids in tids that T3 no longer has open (archived, deleted or unknown). Raises when T3
+    cannot be read; the caller then greys nothing out."""
+    with closing(connect()) as con:
+        _, live = load_threads(con)
     return sorted(t for t in set(tids) if t not in live)
 
 

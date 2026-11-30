@@ -98,9 +98,11 @@ class CollectTest(unittest.TestCase):
             # Neither set -> None
             self.assertIsNone(build.collect(NOW)["t3"])
 
-            # Only t3.url set -> None
+            # Only t3.url set -> None, with a warning naming the missing environment id
             config.set_value("t3.url", "https://t3.example.com/")
-            self.assertIsNone(build.collect(NOW)["t3"])
+            d_noenv = build.collect(NOW)
+            self.assertIsNone(d_noenv["t3"])
+            self.assertTrue(any("environment id" in w for w in d_noenv["warnings"]))
 
             # Only environment-id set -> None
             config.set_value("t3.url", "")
@@ -119,6 +121,10 @@ class CollectTest(unittest.TestCase):
                                                      "x": {"rows": [{"parentThread": "b", "thread": "c"}]}})),
                              ["a", "b", "c"])
             closed.assert_called_once()
+            with mock.patch.object(build.t3, "closed_threads", side_effect=OSError("db gone")):
+                d_err = build.collect(NOW)
+            self.assertEqual(d_err["t3"]["closed"], [])
+            self.assertTrue(any("closed sessions" in w for w in d_err["warnings"]))
 
             pub_in = build.public_view(d)
             self.assertNotIn("t3", pub_in)

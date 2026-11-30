@@ -255,7 +255,8 @@ class T3Test(unittest.TestCase):
             # "old" is open but quiet for a week (not an agent row): still open, so not closed
             self.assertEqual(t3.closed_threads(["old", "arch", "orch", "nope", "arch"]), ["arch", "nope"])
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": os.path.join(self.tmp.name, "missing.sqlite")}):
-            self.assertEqual(t3.closed_threads(["orch"]), [])  # T3 unreadable: grey nothing out
+            with self.assertRaises(Exception):  # T3 unreadable: the build greys nothing out and warns
+                t3.closed_threads(["orch"])
 
     def test_environment_id(self):
         env_file = os.path.join(self.tmp.name, "environment-id")
