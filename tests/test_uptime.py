@@ -68,6 +68,14 @@ class UptimeAlertTest(unittest.TestCase):
             f.write('{"at": "2026-11-30T12:0')
         self.assertEqual([r["monitor"] for r in uptime.recent_alerts()], [1])
 
+    def test_tail_read_drops_the_cut_first_line(self):
+        row = json.dumps({"monitor": 9, "msg": "y" * 300})
+        with open(store.path("uptime.jsonl"), "w") as f:
+            f.write((row + "\n") * 1000)  # about 320 KB, more than the tail read
+        rows = uptime.recent_alerts(n=5000)
+        self.assertTrue(all(r.get("monitor") == 9 for r in rows))
+        self.assertLess(len(rows), 1000)
+
     def test_extra_never_replaces_a_core_key(self):
         it = store.add_ask_item("acme-run", "urgent", "t", "s", "c", [], "a", "w", "me", None,
                                 extra={"id": "x9", "uptime": 5})

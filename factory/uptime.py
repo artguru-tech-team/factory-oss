@@ -154,8 +154,11 @@ def recent_alerts(n=20):
     try:
         with open(store.path(ALERTS_REL), "rb") as f:
             f.seek(0, os.SEEK_END)
-            f.seek(max(0, f.tell() - 256 * 1024))
+            start = max(0, f.tell() - 256 * 1024)
+            f.seek(start)
             tail = f.read().decode("utf-8", "replace").splitlines()
+        if start:
+            tail = tail[1:]  # it began mid-line
     except FileNotFoundError:
         return []
     out = []
