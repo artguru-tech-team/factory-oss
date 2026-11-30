@@ -530,7 +530,7 @@ process.stdout.write(JSON.stringify(out));
 
         s = res_by_mode["set"]
         self.assertIn('href="https://t3.example.com/threads/env-0000/thr-live"', s["liveBtn"])
-        self.assertIn('target="_blank" rel="noopener"', s["liveBtn"])
+        self.assertIn('target="_blank" rel="noopener noreferrer"', s["liveBtn"])
         self.assertIn('aria-disabled="true"', s["closedBtn"])
         self.assertIn('data-tip="Session closed in T3"', s["closedBtn"])
         self.assertNotIn("href", s["closedBtn"])

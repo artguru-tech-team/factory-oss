@@ -2073,7 +2073,7 @@ function t3Btn(tid,kind="btn",label="Open in T3",hc=null){
     return `<span class="${cls} dis" role="link" aria-disabled="true" aria-label="${esc(label)}: session closed in T3" ${Tf("Session closed in T3")}>${kind==="text"?"":ICON_EXT}${txt}</span>`;
   const seg=v=>encodeURIComponent(v).replace(/[.!~*'()]/g,c=>"%"+c.charCodeAt(0).toString(16).toUpperCase());  // as T3 encodes them
   const url=`${DATA.t3.url}/threads/${seg(DATA.t3.env)}/${seg(tid)}`;
-  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${esc(label)}${hc?": "+esc(hc):""}" ${kind==="btn"?"":T(label)}>${kind==="text"?"":ICON_EXT}${txt}</a>`;
+  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener noreferrer" aria-label="${esc(label)}${hc?": "+esc(hc):""}" ${kind==="btn"?"":T(label)}>${kind==="text"?"":ICON_EXT}${txt}</a>`;
 }
 const agentChip=(a,down=false,inLink=false)=>`<span class="agent" ${(inLink?T:Tf)(`${a.hc} ${a.who} · ${a.provider} ${a.model}: ${down===true?"State unavailable":ST[a.state]}`)}><i class="dot d-${down===true?"unavail":a.state}"></i>${esc(a.hc)}</span>`;
 const chips=(p,inLink=false,withT3=false)=>agentsOf(p).filter(a=>a.state!=="done").map(a=>{const c=agentChip(a,false,inLink),b=withT3?t3Btn(a.thread,"chip","Open in T3",a.hc):"";return b?`<span class="chipw">${c}${b}</span>`:c}).join("");
@@ -2903,7 +2903,7 @@ function viewAgents(prod){
     ${isOpen ? `<tr class="agent-msg-tr" id="agent-tray-${esc(a.hc)}"><td colspan="8" class="agent-msg-td">${renderAgentMessagePanel(a)}</td></tr>` : ''}`;
   }).join("") : `<tr class="empty-tr"><td colspan="8">No agent matches this filter. <button class="linkbtn" type="button" data-clear>Clear filters</button></td></tr>`;
 
-  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: T3's environment id cannot be read, or the address in <code>t3.url</code> is invalid. The build warnings say which.</div>` : "";
+  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: T3 is not installed here, its environment id cannot be read, or the address in <code>t3.url</code> is invalid (see the build warnings).</div>` : "";
   const banner = down ? bannerHtml(down) : "";
   const ratesHtml = down ? "" : rateStrip(rows, rates);
 

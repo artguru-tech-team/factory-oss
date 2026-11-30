@@ -295,7 +295,8 @@ class ConfigTest(unittest.TestCase):
         config.set_value("t3.url", "   ")
         self.assertEqual(config.t3_url(), config.T3_HOSTED_URL)  # unset or blank: T3's hosted link page
 
-        for bad in ("t3.example.com", "ftp://t3.example.com", "javascript:alert(1)", "https://t3.example.com/a b"):
+        for bad in ("t3.example.com", "ftp://t3.example.com", "javascript:alert(1)", "https://t3.example.com/a b",
+                    "https://t3.example.com/base", "https://t3.example.com/?x=1"):
             config.set_value("t3.url", bad)
             with self.assertRaises(store.FactoryError):
                 config.t3_url()

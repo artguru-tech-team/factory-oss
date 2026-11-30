@@ -69,8 +69,8 @@ def t3_url():
     if not url:
         return T3_HOSTED_URL
     parts = urlparse(url)
-    if parts.scheme not in ("http", "https") or not parts.netloc or parts.query or parts.fragment or re.search(r"[\s\x00-\x1f\x7f]", url):
-        raise FactoryError("t3.url must be an http:// or https:// address with no query or fragment")
+    if parts.scheme not in ("http", "https") or not parts.netloc or parts.path or parts.query or parts.fragment or re.search(r"[\s\x00-\x1f\x7f]", url):
+        raise FactoryError("t3.url must be an http:// or https:// origin, with no path, query or fragment")
     return url
 
 
