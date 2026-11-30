@@ -10,9 +10,13 @@ broken record file never stops the jobs it measures; the records rebuild as jobs
 import json
 import subprocess
 import sys
+import time
+import urllib.parse
+import urllib.request
 from datetime import timedelta
 
-from . import release, store
+from . import config, release, store
+from .secrets import get_secret, list_secrets
 
 REL = "jobs.json"
 FAILS_MAX = 3  # consecutive failed runs that make the supervisor raise a finding
@@ -67,9 +71,55 @@ def window(rec):
     return every + (grace if isinstance(grace, int) and grace >= 0 else every)
 
 
+def _http_get(url, timeout=5):
+    with urllib.request.urlopen(url, timeout=timeout) as resp:
+        resp.read()
+
+
+def _kuma_url():
+    """config uptime.url stripped, or "" when unset or not a string."""
+    url = config.get("uptime.url")
+    return url.strip().rstrip("/") if isinstance(url, str) else ""
+
+
+def heartbeat(name, code, ms, fetch=None):
+    """Tell the job's Uptime Kuma Push monitor the job ran: status=up, msg ok or "exit N", ping=ms.
+
+    A liveness signal only: a push that stops arriving (dead cron, host or CLI) is what Kuma
+    alerts on. Failed runs stay the supervisor's call (3 in a row), so one bad run pages nobody.
+    Never raises and never changes the job's exit code, even on Ctrl-C during the ping (the
+    job already ended and was recorded, so a hand-run job reports its own code, not 130). Any
+    error prints at most one line: a secret's own message (it names the fix, never the value),
+    else only the error type, since the URL holds the token. `fetch` (url, timeout=5) is for tests."""
+    try:
+        _heartbeat(name, code, ms, fetch or _http_get)
+    except (Exception, KeyboardInterrupt) as e:  # the job already ended and was recorded: keep its code
+        try:
+            why = e if isinstance(e, store.FactoryError) else type(e).__name__
+            print(f"factory: job {name}: uptime kuma heartbeat failed ({why})", file=sys.stderr)
+        except Exception:  # stderr closed or gone: stay silent
+            pass
+
+
+def _token(name):
+    """The job's push token, None when unset; raises FactoryError when set but unreadable."""
+    return get_secret(f"uptime-push-{name}") if f"uptime-push-{name}" in list_secrets() else None
+
+
+def _heartbeat(name, code, ms, fetch):
+    url = _kuma_url()
+    token = _token(name) if url else None
+    if not token:
+        return  # not configured: nothing to ping
+    msg = "ok" if code == 0 else f"exit {code}"
+    fetch(f"{url}/api/push/{urllib.parse.quote(token, safe='')}?"
+          + urllib.parse.urlencode({"status": "up", "msg": msg, "ping": int(ms)}), timeout=5)
+
+
 def run(name, argv, every=None, grace=None, now=None):
     """Record the start, run argv (no shell), record the end, return the command's exit code."""
     record(name, every=every, grace=grace, now=now)
+    started = time.monotonic()
     try:
         code = subprocess.run(argv).returncode
     except OSError as e:  # the command itself could not start: that is a failed run
@@ -78,11 +128,17 @@ def run(name, argv, every=None, grace=None, now=None):
     if code < 0:  # killed by a signal: report it the way a shell does (137 for SIGKILL), not -9
         code = 128 - code
     finish(name, code, now=now)
+    heartbeat(name, code, int((time.monotonic() - started) * 1000))
     return code
 
 
 def snapshot(now):
     """The runs the dashboard shows: one row per recorded job, `late` when it missed its window."""
+    def push_on(name):  # "on" only when a ping would really go out; nothing here fails the snapshot
+        try:
+            return bool(_kuma_url()) and _token(name) is not None
+        except (OSError, ValueError, store.FactoryError):  # ValueError: a secret that is not UTF-8
+            return False
     out = []
     for name, rec in sorted(load().items()):
         ended = release._try_parse_utc(rec["ended"]) if isinstance(rec.get("ended"), str) else None
@@ -92,6 +148,7 @@ def snapshot(now):
                     "window": win,
                     "ended": rec.get("ended"), "exit": rec.get("exit"),
                     "fails": fails, "runs": rec.get("runs", 0),
+                    "heartbeat": push_on(name),
                     "late": win is not None and (ended is None or now - ended > timedelta(minutes=win)),
                     "failing": isinstance(fails, int) and fails >= FAILS_MAX})
     return out
