@@ -619,8 +619,16 @@ def collect(now=None):
     except Exception as e:  # a malformed phase must cost the PM badge, not the whole page
         warnings.append(f"product manager: {e}")
         pm_total = 0
+    t3_url = None
+    try:
+        t3_url = config.t3_url()
+    except FactoryError as e:
+        warnings.append(f"t3.url: {e}")
+    t3_env = t3.environment_id()
+    t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     return {
         "builtAt": iso(now),
+        "t3": t3_cfg,
         "assign": assign_block,
         "products": {k: {"name": v.get("name", k)} for k, v in products.items()},
         "productRepos": {k: list(v.get("repos") or []) for k, v in products.items()},
@@ -658,7 +666,9 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    return {**data, "products": {k: v for k, v in data.get("products", {}).items() if k in allowed}}
+    out = {k: v for k, v in data.items() if k != "t3"}
+    out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
+    return out
 
 
 def render(data):

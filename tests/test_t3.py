@@ -249,6 +249,32 @@ class T3Test(unittest.TestCase):
         with self.assertRaises(FactoryError):
             t3.connect(os.path.join(self.tmp.name, "nope.sqlite"))
 
+    def test_environment_id(self):
+        env_file = os.path.join(self.tmp.name, "environment-id")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db}):
+            # Missing file -> None
+            self.assertIsNone(t3.environment_id())
+
+            # Present with trailing newline -> stripped
+            with open(env_file, "w", encoding="utf-8") as f:
+                f.write("env-0000\n")
+            self.assertEqual(t3.environment_id(), "env-0000")
+
+            # Empty/whitespace -> None
+            with open(env_file, "w", encoding="utf-8") as f:
+                f.write("  \n")
+            self.assertIsNone(t3.environment_id())
+
+            # Invalid UTF-8 / unreadable -> None
+            with open(env_file, "wb") as f:
+                f.write(b"\xff\xfe")
+            self.assertIsNone(t3.environment_id())
+
+            # Directory instead of file -> None
+            os.remove(env_file)
+            os.mkdir(env_file)
+            self.assertIsNone(t3.environment_id())
+
     def test_failure_reason(self):
         # 1. usage_limit+RESOURCE_EXHAUSTED
         self.assertEqual(

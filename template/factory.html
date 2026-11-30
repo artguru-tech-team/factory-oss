@@ -120,6 +120,23 @@ main{padding:0 16px 96px;min-width:0}
 .meta-line.paused{color:var(--orange)}
 .banner{margin:12px 0 0;padding:8px 12px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--graphite);font-size:13px}
 .banner.warn{box-shadow:inset 0 0 0 1px rgba(242,153,74,.5)} .banner.stop{box-shadow:inset 0 0 0 1px rgba(235,87,87,.55)}
+.hint-unset{display:flex;gap:8px;align-items:center;font-size:12px;color:var(--orange);background:rgba(242,153,74,.08);border:1px solid rgba(242,153,74,.3);border-radius:8px;padding:8px 12px;flex-wrap:wrap;box-shadow:none}
+.hint-unset code{font:12px var(--mono);background:var(--wash);padding:1px 5px;border-radius:4px;color:var(--mist)}
+
+/* Open in T3 */
+.t3{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
+.t3b{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:6px;border:1px solid var(--graphite);background:transparent;color:var(--mist);font-size:12px;white-space:nowrap;cursor:pointer;text-decoration:none;flex:none}
+.t3b:hover{background:var(--wash);color:var(--paper)}
+.t3b.ic{width:26px;padding:0;justify-content:center}
+.t3b.dis{opacity:.4;cursor:not-allowed;pointer-events:none}
+.t3b.chip{height:18px;width:18px;border-radius:9999px;border-color:transparent;background:transparent;color:var(--fog);padding:0;justify-content:center;margin-left:-2px}
+.t3b.chip.dis{pointer-events:none}
+.t3p{font-size:11px;color:var(--fog);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.t3p:hover{color:var(--paper)}
+.tipw{position:relative;display:inline-flex;flex:none}
+.chipw{display:inline-flex;align-items:center;gap:2px}
+.sel-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.sel-row .select{flex:1;min-width:160px}
 
 /* home grid */
 .home{display:grid;gap:24px;grid-template-columns:1fr;margin-top:16px}
@@ -136,9 +153,11 @@ main{padding:0 16px 96px;min-width:0}
 /* inbox rows */
 .ib{border-top:.5px solid var(--graphite)}
 .ib:first-of-type{border-top:0}
-.ib-row{display:flex;gap:10px;align-items:flex-start;width:100%;padding:10px 14px;background:none;border:0;text-align:left;cursor:pointer}
+.ib-top{display:flex;align-items:flex-start;gap:6px;padding-right:14px}
+.ib-top>.t3b,.ib-top>.tipw{margin-top:8px}
+.ib-row{display:flex;gap:10px;align-items:flex-start;flex:1;min-width:0;padding:10px 0 10px 14px;background:none;border:0;text-align:left;cursor:pointer}
 .ib-row:hover{background:var(--wash2)}
-.ib.open .ib-row{background:var(--wash2)}
+.ib.open .ib-top{background:var(--wash2)}
 .ib-row .t{color:var(--paper);font-weight:510;font-size:13px;line-height:1.35}
 .ib-row .s{font-size:12px;color:var(--fog);line-height:1.4}
 .ib-row .when{margin-left:auto;font:11px var(--mono);color:var(--ash);white-space:nowrap;padding-top:2px}
@@ -264,7 +283,7 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
 .bd-big .t{font-size:13px;color:var(--mist)}
 .bd-big .pct{font:510 32px/1.1 var(--sans);letter-spacing:-.022em;color:var(--paper);margin:6px 0 2px}
 .bd-big .pct small{font:400 13px var(--mono);color:var(--fog);margin-left:8px;letter-spacing:0}
-.ib.kfocus .ib-row{background:var(--wash)}
+.ib.kfocus .ib-top{background:var(--wash)}
 .tbl td.num{white-space:nowrap}
 .hint{font-size:11px;color:var(--ash);display:flex;gap:4px;align-items:center}
 @media (max-width:1099px){.hint{display:none}}
@@ -321,7 +340,7 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
 .held-strip .btn,.hcallout .btn{margin-left:auto;flex:none}
 .hcallout{margin:0 0 18px}.hcallout .cbody{min-width:0;flex:1}
 .tbl.wakeup{table-layout:fixed}
-.tbl.wakeup th:nth-child(2){width:120px}.tbl.wakeup th:nth-child(3){width:330px}.tbl.wakeup th:nth-child(4){width:70px}.tbl.wakeup th:nth-child(5){width:130px}.tbl.wakeup th:nth-child(6){width:210px}
+.tbl.wakeup th:nth-child(2){width:120px}.tbl.wakeup th:nth-child(3){width:270px}.tbl.wakeup th:nth-child(4){width:70px}.tbl.wakeup th:nth-child(5){width:130px}.tbl.wakeup th:nth-child(6){width:270px}
 .tbl.wakeup tbody tr{cursor:pointer}
 .tbl.wakeup tbody tr:hover td{background:var(--wash2)}
 .tbl.wakeup tbody tr:focus-visible{outline:1.5px solid var(--mist);outline-offset:-2px}
@@ -329,9 +348,9 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
 .prtag{font:10.5px var(--mono);color:var(--fog);border:1px solid var(--line);border-radius:4px;padding:0 5px;height:18px;display:inline-flex;align-items:center;white-space:nowrap}
 .goal{font-size:12px;color:var(--fog);margin-top:2px;line-height:1.4;overflow-wrap:anywhere;max-width:46ch}
 .thread{font:10.5px var(--mono);color:var(--ash);margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stt{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;white-space:nowrap}
+.stt{display:inline-flex;align-items:center;gap:4px 6px;flex-wrap:wrap;font-size:12.5px}
 .next .due{font:11.5px var(--mono);color:var(--mist);white-space:nowrap}.next .sub{font:10.5px var(--mono);color:var(--ash);margin-top:2px;white-space:nowrap}
-.acts{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.acts{display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 .row-off .goal{color:var(--ash)}
 .ev-list{display:grid;gap:6px}
 .ev-opt{display:flex;gap:10px;align-items:flex-start;padding:9px 11px;border-radius:8px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer}
@@ -2045,8 +2064,33 @@ function leverIcon(k){
   if(k==="action")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Action for you"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--mist)" stroke-width="1.5"/><circle cx="8" cy="8" r="2.2" fill="var(--mist)"/></svg>`;
   return `<svg class="prio" viewBox="0 0 16 16" aria-label="Applied by default"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-dasharray="2.4 2"/><path d="M5.4 8.2l1.7 1.7 3.5-3.6" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
+const ICON_EXT='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7 9M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>';
+const t3Open=(tid,rowState)=>{
+  if(!tid||rowState==="gone")return false;
+  if(rowState&&rowState!=="unknown")return true;
+  if(Array.isArray(DATA.agents)&&DATA.agents.some(a=>a.thread===tid))return true;
+  if(Array.isArray(DATA.autopilot?.sessions)&&DATA.autopilot.sessions.some(s=>s.thread===tid))return true;
+  return false;
+};
+function t3Btn(tid,kind="btn",label="Open in T3",hc=null,rowState=undefined){
+  if(!DATA.t3||!DATA.t3.url||!DATA.t3.env||!tid)return "";
+  const url=`${DATA.t3.url}/${DATA.t3.env}/${tid}`;
+  const closed=!t3Open(tid,rowState);
+  if(kind==="text"){
+    return closed
+      ?`<span class="t3p ash" title="Session closed in T3" data-tip="Session closed in T3" tabindex="0" role="link" aria-disabled="true">${esc(label)}</span>`
+      :`<a class="t3p" href="${esc(url)}" target="_blank" rel="noopener" ${T("Open in T3")}>${esc(label)}</a>`;
+  }
+  const cls=`t3b${kind==="ic"?" ic":kind==="chip"?" chip":""}`;
+  const txt=kind==="ic"||kind==="chip"?"":esc(label);
+  if(closed){
+    return `<span class="tipw" title="Session closed in T3" data-tip="Session closed in T3" tabindex="0"><span class="${cls} dis" role="link" aria-disabled="true" aria-label="Open in T3: session closed in T3">${ICON_EXT}${txt}</span></span>`;
+  }
+  const who=hc||"session";
+  return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="Open ${esc(who)} in T3" ${kind==="btn"?"":T("Open in T3")}>${ICON_EXT}${txt}</a>`;
+}
 const agentChip=(a,down=false,inLink=false)=>`<span class="agent" ${(inLink?T:Tf)(`${a.hc} ${a.who} · ${a.provider} ${a.model}: ${down===true?"State unavailable":ST[a.state]}`)}><i class="dot d-${down===true?"unavail":a.state}"></i>${esc(a.hc)}</span>`;
-const chips=(p,inLink=false)=>agentsOf(p).filter(a=>a.state!=="done").map(a=>agentChip(a,false,inLink)).join("");
+const chips=(p,inLink=false,withT3=false)=>agentsOf(p).filter(a=>a.state!=="done").map(a=>{const c=agentChip(a,false,inLink),b=withT3?t3Btn(a.thread,"chip","Open in T3",a.hc):"";return b?`<span class="chipw">${c}${b}</span>`:c}).join("");
 const leverCount=(p,inLink=false)=>{const n=openLevers("all").filter(l=>l.project===p.id).length;return n?`<span class="cnt" ${(inLink?T:Tf)(`${n} item${n===1?"":"s"} waiting on you for this project.`)}>${n}</span>`:""};
 const targetOf=(p,s)=>p.kind==="build"?"due "+md(s.lastDue):p.kind==="loop"?"target "+fmtV(p.target,p.unit):"oldest "+s.oldest+"d (limit "+RUN_MAX_AGE+"d)";
 function breakdown(b,big){
@@ -2282,7 +2326,7 @@ function sprintPrBadge(item){
   return `<span class="badge mono" style="color:${col}" ${Tf(`${title} — ${tip}`)}>#${esc(num)} ${esc(lbl)}${more}</span>`;
 }
 function sprintCard(item,prod){
-  const {p,s,stage,wait}=item,dd=sprintDue(p,s,stage),prB=sprintPrBadge(item),ag=chips(p),fc=sprintFcPill(p,s,stage);
+  const {p,s,stage,wait}=item,dd=sprintDue(p,s,stage),prB=sprintPrBadge(item),ag=chips(p,false,true),fc=sprintFcPill(p,s,stage);
   const prodB=prod==="all"?`<span class="badge" ${Tf("Product this project belongs to.")}>${esc(DATA.products[p.product]?.name||p.product)}</span>`:"";
   const pc=s.t?Math.min(100,Math.round(100*s.d/s.t)):0;
   return `<article class="scard" data-sprint-card="${esc(p.id)}">
@@ -2478,13 +2522,16 @@ function leverRow(l){
   const sub=a?`<span class="ok">Answered · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
-   <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time your answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
+   <div class="ib-top">
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time your answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
+    ${t3Btn(l.thread,"ic","Open in T3",l.target)}
+   </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
     <p class="ctx">${esc(l.context)} <a href="#/p/${p.id}">Open project</a></p>
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
-    <div class="form-foot"><button class="btn primary" type="submit">Save answer</button><span class="msg">${closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
+    <div class="form-foot"><button class="btn primary" type="submit">Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
@@ -2540,10 +2587,15 @@ const PROV_NAME={claude:"Claude",antigravity:"Antigravity",opencode:"OpenCode"};
 const PROV_NOTE={claude:"plans, reviews, prod",antigravity:"bulk build",opencode:"bulk build"};
 function agentsBox(p){
   const rows=agentsOf(p),e=DATA.assign.pending[p.id];
-  const starting=e?`<div class="it"><span class="agent"><i class="dot ${e.stale?"d-failed":"d-starting"}"></i>new</span><span style="min-width:0">${e.stale?"Not started: check the dispatcher session":"Starting an agent"}<div class="fog" style="font-size:12px">${esc(PROV_NAME[e.provider]||e.provider)} · asked ${num(Math.max(0,Math.round((NOW-new Date(e.at))/6e4)),"Minutes since assign request was queued.")} min ago</div></span></div>`:"";
-  const list=rows.map(a=>`<div class="it">${agentChip(a)}<span style="min-width:0">${esc(a.task)}<div class="fog" style="font-size:12px">${esc(a.provider)} · ${esc(a.model)} · ${num(fmtTok(a.tokens),"Tokens scanned for this session.")}</div></span></div>`).join("")+starting;
+  const starting=e?`<div class="it"><span class="agent"><i class="dot ${e.stale?"d-failed":"d-starting"}"></i>new</span><span style="min-width:0;flex:1">${e.stale?"Not started: check the dispatcher session":"Starting an agent"}<div class="fog" style="font-size:12px">${esc(PROV_NAME[e.provider]||e.provider)} · asked ${num(Math.max(0,Math.round((NOW-new Date(e.at))/6e4)),"Minutes since assign request was queued.")} min ago</div></span></div>`:"";
+  const list=rows.map(a=>{
+    const pHandle=a.parent&&a.parent!==a.hc?a.parent:null;
+    const pAgent=pHandle?(DATA.agents||[]).find(x=>x.hc===pHandle):null;
+    const pLink=pAgent?t3Btn(pAgent.thread,"text","parent",pAgent.hc):"";
+    return `<div class="it">${agentChip(a)}<span style="min-width:0;flex:1">${esc(a.task)}<div class="fog" style="font-size:12px">${esc(a.provider)} · ${esc(a.model)} · ${num(fmtTok(a.tokens),"Tokens scanned for this session.")}${pHandle?` · child of <span class="mono">${esc(pHandle)}</span>${pLink?" "+pLink:""}`:""}</div></span>${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div>`;
+  }).join("")+starting;
   const ap=apProject(p.id),apDead=Boolean(ap&&ap.enabled&&(ap.state==="gone"||ap.state==="failed")),apOn=Boolean(ap&&ap.enabled&&!apDead);  // a gone or failed session is never nudged
-  const apRowHTML=(!list&&apOn)?(()=>{const st=apStateOf(ap.thread),dot=AP_DOT[ap.state||st.state]||"d-done",paused=Boolean(DATA.autopilot&&DATA.autopilot.paused),next=paused?"paused":ap.every_hours>0?(ap.next_due?hm(ap.next_due)+" UTC":"next run"):"timer off",name=st.task||(ap.thread||"").slice(0,12);return `<div class="it"><i class="dot ${dot}" style="margin-top:6px"></i><span style="min-width:0">Autopilot drives this session<div class="fog" style="font-size:12px">${esc(name)} · next nudge ${esc(next)}</div></span></div>`})():"";
+  const apRowHTML=(!list&&apOn)?(()=>{const st=apStateOf(ap.thread),dot=AP_DOT[ap.state||st.state]||"d-done",paused=Boolean(DATA.autopilot&&DATA.autopilot.paused),next=paused?"paused":ap.every_hours>0?(ap.next_due?hm(ap.next_due)+" UTC":"next run"):"timer off",name=st.task||(ap.thread||"").slice(0,12);return `<div class="it"><i class="dot ${dot}" style="margin-top:6px"></i><span style="min-width:0;flex:1">Autopilot drives this session<div class="fog" style="font-size:12px">${esc(name)} · next nudge ${esc(next)}</div></span>${t3Btn(ap.thread,"btn","Open in T3",null,ap.state)}</div>`})():"";
   return `<div class="box side-list"><h2>Agents ${list||apOn?`<button class="btn sm" type="button" data-assign="${esc(p.id)}" ${T("Assign another agent session to this project.")}>+ Assign</button>`:""}</h2>${list||apRowHTML||`<div class="as-empty"><p style="color:var(--orange)">${apDead?`Autopilot session ${ap.state==="gone"?"is gone":"failed"}: nothing will move this project.`:"No agent and no autopilot: nothing will move this project."}</p><button class="btn primary" type="button" data-assign="${esc(p.id)}">Assign an agent</button></div>`}</div>`;
 }
 function viewProject(id){
@@ -2860,15 +2912,16 @@ function viewAgents(prod){
       <td class="c-state">${stateCell(a, down)}</td>
       <td class="c-since num mono fog" ${Tf((a.since ? a.since.slice(0,16).replace("T"," ") : "")+" UTC — time since session started or last changed.")}>${ago(a.since)}<span class="only-m"> · ${fmtTok(a.tokens)}</span></td>
       <td class="c-tokens num mono" ${Tf("Tokens recorded for this session in "+DATA.tokens.window+".")}>${fmtTok(a.tokens)}</td>
-      <td class="c-action num" style="vertical-align:middle;padding-right:12px">${actionBtn}</td>
+      <td class="c-action num" style="vertical-align:middle;padding-right:12px"><div class="acts" style="gap:6px;flex-wrap:wrap;align-items:flex-start">${actionBtn}${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div></td>
     </tr>
     ${isOpen ? `<tr class="agent-msg-tr" id="agent-tray-${esc(a.hc)}"><td colspan="8" class="agent-msg-td">${renderAgentMessagePanel(a)}</td></tr>` : ''}`;
   }).join("") : `<tr class="empty-tr"><td colspan="8">No agent matches this filter. <button class="linkbtn" type="button" data-clear>Clear filters</button></td></tr>`;
 
+  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: no T3 address is set. Run <code>factory config set t3.url &lt;address&gt;</code> to turn it on.</div>` : "";
   const banner = down ? bannerHtml(down) : "";
   const ratesHtml = down ? "" : rateStrip(rows, rates);
 
-  return `${banner}${ratesHtml}<div class="box table-box" style="margin-top:16px"><section aria-label="Agents">
+  return `${t3Hint}${banner}${ratesHtml}<div class="box table-box" style="margin-top:16px"><section aria-label="Agents">
     ${toolbar}
     <table class="tbl stack agents-tbl">
       <caption class="sr-only" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Agents, their state, why a failed run failed, and since when</caption>
@@ -3165,18 +3218,26 @@ function viewTokens(prod,sec="by-day"){
             const pDenom=(w.input||0)+(w.cache||0)+(w.cache_write||0);
             const cPct=pDenom>0?Math.round(100*(w.cache||0)/pDenom):0;
             const pObj=a.project?proj(a.project):null;
-            const parentHandle=w.parent||a.parent;
+            const rawParent=w.parent||a.parent;
+            const parentHandle=rawParent&&rawParent!==a.hc?rawParent:null;
+            const agentThread=w.thread||a.thread||(DATA.agents||[]).find(x=>x.hc===a.hc)?.thread||null;
+            const agentState=a.gone===true?"gone":a.gone===false?"done":undefined;
+            const pRow=parentHandle?(agList.find(x=>x.hc===parentHandle)||(DATA.agents||[]).find(x=>x.hc===parentHandle)):null;
+            const parentTid=w.parentThread||a.parentThread||pRow?.thread||null;
+            const parentState=(a.parentGone===true||pRow?.gone===true)?"gone":(a.parentGone===false||pRow?.gone===false)?"done":undefined;
+            const parentLink=parentTid?t3Btn(parentTid,"text","Open parent in T3",parentHandle,parentState):"";
             return `<tr>
               <td>
-                <div style="display:flex;align-items:center;gap:6px">
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
                   <span class="badge" style="font-family:var(--mono)" ${Tf("Agent handle.")}>${esc(a.hc)}</span>
+                  ${t3Btn(agentThread,"ic","Open in T3",a.hc,agentState)}
                   <span style="font-weight:510;color:var(--paper)">${esc(a.who)}</span>
                   ${a.project?`<a href="#/p/${esc(a.project)}" style="margin-left:auto;font-size:12px;color:var(--fog);text-decoration:underline;text-underline-offset:2px">${esc(pObj?.name||a.project)}</a>`:""}
                 </div>
               </td>
               <td><span style="color:var(--mist)">${esc(a.provider)}</span></td>
               <td><span class="mono fog">${esc(a.model||"—")}</span></td>
-              <td class="num mono" ${isUn?"":Tf("Uncached input tokens in "+tokPeriod+".")}>${isUn?(parentHandle?`<span class="badge-unmetered" ${Tf(`Tokens counted in parent session ${parentHandle}`)}>counted in parent ${esc(parentHandle)}</span>`:`<span class="badge-unmetered" ${Tf(w.why||"No telemetry recorded.")}>No data</span>`):fmtTok(w.input||0)}</td>
+              <td class="num mono" ${isUn?"":Tf("Uncached input tokens in "+tokPeriod+".")}>${isUn?(parentHandle?`<span class="badge-unmetered" ${Tf(`Tokens counted in parent session ${parentHandle}`)}>counted in parent ${esc(parentHandle)}</span>${parentLink?" "+parentLink:""}`:`<span class="badge-unmetered" ${Tf(w.why||"No telemetry recorded.")}>No data</span>`):fmtTok(w.input||0)}</td>
               <td class="num mono" ${isUn?"":Tf("Output tokens in "+tokPeriod+".")}>${isUn?`<span class="fog">—</span>`:fmtTok(w.output||0)}</td>
               <td class="num mono" ${isUn?"":Tf("Prompt cache creation tokens in "+tokPeriod+".")}>${isUn?`<span class="fog">—</span>`:fmtTok(w.cache_write||0)}</td>
               <td class="num mono" ${isUn?"":Tf(`${fmtTok(w.cache||0)} cached reads (${cPct}% of prompt tokens).`)}>${isUn?`<span class="fog">—</span>`:`${fmtTok(w.cache||0)} <span class="sm ash">(${cPct}%)</span>`}</td>
@@ -3921,6 +3982,7 @@ function apRow(p){
     <td><div class="acts">
       <label ${T(p.goal_status==='set'||p.goal?'Toggle autopilot for this project':'Set a goal first')}><input type="checkbox" class="toggle" ${p.enabled?"checked":""}${paused||(p.goal_status!=="set"&&!p.goal)?" disabled":""} data-ap-toggle="${esc(p.project)}" aria-label="Autopilot"></label>
       <button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-edit="${esc(p.project)}">${isReview?"Review":"Edit"}</button>
+      ${t3Btn(p.thread,"btn","Open in T3",null,p.state)}
       ${send}
     </div></td>
   </tr>`;
@@ -3962,7 +4024,7 @@ function apDrawerAdd(){
   const projOpts=(DATA.projects||[]).map(p=>`<option value="${esc(p.id)}">${esc(p.name)}</option>`).join("");
   return `<h3 class="pp-title">Add project to autopilot</h3>
     <div class="field"><label for="apAddProj">Project</label><select id="apAddProj" class="select">${projOpts}</select></div>
-    <div class="field"><label for="apAddThread">T3 session</label><select id="apAddThread" class="select"></select></div>
+    <div class="field"><label for="apAddThread">T3 session</label><div class="sel-row"><select id="apAddThread" class="select"></select><span id="apAddT3" hidden></span></div></div>
     <div class="field"><label for="apAddGoal">Done criteria (one line)</label>
       <div style="display:flex;gap:8px;align-items:flex-start">
         <input type="text" id="apAddGoal" class="input" style="flex:1;min-width:0" data-initial="" placeholder="e.g. Finish auth token refresh and open PR">
@@ -4025,6 +4087,15 @@ function apFillThreads(pid){
   sel.innerHTML=mine.length||other.length||outside.length||rest.length
     ? (mine.length?"":`<option value="">Choose a session</option>`)+group("This project",mine)+group("Other sessions in this product",other)+group("Sessions outside any product",outside)+group("Sessions in other products",rest)
     : `<option value="">No open T3 session</option>`;
+  apSyncAddT3();
+}
+
+function apSyncAddT3(){
+  const el=$("#apAddT3"),sel=$("#apAddThread");
+  if(!el||!sel)return;
+  const tid=sel.value;
+  el.innerHTML=tid?t3Btn(tid,"btn","Open in T3"):"";
+  el.hidden=!el.innerHTML;
 }
 
 function openApAdd(){apMode="add";apEditing=null;syncApDrawer();}
@@ -8153,7 +8224,7 @@ document.addEventListener("click",e=>{
   const edit=e.target.closest("[data-ap-edit]");if(edit){openApEdit(edit.dataset.apEdit);return}
   const hist=e.target.closest("[data-ap-hist]");if(hist){openApHist(hist.dataset.apHist);return}
   const pv=e.target.closest("[data-ap-pv]");if(pv){apPreview=pv.dataset.apPv;apRefreshPreview();return}
-  const row=e.target.closest("[data-ap-row]");if(row&&!e.target.closest("button,label,input,a")){openApHist(row.dataset.apRow);return}
+  const row=e.target.closest("[data-ap-row]");if(row&&!e.target.closest("button,label,input,a,.tipw")){openApHist(row.dataset.apRow);return}
   const retry=e.target.closest("[data-ap-retry]");if(retry){location.reload();return}
   const closeBtn=e.target.closest("[data-ap-drawer-close]");if(closeBtn){closeApDrawer();return}
   const send=e.target.closest("[data-ap-send]");if(send){apSendNow(send.dataset.apSend);return}
@@ -8210,6 +8281,7 @@ document.addEventListener("keydown",e=>{
 document.addEventListener("change",e=>{
   const rcjs=e.target.closest("[data-rc-job-select]");if(rcjs){if(rcActiveJobId!==rcjs.value)rcFrameIndex=0;rcActiveJobId=rcjs.value;render();return}
   if(e.target.id==="apAddProj"){apFillThreads(e.target.value)}
+  if(e.target.id==="apAddThread"){apSyncAddT3()}
   if(e.target.id==="apAddGoal"||e.target.id==="apEditGoal"){e.target.style.borderColor=""}
   if(e.target.matches("[data-ap-ev]")&&e.target.checked)apPreview=e.target.dataset.apEv;
   if(e.target.matches("[data-ap-ev],#apEditEvery,#apEditWorkers"))apRefreshPreview();

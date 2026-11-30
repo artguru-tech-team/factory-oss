@@ -282,3 +282,24 @@ class ConfigTest(unittest.TestCase):
         store.write(config.CONFIG_REL, {"review": {"ci_creators": "not-a-dict"}})
         with self.assertRaises(store.FactoryError):
             config.review_creators("acme/shop")
+
+    def test_t3_url_validation_and_trailing_slash(self):
+        self.assertIsNone(config.t3_url())
+
+        run_cli("config", "set", "t3.url", "https://t3.example.com/")
+        self.assertEqual(config.t3_url(), "https://t3.example.com")
+
+        config.set_value("t3.url", "  http://127.0.0.1:3773///  ")
+        self.assertEqual(config.t3_url(), "http://127.0.0.1:3773")
+
+        config.set_value("t3.url", "   ")
+        self.assertIsNone(config.t3_url())
+
+        for bad in ("t3.example.com", "ftp://t3.example.com", "javascript:alert(1)", "https://t3.example.com/a b"):
+            config.set_value("t3.url", bad)
+            with self.assertRaises(store.FactoryError):
+                config.t3_url()
+
+        config.set_value("t3.url", "123", as_json=True)
+        with self.assertRaises(store.FactoryError):
+            config.t3_url()

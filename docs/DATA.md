@@ -24,6 +24,7 @@
 | `agents[].t3Status` | none | the T3 run status as T3 wrote it (T3 rows only) | the build warning and `factory doctor` count the `unknown` rows by it, so they agree with the page |
 | `agents[].hc` | typed | role digit (1 thread, 2 delegate, 3 subagent) + the shortest sha1 prefix of the thread id (3+ characters) not already taken, older threads first | unique, and a newer thread never changes an older one's handle |
 | `agents[].thread` | none | the T3 thread id | traceability |
+| `t3` | none | `{"url", "env"}` from config `t3.url` and `environment-id` beside `statev2.sqlite`, or `null` when either is missing (never included in `office-public.json`) | "Open in T3" session links (`<url>/<env>/<thread>`) |
 | `agents[].phase` | the phase index the agent works on | dropped | T3 has no such link, and the page never read it |
 | `tokens` | none | `{window, scannedAt, claudeAll, note}` | the Tokens view says what the counts cover and how old the scan is |
 | `agentRates` | none | `[{provider, model, runs, ok}]`, worst first | the Agents view's 7-day success rate strip (`t3.success_rates`: completed / completed, failed, interrupted or rolled back, over runs finished in 7 days) |

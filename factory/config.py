@@ -1,6 +1,8 @@
 """Configuration in ~/.factory/config.json (or $FACTORY_HOME/config.json)."""
 import json
 import os
+import re
+from urllib.parse import urlparse
 from . import store
 from .store import FactoryError
 
@@ -50,6 +52,22 @@ def review_creators(repo):
                 raise FactoryError(f"review.ci_creators[{k!r}] must be a list of GitHub logins")
             return {x.strip() for x in v if x.strip()}
     return None
+
+
+def t3_url():
+    """Return the configured T3 web URL (config t3.url) with trailing slashes stripped, or None if unset."""
+    raw = get("t3.url")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise FactoryError("t3.url must be a string URL")
+    url = raw.strip().rstrip("/")
+    if not url:
+        return None
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc or re.search(r"[\s\x00-\x1f\x7f]", url):
+        raise FactoryError("t3.url must be an http:// or https:// URL")
+    return url
 
 
 def set_value(key, val_str, as_json=False):

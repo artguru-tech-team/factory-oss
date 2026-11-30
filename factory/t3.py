@@ -50,6 +50,20 @@ def db_path():
     return os.environ.get("FACTORY_T3_DB") or os.path.expanduser("~/.t3/userdata/statev2.sqlite")
 
 
+def environment_id(path=None):
+    """Read the T3 environment id from `environment-id` beside statev2.sqlite, or None if missing/unreadable."""
+    db = path or db_path()
+    env_file = os.path.join(os.path.dirname(db), "environment-id")
+    try:
+        with open(env_file, encoding="utf-8") as f:
+            val = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not val or any(c.isspace() for c in val) or "/" in val:
+        return None
+    return val
+
+
 def connect(path=None):
     path = path or db_path()
     if not os.path.exists(path):
@@ -530,6 +544,9 @@ def thread_attribution_map(con, products, projects):
             "via": via,
             "project": project,
             "parent": hcs.get(parent_tid) if parent_tid else None,
+            "parentThread": parent_tid or None,
+            "gone": bool(t.get("gone")),
+            "parentGone": bool(threads[parent_tid].get("gone")) if parent_tid and parent_tid in threads else None,
         }
     return mapped, hcs
 
