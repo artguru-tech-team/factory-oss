@@ -95,6 +95,10 @@ def _why_line(files):
     return f"Both change {head}" + (f" and {more} more" if more > 0 else "")
 
 
+def _open_build(p):
+    return p.get("kind") == "build" and not p.get("closedAt") and not pm.done(p)
+
+
 def fit_pairs(projects, files_by_pr, dismissed=(), hubs=None):
     """Pure overlap detector across open, non-done build projects of the same product.
 
@@ -107,7 +111,7 @@ def fit_pairs(projects, files_by_pr, dismissed=(), hubs=None):
     files_by_pr = files_by_pr or {}
     by_product = {}
     for p in projects or ():
-        if p.get("kind") != "build" or p.get("closedAt") or pm.done(p):
+        if not _open_build(p):
             continue
         pid = p.get("id")
         prod = p.get("product")
@@ -178,7 +182,7 @@ def _normalize_projects(projects, products):
     out = []
     for p in projects:
         prod = p.get("product")
-        if prod not in products or p.get("kind") != "build" or p.get("closedAt") or pm.done(p):
+        if prod not in products or not _open_build(p):
             continue
         default_repo = (products[prod].get("repos") or [None])[0]
         refs = [sources.pr_key(r, default_repo) for r in _project_pr_refs(p)]
@@ -202,11 +206,7 @@ def _merge_plan_pair(pairs, plan_pair):
             existing["reason"] = reason
             existing["source"] = "both"
         else:
-            asked_id = existing.get("asked")
-            existing.clear()
             existing.update(plan_pair)
-            if asked_id:
-                existing["asked"] = asked_id
     else:
         pairs.append(dict(plan_pair))
 
@@ -227,12 +227,10 @@ def add_plan_pair(a, b, reason, now=None):
         raise FactoryError(f"reason must be at most {REASON_MAX} characters (got {len(reason)})")
 
     by_id = {p.get("id"): p for p in store.projects() if isinstance(p, dict) and p.get("id")}
-    pa = by_id.get(a)
-    if pa is None:
-        raise FactoryError(f"unknown project {a!r}")
-    pb = by_id.get(b)
-    if pb is None:
-        raise FactoryError(f"unknown project {b!r}")
+    for pid in (a, b):
+        if pid not in by_id:
+            raise FactoryError(f"unknown project {pid!r}")
+    pa, pb = by_id[a], by_id[b]
     for pid, proj in ((a, pa), (b, pb)):
         if proj.get("closedAt"):
             raise FactoryError(f"project {pid!r} is closed")
@@ -281,7 +279,7 @@ def plans():
     by_product = {}
     for p in store.projects():
         prod = p.get("product")
-        if prod not in products or p.get("kind") != "build" or p.get("closedAt") or pm.done(p):
+        if prod not in products or not _open_build(p):
             continue
         by_product.setdefault(prod, []).append(p)
 
@@ -302,7 +300,7 @@ def plans():
             refs = []
             for r in _project_pr_refs(p):
                 try:
-                    refs.append(sources.pr_key(r, default_repo) if default_repo or "#" in str(r) else str(r))
+                    refs.append(sources.pr_key(r, default_repo))
                 except FactoryError:
                     refs.append(str(r))
             lines.append(f"  prs: {', '.join(refs) if refs else 'none'}")
