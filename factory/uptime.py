@@ -84,6 +84,12 @@ def _alert_context(msg_text, time_str):
     return short, "\n".join(ctx_lines[:3])
 
 
+def _open_item(mid):
+    """The open inbox item filed for this monitor, or None."""
+    return next((it for it in store.inbox().get("items", [])
+                 if isinstance(it, dict) and it.get("uptime") == mid), None)
+
+
 def handle_alert(payload):
     """Handle one Uptime Kuma webhook payload. Returns (status_code, body)."""
     if isinstance(payload, dict) and {"heartbeat", "monitor"} <= payload.keys() \
@@ -109,11 +115,7 @@ def handle_alert(payload):
         thread = thread.strip() if isinstance(thread, str) and thread.strip() else None
 
         with store.lock("uptime.lock"):
-            box = store.inbox()
-            existing = next(
-                (it for it in box.get("items", []) if isinstance(it, dict) and it.get("uptime") == mid),
-                None,
-            )
+            existing = _open_item(mid)
             if existing:
                 item_id = existing["id"]
                 body = {"ok": True, "item": item_id, "deduped": True}
@@ -139,11 +141,7 @@ def handle_alert(payload):
     # st == 1 (up)
     with store.lock("uptime.lock"):
         with store.lock():
-            box = store.inbox()
-            existing = next(
-                (it for it in box.get("items", []) if isinstance(it, dict) and it.get("uptime") == mid),
-                None,
-            )
+            existing = _open_item(mid)
             closed_id = store.close_item(existing["id"])["id"] if existing else None
         store.append_line(ALERTS_REL, {
             "at": store.now_iso(),
