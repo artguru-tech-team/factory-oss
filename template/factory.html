@@ -124,13 +124,11 @@ main{padding:0 16px 96px;min-width:0}
 .hint-unset code{font:12px var(--mono);background:var(--wash);padding:1px 5px;border-radius:4px;color:var(--mist)}
 
 /* Open in T3 */
-.t3{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap}
 .t3b{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 9px;border-radius:6px;border:1px solid var(--graphite);background:transparent;color:var(--mist);font-size:12px;white-space:nowrap;cursor:pointer;text-decoration:none;flex:none}
 .t3b:hover{background:var(--wash);color:var(--paper)}
 .t3b.ic{width:26px;padding:0;justify-content:center}
 .t3b.dis{opacity:.4;cursor:not-allowed;pointer-events:none}
 .t3b.chip{height:18px;width:18px;border-radius:9999px;border-color:transparent;background:transparent;color:var(--fog);padding:0;justify-content:center;margin-left:-2px}
-.t3b.chip.dis{pointer-events:none}
 .t3p{font-size:11px;color:var(--fog);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
 .t3p:hover{color:var(--paper)}
 .tipw{position:relative;display:inline-flex;flex:none}
@@ -2068,9 +2066,7 @@ const ICON_EXT='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stro
 const t3Open=(tid,rowState)=>{
   if(!tid||rowState==="gone")return false;
   if(rowState&&rowState!=="unknown")return true;
-  if(Array.isArray(DATA.agents)&&DATA.agents.some(a=>a.thread===tid))return true;
-  if(Array.isArray(DATA.autopilot?.sessions)&&DATA.autopilot.sessions.some(s=>s.thread===tid))return true;
-  return false;
+  return (DATA.agents||[]).some(a=>a.thread===tid)||(DATA.autopilot?.sessions||[]).some(s=>s.thread===tid);
 };
 function t3Btn(tid,kind="btn",label="Open in T3",hc=null,rowState=undefined){
   if(!DATA.t3||!DATA.t3.url||!DATA.t3.env||!tid)return "";

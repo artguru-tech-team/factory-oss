@@ -47,6 +47,9 @@ MODEL_ALIASES = {
 }
 
 
+T3_KEYS = ("thread", "parentThread", "gone", "parentGone")  # Open in T3 fields carried to the Tokens table
+
+
 def normalize_model(model):
     if not model:
         return ""
@@ -765,10 +768,7 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                         "model": tinfo["model"] or (ev_list[0]["model"] if ev_list else ""),
                         "project": tinfo["project"],
                         "parent": tinfo.get("parent"),
-                        "thread": tinfo.get("thread"),
-                        "parentThread": tinfo.get("parentThread"),
-                        "gone": tinfo.get("gone"),
-                        "parentGone": tinfo.get("parentGone"),
+                        **{k: tinfo.get(k) for k in T3_KEYS},
                         "sids": set(),
                         "events": [],
                     }
@@ -803,10 +803,7 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                 "model": tagg["model"],
                 "project": tagg["project"],
                 "parent": tagg.get("parent"),
-                "thread": tagg.get("thread"),
-                "parentThread": tagg.get("parentThread"),
-                "gone": tagg.get("gone"),
-                "parentGone": tagg.get("parentGone"),
+                **{k: tagg.get(k) for k in T3_KEYS},
                 "input": inp,
                 "output": out,
                 "cache": cr,
