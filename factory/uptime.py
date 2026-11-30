@@ -1,5 +1,6 @@
 """Uptime Kuma webhook receiver and status-page reader."""
 import json
+import os
 import urllib.parse
 import urllib.request
 
@@ -12,11 +13,13 @@ DOWN_OPTIONS = [
     ["c", "Ignore: false alarm"],
 ]
 TIMEOUT = 5
+MAX_MSG = 2000  # Kuma's message, as kept in the inbox and the log
+MAX_READ = 2 << 20  # bytes read from one status-page response
 
 
 def _http_get(url, timeout=TIMEOUT):
     with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return resp.read()
+        return resp.read(MAX_READ)
 
 
 def _fetch_json(fetch, url):
@@ -25,7 +28,7 @@ def _fetch_json(fetch, url):
         return res
     if hasattr(res, "read"):
         with res:
-            res = res.read()
+            res = res.read(MAX_READ)
     if isinstance(res, (bytes, bytearray)):
         res = res.decode("utf-8")
     if isinstance(res, str):
@@ -33,8 +36,16 @@ def _fetch_json(fetch, url):
     raise ValueError(f"unexpected response type {type(res).__name__}")
 
 
+def _text(v):
+    """A Kuma string field, capped; anything else (null, a number) becomes ""."""
+    s = v.strip() if isinstance(v, str) else ""
+    return s if len(s) <= MAX_MSG else s[:MAX_MSG] + " [cut]"
+
+
 def _validate_alert(payload):
-    """Validate an Uptime Kuma webhook dict. Returns (clean_fields, error_msg)."""
+    """Check the fields the handler uses: heartbeat.status, monitor.id, monitor.name.
+    Other fields are read leniently, so a new Kuma field type never loses a page.
+    Returns (clean_fields, error_msg)."""
     if not isinstance(payload, dict):
         return None, "expected a JSON object"
     hb = payload.get("heartbeat")
@@ -50,24 +61,12 @@ def _validate_alert(payload):
     mname = mon.get("name")
     if not isinstance(mname, str) or not mname.strip():
         return None, "monitor.name must be a non-empty string"
-    for field, val in (
-        ("heartbeat.msg", hb.get("msg")),
-        ("heartbeat.time", hb.get("time")),
-        ("monitor.url", mon.get("url")),
-        ("msg", payload.get("msg")),
-    ):
-        if val is not None and not isinstance(val, str):
-            return None, f"{field} must be a string"
-    ping = hb.get("ping")
-    if ping is not None and (isinstance(ping, bool) or not isinstance(ping, (int, float))):
-        return None, "heartbeat.ping must be a number or null"
-    msg_text = (hb.get("msg") or "").strip() or (payload.get("msg") or "").strip()
     return {
         "status": st,
         "id": mid,
-        "name": " ".join(mname.split()),
-        "msg": msg_text,
-        "time": (hb.get("time") or "").strip(),
+        "name": " ".join(mname.split())[:200],
+        "msg": _text(hb.get("msg")) or _text(payload.get("msg")),
+        "time": _text(hb.get("time"))[:40],
     }, None
 
 
@@ -85,81 +84,91 @@ def _alert_context(msg_text, time_str):
 
 
 def _open_item(mid):
-    """The open inbox item filed for this monitor, or None."""
+    """The open inbox item filed for this monitor, or None. The caller holds store.lock()."""
     return next((it for it in store.inbox().get("items", [])
                  if isinstance(it, dict) and it.get("uptime") == mid), None)
 
 
+def _log(mid, name, st, msg, item):
+    store.append_line(ALERTS_REL, {"at": store.now_iso(), "monitor": mid, "name": name,
+                                   "status": st, "msg": msg, "item": item})
+
+
 def handle_alert(payload):
     """Handle one Uptime Kuma webhook payload. Returns (status_code, body)."""
-    if isinstance(payload, dict) and {"heartbeat", "monitor"} <= payload.keys() \
-            and payload["heartbeat"] is None and payload["monitor"] is None:
-        return 200, {"ok": True, "ignored": True}  # Kuma's "Test" button sends no heartbeat or monitor
+    if isinstance(payload, dict) and payload.get("heartbeat") is None and "heartbeat" in payload:
+        # Kuma's Test button and its certificate-expiry warnings carry no heartbeat: log them, file nothing
+        mon = payload.get("monitor") if isinstance(payload.get("monitor"), dict) else {}
+        mid = mon.get("id") if type(mon.get("id")) is int else None
+        _log(mid, _text(mon.get("name"))[:200], None, _text(payload.get("msg")), None)
+        return 200, {"ok": True, "ignored": True}
     fields, err = _validate_alert(payload)
     if err:
         return 400, {"error": err}
 
-    st = fields["status"]
+    st, mid, mname = fields["status"], fields["id"], fields["name"]
     if st in (2, 3):
         return 200, {"ok": True, "ignored": True, "status": st}
 
-    mid = fields["id"]
-    mname = fields["name"]
-
-    if st == 0:
-        project = config.get("uptime.project")
-        if not isinstance(project, str) or not project.strip():
-            return 503, {"error": "uptime.project is not configured"}
-        project = project.strip()
-        thread = config.get("uptime.thread")
-        thread = thread.strip() if isinstance(thread, str) and thread.strip() else None
-
-        with store.lock("uptime.lock"):
-            existing = _open_item(mid)
-            if existing:
-                item_id = existing["id"]
-                body = {"ok": True, "item": item_id, "deduped": True}
-            else:
-                title = f"Down: {mname}"[:80]
-                short, context = _alert_context(fields["msg"], fields["time"])
-                item = store.add_ask_item(
-                    project, "urgent", title, short, context, DOWN_OPTIONS,
-                    "a", "fastest way back up", "uptime", thread, extra={"uptime": mid},
-                )
-                item_id = item["id"]
-                body = {"ok": True, "item": item_id}
-            store.append_line(ALERTS_REL, {
-                "at": store.now_iso(),
-                "monitor": mid,
-                "name": mname,
-                "status": 0,
-                "msg": fields["msg"],
-                "item": item_id,
-            })
-        return 200, body
-
-    # st == 1 (up)
-    with store.lock("uptime.lock"):
+    if st == 1:
         with store.lock():
             existing = _open_item(mid)
             closed_id = store.close_item(existing["id"])["id"] if existing else None
-        store.append_line(ALERTS_REL, {
-            "at": store.now_iso(),
-            "monitor": mid,
-            "name": mname,
-            "status": 1,
-            "msg": fields["msg"],
-            "item": closed_id,
-        })
-    return 200, {"ok": True, "item": closed_id}
+        _log(mid, mname, 1, fields["msg"], closed_id)
+        return 200, {"ok": True, "item": closed_id}
+
+    project = config.get("uptime.project")
+    project = project.strip() if isinstance(project, str) else ""
+    if not project:
+        return 503, {"error": "uptime.project is not configured"}
+    try:
+        hidden = store.why_hidden(store.find_project(project))
+    except store.FactoryError:
+        return 503, {"error": f"uptime.project names no project: {project!r}"}
+    if hidden:  # the page would drop its items
+        return 503, {"error": f"uptime.project {project!r} is not on the page: {hidden}"}
+    thread = config.get("uptime.thread")
+    thread = thread.strip() if isinstance(thread, str) and thread.strip() else None
+
+    # read and insert under one lock, so a resolve in between cannot swallow this down
+    with store.lock():
+        existing = _open_item(mid)
+        if existing:
+            item_id, body = existing["id"], {"ok": True, "item": existing["id"], "deduped": True}
+        else:
+            short, context = _alert_context(fields["msg"], fields["time"])
+            item_id = store.insert_ask_item(
+                project, "urgent", f"Down: {mname}"[:80], short, context, DOWN_OPTIONS,
+                "a", "fastest way back up", "uptime", thread, extra={"uptime": mid},
+            )["id"]
+            body = {"ok": True, "item": item_id}
+    _log(mid, mname, 0, fields["msg"], item_id)
+    return 200, body
 
 
 def recent_alerts(n=20):
-    """Return up to n recent alerts from uptime.jsonl, newest first."""
+    """Up to n recent alerts from uptime.jsonl, newest first. Reads only the file's tail
+    and skips a torn or foreign line, so one bad write never hides the others."""
     if n <= 0:
         return []
-    rows = store.read_lines(ALERTS_REL)
-    return list(reversed(rows))[:n]
+    try:
+        with open(store.path(ALERTS_REL), "rb") as f:
+            f.seek(0, os.SEEK_END)
+            f.seek(max(0, f.tell() - 256 * 1024))
+            tail = f.read().decode("utf-8", "replace").splitlines()
+    except FileNotFoundError:
+        return []
+    out = []
+    for line in reversed(tail):
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            out.append(row)
+            if len(out) == n:
+                break
+    return out
 
 
 def status(fetch=None):
@@ -170,8 +179,11 @@ def status(fetch=None):
     except Exception as e:
         return {"configured": True, "error": str(e) or type(e).__name__, "groups": []}
 
-    url = raw_url.strip().rstrip("/") if isinstance(raw_url, str) else ""
-    slug = raw_slug.strip().strip("/") if isinstance(raw_slug, str) else ""
+    for key, v in (("uptime.url", raw_url), ("uptime.status_page", raw_slug)):
+        if v is not None and not isinstance(v, str):
+            return {"configured": True, "error": f"{key} must be a string", "groups": []}
+    url = (raw_url or "").strip().rstrip("/")
+    slug = (raw_slug or "").strip().strip("/")
     if not url or not slug:
         return {"configured": False, "error": None, "groups": []}
     if not url.startswith(("http://", "https://")):
@@ -215,7 +227,8 @@ def status(fetch=None):
                 monitors.append({
                     "id": mid,
                     "name": str(m.get("name") or ""),
-                    "status": newest.get("status"),
+                    "status": newest.get("status") if newest.get("status") in (0, 1, 2, 3)
+                    and type(newest.get("status")) is int else None,
                     "ping": newest.get("ping"),
                     "uptime24": u24 if isinstance(u24, (int, float)) and not isinstance(u24, bool) else None,
                     "msg": newest.get("msg"),

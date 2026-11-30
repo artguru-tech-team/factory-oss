@@ -7664,12 +7664,13 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
     const allMon=groups.flatMap(g=>Array.isArray(g.monitors)?g.monitors:[]);
     const total=allMon.length,upCount=allMon.filter(m=>m.status===1).length,downCount=allMon.filter(m=>m.status===0).length;
     const pings=allMon.map(m=>m.ping).filter(v=>typeof v==="number"&&isFinite(v));
-    const healthPct=total?Math.round(100*upCount/total)+"%":"—";
-    const healthSub=total===0?"No monitors":downCount===0?`<span style="color:var(--green)">All systems operational</span>`:`<span style="color:var(--red)" ${Tf("Monitors currently in DOWN state.")}>${downCount} down</span>`;
+    const known=upCount+downCount,other=total-known;
+    const healthPct=known?Math.round(100*upCount/known)+"%":"—";
+    const healthSub=total===0?"No monitors":known===0?`<span class="fog" ${Tf("No monitor is up or down yet: all pending, in maintenance or without a heartbeat.")}>${other} pending or paused</span>`:downCount===0?`<span style="color:var(--green)">All systems operational</span>${other?` <span class="fog" ${Tf("Pending, in maintenance or without a heartbeat: left out of the percentage.")}>· ${other} pending or paused</span>`:""}`:`<span style="color:var(--red)" ${Tf("Monitors currently in DOWN state.")}>${downCount} down</span>`;
     const avgPing=pings.length?Math.round(pings.reduce((a,b)=>a+b,0)/pings.length)+" ms":"—";
     const pingSub=pings.length?`<span ${Tf("Monitors with a recorded latency ping.")}>across ${pings.length} monitor${pings.length===1?"":"s"}</span>`:"No ping data";
     const tiles=`<div class="up-kpis">
-      <div class="tok-kpi"><div class="lbl">Overall health</div><div class="val" ${Tf("Percentage of monitors currently up.")}>${healthPct}</div><div class="sub">${healthSub}</div></div>
+      <div class="tok-kpi"><div class="lbl">Overall health</div><div class="val" ${Tf("Monitors up, out of those up or down. Pending, maintenance and monitors without a heartbeat are left out.")}>${healthPct}</div><div class="sub">${healthSub}</div></div>
       <div class="tok-kpi"><div class="lbl">Active monitors</div><div class="val" ${Tf("Total monitors across all product groups.")}>${total}</div><div class="sub" ${Tf("Number of product groups on the status page.")}>${groups.length} group${groups.length===1?"":"s"}</div></div>
       <div class="tok-kpi"><div class="lbl">Avg response time</div><div class="val" ${Tf("Mean response latency over monitors with a ping.")}>${avgPing}</div><div class="sub">${pingSub}</div></div>
     </div>`;
@@ -7689,11 +7690,12 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
   const alerts=Array.isArray(up.alerts)?up.alerts:[];
   const openIds=new Set((DATA.levers||[]).map(l=>l.id));
   const alertsBody=alerts.length?`<div class="box" style="padding:0;overflow:auto"><table class="tbl stack"><thead><tr><th>Time</th><th>Monitor</th><th>Event</th><th>Inbox</th></tr></thead><tbody>${alerts.map(a=>{
-    const isDown=a.status===0||a.status==="down";
-    const evTip=(isDown?"Uptime Kuma reported monitor down.":"Uptime Kuma reported monitor recovered.")+(a.msg?" "+a.msg:"");
-    const stBadge=`<span class="badge" style="${isDown?"color:var(--red);background:rgba(235,87,87,.14)":"color:var(--green);background:rgba(39,166,68,.12)"}" ${Tf(evTip)}>${isDown?"Down":"Recovered"}</span>`;
+    const [ev,evCss,evTip0]=a.status===0?["Down","color:var(--red);background:rgba(235,87,87,.14)","Uptime Kuma reported the monitor down."]
+      :a.status===1?["Recovered","color:var(--green);background:rgba(39,166,68,.12)","Uptime Kuma reported the monitor recovered."]
+      :["Notice","color:var(--fog);background:var(--wash)","A Kuma message without a heartbeat: its Test button or a certificate warning."];
+    const stBadge=`<span class="badge" style="${evCss}" ${Tf(evTip0+(a.msg?" "+a.msg:""))}>${ev}</span>`;
     const when=a.at?`<span class="mono fog" ${Tf("UTC timestamp when the alert webhook arrived.")}>${esc(svWhen(a.at))} (${ago(a.at)} ago)</span>`:"—";
-    const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:"—"))}</span>`;
+    const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:a.status==null&&a.msg?a.msg.slice(0,60):"—"))}</span>`;
     const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="#/all/inbox/waiting" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Inbox > Waiting.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="#/all/inbox/history" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Inbox > History.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
     return `<tr><td>${when}</td><td>${mName}</td><td>${stBadge}</td><td>${itemCell}</td></tr>`;
   }).join("")}</tbody></table></div>`:`<div class="box"><p class="fog" style="font-size:13px;margin:0">No alerts yet.</p></div>`;

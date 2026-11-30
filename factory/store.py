@@ -296,15 +296,21 @@ def inbox():
 def add_ask_item(project, kind, title, short, context, options, reco, why, sender, thread, at=None, extra=None):
     """Insert one open inbox item (under store.lock()): the shared write path for every ask."""
     with lock():
-        box = inbox()
-        box["seq"] += 1
-        item = {"id": ("a" if kind == "action" else "d") + str(box["seq"]), "project": project, "kind": kind,
-                "title": title, "short": short, "from": sender, "thread": thread, "at": at or now_iso(),
-                "context": context, "options": options, "reco": reco, "why": why}
-        if isinstance(extra, dict):
-            item.update(extra)
-        box["items"].append(item)
-        write("inbox.json", box)
+        return insert_ask_item(project, kind, title, short, context, options, reco, why, sender, thread, at, extra)
+
+
+def insert_ask_item(project, kind, title, short, context, options, reco, why, sender, thread, at=None, extra=None):
+    """add_ask_item for a caller that already holds store.lock() (it is not reentrant).
+    extra adds keys; it never replaces a core one."""
+    box = inbox()
+    box["seq"] += 1
+    item = {"id": ("a" if kind == "action" else "d") + str(box["seq"]), "project": project, "kind": kind,
+            "title": title, "short": short, "from": sender, "thread": thread, "at": at or now_iso(),
+            "context": context, "options": options, "reco": reco, "why": why}
+    for k, v in (extra or {}).items():
+        item.setdefault(k, v)
+    box["items"].append(item)
+    write("inbox.json", box)
     return item
 
 

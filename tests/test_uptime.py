@@ -24,12 +24,55 @@ class UptimeAlertTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
         config.set_value("uptime.project", "acme-run")
+        store.save_project({"id": "acme-run", "product": "acme", "name": "Acme run", "kind": "build",
+                            "phases": [{"name": "Run", "total": 1, "merged": 0}]})
 
-    def test_kuma_test_notification_is_ignored(self):
+    def test_notice_without_heartbeat_is_logged_not_filed(self):
+        # Kuma's Test button and certificate warnings send heartbeat null
         code, body = uptime.handle_alert({"heartbeat": None, "monitor": None, "msg": "Testing"})
         self.assertEqual((code, body.get("ignored")), (200, True))
         self.assertEqual(store.inbox()["items"], [])
-        self.assertEqual(uptime.recent_alerts(), [])
+        [row] = uptime.recent_alerts()
+        self.assertEqual((row["status"], row["msg"], row["item"]), (None, "Testing", None))
+
+    def test_unused_fields_of_any_type_still_file_the_down(self):
+        code, body = uptime.handle_alert({
+            "heartbeat": {"status": 0, "msg": 123, "ping": "fast", "time": None},
+            "monitor": {"id": 1, "name": "X", "url": 99}, "msg": ["odd"]})
+        self.assertEqual(code, 200)
+        self.assertEqual(store.inbox()["items"][0]["uptime"], 1)
+
+    def test_long_message_is_capped(self):
+        uptime.handle_alert(_kuma_payload(status=0, monitor_id=1, msg="X" * 60000))
+        it = store.inbox()["items"][0]
+        self.assertLess(len(it["context"]), 2100)
+        self.assertLess(len(uptime.recent_alerts()[0]["msg"]), 2100)
+
+    def test_unknown_project_returns_503_and_files_nothing(self):
+        config.set_value("uptime.project", "no-such")
+        code, body = uptime.handle_alert(_kuma_payload(status=0, monitor_id=1))
+        self.assertEqual(code, 503)
+        self.assertIn("no-such", body["error"])
+        self.assertEqual(store.inbox()["items"], [])
+
+    def test_project_hidden_from_the_page_returns_503(self):
+        store.save_project({"id": "acme-new", "product": "acme", "name": "New", "kind": "build", "phases": []})
+        config.set_value("uptime.project", "acme-new")
+        code, body = uptime.handle_alert(_kuma_payload(status=0, monitor_id=1))
+        self.assertEqual(code, 503)
+        self.assertIn("not on the page", body["error"])
+
+    def test_torn_line_skipped_not_fatal(self):
+        uptime.handle_alert(_kuma_payload(status=0, monitor_id=1))
+        with open(store.path("uptime.jsonl"), "a") as f:
+            f.write('{"at": "2026-11-30T12:0')
+        self.assertEqual([r["monitor"] for r in uptime.recent_alerts()], [1])
+
+    def test_extra_never_replaces_a_core_key(self):
+        it = store.add_ask_item("acme-run", "urgent", "t", "s", "c", [], "a", "w", "me", None,
+                                extra={"id": "x9", "uptime": 5})
+        self.assertNotEqual(it["id"], "x9")
+        self.assertEqual(it["uptime"], 5)
 
     def test_down_creates_one_urgent_item_with_uptime_id(self):
         config.set_value("uptime.thread", "t-ops")
@@ -113,10 +156,6 @@ class UptimeAlertTest(unittest.TestCase):
             {"heartbeat": {"status": 0}, "monitor": {"id": "1", "name": "X"}},
             {"heartbeat": {"status": 0}, "monitor": {"id": True, "name": "X"}},
             {"heartbeat": {"status": 0}, "monitor": {"id": 1, "name": ""}},
-            {"heartbeat": {"status": 0, "msg": 123}, "monitor": {"id": 1, "name": "X"}},
-            {"heartbeat": {"status": 0, "ping": "fast"}, "monitor": {"id": 1, "name": "X"}},
-            {"heartbeat": {"status": 0, "ping": False}, "monitor": {"id": 1, "name": "X"}},
-            {"heartbeat": {"status": 0}, "monitor": {"id": 1, "name": "X", "url": 99}},
         ]
         for bad in bad_payloads:
             code, body = uptime.handle_alert(bad)
@@ -153,6 +192,20 @@ class UptimeStatusTest(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+
+    def test_non_string_config_is_an_error_not_unconfigured(self):
+        config.set_value("uptime.url", "https://status.example.com")
+        config.set_value("uptime.status_page", 5)
+        st = uptime.status(fetch=lambda *a, **k: self.fail("no fetch"))
+        self.assertEqual((st["configured"], st["error"]), (True, "uptime.status_page must be a string"))
+
+    def test_unknown_heartbeat_status_becomes_none(self):
+        config.set_value("uptime.url", "https://status.example.com")
+        config.set_value("uptime.status_page", "acme")
+        docs = {"/api/status-page/acme": {"publicGroupList": [{"name": "G", "monitorList": [{"id": 1, "name": "M"}]}]},
+                "/api/status-page/heartbeat/acme": {"heartbeatList": {"1": [{"status": "up"}]}, "uptimeList": {}}}
+        st = uptime.status(fetch=lambda url, timeout: docs[url.split("example.com")[1]])
+        self.assertIsNone(st["groups"][0]["monitors"][0]["status"])
 
     def test_unconfigured_returns_configured_false(self):
         st = uptime.status()

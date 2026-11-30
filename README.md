@@ -84,7 +84,7 @@ A guard protects against development checkouts writing live state: when running 
 | `assign-pending.json` | new-agent asks sent to the dispatcher: `{project: {provider, at, msgId}}`, shown as "starting" until `factory agent assign` answers, dropped after 24 h |
 | `tokens-cache.json` | token event cache, 30 days, mode 600, safe to delete, rebuilt on the next build |
 | `machines.json` | registered machines pushing agent telemetry: `{id: {label, tokenHash, createdAt, lastPushAt, agents}}` |
-| `uptime.jsonl` | handled Uptime Kuma down/up webhook alerts, one JSON line each (`{at, monitor, name, status, msg, item}`) |
+| `uptime.jsonl` | Uptime Kuma webhook alerts, one JSON line each (`{at, monitor, name, status, msg, item}`; status 0 down, 1 up, null for a notice such as the Test button); the page reads the newest 20, safe to delete |
 | `site/factory.html` | the built page |
 | `site/office.json` | the office data feed |
 | `site/office.html` | the installed office page |
@@ -406,7 +406,7 @@ factory key rotate                      # replaces .key with a new random key (m
 
 ### Uptime alerts and status page
 
-`POST /api/alerts` accepts Uptime Kuma webhook JSON bodies (`heartbeat` and `monitor` objects). A down event (`status: 0`) opens one urgent inbox item under `uptime.project` (deduped while open, returns 503 if `uptime.project` is unset); an up event (`status: 1`) closes that open item; pending (`2`) and maintenance (`3`) return 200 and are ignored. Every handled down or up alert appends a line to `uptime.jsonl`. Through the Cloudflare tunnel, `POST /api/alerts` accepts a Cloudflare Access service token (local requests still use `?k=`).
+`POST /api/alerts` accepts Uptime Kuma webhook JSON bodies (`heartbeat` and `monitor` objects). A down event (`status: 0`) opens one urgent inbox item under `uptime.project` (deduped while open, returns 503 if `uptime.project` is unset or names a project the page does not show); an up event (`status: 1`) closes that open item; pending (`2`) and maintenance (`3`) return 200 and are ignored. Every handled down or up alert appends a line to `uptime.jsonl`. A body with `heartbeat: null` (the Test button, a certificate warning) is logged there and files nothing. Through the Cloudflare tunnel, `POST /api/alerts` accepts a Cloudflare Access service token (local requests still use `?k=`).
 
 To wire Uptime Kuma:
 1. Set the config keys (`uptime.project` is required for alerts; `uptime.url` and `uptime.status_page` power Health > Uptime):

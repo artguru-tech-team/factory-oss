@@ -118,6 +118,8 @@ class ServerTest(unittest.TestCase):
 
     def test_alerts_with_key_and_service_token(self):
         config.set_value("uptime.project", "ds")
+        store.save_project({"id": "ds", "product": "acme", "name": "DS", "kind": "build",
+                            "phases": [{"name": "Run", "total": 1, "merged": 0}]})
         payload = {
             "heartbeat": {"status": 0, "msg": "502 Bad Gateway", "time": "2026-11-30 12:00:00", "ping": None},
             "monitor": {"id": 5, "name": "Acme Web", "url": "https://acme.example.com"},
