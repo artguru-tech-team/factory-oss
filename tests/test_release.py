@@ -138,6 +138,38 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("repo", err)
 
+    def test_product_set_repo_move_clears_old_pr_numbers(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        with store.lock():
+            st = release.release()
+            st["shipped_prs"]["app"] = [12, 13]
+            st["queue_asked"]["app"] = ["acme/app#12"]
+            st["queue"] = {"at": "x", "products": {"app": {"prs": []}}}
+            release.save_release(st)
+        self.ok("release", "product", "set", "app", "--repo", "ACME/App")  # same repo, other case
+        self.assertEqual(release.release()["shipped_prs"]["app"], [12, 13])
+        self.ok("release", "product", "set", "app", "--repo", "acme/new-app")
+        st = release.release()
+        self.assertNotIn("app", st["shipped_prs"])
+        self.assertNotIn("app", st["queue_asked"])
+        self.assertNotIn("app", st["queue"]["products"])
+
+    def test_repo_used_by_another_product_refused(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        self.ok("release", "product", "add", "web", "--repo", "acme/web", "--flow", "release-branch", "--project", "p")
+        code, _, err = run("release", "product", "set", "web", "--repo", "Acme/App")
+        self.assertNotEqual(code, 0)
+        self.assertIn("already used", err)
+        code, _, err = run("release", "product", "add", "other", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        self.assertNotEqual(code, 0)
+
+    def test_repo_with_newline_or_dot_segment_refused(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        for bad in ("acme/app\n", "../..", "acme/..", "acme/app/x"):
+            code, _, _ = run("release", "product", "set", "app", "--repo", bad)
+            self.assertNotEqual(code, 0, bad)
+        self.assertEqual(release.release()["products"]["app"]["repo"], "acme/app")
+
     def test_product_set_yellow_path(self):
         self.ok(
             "release", "product", "add", "app",
@@ -963,6 +995,13 @@ class ReleaseScoreTest(unittest.TestCase):
         self.assertEqual(color, "red")
         self.assertIn("migration", reasons)
 
+    def test_yellow_path_never_relaxes_migration_or_money(self):
+        pr = make_pr(5, files=["libs/db/prisma/migrations/0001_x/migration.sql", "src/payment.py", "tests/t.py"])
+        color, reasons = release.score_pr(pr, yellow_paths=["*"])
+        self.assertEqual(color, "red")
+        self.assertIn("migration", reasons)
+        self.assertIn("money path", reasons)
+
     def test_big_diff_is_yellow(self):
         pr_401 = {
             "number": 3,
@@ -1613,6 +1652,17 @@ class ReleasePlanTest(unittest.TestCase):
         code, obj, err = run(*argv)
         self.assertEqual(code, 0, err)
         return obj
+
+    def test_plan_scores_with_product_yellow_paths(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        self.ok("release", "product", "set", "app", "--mode", "live", "--yellow-path", ".github/workflows/**")
+        pr = make_pr(7, files=[".github/workflows/ci.yml", "tests/test_x.py"])
+        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+             mock.patch("factory.release.ci_green", return_value=True), \
+             mock.patch("factory.relay.enqueue_message"):
+            verdicts = release.plan(now=self.mon)
+        self.assertEqual(verdicts["app"]["verdict"], "ship-all")
+        self.assertEqual(pr["color"], "yellow")
 
     def test_plan_relays_live_ship_verdict(self):
         self.ok(

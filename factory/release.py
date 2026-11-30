@@ -115,8 +115,10 @@ def score_pr(
                 continue
             # A built-in red kind that also matches a product yellow path is
             # yellow instead of red; explicit red_paths still win (see below).
-            yellow_glob = next((p for p in yellow_paths if _match_glob(f, p)), None)
-            if yellow_glob is not None:
+            # Only infra (CI and deploy config) can be relaxed: a broad glob must never
+            # hide a migration, money or auth change.
+            yellow_glob = kind == "infra" and next((p for p in yellow_paths if _match_glob(f, p)), None)
+            if yellow_glob:
                 _add(yellow_reasons, f"{kind} (yellow path {yellow_glob})")
             else:
                 _add(red_reasons, kind)
@@ -354,11 +356,23 @@ def _apply_meta(cur, a):
         comms["feature_emails"] = fe == "on"
 
 
+_REPO_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", re.ASCII)
+
+
+def _check_repo(data, repo: str, name: str) -> None:
+    if not _REPO_RE.fullmatch(repo) or any(part in (".", "..") for part in repo.split("/")):
+        raise FactoryError(f"--repo must be OWNER/REPO (for example acme/app), got {repo!r}")
+    for other, prod in data["products"].items():
+        if other != name and prod.get("repo", "").lower() == repo.lower():
+            raise FactoryError(f"repo {repo} is already used by product {other!r}")
+
+
 def product_add(a):
     with store.lock():
         data = release()
         if a.name in data["products"]:
             raise FactoryError(f"product {a.name!r} already exists")
+        _check_repo(data, a.repo, a.name)
         if a.flow not in ALLOWED_FLOWS:
             raise FactoryError(f"unknown flow {a.flow!r} (choose from {', '.join(ALLOWED_FLOWS)})")
         red_paths = list(a.red_path) if getattr(a, "red_path", None) else []
@@ -392,10 +406,12 @@ def product_set(a):
                 raise FactoryError(f"unknown mode {a.mode!r} (choose from {', '.join(ALLOWED_MODES)})")
             cur["mode"] = a.mode
         if getattr(a, "repo", None) is not None:
-            if not re.match(r"^[\w.-]+/[\w.-]+$", a.repo):
-                raise FactoryError(
-                    f"--repo must be OWNER/REPO (for example acme/app), got {a.repo!r}"
-                )
+            _check_repo(data, a.repo, a.name)
+            if a.repo.lower() != cur["repo"].lower():
+                # PR numbers restart in the new repo: drop state that holds the old repo's numbers.
+                data["shipped_prs"].pop(a.name, None)
+                data["queue_asked"].pop(a.name, None)
+                ((data.get("queue") or {}).get("products") or {}).pop(a.name, None)
             cur["repo"] = a.repo
         if getattr(a, "red_path", None) is not None:
             cur["red_paths"] = list(a.red_path)
