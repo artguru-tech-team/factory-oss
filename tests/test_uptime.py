@@ -25,6 +25,12 @@ class UptimeAlertTest(unittest.TestCase):
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
         config.set_value("uptime.project", "acme-run")
 
+    def test_kuma_test_notification_is_ignored(self):
+        code, body = uptime.handle_alert({"heartbeat": None, "monitor": None, "msg": "Testing"})
+        self.assertEqual((code, body.get("ignored")), (200, True))
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual(uptime.recent_alerts(), [])
+
     def test_down_creates_one_urgent_item_with_uptime_id(self):
         config.set_value("uptime.thread", "t-ops")
         code, body = uptime.handle_alert(_kuma_payload(status=0, monitor_id=7, name="Acme API",

@@ -86,6 +86,9 @@ def _alert_context(msg_text, time_str):
 
 def handle_alert(payload):
     """Handle one Uptime Kuma webhook payload. Returns (status_code, body)."""
+    if isinstance(payload, dict) and {"heartbeat", "monitor"} <= payload.keys() \
+            and payload["heartbeat"] is None and payload["monitor"] is None:
+        return 200, {"ok": True, "ignored": True}  # Kuma's "Test" button sends no heartbeat or monitor
     fields, err = _validate_alert(payload)
     if err:
         return 400, {"error": err}
