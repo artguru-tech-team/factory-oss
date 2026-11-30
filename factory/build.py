@@ -619,8 +619,18 @@ def collect(now=None):
     except Exception as e:  # a malformed phase must cost the PM badge, not the whole page
         warnings.append(f"product manager: {e}")
         pm_total = 0
-    return {
+    t3_url = None
+    try:
+        t3_url = config.t3_url()
+    except FactoryError as e:
+        warnings.append(f"t3.url: {e}")
+    t3_env = t3.environment_id()
+    if t3_url and not t3_env and os.path.exists(t3.db_path()):
+        warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {t3.db_path()}")
+    t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
+    data = {
         "builtAt": iso(now),
+        "t3": t3_cfg,
         "assign": assign_block,
         "products": {k: {"name": v.get("name", k)} for k, v in products.items()},
         "productRepos": {k: list(v.get("repos") or []) for k, v in products.items()},
@@ -648,6 +658,26 @@ def collect(now=None):
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
+    if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
+        try:
+            t3_cfg["closed"] = t3.closed_threads(_thread_ids(data))
+        except Exception as e:  # T3 unreadable: grey nothing out, but say why
+            t3_cfg["closed"] = []
+            data["warnings"].append(f"Open in T3: cannot read T3 to find closed sessions: {e}")
+    return data
+
+
+def _thread_ids(obj):
+    """Every T3 thread id the page data names (values of "thread" and "parentThread" keys)."""
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            if k in ("thread", "parentThread") and isinstance(v, str) and v:
+                yield v
+            else:
+                yield from _thread_ids(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            yield from _thread_ids(v)
 
 
 def public_view(data):
@@ -658,7 +688,9 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    return {**data, "products": {k: v for k, v in data.get("products", {}).items() if k in allowed}}
+    out = {k: v for k, v in data.items() if k != "t3"}
+    out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
+    return out
 
 
 def render(data):

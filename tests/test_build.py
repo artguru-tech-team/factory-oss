@@ -87,6 +87,64 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(d["effort"]["pool"], 12)
         self.assertIn("summary", d["projectCosts"])
         self.assertIn("projects", d["projectCosts"])
+        self.assertIsNone(d["t3"])
+
+    def test_t3_config_null_vs_set_and_not_in_public_data(self):
+        from factory import config
+        env_file = os.path.join(self.tmp.name, "environment-id")
+        db_file = os.path.join(self.tmp.name, "statev2-t3.sqlite")
+
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db_file}):
+            # No T3 at all -> None, and no warning (factory without T3 installed)
+            d_none = build.collect(NOW)
+            self.assertIsNone(d_none["t3"])
+            self.assertFalse(any("environment id" in w for w in d_none["warnings"]))
+
+            # T3 db present but no environment id -> None, with a warning naming it
+            open(db_file, "w").close()
+            d_noenv = build.collect(NOW)
+            self.assertIsNone(d_noenv["t3"])
+            self.assertTrue(any("environment id" in w for w in d_noenv["warnings"]))
+
+            # Environment id and no t3.url -> T3's hosted link page by default
+            with open(env_file, "w", encoding="utf-8") as f:
+                f.write("env-1234\n")
+            with mock.patch.object(build.t3, "closed_threads", return_value=[]):
+                self.assertEqual(build.collect(NOW)["t3"]["url"], "https://app.t3.codes")
+
+            # Both set -> dict with stripped URL and env, and NOT in public feed
+            config.set_value("t3.url", "https://t3.example.com/")
+            config.set_value("office.publicProducts", '["bk"]', as_json=True)
+            config.set_value("office.hiddenProjects", '[]', as_json=True)
+            with mock.patch.object(build.t3, "closed_threads", return_value=["thr-x"]) as closed:
+                d = build.collect(NOW)
+            self.assertEqual(d["t3"], {"url": "https://t3.example.com", "env": "env-1234", "closed": ["thr-x"]})
+            self.assertEqual(list(build._thread_ids({"levers": [{"thread": "a"}, {"thread": None}],
+                                                     "x": {"rows": [{"parentThread": "b", "thread": "c"}]}})),
+                             ["a", "b", "c"])
+            closed.assert_called_once()
+            with mock.patch.object(build.t3, "closed_threads", side_effect=OSError("db gone")):
+                d_err = build.collect(NOW)
+            self.assertEqual(d_err["t3"]["closed"], [])
+            self.assertTrue(any("closed sessions" in w for w in d_err["warnings"]))
+
+            pub_in = build.public_view(d)
+            self.assertNotIn("t3", pub_in)
+
+            build.render(d)
+            pub_out = store.read(os.path.join("site-public", "office-public.json"), {})
+            self.assertNotIn("t3", pub_out)
+            self.assertNotIn("t3.example.com", json.dumps(pub_out))
+            self.assertNotIn("env-1234", json.dumps(pub_out))
+
+            office_out = store.read(os.path.join("site", "office.json"), {})
+            self.assertNotIn("t3", office_out)
+
+            # Invalid t3.url warns and falls back to None instead of crashing build
+            config.set_value("t3.url", "ftp://bad.example.com")
+            d_bad = build.collect(NOW)
+            self.assertIsNone(d_bad["t3"])
+            self.assertTrue(any("t3.url:" in w for w in d_bad["warnings"]))
 
     def test_collect_mocks_thread_handles_without_reading_t3_db(self):
         with mock.patch.object(t3, "thread_handles", return_value={"thread-custom": "1ABC"}) as mock_th:
@@ -380,6 +438,124 @@ process.stdout.write(JSON.stringify(res));
         self.assertEqual(res["withAnsweredKept"], "Already handled by the agent (your answer was applied at 10:00 UTC). Your draft is kept; saving will not change anything.")
         self.assertEqual(res["withTimeNotKept"], "Already handled by the agent (closed at 10:00 UTC).")
         self.assertEqual(res["noTimeNotKept"], "Already handled by the agent.")
+
+    def test_built_page_open_in_t3_rendering(self):
+        # Execute the built page JS in node to verify the T3 link states and the unset hint
+        base = {
+            "builtAt": "2026-10-27T12:00:00Z",
+            "products": {"bk": {"name": "Acme"}},
+            "projects": [{"id": "b", "product": "bk", "kind": "build", "name": "Build",
+                          "phases": [["A", 1, 2, "2026-10-20", "2026-10-31", 0, 0]],
+                          "scopes": [["Whole project", [0]]], "series": [[2, 1]], "prs": [], "next": [], "updates": []}],
+            "agents": [
+                {"hc": "1A01", "who": "Thread", "provider": "Claude", "model": "sonnet", "via": "T3 thread",
+                 "product": "bk", "project": "b", "state": "running", "since": "2026-10-27T11:50:00Z",
+                 "tokens": 100, "task": "Build A", "thread": "thr-live", "canReceive": True},
+                {"hc": "3C03", "who": "Subagent", "provider": "Claude", "model": "sonnet", "via": "T3 subagent",
+                 "product": "bk", "project": "b", "state": "running", "since": "2026-10-27T11:55:00Z",
+                 "tokens": None, "task": "Sub A", "thread": "thr-sub", "parent": "1A01", "canReceive": False},
+                {"hc": "4CLI", "who": "Extra", "provider": "Claude", "model": "sonnet", "via": "factory CLI",
+                 "product": "bk", "project": "b", "state": "running", "since": "2026-10-27T11:55:00Z",
+                 "tokens": None, "task": "CLI task", "thread": None, "canReceive": False},
+            ],
+            "assign": {"dispatcher": "offline", "fix": "", "providers": [], "free": [], "pending": {}},
+            "tokens": {"window": "24 h"},
+            "tokenHistory": {"24h": {"tot": 100, "input": 100, "output": 0, "cache": 0, "cache_write": 0, "cost": None,
+                                     "byProvider": {"Claude": 100}, "bars": [{"label": "12h", "total": 100, "providers": {"Claude": 100}}],
+                                     "agents": [
+                                         {"hc": "1A01", "who": "Thread", "provider": "Claude", "model": "sonnet", "project": "b",
+                                          "thread": "thr-live", "input": 100, "output": 0, "cache": 0, "cache_write": 0, "tot": 100, "cost": None, "unmetered": False},
+                                         {"hc": "3C03", "who": "Subagent", "provider": "Claude", "model": "sonnet", "project": "b",
+                                          "thread": "thr-sub", "parent": "1A01", "parentThread": "thr-live",
+                                          "input": None, "output": None, "cache": None, "cache_write": None, "tot": None, "cost": None, "unmetered": True},
+                                     ]},
+                             "sourcesLoaded": True},
+            "autopilot": {"paused": False, "daily_cap": 12, "next_run": "12:30", "last_nudged": 0, "last_skipped": 0,
+                          "projects": [{"project": "b", "thread": "thr-gone", "goal": "Ship it", "every_hours": 3,
+                                        "enabled": True, "max_per_day": 4, "workers": 1, "workersRunning": 0,
+                                        "state": "gone", "stateLabel": "Thread gone", "goal_status": "set",
+                                        "nudge": "gone", "history": [], "waitingOn": [], "events": {"ci": False, "merged": False, "review": False},
+                                        "held": [], "nudged_today": 0}],
+                          "sessions": []},
+            "levers": [
+                {"id": "d1", "project": "b", "kind": "urgent", "short": "Decision", "title": "Live Q",
+                 "at": "2026-10-27T11:50:00Z", "context": "ctx", "options": [["a", "A"]], "reco": "a", "thread": "thr-live", "target": "1A01"},
+                {"id": "d2", "project": "b", "kind": "action", "short": "Question", "title": "Closed Q",
+                 "at": "2026-10-27T11:00:00Z", "context": "ctx", "options": [["a", "A"]], "reco": "a", "thread": "thr-closed", "target": "no session"},
+                {"id": "d3", "project": "b", "kind": "action", "short": "Question", "title": "No Thread Q",
+                 "at": "2026-10-27T10:00:00Z", "context": "ctx", "options": [["a", "A"]], "reco": "a", "thread": None, "target": "no session"},
+            ],
+            "answers": {}, "prs": {}, "log": [], "provColors": {}, "warnings": [],
+        }
+        res_by_mode = {}
+        for mode, t3_val in (("set", {"url": "https://t3.example.com", "env": "env-0000",
+                                      "closed": ["thr-closed", "thr-gone"]}), ("unset", None)):
+            path = build.render({**base, "t3": t3_val})
+            node_script = f'''
+const fs = require("fs");
+const html = fs.readFileSync("{path}", "utf8");
+const scriptMatch = html.match(/<script>([\\s\\S]*?)<\\/script>/);
+const vm = require("vm");
+const dummy = {{ addEventListener: () => {{}}, querySelector: () => dummy, querySelectorAll: () => [], dataset: {{}}, style: {{}}, classList: {{ add: () => {{}}, remove: () => {{}} }} }};
+const ctx = vm.createContext({{
+  URLSearchParams, Date, String, Boolean, isNaN, Math, Object, Array, RegExp, JSON,
+  setInterval: () => {{}}, setTimeout: () => {{}}, clearInterval: () => {{}}, clearTimeout: () => {{}},
+  fetch: () => new Promise(() => {{}}),
+  document: {{ addEventListener: () => {{}}, querySelector: () => dummy, querySelectorAll: () => [], getElementById: () => dummy }},
+  window: {{ addEventListener: () => {{}} }},
+  addEventListener: () => {{}},
+  scrollTo: () => {{}},
+  confirm: () => true,
+  location: {{ hash: '', search: '', reload: () => {{}} }},
+  navigator: {{ platform: 'MacIntel' }},
+  console: console,
+}});
+vm.runInContext(scriptMatch[1], ctx);
+vm.runInContext('openLever = "d1"', ctx);  // a let binding: set it inside the context
+const out = {{
+  liveBtn: ctx.t3Btn("thr-live", "btn", "Open in T3", "1A01"),
+  closedBtn: ctx.t3Btn("thr-closed", "btn", "Open in T3", "1X00"),
+  noneBtn: ctx.t3Btn(null, "btn", "Open in T3"),
+  realIdBtn: ctx.t3Btn("thread:task:a%3Ab.c", "btn", "Open in T3"),
+  inboxHtml: ctx.inbox("bk", false),
+  agentsHtml: ctx.viewAgents("bk"),
+  projHtml: vm.runInContext('agentsBox(DATA.projects[0])', ctx),
+  tokensHtml: ctx.viewTokens("bk", "by-agent"),
+  apHtml: ctx.viewAutopilotTab("bk"),
+  sprintHtml: ctx.viewSprint("bk"),
+}};
+process.stdout.write(JSON.stringify(out));
+'''
+            res_by_mode[mode] = json.loads(subprocess.check_output(["node", "-e", node_script], text=True))
+
+        s = res_by_mode["set"]
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thr-live"', s["liveBtn"])
+        self.assertIn('target="_blank" rel="noopener noreferrer"', s["liveBtn"])
+        self.assertIn('aria-disabled="true"', s["closedBtn"])
+        self.assertIn('data-tip="Session closed in T3"', s["closedBtn"])
+        self.assertNotIn("href", s["closedBtn"])
+        live = 'href="https://t3.example.com/threads/env-0000/thr-live"'
+        self.assertEqual(s["inboxHtml"].count(live), 2)  # row icon and the open item's labelled button
+        self.assertIn('aria-label="Open in T3: session closed in T3"', s["inboxHtml"])  # thr-closed item
+        self.assertIn(live, s["agentsHtml"])
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thr-sub"', s["agentsHtml"])
+        self.assertIn(live, s["projHtml"])
+        self.assertIn("child of", s["projHtml"])
+        self.assertEqual(s["noneBtn"], "")
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thread%3Atask%3Aa%253Ab%2Ec"', s["realIdBtn"])  # as T3 encodes ids
+        self.assertNotIn("Open in T3 is off", s["agentsHtml"])
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thr-live"', s["tokensHtml"])
+        self.assertIn("Open parent in T3", s["tokensHtml"])
+        self.assertIn('aria-disabled="true"', s["apHtml"])
+        self.assertIn("chipw", s["sprintHtml"])
+
+        u = res_by_mode["unset"]
+        for k in ("liveBtn", "closedBtn", "noneBtn", "realIdBtn"):
+            self.assertEqual(u[k], "")
+        for k in ("inboxHtml", "agentsHtml", "projHtml", "tokensHtml", "apHtml", "sprintHtml"):
+            self.assertNotIn("t3b", u[k])
+            self.assertNotIn("t3p", u[k])
+        self.assertIn("Open in T3 is off", u["agentsHtml"])
 
 
 class LogRowsTest(unittest.TestCase):

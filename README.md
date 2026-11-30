@@ -107,6 +107,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 |---|---|---|
 | `owner.name` | The owner's display name for runtime messages and inbox text | `the owner` |
 | `site.url` | Base URL of the dashboard (e.g. `https://factory.example.com`) | Unset (dashboard links in queue messages are omitted gracefully) |
+| `t3.url` | Origin of T3's thread link page; "Open in T3" links are `<origin>/threads/<environment id>/<thread id>`, the environment id read from `environment-id` beside `statev2.sqlite`. The default page offers the desktop app, the mobile app or the web | `https://app.t3.codes` |
 | `access.team` | Cloudflare Access team domain (e.g. `https://<team>.cloudflareaccess.com`) | Unset (no Cloudflare Access configured; fail-closed on tunnelled requests carrying `Cf-Ray` or `Cf-Connecting-Ip`, local requests allowed) |
 | `access.aud` | Cloudflare Access Application Audience (AUD) tag | Unset |
 | `access.machine_aud` | AUD tag of the Access app that covers only `/api/machines` (service tokens, see "Office: more machines") | Unset (machine pushes through the tunnel are refused, unless the service token is on the dashboard app itself) |
