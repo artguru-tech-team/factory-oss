@@ -625,8 +625,8 @@ def collect(now=None):
     except FactoryError as e:
         warnings.append(f"t3.url: {e}")
     t3_env = t3.environment_id()
-    if t3_url and not t3_env:
-        warnings.append(f"t3.url is set but the T3 environment id cannot be read next to {t3.db_path()}: Open in T3 is off")
+    if t3_url and not t3_env and os.path.exists(t3.db_path()):
+        warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {t3.db_path()}")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     data = {
         "builtAt": iso(now),

@@ -95,20 +95,22 @@ class CollectTest(unittest.TestCase):
         db_file = os.path.join(self.tmp.name, "statev2-t3.sqlite")
 
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db_file}):
-            # Neither set -> None
-            self.assertIsNone(build.collect(NOW)["t3"])
+            # No T3 at all -> None, and no warning (factory without T3 installed)
+            d_none = build.collect(NOW)
+            self.assertIsNone(d_none["t3"])
+            self.assertFalse(any("environment id" in w for w in d_none["warnings"]))
 
-            # Only t3.url set -> None, with a warning naming the missing environment id
-            config.set_value("t3.url", "https://t3.example.com/")
+            # T3 db present but no environment id -> None, with a warning naming it
+            open(db_file, "w").close()
             d_noenv = build.collect(NOW)
             self.assertIsNone(d_noenv["t3"])
             self.assertTrue(any("environment id" in w for w in d_noenv["warnings"]))
 
-            # Only environment-id set -> None
-            config.set_value("t3.url", "")
+            # Environment id and no t3.url -> T3's hosted link page by default
             with open(env_file, "w", encoding="utf-8") as f:
                 f.write("env-1234\n")
-            self.assertIsNone(build.collect(NOW)["t3"])
+            with mock.patch.object(build.t3, "closed_threads", return_value=[]):
+                self.assertEqual(build.collect(NOW)["t3"]["url"], "https://app.t3.codes")
 
             # Both set -> dict with stripped URL and env, and NOT in public feed
             config.set_value("t3.url", "https://t3.example.com/")
@@ -514,6 +516,7 @@ const out = {{
   liveBtn: ctx.t3Btn("thr-live", "btn", "Open in T3", "1A01"),
   closedBtn: ctx.t3Btn("thr-closed", "btn", "Open in T3", "1X00"),
   noneBtn: ctx.t3Btn(null, "btn", "Open in T3"),
+  realIdBtn: ctx.t3Btn("thread:task:a%3Ab.c", "btn", "Open in T3"),
   inboxHtml: ctx.inbox("bk", false),
   agentsHtml: ctx.viewAgents("bk"),
   projHtml: vm.runInContext('agentsBox(DATA.projects[0])', ctx),
@@ -526,32 +529,33 @@ process.stdout.write(JSON.stringify(out));
             res_by_mode[mode] = json.loads(subprocess.check_output(["node", "-e", node_script], text=True))
 
         s = res_by_mode["set"]
-        self.assertIn('href="https://t3.example.com/env-0000/thr-live"', s["liveBtn"])
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thr-live"', s["liveBtn"])
         self.assertIn('target="_blank" rel="noopener"', s["liveBtn"])
         self.assertIn('aria-disabled="true"', s["closedBtn"])
         self.assertIn('data-tip="Session closed in T3"', s["closedBtn"])
         self.assertNotIn("href", s["closedBtn"])
-        live = 'href="https://t3.example.com/env-0000/thr-live"'
+        live = 'href="https://t3.example.com/threads/env-0000/thr-live"'
         self.assertEqual(s["inboxHtml"].count(live), 2)  # row icon and the open item's labelled button
         self.assertIn('aria-label="Open in T3: session closed in T3"', s["inboxHtml"])  # thr-closed item
         self.assertIn(live, s["agentsHtml"])
-        self.assertIn('href="https://t3.example.com/env-0000/thr-sub"', s["agentsHtml"])
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thr-sub"', s["agentsHtml"])
         self.assertIn(live, s["projHtml"])
         self.assertIn("child of", s["projHtml"])
         self.assertEqual(s["noneBtn"], "")
-        self.assertNotIn("factory config set t3.url", s["agentsHtml"])
-        self.assertIn('href="https://t3.example.com/env-0000/thr-live"', s["tokensHtml"])
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thread%3Atask%3Aa%253Ab%2Ec"', s["realIdBtn"])  # as T3 encodes ids
+        self.assertNotIn("Open in T3 is off", s["agentsHtml"])
+        self.assertIn('href="https://t3.example.com/threads/env-0000/thr-live"', s["tokensHtml"])
         self.assertIn("Open parent in T3", s["tokensHtml"])
         self.assertIn('aria-disabled="true"', s["apHtml"])
         self.assertIn("chipw", s["sprintHtml"])
 
         u = res_by_mode["unset"]
-        for k in ("liveBtn", "closedBtn", "noneBtn"):
+        for k in ("liveBtn", "closedBtn", "noneBtn", "realIdBtn"):
             self.assertEqual(u[k], "")
         for k in ("inboxHtml", "agentsHtml", "projHtml", "tokensHtml", "apHtml", "sprintHtml"):
             self.assertNotIn("t3b", u[k])
             self.assertNotIn("t3p", u[k])
-        self.assertIn("factory config set t3.url &lt;address&gt;", u["agentsHtml"])
+        self.assertIn("Open in T3 is off", u["agentsHtml"])
 
 
 class LogRowsTest(unittest.TestCase):

@@ -2071,7 +2071,8 @@ function t3Btn(tid,kind="btn",label="Open in T3",hc=null){
   const txt=kind==="ic"||kind==="chip"?"":esc(label);
   if((DATA.t3.closed||[]).includes(tid))
     return `<span class="${cls} dis" role="link" aria-disabled="true" aria-label="${esc(label)}: session closed in T3" ${Tf("Session closed in T3")}>${kind==="text"?"":ICON_EXT}${txt}</span>`;
-  const url=`${DATA.t3.url}/${encodeURIComponent(DATA.t3.env)}/${encodeURIComponent(tid)}`;
+  const seg=v=>encodeURIComponent(v).replace(/[.!~*'()]/g,c=>"%"+c.charCodeAt(0).toString(16).toUpperCase());  // as T3 encodes them
+  const url=`${DATA.t3.url}/threads/${seg(DATA.t3.env)}/${seg(tid)}`;
   return `<a class="${cls}" href="${esc(url)}" target="_blank" rel="noopener" aria-label="${esc(label)}${hc?": "+esc(hc):""}" ${kind==="btn"?"":T(label)}>${kind==="text"?"":ICON_EXT}${txt}</a>`;
 }
 const agentChip=(a,down=false,inLink=false)=>`<span class="agent" ${(inLink?T:Tf)(`${a.hc} ${a.who} · ${a.provider} ${a.model}: ${down===true?"State unavailable":ST[a.state]}`)}><i class="dot d-${down===true?"unavail":a.state}"></i>${esc(a.hc)}</span>`;
@@ -2902,7 +2903,7 @@ function viewAgents(prod){
     ${isOpen ? `<tr class="agent-msg-tr" id="agent-tray-${esc(a.hc)}"><td colspan="8" class="agent-msg-td">${renderAgentMessagePanel(a)}</td></tr>` : ''}`;
   }).join("") : `<tr class="empty-tr"><td colspan="8">No agent matches this filter. <button class="linkbtn" type="button" data-clear>Clear filters</button></td></tr>`;
 
-  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: run <code>factory config set t3.url &lt;address&gt;</code> with the address you open T3 at. Already set? Check the build warnings: the address is invalid or T3's environment id cannot be read.</div>` : "";
+  const t3Hint = !DATA.t3 ? `<div class="banner hint-unset" style="margin-top:16px">Open in T3 is off: T3's environment id cannot be read, or the address in <code>t3.url</code> is invalid. The build warnings say which.</div>` : "";
   const banner = down ? bannerHtml(down) : "";
   const ratesHtml = down ? "" : rateStrip(rows, rates);
 

@@ -284,7 +284,7 @@ class ConfigTest(unittest.TestCase):
             config.review_creators("acme/shop")
 
     def test_t3_url_validation_and_trailing_slash(self):
-        self.assertIsNone(config.t3_url())
+        self.assertEqual(config.t3_url(), config.T3_HOSTED_URL)  # unset or blank: T3's hosted link page
 
         run_cli("config", "set", "t3.url", "https://t3.example.com/")
         self.assertEqual(config.t3_url(), "https://t3.example.com")
@@ -293,7 +293,7 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config.t3_url(), "http://127.0.0.1:3773")
 
         config.set_value("t3.url", "   ")
-        self.assertIsNone(config.t3_url())
+        self.assertEqual(config.t3_url(), config.T3_HOSTED_URL)  # unset or blank: T3's hosted link page
 
         for bad in ("t3.example.com", "ftp://t3.example.com", "javascript:alert(1)", "https://t3.example.com/a b"):
             config.set_value("t3.url", bad)
