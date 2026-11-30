@@ -4,8 +4,9 @@ import re
 import hmac
 import secrets
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
-from . import store, t3
+from . import config, store, t3
 
 LABEL_TABLE = {
     "feat": "Building a feature for {p}",
@@ -92,6 +93,100 @@ def _agent_public_id(salt: bytes, a: dict) -> str:
     return hmac.new(salt, identifier.encode("utf-8"), hashlib.sha256).hexdigest()[:10]
 
 
+BRAND_NAME_MAX = 24
+PROJECT_NAME_MAX = 40
+LOGO_MAX = 100_000  # characters of the data URI
+B64 = r"(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)"
+LOGO_RE = re.compile(r"data:image/(?:png|webp|svg\+xml);base64," + B64)
+
+VOTE_URL_MAX = 2048
+
+
+def _https_url(url: str):
+    """The URL parsed, when it is https with a host, short enough and free of the characters a
+    browser's URL parser refuses (the office client builds its sign-in link with the WHATWG
+    parser, which rejects raw whitespace and controls); else None."""
+    if not url or len(url) > VOTE_URL_MAX or re.search(r"[\s\x00-\x1f\x7f]", url):
+        return None
+    parts = urlparse(url)
+    return parts if parts.scheme == "https" and parts.netloc else None
+
+
+def _vote_urls(products: dict, warnings: list) -> None:
+    """Each public product gains "voteUrl" from config office.voteUrl.<product> when it is an
+    https URL: the public office links "Sign in with <product>" to it, and its client keeps https
+    only, so anything else would silently hide the link and the owner should know why. A key no
+    public product has warns like a typo but may be a product kept private.
+    """
+    raw = config.get("office.voteUrl")
+    if raw is None:
+        return
+    if not isinstance(raw, dict):
+        warnings.append("public office feed: office.voteUrl must be a group of per-product keys "
+                        "(office.voteUrl.<product> = an https URL each); no vote sign-in is shown")
+        return
+    unknown, invalid = [], []
+    for key in sorted(raw):
+        url = raw[key].strip() if isinstance(raw[key], str) else ""
+        parts = _https_url(url)
+        if parts and key in products:
+            products[key]["voteUrl"] = url
+        elif key not in products:
+            unknown.append(key)
+        else:
+            invalid.append(key)
+    if unknown:
+        warnings.append(f"public office feed: office.voteUrl lists keys no public product has (a typo, or a "
+                        f"product not made public yet: keep it if that product is private): {', '.join(unknown)}")
+    if invalid:
+        warnings.append(f"public office feed: office.voteUrl.<product> must be an https URL of at most "
+                        f"{VOTE_URL_MAX} characters; no vote sign-in is shown for: {', '.join(invalid)}")
+
+
+def _public_projects(data: dict, products: dict) -> dict:
+    """Open projects of public products, minus config office.hiddenProjects: {id: {name, product}}.
+
+    Fail closed: an unset hide list, or one that is not a list of strings, shows no project at all,
+    with a warning. '[]' is the explicit "show every open project".
+    """
+    warnings = data.setdefault("warnings", [])
+    hidden = config.get("office.hiddenProjects")
+    if hidden is None:
+        warnings.append("public office feed: office.hiddenProjects is unset, no project is shown; "
+                        "factory config set office.hiddenProjects '[\"id\", ...]' --as-json ('[]' shows every open project)")
+        return {}
+    if not isinstance(hidden, list) or not all(isinstance(h, str) for h in hidden):
+        warnings.append("public office feed: office.hiddenProjects must be a list of project ids; no project is shown")
+        return {}
+    hidden = {h.strip() for h in hidden}
+    rows = [p for p in data.get("projects") or [] if isinstance(p, dict)]
+    unknown = sorted(hidden - {_s(p, "id") for p in rows} - {""})
+    if unknown:
+        warnings.append(f"public office feed: office.hiddenProjects lists ids no dashboard project has (a typo, or a project "
+                        f"not drawn yet: keep it if that project is private): {', '.join(unknown)}")
+    out = {}
+    for p in rows:
+        pid, prod = _s(p, "id"), _s(p, "product")
+        if pid and prod in products and pid not in hidden and not p.get("closedAt"):
+            out[pid] = {"name": (_s(p, "name").strip() or pid)[:PROJECT_NAME_MAX], "product": prod}
+    return out
+
+
+def _brand():
+    """{name, logo?} from config office.brand (the tower's roof sign and flag), else None.
+
+    The logo must be an image data URI: the public page's CSP allows no other image host.
+    """
+    name = config.get("office.brand.name")
+    name = name.strip() if isinstance(name, str) else ""
+    if not name or len(name) > BRAND_NAME_MAX:
+        return None
+    logo = config.get("office.brand.logo")
+    if isinstance(logo, str) and len(logo) <= LOGO_MAX and LOGO_RE.fullmatch(logo):
+        return {"name": name, "logo": logo}
+    return {"name": name}
+
+
 def build_public_feed(data: dict, salt: bytes) -> dict:
     """Assemble public feed from build.collect() data and salt."""
     built_str = data.get("builtAt") or store.iso(datetime.now(timezone.utc))
@@ -102,6 +197,8 @@ def build_public_feed(data: dict, salt: bytes) -> dict:
     for k, v in products_raw.items():
         name = v.get("name") if isinstance(v, dict) else None
         products[k] = {"name": name if isinstance(name, str) and name else k}
+    _vote_urls(products, data.setdefault("warnings", []))
+    projects = _public_projects(data, products)
 
 
     candidates = []
@@ -163,6 +260,7 @@ def build_public_feed(data: dict, salt: bytes) -> dict:
         else:
             parent = hc_to_id.get(parent_ref)
 
+        pid = _s(a, "project")
         public_agents.append(
             {
                 "id": pub_id,
@@ -172,11 +270,18 @@ def build_public_feed(data: dict, salt: bytes) -> dict:
                 "provider": provider,
                 "since": _since(_s(a, "since")),
                 "label": label,
+                # an agent of a hidden, closed or unknown project sits in its product's own room
+                "project": pid if projects.get(pid, {}).get("product") == prod_key else None,
             }
         )
 
-    return {
+    feed = {
         "builtAt": built_str,
         "products": products,
+        "projects": projects,
         "agents": public_agents,
     }
+    brand = _brand()
+    if brand:
+        feed["brand"] = brand
+    return feed

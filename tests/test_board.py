@@ -217,6 +217,16 @@ class ActionTest(Base):
         run.assert_any_call("gh", "issue", "edit", "142", "--repo", "o/r", "--add-label", "factory",
                             "--remove-label", "intake", "--remove-label", "needs-decision")
 
+    def test_promote_refuses_an_issue_waiting_for_a_recording(self):
+        self.seed_card(col="intake")
+        with mock.patch.object(board, "_issue_state", return_value=("open", {"intake", "needs-recording"})), \
+             mock.patch.object(sources, "run") as run:
+            with self.assertRaises(board.BoardError) as cm:
+                board.act("promote", "o/r", 142)
+        self.assertEqual(cm.exception.status, 409)
+        self.assertIn("recording", str(cm.exception))
+        run.assert_not_called()
+
     def test_close_exact_commands(self):
         self.seed_card(col="review", pr={"number": 44, "repo": "o/r", "url": "u"})
         with mock.patch.object(sources, "run") as run:
@@ -417,6 +427,7 @@ class SimplificationTest(unittest.TestCase):
         self.assertEqual(board.source_for({"source:sentry"}), "sentry")
         self.assertEqual(board.source_for({"source:bug"}), "bug")
         self.assertEqual(board.source_for({"source:support"}), "support")
+        self.assertEqual(board.source_for({"source:team-chat"}), "team-chat")
         self.assertEqual(board.source_for(set()), "manual")
 
     def test_no_unused_colums(self):

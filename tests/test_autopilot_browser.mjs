@@ -67,8 +67,7 @@ async function runView(name, viewport, interact) {
   });
   page.on("pageerror", e => errors.push(`page error: ${e.message}`));
 
-  await page.goto(url + "#/bk/automation", { waitUntil: "networkidle" });
-  await page.click('[data-autotab="autopilot"]');
+  await page.goto(url + "#/bk/agents/autopilot", { waitUntil: "networkidle" });
   await page.waitForSelector("[data-ap-add]", { timeout: 10000 });
 
   const hscroll = await page.evaluate(() => {
@@ -79,6 +78,20 @@ async function runView(name, viewport, interact) {
 
   const rows = await page.locator("tbody tr").count();
   if (rows < 2) errors.push(`expected >=2 autopilot rows, saw ${rows}`);
+
+  // Wakeups: the first project has CI + changes-requested on and two held events; the second has no PR.
+  const wk = await page.evaluate(() => {
+    const first = document.querySelector("[data-ap-row]");
+    return {
+      onChips: [...first.querySelectorAll(".wchip.on")].map(c => c.textContent.trim()),
+      held: first.querySelector(".heldb")?.textContent.trim(),
+      strip: document.querySelector(".held-strip")?.textContent || "",
+      noPr: document.querySelectorAll(".wchip.dis[data-tip='No PR linked yet']").length,
+    };
+  });
+  if (!wk.onChips.some(c => c.startsWith("CI finished")) || !wk.onChips.includes("Changes requested")) errors.push(`event chips wrong: ${JSON.stringify(wk.onChips)}`);
+  if (wk.held !== "2 held" || !/2 events held/.test(wk.strip)) errors.push(`held count/strip wrong: ${wk.held} / ${wk.strip}`);
+  if (wk.noPr !== 3) errors.push(`expected 3 greyed chips on the project without a PR, saw ${wk.noPr}`);
 
   const shot = `${outDir}/autopilot-${name}.png`;
   await page.screenshot({ path: shot, fullPage: true });
@@ -93,6 +106,43 @@ async function runView(name, viewport, interact) {
     if (afterOff !== !before) errors.push(`toggle did not flip (before=${before}, after=${afterOff})`);
     await page.locator("[data-ap-toggle]").first().click();
     await page.waitForTimeout(400);
+
+    // Edit drawer: timer Off with no event is refused inline and never POSTs; an event makes it valid.
+    let posts = 0;
+    page.on("request", r => { if (r.method() === "POST" && r.url().includes("api/autopilot")) posts++; });
+    await page.click('[data-ap-edit="ds"]');
+    await page.waitForSelector("#apDrawer[open] [data-ap-ev]", { timeout: 5000 });
+    await page.selectOption("#apEditEvery", "0");
+    await page.uncheck('[data-ap-ev="ci"]');
+    await page.uncheck('[data-ap-ev="review"]');
+    await page.click("[data-ap-edit-save]");
+    await page.waitForTimeout(300);
+    const refused = await page.evaluate(() => {
+      const e = document.getElementById("apEvErr");
+      return e.style.display !== "none" && e.textContent === "Turn on the timer or at least one event.";
+    });
+    if (!refused || posts) errors.push(`timer off + no event was not refused inline (posts=${posts})`);
+    await page.check('[data-ap-ev="merged"]');
+    const preview = await page.textContent("#apPvBody");
+    if (!preview.includes("#95 merged. Continue with the next step of the plan.")) errors.push(`preview wrong: ${preview}`);
+    await page.screenshot({ path: `${outDir}/autopilot-${name}-edit-validation.png` });
+    await page.selectOption("#apEditWorkers", "3");
+    if (!(await page.textContent("#apPvBody")).includes("up to 3 workers")) errors.push("preview lacks the workers line");
+    const saveReq = page.waitForRequest(r => r.method() === "POST" && r.url().includes("api/autopilot"));
+    await page.click("[data-ap-edit-save]");
+    const body = JSON.parse((await saveReq).postData() || "{}");
+    if (body.workers !== 3) errors.push(`save did not send workers=3: ${JSON.stringify(body)}`);
+    await page.waitForTimeout(500);
+    const saved = await page.evaluate(() => [...document.querySelector("[data-ap-row]").querySelectorAll(".wchip")].map(c => c.textContent.trim()));
+    if (saved[0] !== "Timer off" || posts !== 1) errors.push(`saved edit not shown: ${JSON.stringify(saved)} posts=${posts}`);
+
+    // A row opens its history drawer.
+    await page.click('[data-ap-row="ds"] .goal');
+    await page.waitForSelector("#apDrawer[open] .hlist", { timeout: 5000 });
+    const histText = await page.textContent("#apDwSlide");
+    if (!histText.includes("held") || !histText.includes("CI finished on #95")) errors.push("history drawer lacks the held events");
+    await page.screenshot({ path: `${outDir}/autopilot-${name}-history.png` });
+    await page.click("#apDwClose");
 
     // Add drawer: an empty goal must be refused with the inline error.
     await page.click("[data-ap-add]");

@@ -287,7 +287,7 @@ def _calc_cost(data, hdrs, rate):
     return cost
 
 
-def call_model(cfg, prompt, api_key):
+def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-digest"):
     """Call the LLM gateway once. Returns (parsed_json, cost_usd, raw_response_headers).
     Raises FactoryError or ModelError on any failure."""
     base, model = _llm_conf(cfg)
@@ -295,7 +295,7 @@ def call_model(cfg, prompt, api_key):
     body = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system},
             {"role": "user", "content": prompt},
         ],
         "response_format": {"type": "json_object"},
@@ -303,7 +303,7 @@ def call_model(cfg, prompt, api_key):
         # reasoning models (deepseek-flash) spend most of this on thinking before the JSON
         "max_tokens": 8000,
         "no-log": True,
-        "metadata": {"job": "factory-support-digest"},
+        "metadata": {"job": job},
     }
     headers = {"User-Agent": USER_AGENT, "Authorization": f"Bearer {api_key}"}
     # a reasoning model thinks for minutes on a week of conversations
@@ -397,9 +397,20 @@ def today_spend(cfg, now):
     today = now.date().isoformat()
     total = 0.0
     for entry in cfg.get("history", []):
-        if isinstance(entry, dict) and (entry.get("at") or "").startswith(today):
-            total += entry.get("cost_usd") or 0.0
+        if isinstance(entry, dict) and str(entry.get("at") or "").startswith(today):
+            cost = entry.get("cost_usd")  # a hand-edited non-number counts as nothing, never a crash
+            total += cost if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0.0
     return total
+
+
+def other_jobs_spend(now):
+    """Today's spend of the support jobs (the sweep and the weekly outputs): they share the daily cap."""
+    try:
+        from . import support
+        cfg = support.support()
+    except Exception:  # a broken support.json must not stop the digest
+        return 0.0
+    return today_spend(cfg, now) + today_spend(cfg.get("outputs") or {}, now)
 
 
 # ---------- inbox posting ----------
@@ -535,7 +546,7 @@ def run(dry=False, as_json=False, now=None):
 
     # cost cap check
     cap = cfg.get("daily_cap_usd", 1.0)
-    spent = today_spend(cfg, now)
+    spent = today_spend(cfg, now) + other_jobs_spend(now)
     if spent >= cap:
         done(len(conversations), cost=0.0, result="cap reached")
         return {"conversations": len(conversations), "result": "cap reached"}, "daily cost cap reached"

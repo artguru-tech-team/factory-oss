@@ -16,15 +16,15 @@ COLUMNS = {
     "projection_projects": ["project_id", "workspace_root", "deleted_at"],
     "orchestration_v2_projection_threads": ["thread_id", "project_id", "title", "created_at", "updated_at",
                                             "archived_at", "deleted_at", "payload_json"],
-    "orchestration_v2_projection_runs": ["thread_id", "status", "requested_at", "completed_at", "payload_json",
-                                         "provider_instance_id"],
+    "orchestration_v2_projection_runs": ["thread_id", "run_id", "status", "requested_at", "completed_at",
+                                         "payload_json", "provider_instance_id"],
     "orchestration_v2_projection_provider_sessions": ["thread_id", "model", "driver", "updated_at"],
     "orchestration_v2_projection_provider_threads": ["thread_id", "driver", "payload_json"],
     "orchestration_v2_projection_runtime_requests": ["thread_id", "status"],
     "orchestration_v2_projection_subagents": ["child_thread_id", "status", "started_at", "completed_at",
                                               "payload_json", "driver", "provider_instance_id"],
     "orchestration_v2_projection_messages": ["thread_id", "role", "created_at", "payload_json"],
-    "orchestration_v2_projection_turn_items": ["thread_id", "ordinal", "type", "payload_json"],
+    "orchestration_v2_projection_turn_items": ["thread_id", "run_id", "ordinal", "type", "status", "payload_json"],
 }
 # Activity windows: done, failed and stalled threads silent for DONE_WINDOW drop off; a "running" run whose thread
 # has been silent for SILENT is shown as stalled, never as a ghost "running" row.
@@ -190,14 +190,17 @@ def thread_product(thread_info, threads, roots, products):
     return None
 
 
-def thread_project(tid, thread_info, threads, roots, products, projects, links):
-    """The project of a thread: its own explicit link (thread-projects.json, `links`), then its own
+def thread_project(tid, thread_info, threads, roots, products, projects, links, own=None):
+    """The project of a thread: its own explicit link (thread-projects.json, `links`), then the project whose
+    enabled autopilot drives it (`own`, store.autopilot_links(); never inherited), then its own
     title, then an ancestor's link, then the root's title. So a delegate whose title names a project
     keeps it, and a linked root's title never outvotes its link. With no link this is the plain
     title match. Callers load `links` once (store.thread_links()) per loop."""
     ids = {p["id"] for p in projects}
     if links.get(tid) in ids:
         return links[tid]
+    if own and own.get(tid) in ids:
+        return own[tid]
     product = thread_product(thread_info, threads, roots, products)
     root = ((thread_info.get("payload") or {}).get("lineage") or {}).get("rootThreadId")
     nearest_first = sorted(thread_ancestors(tid, threads), key=lambda t: t == root)  # the root lists first; it goes last
@@ -250,7 +253,7 @@ def whoami(products, projects, thread_id=None, cwd=None, con=None):
         hcs = handles_for(threads)
         t = threads[tid]
         return {"handle": hcs[tid], "thread": tid, "title": t["title"],
-                "project": thread_project(tid, t, threads, roots, products, projects, store.thread_links())}
+                "project": thread_project(tid, t, threads, roots, products, projects, store.thread_links(), store.autopilot_links())}
     finally:
         if own:
             con.close()
@@ -266,6 +269,134 @@ def unknown_statuses(rows):
     return out
 
 
+def last_failure(con, tid, run_id=None):
+    """The failure dict of the thread's last failed error item (of run_id when given), else None."""
+    sql = "select payload_json from orchestration_v2_projection_turn_items where thread_id=? and type='error' and status='failed'"
+    args = [tid]
+    if run_id is not None:
+        sql += " and run_id=?"
+        args.append(run_id)
+    row = con.execute(sql + " order by ordinal desc limit 1", args).fetchone()
+    if not row:
+        return None
+    try:
+        return (json.loads(row[0] or "{}") or {}).get("failure")
+    except Exception:
+        return None
+
+
+def failure_reason(failure):
+    """Map a failure dict (from turn_items payload_json["failure"]) to (key, resetAt|None).
+
+    Keys: quota / capacity / timeout / plan / provider / unknown
+    None failure -> unknown.
+    """
+    if not failure or not isinstance(failure, dict):
+        return "unknown", None
+    cls = failure.get("class") or ""
+    code = failure.get("code") or ""
+    msg = failure.get("message") or ""
+    reset = failure.get("resetAt") or None
+
+    # code oom_kill -> provider even with class usage_limit
+    if code == "oom_kill" or cls == "oom_kill":
+        return "provider", None
+
+    # plan: provider.go-limit code
+    if code == "provider.go-limit":
+        return "plan", None
+
+    # quota: usage_limit class (unless oom_kill above), or provider quota/free-limit codes
+    if cls == "usage_limit" or code in ("provider.quota", "provider.free-limit"):
+        return "quota", reset
+
+    # capacity: UNAVAILABLE code or "No capacity" message
+    if code == "UNAVAILABLE" or "no capacity" in msg.lower():
+        return "capacity", None
+
+    # timeout: provider.transport code, or "timed out" / "sent nothing for" in message
+    if code == "provider.transport" or "timed out" in msg.lower() or "sent nothing for" in msg.lower():
+        return "timeout", None
+
+    # anything else is a provider error
+    return "provider", None
+
+
+def success_rates(con, now=None):
+    """List of {provider, model, runs, ok} where ok is an integer percent, worst first.
+
+    Counts runs with completed_at in the last 7 days: completed -> ok, failed/interrupted/rolled_back
+    -> runs (denominator). Cancelled/idle/other statuses are ignored.
+    Provider is resolved via PROVIDERS using the run's provider_instance_id driver prefix.
+    """
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    cutoff = now - timedelta(days=7)
+    cutoff_iso = iso(cutoff)
+    by = {}  # (provider, model) -> [runs, ok_count]
+    for status, payload, inst in con.execute(
+            "select status, payload_json, provider_instance_id "
+            "from orchestration_v2_projection_runs "
+            "where completed_at >= ?", (cutoff_iso,)):
+        if status not in ("completed", "failed", "interrupted", "rolled_back"):
+            continue
+        model = (json.loads(payload or "{}").get("modelSelection") or {}).get("model") or ""
+        driver = (inst or "").split("_")[0]
+        provider = PROVIDERS.get(driver, driver or "unknown")
+        key = (provider, model)
+        c = by.setdefault(key, [0, 0])
+        c[0] += 1
+        c[1] += status == "completed"
+    result = []
+    for (provider, model), (runs, ok_count) in by.items():
+        ok = round(100 * ok_count / runs)
+        result.append({"provider": provider, "model": model, "runs": runs, "ok": ok})
+    result.sort(key=lambda r: (r["ok"], -r["runs"]))
+    return result
+
+
+def _run_state(status, is_waiting, silent, updated=None, requested=None, completed=None):
+    """Map a run status, open runtime-request flag, and thread silence to (state, since)."""
+    # a run left in status waiting on a dead thread falls through to stalled, so it leaves the page
+    if is_waiting or (status == "waiting" and silent <= DONE_WINDOW):
+        return "waiting", updated
+    if status in ACTIVE:
+        return ("stalled" if silent > SILENT else "running"), requested
+    if status in FAILED:
+        return "failed", completed or updated
+    if status in DONE:
+        return "done", completed or updated
+    return "unknown", completed or updated
+
+
+def thread_status(con, tid, now=None):
+    """Return 'running', 'waiting', 'done', or 'failed' for one T3 thread."""
+    row = con.execute(
+        "select status, requested_at, completed_at from orchestration_v2_projection_runs "
+        "where thread_id = ? order by requested_at desc, rowid desc limit 1",
+        (tid,),
+    ).fetchone()
+    if not row:
+        return "running"
+    t_row = con.execute(
+        "select updated_at from orchestration_v2_projection_threads where thread_id = ?",
+        (tid,),
+    ).fetchone()
+    updated = ts(t_row[0]) if t_row else None
+    is_waiting = any(
+        st not in CLOSED_REQUESTS
+        for (st,) in con.execute(
+            "select status from orchestration_v2_projection_runtime_requests where thread_id = ?",
+            (tid,),
+        )
+    )
+    now = now or datetime.now(timezone.utc)
+    silent = now - (updated or now)
+    state, _ = _run_state(row[0], is_waiting, silent, updated, ts(row[1]), ts(row[2]))
+    return "running" if state in ("stalled", "unknown") else state
+
+
 def agents(products, projects, now=None, con=None):
     """One row per T3 thread that is active, waiting, failed, or was busy in the last 24 h.
 
@@ -275,10 +406,10 @@ def agents(products, projects, now=None, con=None):
     con = con or connect()
     roots, threads = load_threads(con)
     last_run = {}
-    for tid, status, req, done, payload, inst in con.execute(
-            "select thread_id, status, requested_at, completed_at, payload_json, provider_instance_id "
+    for tid, run_id, status, req, done, payload, inst in con.execute(
+            "select thread_id, run_id, status, requested_at, completed_at, payload_json, provider_instance_id "
             "from orchestration_v2_projection_runs order by requested_at"):
-        last_run[tid] = {"status": status, "requested": ts(req), "completed": ts(done),
+        last_run[tid] = {"run_id": run_id, "status": status, "requested": ts(req), "completed": ts(done),
                          "model": (json.loads(payload or "{}").get("modelSelection") or {}).get("model"), "instance": inst}
     session_model, driver_of = {}, {}
     for tid, model, driver, _ in con.execute(
@@ -304,40 +435,51 @@ def agents(products, projects, now=None, con=None):
 
     rows, sessions = [], {}
     hcs = handles_for(threads)
-    links = store.thread_links()
+    links, own = store.thread_links(), store.autopilot_links()
     for tid, t in threads.items():
         run = last_run.get(tid)
         product = thread_product(t, threads, roots, products)
         if not run or not product:
             continue
         silent = now - (t["updated"] or now)
-        # a run left in status waiting on a dead thread falls through to stalled, so it leaves the page
-        if tid in waiting or (run["status"] == "waiting" and silent <= DONE_WINDOW):
-            state, since = "waiting", t["updated"]
-        elif run["status"] in ACTIVE:
-            state, since = ("stalled" if silent > SILENT else "running"), run["requested"]
-        elif run["status"] in FAILED:
-            state, since = "failed", run["completed"] or t["updated"]
-        elif run["status"] in DONE:
-            state, since = "done", run["completed"] or t["updated"]
-        else:
-            state, since = "unknown", run["completed"] or t["updated"]
+        state, since = _run_state(run["status"], tid in waiting, silent,
+                                  t["updated"], run["requested"], run["completed"])
         if state in ("done", "failed", "stalled", "unknown") and silent > DONE_WINDOW:
             continue
         _, who, via = role_of(tid)
         driver = driver_of.get(tid) or (run["instance"] or "").split("_")[0]
         hc = hcs[tid]
-        project = thread_project(tid, t, threads, roots, products, projects, links)
+        project = thread_project(tid, t, threads, roots, products, projects, links, own)
         lineage = (t.get("payload") or {}).get("lineage") or {}
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         parent_hc = hcs.get(parent_tid) if parent_tid else None
-        rows.append({"hc": hc, "who": who, "provider": PROVIDERS.get(driver, driver or "unknown"),
-                     "model": run["model"] or session_model.get(tid) or "", "via": via, "product": product,
-                     "project": project, "state": state,
-                     "t3Status": run["status"],
-                     "since": iso(since or now),
-                     "tokens": None, "task": t["title"], "thread": tid,
-                     "parent": parent_hc})
+        row = {"hc": hc, "who": who, "provider": PROVIDERS.get(driver, driver or "unknown"),
+               "model": run["model"] or session_model.get(tid) or "", "via": via, "product": product,
+               "project": project, "state": state,
+               "t3Status": run["status"],
+               "since": iso(since or now),
+               "tokens": None, "task": t["title"], "branch": (t.get("payload") or {}).get("branch") or "",
+               "thread": tid,
+               "parent": parent_hc}
+        if state == "failed":
+            run_id = run.get("run_id")
+            failure = None
+            if run_id is not None:
+                err_row = con.execute(
+                    "select payload_json from orchestration_v2_projection_turn_items "
+                    "where thread_id=? and run_id=? and type='error' and status='failed' "
+                    "order by ordinal desc limit 1",
+                    (tid, run_id)).fetchone()
+                if err_row:
+                    failure = (json.loads(err_row[0] or "{}") or {}).get("failure")
+            reason_key, reset_at = failure_reason(failure)
+            if failure is None and run["status"] == "interrupted":  # stopped by hand, no error recorded
+                reason_key = "stopped"
+            row["reason"] = reason_key
+            raw_msg = (failure or {}).get("message") or ""
+            row["raw"] = raw_msg[:300]
+            row["resetAt"] = reset_at
+        rows.append(row)
         sessions[hc] = native.get(tid, [])
     rows.sort(key=lambda r: r["since"], reverse=True)
     rows.sort(key=lambda r: ORDER.index(r["state"]))
@@ -368,7 +510,7 @@ def thread_attribution_map(con, products, projects):
         driver_of.setdefault(tid, driver)
 
     mapped = {}
-    links = store.thread_links()
+    links, own = store.thread_links(), store.autopilot_links()
     for nid, tid in native.items():
         t = threads.get(tid)
         if not t:
@@ -376,7 +518,7 @@ def thread_attribution_map(con, products, projects):
         _, who, via = role_of(tid)
         driver = driver_of.get(tid)
         hc = hcs.get(tid)
-        project = thread_project(tid, t, threads, roots, products, projects, links)
+        project = thread_project(tid, t, threads, roots, products, projects, links, own)
         lineage = (t.get("payload") or {}).get("lineage") or {}
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         mapped[nid] = {

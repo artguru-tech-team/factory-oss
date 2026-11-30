@@ -3,6 +3,7 @@
 GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
+GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 
 Every request needs ?k=KEY (~/.factory/.key). Requests that came through the Cloudflare tunnel
@@ -16,15 +17,18 @@ import math
 import os
 import re
 import sys
+import threading
+import traceback
 from datetime import datetime, timedelta, timezone
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, comms, config, fixlane, office, pm, queue, relay, release, roadmap, store, t3
+from . import access_jwt, assign, autopilot, board, comms, config, effort, feature, fit, fixlane, growth, office, pm, quota, queue, relay, release, roadmap, store, support_outputs, t3
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
+MAX_FEATURE_IDEA = 500
 MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><body style='font:16px system-ui;"
                b"padding:2rem;background:#08090a;color:#d0d6e0'><p>Open the dashboard's public URL and sign in "
                b"with Cloudflare Access. From this machine, add <code>?k=</code> and the key in "
@@ -146,7 +150,7 @@ def save_message(patch):
         if not isinstance(retry_id, str):
             return 400, {"error": "retry id must be a string"}
         entry = next((x for x in relay.load_outbox() if x.get("id") == retry_id), None)
-        if not entry or entry.get("kind") not in ("message", "autopilot", "answer", "release"):
+        if not entry or entry.get("kind") not in (*relay.MESSAGE_KINDS, "answer"):
             return 400, {"error": f"unknown message {retry_id!r}"}
         if is_subagent_thread(entry.get("thread") or ""):
             return 400, {"error": "subagents cannot receive messages; message the parent"}
@@ -245,8 +249,10 @@ def save_assign(patch):
         project = None
     if not project:
         return 404, {"error": f"no project {pid!r}"}
-    rows = live_agent_rows()
     if mode == "new":
+        from . import effort
+        if effort.is_paused(pid) and patch.get("force") is not True:
+            return 409, {"error": f"project {pid!r} is paused in the effort dial (level 0)", "paused": True}
         provider = patch.get("provider")
         if provider not in assign.PROVIDERS:
             return 400, {"error": f"provider must be one of {', '.join(assign.PROVIDERS)}"}
@@ -260,6 +266,7 @@ def save_assign(patch):
         with store.lock():
             assign.add_pending(pid, provider, entry["id"], datetime.now(timezone.utc))
     else:
+        rows = live_agent_rows()
         thread = patch.get("thread")
         if not isinstance(thread, str) or thread not in rows:
             return 400, {"error": "unknown or non-T3 thread"}
@@ -339,6 +346,61 @@ def save_proto(patch):
     return 200, {"delivered": True, "version": latest}
 
 
+def save_features(patch):
+    """POST /api/features: create or retry a feature. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected {action, ...}"}
+    action = patch.get("action")
+    if action == "create":
+        project = patch.get("project")
+        idea = patch.get("idea")
+        repo = patch.get("repo")
+        if not isinstance(project, str) or not project.strip():
+            return 400, {"error": "project is required"}
+        if not isinstance(idea, str) or not idea.strip():
+            return 400, {"error": "idea is required"}
+        idea = idea.strip()
+        if len(idea) > MAX_FEATURE_IDEA:
+            return 400, {"error": f"idea must be at most {MAX_FEATURE_IDEA} characters"}
+        if repo is not None and not isinstance(repo, str):
+            return 400, {"error": "repo must be text"}
+        project = project.strip()
+        repo = (repo or "").strip()
+        try:
+            proj = store.find_project(project)
+            if not repo:
+                repos = (store.products().get(proj["product"]) or {}).get("repos") or []
+                if len(repos) == 1:
+                    repo = repos[0]
+                elif not repos:
+                    return 400, {"error": f"repo is required (product {proj['product']!r} has no configured repos)"}
+                else:
+                    return 400, {"error": f"repo is required (product {proj['product']!r} has multiple repos)"}
+            rec, _ = feature.create(idea, repo, project)
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+    elif action == "retry":
+        fid = patch.get("id")
+        if not isinstance(fid, str) or not fid.strip():
+            return 400, {"error": "id is required"}
+        fid = fid.strip()
+        try:
+            rec, _ = feature.retry(fid)
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+        if isinstance(rec, dict) and rec.get("action") == "busy":
+            return 409, {"error": "the feature is being advanced right now; try again in a minute"}
+        if not isinstance(rec, dict) or "action" in rec or "idea" not in rec:
+            rec, _ = feature.show(fid)
+    else:
+        return 400, {"error": "action must be create or retry"}
+    try:
+        relay.trigger_delivery_async()
+    except Exception as e:
+        sys.stderr.write(f"feature relay trigger failed: {e}\n")
+    return 200, rec
+
+
 def save_autopilot(patch):
     """POST /api/autopilot: toggle / save / add / send / pause / resume. Returns (status, body)."""
     if not isinstance(patch, dict):
@@ -360,6 +422,8 @@ def save_autopilot(patch):
             entry = cfg.get("projects", {}).get(pid)
             if entry is None:
                 return 404, {"error": f"no autopilot project {pid!r}"}
+            if enabled and entry.get("goal_status") != "set" and not entry.get("goal"):
+                return 400, {"error": "cannot enable autopilot without a set goal"}
             entry["enabled"] = enabled
             store.save_autopilot(cfg)
         return 200, {"project": pid, "enabled": enabled}
@@ -368,20 +432,44 @@ def save_autopilot(patch):
         if not isinstance(pid, str):
             return 400, {"error": "project is required"}
         goal, every = patch.get("goal"), patch.get("every_hours")
-        if goal is not None and (not isinstance(goal, str) or not goal.strip()):
+        use_proposal = patch.get("use_proposal") is True
+        if not use_proposal and goal is not None and (not isinstance(goal, str) or not goal.strip()):
             return 400, {"error": "goal must be non-empty text"}
         if every is not None and (err := autopilot.every_error(every)):
+            return 400, {"error": err}
+        events = patch.get("events")
+        if events is not None and (err := autopilot.events_error(events)):
+            return 400, {"error": err}
+        workers = patch.get("workers")
+        if workers is not None and (err := autopilot.workers_error(workers)):
             return 400, {"error": err}
         with store.lock():
             cfg = store.autopilot()
             entry = cfg.get("projects", {}).get(pid)
             if entry is None:
                 return 404, {"error": f"no autopilot project {pid!r}"}
-            if goal is not None:
+            on = {**autopilot.events_of(entry), **(events or {})}
+            if (err := autopilot.wake_error(entry.get("every_hours", autopilot.DEFAULT_EVERY) if every is None else every, on)):
+                return 400, {"error": err}
+            if use_proposal:
+                prop = entry.get("proposal")
+                if not prop or not prop.get("goal"):
+                    return 400, {"error": "no proposed goal to use"}
+                entry["goal"] = prop["goal"]
+                entry["goal_status"] = "set"
+                entry["proposal"] = None
+                entry["goal_source"] = "proposal"
+            elif goal is not None:
                 entry["goal"] = goal.strip()
                 entry["goal_source"] = "page"
+                entry["goal_status"] = "set"
+                entry["proposal"] = None
             if every is not None:
                 entry["every_hours"] = every
+            if events is not None:
+                entry["events"] = on
+            if workers is not None:
+                entry["workers"] = workers
             store.save_autopilot(cfg)
         return 200, entry
     if action == "add":
@@ -390,13 +478,22 @@ def save_autopilot(patch):
         goal = patch.get("goal")
         every = patch.get("every_hours", autopilot.DEFAULT_EVERY)
         enabled = patch.get("enabled", False)
+        events = patch.get("events", {})
+        ask = patch.get("ask") is True
+        if (err := autopilot.events_error(events)):
+            return 400, {"error": err}
+        events = {**autopilot.events_of({}), **events}
         if not isinstance(pid, str):
             return 400, {"error": "project is required"}
         if not isinstance(thread, str):
             return 400, {"error": "thread is required"}
-        if not isinstance(goal, str) or not goal.strip():
-            return 400, {"error": "goal must be non-empty text"}
-        if (err := autopilot.every_error(every)):
+        if not ask:
+            if not isinstance(goal, str) or not goal.strip():
+                return 400, {"error": "goal must be non-empty text"}
+        else:
+            goal = ""
+            enabled = False
+        if (err := autopilot.every_error(every)) or (err := autopilot.wake_error(every, events)):
             return 400, {"error": err}
         if not isinstance(enabled, bool):
             return 400, {"error": "enabled must be a boolean"}
@@ -417,11 +514,75 @@ def save_autopilot(patch):
                 return 409, {"error": f"project {pid!r} is already on autopilot"}
             if (other := autopilot.thread_taken(cfg, thread, pid)):
                 return 409, {"error": f"that session already runs autopilot for {other!r}"}
-            cfg["projects"][pid] = {"thread": thread, "goal": goal.strip(), "every_hours": every,
-                                    "enabled": enabled, "max_per_day": autopilot.DEFAULT_MAX_PER_DAY,
-                                    "goal_source": "page", "last_nudge_at": None, "history": []}
+            entry = {"thread": thread, "goal": goal.strip(), "every_hours": every,
+                     "enabled": enabled, "max_per_day": autopilot.DEFAULT_MAX_PER_DAY,
+                     "events": events, "goal_source": "page", "last_nudge_at": None, "history": []}
+            if ask:
+                entry["goal_status"] = "asked"
+                entry["asked_at"] = store.now_iso()
+            else:
+                entry["goal_status"] = "set"
+            cfg["projects"][pid] = entry
             store.save_autopilot(cfg)
+        if ask:
+            msg = autopilot.ask_message(pid)
+            relay.enqueue_message(thread, msg, kind="autopilot")
+            try:
+                relay.trigger_delivery_async()
+            except Exception:
+                pass
         return 200, cfg["projects"][pid]
+    if action == "ask":
+        pid = patch.get("project")
+        if not isinstance(pid, str):
+            return 400, {"error": "project is required"}
+        note = patch.get("note")
+        with store.lock():
+            cfg = store.autopilot()
+            entry = cfg.get("projects", {}).get(pid)
+            if entry is None:
+                return 404, {"error": f"no autopilot project {pid!r}"}
+            thread = entry.get("thread")
+            if not thread:
+                return 400, {"error": "no thread configured for this project"}
+            entry["goal_status"] = "asked"
+            entry["proposal"] = None
+            entry["asked_at"] = store.now_iso()
+            autopilot._record(entry, "asked session for goal" + (f": {note}" if note else ""), datetime.now(timezone.utc), pid)
+            store.save_autopilot(cfg)
+        msg = autopilot.ask_message(pid, note=note)
+        relay.enqueue_message(thread, msg, kind="autopilot")
+        try:
+            relay.trigger_delivery_async()
+        except Exception:
+            pass
+        return 200, entry
+    if action == "propose":
+        pid = patch.get("project")
+        if not isinstance(pid, str):
+            return 400, {"error": "project is required"}
+        err = patch.get("error")
+        goal = patch.get("goal")
+        why = patch.get("why", "")
+        with store.lock():
+            cfg = store.autopilot()
+            entry = cfg.get("projects", {}).get(pid)
+            if entry is None:
+                return 404, {"error": f"no autopilot project {pid!r}"}
+            if err:
+                if err not in ("busy", "failed"):
+                    return 400, {"error": "error must be busy or failed"}
+                entry["goal_status"] = err
+                entry["proposal"] = None
+                autopilot._record(entry, f"proposal error: {err}", datetime.now(timezone.utc), pid)
+            else:
+                if not isinstance(goal, str) or not goal.strip():
+                    return 400, {"error": "goal must be non-empty text"}
+                entry["proposal"] = {"goal": goal.strip(), "why": str(why).strip(), "at": store.now_iso()}
+                entry["goal_status"] = "proposed"
+                autopilot._record(entry, f"proposed goal: {goal.strip()}", datetime.now(timezone.utc), pid)
+            store.save_autopilot(cfg)
+        return 200, entry
     if action == "send":
         pid = patch.get("project")
         if not isinstance(pid, str):
@@ -465,6 +626,117 @@ def roadmap_data(query):
         return 200, roadmap.view(query.get("product", [None])[0])
     except store.FactoryError as e:
         return 500, {"error": str(e)}
+
+
+def save_effort(patch):
+    """POST /api/effort: update pool, project levels, reviewers, and reviewer assignments. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+
+    try:
+        updated = False
+        if "pool" in patch:
+            effort.set_pool(patch["pool"])
+            updated = True
+
+        if "level" in patch and "project" in patch:
+            effort.set_level(patch["project"], patch["level"])
+            updated = True
+        elif "levels" in patch:
+            effort.set_levels(patch["levels"])
+            updated = True
+        elif "lv" in patch:
+            effort.set_levels(patch["lv"])
+            updated = True
+
+        if "reviewer" in patch and "project" in patch:
+            effort.set_reviewer_assignment(patch["project"], patch["reviewer"])
+            updated = True
+        elif "reviewer_assignments" in patch:
+            effort.set_reviewer_assignments(patch["reviewer_assignments"])
+            updated = True
+        elif "rv" in patch:
+            effort.set_reviewer_assignments(patch["rv"])
+            updated = True
+
+        if "reviewers" in patch:
+            if isinstance(patch["reviewers"], list):
+                with store.lock():
+                    cfg = effort.load()
+                    validated_revs = []
+                    for r in patch["reviewers"]:
+                        if not isinstance(r, dict):
+                            continue
+                        rid = str(r.get("id", "")).strip()
+                        name = str(r.get("name", "")).strip() or rid
+                        rate = effort.validate_reviewer_rate(r.get("rate", 4))
+                        if rid:
+                            validated_revs.append({"id": rid, "name": name, "rate": rate})
+                    if not any(r["id"] == effort.DEFAULT_REVIEWER_ID for r in validated_revs):
+                        validated_revs.insert(0, dict(effort.DEFAULT_REVIEWERS[0]))
+                    cfg["reviewers"] = validated_revs
+                    store.write(effort.EFFORT_REL, cfg)
+                updated = True
+
+        action = patch.get("action")
+        if action == "add_reviewer":
+            effort.add_reviewer(patch.get("name", ""), patch.get("rate", 4), patch.get("id"))
+            updated = True
+        elif action == "remove_reviewer":
+            effort.remove_reviewer(patch.get("id"))
+            updated = True
+        elif action == "set_rate":
+            effort.set_reviewer_rate(patch.get("id"), patch.get("rate"))
+            updated = True
+        elif action == "recalculate_dates":
+            dates = effort.recalculate_dates(project_id=patch.get("project"))
+            return 200, {"dates": dates}
+        elif action == "apply_dates":
+            if not patch.get("project"):
+                return 400, {"error": "project is required to apply dates"}
+            recalc = effort.apply_recalculated_dates(patch["project"])
+            return 200, recalc
+        elif action == "split":
+            return 200, effort.project_split(project_id=patch.get("project"))
+        elif action == "reviewer_workload":
+            workloads = effort.reviewer_workloads()
+            note = effort.reviewer_bottleneck_note(workloads=workloads)
+            return 200, {"workloads": workloads, "note": note}
+
+        if not updated:
+            return 400, {"error": "pool field is required (or levels, reviewers, reviewer_assignments)"}
+
+        res = effort.data()
+        res["message"] = "Applied. Dispatch and reviewer assignments use the new split from the next nudge."
+        return 200, res
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def quota_data(query):
+    """GET /api/quota[?needs_claude=1&private=1]: the Quota board, read fresh (the host app's files are small and local)."""
+    return quota.board(needs_claude=query.get("needs_claude") == ["1"], private=query.get("private") == ["1"])
+
+
+def save_quota(patch):
+    """POST /api/quota: {action: "set", account, family, out | left, until?} sets a family by hand;
+    {action: "clear", account, family?} goes back to the host app's reading. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action, account, family = patch.get("action"), patch.get("account"), patch.get("family")
+    if not isinstance(account, str) or not account:
+        return 400, {"error": "account is required"}
+    if family is not None and not isinstance(family, str):
+        return 400, {"error": "family must be a string"}
+    try:
+        if action == "clear":
+            return 200, {"cleared": quota.clear_mark(account, family)}
+        if action == "set":
+            return 200, quota.set_mark(account, family or "", out=patch.get("out") is True, left=patch.get("left"),
+                                       until=patch.get("until") or None)
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 400, {"error": "action is set or clear"}
 
 
 ROADMAP_FIELDS = ("id", "lane", "before", "id_in", "id_out", "product", "title", "due", "note", "project")
@@ -561,6 +833,11 @@ def queue_data():
         snap = {"at": None, "products": {}}
     else:
         snap = dict(snap)
+        today = datetime.now(timezone.utc).astimezone(queue.TUNIS).date()
+        snap["products"] = {
+            name: {**ps, "pipe": queue.live_pipe(rel, name, ps["pipe"], today, ps.get("at") or snap.get("at"))}
+            if isinstance(ps, dict) and isinstance(ps.get("pipe"), dict) else ps
+            for name, ps in (snap.get("products") or {}).items()}
 
     prods_cfg = {}
     for name, p in rel.get("products", {}).items():
@@ -707,15 +984,178 @@ PM_ROW_ACTIONS = ("approve", "approve-all", "restore", "reject", "unreject")
 PM_SIGNAL_ACTIONS = ("ignore", "ok", "unhide")
 PM_LAUNCH_ACTIONS = ("verdict", "unverdict", "kit", "told")
 PM_LIFE_ACTIONS = ("unstick",)
+PM_AGENT_ACTIONS = ("send-agent", "restart-agent")
+PM_AUTO_ACTIONS = ("auto", "undo", "do", "skip", "answer", "redate")
 PM_RM_ACTIONS = ("roadmap-row", "roadmap-all")
+PM_FIT_ACTIONS = ("fit-dismiss", "fit-restore", "fit-ask")
 
 
-def pm_data():
-    """GET /api/pm: the product manager page (sweep, signals, Now priority, the memo's decisions), run now."""
+def pm_data(live=False):
+    """GET /api/pm: the product manager page, served from the morning run's precomputed snapshot merged with the
+    cheap live reads (see pm.serve_payload), so the page opens without computing anything. `?live=1` recomputes
+    now (the GitHub reads and probes fill the in-process caches while it runs) and stores what it read as the
+    new snapshot: the page's Run now and Retry use it, and so does the first open of the day while the snapshot
+    is stale."""
     try:
-        return 200, pm.overview()
+        if live:
+            r = pm.overview()
+            pm.save_snapshot(r)
+            return 200, r
+        return 200, pm.serve_payload()
     except store.FactoryError as e:
         return 500, {"error": str(e)}
+
+
+def growth_data():
+    """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
+    try:
+        return 200, growth.overview()
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
+
+
+def _str(p, key, optional=False):
+    v = p.get(key)
+    if optional and v in (None, ""):  # the page sends "" for an empty box
+        return None
+    if not isinstance(v, str) or not v.strip():
+        raise store.FactoryError(f"{key} must be a non-empty text")
+    return v
+
+
+def _product(p):
+    """An optional product key: "" means every product."""
+    v = _str(p, "product", True)
+    return store.check_id(v, "product") if v else ""
+
+
+def _num(p, key, whole=False, optional=False):
+    v = p.get(key)
+    if v is None and optional:
+        return None
+    if type(v) is bool or not isinstance(v, int if whole else (int, float)):
+        raise store.FactoryError(f"{key} must be a {'whole ' if whole else ''}number")
+    return v
+
+
+def _flag(p, key="undo", default=False):
+    """A true or false from the request; `default=None` makes it required."""
+    v = p.get(key, default)
+    if type(v) is not bool:
+        raise store.FactoryError(f"{key} must be true or false")
+    return v
+
+
+# the idea fields the page may edit, with the JSON type each must have (a bool is never a number)
+GROWTH_EDIT = {"impact": int, "confidence": int, "effort": (int, float), "title": str, "metric": str, "guardrail": str,
+               "tags": list, "reversible": bool, "money": bool}
+
+
+def _growth_edit(p):
+    f = p.get("fields")
+    if not isinstance(f, dict) or not f or set(f) - set(GROWTH_EDIT):
+        raise store.FactoryError(f"fields must be an object with some of: {', '.join(GROWTH_EDIT)}")
+    for k, v in f.items():
+        if not isinstance(v, GROWTH_EDIT[k]) or (type(v) is bool and GROWTH_EDIT[k] is not bool):
+            raise store.FactoryError(f"{k} has the wrong type")
+    return growth.edit(_str(p, "id"), **f)
+
+
+def _growth_result(p):
+    why = p.get("why", "")
+    if not isinstance(why, str):
+        raise store.FactoryError("why must be text")
+    return growth.result(_str(p, "id"), _str(p, "text"), _num(p, "n", whole=True), why, _flag(p, "breach"))
+
+
+GROWTH_ACTIONS = {
+    "pin": lambda p: growth.pin(_str(p, "id"), _flag(p)),
+    "edit": _growth_edit,
+    "snooze": lambda p: growth.snooze(_str(p, "id"), p.get("days")),
+    "reject": lambda p: growth.reject(_str(p, "id"), _str(p, "rule", True)),
+    "stop": lambda p: growth.stop(_str(p, "id")),
+    "ask": lambda p: growth.ask(_str(p, "id")),
+    "start": lambda p: growth.start(_str(p, "id")),
+    "result": _growth_result,
+    "verdict": lambda p: growth.verdict(_str(p, "id"), _str(p, "by", True), _flag(p)),
+    "autonomy": lambda p: growth.autonomy(_str(p, "product"), _str(p, "level")),
+    "focus": lambda p: growth.focus(_str(p, "product"), _flag(p, "on", None)),
+    "weights": lambda p: growth.weights(*(_num(p, k, optional=True) for k in ("impact", "confidence", "effort"))),
+    "rule_add": lambda p: growth.rule_add(_str(p, "label"), _str(p, "tag"), _product(p)),
+    "rule_set": lambda p: growth.rule_set(_str(p, "id"), _flag(p, "on", None)),
+    "rule_remove": lambda p: growth.rule_remove(_str(p, "id")),
+    "seen": lambda p: growth.mark_seen(_str(p, "id")),
+}
+
+
+def save_growth(patch):
+    """POST /api/growth: {action, ...}, one of GROWTH_ACTIONS: an owner action, run by growth.py, which refuses what is
+    not allowed (a money idea starts only after the owner's yes). Returns (status, body); a bad request is a 400, nothing written."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    act = GROWTH_ACTIONS.get(patch.get("action")) if isinstance(patch.get("action"), str) else None
+    if act is None:
+        return 400, {"error": f"action must be one of {', '.join(GROWTH_ACTIONS)}"}
+    try:
+        return 200, {"ok": True, **act(patch)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def support_outputs_data(query):
+    """GET /api/support-outputs[?state=&kind=]: the weekly support output items."""
+    state = query.get("state", [None])[0]
+    kind = query.get("kind", [None])[0]
+    if state is not None and state not in support_outputs.STATES:
+        return 400, {"error": f"unknown state {state!r} (one of {', '.join(support_outputs.STATES)})"}
+    if kind is not None and kind not in support_outputs.KINDS:
+        return 400, {"error": f"unknown kind {kind!r} (one of {', '.join(support_outputs.KINDS)})"}
+    try:
+        return 200, {"items": support_outputs.list_items(state=state, kind=kind)}
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
+
+
+SUPPORT_OUTPUT_ACTIONS = {
+    "approve": lambda p: support_outputs.approve_item(_str(p, "id")),
+    "edit": lambda p: support_outputs.edit_item(_str(p, "id"), _str(p, "text")),
+    "discard": lambda p: support_outputs.discard_item(_str(p, "id")),
+}
+
+
+def save_support_outputs(patch):
+    """POST /api/support-outputs: {action: approve|edit|discard, id, text?}. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    act = SUPPORT_OUTPUT_ACTIONS.get(patch.get("action")) if isinstance(patch.get("action"), str) else None
+    if act is None:
+        return 400, {"error": f"action must be one of {', '.join(SUPPORT_OUTPUT_ACTIONS)}"}
+    try:
+        return 200, {"ok": True, **act(patch)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def pm_talk_data():
+    """GET /api/pm/talk: the PM agent box (set, live, the last messages)."""
+    try:
+        return 200, pm.talk_view()
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
+
+
+def save_pm_talk(patch):
+    """POST /api/pm/talk {text}: queue the owner's message to the PM agent. Returns (status, the queued relay entry)."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("text"), str):
+        return 400, {"error": "expected {text}"}
+    try:
+        entry = pm.talk(patch["text"])
+    except pm.NoAgent as e:
+        return 409, {"error": str(e)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    relay.trigger_delivery_async()
+    return 200, entry
 
 
 def save_pm_row(patch):
@@ -777,7 +1217,9 @@ def save_pm_roadmap(patch):
 def save_pm(patch):
     """POST /api/pm: {action, project[, days]}, a Now priority action (save_pm_row), a signal action
     {action: ignore|ok|unhide, signal} or a launch verdict {action: verdict, launch, verdict: keep|iterate|rollback}
-    | {action: unverdict, launch} | Draft the missing {action: kit, launch[, undo: true]}, Mark as told {action: told, launch[, undo: true]}, a Lifecycle unstick {action: unstick, feature[, undo: true]}
+    | {action: unverdict, launch} | Draft the missing {action: kit, launch[, undo: true]}, Mark as told {action: told, launch[, undo: true]}, a Lifecycle unstick {action: unstick, feature[, undo: true]}, {action: send-agent, kind, target[, dry: true]} (messages the dispatcher), the PM's policy {action: auto[, on: [rule], off: [rule], cap: n]},
+    Re-date all late projects from their pace {action: redate}
+    and Undo of something it did alone {action: undo, kind, target}
     or a Roadmaps action (save_pm_roadmap). Returns (status, body); a bad request is a 400, nothing written."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
@@ -820,11 +1262,102 @@ def save_pm(patch):
             return 200, {"ok": True, **pm.unstick(fid, undo)}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
+    if action == "restart-agent":
+        try:
+            r = pm.restart_agent()
+        except pm.DispatcherOffline as e:
+            return 409, {"error": str(e), "fix": assign.FIX}
+        except pm.RestartRefused as e:
+            return 409, {"error": str(e)}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+        relay.trigger_delivery_async()
+        return 200, {"ok": True, "id": r["id"]}
+    if action in PM_AGENT_ACTIONS:
+        kind, target, dry, text = patch.get("kind"), patch.get("target"), patch.get("dry", False), patch.get("text")
+        if not isinstance(kind, str) or not kind or not isinstance(target, str) or not target:
+            return 400, {"error": "kind and target are required"}
+        if not isinstance(dry, bool):
+            return 400, {"error": "dry must be true or false"}
+        if not dry and not isinstance(text, str):  # the page always sends what it previewed; only the CLI sends unseen
+            return 400, {"error": "text must be the previewed message"}
+        try:
+            r = pm.send_agent(kind, target, dry, text=text)
+        except pm.DispatcherOffline as e:
+            return 409, {"error": str(e), "fix": assign.FIX}
+        except pm.MessageChanged as e:
+            return 409, {"error": str(e)}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+        if not dry:
+            relay.trigger_delivery_async()
+        return 200, {"ok": True, **r}
+    if action == "auto":
+        on, off, cap = patch.get("on", []), patch.get("off", []), patch.get("cap")
+        if any(not isinstance(x, list) or not all(isinstance(i, str) for i in x) for x in (on, off)):
+            return 400, {"error": "on and off must be lists of rule names"}
+        if cap is not None and type(cap) is not int:
+            return 400, {"error": "cap must be a whole number"}
+        try:
+            return 200, {"ok": True, **pm.set_auto(on, off, cap)}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+    if action == "undo":
+        kind, target = patch.get("kind"), patch.get("target")
+        if not isinstance(kind, str) or not kind or not isinstance(target, str) or not target:
+            return 400, {"error": "kind and target are required"}
+        try:
+            r = pm.undo(kind, target)
+        except pm.DispatcherOffline as e:
+            return 409, {"error": str(e), "fix": assign.FIX}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+        if kind not in ("keep", "close", "built"):  # those three undid nothing a dispatcher delivered
+            relay.trigger_delivery_async()
+        return 200, {"ok": True, **r}
+    if action in ("do", "skip"):
+        kind, target = patch.get("kind"), patch.get("target")
+        if not isinstance(kind, str) or not kind or not isinstance(target, str) or not target:
+            return 400, {"error": "kind and target are required"}
+        try:
+            r = pm.do(kind, target) if action == "do" else pm.skip(kind, target)
+        except pm.DispatcherOffline as e:
+            return 409, {"error": str(e), "fix": assign.FIX}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+        if action == "do" and kind not in ("keep", "close", "built"):  # those three send no agent
+            relay.trigger_delivery_async()
+        return 200, {"ok": True, **r}
+    if action == "redate":
+        try:
+            return 200, {"ok": True, **pm.redate()}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+    if action == "answer":
+        undo = patch.get("undo", False)
+        if not isinstance(undo, bool):
+            return 400, {"error": "undo must be true or false"}
+        try:
+            return 200, {"ok": True, **pm.answer(patch.get("key"), patch.get("choice"), undo)}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
     if action in PM_RM_ACTIONS:
         return save_pm_roadmap(patch)
+    if action in PM_FIT_ACTIONS:
+        try:
+            if action == "fit-restore":
+                res = fit.restore()
+            else:
+                pair_id = patch.get("pair")
+                if not isinstance(pair_id, str) or not pair_id.strip():
+                    return 400, {"error": "pair is required"}
+                res = fit.dismiss(pair_id) if action == "fit-dismiss" else fit.ask(pair_id)
+            return 200, {"ok": True, **res, "fit": fit.data()}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
     if action not in PM_ACTIONS:
         return 400, {"error": "action must be one of " + ", ".join(PM_ACTIONS + PM_ROW_ACTIONS + PM_SIGNAL_ACTIONS + PM_LAUNCH_ACTIONS
-                                                                   + PM_LIFE_ACTIONS + PM_RM_ACTIONS)}
+                                                                   + PM_LIFE_ACTIONS + PM_AGENT_ACTIONS + PM_AUTO_ACTIONS + PM_RM_ACTIONS + PM_FIT_ACTIONS)}
     if not isinstance(pid, str) or not pid.strip():
         return 400, {"error": "project is required"}
     try:
@@ -977,6 +1510,22 @@ def save_queue(patch):
     return 200, res
 
 
+EVENTS_LIMIT_MAX = 5000  # one answer stays small; a reader pages on with ?since=
+
+
+def events_data(q):
+    """GET /api/events?since=SEQ: the same answer shape as `factory events` (default limit 1000, at most
+    EVENTS_LIMIT_MAX). Returns (status, body)."""
+    try:
+        since = int(q["since"][0]) if "since" in q else None
+        limit = int(q.get("limit", ["1000"])[0])
+    except ValueError:
+        return 400, {"error": "since and limit must be integers"}
+    if limit < 1 or (since is not None and since < 0):
+        return 400, {"error": "limit must be at least 1 and since 0 or more"}
+    return 200, store.events(since, q.get("type", [None])[0], q.get("project", [None])[0], min(limit, EVENTS_LIMIT_MAX))
+
+
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 MACHINE_AGENTS_PATH = re.compile(r"^/api/machines/([a-z0-9-]{1,32})/agents$")
@@ -984,7 +1533,7 @@ MAX_MACHINE_BODY = 1024 * 1024
 # string-or-null fields a remote machine may send (no per-row tokens: the Office never reads them)
 ALLOWED_AGENT_KEYS = (
     "hc", "who", "provider", "model", "via", "product", "project",
-    "state", "t3Status", "since", "task", "thread", "parent",
+    "state", "t3Status", "since", "task", "thread", "parent", "reason", "raw", "resetAt",
 )
 KNOWN_STATES = {"waiting", "running", "stalled", "unknown", "quota", "failed", "done"}
 
@@ -1120,6 +1669,9 @@ class Handler(BaseHTTPRequestHandler):
             if not thread:
                 return self._json(400, {"error": "thread parameter required"})
             return self._json(200, relay.thread_history(thread))
+        if p == "/api/events":
+            self._json(*events_data(parse_qs(urlparse(self.path).query)))
+            return
         if p == "/api/board/timeline":
             url = urlparse(self.path)
             self._json(*board_timeline(parse_qs(url.query)))
@@ -1128,12 +1680,29 @@ class Handler(BaseHTTPRequestHandler):
             url = urlparse(self.path)
             self._json(*roadmap_data(parse_qs(url.query)))
             return
+        if p == "/api/effort":
+            url = urlparse(self.path)
+            q = parse_qs(url.query)
+            include_dates = q.get("dates", ["0"])[0] in ("1", "true")
+            include_split = q.get("split", ["0"])[0] in ("1", "true")
+            project_filter = q.get("project", [None])[0]
+            if include_split:
+                return self._json(200, effort.project_split(project_id=project_filter))
+            return self._json(200, effort.data(include_dates=include_dates, include_split=include_split))
         if p == "/api/board":
             return self._json(200, board_data())
+        if p == "/api/quota":
+            return self._json(200, quota_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/queue":
             return self._json(200, queue_data())
         if p == "/api/pm":
-            return self._json(*pm_data())
+            return self._json(*pm_data(live=parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"))
+        if p == "/api/pm/talk":
+            return self._json(*pm_talk_data())
+        if p == "/api/growth":
+            return self._json(*growth_data())
+        if p == "/api/support-outputs":
+            return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/release":
             return self._json(200, release_data())
         if p == "/api/comms":
@@ -1212,7 +1781,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/roadmap", "/api/pm") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -1241,6 +1810,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_autopilot(patch))
         elif p == "/api/board":
             self._json(*save_board(patch))
+        elif p == "/api/quota":
+            self._json(*save_quota(patch))
         elif p == "/api/roadmap":
             self._json(*save_roadmap(patch))
         elif p == "/api/assign":
@@ -1249,8 +1820,18 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_queue(patch))
         elif p == "/api/pm":
             self._json(*save_pm(patch))
+        elif p == "/api/pm/talk":
+            self._json(*save_pm_talk(patch))
+        elif p == "/api/growth":
+            self._json(*save_growth(patch))
+        elif p == "/api/support-outputs":
+            self._json(*save_support_outputs(patch))
+        elif p == "/api/effort":
+            self._json(*save_effort(patch))
         elif p == "/api/release":
             self._json(*save_release(patch))
+        elif p == "/api/features":
+            self._json(*save_features(patch))
         else:
             self._json(*save_proto(patch))
 
@@ -1260,8 +1841,17 @@ class Handler(BaseHTTPRequestHandler):
                                           urlparse(getattr(self, "path", "") or "").path))
 
 
+def warm_pm():
+    """Fill the Product manager's GitHub caches, so the first page open after a start is fast."""
+    try:
+        pm.overview()
+    except Exception:
+        traceback.print_exc()
+
+
 def run(port=3045):
     store.key()
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {store.path('.key')}>", file=sys.stderr)
+    threading.Thread(target=warm_pm, daemon=True).start()
     srv.serve_forever()

@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, queue, release, sources, store
+from factory import cli, config, queue, release, sources, store
 from factory.store import FactoryError
 
 
@@ -885,6 +885,34 @@ class QueuePipeTest(unittest.TestCase):
             self.assertEqual(snap["products"]["c2e"]["pipe"]["dev"], [])
             self.assertNotIn("error", snap["products"]["c2e"]["pipe"])
 
+    def test_api_queue_shows_a_release_shipped_after_the_snapshot(self):
+        from factory import serve
+        plan = datetime(2026, 11, 10, 6, 30, tzinfo=timezone.utc)
+        with mock.patch.object(queue, "open_prs", return_value=[]), \
+             mock.patch.object(release, "unreleased_prs", return_value=([{"number": 101, "title": "t", "mergedAt": "2026-11-09T00:00:00Z"}], "s", [])):
+            queue.queue(product="c2e", now=plan)
+        data = release.release()
+        self.assertIsNone(data["queue"]["products"]["c2e"]["pipe"]["prod"])
+        data["queue"]["products"]["c2e"]["pipe"]["rel"] = [{"number": 200, "title": "release"}]
+        # a release started after the read and not shipped yet keeps its release PR
+        data["journal"] = data.get("journal", []) + [{"at": "2026-11-10T08:00:00Z", "product": "c2e", "event": "started"}]
+        release.save_release(data)
+        with mock.patch.object(serve, "datetime", wraps=datetime) as dt:
+            dt.now.return_value = datetime(2026, 11, 10, 8, 30, tzinfo=timezone.utc)
+            self.assertEqual(serve.queue_data()["products"]["c2e"]["pipe"]["rel"], [{"number": 200, "title": "release"}])
+        data = release.release()
+        # the release ships after the plan read the queue
+        data["journal"] = data.get("journal", []) + [{"at": "2026-11-10T09:31:00Z", "product": "c2e", "event": "shipped", "sha": "abc"}]
+        data["shipped_prs"] = {"c2e": [101]}
+        data["verdicts"] = {"2026-11-10": {"c2e": {"verdict": "solo-red", "ship": [101], "gate_checked": True}}}
+        release.save_release(data)
+        with mock.patch.object(serve, "datetime", wraps=datetime) as dt:
+            dt.now.return_value = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+            pipe = serve.queue_data()["products"]["c2e"]["pipe"]
+        self.assertEqual(pipe["prod"], {"at": "2026-11-10T09:31:00Z", "sha": "abc"})
+        self.assertEqual(pipe["dev"], [])
+        self.assertEqual(pipe["rel"], [])  # the shipped release PR no longer shows as open
+        self.assertEqual(pipe["health"], [])
 
 class QueueRaceTest(unittest.TestCase):
     def setUp(self):
@@ -950,6 +978,8 @@ def make_recheck_resp(
     mergeable="MERGEABLE",
     rollup_state="SUCCESS",
     review_state="SUCCESS",
+    review_creator=...,
+    review_target_url=...,
     labels=None,
     author="someone",
     head_sha="275b78e",
@@ -960,11 +990,16 @@ def make_recheck_resp(
 ):
     contexts = []
     if review_state:
-        contexts.append({
+        ctx = {
             "__typename": "StatusContext",
             "context": "factory/review",
             "state": review_state,
-        })
+        }
+        if review_creator is not ...:
+            ctx["creator"] = {"login": review_creator} if review_creator is not None else None
+        if review_target_url is not ...:
+            ctx["targetUrl"] = review_target_url
+        contexts.append(ctx)
     c_author = commit_author if commit_author is not ... else author
     c_committer = commit_committer if commit_committer is not ... else author
     commit_dict = {
@@ -2104,3 +2139,137 @@ class DevelopQueueReviewRound2Test(unittest.TestCase):
         asked = st.get("queue_asked", {}).get("c2e", [])
         self.assertNotIn("o/r#50:stale", asked)
         self.assertIn("o/r#51:base", asked)
+
+    def test_recheck_and_open_prs_enforce_ci_review_creator_when_configured(self):
+        data = release.release()
+        data["products"]["c2e"]["mode"] = "live"
+        data["queue"] = {
+            "at": "2026-11-09T08:00:00Z",
+            "products": {
+                "c2e": {
+                    "prs": [],
+                    "train": {
+                        "days": [
+                            [{"number": 10, "title": "fix: small bug", "kind": "fix"}],
+                            [], [], [],
+                        ],
+                        "blocked": False,
+                    },
+                }
+            },
+        }
+        release.save_release(data)
+
+        run_url = "https://github.com/o/r/actions/runs/555"
+        expected_refusal = "factory/review is not from the CI review run for this head"
+
+        def make_gh(recheck_kwargs=None, open_ctx=None, run_resp=None, run_err=None):
+            def stub(*args):
+                if args[:2] == ("api", "graphql"):
+                    if open_ctx is not None:
+                        return open_ctx
+                    return make_recheck_resp(**(recheck_kwargs or {}))
+                if args[:2] == ("api", "repos/o/r/actions/runs/555"):
+                    if run_err is not None:
+                        raise run_err
+                    if run_resp is not None:
+                        return run_resp
+                    return {
+                        "status": "completed", "conclusion": "success", "event": "pull_request_target",
+                        "path": ".github/workflows/review.yml@refs/heads/main",
+                        "pull_requests": [{"number": 10, "head": {"sha": "275b78e"}}],
+                    }
+                raise AssertionError(f"unexpected gh_json {args}")
+            return stub
+
+        # Unconfigured repo keeps today's behavior regardless of creator/targetUrl
+        with mock.patch.object(sources, "gh_json", side_effect=make_gh({"review_creator": "alice"})):
+            ok, reason, _ = queue.recheck("o/r#10", now=self.mon)
+            self.assertTrue(ok, reason)
+
+        # Opt-in for o/r: trusted run passes
+        config.set_value("review.ci_creators", '{"o/r": ["github-actions[bot]"]}', as_json=True)
+        with mock.patch.object(
+            sources, "gh_json",
+            side_effect=make_gh({"review_creator": "github-actions[bot]", "review_target_url": run_url}),
+        ):
+            ok, reason, _ = queue.recheck("o/r#10", now=self.mon)
+            self.assertTrue(ok, reason)
+
+        # Refused cases in recheck
+        refusal_cases = [
+            ({"review_creator": "alice", "review_target_url": run_url}, None, None),
+            ({"review_creator": None, "review_target_url": run_url}, None, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": "https://github.com/other/r/actions/runs/555"}, None, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": "http://github.com/o/r/actions/runs/555"}, None, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": run_url},
+             {"event": "pull_request", "path": ".github/workflows/review.yml", "pull_requests": [{"number": 10, "head": {"sha": "275b78e"}}]}, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": run_url},
+             {"status": "completed", "conclusion": "success", "event": "pull_request_target", "path": ".github/workflows/evil.yml", "pull_requests": [{"number": 10, "head": {"sha": "275b78e"}}]}, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": run_url},
+             {"status": "completed", "conclusion": "success", "event": "pull_request_target", "path": ".github/workflows/review.yml", "pull_requests": [{"number": 99, "head": {"sha": "275b78e"}}]}, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": run_url},
+             {"status": "completed", "conclusion": "success", "event": "pull_request_target", "path": ".github/workflows/review.yml", "pull_requests": [{"number": 10, "head": {"sha": "other-sha"}}]}, None),
+            ({"review_creator": "github-actions[bot]", "review_target_url": run_url}, None, FactoryError("api down")),
+        ]
+        for kwargs, run_resp, run_err in refusal_cases:
+            with mock.patch.object(sources, "gh_json", side_effect=make_gh(kwargs, run_resp=run_resp, run_err=run_err)):
+                ok, reason, _ = queue.recheck("o/r#10", now=self.mon)
+                self.assertFalse(ok)
+                self.assertEqual(reason, expected_refusal)
+
+        # open_prs rejects untrusted review runs for configured repo and accepts verified CI run
+        def open_resp(creator_login, target_url=run_url, head_sha="275b78e"):
+            return {
+                "data": {
+                    "repository": {
+                        "pullRequests": {
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                            "nodes": [{
+                                "number": 10,
+                                "title": "fix: small bug",
+                                "baseRefName": "develop",
+                                "headRefName": "fix-branch",
+                                "headRefOid": head_sha,
+                                "isDraft": False,
+                                "mergeable": "MERGEABLE",
+                                "createdAt": "2026-11-01T10:00:00Z",
+                                "updatedAt": "2026-11-02T10:00:00Z",
+                                "author": {"login": "alice"},
+                                "labels": {"nodes": []},
+                                "commits": {"nodes": [{"commit": {
+                                    "oid": head_sha,
+                                    "statusCheckRollup": {"contexts": {"nodes": [{
+                                        "__typename": "StatusContext",
+                                        "context": "factory/review",
+                                        "state": "SUCCESS",
+                                        "targetUrl": target_url,
+                                        "creator": {"login": creator_login},
+                                    }]}},
+                                }}]},
+                            }],
+                        }
+                    }
+                }
+            }
+
+        with mock.patch.object(sources, "gh_json", side_effect=make_gh(open_ctx=open_resp("alice"))):
+            prs = queue.open_prs({"repo": "o/r"})
+            self.assertNotEqual(prs[0]["review_state"], "SUCCESS")
+
+        with mock.patch.object(
+            sources, "gh_json",
+            side_effect=make_gh(open_ctx=open_resp("github-actions[bot]"),
+                                run_resp={"event": "pull_request", "path": ".github/workflows/review.yml",
+                                          "pull_requests": [{"number": 10, "head": {"sha": "275b78e"}}]}),
+        ):
+            prs = queue.open_prs({"repo": "o/r"})
+            self.assertNotEqual(prs[0]["review_state"], "SUCCESS")
+
+        with mock.patch.object(sources, "gh_json", side_effect=make_gh(open_ctx=open_resp("github-actions[bot]"))):
+            prs = queue.open_prs({"repo": "o/r"})
+            self.assertEqual(prs[0]["review_state"], "SUCCESS")
+
+        with mock.patch.object(sources, "gh_json", side_effect=make_gh(open_ctx=open_resp("alice", target_url=None))):
+            prs = queue.open_prs({"repo": "o/other"})
+            self.assertEqual(prs[0]["review_state"], "SUCCESS")

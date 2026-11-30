@@ -1,0 +1,883 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Infra Lane — Server Fleet Topology (Approach B)</title>
+<style>
+:root{
+  --void:#08090a; --carbon:#0f1011; --obsidian:#161718; --graphite:#23252a; --smoke:#383b3f;
+  --ash:#62666d; --fog:#8a8f98; --mist:#d0d6e0; --bone:#e5e5e6; --paper:#fff;
+  --lime:#e4f222; --green:#27a644; --red:#eb5757; --amber:#f2a33a; --violet:#6366f1; --teal:#02b8cc;
+  --sans:"Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"Berkeley Mono","JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+html{background:var(--void);color-scheme:dark}
+body{margin:0;background:var(--void);color:var(--mist);font:400 13.5px/1.5 var(--sans);font-feature-settings:"cv01","ss03","zero";-webkit-font-smoothing:antialiased}
+::selection{background:var(--lime);color:var(--void)}
+*{scrollbar-color:var(--smoke) transparent;scrollbar-width:thin}
+a{color:var(--mist);text-underline-offset:3px;text-decoration-color:var(--smoke)}
+a:hover{text-decoration-color:var(--mist)}
+button{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px;border-radius:6px}
+.num{font-variant-numeric:tabular-nums}
+.mono{font-family:var(--mono);font-size:12px;letter-spacing:-.013em}
+
+.wrap{max-width:1120px;margin:0 auto;padding:24px 24px 120px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.top h1{margin:0;font:510 20px/1.2 var(--sans);color:var(--paper);letter-spacing:-.012em;display:flex;align-items:center;gap:8px}
+.fresh{display:inline-flex;align-items:center;gap:8px;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.04);box-shadow:inset 0 0 0 1px var(--graphite);color:var(--fog);font-size:12px}
+.fresh .dot{width:6px;height:6px;border-radius:50%;background:var(--green)}
+.fresh.busy .dot{background:var(--lime);animation:pulse 1.2s ease-in-out infinite}
+.fresh.warn .dot{background:var(--amber)}
+@keyframes pulse{50%{opacity:.25}}
+.sp{flex:1}
+.seg{display:inline-flex;padding:2px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);background:var(--carbon)}
+.seg button{border:0;background:none;padding:6px 14px;border-radius:6px;cursor:pointer;color:var(--fog);font-size:12.5px;font-weight:500;transition:all .15s}
+.seg button[aria-pressed=true]{background:var(--graphite);color:var(--paper);font-weight:600}
+.seg button.selected-badge{position:relative}
+.seg button.selected-badge::after{content:"Choice";position:absolute;top:-6px;right:-4px;background:var(--lime);color:var(--void);font-size:9px;font-weight:700;padding:1px 4px;border-radius:4px;text-transform:uppercase;letter-spacing:.03em}
+
+.btn{display:inline-flex;align-items:center;gap:6px;min-height:30px;padding:5px 12px;border-radius:6px;border:1px solid var(--graphite);background:transparent;color:var(--mist);cursor:pointer;font-size:12.5px;white-space:nowrap;transition:all .15s}
+.btn:hover{border-color:var(--smoke);background:rgba(255,255,255,.03);color:var(--paper)}
+.btn.primary{background:var(--lime);border-color:var(--lime);color:var(--void);font-weight:550}
+.btn.primary:hover{background:#edf75e}
+.btn.danger{background:rgba(235,87,87,.12);border-color:rgba(235,87,87,.3);color:var(--red)}
+.btn.danger:hover{background:rgba(235,87,87,.22);color:#fff}
+.btn.quiet{border-color:transparent;color:var(--fog)}
+.btn.quiet:hover{color:var(--mist)}
+.btn.sm{min-height:24px;padding:2px 8px;font-size:11.5px;border-radius:4px}
+.btn[disabled]{opacity:.45;cursor:default}
+
+.tag{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.05);color:var(--fog);font-size:11.5px;font-weight:500}
+.tag.red{background:rgba(235,87,87,.14);color:#f2a0a0}
+.tag.amber{background:rgba(242,163,58,.14);color:#f4c27f}
+.tag.green{background:rgba(39,166,68,.16);color:#7fd093}
+.tag.violet{background:rgba(99,102,241,.16);color:#a5b4fc}
+.tag.teal{background:rgba(2,184,204,.16);color:#67e8f9}
+.muted{color:var(--fog)}
+.ash{color:var(--ash)}
+
+/* Rule & Policy bar */
+.policy-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 14px;border-radius:8px;background:rgba(99,102,241,.06);box-shadow:inset 0 0 0 1px rgba(99,102,241,.25);color:var(--mist);font-size:12.5px;margin-bottom:18px}
+.policy-bar b{color:var(--paper);font-weight:550}
+.policy-bar .scope{color:var(--fog)}
+
+/* 6 checks strip */
+.checks-bar{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:24px}
+.chk{padding:9px 12px;border-radius:8px;background:var(--carbon);box-shadow:inset 0 0 0 1px var(--graphite);display:flex;flex-direction:column;gap:2px}
+.chk-h{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:var(--fog);text-transform:uppercase;letter-spacing:.03em}
+.chk-v{font-size:13.5px;font-weight:510;color:var(--paper);display:flex;align-items:center;gap:6px}
+.chk-v.warn{color:var(--amber)}
+.chk-v.crit{color:var(--red)}
+.chk-sub{font-size:11px;color:var(--ash)}
+
+/* Headers & Subtitles */
+.lede{font:400 24px/1.3 var(--sans);color:var(--paper);letter-spacing:-.015em;margin:0 0 4px}
+.sub{color:var(--fog);margin:0 0 18px;font-size:13.5px}
+
+/* ===== APPROACH B: FLEET CARDS (Selected Hero Design) ===== */
+.fleet-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.fleet-filters{display:inline-flex;gap:6px;background:var(--carbon);padding:3px;border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite)}
+.fleet-filters button{border:0;background:none;padding:4px 10px;border-radius:6px;font-size:12px;color:var(--fog);cursor:pointer;transition:all .15s}
+.fleet-filters button[aria-pressed=true]{background:var(--graphite);color:var(--paper);font-weight:550}
+.fleet-filters .badge{background:rgba(255,255,255,.08);padding:1px 5px;border-radius:999px;font-size:10.5px;margin-left:4px}
+
+.fleet-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:16px}
+.node-card{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:18px;display:flex;flex-direction:column;gap:14px;transition:box-shadow .2s, border-color .2s}
+.node-card.warn{box-shadow:inset 0 0 0 1px var(--amber),0 2px 14px rgba(242,163,58,.08)}
+.node-card.healed{box-shadow:inset 0 0 0 1px rgba(39,166,68,.4),0 2px 14px rgba(39,166,68,.05)}
+
+.node-head{display:flex;justify-content:space-between;align-items:flex-start}
+.node-name{font:510 16px/1.2 var(--sans);color:var(--paper);letter-spacing:-.011em}
+.node-role{font-size:12px;color:var(--fog);margin-top:2px}
+
+/* Vitals & Meters */
+.vitals-list{display:flex;flex-direction:column;gap:10px;padding:12px 0;border-top:1px solid var(--graphite);border-bottom:1px solid var(--graphite)}
+.vital-row{display:flex;flex-direction:column;gap:4px}
+.vital-label{display:flex;justify-content:space-between;font-size:11.5px;color:var(--fog)}
+.vital-label span:last-child{color:var(--mist);font-weight:510}
+.vital-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.06);overflow:hidden}
+.vital-fill{height:100%;border-radius:2px;background:var(--green);transition:width .4s ease, background-color .3s ease}
+.vital-fill.warn{background:var(--amber)}
+.vital-fill.crit{background:var(--red)}
+
+.node-meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 12px;margin-top:4px;font-size:11.5px}
+.node-meta-item{display:flex;justify-content:space-between;color:var(--ash)}
+.node-meta-item span:last-child{color:var(--mist);font-weight:500}
+
+/* Actions inside cards */
+.node-action{background:rgba(255,255,255,.02);border-radius:8px;padding:12px;border:1px dashed var(--graphite);display:flex;flex-direction:column;gap:8px}
+.node-action.active{background:rgba(242,163,58,.06);border:1px solid rgba(242,163,58,.3)}
+.node-action.auto{background:rgba(39,166,68,.05);border:1px solid rgba(39,166,68,.3)}
+
+.diff{background:var(--void);border-radius:6px;box-shadow:inset 0 0 0 1px var(--graphite);padding:8px 10px;font:11px/1.5 var(--mono);margin:4px 0 6px;max-width:100%;overflow-x:auto}
+.diff-rem{color:var(--red);background:rgba(235,87,87,.1);padding:1px 4px;border-radius:2px;display:block}
+.diff-add{color:var(--green);background:rgba(39,166,68,.1);padding:1px 4px;border-radius:2px;display:block}
+.diff-ctx{color:var(--ash);display:block}
+
+/* Terminal Log View in Card */
+.term-preview{background:var(--void);border-radius:6px;box-shadow:inset 0 0 0 1px var(--graphite);padding:8px 10px;font:11px/1.45 var(--mono);color:var(--mist);margin:4px 0}
+.term-line{display:flex;gap:6px}
+.term-ts{color:var(--ash);flex:none}
+.term-cmd{color:var(--lime)}
+.term-succ{color:var(--green)}
+
+/* Interactive Terminal Modal / Drawer */
+.modal-overlay{position:fixed;inset:0;background:rgba(8,9,10,.75);backdrop-filter:blur(4px);z-index:900;display:none;align-items:center;justify-content:center;padding:20px}
+.modal-overlay.open{display:flex}
+.modal-window{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--smoke),0 8px 32px rgba(0,0,0,.6);max-width:720px;width:100%;overflow:hidden;display:flex;flex-direction:column}
+.modal-header{padding:12px 16px;border-bottom:1px solid var(--graphite);display:flex;align-items:center;justify-content:space-between;background:rgba(255,255,255,.02)}
+.modal-header h3{margin:0;font-size:14px;font-weight:550;color:var(--paper);display:flex;align-items:center;gap:8px}
+.modal-body{padding:16px;max-height:450px;overflow-y:auto}
+.modal-footer{padding:10px 16px;border-top:1px solid var(--graphite);display:flex;justify-content:flex-end;gap:8px;background:rgba(255,255,255,.02)}
+
+/* ===== APPROACH A: QUEUE ===== */
+.q{display:flex;flex-direction:column;gap:12px}
+.card{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden;transition:box-shadow .2s}
+.card.hot{box-shadow:inset 0 0 0 1px var(--amber),0 2px 12px rgba(242,163,58,.08)}
+.card-h{display:flex;align-items:center;gap:12px;width:100%;padding:14px 18px;border:0;background:none;text-align:left;cursor:pointer}
+.card-h .k{font-family:var(--mono);font-size:11px;color:var(--ash);width:18px}
+.card-h .t{flex:1;color:var(--paper);font-weight:510;font-size:15px;letter-spacing:-.011em}
+.card-h .m{color:var(--fog);font-size:12.5px}
+.card-b{padding:0 18px 18px 48px;display:none}
+.card.on .card-b{display:block}
+.card-b p{margin:0 0 12px;max-width:72ch;line-height:1.55}
+.facts{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;margin:0 0 14px;font-size:13px}
+.facts dt{color:var(--fog)}
+.facts dd{margin:0;color:var(--mist)}
+.card.done{opacity:.6}
+.card.done .card-h .t{text-decoration:line-through;text-decoration-color:var(--ash)}
+.card.done .card-b{display:none}
+
+/* ===== APPROACH C: PIPELINE ===== */
+.pipe{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+.col{background:rgba(15,16,17,.6);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:14px;display:flex;flex-direction:column;gap:10px}
+.col-h{font:510 12.5px var(--sans);color:var(--fog);display:flex;justify-content:space-between;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--graphite)}
+.col-h .cnt{background:var(--graphite);color:var(--paper);font-size:11px;padding:1px 6px;border-radius:999px;font-family:var(--mono)}
+.col-card{background:var(--carbon);border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);padding:12px;display:flex;flex-direction:column;gap:8px;font-size:12.5px}
+.col-card.hot{box-shadow:inset 0 0 0 1px var(--amber)}
+.col-card.green{box-shadow:inset 0 0 0 1px rgba(39,166,68,.4)}
+.col-t{font-weight:510;color:var(--paper)}
+
+/* Prototype state switcher drawer (bottom-left) */
+.pp{position:fixed;left:16px;bottom:16px;z-index:99;width:280px;padding:12px 14px;border-radius:12px;background:rgba(15,16,17,.96);backdrop-filter:blur(10px);box-shadow:inset 0 0 0 1px var(--smoke),0 4px 32px rgba(8,9,10,.8);font-size:12px}
+.pp b{display:block;color:var(--paper);font-weight:550;margin-bottom:6px}
+.pp label{display:flex;gap:8px;align-items:center;padding:3.5px 0;cursor:pointer;color:var(--mist)}
+.pp .h{color:var(--ash);margin:8px 0 3px;text-transform:uppercase;font-size:10.5px;letter-spacing:.04em}
+.pp.min .body{display:none}
+.pp .tg{position:absolute;right:10px;top:8px;border:0;background:none;color:var(--fog);cursor:pointer;font-size:11px}
+.pp .tg:hover{color:var(--paper)}
+
+/* Toast */
+.toast{position:fixed;right:20px;bottom:20px;z-index:100;padding:10px 16px;border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--smoke),0 4px 20px rgba(0,0,0,.5);display:flex;gap:12px;align-items:center;font-size:13px;transform:translateY(20px);opacity:0;pointer-events:none;transition:transform .25s cubic-bezier(.16,1,.3,1),opacity .25s}
+.toast.show{transform:none;opacity:1;pointer-events:auto}
+
+@media (max-width:980px){
+  .pipe{grid-template-columns:1fr 1fr}
+}
+@media (max-width:680px){
+  .wrap{padding:16px 14px 140px}
+  .pipe{grid-template-columns:1fr}
+  .fleet-grid{grid-template-columns:1fr}
+  .lede{font-size:20px}
+  .pp{left:8px;right:8px;width:auto;bottom:8px}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <!-- TOP BAR & APPROACH SELECTION -->
+  <div class="top">
+    <h1>
+      <span>Infra Lane</span>
+      <span class="tag violet">Supervisor + Agent 18C8C</span>
+    </h1>
+    <span class="fresh" id="fresh"><span class="dot"></span><span id="freshTxt">Checking every 30m</span></span>
+    <span class="sp"></span>
+    
+    <!-- Approaches Switcher: B is the chosen layout -->
+    <div class="seg" role="group" aria-label="Approaches">
+      <button type="button" data-v="b" class="selected-badge" aria-pressed="true">B · Fleet Cards</button>
+      <button type="button" data-v="a" aria-pressed="false">A · Triage Queue</button>
+      <button type="button" data-v="c" aria-pressed="false">C · Ops Pipeline</button>
+    </div>
+  </div>
+
+  <!-- SCOPE POLICY STRIP (d1127 decided scope) -->
+  <div class="policy-bar">
+    <div>
+      <b>Decided Policy (d1127):</b>
+      <span class="scope">Safe fixes (restart service, purge old logs &amp; idle worktrees) run alone. Risky fixes (packages, config diffs, firewall, prod database) require owner approval.</span>
+    </div>
+    <span class="tag green num">100% Autonomous Safe Fixes</span>
+  </div>
+
+  <!-- THE 6 CHECKS STRIP -->
+  <div class="checks-bar" id="checksBar"></div>
+
+  <!-- MAIN DYNAMIC CONTENT -->
+  <main id="main"></main>
+</div>
+
+<!-- TERMINAL RUNBOOK LOG MODAL -->
+<div class="modal-overlay" id="logModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-window">
+    <div class="modal-header">
+      <h3 id="modalTitle">
+        <span class="tag green">Exit Code 0</span>
+        <span id="modalHeading">Runbook Execution Log</span>
+      </h3>
+      <button class="btn sm quiet" type="button" id="closeModal">&times; Close</button>
+    </div>
+    <div class="modal-body">
+      <div class="term-preview mono" id="modalLogContent" style="padding:12px;font-size:12px;line-height:1.6">
+        <!-- populated dynamically -->
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn sm" type="button" id="modalCopyBtn" onclick="toast('Log copied to clipboard', false)">Copy Output</button>
+      <button class="btn sm primary" type="button" id="modalCloseBtn">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- TOAST FOR ACTIONS & UNDO -->
+<div class="toast" id="toast">
+  <span id="toastT"></span>
+  <button class="btn sm primary" type="button" id="undo">Undo</button>
+</div>
+
+<!-- PROTOTYPE DEMO STATE SWITCHER (Bottom-left drawer) -->
+<div class="pp min" id="pp">
+  <button class="tg" type="button" id="ppT" aria-label="Toggle drawer">show</button>
+  <b>Prototype Demo States</b>
+  <div class="body">
+    <div class="h">Scenarios</div>
+    <label><input type="radio" name="st" value="normal" checked> Active day: 1 decision, 1 auto-fix</label>
+    <label><input type="radio" name="st" value="clear"> Clean day: all 3 nodes healthy</label>
+    <label><input type="radio" name="st" value="loading"> 30-min probe in progress</label>
+    <label><input type="radio" name="st" value="error"> Supervisor daemon disconnected</label>
+    <div class="h">Design Status</div>
+    <div style="font-size:11px;color:var(--fog);line-height:1.4">
+      <b>Approach B validated by the owner</b>.<br>
+      Host-centric cards show machine vitals, auto-remediation history &amp; inline approval levers.
+    </div>
+  </div>
+</div>
+
+<script>
+window.onerror = function(msg, url, line) {
+  console.error("Prototype error:", msg, line);
+  const m = document.getElementById("main");
+  if(m) m.innerHTML = `<div style="padding:14px;background:rgba(235,87,87,.15);border:1px solid #eb5757;color:#fff;border-radius:8px;margin-bottom:16px"><b>Script error:</b> ${msg} (line ${line})</div>` + m.innerHTML;
+};
+
+/* State & Data Model: Approach B is default! */
+let view = "b";
+try {
+  const saved = localStorage.getItem("infra_view");
+  if(saved === "a" || saved === "b" || saved === "c") {
+    view = saved;
+  }
+} catch(_) {
+  view = "b";
+}
+
+let nodeFilter = "all";
+let st = "normal";
+let open = "d1742";
+let done = {};
+let lastAction = null;
+
+const CHECKS_DATA = [
+  { id: "disk", name: "Disk Usage", val: "88% /", sub: "node-1.example.com", status: "warn", clearVal: "52% /", clearSub: "node-1 healed" },
+  { id: "mem", name: "Memory (RAM)", val: "91% (14.6G)", sub: "db-01 KeyDB leak", status: "warn", clearVal: "48% (7.6G)", clearSub: "db-01 KeyDB normal" },
+  { id: "svc", name: "Services", val: "All Active", sub: "caddy, factory, redis", status: "ok", clearVal: "All Active", clearSub: "4/4 systemd units" },
+  { id: "tls", name: "TLS Certs", val: "Valid 68d", sub: "*.example.com", status: "ok", clearVal: "Valid 68d", clearSub: "Auto-renew in 38d" },
+  { id: "bkp", name: "Backups", val: "Verified", sub: "03:00 UTC (1.4GB S3)", status: "ok", clearVal: "Verified", clearSub: "Checksum sha256 OK" },
+  { id: "cron", name: "Crons", val: "Exit 0", sub: "supervisor 30m, sweep", status: "ok", clearVal: "Exit 0", clearSub: "4 timers healthy" }
+];
+
+const NODES = [
+  {
+    id: "db-01",
+    name: "db-01.example.com",
+    role: "Production Database & KeyDB Cache",
+    category: "action",
+    ip: "192.168.1.12",
+    uptime: "41d 18h",
+    vitals: {
+      memPct: 91,
+      memVal: "14.6 GB / 16.0 GB",
+      diskPct: 64,
+      diskVal: "320 GB / 500 GB",
+      cpuPct: 18,
+      cpuVal: "18% (4 cores)"
+    },
+    meta: [
+      { label: "PostgreSQL 16", val: "Active (12 conns)" },
+      { label: "KeyDB Cache", val: "Over threshold (91%)" },
+      { label: "S3 DB Backup", val: "03:00 UTC (1.42 GB)" },
+      { label: "Audit Log", val: "Policy d1127 enforced" }
+    ]
+  },
+  {
+    id: "node-1",
+    name: "node-1.example.com",
+    role: "Primary VPS · Web Apps & Worktrees",
+    category: "healed",
+    ip: "192.168.1.10",
+    uptime: "19d 04h",
+    vitals: {
+      memPct: 52,
+      memVal: "4.2 GB / 8.0 GB",
+      diskPct: 52,
+      diskVal: "52% (healed from 88%)",
+      cpuPct: 24,
+      cpuVal: "24% (2 cores)"
+    },
+    meta: [
+      { label: "Caddy Web Server", val: "Active (v2.8.4)" },
+      { label: "Factory Daemon", val: "Active (PID 1823)" },
+      { label: "TLS Wildcard", val: "*.example.com (68d)" },
+      { label: "Worktrees Active", val: "8 checkouts" }
+    ]
+  },
+  {
+    id: "worker-01",
+    name: "worker-01.example.com",
+    role: "Background Runner & CI Queue",
+    category: "healthy",
+    ip: "192.168.1.15",
+    uptime: "64d 11h",
+    vitals: {
+      memPct: 38,
+      memVal: "3.1 GB / 8.0 GB",
+      diskPct: 41,
+      diskVal: "65 GB / 160 GB",
+      cpuPct: 12,
+      cpuVal: "12% (4 cores)"
+    },
+    meta: [
+      { label: "Docker Daemon", val: "3 containers running" },
+      { label: "Systemd Timers", val: "4/4 timers active" },
+      { label: "CI Agent Pool", val: "Idle (Ready)" },
+      { label: "Next Scheduled", val: "in 24 minutes" }
+    ]
+  }
+];
+
+function esc(s){return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")}
+
+function renderChecks(){
+  const bar = document.getElementById("checksBar");
+  if(st === "loading"){
+    bar.innerHTML = CHECKS_DATA.map(c => `
+      <div class="chk"><div class="chk-h">${c.name}</div><div class="chk-v num"><span class="tag">Probing...</span></div><div class="chk-sub">Node check active</div></div>
+    `).join("");
+    return;
+  }
+  const isClear = (st === "clear");
+  bar.innerHTML = CHECKS_DATA.map(c => {
+    const isWarn = (!isClear && c.status === "warn" && !(c.id === "mem" && done["d1742"]));
+    const val = isClear || (c.id === "mem" && done["d1742"]) ? c.clearVal : c.val;
+    const sub = isClear || (c.id === "mem" && done["d1742"]) ? c.clearSub : c.sub;
+    return `
+      <div class="chk">
+        <div class="chk-h"><span>${c.name}</span><span class="tag ${isWarn ? "amber" : "green"}">${isWarn ? "Warn" : "OK"}</span></div>
+        <div class="chk-v num ${isWarn ? "warn" : ""}">${val}</div>
+        <div class="chk-sub mono">${sub}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+/* =========================================================
+   APPROACH B: FLEET TOPOLOGY CARDS (Selected Hero Design)
+   ========================================================= */
+function viewB(){
+  const isD1742Done = Boolean(done["d1742"]);
+  const isClear = (st === "clear");
+
+  // Filter nodes
+  const filteredNodes = NODES.filter(n => {
+    if(nodeFilter === "all") return true;
+    if(nodeFilter === "action") return n.id === "db-01" && !isD1742Done && !isClear;
+    if(nodeFilter === "healed") return n.id === "node-1" || (n.id === "db-01" && (isD1742Done || isClear));
+    if(nodeFilter === "healthy") return n.id === "worker-01";
+    return true;
+  });
+
+  return `
+    <div>
+      <div class="fleet-toolbar">
+        <div>
+          <div class="lede">Server Fleet Topology</div>
+          <p class="sub" style="margin:0">Host-by-host operational matrix · Chosen layout for Infra Lane</p>
+        </div>
+        
+        <!-- Filter Pills -->
+        <div class="fleet-filters" role="group" aria-label="Filter hosts">
+          <button type="button" data-filt="all" aria-pressed="${nodeFilter === 'all'}">All Hosts <span class="badge">3</span></button>
+          <button type="button" data-filt="action" aria-pressed="${nodeFilter === 'action'}">Needs Action <span class="badge ${!isD1742Done && !isClear ? "amber" : ""}">${!isD1742Done && !isClear ? "1" : "0"}</span></button>
+          <button type="button" data-filt="healed" aria-pressed="${nodeFilter === 'healed'}">Remediated <span class="badge">${isD1742Done || isClear ? "2" : "1"}</span></button>
+          <button type="button" data-filt="healthy" aria-pressed="${nodeFilter === 'healthy'}">Healthy <span class="badge">1</span></button>
+        </div>
+      </div>
+
+      <div class="fleet-grid">
+        ${filteredNodes.map(node => {
+          const isDb = (node.id === "db-01");
+          const isHealed = (node.id === "node-1");
+          const isWorker = (node.id === "worker-01");
+
+          const showWarn = isDb && !isD1742Done && !isClear;
+          const showDbHealed = isDb && (isD1742Done || isClear);
+
+          // Dynamic memory gauge for db-01
+          const memPct = showDbHealed ? 48 : (isClear ? 48 : node.vitals.memPct);
+          const memVal = showDbHealed ? "7.6 GB / 16.0 GB (48%)" : (isClear ? "7.6 GB / 16.0 GB (48%)" : node.vitals.memVal);
+
+          return `
+            <div class="node-card ${showWarn ? "warn" : (isHealed || showDbHealed) ? "healed" : ""}" id="card-${node.id}">
+              <div class="node-head">
+                <div>
+                  <div class="node-name mono">${node.name}</div>
+                  <div class="node-role">${node.role}</div>
+                </div>
+                <span class="tag ${showWarn ? "amber" : "green"}">
+                  ${showWarn ? "Action Needed" : showDbHealed ? "Remediated" : isHealed ? "Healed" : "Healthy"}
+                </span>
+              </div>
+
+              <!-- Vitals Progress Bars -->
+              <div class="vitals-list">
+                <!-- Memory -->
+                <div class="vital-row">
+                  <div class="vital-label">
+                    <span>Memory (RAM)</span>
+                    <span class="mono ${showWarn ? "alert" : ""}">${memVal}</span>
+                  </div>
+                  <div class="vital-bar">
+                    <div class="vital-fill ${showWarn ? "warn" : ""}" style="width:${memPct}%"></div>
+                  </div>
+                </div>
+
+                <!-- Disk -->
+                <div class="vital-row">
+                  <div class="vital-label">
+                    <span>Storage (Disk)</span>
+                    <span class="mono">${node.vitals.diskVal}</span>
+                  </div>
+                  <div class="vital-bar">
+                    <div class="vital-fill" style="width:${node.vitals.diskPct}%"></div>
+                  </div>
+                </div>
+
+                <!-- CPU / Host Meta -->
+                <div class="node-meta-grid">
+                  ${node.meta.map(m => `
+                    <div class="node-meta-item">
+                      <span>${m.label}:</span>
+                      <span class="mono">${m.val}</span>
+                    </div>
+                  `).join("")}
+                </div>
+              </div>
+
+              <!-- Inline Action / Levers Area -->
+              ${isDb ? `
+                <div class="node-action ${showWarn ? "active" : "auto"}">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <strong style="font-size:12.5px;color:var(--paper)">
+                      ${showDbHealed ? "KeyDB Remediated Gracefully" : "KeyDB Memory Cap Over 90%"}
+                    </strong>
+                    <span class="tag ${showDbHealed ? "green" : "red"}">
+                      ${showDbHealed ? "Resolved (d1127)" : "Approval Required"}
+                    </span>
+                  </div>
+                  
+                  <div style="font-size:12px;color:var(--mist);line-height:1.4">
+                    ${showDbHealed ? 
+                      "Agent 18C8C raised memory limit to 12 GB, configured allkeys-lru eviction, and reloaded KeyDB cleanly with 0 dropped client queries." : 
+                      "Memory reached 14.6 GB (91%). Policy d1127 requires owner decision to increase maxmemory to 12 GB and apply LRU eviction."}
+                  </div>
+
+                  ${showWarn ? `
+                    <!-- Proposed Config Diff -->
+                    <div class="diff">
+                      <span class="diff-ctx"># /etc/keydb/keydb.conf</span>
+                      <span class="diff-rem">-maxmemory 8gb</span>
+                      <span class="diff-rem">-maxmemory-policy noeviction</span>
+                      <span class="diff-add">+maxmemory 12gb</span>
+                      <span class="diff-add">+maxmemory-policy allkeys-lru</span>
+                    </div>
+
+                    <div style="display:flex;gap:8px;margin-top:2px">
+                      <button class="btn sm primary" type="button" data-do="d1742" data-l="Approved KeyDB reload on db-01">&check; Approve &amp; Reload</button>
+                      <button class="btn sm danger" type="button" data-do="d1742" data-l="Rejected on db-01">&times; Reject</button>
+                    </div>
+                  ` : `
+                    <button class="btn sm quiet" style="align-self:flex-start;padding-left:0" onclick="showLog('db')">
+                      View Service Reload Log &rarr;
+                    </button>
+                  `}
+                </div>
+              ` : isHealed ? `
+                <div class="node-action auto">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <strong style="font-size:12.5px;color:var(--paper)">Safe Fix Auto-Resolved</strong>
+                    <span class="tag green">Ran Alone</span>
+                  </div>
+                  <div style="font-size:12px;color:var(--mist);line-height:1.4">
+                    Disk usage dropped from 88% to 52%. Infra Agent 18C8C executed runbook <span class="mono">rb-clean-logs-worktrees.sh</span> and freed 24.6 GB.
+                  </div>
+                  <button class="btn sm quiet" style="align-self:flex-start;padding-left:0" onclick="showLog('node1')">
+                    Inspect Runbook Terminal Log &rarr;
+                  </button>
+                </div>
+              ` : `
+                <div class="node-action">
+                  <div style="display:flex;justify-content:space-between;align-items:center">
+                    <span style="font-size:12px;color:var(--fog)">All 6 check categories passing cleanly. Next check in 24m.</span>
+                    <button class="btn sm quiet" onclick="toast('Running manual supervisor probe on worker-01...', false)">Probe Now</button>
+                  </div>
+                </div>
+              `}
+            </div>
+          `;
+        }).join("")}
+      </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   APPROACH A: TRIAGE & DECISION QUEUE (Incident First)
+   ========================================================= */
+function viewA(){
+  if(st === "clear"){
+    return `
+      <div style="padding:48px 0;text-align:left">
+        <div class="lede" style="font-size:28px">Fleet is calm. Nothing needs you.</div>
+        <p class="sub">Supervisor checked 3 servers across disk, memory, services, TLS, backups and crons. Zero drift, no pending approvals.</p>
+        <button class="btn primary" onclick="setScenario('normal')">Switch back to Active Day</button>
+      </div>
+    `;
+  }
+
+  const isD1742Done = Boolean(done["d1742"]);
+
+  return `
+    <div>
+      <div class="lede">${isD1742Done ? "All decisions answered." : "1 risky fix needs your approval. 1 safe fix auto-resolved."}</div>
+      <p class="sub">Decide in 10 seconds: high-impact production changes hold in the inbox, while harmless cleanups run alone.</p>
+
+      <div class="q">
+        <!-- ITEM 1: RISKY FIX PENDING APPROVAL -->
+        <div class="card hot ${open === 'd1742' ? 'on' : ''} ${isD1742Done ? 'done' : ''}" id="c-d1742">
+          <button class="card-h" type="button" data-open="d1742">
+            <span class="k mono">#1</span>
+            <span class="t">${isD1742Done ? 'KeyDB memory fix approved &amp; applied' : 'KeyDB cache memory over 90% (14.6 GB / 16.0 GB)'}</span>
+            <span class="tag ${isD1742Done ? 'green' : 'amber'}">${isD1742Done ? 'Applied' : 'Waiting for you'}</span>
+            <span class="m mono">db-01.example.com</span>
+          </button>
+          <div class="card-b">
+            <p>KeyDB on <code>db-01.example.com</code> has grown to 14.6 GB (91% of system RAM). Infra Agent 18C8C prepared a config update to raise memory limit to 12 GB, enable LRU eviction, and reload KeyDB gracefully.</p>
+            <dl class="facts">
+              <dt>Risk level</dt><dd><span class="tag red">High</span> State-holding production database cache</dd>
+              <dt>Why waiting</dt><dd>Policy d1127 requires owner YES for config edits and service reloads</dd>
+              <dt>Expected impact</dt><dd>KeyDB reloads gracefully in ~1.2s; zero dropped queries</dd>
+            </dl>
+            <div class="diff">
+              <span class="diff-ctx"># /etc/keydb/keydb.conf</span>
+              <span class="diff-rem">-maxmemory 8gb</span>
+              <span class="diff-rem">-maxmemory-policy noeviction</span>
+              <span class="diff-add">+maxmemory 12gb</span>
+              <span class="diff-add">+maxmemory-policy allkeys-lru</span>
+            </div>
+            <div class="reco">Recommendation: <b>Approve &amp; Reload</b>. KeyDB continues serving cache without dropping client connections.</div>
+            <div class="acts">
+              <button class="btn primary" type="button" data-do="d1742" data-l="Approved KeyDB reload on db-01">&check; Approve &amp; Reload</button>
+              <button class="btn danger" type="button" data-do="d1742" data-l="Rejected: Left for manual review">&times; Reject</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- ITEM 2: SAFE FIX THAT RAN ALONE -->
+        <div class="card ${open === 'safefix' ? 'on' : ''}" id="c-safefix">
+          <button class="card-h" type="button" data-open="safefix">
+            <span class="k mono">#2</span>
+            <span class="t">Disk cleaned: freed 24.6 GB journal logs &amp; stale worktrees</span>
+            <span class="tag green">Auto-Resolved</span>
+            <span class="m mono">node-1.example.com</span>
+          </button>
+          <div class="card-b">
+            <p>Root filesystem crossed 88% threshold. Policy d1127 classified log vacuum and stale worktree cleanup as safe. Infra Agent 18C8C executed unattended remediation.</p>
+            <div class="term-preview mono">
+              <div class="term-line"><span class="term-ts">04:12:01</span> <span class="term-cmd">$ journalctl --vacuum-time=7d</span></div>
+              <div class="term-line"><span class="term-ts">04:12:02</span> <span class="term-succ">Deleted 42 archived journals (12.8 GB freed)</span></div>
+              <div class="term-line"><span class="term-ts">04:12:03</span> <span class="term-cmd">$ factory sweep worktrees --idle 7d</span></div>
+              <div class="term-line"><span class="term-ts">04:12:05</span> <span class="term-succ">Unlinked 14 stale worktrees (11.8 GB freed)</span></div>
+              <div class="term-line"><span class="term-ts">04:12:06</span> <span class="term-succ">Disk restored: 88% &rarr; 52%. Exit code 0.</span></div>
+            </div>
+            <p style="font-size:12px;color:var(--fog);margin-top:8px">No manual action required. Recorded in factory infra log.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   APPROACH C: AUTONOMOUS OPS PIPELINE (Life Cycle First)
+   ========================================================= */
+function viewC(){
+  const isD1742Done = Boolean(done["d1742"]);
+
+  return `
+    <div>
+      <div class="lede">Autonomous Operations Pipeline</div>
+      <p class="sub">How Infra Agent 18C8C processes fleet health: 30-min probes &rarr; policy gate (d1127) &rarr; safe fixes alone &rarr; risky fixes in inbox.</p>
+
+      <div class="pipe">
+        <!-- STAGE 1: PROBES -->
+        <div class="col">
+          <div class="col-h">
+            <span>1 · 30m Probes</span>
+            <span class="cnt">6/6</span>
+          </div>
+          <div class="col-card">
+            <div class="col-t">Telemetry Sync</div>
+            <div style="font-size:12px;color:var(--fog)">Disk, memory, systemd units, TLS certs, S3 dumps, cron exit codes polled across 3 hosts.</div>
+            <span class="tag green">Passing</span>
+          </div>
+        </div>
+
+        <!-- STAGE 2: POLICY GATE -->
+        <div class="col">
+          <div class="col-h">
+            <span>2 · Policy Gate</span>
+            <span class="cnt">d1127</span>
+          </div>
+          <div class="col-card">
+            <div class="col-t">Classification Engine</div>
+            <div style="font-size:12px;color:var(--fog)">Evaluates blast radius. Cleanups: safe. Service reloads &amp; config diffs: risky.</div>
+            <span class="tag violet">Enforcing</span>
+          </div>
+        </div>
+
+        <!-- STAGE 3: SAFE AUTO-FIX -->
+        <div class="col">
+          <div class="col-h">
+            <span>3 · Auto-Remediated</span>
+            <span class="cnt">1 Done</span>
+          </div>
+          <div class="col-card green">
+            <div class="col-t">Purge Logs &amp; Trees</div>
+            <div style="font-size:12px;color:var(--fog)">Ran alone on node-1. Freed 24.6 GB with zero downtime.</div>
+            <button class="btn sm quiet" style="padding-left:0" onclick="showLog('node1')">Inspect Terminal Log &rarr;</button>
+          </div>
+        </div>
+
+        <!-- STAGE 4: OWNER APPROVAL -->
+        <div class="col">
+          <div class="col-h">
+            <span>4 · Waiting on Owner</span>
+            <span class="cnt">${isD1742Done ? '0' : '1'}</span>
+          </div>
+          <div class="col-card ${isD1742Done ? 'green' : 'hot'}">
+            <div class="col-t">${isD1742Done ? 'KeyDB Memory Fix' : 'KeyDB Memory Cap'}</div>
+            <div style="font-size:12px;color:var(--fog)">
+              ${isD1742Done ? 'Approved and reloaded cleanly.' : 'Requires owner approval to edit keydb.conf & reload service.'}
+            </div>
+            ${!isD1742Done ? `
+              <div style="display:flex;gap:6px;margin-top:4px">
+                <button class="btn sm primary" type="button" data-do="d1742" data-l="Approved KeyDB reload on db-01">&check; Approve</button>
+                <button class="btn sm danger" type="button" data-do="d1742" data-l="Rejected on db-01">&times; Reject</button>
+              </div>
+            ` : `<span class="tag green">Remediated</span>`}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* =========================================================
+   MAIN RENDER DISPATCHER
+   ========================================================= */
+function render(){
+  // Update header freshness badge
+  const freshEl = document.getElementById("fresh");
+  const freshTxt = document.getElementById("freshTxt");
+  if(st === "loading"){
+    freshEl.className = "fresh busy";
+    freshTxt.textContent = "Probing fleet (30m run)...";
+  } else if(st === "error"){
+    freshEl.className = "fresh warn";
+    freshTxt.textContent = "Supervisor disconnected (showing cache)";
+  } else {
+    freshEl.className = "fresh";
+    freshTxt.textContent = "Supervisor: 30m checks active";
+  }
+
+  // Update layout selector buttons
+  document.querySelectorAll(".seg button").forEach(b => {
+    b.setAttribute("aria-pressed", b.dataset.v === view);
+  });
+
+  renderChecks();
+
+  const main = document.getElementById("main");
+  if(st === "error"){
+    main.innerHTML = `
+      <div style="background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.3);padding:14px 18px;border-radius:10px;margin-bottom:24px;color:var(--paper)">
+        <div style="font-weight:550;margin-bottom:4px">Supervisor Connection Lost</div>
+        <div style="font-size:12.5px;color:var(--mist)">Could not connect to /run/supervisor.sock. Showing cached readings from 07:30 UTC.</div>
+        <button class="btn sm danger" style="margin-top:10px" onclick="setScenario('normal')">Reconnect &amp; Restore</button>
+      </div>
+      ${view === "b" ? viewB() : view === "a" ? viewA() : viewC()}
+    `;
+    return;
+  }
+
+  main.innerHTML = (view === "b") ? viewB() : (view === "a") ? viewA() : viewC();
+}
+
+function setScenario(newSt){
+  st = newSt;
+  if(st === "clear"){
+    done = { "d1742": "Approved" };
+  } else {
+    done = {};
+  }
+  document.querySelectorAll("input[name=st]").forEach(r => r.checked = (r.value === st));
+  render();
+}
+
+function toast(msg, showUndo){
+  const el = document.getElementById("toast");
+  document.getElementById("toastT").textContent = msg;
+  document.getElementById("undo").style.display = showUndo ? "" : "none";
+  el.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => el.classList.remove("show"), 5000);
+}
+
+function showLog(target){
+  const modal = document.getElementById("logModal");
+  const heading = document.getElementById("modalHeading");
+  const content = document.getElementById("modalLogContent");
+
+  if(target === "node1"){
+    heading.textContent = "Runbook Execution: rb-clean-logs-worktrees.sh (node-1)";
+    content.innerHTML = `
+      <div class="term-line"><span class="term-ts">04:12:01.102</span> <span style="color:var(--violet)">[SUPERVISOR]</span> Check disk_usage ALERT on node-1: / at 88% (&gt;85% threshold)</div>
+      <div class="term-line"><span class="term-ts">04:12:01.108</span> <span style="color:var(--violet)">[POLICY-d1127]</span> Rule match: 'safe-disk-purge' &rarr; Unattended execution permitted</div>
+      <div class="term-line"><span class="term-ts">04:12:01.120</span> <span style="color:var(--lime)">[DISPATCH]</span> Infra Agent 18C8C triggered runbook rb-clean-logs-worktrees.sh</div>
+      <div class="term-line"><span class="term-ts">04:12:01.450</span> <span class="term-cmd">$ journalctl --vacuum-time=7d</span></div>
+      <div class="term-line"><span class="term-ts">04:12:02.820</span> <span class="term-succ">Vacuumed 42 archived journal files. 12.8 GB freed.</span></div>
+      <div class="term-line"><span class="term-ts">04:12:03.110</span> <span class="term-cmd">$ factory sweep worktrees --idle 7d</span></div>
+      <div class="term-line"><span class="term-ts">04:12:05.400</span> <span class="term-succ">Deleted 14 abandoned worktree checkouts. 11.8 GB freed.</span></div>
+      <div class="term-line"><span class="term-ts">04:12:05.890</span> <span class="term-cmd">$ df -h /</span></div>
+      <div class="term-line"><span class="term-ts">04:12:06.010</span> <span class="term-succ">Filesystem /dev/sda1 now at 52% utilization (83 GB used / 160 GB total).</span></div>
+      <div class="term-line"><span class="term-ts">04:12:06.025</span> <span style="color:var(--green)">[RESOLVE]</span> Remediation verified successfully. Zero downtime. Exit code 0.</div>
+    `;
+  } else {
+    heading.textContent = "Service Reload: /etc/keydb/keydb.conf (db-01)";
+    content.innerHTML = `
+      <div class="term-line"><span class="term-ts">17:42:10.020</span> <span style="color:var(--violet)">[INBOX]</span> Owner approval received for item #d1742</div>
+      <div class="term-line"><span class="term-ts">17:42:10.050</span> <span style="color:var(--lime)">[DISPATCH]</span> Infra Agent 18C8C applying configuration update to db-01</div>
+      <div class="term-line"><span class="term-ts">17:42:10.210</span> <span class="term-cmd">$ sed -i 's/maxmemory 8gb/maxmemory 12gb/' /etc/keydb/keydb.conf</span></div>
+      <div class="term-line"><span class="term-ts">17:42:10.230</span> <span class="term-cmd">$ sed -i 's/maxmemory-policy noeviction/maxmemory-policy allkeys-lru/' /etc/keydb/keydb.conf</span></div>
+      <div class="term-line"><span class="term-ts">17:42:10.450</span> <span class="term-cmd">$ systemctl reload keydb-server</span></div>
+      <div class="term-line"><span class="term-ts">17:42:11.600</span> <span class="term-succ">KeyDB server reloaded config gracefully. 0 client connections dropped.</span></div>
+      <div class="term-line"><span class="term-ts">17:42:11.850</span> <span class="term-succ">RSS memory stabilized at 7.6 GB (48%). Health: OK.</span></div>
+    `;
+  }
+
+  modal.classList.add("open");
+}
+
+/* Event Listeners */
+document.addEventListener("click", e => {
+  let x;
+  // Switch layout approaches (B / A / C)
+  if(x = e.target.closest(".seg button")){
+    view = x.dataset.v;
+    try { localStorage.setItem("infra_view", view); } catch(_){}
+    render();
+    return;
+  }
+  // Host filter buttons (All / Action / Remediated / Healthy)
+  if(x = e.target.closest(".fleet-filters button")){
+    nodeFilter = x.dataset.filt;
+    render();
+    return;
+  }
+  // Open / accordion toggle in Approach A
+  if(x = e.target.closest("[data-open]")){
+    open = (open === x.dataset.open) ? null : x.dataset.open;
+    render();
+    return;
+  }
+  // Action decisions
+  if(x = e.target.closest("[data-do]")){
+    const id = x.dataset.do;
+    done[id] = x.dataset.l;
+    lastAction = id;
+    render();
+    toast(`${x.dataset.l}: Dispatched to Infra Agent 18C8C`, true);
+    return;
+  }
+  // Undo action
+  if(e.target.id === "undo"){
+    if(lastAction){
+      delete done[lastAction];
+      open = lastAction;
+      lastAction = null;
+      render();
+    }
+    document.getElementById("toast").classList.remove("show");
+    return;
+  }
+  // Close modal
+  if(e.target.id === "closeModal" || e.target.id === "modalCloseBtn" || e.target.id === "logModal"){
+    document.getElementById("logModal").classList.remove("open");
+    return;
+  }
+  // Toggle prototype drawer
+  if(e.target.id === "ppT"){
+    const p = document.getElementById("pp");
+    p.classList.toggle("min");
+    e.target.textContent = p.classList.contains("min") ? "show" : "hide";
+  }
+});
+
+// Close modal on Escape
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape"){
+    document.getElementById("logModal")?.classList.remove("open");
+  }
+});
+
+// Scenario radio switcher
+document.addEventListener("change", e => {
+  if(e.target.name === "st"){
+    setScenario(e.target.value);
+  }
+});
+
+try {
+  render();
+} catch(err) {
+  console.error("Initial render error:", err);
+  const m = document.getElementById("main");
+  if(m) m.innerHTML = `<div style="padding:14px;background:rgba(235,87,87,.15);border:1px solid #eb5757;color:#fff;border-radius:8px">Render Error: ${err.message}</div>`;
+}
+</script>
+</body>
+</html>

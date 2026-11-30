@@ -42,15 +42,16 @@ def setup(temp_dir):
     for table, cols in t3.COLUMNS.items():
         con.execute(f"create table {table} ({', '.join(cols)})")
     con.execute("insert into projection_projects values (?,?,?)", ("p1", WS, None))
-    for tid, title, status in (("disp", "Dispatcher: launches threads", "completed"),
-                               ("free1", "acme/chore/sentry-noise", "completed"),
-                               ("free2", "Inbox router", "completed"),
-                               ("busy", "acme-rel/ship the release", "running")):
-        t = iso(now - timedelta(minutes=10))
+    for tid, title, status, age_min in (("disp", "Dispatcher: launches threads", "completed", 10),
+                                        ("free1", "acme/chore/sentry-noise", "completed", 10),
+                                        ("free2", "Inbox router", "completed", 10),
+                                        ("busy", "acme-rel/ship the release", "running", 10),
+                                        ("apstale", "Autopilot idle session", "completed", 30 * 60)):
+        t = iso(now - timedelta(minutes=age_min))
         con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
                     (tid, "p1", title, t, t, None, None, json.dumps({"lineage": {"rootThreadId": tid}})))
-        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?)",
-                    (tid, status, t, t, json.dumps({"modelSelection": {"model": "claude-opus-5-5"}}), "claudeAgent"))
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    (tid, f"run-{tid}", status, t, t, json.dumps({"modelSelection": {"model": "claude-opus-5-5"}}), "claudeAgent"))
     con.commit()
     con.close()
 
@@ -67,6 +68,8 @@ def setup(temp_dir):
     fy("project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "Checkout: save the receipt and payer details",
        "--feat", "FEAT-42")
     fy("project", "add", "rel", "--product", "bk", "--kind", "build", "--name", "Release", "--feat", "FEAT-1")
+    fy("project", "add", "ap", "--product", "bk", "--kind", "build", "--name", "Autopilot Only", "--feat", "FEAT-2")
+    fy("project", "add", "apgone", "--product", "bk", "--kind", "build", "--name", "Autopilot Gone", "--feat", "FEAT-3")
     fy("project", "set", "ds", "--next", "Release: run the migration before the app ships",
        "--next", "Claude: start PR2 (payer details at checkout)")
     fy("project", "set", "rel", "--match", "acme-rel/")
@@ -76,11 +79,18 @@ def setup(temp_dir):
     fy("config", "set", "assign.dispatcher", "disp")
     os.environ["FACTORY_HOME"] = temp_dir
     os.environ.update(datasource_env(temp_dir, FACTORY_T3_DB=db))
-    for pid in ("ds", "rel"):
+    for pid in ("ds", "rel", "ap", "apgone"):
         p = store.find_project(pid)
         p.update(phases=[{"name": "A", "total": 4, "start": "2026-10-20", "due": "2026-12-31",
                           "merged": 2, "inPR": 1, "blocked": 0}])
         store.save_project(p)
+    cfg = store.autopilot()
+    cfg["projects"]["ap"] = {
+        "thread": "apstale", "goal": "Finish autopilot project", "every_hours": 3, "enabled": True,
+        "max_per_day": 4, "last_nudge_at": iso(now - timedelta(hours=1)), "history": [],
+    }
+    cfg["projects"]["apgone"] = dict(cfg["projects"]["ap"], thread="no-such-thread")  # enabled, but its session is gone
+    store.save_autopilot(cfg)
     fy("build")
     return store.key()
 

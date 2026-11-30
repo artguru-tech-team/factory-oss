@@ -82,6 +82,11 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(d["agents"][0]["project"], None)   # its project is not on the page
         self.assertEqual(d["agents"][0]["tokens"], 500)
         self.assertEqual(d["prs"], {"o/r#7": ["T", "pass", "Open"]})
+        self.assertIn("projectCosts", d)
+        self.assertIn("effort", d)
+        self.assertEqual(d["effort"]["pool"], 12)
+        self.assertIn("summary", d["projectCosts"])
+        self.assertIn("projects", d["projectCosts"])
 
     def test_collect_mocks_thread_handles_without_reading_t3_db(self):
         with mock.patch.object(t3, "thread_handles", return_value={"thread-custom": "1ABC"}) as mock_th:
@@ -107,6 +112,57 @@ class CollectTest(unittest.TestCase):
         with open(page_path, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("Support digest", content)
+
+    def test_agents_down_fallback(self):
+        saved_rows = [{"hc": "1SAV", "who": "Builder", "provider": "Claude", "model": "opus",
+                       "via": "T3 thread", "product": "bk", "project": "b", "state": "failed",
+                       "t3Status": "failed", "since": "2026-10-26T12:00:00Z", "tokens": None,
+                       "task": "Task A", "thread": "t-saved", "parent": None, "reason": "quota",
+                       "raw": "Quota exceeded", "resetAt": "2026-11-01T00:00:00Z"}]
+        saved_rates = [{"provider": "Claude", "model": "opus", "runs": 10, "ok": 80}]
+        store.write("agents-last.json", {"rows": saved_rows, "rates": saved_rates, "readAt": "2026-10-26T12:00:00Z"})
+
+        with mock.patch.object(t3, "connect", side_effect=sqlite3.OperationalError("disk I/O error")):
+            d = build.collect(NOW)
+
+        self.assertIsNotNone(d)
+        self.assertEqual(d["agentRates"], saved_rates)
+        self.assertEqual(d["agentsDown"], {"error": "disk I/O error", "at": "2026-10-26T12:00:00Z"})
+        self.assertEqual(len(d["agents"]), 1)
+        self.assertEqual(d["agents"][0]["hc"], "1SAV")
+        self.assertTrue(any("T3 unreadable (disk I/O error)" in w for w in d["warnings"]))
+        self.assertEqual(d["agents"][0]["state"], "unknown")  # never claimed as failed while T3 is not read
+
+    def test_a_good_read_is_saved_and_shown_when_the_schema_breaks(self):
+        build.collect(NOW)
+        saved = store.read("agents-last.json", {})
+        self.assertEqual([r["hc"] for r in saved["rows"]], ["2ABC"])
+        self.assertEqual(saved["sessions"], {"2ABC": ["s1"]})
+        with mock.patch.object(t3, "connect", side_effect=t3.T3SchemaError("missing column run_id")):
+            d = build.collect(NOW)
+        self.assertEqual([(a["hc"], a["state"]) for a in d["agents"]], [("2ABC", "unknown")])
+        self.assertEqual(d["agentsDown"]["at"], store.iso(NOW))
+        self.assertFalse([w for w in d["warnings"] if "is unknown" in w])  # no false unknown-status warning
+
+    def test_a_build_that_could_not_read_t3_logs_no_status_change(self):
+        for down, calls in (({"error": "x", "at": None}, 0), (None, 1)):
+            data = {"written": True, "agentsDown": down, "agents": [], "builtAt": "2026-10-27T14:00:00Z"}
+            with mock.patch.object(build, "collect", return_value=data), mock.patch.object(build, "render", return_value="p"), \
+                 mock.patch.object(build, "agent_events") as ev:
+                build.build(NOW)
+            self.assertEqual(ev.call_count, calls)
+
+    def test_a_failed_save_never_hides_a_good_read(self):
+        write = store.write
+        def refuse(rel, data):
+            if rel == "agents-last.json":
+                raise OSError("disk full")
+            return write(rel, data)
+        with mock.patch.object(store, "write", side_effect=refuse):
+            d = build.collect(NOW)
+        self.assertIsNone(d["agentsDown"])
+        self.assertEqual(d["agents"][0]["state"], "running")
+        self.assertTrue(any("agents-last.json not saved: disk full" in w for w in d["warnings"]))
 
 
 class ThreadCollisionTest(unittest.TestCase):
@@ -144,8 +200,8 @@ class ThreadCollisionTest(unittest.TestCase):
                         (tid, pid, title, created, created, archived, None, json.dumps(payload)))
 
         def runrow(tid, status, req):
-            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?)",
-                        (tid, status, req, None, json.dumps({"modelSelection": {"model": "m"}}), "claudeAgent"))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        (tid, f"run-{tid}-{req}", status, req, None, json.dumps({"modelSelection": {"model": "m"}}), "claudeAgent"))
 
         thread("t27", "p1", "Old thread", "2026-10-27T10:00:00Z", archived="2026-10-27T11:00:00Z")
         runrow("t27", "running", "2026-10-27T10:00:00Z")
@@ -324,6 +380,150 @@ process.stdout.write(JSON.stringify(res));
         self.assertEqual(res["withAnsweredKept"], "Already handled by the agent (your answer was applied at 10:00 UTC). Your draft is kept; saving will not change anything.")
         self.assertEqual(res["withTimeNotKept"], "Already handled by the agent (closed at 10:00 UTC).")
         self.assertEqual(res["noTimeNotKept"], "Already handled by the agent.")
+
+
+class LogRowsTest(unittest.TestCase):
+    def test_ask_closed_by_the_factory_has_no_choice(self):
+        # comms bundle closes an ask with {"note": ...} and no choice: the build must not crash on it
+        box = {"items": [], "resolved": [
+            {"id": "d1", "project": "b", "title": "Approve the email", "resolvedAt": "2026-11-16T17:00:00Z",
+             "options": [["approve", "Approve"]], "reco": "approve", "answer": {"note": "bundled into f-1"}},
+            {"id": "d2", "project": "b", "title": "Q", "resolvedAt": "2026-11-16T18:00:00Z",
+             "options": [["a", "A"]], "reco": "a", "answer": {"choice": "a", "at": "2026-11-16T17:59:00Z"}}]}
+        rows = build.log_rows(box, [], {"b"})
+        self.assertEqual([(r["choice"], r["by"]) for r in rows], [("bundled into f-1", "closed"), ("A", "you")])
+
+
+
+class BuildLockTest(unittest.TestCase):
+    def test_a_build_started_while_one_runs_skips_without_building(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        with mock.patch("factory.build.build") as run, store.lock("build.lock"):
+            res, text = cli.build(None)
+        run.assert_not_called()
+        self.assertEqual((res["running"], text), (True, "skipped: another build is still running"))
+        with store.lock("build.lock", wait=False) as got:  # released once the holder exits
+            self.assertTrue(got)
+
+
+class MergedPrCacheTest(unittest.TestCase):
+    def test_a_merged_pr_is_read_from_github_once(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        state = {"1": "MERGED", "2": "CLOSED", "3": "MERGED"}
+        checks = {"3": [{"status": "IN_PROGRESS"}]}  # merged while a check still ran
+        views = []
+
+        def gh(*args):
+            if args[:2] == ("pr", "list"):
+                return []
+            views.append(args[2])
+            return {"number": int(args[2]), "title": "t", "state": state[args[2]], "isDraft": False,
+                    "statusCheckRollup": checks.get(args[2], [])}
+
+        keys = ["acme/app#1", "acme/app#2", "acme/app#3"]
+        with mock.patch.object(sources, "gh_json", gh):
+            first = sources.prs_for(keys, [])
+            checks["3"] = [{"status": "COMPLETED", "conclusion": "SUCCESS"}]
+            with store.lock():  # `factory plan phase` calls it under the state lock: the cache must not deadlock
+                second = sources.prs_for(keys, [])
+        # the closed one can be reopened and #3's CI was still running: both are read again
+        self.assertEqual(views, ["1", "2", "3", "2", "3"])
+        self.assertEqual((first["acme/app#1"], second["acme/app#1"]), (["t", "none", "Merged"],) * 2)
+        self.assertEqual((first["acme/app#3"][1], second["acme/app#3"][1]), ("run", "pass"))
+
+    def test_a_corrupt_cache_reads_github_again(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write_text(sources.MERGED_PRS_REL, "{not json")
+        gh = lambda *a: [] if a[:2] == ("pr", "list") else {"number": 1, "title": "t", "state": "MERGED", "isDraft": False}
+        with mock.patch.object(sources, "gh_json", gh):
+            self.assertEqual(sources.prs_for(["acme/app#1"], []), {"acme/app#1": ["t", "none", "Merged"]})
+
+
+class FeaturesDataTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+
+    def _write_feat(self, fid, **kw):
+        rec = {
+            "id": fid, "idea": f"Feature {fid}", "repo": "acme/app", "project": "b", "product": "bk",
+            "at": 1, "cur": "run", "run_id": "title:x", "proto_id": None, "pr": None, "merged": False,
+            "release": None, "ask_id": None, "rev": 0, "msg": None, "snooze_until": None,
+            "born": "2026-10-20T10:00:00Z", "since": "2026-10-25T10:00:00Z", "history": [],
+            "own": {}, "took": {}, **kw,
+        }
+        store.write(f"features/{fid}.json", rec)
+
+    def test_missing_and_unreadable_features_dir(self):
+        warnings = []
+        self.assertEqual(build.features_data(NOW, warnings), [])
+        self.assertEqual(warnings, [])
+
+        # unreadable directory (file in place of dir) gives [] + warning, never crashes
+        store.write_text("features", "not-a-dir")
+        warnings = []
+        self.assertEqual(build.features_data(NOW, warnings), [])
+        self.assertTrue(any("features" in w for w in warnings))
+
+    def test_corrupt_feature_file_warns_and_continues(self):
+        self._write_feat("f1", project="alpha")
+        store.write_text("features/f2.json", "{bad json")
+        warnings = []
+        got = build.features_data(NOW, warnings)
+        self.assertEqual([f["id"] for f in got], ["f1"])
+        self.assertTrue(any("f2.json" in w for w in warnings))
+
+    def test_stages_sorting_ask_ids_and_30d_dropoff(self):
+        # f1..f7 across stages, sorted by project, plus old released dropped
+        self._write_feat("f1", project="zeta", at=0, cur="run")
+        self._write_feat("f2", project="alpha", at=1, cur="run")
+        self._write_feat("f3", project="alpha", at=2, cur="wait", proto_id="bk-f3", ask_id="a10")
+        self._write_feat("f4", project="beta", at=3, cur="fail", msg="tests failed")
+        self._write_feat("f5", project="beta", at=4, cur="run", pr=41)
+        self._write_feat("f6", project="beta", at=6, cur="wait", pr=42, ask_id="a11")
+        # released 10 days ago: kept
+        self._write_feat("f7", project="gamma", at=7, cur="done", merged=True,
+                         since="2026-10-17T12:00:00Z", release="https://example.com/rel/f7")
+        # released 31 days ago: dropped
+        self._write_feat("f8", project="gamma", at=7, cur="done", merged=True,
+                         since="2026-09-26T11:59:59Z")
+
+        warnings = []
+        got = build.features_data(NOW, warnings)
+        self.assertEqual(warnings, [])
+        self.assertEqual([f["id"] for f in got], ["f2", "f3", "f4", "f5", "f6", "f7", "f1"])
+        by_id = {f["id"]: f for f in got}
+        self.assertEqual(by_id["f3"]["ask_ids"], ["a10"])
+        self.assertEqual(by_id["f6"]["ask_ids"], ["a11"])
+        self.assertEqual(by_id["f2"]["ask_ids"], [])
+        self.assertEqual(by_id["f7"]["doneAt"], "2026-10-17T12:00:00Z")
+        self.assertIsNone(by_id["f6"]["doneAt"])
+
+    def test_non_string_id_or_project_warns_and_skips_without_crash(self):
+        self._write_feat("f1", project="alpha", took=[0.1, 2.5], own={"2": 1.0})
+        self._write_feat("f2", id=42, project="alpha")
+        self._write_feat("f3", project=123)
+        self._write_feat("f4", project=None)
+
+        warnings = []
+        got = build.features_data(NOW, warnings)
+        self.assertEqual([f["id"] for f in got], ["f1"])
+        self.assertEqual(got[0]["took"], {"idea": 0.1, "proto": 2.5})
+        self.assertEqual(got[0]["own"], {"validated": 1.0})
+        self.assertEqual(len(warnings), 3)
+        for fid in ("f2", "f3", "f4"):
+            self.assertTrue(any(fid in w for w in warnings), warnings)
 
 
 if __name__ == "__main__":

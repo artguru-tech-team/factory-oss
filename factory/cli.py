@@ -9,9 +9,9 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, comms, config, office, pm, relay, release, roadmap, store, suggestions, supervisor, t3
+from . import assign, autopilot, comms, config, cron, effort, feature, fit, growth, jobs, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
 from .comms import CommsValidationError
-from .store import FactoryError, check_id, lock, now_iso
+from .store import FactoryError, check_id, lock, now_iso, slug
 
 KINDS = ("build", "loop", "run")
 HEALTH = {"on-track": "onTrack", "at-risk": "atRisk", "off-track": "offTrack"}
@@ -55,12 +55,6 @@ def text(s, what):
     if not (s or "").strip():
         raise FactoryError(f"{what} is empty")
     return s
-
-
-def slug(s):
-    """'Pay link' -> 'pay-link'; the prototype id is the slug of product + feature."""
-    out = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
-    return out or "x"
 
 
 def project_of_kind(pid, kind):
@@ -131,6 +125,10 @@ def phase_links(p, refs):
 
 
 def project_set(a):
+    if a.park is not None and a.unpark:
+        raise FactoryError("cannot pass both --park and --unpark")
+    if a.park is not None and not a.park.strip():
+        raise FactoryError("--park needs a reason")
     with lock():
         p = store.find_project(a.id)
         for field in ("name", "feat", "prio", "source"):
@@ -144,6 +142,14 @@ def project_set(a):
             p["prs"] = list(dict.fromkeys(p["prs"] + pr_keys(p, a.add_pr)))
         if a.match is not None:
             p["match"] = a.match
+        if a.park is not None:
+            if p.get("closedAt"):
+                raise FactoryError(f"project {a.id} is closed: reopen it before parking it")
+            if p.get("kind") != "build":
+                raise FactoryError(f"project {a.id} is a {p.get('kind')} project: only build projects can be parked")
+            p["parked"] = {"reason": a.park.strip(), "at": (p.get("parked") or {}).get("at") or now_iso()}
+        elif a.unpark:
+            p.pop("parked", None)
         store.save_project(p)
     return p, f"ok: project {a.id}"
 
@@ -164,10 +170,16 @@ def project_reopen(a):
 
 # ---------- product manager ----------
 
+def _agent_note(x):
+    """The tab line's tail for an item that can start an agent: the command, or when it was asked."""
+    a = x.get("agent")
+    return "" if not a else f"\tagent asked {a['sent']['at'][:10]}" if a["sent"] else f"\tfactory pm send-agent {a['kind']} {a['target']}"
+
+
 def pm_sweep(a):
     r = pm.sweep()
     pm.record(r)
-    lines = [f"{f['group']}\t{f['project']}\t{f['title']}\t{f['evidence']}" for f in r["findings"]]
+    lines = [f"{f['group']}\t{f['project']}\t{f['title']}\t{f['evidence']}{_agent_note(f)}" for f in r["findings"]]
     return r, "\n".join(lines) or "nothing slipped"
 
 
@@ -187,7 +199,7 @@ def pm_signals(a):
     lines = ([f"support digest failed: {r['supportError']['error']}"] if r["supportError"] else []) + \
         [f"could not read {e}" for e in r["errors"]] + [
         f"{s['id']}\t{s['src']}\t{s['title']}\t{s['evidence']}\t"
-        + (", ".join(f"{m['id']} {m['title']}" for m in s["maps"]) or "no roadmap row") for s in shown]
+        + (", ".join(f"{m['id']} {m['title']}" for m in s["maps"]) or "no roadmap row") + _agent_note(s) for s in shown]
     return r, "\n".join(lines) or "no signals in the last 7 days"
 
 
@@ -274,13 +286,26 @@ def pm_lifecycle(a):
         sys.stderr.write(f"could not read {e}\n")
     lines = [f"{x['id']}\t{x['stageName'] or '-'}\t" + ("-" if x["days"] is None else f"{x['days']}d")
              + ("\tSTUCK" if x["stuck"] else "") + (f"\tnudged {x['nudged'][:10]}" if x["nudged"] else "")
-             + f"\t{x['title']}\t{x['note']}" for x in r]
+             + f"\t{x['title']}\t{x['note']}" + _agent_note(x) for x in r]
     return r, "\n".join(lines) or "no features followed"
 
 
 def pm_unstick(a):
     r = pm.unstick(a.id, a.undo)  # refuses, naming them, when a source it needs could not be read
     return r, f"ok: {a.id} " + ("nudge removed (the inbox item stays)" if a.undo else f"nudged, inbox item {r['item']}")
+
+
+def pm_send_agent(a):
+    try:
+        r = pm.send_as_pm(a.kind, a.target) if a.by == "pm" and not a.dry_run else pm.send_agent(a.kind, a.target, a.dry_run)
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    if not a.dry_run:
+        try:
+            relay.send_queued()  # deliver now, like autopilot run
+        except Exception as e:  # the message is queued and recorded: report ok, the delivery worker retries
+            sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    return r, r["text"] if a.dry_run else f"ok: {a.kind} {a.target} asked: the dispatcher launches the agent " + ("(see What I did on the Today tab to undo)" if a.by == "pm" else "(no undo)")
 
 
 def pm_propose_roadmap(a):
@@ -298,7 +323,7 @@ def pm_propose_roadmap(a):
 def pm_roadmaps(a):
     r = pm.roadmaps()
     tag = {"none": "no roadmap", "draft": "draft ready", "live": "in Roadmap view"}
-    lines = [f"{c['product']}\t{tag[c['status']]}\tSources: {c['sources']}" + (f"\tproposed {c['at']}" if c["at"] else "") + ("" if c["rows"] or c["status"] != "none" else f"\n  agent: {c['command']}")
+    lines = [f"{c['product']}\t{tag[c['status']]}\tSources: {c['sources']}" + (f"\tproposed {c['at']}" if c["at"] else "") + ("" if c["rows"] or c["status"] != "none" else f"\n  {c['sourceProblem']}" if c.get("sourceProblem") else f"\n  agent: {c['command']}") + (f"\n  {_agent_note(c).strip()}" if c.get("agent") else "")
              + "".join(f"\n  {x['id']}\t{x['status']}" + (f" as {x['item']}" if x.get("item") else "") + f"\t{x['lane']}\t{x['title']}" for x in c["rows"])
              for c in r]
     return r, "\n".join(lines) or "no products"
@@ -319,8 +344,88 @@ def pm_approve_roadmap(a):
 
 
 def pm_memo(a):
-    item = pm.memo()
-    return item, item["id"] if item else "nothing to file: no findings, or an earlier pm item is still open"
+    item, acts = pm.run_memo()
+    lines = [f"did\t{x['kind']} {x['target']}\t{x['title']}" for x in acts["did"]] + \
+            [f"held\t{x['kind']} {x['target']}\t{x['title']}: {x['why']}" for x in acts["held"]] + \
+            [f"ready\t{x['kind']} {x['target']}\t{x['title']}" for x in acts["ready"]]
+    return item, "\n".join(lines + [item["id"] if item else "nothing to file: no findings, or an earlier pm item is still open"])
+
+
+def pm_thread(a):
+    if a.id:
+        pm.set_thread(a.id)
+    t = pm.agent_thread()
+    return {"thread": t}, (f"ok: PM agent thread set to {t}" if a.id else t or "no PM agent yet: run `factory pm thread <id>`")
+
+
+def pm_reply(a):
+    r = pm.reply(a.text)
+    return r, "ok: reply stored: the Today tab's talk box shows it"
+
+
+def pm_auto(a):
+    if a.on or a.off or a.cap is not None or a.busy is not None:
+        pm.set_auto(a.on or (), a.off or (), a.cap, a.busy)
+    v = pm.auto_view(pm.state(), datetime.now(timezone.utc))
+    return v, "\n".join([f"{r}\t{'on' if on else 'off'}" for r, on in v["rules"].items()]
+                        + [f"cap\t{v['cap']} agents per day, {v['usedToday']} sent by the PM today",
+                           f"busy\t{v['busy']} agents kept working by `pm fill` (0 keeps none)"])
+
+
+def cron_sync(a):
+    changes = cron.sync(dry=a.dry_run)
+    lines = [f"{'would ' if a.dry_run else ''}{kind} {tag}" for kind, tag in changes] or ["crontab already matches deploy/crontab.txt"]
+    return [{"change": k, "tag": t} for k, t in changes], "\n".join(lines)
+
+
+def pm_fill(a):
+    r = pm.fill(dry=a.dry_run)
+    return r, "\n".join(r["lines"])
+
+
+def pm_undo(a):
+    try:
+        r = pm.undo(a.kind, a.target)
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    if a.kind not in ("keep", "close", "built"):
+        try:
+            relay.send_queued()  # deliver now, like send-agent
+        except Exception as e:  # the stop message is queued and recorded: the delivery worker retries
+            sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    done = {"keep": lambda r: "verdict removed" if r["removed"] else "the owner's verdict stays",
+            "close": lambda r: "project reopened",
+            "built": lambda r: "prototype back to validated"}.get(a.kind, lambda r: "the dispatcher was asked to stop the thread")
+    return r, f"ok: {a.kind} {a.target} undone: {done(r)}; the PM leaves it alone for {pm.SKIP_DAYS} days"
+
+
+def pm_redate(a):
+    r = pm.redate(dry=a.dry_run)
+    lines = [f"{d['project']}\t{d['phase']}\t{d['was']} → {d['due']}" for d in r["dated"]]
+    return r, "\n".join(lines)
+
+
+def pm_fit(a):
+    r = fit.run(dry=a.dry_run)
+    for w in r.get("warnings") or []:
+        sys.stderr.write(f"warning: {w}\n")
+    lines = [f"{p['id']}\t{p['product']}\t{p['why']}" for p in r["pairs"]]
+    return r, "\n".join(lines) or "no conflicts found"
+
+
+def pm_fit_dismiss(a):
+    r = fit.dismiss(a.pair)
+    return r, f"ok: dismissed {a.pair}"
+
+
+def pm_fit_restore(a):
+    r = fit.restore()
+    return r, f"ok: restored {r['restored']} pair(s)"
+
+
+def pm_fit_ask(a):
+    r = fit.ask(a.pair)
+    return r, r["id"]
 
 
 # ---------- build plans ----------
@@ -629,15 +734,7 @@ def answers(a):
 def resolve(a):
     warning = None
     with lock():
-        box = store.inbox()
-        item = next((x for x in box["items"] if x["id"] == a.id), None)
-        if not item:
-            raise FactoryError(f"no open inbox item {a.id!r}")
-        box["items"].remove(item)
-        item["resolvedAt"] = now_iso()
-        item["answer"] = store.read("answers.json", {}).get(a.id)
-        box["resolved"].append(item)
-        store.write("inbox.json", box)
+        item = store.close_item(a.id)
         try:
             relay_items = store.read("relay.json", [])
             changed = False
@@ -775,6 +872,164 @@ def suggestions_unhide(a):
 def suggestions_screen(a):
     res = suggestions.screen_pending()
     return res, f"screened {res.get('screened', 0)}: {res.get('passed', 0)} passed, {res.get('held', 0)} held"
+
+
+def suggestions_digest(a):
+    from . import suggest_digest
+    return suggest_digest.run(dry=a.dry_run)
+
+
+# ---------- growth agent ----------
+
+
+def growth_status(a):
+    r = growth.overview()
+    prods = r["products"]
+    lines = []
+    for prod, info in prods.items():
+        lines.append(f"{prod}\tautonomy={info['autonomy']}\tfocus={info['focus']}")
+        if info.get("running"):
+            lines.append(f"  running: {info['running']['id']} {info['running']['title']}")
+        if info.get("top"):
+            lines.append(f"  top: {info['top']['id']} {info['top']['title']}")
+    dec = r["decisions"]
+    if dec:
+        lines.append(f"{len(dec)} decision(s) need attention")
+    return r, "\n".join(lines) or "no products"
+
+
+def growth_run(a):
+    rec = growth.run()
+    lines = rec.get("trace", []) + (["did: " + d for d in rec.get("did", [])])
+    if rec.get("errors"):
+        lines.append("errors: " + ", ".join(rec["errors"]))
+    return rec, "\n".join(lines) or "nothing to do"
+
+
+def growth_memo(a):
+    item = growth.memo()
+    return item, item["id"] if item else "nothing to file: no decisions, or an earlier memo is still open"
+
+
+def growth_propose(a):
+    try:
+        with open(os.path.expanduser(a.file), encoding="utf-8") as f:
+            ideas_list = json.load(f)
+    except OSError as e:
+        raise FactoryError(f"cannot read {a.file}: {e.strerror}")
+    except ValueError as e:
+        raise FactoryError(f"{a.file} is not valid JSON: {e}")
+    stored = growth.propose(a.product, ideas_list)
+    return stored, f"ok: {len(stored)} idea(s) stored for {a.product}"
+
+
+def growth_list(a):
+    st = growth.state()
+    ideas = st["ideas"]
+    if a.product:
+        ideas = [i for i in ideas if i["product"] == a.product]
+    lines = [f"{i['id']}\t{i['status']}\t{i['title']}\timpact={i['impact']} conf={i['confidence']} effort={i['effort']}"
+             for i in ideas]
+    return ideas, "\n".join(lines) or "no ideas"
+
+
+def growth_brief(a):
+    text = growth.brief(a.product)
+    return {"product": a.product, "brief": text}, text
+
+
+def growth_pin(a):
+    idea = growth.pin(a.id, undo=a.undo)
+    return idea, f"ok: {a.id} {'unpinned' if a.undo else 'pinned'}"
+
+
+def growth_edit(a):
+    fields = {f: v for f in ("impact", "confidence", "effort", "title", "metric", "guardrail") if (v := getattr(a, f)) is not None}
+    if a.tags is not None:
+        fields["tags"] = [t.strip() for t in a.tags.split(",") if t.strip()]
+    if a.reversible is not None:
+        if a.reversible.lower() not in ("true", "false"):
+            raise FactoryError("--reversible takes true or false")
+        fields["reversible"] = a.reversible.lower() == "true"
+    if a.money:
+        fields["money"] = True
+    if not fields:
+        raise FactoryError("give at least one field to edit")
+    idea = growth.edit(a.id, **fields)
+    return idea, f"ok: {a.id} edited"
+
+
+def growth_snooze(a):
+    idea = growth.snooze(a.id, a.days)
+    return idea, f"ok: {a.id} snoozed {a.days}d" if a.days else f"ok: {a.id} snooze cleared"
+
+
+def growth_reject(a):
+    idea = growth.reject(a.id, rule_label=a.rule)
+    return idea, f"ok: {a.id} rejected" + (f" (rule added for tag {idea['tags'][0]!r})" if a.rule and idea.get("tags") else "")
+
+
+def growth_stop(a):
+    return growth.stop(a.id), f"ok: {a.id} stopped"
+
+
+def growth_ask(a):
+    item = growth.ask(a.id)
+    return item, f"ok: {item['id']} asks the owner to run {a.id}; once it is answered yes, `factory growth start {a.id}`"
+
+
+def growth_start(a):
+    idea = growth.start(a.id)
+    return idea, f"ok: {a.id} started"
+
+
+def growth_result(a):
+    idea = growth.result(a.id, delta=a.delta, n=a.n, why=a.why or "", breach=a.breach)
+    return idea, f"ok: {a.id} result stored, status={idea['status']}"
+
+
+def growth_verdict(a):
+    if not a.undo and not a.by:
+        raise FactoryError("give a verdict: keep, iterate or rollback")
+    idea = growth.verdict(a.id, by=a.by, undo=a.undo)
+    return idea, f"ok: {a.id} verdict={idea['status']}" + (" (undone)" if a.undo else "")
+
+
+def growth_autonomy(a):
+    prod = growth.autonomy(a.product, a.level)
+    return prod, f"ok: {a.product} autonomy={a.level}"
+
+
+def growth_focus(a):
+    on = not a.off
+    prod = growth.focus(a.product, on)
+    return prod, f"ok: {a.product} focus={'on' if on else 'off'}"
+
+
+def growth_weights(a):
+    w = growth.weights(impact=a.impact, confidence=a.confidence, effort=a.effort)
+    return w, f"ok: weights impact={w['impact']} confidence={w['confidence']} effort={w['effort']}"
+
+
+def growth_rule(a):
+    if a.rule_sub == "add":
+        rule = growth.rule_add(label=a.label, tag=a.tag, product=a.product or "")
+        return rule, f"ok: rule {rule['id']} added"
+    if a.rule_sub == "rm":
+        rule = growth.rule_remove(a.rule_id)
+        return rule, f"ok: rule {rule['id']} removed"
+    rule = growth.rule_set(a.rule_id, on=a.rule_sub == "on")
+    return rule, f"ok: rule {rule['id']} {a.rule_sub}"
+
+
+def growth_seen(a):
+    idea = growth.mark_seen(a.id)
+    return idea, f"ok: {a.id} marked seen"
+
+
+def growth_metrics(a):
+    metric = growth.set_metric(a.product, name=a.name, value=a.value, detail=a.detail or "")
+    return metric, f"ok: {a.product} metric {a.name}={a.value}"
 
 
 # ---------- machines ----------
@@ -932,7 +1187,11 @@ def import_ds_notes(a):
 
 def build(a):
     from .build import build as run
-    out, data = run()
+    # cron starts a build every 10 minutes; one that runs longer must not have a second one start on top of it
+    with store.lock("build.lock", wait=False) as got:
+        if not got:
+            return {"written": False, "running": True}, "skipped: another build is still running"
+        out, data = run()
     head = f"ok: wrote {out}" if data["written"] else "skipped: a newer build already wrote the page"
     return {"path": out, "written": data["written"], "builtAt": data["builtAt"], "projects": len(data["projects"]),
             "agents": len(data["agents"]), "warnings": data["warnings"]}, head + "".join(f"\nwarning: {w}" for w in data["warnings"])
@@ -940,9 +1199,10 @@ def build(a):
 
 def doctor(a):
     from .sources import doctor_checks
-    from . import digest as digest_mod
+    from . import digest as digest_mod, support as support_mod
     checks = doctor_checks()
     checks.extend(digest_mod.doctor_checks())
+    checks.extend(support_mod.doctor_checks())
     text = "\n".join(f"{'ok  ' if ok else 'FAIL'} {name}: {msg}" for name, ok, msg in checks)
     res = [{"check": n, "ok": ok, "detail": m} for n, ok, m in checks]
     if not all(ok for _, ok, _ in checks):
@@ -1021,11 +1281,409 @@ def relay_retry(a):
     return res, f"ok: {res['sent']} sent, {res['failed']} failed, {res['queued']} queued"
 
 
+# ---------- events ----------
+
+def events_list(a):
+    if a.limit < 1:
+        raise FactoryError("--limit must be at least 1")
+    r = store.events(a.since, a.type, a.project, a.limit)
+    lines = ["missed: events after seq %s were dropped by retention (oldest kept: %s); re-read state, then read from there"
+             % (a.since, r["oldest"])] if r["missed"] else []
+    lines += [f"{e['seq']}\t{e['at']}\t{e['type']}\t" + " ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in e.items() if k not in ("seq", "at", "type"))
+              for e in r["events"]]
+    return r, "\n".join(lines) or "no events"
+
+
+# ---------- tokens / metrics ----------
+
+def tokens_cost(a):
+    now = datetime.now(timezone.utc)
+    try:
+        projects = store.projects()
+    except Exception:
+        projects = []
+
+    if getattr(a, "project", None):
+        projects = [p for p in projects if p["id"] == a.project or p.get("name") == a.project]
+        if not projects:
+            raise FactoryError(f"project {a.project!r} not found")
+
+    products = store.products()
+    data = tokens.compute_project_costs(projects, products=products, now=now)
+
+    lines = []
+    hdr = f"{'Project':<24} {'Units':<8} {'PRs':<5} {'Tokens':<9} {'Total Cost':<18} {'Cost/PR':<11} {'Cost/Unit':<11} {'Cost/Goal':<11}"
+    lines.append(hdr)
+    lines.append("-" * len(hdr))
+
+    for p in data["projects"]:
+        c_pr = f"${p['costPerMergedPr']:.2f}" if p['costPerMergedPr'] is not None else "—"
+        c_unit = f"${p['costPerUnit']:.2f}" if p['costPerUnit'] is not None else "—"
+        c_goal = f"${p['costPerGoal']:.2f}" if p['costPerGoal'] is not None else "—"
+        c_tot = f"${p['costUsd']:.2f} (€{p['costEur']:.2f})" if p['costUsd'] is not None else "—"
+        lines.append(
+            f"{p['id']:<24} {p['units']:<8} {p['mergedPrs']:<5} {p['tokensFormatted']:<9} {c_tot:<18} {c_pr:<11} {c_unit:<11} {c_goal:<11}"
+        )
+
+    lines.append("-" * len(hdr))
+    s = data["summary"]
+    tot_pr = f"${s['costPerMergedPr']:.2f}" if s['costPerMergedPr'] is not None else "—"
+    tot_unit = f"${s['costPerUnit']:.2f}" if s['costPerUnit'] is not None else "—"
+    tot_goal = f"${s['costPerGoal']:.2f}" if s['costPerGoal'] is not None else "—"
+    tot_cost = f"${s['totalCostUsd']:.2f} (€{s['totalCostEur']:.2f})"
+    lines.append(
+        f"{'Total':<24} {'—':<8} {s['totalMergedPrs']:<5} {s['totalTokensFormatted']:<9} {tot_cost:<18} {tot_pr:<11} {tot_unit:<11} {tot_goal:<11}"
+    )
+
+    return data, "\n".join(lines)
+
+
+# ---------- telemetry (SigNoz OTLP traces) ----------
+
+def telemetry_status(a):
+    st = otlp.status()
+    ep = st["endpoint"] or "(unset)"
+    key_str = "configured" if st["has_key"] else "unset"
+    enabled_str = "enabled" if st["enabled"] else "disabled (safe no-op)"
+    lines = [
+        f"SigNoz OTLP traces exporter: {enabled_str}",
+        f"  endpoint: {ep}",
+        f"  API key:  {key_str}",
+    ]
+    if not st["enabled"]:
+        lines.append("  Configure with: factory config set signoz.otlp_endpoint <url>")
+    if not st["has_key"]:
+        lines.append("  Set secret with: factory secret set signoz-key")
+    return st, "\n".join(lines)
+
+
+def telemetry_test(a):
+    project = getattr(a, "project", "fac-metrics") or "fac-metrics"
+    spans = otlp.sample_turn_trace(project=project)
+    payload = otlp.build_otlp_payload(spans)
+
+    if getattr(a, "dry_run", False):
+        res = {
+            "status": "dry-run",
+            "spans_count": len(spans),
+            "payload": payload,
+        }
+        text = f"dry-run: generated {len(spans)} spans for project {project!r} (payload not sent)"
+        return res, text
+
+    endpoint = getattr(a, "endpoint", None)
+    res = otlp.export_trace(payload, endpoint=endpoint)
+    if res["status"] == "ok":
+        text = f"ok: exported {res['sent']} spans to {res['endpoint']} (HTTP {res['code']})"
+    elif res["status"] == "disabled":
+        text = f"disabled: {res['reason']}"
+    else:
+        text = f"error: {res.get('error', 'export failed')} (endpoint: {res.get('endpoint')})"
+    return res, text
+
+
+def telemetry_export(a):
+    path = a.path
+    if not os.path.exists(path):
+        raise FactoryError(f"file not found: {path}")
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as e:
+        raise FactoryError(f"cannot read JSON from {path}: {e}")
+
+    endpoint = getattr(a, "endpoint", None)
+    res = otlp.export_trace(data, endpoint=endpoint)
+    if res["status"] == "ok":
+        text = f"ok: exported {res['sent']} spans from {path} to {res['endpoint']} (HTTP {res['code']})"
+    elif res["status"] == "disabled":
+        text = f"disabled: {res['reason']}"
+    else:
+        text = f"error: {res.get('error', 'export failed')} (endpoint: {res.get('endpoint')})"
+    return res, text
+
+
 # ---------- whoami ----------
 
 def whoami(a):
     r = t3.whoami(store.products(), store.projects(), a.thread)
     return r, "\t".join([r["handle"], r["thread"], r["title"]] + ([r["project"]] if r["project"] else []))
+
+
+# ---------- effort ----------
+
+def effort_pool(a):
+    """Whole-factory parallel agent pool: get or set count (2-30 agents, default 12)."""
+    if a.count is not None:
+        p = effort.set_pool(a.count)
+        warn = effort.pool_warning(p)
+        msg = f"ok: agent pool set to {p}"
+        if warn:
+            msg += f"\nwarning: {warn}"
+        return {"pool": p, "warning": warn}, msg
+    p = effort.get_pool()
+    warn = effort.pool_warning(p)
+    msg = f"{p} agents"
+    if warn:
+        msg += f" (warning: {warn})"
+    return {"pool": p, "warning": warn}, msg
+
+
+def effort_level(a):
+    """Get or set project effort level (0-5, 0=paused)."""
+    if a.level is not None:
+        lvl = effort.set_level(a.project, a.level)
+        msg = f"ok: {a.project} effort level set to {lvl}" if lvl > 0 else f"ok: {a.project} paused (level 0)"
+        return {"project": a.project, "level": lvl}, msg
+    lvl = effort.get_level(a.project)
+    who = effort.get_reviewer_assignment(a.project)
+    desc = f"level {lvl}" if lvl > 0 else "paused (level 0)"
+    return {"project": a.project, "level": lvl, "reviewer": who}, f"{a.project}: {desc} · reviewer: {who}"
+
+
+def effort_levels(a):
+    """List effort levels and assigned reviewers across projects."""
+    levels = effort.get_levels()
+    assignments = effort.get_reviewer_assignments()
+    rows = []
+    lines = [f"{'PROJECT':<24}\t{'LEVEL':<6}\t{'REVIEWER'}"]
+    for pid in sorted(levels.keys()):
+        lvl = levels[pid]
+        who = assignments.get(pid, effort.DEFAULT_REVIEWER_ID)
+        rows.append({"project": pid, "level": lvl, "reviewer": who})
+        lines.append(f"{pid:<24}\t{lvl:<6}\t{who}")
+    return {"projects": rows}, "\n".join(lines)
+
+
+def effort_assign(a):
+    """Assign a reviewer to a project, or show current assignment."""
+    if a.reviewer is None:
+        who = effort.get_reviewer_assignment(a.project)
+        rev = effort.project_reviewer(a.project)
+        return {"project": a.project, "reviewer": who, "name": rev["name"], "rate": rev["rate"]}, f"{a.project}: reviewer {who} ({rev['name']})"
+    who = effort.set_reviewer_assignment(a.project, a.reviewer)
+    return {"project": a.project, "reviewer": who}, f"ok: {a.project} assigned to reviewer {who}"
+
+
+def effort_reviewer(a):
+    """Manage reviewers and daily review capacity."""
+    action = a.action
+    if action == "list":
+        revs = effort.get_reviewers()
+        lines = [f"{'ID':<12}\t{'NAME':<16}\t{'REVIEWS/DAY'}"]
+        for r in revs:
+            lines.append(f"{r['id']:<12}\t{r['name']:<16}\t{r['rate']}")
+        return {"reviewers": revs}, "\n".join(lines)
+    if action == "workload":
+        workloads = effort.reviewer_workloads()
+        note = effort.reviewer_bottleneck_note(workloads)
+        lines = [f"{'ID':<12}\t{'NAME':<16}\t{'RATE':<6}\t{'ACTIVE':<8}\t{'LIMIT ON':<10}\t{'NOTE'}"]
+        for w in workloads:
+            bn_str = f"{w['bottleneck_count']} proj" if w["bottleneck_count"] else "—"
+            lines.append(f"{w['id']:<12}\t{w['name']:<16}\t{w['rate']:<6}\t{w['active_count']:<8}\t{bn_str:<10}\t{'bottleneck' if w['is_bottleneck'] else 'ok'}")
+        lines.append("")
+        lines.append(note)
+        return {"workloads": workloads, "note": note}, "\n".join(lines)
+    if action == "add":
+        if not a.target:
+            raise store.FactoryError("reviewer name required (e.g. factory effort reviewer add Alex)")
+        rate = a.rate if a.rate is not None else 4
+        new_rev = effort.add_reviewer(a.target, rate=rate, reviewer_id=a.id)
+        return new_rev, f"ok: added reviewer {new_rev['name']} (id: {new_rev['id']}, capacity: {new_rev['rate']} reviews/day)"
+    if action == "remove":
+        if not a.target:
+            raise store.FactoryError("reviewer id required (e.g. factory effort reviewer remove alex)")
+        effort.remove_reviewer(a.target)
+        return {"id": a.target, "removed": True}, f"ok: removed reviewer {a.target} (assigned projects reverted to '{effort.DEFAULT_REVIEWER_ID}')"
+    if action == "rate":
+        if not a.target or a.rate is None:
+            raise store.FactoryError("reviewer id and --rate required (e.g. factory effort reviewer rate alex --rate 6)")
+        rev = effort.set_reviewer_rate(a.target, a.rate)
+        return rev, f"ok: reviewer {rev['id']} capacity set to {rev['rate']} reviews/day"
+    raise store.FactoryError(f"unknown reviewer action: {action}")
+
+
+def effort_allocation(a):
+    """Show parallel agent and reviewer allocation across projects."""
+    alloc = effort.calculate_allocation()
+    pool = effort.get_pool()
+    idle = alloc.get("_idle", 0.0)
+    pid = getattr(a, "project", None)
+    if pid:
+        if pid not in alloc:
+            raise store.FactoryError(f"no project {pid!r}")
+        info = alloc[pid]
+        lvl = effort.get_level(pid)
+        res = {"project": pid, "level": lvl, "allocation": info, "pool": pool, "idle": idle}
+        lines = [
+            f"Project:    {pid}",
+            f"Level:      {lvl}",
+            f"Reviewer:   {info.get('who', '')}",
+            f"Eff Agents: {info.get('eff', 0):.1f}" if info.get('eff') is not None else "Eff Agents: —",
+            f"Pace/day:   {info.get('rate', 0):.2f}" if info.get('rate') else "Pace/day:   —",
+            f"Limit:      {info.get('bn', '—')}",
+            f"Status:     {info.get('kind', '—')}",
+            f"ETA:        {info.get('eta', '—')}",
+        ]
+        return res, "\n".join(lines)
+    lines = [f"{'PROJECT':<24}\t{'LVL':<4}\t{'REVIEWER':<10}\t{'AGENTS':<8}\t{'PACE/DAY':<10}\t{'LIMIT':<8}\t{'STATUS'}"]
+    for pid in sorted(alloc.keys()):
+        if pid.startswith("_"):
+            continue
+        info = alloc[pid]
+        kind = info.get("kind")
+        if kind == "eta":
+            lines.append(f"{pid:<24}\t{effort.get_level(pid):<4}\t{info.get('who', ''):<10}\t{info.get('eff', 0):<8.1f}\t{info.get('rate', 0):<10.2f}\t{info.get('bn', ''):<8}\t{info.get('days')}d (eta {info.get('eta')})")
+        elif kind == "paused":
+            lines.append(f"{pid:<24}\t{0:<4}\t{info.get('who', ''):<10}\t{'—':<8}\t{'—':<10}\t{'—':<8}\tpaused")
+        elif kind == "done":
+            lines.append(f"{pid:<24}\t{effort.get_level(pid):<4}\t{info.get('who', ''):<10}\t{'—':<8}\t{'—':<10}\t{'—':<8}\tdone")
+        elif kind == "noplan":
+            lines.append(f"{pid:<24}\t{effort.get_level(pid):<4}\t{'—':<10}\t{'—':<8}\t{'—':<10}\t{'—':<8}\tno plan")
+    lines.append("")
+    lines.append(f"Pool: {pool} agents | Idle: {idle} agents")
+    return alloc, "\n".join(lines)
+
+
+def effort_split(a):
+    """Show dispatch split from pool and effort levels for a project or all projects."""
+    pid = getattr(a, "project", None)
+    if pid:
+        sp = effort.project_split(pid)
+        lines = [
+            f"Project:    {sp['project']} ({sp['name']})",
+            f"Level:      {sp['level']}{' (paused)' if sp['paused'] else ''}",
+            f"Allocated:  {sp['eff']:.1f} agents (share: {sp['share']:.1f}, cap: {sp['cap'] or '—'})",
+            f"Workers:    {sp['workers']} parallel workers",
+            f"Reviewer:   {sp['reviewer']}",
+            f"Pace:       {sp['rate']:.2f} units/day" if sp['rate'] else "Pace:       —",
+            f"Limit:      {sp['bottleneck'] or '—'}",
+            f"Status:     {sp['status']}",
+            f"ETA:        {sp['eta'] or '—'}",
+        ]
+        return sp, "\n".join(lines)
+
+    res = effort.project_split()
+    lines = [f"{'PROJECT':<24}\t{'LVL':<4}\t{'AGENTS':<8}\t{'WORKERS':<8}\t{'REVIEWER':<10}\t{'PACE/DAY':<10}\t{'LIMIT':<8}\t{'STATUS'}"]
+    for sp in res["projects"]:
+        p_id = sp["project"]
+        if sp["paused"]:
+            lines.append(f"{p_id:<24}\t{0:<4}\t{'—':<8}\t{0:<8}\t{sp['reviewer']:<10}\t{'—':<10}\t{'—':<8}\tpaused")
+        elif sp["status"] == "done":
+            lines.append(f"{p_id:<24}\t{sp['level']:<4}\t{'—':<8}\t{0:<8}\t{sp['reviewer']:<10}\t{'—':<10}\t{'—':<8}\tdone")
+        elif sp["status"] == "noplan":
+            lines.append(f"{p_id:<24}\t{sp['level']:<4}\t{'—':<8}\t{0:<8}\t{'—':<10}\t{'—':<10}\t{'—':<8}\tno plan")
+        else:
+            lines.append(f"{p_id:<24}\t{sp['level']:<4}\t{sp['eff']:<8.1f}\t{sp['workers']:<8}\t{sp['reviewer']:<10}\t{sp['rate']:<10.2f}\t{sp['bottleneck'] or '—':<8}\t{sp['days']}d (eta {sp['eta']})")
+    lines.append("")
+    lines.append(f"Pool: {res['pool']} agents | Used: {res['used']} agents | Idle: {res['idle']} agents")
+    return res, "\n".join(lines)
+
+
+def effort_dates(a):
+    """Show recalculated delivery dates from project history pace and allocated effort."""
+    if a.apply:
+        if not a.project:
+            raise store.FactoryError("project is required with --apply (e.g. factory effort dates <project> --apply)")
+        recalc = effort.apply_recalculated_dates(a.project)
+        msg = f"ok: applied recalculated delivery dates to {a.project} (delivery: {recalc.get('effort_eta')})"
+        return recalc, msg
+
+    if a.project:
+        recalc = effort.recalculate_dates(project_id=a.project)
+        hp = recalc.get("history_pace", {})
+        h_pace_str = f"{hp.get('velocity', 0):.2f}/d" if not hp.get("no_forecast") else "no forecast"
+        h_eta_str = hp.get("history_eta") or "none"
+        eff_pace_str = f"{recalc.get('effort_pace', 0):.2f}/d" if recalc.get("effort_pace") else "—"
+        eff_eta_str = recalc.get("effort_eta") or "—"
+        due_str = recalc.get("due") or "none"
+
+        slip = recalc.get("slip_days")
+        slip_str = f"{slip:+d}d" if slip is not None else "—"
+        saved = recalc.get("days_saved")
+        saved_str = f"{saved:+d}d" if saved is not None else "—"
+
+        lines = [
+            f"Project: {recalc['project']} ({recalc['name']})",
+            f"Units: {recalc['merged']}/{recalc['total']} merged ({recalc['remaining']} remaining)",
+            f"Status: {recalc['status']}",
+            f"History pace (7d): {h_pace_str} (history forecast: {h_eta_str})",
+            f"Effort pace: {eff_pace_str} (limit: {recalc.get('bottleneck') or '—'})",
+            f"Plan due date: {due_str}",
+            f"Recalculated delivery: {eff_eta_str} (vs plan: {slip_str}, vs history: {saved_str})",
+        ]
+        phases = recalc.get("phases", [])
+        if phases:
+            lines.append("")
+            lines.append(f"{'PHASE':<30}\t{'REMAIN':<8}\t{'ORIG DUE':<12}\t{'RECALC DUE'}")
+            for ph in phases:
+                lines.append(f"{ph['name']:<30}\t{ph['remaining']:<8}\t{ph['original_due'] or 'none':<12}\t{ph['recalculated_due'] or 'none'}")
+        return recalc, "\n".join(lines)
+
+    all_recalcs = effort.recalculate_dates()
+    lines = [f"{'PROJECT':<24}\t{'REM':<4}\t{'HIST PACE':<10}\t{'EFF PACE':<10}\t{'PLAN DUE':<12}\t{'DELIVERY':<12}\t{'VS PLAN':<8}\t{'VS HIST'}"]
+    for r in all_recalcs:
+        pid = r["project"]
+        rem = r["remaining"]
+        hp = r.get("history_pace", {})
+        h_pace_str = f"{hp.get('velocity', 0):.2f}/d" if not hp.get("no_forecast") else "no fc"
+        eff_pace_str = f"{r.get('effort_pace', 0):.2f}/d" if r.get("effort_pace") else "—"
+        due_str = r.get("due") or "—"
+        deliv_str = r.get("effort_eta") or "—"
+        slip = r.get("slip_days")
+        slip_str = f"{slip:+d}d" if slip is not None else "—"
+        saved = r.get("days_saved")
+        saved_str = f"{saved:+d}d" if saved is not None else "—"
+        lines.append(f"{pid:<24}\t{rem:<4}\t{h_pace_str:<10}\t{eff_pace_str:<10}\t{due_str:<12}\t{deliv_str:<12}\t{slip_str:<8}\t{saved_str}")
+    return {"projects": all_recalcs}, "\n".join(lines)
+
+
+# ---------- quota ----------
+
+def quota_show(a):
+    """Per-account quota left, read from the host app's cache files; `mark`, `set`, `clear` and `route` act on the board."""
+    if a.action and (a.free or a.model):
+        raise FactoryError(f"--free and --model read the table; they do not go with `{a.action}`")
+    own = {"mark": ("error", "who", "did", "until"), "set": ("until", "out", "left"), "route": ("needs_claude", "private"), "clear": ()}
+    stray = [f"--{k.replace('_', '-')}" for k in ("error", "who", "did", "until", "out", "left", "needs_claude", "private")
+             if getattr(a, k) is not None and getattr(a, k) is not False and k not in own.get(a.action, ())]
+    if a.action and stray:
+        raise FactoryError(f"`factory quota {a.action}` does not take {', '.join(stray)}")
+    if a.action in ("mark", "set", "clear"):
+        if not a.account:
+            raise FactoryError(f"factory quota {a.action}: name the account (an id from `factory quota --json`)")
+        if a.action == "clear":
+            if a.family and a.family not in quota.FAMILIES:
+                raise FactoryError(f"unknown family {a.family!r}; use one of {', '.join(quota.FAMILIES)}")
+            n = quota.clear_mark(a.account, a.family)
+            return {"cleared": n}, f"cleared {n} mark{'s' if n != 1 else ''} on {a.account}"
+        if not a.family:
+            raise FactoryError(f"factory quota {a.action}: name the family ({', '.join(quota.FAMILIES)})")
+        if a.action == "mark":  # a run died with a limit message: that family is out
+            if not a.error:
+                raise FactoryError("factory quota mark: --error is the limit message the run died with")
+            m = quota.set_mark(a.account, a.family, out=True, until=a.until, source="run", error=a.error, who=a.who, did=a.did)
+        else:
+            m = quota.set_mark(a.account, a.family, out=a.out, left=a.left, until=a.until)
+        return m, f"{a.account} {a.family}: " + ("out" if m["state"] == "out" else f"{m['left']:g}% left") + (f" until {m['until']}" if m["until"] else "")
+    if a.action == "route":
+        r = quota.board(needs_claude=a.needs_claude, private=a.private)["route"]
+        if not r["pick"]:  # nothing on stdout: an empty answer is the exit code, never a route
+            raise FactoryError("nothing can run: every route is out, unknown or low (`factory quota` has the table)")
+        return r, "\n".join(f"{x['id']}\t{x['family']}\t{x['label']}" for x in [r["pick"]] + r["later"])
+    rows = quota.accounts()
+    fam = a.free
+    if a.model:  # --model places a model on an Antigravity account: the only provider with per-family quota
+        fam = quota.family_of(a.model)
+        if fam not in ("gemini", "claude-gpt"):
+            raise FactoryError(f"--model places Antigravity models only (gemini-*, claude-*, gpt-*); use --free for {a.model}")
+        rows = [r for r in rows if r["driver"] == "antigravity"]
+    if fam:
+        ids = quota.free_map(rows)[fam]
+        if not ids:  # nothing on stdout: an empty answer is the exit code, never an id
+            raise FactoryError(f"no account has {fam} quota free ({quota.cache_dir()})")
+        return quota.report(rows), "\n".join(ids)
+    return quota.report(rows), quota.table(rows)
 
 
 # ---------- prototypes ----------
@@ -1094,6 +1752,34 @@ def proto_show(a):
 def proto_built(a):
     target = store.mark_proto_built(a.id, count(a.pr))
     return target, f"ok: {a.id} v{target['v']} built (PR #{a.pr})"
+
+
+# ---------- features ----------
+
+def feature_create(a):
+    return feature.create(a.idea, a.repo, a.project)
+
+
+def feature_list(a):
+    return feature.list_features(project=a.project)
+
+
+def feature_show(a):
+    return feature.show(a.id)
+
+
+def feature_advance(a):
+    if a.all and a.id:
+        raise FactoryError("use <id> or --all, not both")
+    if not a.all and not a.id:
+        raise FactoryError("pass a feature id or --all")
+    if a.all:
+        return feature.advance_all()
+    return feature.advance(a.id)
+
+
+def feature_retry(a):
+    return feature.retry(a.id)
 
 
 
@@ -1181,11 +1867,34 @@ def _ap_every(v):
     return v
 
 
+def _ap_events(a, entry=None):
+    """The three event switches after the --wake-ci / --wake-merged / --wake-review flags (all off by default)."""
+    events = autopilot.events_of(entry or {})
+    for k in autopilot.EVENTS:
+        if (v := getattr(a, f"wake_{k}")) is not None:
+            events[k] = v
+    return events
+
+
+def _ap_wake_check(every, events):
+    """Timer off and no event on would never wake: refused with exit code 2."""
+    if (err := autopilot.wake_error(every, events)):
+        e = FactoryError(err)
+        e.exit_code = 2
+        raise e
+
+
 def _ap_max_per_day(v):
     n = count(v)
     if n < 1:
         raise FactoryError(f"bad --max-per-day {v!r}: a whole number >= 1")
     return n
+
+
+def _ap_workers(v):
+    if (err := autopilot.workers_error(v)):
+        raise FactoryError(err)
+    return v
 
 
 def _ap_check_thread(thread, force, products, projects):
@@ -1204,23 +1913,51 @@ def _ap_check_free(cfg, thread, pid):
         raise FactoryError(f"thread {thread!r} already runs autopilot for {other!r}: one session, one goal")
 
 
+def _ap_wakes(every, events):
+    """"every 3h", "timer off, ci + merged": what wakes the session."""
+    on = [k for k in autopilot.EVENTS if events[k]]
+    return ", ".join(([f"every {every}h"] if every else ["timer off"]) + ([" + ".join(on)] if on else []))
+
+
 def autopilot_add(a):
     store.find_project(a.project)  # the same "no project" error and fix as other commands
-    goal = text(a.goal, "--goal")
-    every = _ap_every(a.every)
+    ask = getattr(a, "ask", False)
+    if ask:
+        goal = ""
+        enabled = False
+        goal_status = "asked"
+        asked_at = now_iso()
+    else:
+        if not a.goal or not a.goal.strip():
+            raise FactoryError("--goal is required unless --ask is given")
+        goal = text(a.goal, "--goal")
+        enabled = not a.off
+        goal_status = "set"
+        asked_at = None
+    every = 0 if a.timer_off else _ap_every(a.every)
+    events = _ap_events(a)
+    _ap_wake_check(every, events)
     max_per_day = autopilot.DEFAULT_MAX_PER_DAY if a.max_per_day is None else _ap_max_per_day(a.max_per_day)
-    enabled = not a.off
     _ap_check_thread(a.thread, a.force, store.products(), store.projects())
     with lock():
         cfg = store.autopilot()
         if a.project in cfg.get("projects", {}):
             raise FactoryError(f"project {a.project!r} is already on autopilot (use factory autopilot set ...)")
         _ap_check_free(cfg, a.thread, a.project)
-        cfg["projects"][a.project] = {"thread": a.thread, "goal": goal, "every_hours": every,
-                                      "enabled": enabled, "max_per_day": max_per_day,
-                                      "goal_source": "cli", "last_nudge_at": None, "history": []}
+        entry = autopilot.make_entry(
+            a.thread, goal=goal, every_hours=every, enabled=enabled,
+            max_per_day=max_per_day, events=events,
+            workers=1 if a.workers is None else _ap_workers(a.workers),
+            goal_source="cli", goal_status=goal_status, asked_at=asked_at,
+        )
+        cfg["projects"][a.project] = entry
+        if a.project in (cfg.get("removed") or []):
+            cfg["removed"] = [x for x in cfg["removed"] if x != a.project]
         store.save_autopilot(cfg)
-    return cfg["projects"][a.project], f"ok: autopilot {a.project} (every {every}h, {'on' if enabled else 'off'})"
+    if ask:
+        msg = autopilot.ask_message(a.project)
+        runner.get().send(a.thread, msg, kind="autopilot")
+    return cfg["projects"][a.project], f"ok: autopilot {a.project} ({_ap_wakes(every, events)}, {'on' if enabled else 'off'})"
 
 
 def autopilot_set(a):
@@ -1230,10 +1967,18 @@ def autopilot_set(a):
         if a.goal is not None:
             entry["goal"] = text(a.goal, "--goal")
             entry["goal_source"] = "cli"
+            entry["goal_status"] = "set"
+            entry["proposal"] = None
         if a.every is not None:
             entry["every_hours"] = _ap_every(a.every)
+        elif a.timer_off:
+            entry["every_hours"] = 0
+        entry["events"] = _ap_events(a, entry)
+        _ap_wake_check(entry.get("every_hours", autopilot.DEFAULT_EVERY), entry["events"])
         if a.max_per_day is not None:
             entry["max_per_day"] = _ap_max_per_day(a.max_per_day)
+        if a.workers is not None:
+            entry["workers"] = _ap_workers(a.workers)
         if a.thread is not None:
             _ap_check_thread(a.thread, a.force, store.products(), store.projects())
             _ap_check_free(cfg, a.thread, a.project)
@@ -1246,21 +1991,61 @@ def autopilot_set(a):
     return entry, f"ok: autopilot {a.project}"
 
 
+def autopilot_propose(a):
+    with lock():
+        cfg = store.autopilot()
+        entry = _ap_entry(cfg, a.project)
+        if a.error:
+            if a.error not in ("busy", "failed"):
+                raise FactoryError(f"bad error {a.error!r}: busy or failed")
+            entry["goal_status"] = a.error
+            entry["proposal"] = None
+            autopilot._record(entry, f"proposal error: {a.error}", datetime.now(timezone.utc), a.project)
+            store.save_autopilot(cfg)
+            return entry, f"ok: recorded proposal error {a.error} for {a.project}"
+        if not a.goal or not a.goal.strip():
+            raise FactoryError("goal text is required unless --error is given")
+        goal = text(a.goal, "goal")
+        why = a.why.strip() if a.why else ""
+        proposal = {
+            "goal": goal,
+            "why": why,
+            "at": now_iso(),
+        }
+        entry["proposal"] = proposal
+        entry["goal_status"] = "proposed"
+        autopilot._record(entry, f"proposed goal: {goal}", datetime.now(timezone.utc), a.project)
+        store.save_autopilot(cfg)
+    return entry, f"ok: proposed goal for {a.project}: {goal}"
+
+
 def autopilot_remove(a):
     with lock():
         cfg = store.autopilot()
         _ap_entry(cfg, a.project)
         del cfg["projects"][a.project]
+        cfg["removed"] = sorted({*(cfg.get("removed") or []), a.project})  # auto-enrolment leaves it out until `add`
         store.save_autopilot(cfg)
-    return {"removed": a.project}, f"ok: removed {a.project} from autopilot"
+    return {"removed": a.project}, f"ok: removed {a.project} from autopilot (auto-enrolment skips it until autopilot add)"
 
 
 def autopilot_list(a):
     cfg = store.autopilot()
     out = "\n".join(f"{pid}\t{p.get('thread', '')}\t{'on' if p.get('enabled', True) else 'off'}\t"
-                    f"{p.get('every_hours', autopilot.DEFAULT_EVERY)}h\t{p.get('goal', '')}"
+                    f"{_ap_wakes(p.get('every_hours', autopilot.DEFAULT_EVERY), autopilot.events_of(p))}\t{p.get('goal', '')}"
                     for pid, p in sorted(cfg.get("projects", {}).items())) or "no projects on autopilot"
     return cfg, out
+
+
+def autopilot_cap(a):
+    n = count(a.n)
+    if n < 1:
+        raise FactoryError(f"bad cap {a.n!r}: a whole number >= 1")
+    with lock():
+        cfg = store.autopilot()
+        cfg["daily_cap"] = n
+        store.save_autopilot(cfg)
+    return cfg, f"ok: autopilot daily cap {n} nudges across all projects"
 
 
 def autopilot_pause(a):
@@ -1282,11 +2067,18 @@ def autopilot_resume(a):
 
 
 def autopilot_done(a):
+    proj = next((p for p in store.projects() if p["id"] == a.project), None)
+    if proj and not proj.get("closedAt"):
+        kind = proj.get("kind", "build")
+        if kind != "build":
+            raise FactoryError(f"{a.project} is a {kind} project: it never finishes, so autopilot stays on")
+        if not pm.done(proj):
+            raise FactoryError(f"{a.project} still has plan units open: finish them, or close the project with factory project close")
     with lock():
         cfg = store.autopilot()
         entry = _ap_entry(cfg, a.project)
         entry["enabled"] = False
-        autopilot._record(entry, "done", datetime.now(timezone.utc))
+        autopilot._record(entry, "done", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)
     return entry, f"ok: autopilot done {a.project}"
 
@@ -1335,6 +2127,32 @@ def supervise_mute(a):
 def supervise_false_alarm(a):
     supervisor.false_alarm(a.signature)
     return {"signature": a.signature}, f"ok: {a.signature} ignored until its evidence changes"
+
+
+# ---------- jobs (scheduled-job run records) ----------
+
+def job_run(a):
+    """The cron wrapper: record start, run, record end, pass the exit code through."""
+    if a.every is not None and a.every <= 0:
+        raise FactoryError("--every must be a positive number of minutes")
+    if a.grace is not None and a.grace < 0:
+        raise FactoryError("--grace must be 0 or more")
+    if a.every is None and a.grace is not None:
+        raise FactoryError("--grace is slack over --every: give --every too, or neither")
+    code = jobs.run(store.check_id(a.name), a.cmd, every=a.every, grace=a.grace)
+    a.exit_code = code  # cron logs show a failed run; the supervisor raises the finding
+    rec = jobs.load()[a.name]
+    return ({"name": a.name, "exit": code, "started": rec.get("started"), "ended": rec.get("ended"),
+             "fails": rec.get("fails", 0)},
+            f"job {a.name}: exit {code}, failed {rec.get('fails', 0)} time(s) in a row")
+
+
+def job_list(a):
+    rows = jobs.snapshot(release._now_utc())
+    return {"runs": rows}, "\n".join(
+        f"{r['name']}\t{str(r['window']) + ' min' if r['window'] else 'no window'}\t"
+        f"{r['ended'] or 'never ran'}\texit {r['exit']}\t{r['fails']} fail(s)\t"
+        f"{'late' if r['late'] else 'failing' if r['fails'] >= jobs.FAILS_MAX else 'ok'}" for r in rows) or "no jobs recorded yet"
 
 
 # ---------- board ----------
@@ -1391,21 +2209,21 @@ def sweep_map(a):
 def sweep_config_set(a):
     from . import sweep as sweep_mod
     allowed = ("sentry.base_url", "sentry.org", "signoz.base_url", "signoz.default_repo",
-               "min_events", "max_per_repo", "include_performance", "ignore")
+               "min_events", "max_per_repo", "include_performance", "foreign_filter", "ignore")
     if a.key not in allowed:
         raise FactoryError(f"unknown sweep config key {a.key!r} (one of {', '.join(allowed)})")
     if a.key in ("min_events", "max_per_repo"):
         val = count(a.value)
         if val < 1:
             raise FactoryError(f"bad {a.key} {a.value!r}: a whole number >= 1")
-    elif a.key == "include_performance":
+    elif a.key in ("include_performance", "foreign_filter"):
         low = a.value.strip().lower()
         if low in ("true", "1", "yes", "on"):
             val = True
         elif low in ("false", "0", "no", "off"):
             val = False
         else:
-            raise FactoryError(f"bad include_performance {a.value!r}: use true or false")
+            raise FactoryError(f"bad {a.key} {a.value!r}: use true or false")
     elif a.key in ("sentry.base_url", "signoz.base_url"):
         if not (a.value.startswith("http://") or a.value.startswith("https://")):
             raise FactoryError(f"bad {a.key} {a.value!r}: must start with http:// or https://")
@@ -1474,6 +2292,11 @@ def release_resume(a):
 def release_unhold(a):
     res = release.unhold(a.product)
     return res, f"ok: unheld {a.product}"
+
+
+def release_reland(a):
+    entry = release.reland(a.product, a.pr, note=a.note)
+    return entry, f"ok: relanded {', '.join(f'#{n}' for n in entry['prs'])} on {a.product}: the next plan can ship them"
 
 
 def release_status(a):
@@ -1654,6 +2477,12 @@ def comms_decide(a):
     return job, f"decided {a.job_id}: {job['status']}"
 
 
+def comms_bundle(a):
+    job = comms.bundle(a.job_id, a.with_jobs, revoke=a.revoke)
+    nums = ", ".join(f"#{comms._pr_num(p)}" for p in job["prs"])
+    return job, f"bundled {', '.join(a.with_jobs)} into {a.job_id}: PRs {nums}; draft it again"
+
+
 def comms_check(a):
     res = comms.check(a.job_id)
     if not res["ok"]:
@@ -1760,6 +2589,154 @@ def digest_run(a):
     return digest_mod.run(dry=a.dry_run)
 
 
+# ---------- intake (team chat) ----------
+
+def intake_file(a):
+    from . import intake as intake_mod
+    return intake_mod.run(a.product, a.title, a.steps, jam=a.jam, no_recording=a.no_recording,
+                          affected=a.affected, group=a.source_group, new=a.new, join=a.join,
+                          dry=a.dry_run)
+
+
+def intake_check(a):
+    from . import intake as intake_mod
+    res = intake_mod.check(a.product, a.title, a.steps, jam=a.jam, no_recording=a.no_recording,
+                           affected=a.affected, group=a.source_group)
+    return res, intake_mod.check_text(res)
+
+
+def intake_config_set(a):
+    from . import intake as intake_mod
+    if a.key == "jam_read":
+        raw = a.value.strip()
+        if raw.lower() in ("", "null", "none", "[]"):
+            val = None
+        else:
+            try:
+                val = json.loads(raw)
+            except ValueError:
+                val = None
+            if not intake_mod.valid_jam_read(val):
+                raise FactoryError('bad jam_read: give a JSON list of strings, e.g. ["jam-read"] '
+                                   "(or null to clear it)")
+    elif a.key.startswith("repos.") and len(a.key) > len("repos."):
+        val = a.value
+        if not intake_mod.REPO_RE.match(val):
+            raise FactoryError(f"bad repo {val!r}: use owner/repo")
+    else:
+        raise FactoryError(f"unknown intake config key {a.key!r} (one of repos.<product>, jam_read)")
+    with lock():
+        cfg = intake_mod.intake()
+        if a.key == "jam_read":
+            cfg["jam_read"] = val
+        else:
+            cfg.setdefault("repos", {})[a.key[len("repos."):]] = val
+        intake_mod.save_intake(cfg)
+    shown = json.dumps(val) if isinstance(val, list) else ("null" if val is None else val)
+    return {"key": a.key, "value": val}, f"ok: intake {a.key}={shown}"
+
+
+# ---------- support ----------
+
+def support_config_set(a):
+    from . import intake as intake_mod, support as support_mod
+    if a.key in ("enabled", "weekly.enabled", "outputs.enabled"):
+        low = a.value.strip().lower()
+        if low in ("true", "1", "yes", "on"):
+            val = True
+        elif low in ("false", "0", "no", "off"):
+            val = False
+        else:
+            raise FactoryError(f"bad {a.key} {a.value!r}: use true or false")
+    elif a.key.startswith("outputs.kinds."):
+        kind = a.key[len("outputs.kinds."):]
+        if kind not in support_mod.OUTPUT_KINDS:
+            raise FactoryError(f"unknown output kind {kind!r} (one of {', '.join(support_mod.OUTPUT_KINDS)})")
+        low = a.value.strip().lower()
+        if low in ("true", "1", "yes", "on"):
+            val = True
+        elif low in ("false", "0", "no", "off"):
+            val = False
+        else:
+            raise FactoryError(f"bad {a.key} {a.value!r}: use true or false")
+    elif a.key in ("min_chats", "max_per_repo"):
+        val = count(a.value)
+        if a.key == "min_chats" and val < 2:
+            raise FactoryError(f"bad min_chats {a.value!r}: a whole number >= 2 (one chat is not a cluster)")
+        if a.key == "max_per_repo" and val < 1:
+            raise FactoryError(f"bad max_per_repo {a.value!r}: a whole number >= 1")
+    elif a.key.startswith("repos."):
+        check_id(a.key[len("repos."):], "product key")
+        if not intake_mod.REPO_RE.match(a.value):
+            raise FactoryError(f"bad repo {a.value!r}: use owner/repo")
+        val = a.value
+    else:
+        raise FactoryError(f"unknown support config key {a.key!r} "
+                           f"(one of enabled, weekly.enabled, outputs.enabled, outputs.kinds.<kind>, "
+                           f"min_chats, max_per_repo, repos.<product>)")
+    with lock():
+        cfg = support_mod.support()
+        cur = cfg
+        for part in a.key.split(".")[:-1]:
+            cur = cur.setdefault(part, {})
+        cur[a.key.split(".")[-1]] = val
+        support_mod.save_support(cfg)
+    return {"key": a.key, "value": val}, f"ok: support {a.key}={val}"
+
+
+def support_sweep(a):
+    from . import support as support_mod
+    summary, out = support_mod.run(dry=a.dry_run)
+    skipped = summary.get("skipped") or {}
+    if summary.get("error") or skipped.get("filing failed") or skipped.get("cannot list existing issues"):
+        a.exit_code = 1  # cron logs show it, and the next run retries
+    return summary, out
+
+
+def support_weekly(a):
+    from . import support_weekly as weekly_mod
+    summary, out = weekly_mod.run(dry=a.dry_run)
+    if summary.get("error") or summary.get("all_failed") or summary.get("failed_repos"):
+        a.exit_code = 1  # a repo that could not be read: the numbers are partial, cron logs show it
+    return summary, out
+
+
+def support_outputs_run(a):
+    from . import support_outputs as outputs_mod
+    summary, out = outputs_mod.run(dry=a.dry_run, force=a.force)
+    if summary.get("error"):
+        a.exit_code = 1
+    return summary, out
+
+
+def support_outputs_list(a):
+    from . import support_outputs as outputs_mod
+    items = outputs_mod.list_items(state=a.state, kind=a.kind)
+    lines = [f"{it['id']}\t{it['kind']}\t{it['state']}\t{it['chats']}\t"
+             f"{','.join(it.get('flags') or [])}\t{it['title']}" for it in items]
+    return items, "\n".join(lines) or "no outputs"
+
+
+def support_outputs_approve(a):
+    from . import support_outputs as outputs_mod
+    item = outputs_mod.approve_item(a.id)
+    flags = item.get("flags") or []
+    note = f" (flags: {', '.join(flags)})" if flags else ""
+    return item, f"ok: approved {item['id']}{note}"
+
+
+def support_outputs_edit(a):
+    from . import support_outputs as outputs_mod
+    item = outputs_mod.edit_item(a.id, a.text)
+    return item, f"ok: edited {item['id']} ({outputs_mod.TEXT_FIELD[item['kind']]})"
+
+
+def support_outputs_discard(a):
+    from . import support_outputs as outputs_mod
+    item = outputs_mod.discard_item(a.id)
+    return item, f"ok: discarded {item['id']}"
+
+
 # ---------- fixlane ----------
 
 def fixlane_run(a):
@@ -1787,11 +2764,146 @@ def fixlane_retry(a):
     return fixlane_mod.retry(a.target)
 
 
+# ---------- explore ----------
+
+def explore_prompt(a):
+    from . import explore as explore_mod
+    return explore_mod.prompt(a.repo)
+
+
+def explore_apply(a):
+    from . import explore as explore_mod
+    obj, text = explore_mod.apply(a.repo, a.file, dry=getattr(a, "dry_run", False))
+    if obj.get("errors"):
+        a.exit_code = 1
+    return obj, text
+
+
+# ---------- merges (the daily merge batch) ----------
+
+def merges_ask(a):
+    obj, text = merges.ask(dry=a.dry_run)
+    if obj.get("errors"):
+        a.exit_code = 1  # a repo that could not be read: the item is still filed, cron logs show it
+    return obj, text
+
+
+def merges_apply(a):
+    obj, text = merges.apply(dry=a.dry_run)
+    if any(r.get("result", "").startswith("not merged:")
+           for d in obj.get("applied", []) for r in d.get("results") or []):
+        a.exit_code = 1  # a PR that was not merged: the update is atRisk, cron logs show it
+    return obj, text
+
+
+# ---------- infra ----------
+
+def infra_status(a):
+    from . import infra as infra_mod
+    data = infra_mod.fleet_topology()
+    lines = [f"Layout: {data['layout']}", f"Remediations executed: {data['remediation_count']}", ""]
+    lines.append("Nodes:")
+    for n in data.get("nodes", []):
+        v = n.get("vitals", {})
+        lines.append(f"  {n['name']} ({n.get('role', '')})")
+        lines.append(f"    Memory: {v.get('mem_val', '')} | Disk: {v.get('disk_val', '')} | CPU: {v.get('cpu_val', '')}")
+    return data, "\n".join(lines)
+
+
+def infra_check(a):
+    from . import infra as infra_mod
+    data = infra_mod.run_checks()
+    lines = ["Infra 6 Checks:"]
+    for c in data.get("checks", []):
+        status_tag = f"[{c['status'].upper()}]"
+        lines.append(f"  {status_tag:<8} {c['name']:<15} {c['val']:<15} ({c['sub']})")
+    if data.get("findings"):
+        lines.append(f"\nFindings ({len(data['findings'])}):")
+        for f in data["findings"]:
+            lines.append(f"  - {f['name']}: {f['val']} ({f['status']})")
+    else:
+        lines.append("\nAll checks passing cleanly.")
+    return data, "\n".join(lines)
+
+
+def infra_remediate(a):
+    from . import infra as infra_mod
+    data = infra_mod.remediate(dry_run=getattr(a, "dry_run", False))
+    lines = ["Infra Auto-Remediation (Policy d1127):"]
+    for act in data.get("actions_taken", []):
+        lines.append(f"  [SAFE AUTO-RESOLVED] {act['action']} on {act['finding']['name']} -> {act['result']['success']}")
+    for esc in data.get("escalations", []):
+        lines.append(f"  [OWNER APPROVAL HELD] {esc['action']} -> {esc['reason']}")
+    return data, "\n".join(lines)
+
+
+def infra_runbook(a):
+    from . import infra as infra_mod
+    data = infra_mod.execute_runbook(a.name, node=getattr(a, "node", "node-1.example.com"), dry_run=getattr(a, "dry_run", False))
+    lines = [
+        f"Runbook: {data['runbook']}",
+        f"Node: {data['node']}",
+        f"Safe (d1127): {data['safe']}",
+        f"Success: {data['success']}",
+        f"Output:\n{data['output']}"
+    ]
+    return data, "\n".join(lines)
+
+
+def infra_log(a):
+    from . import infra as infra_mod
+    st = infra_mod.load_state()
+    rems = st.get("remediations", [])
+    limit = getattr(a, "limit", 20)
+    recent = rems[-limit:]
+    if not recent:
+        return recent, "no remediation logs"
+    lines = [f"{r.get('timestamp')}\t{r.get('node')}\t{r.get('runbook')}\tsafe={r.get('safe')}\tsuccess={r.get('success')}" for r in recent]
+    return recent, "\n".join(lines)
+
+
+# ---------- review ----------
+
+def review_record(a):
+    from . import review as review_mod
+    entry = review_mod.record(a.target, a.sha, a.lens, a.model, a.file)
+    rev = entry["review"]
+    return entry, f"ok: review recorded ({entry['lens']}, {rev['verdict']}, {len(rev['findings'])} findings)"
+
+
+def review_list(a):
+    from . import review as review_mod
+    rows = review_mod.list_reviews(repo=a.repo, pr=a.pr)
+    if not rows:
+        return rows, "no reviews"
+    lines = [
+        f"{r['at']}\t{r['repo']}#{r['pr']}\t{r['sha'][:7]}\t{r['lens']}\t{r['model']}\t"
+        f"{r['review']['verdict']}\t{len(r['review']['findings'])} findings"
+        for r in rows
+    ]
+    return rows, "\n".join(lines)
+
+
 # ---------- argparse ----------
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         raise FactoryError(f"{self.prog}: {message}")
+
+
+class FeatureParser(Parser):
+    """Routes `factory feature "<idea>" --repo ... --project ...` to creation and subcommands to subparsers."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        tokens = list(args or [])
+        i = 0
+        while i < len(tokens) and tokens[i] == "--json":
+            i += 1
+        if not tokens or (i < len(tokens) and tokens[i] in ("-h", "--help")):
+            return super().parse_known_args(args, namespace)
+        if i < len(tokens) and tokens[i] in self._subcommands:
+            return super().parse_known_args(args, namespace)
+        return self._create_parser.parse_known_args(args, namespace)
 
 
 def parser():
@@ -1800,16 +2912,16 @@ def parser():
     top = Parser(prog="factory", parents=[common], description="Write to the factory dashboard.")
     sub = top.add_subparsers(dest="cmd", required=True, parser_class=Parser)
 
-    def cmd(parent, name, fn, help):
+    def cmd(parent, name, fn, help, write=False):
         p = parent.add_parser(name, parents=[common], help=help)
-        p.set_defaults(fn=fn)
+        p.set_defaults(fn=fn, write=write, cmdname=p.prog.split(" ", 1)[1])
         return p
 
     def group(name, help):
         return sub.add_parser(name, help=help).add_subparsers(dest="sub", required=True, parser_class=Parser)
 
     g = group("product", "products and their sources")
-    p = cmd(g, "set", product_set, "add or change a product")
+    p = cmd(g, "set", product_set, "add or change a product", write=True)
     p.add_argument("key")
     p.add_argument("--name")
     p.add_argument("--workspace", action="append", help="T3 workspace path (repeat)")
@@ -1818,14 +2930,14 @@ def parser():
     cmd(g, "list", product_list, "list products")
 
     g = group("project", "projects")
-    p = cmd(g, "add", project_add, "add a project")
+    p = cmd(g, "add", project_add, "add a project", write=True)
     p.add_argument("id")
     p.add_argument("--product", required=True)
     p.add_argument("--kind", required=True, choices=KINDS)
     p.add_argument("--name", required=True)
     p.add_argument("--feat")
     p.add_argument("--prio", type=int)
-    p = cmd(g, "set", project_set, "change a project")
+    p = cmd(g, "set", project_set, "change a project", write=True)
     p.add_argument("id")
     p.add_argument("--name")
     p.add_argument("--feat")
@@ -1835,73 +2947,172 @@ def parser():
     p.add_argument("--add-pr", action="append", help="PR number or owner/repo#N added to the list (repeat; keeps the others)")
     p.add_argument("--match", action="append", help="T3 thread title text that belongs to this project (repeat)")
     p.add_argument("--source", choices=["ds-kit", "manual"], help="where the build reads the plan")
+    p.add_argument("--park", help="set the project aside on purpose with a reason (leaves Sprint board, counts and agents)")
+    p.add_argument("--unpark", action="store_true", help="clear the parked mark")
     p = cmd(g, "list", project_list, "list projects (closed ones only with --all)")
     p.add_argument("--all", action="store_true", help="include closed projects")
-    p = cmd(g, "close", project_close, "close a finished project: it leaves the page's lists")
+    p = cmd(g, "close", project_close, "close a finished project: it leaves the page's lists", write=True)
     p.add_argument("id")
     p.add_argument("--note", help="why it is closed")
-    p = cmd(g, "reopen", project_reopen, "reopen a closed project")
+    p = cmd(g, "reopen", project_reopen, "reopen a closed project", write=True)
     p.add_argument("id")
 
+    g = group("growth", "the growth agent: ranked experiment ideas per product")
+    cmd(g, "status", growth_status, "show each product's autonomy, running test, top idea and the decisions waiting")
+    cmd(g, "run", growth_run, "do the daily run now (read sources, apply rules and autonomy)", write=True)
+    cmd(g, "memo", growth_memo, "run, then file one inbox item with the decisions (nothing on a quiet day)", write=True)
+    p = cmd(g, "brief", growth_brief, "print the ideation brief an agent drafts ideas from (read-only)")
+    p.add_argument("product", help="product key")
+    p = cmd(g, "propose", growth_propose, "store ideas an agent drafted (a JSON list)", write=True)
+    p.add_argument("product")
+    p.add_argument("--file", required=True)
+    p = cmd(g, "list", growth_list, "list ideas")
+    p.add_argument("--product")
+    p = cmd(g, "pin", growth_pin, "pin an idea above the agent's pick (the agent states its dissent)", write=True)
+    p.add_argument("id")
+    p.add_argument("--undo", action="store_true")
+    p = cmd(g, "edit", growth_edit, "change an idea's score inputs, metric, guardrail, tags or reversibility", write=True)
+    p.add_argument("id")
+    for f, t in (("impact", int), ("confidence", int), ("effort", float), ("title", str), ("metric", str), ("guardrail", str), ("tags", str), ("reversible", str)):
+        p.add_argument(f"--{f}", type=t)
+    p.add_argument("--money", action="store_true", help="flag the idea as touching money (this can never be cleared)")
+    p = cmd(g, "snooze", growth_snooze, "leave an idea out of the ranking for N days (0 clears)", write=True)
+    p.add_argument("id")
+    p.add_argument("--days", type=int, required=True)
+    p = cmd(g, "reject", growth_reject, "reject an idea (--rule also holds back ideas with its first tag)", write=True)
+    p.add_argument("id")
+    p.add_argument("--rule", help="label of the rule to add")
+    p = cmd(g, "stop", growth_stop, "stop a running test (it is rejected, the slot is free)", write=True)
+    p.add_argument("id")
+    p = cmd(g, "ask", growth_ask, "file the owner's yes or no to run a money-path test", write=True)
+    p.add_argument("id")
+    p = cmd(g, "start", growth_start, "start a proposed or iterating idea (a money-path idea needs the owner's yes to `growth ask`)", write=True)
+    p.add_argument("id")
+    p = cmd(g, "seen", growth_seen, "mark a test the agent started on its own as seen (it stops being a decision)", write=True)
+    p.add_argument("id")
+    p = cmd(g, "result", growth_result, "record a running test's result (--breach pauses it)", write=True)
+    p.add_argument("id")
+    p.add_argument("--delta", required=True)
+    p.add_argument("--n", type=int, required=True)
+    p.add_argument("--why")
+    p.add_argument("--breach", action="store_true")
+    p = cmd(g, "verdict", growth_verdict, "the owner's verdict on a finished or paused test", write=True)
+    p.add_argument("id")
+    p.add_argument("by", nargs="?", choices=growth.VERDICTS, help="keep, iterate or rollback (not needed with --undo)")
+    p.add_argument("--undo", action="store_true")
+    p = cmd(g, "autonomy", growth_autonomy, "set how far the agent may go on a product", write=True)
+    p.add_argument("product")
+    p.add_argument("level", choices=growth.AUTONOMY)
+    p = cmd(g, "focus", growth_focus, "weight a product's ideas 1.5x (--off ends it)", write=True)
+    p.add_argument("product")
+    p.add_argument("--off", action="store_true")
+    p = cmd(g, "weights", growth_weights, "set the score exponents (each above 0, at most 3)", write=True)
+    for f in ("impact", "confidence", "effort"):
+        p.add_argument(f"--{f}", type=float)
+    p = cmd(g, "metrics", growth_metrics, "post a product's latest metric (the push path for a data connector)", write=True)
+    p.add_argument("product")
+    p.add_argument("--name", required=True)
+    p.add_argument("--value", required=True)
+    p.add_argument("--detail")
+    rules = g.add_parser("rule", parents=[common], help="standing rules that hold ideas back").add_subparsers(
+        dest="rule_sub", required=True, parser_class=Parser)
+    for name, helptext in (("add", "add a rule"), ("on", "turn a rule on"), ("off", "turn a rule off"), ("rm", "remove a rule")):
+        p = rules.add_parser(name, parents=[common], help=helptext)
+        p.set_defaults(fn=growth_rule, write=True, cmdname=f"growth rule {name}")
+        if name == "add":
+            p.add_argument("label")
+            p.add_argument("--tag", required=True)
+            p.add_argument("--product")
+        else:
+            p.add_argument("rule_id")
+
     g = group("pm", "the product manager: what slipped")
-    cmd(g, "sweep", pm_sweep, "list finished, unbuilt, quiet and late projects")
-    p = cmd(g, "snooze", pm_snooze, "leave a project out of the sweep for N days (0 ends it)")
+    cmd(g, "sweep", pm_sweep, "list finished, unbuilt, quiet and late projects", write=True)
+    p = cmd(g, "snooze", pm_snooze, "leave a project out of the sweep for N days (0 ends it)", write=True)
     p.add_argument("project")
     p.add_argument("--days", type=int, required=True)
-    p = cmd(g, "nudge", pm_nudge, "nudge a project's agent session now")
+    p = cmd(g, "nudge", pm_nudge, "nudge a project's agent session now", write=True)
     p.add_argument("project")
-    cmd(g, "memo", pm_memo, "file one inbox item with today's decisions (nothing on a quiet day)")
+    cmd(g, "memo", pm_memo, "sweep, let the PM act alone (see auto), then file one inbox item with the gates that need you (nothing on a quiet day) and store the page's precomputed read (pm-snapshot.json: the page opens from it)", write=True)
+    p = cmd(g, "fill", pm_fill, "keep the busy target (see auto --busy) agents working: send one unit agent per free slot on the next open build project with units left, Now projects first (the cron line runs it every 30 min)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print what it would send; send nothing (works with the dispatcher offline)")
+    p = cmd(g, "auto", pm_auto, "show or change what the PM may do alone: rules on or off, the daily cap of agents it sends and how many it keeps working (see fill)", write=True)
+    p.add_argument("--on", action="append", choices=list(pm.AUTO_RULES), help="turn a rule on (repeat)")
+    p.add_argument("--off", action="append", choices=list(pm.AUTO_RULES), help="turn a rule off (repeat)")
+    p.add_argument("--cap", type=int, help=f"agents the PM may send per day, 0 to {pm.CAP_MAX} (owner sends do not count)")
+    p.add_argument("--busy", type=int, help=f"agents the PM keeps working, 0 to {pm.BUSY_MAX} (0, the default, keeps none: pm fill sends nothing)")
+    p = cmd(g, "thread", pm_thread, "show the PM agent's thread id, or set it (config pm.thread): the page's talk box and the morning ping message that thread", write=True)
+    p.add_argument("id", nargs="?")
+    p = cmd(g, "reply", pm_reply, "answer the owner in the Today tab's talk box (the PM agent runs it; at most 4000 characters)", write=True)
+    p.add_argument("text")
+    p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, or ask the dispatcher to stop an agent's thread", write=True)
+    p.add_argument("kind", choices=["keep", "close", "built", *pm.AGENT_KINDS, pm.RELAUNCH_KIND])
+    p.add_argument("target", help="the launch id, the project or prototype id, or the agent's target, as `pm memo` printed it")
+    p = cmd(g, "redate", pm_redate, "give every late phase a due date from its own pace, so late means late again (nothing when no phase is late)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print the new dates; write nothing")
     cmd(g, "signals", pm_signals, "list the last 7 days of signals and the roadmap rows they map to")
     p = cmd(g, "priority", pm_priority, "propose an order for each product's Now lane")
     p.add_argument("--product")
-    p = cmd(g, "approve", pm_approve, "apply a row's proposed Now move (or --all for the whole order)")
+    p = cmd(g, "approve", pm_approve, "apply a row's proposed Now move (or --all for the whole order)", write=True)
     p.add_argument("product")
     p.add_argument("row", nargs="?")
     p.add_argument("--all", action="store_true")
-    p = cmd(g, "restore", pm_restore, "undo an approve: put a Now lane back in an order, while it is still in --expect")
+    p = cmd(g, "restore", pm_restore, "undo an approve: put a Now lane back in an order, while it is still in --expect", write=True)
     p.add_argument("product")
     p.add_argument("ids", nargs="+", help="the order to restore (the approve's before)")
     p.add_argument("--expect", nargs="+", required=True, help="the lane order now (the approve's after)")
-    p = cmd(g, "reject", pm_reject, "keep a Now row where it is (--undo lets the proposal move it again)")
+    p = cmd(g, "reject", pm_reject, "keep a Now row where it is (--undo lets the proposal move it again)", write=True)
     p.add_argument("product")
     p.add_argument("row")
     p.add_argument("--undo", action="store_true")
-    p = cmd(g, "signal", pm_signal, "ignore (14 days), ok (noted) or unhide a signal")
+    p = cmd(g, "signal", pm_signal, "ignore (14 days), ok (noted) or unhide a signal", write=True)
     p.add_argument("action", choices=["ignore", "ok", "unhide"])
     p.add_argument("id")
     p = cmd(g, "launches", pm_launches, "list the last 35 days of launches with their checks (comms, errors, tickets)")
     p.add_argument("--product")
-    p = cmd(g, "verdict", pm_verdict, "record keep, iterate or rollback on a launch (--undo removes it; nothing is rolled back)")
+    p = cmd(g, "verdict", pm_verdict, "record keep, iterate or rollback on a launch (--undo removes it; nothing is rolled back)", write=True)
     p.add_argument("id")
     p.add_argument("verdict", nargs="?", choices=list(pm.VERDICTS))
     p.add_argument("--undo", action="store_true")
-    p = cmd(g, "kit", pm_kit, "Draft the missing: store a launch's missing changelog (--undo removes the note; the changelog stays; no agent starts)")
+    p = cmd(g, "kit", pm_kit, "Draft the missing: store a launch's missing changelog (--undo removes the note; the changelog stays; no agent starts)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
-    p = cmd(g, "told", pm_told, "mark a launch's support askers as told it is live (--undo removes it; you send the replies yourself)")
+    p = cmd(g, "told", pm_told, "mark a launch's support askers as told it is live (--undo removes it; you send the replies yourself)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
 
     cmd(g, "lifecycle", pm_lifecycle, "list every followed feature's stage, days there and whether it is stuck")
-    p = cmd(g, "unstick", pm_unstick, "file one inbox item for a stuck feature (--undo removes the nudge note; no agent starts)")
+    p = cmd(g, "unstick", pm_unstick, "file one inbox item for a stuck feature (--undo removes the nudge note; no agent starts: see send-agent)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
-    p = cmd(g, "propose-roadmap", pm_propose_roadmap, "store an agent's proposed first roadmap for a product with none (3 to 12 rows)")
+    p = cmd(g, "send-agent", pm_send_agent, "ask the dispatcher session to launch an agent for a roadmap card, stuck feature, validated prototype, Support signal or failing source (an owner send has no undo; spends tokens)", write=True)
+    p.add_argument("kind", choices=list(pm.AGENT_KINDS))
+    p.add_argument("target", help="the product key, feature id, prototype id or signal id the tab listing prints")
+    p.add_argument("--dry-run", action="store_true", help="print the message text; send nothing (works with the dispatcher offline)")
+    p.add_argument("--by", choices=["owner", "pm"], default="owner", help="pm: the PM agent's own send (a talk nudge): it counts against the daily cap and shows in What I did with Undo")
+    p = cmd(g, "propose-roadmap", pm_propose_roadmap, "store an agent's proposed first roadmap for a product with none (3 to 12 rows)", write=True)
     p.add_argument("product")
     p.add_argument("--file", required=True, help='JSON list of {"lane": "now|next|later", "title", "goal", "evidence"}')
     p.add_argument("--sources", help="what the rows were drawn from, shown on the card")
     cmd(g, "roadmaps", pm_roadmaps, "list each product's roadmap status and proposed rows")
-    p = cmd(g, "roadmap-row", pm_roadmap_row, "approve a proposed row into the roadmap (no undo) or drop it (--undo puts it back)")
+    p = cmd(g, "roadmap-row", pm_roadmap_row, "approve a proposed row into the roadmap (no undo) or drop it (--undo puts it back)", write=True)
     p.add_argument("id")
     p.add_argument("action", choices=["approve", "drop"])
     p.add_argument("--undo", action="store_true")
     p.add_argument("--at", help="the proposal's at, as `pm roadmaps` shows it (default: the stored one); another proposal since is refused")
-    p = cmd(g, "approve-roadmap", pm_approve_roadmap, "approve every proposed row of a product in order (stops at the first roadmap error)")
+    p = cmd(g, "approve-roadmap", pm_approve_roadmap, "approve every proposed row of a product in order (stops at the first roadmap error)", write=True)
     p.add_argument("product")
     p.add_argument("--at", help="the proposal's at, as `pm roadmaps` shows it (default: the stored one); another proposal since is refused")
+    p = cmd(g, "fit", pm_fit, "check open build projects of each product for overlapping open PR files", write=True)
+    p.add_argument("--dry-run", action="store_true", help="compute overlapping pairs without writing fit.json")
+    p = cmd(g, "fit-dismiss", pm_fit_dismiss, "dismiss a fit check pair so it is not flagged again", write=True)
+    p.add_argument("pair", help="pair id (e.g. proj-a:proj-b)")
+    cmd(g, "fit-restore", pm_fit_restore, "restore all dismissed fit check pairs", write=True)
+    p = cmd(g, "fit-ask", pm_fit_ask, "file one inbox Decision to reconcile a fit check pair (idempotent)", write=True)
+    p.add_argument("pair", help="pair id (e.g. proj-a:proj-b)")
 
     g = group("plan", "build plans")
-    p = cmd(g, "phase", plan_phase, "add or change a phase")
+    p = cmd(g, "phase", plan_phase, "add or change a phase", write=True)
     p.add_argument("project")
     p.add_argument("name")
     p.add_argument("--total", required=True)
@@ -1912,53 +3123,53 @@ def parser():
                    "carries stay to do; --pr '' unlinks")
     p.add_argument("--keep-merged", action="store_true", help="with the first --pr: the units already merged by hand "
                    "stay merged and the PRs add to them")
-    p = cmd(g, "rename", plan_rename, "rename a phase")
+    p = cmd(g, "rename", plan_rename, "rename a phase", write=True)
     p.add_argument("project")
     p.add_argument("old")
     p.add_argument("new")
-    p = cmd(g, "remove", plan_remove, "remove a phase")
+    p = cmd(g, "remove", plan_remove, "remove a phase", write=True)
     p.add_argument("project")
     p.add_argument("phase")
     p.add_argument("--force", action="store_true", help="also when it has merged units or a scope names it: remove it from those scopes, delete any left with 0 units")
-    p = cmd(g, "units", plan_units, "set a phase's unit counts")
+    p = cmd(g, "units", plan_units, "set a phase's unit counts", write=True)
     p.add_argument("project")
     p.add_argument("phase")
     p.add_argument("--merged")
     p.add_argument("--in-pr")
     p.add_argument("--blocked")
-    p = cmd(g, "scope", plan_scope, "name a set of phases")
+    p = cmd(g, "scope", plan_scope, "name a set of phases", write=True)
     p.add_argument("project")
     p.add_argument("scope")
     p.add_argument("phases", help="comma-separated phase names")
-    p = cmd(g, "added", plan_added, "units added since the start")
+    p = cmd(g, "added", plan_added, "units added since the start", write=True)
     p.add_argument("project")
     p.add_argument("n")
 
     g = group("loop", "metric loops")
-    p = cmd(g, "record", loop_record, "record an experiment result")
+    p = cmd(g, "record", loop_record, "record an experiment result", write=True)
     p.add_argument("project")
     p.add_argument("change")
     p.add_argument("--value", required=True)
     m = p.add_mutually_exclusive_group(required=True)
     m.add_argument("--kept", action="store_true")
     m.add_argument("--discarded", action="store_true")
-    p = cmd(g, "start", loop_start, "mark an experiment as running")
+    p = cmd(g, "start", loop_start, "mark an experiment as running", write=True)
     p.add_argument("project")
     p.add_argument("change")
-    p = cmd(g, "meta", loop_meta, "metric, unit, baseline, target")
+    p = cmd(g, "meta", loop_meta, "metric, unit, baseline, target", write=True)
     p.add_argument("project")
     p.add_argument("--metric")
     p.add_argument("--unit")
     p.add_argument("--baseline")
     p.add_argument("--target")
 
-    p = cmd(sub, "update", update, "post a project update")
+    p = cmd(sub, "update", update, "post a project update", write=True)
     p.add_argument("project")
     p.add_argument("--health", required=True, choices=list(HEALTH))
     p.add_argument("--agent", required=True)
     p.add_argument("text")
 
-    p = cmd(sub, "ask", ask, "put a question in the owner's inbox; prints its id")
+    p = cmd(sub, "ask", ask, "put a question in the owner's inbox; prints its id", write=True)
     p.add_argument("--project", required=True)
     p.add_argument("--kind", required=True, choices=LEVER_KINDS)
     p.add_argument("--title", required=True)
@@ -1974,47 +3185,47 @@ def parser():
     p.add_argument("--wait", type=float, help="seconds to wait for an answer")
     p.add_argument("--id", action="append", help="only this item id (repeat)")
     p.add_argument("--from", dest="sender", help="only items from this agent handle")
-    p = cmd(sub, "resolve", resolve, "move an answered or applied item to the decision log")
+    p = cmd(sub, "resolve", resolve, "move an answered or applied item to the decision log", write=True)
     p.add_argument("id")
 
     g = group("relay", "outbox for answers pushed to T3 threads")
-    p = cmd(g, "set", relay_set, "set the T3 webhook URL")
+    p = cmd(g, "set", relay_set, "set the T3 webhook URL", write=True)
     p.add_argument("--webhook", required=True, help="webhook URL")
-    cmd(g, "clear", relay_clear, "clear the webhook URL")
+    cmd(g, "clear", relay_clear, "clear the webhook URL", write=True)
     cmd(g, "list", relay_list, "list outbox items")
-    cmd(g, "retry", relay_retry, "send queued outbox items now")
+    cmd(g, "retry", relay_retry, "send queued outbox items now")  # cron job: logs relay.* events itself
 
     g = group("config", "configuration keys")
     p = cmd(g, "get", config_get, "get a config value by dotted key")
     p.add_argument("key", help="dotted key, e.g. access.team")
-    p = cmd(g, "set", config_set, "set a config value")
+    p = cmd(g, "set", config_set, "set a config value", write=True)
     p.add_argument("key", help="dotted key, e.g. access.team")
     p.add_argument("value", help="stored as a string unless --as-json")
     p.add_argument("--as-json", action="store_true", help="parse the value as JSON (lists, numbers)")
     cmd(g, "list", config_list, "list all config settings")
 
     g = group("key", "access keys")
-    cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key")
+    cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key", write=True)
 
     g = group("agent", "agents not visible in T3")
-    p = cmd(g, "set", agent_set, "add or change an agent")
+    p = cmd(g, "set", agent_set, "add or change an agent", write=True)
     p.add_argument("hc")
     for f in ("who", "provider", "model", "project", "product", "task", "via"):
         p.add_argument("--" + f)
     p.add_argument("--state", choices=STATES)
-    p = cmd(g, "assign", agent_assign, "link a T3 thread (and its delegates) to a project; beats the title match")
+    p = cmd(g, "assign", agent_assign, "link a T3 thread (and its delegates) to a project; beats the title match", write=True)
     p.add_argument("project", help="project id")
     p.add_argument("--thread", required=True, help="T3 thread id")
     p.add_argument("--clear", action="store_true", help="remove the link instead")
 
     g = group("import", "one-off imports")
-    p = cmd(g, "ds-notes", import_ds_notes, "seed the inbox from the DS kit notes (config kit.notes)")
+    p = cmd(g, "ds-notes", import_ds_notes, "seed the inbox from the DS kit notes (config kit.notes)", write=True)
     p.add_argument("--project", default="ds")
     p.add_argument("--notes", help="notes JSON (default: config kit.notes)")
     p.add_argument("--answered", help="answered decisions JSON (default: config kit.answered)")
 
     g = group("proto", "prototypes agents produce, validated or sent back from the dashboard")
-    p = cmd(g, "add", proto_add, "add a prototype version (same id = new version)")
+    p = cmd(g, "add", proto_add, "add a prototype version (same id = new version)", write=True)
     p.add_argument("--product", required=True, help="product key")
     p.add_argument("--feature", required=True, help="what the prototype is")
     p.add_argument("--file", required=True, help="path to the .html file to copy")
@@ -2026,102 +3237,163 @@ def parser():
     cmd(g, "list", proto_list, "list prototypes")
     p = cmd(g, "show", proto_show, "show one prototype and its versions")
     p.add_argument("id")
-    p = cmd(g, "built", proto_built, "mark the latest validated version built")
+    p = cmd(g, "built", proto_built, "mark the latest validated version built", write=True)
     p.add_argument("id")
     p.add_argument("--pr", required=True, help="PR number")
+
+    fc = Parser(prog="factory feature", parents=[common], add_help=False)
+    fc.add_argument("idea", help="feature idea")
+    fc.add_argument("--repo", required=True, help="owner/name")
+    fc.add_argument("--project", required=True, help="factory project id")
+    fc.set_defaults(fn=feature_create, write=True, cmdname="feature")
+
+    fp = sub.add_parser(
+        "feature",
+        parents=[common],
+        help="walk one idea to a released feature through 7 gated stages",
+        description=(
+            'Create a feature: factory feature "<idea>" --repo owner/name --project <pid>\n'
+            "Or manage existing features with a subcommand below."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    fp.__class__ = FeatureParser
+    fp._create_parser = fc
+    fp._subcommands = {"list", "show", "advance", "retry"}
+    gf = fp.add_subparsers(dest="sub", required=True, parser_class=Parser)
+    p = cmd(gf, "list", feature_list, "list features")
+    p.add_argument("--project", help="filter by project id")
+    p = cmd(gf, "show", feature_show, "show one feature")
+    p.add_argument("id")
+    p = cmd(gf, "advance", feature_advance, "check current stage and advance at most one transition", write=True)
+    p.add_argument("id", nargs="?", help="feature id (omit with --all)")
+    p.add_argument("--all", action="store_true", help="advance every non-released feature")
+    p = cmd(gf, "retry", feature_retry, "relaunch the current stage's agent after failure", write=True)
+    p.add_argument("id")
 
     g = group("roadmap", "product roadmap (Now / Next / Later / Done)")
     p = cmd(g, "list", roadmap_list, "list roadmap items")
     p.add_argument("product", nargs="?", help="product key (default: all)")
-    p = cmd(g, "move", roadmap_move, "move an item to a lane or position")
+    p = cmd(g, "move", roadmap_move, "move an item to a lane or position", write=True)
     p.add_argument("id", help="item id")
     p.add_argument("lane", choices=roadmap.LANES, help="target lane")
     p.add_argument("--before", help="insert before this item id")
-    p = cmd(g, "swap", roadmap_swap, "swap an item into Now and another to Next")
+    p = cmd(g, "swap", roadmap_swap, "swap an item into Now and another to Next", write=True)
     p.add_argument("id_in", help="item to move into Now")
     p.add_argument("id_out", help="item to move out of Now into Next")
-    p = cmd(g, "add", roadmap_add, "add a new roadmap item")
+    p = cmd(g, "add", roadmap_add, "add a new roadmap item", write=True)
     p.add_argument("product", help="product key")
     p.add_argument("lane", choices=roadmap.LANES, help="initial lane")
     p.add_argument("title", help="item title")
-    p = cmd(g, "set", roadmap_set, "update item details")
+    p = cmd(g, "set", roadmap_set, "update item details", write=True)
     p.add_argument("id", help="item id")
     p.add_argument("--title", help="new title")
     p.add_argument("--due", help="target launch date (YYYY-MM-DD or \x27none\x27)")
     p.add_argument("--note", help="note / context")
     p.add_argument("--project", help="linked factory project id (or \x27none\x27)")
-    p = cmd(g, "sync", roadmap_sync, "sync roadmap from Notion database")
+    p = cmd(g, "sync", roadmap_sync, "sync roadmap from Notion database", write=True)
     p.add_argument("product", nargs="?", help="product key (default: all with Notion configured)")
 
     sv = sub.add_parser("supervise", parents=[common], help="compare plans and self-reports with the facts (every 30 min)")
-    sv.set_defaults(fn=supervise_run, sub=None)
+    sv.set_defaults(fn=supervise_run, sub=None, cmdname="supervise")  # cron job: logs finding.* events itself
     sv.add_argument("--dry-run", action="store_true", help="store findings, send nothing (the default unless supervisor.live)")
     sv.add_argument("--live", action="store_true", help="act on findings even when supervisor.live is unset")
     g = sv.add_subparsers(dest="sub", parser_class=Parser)
-    cmd(g, "status", supervise_status, "alive, late or dead from the last run (exit 3 when dead)")
+    cmd(g, "status", supervise_status, "alive, degraded, late or dead from the last run (exit 3 when dead or degraded)")
     cmd(g, "list", supervise_list, "list stored findings")
-    p = cmd(g, "mute", supervise_mute, "stop acting on a finding for a while")
+    p = cmd(g, "mute", supervise_mute, "stop acting on a finding for a while", write=True)
     p.add_argument("signature")
     p.add_argument("--hours", type=int, default=24)
-    p = cmd(g, "false-alarm", supervise_false_alarm, "ignore a finding until its evidence changes")
+    p = cmd(g, "false-alarm", supervise_false_alarm, "ignore a finding until its evidence changes", write=True)
     p.add_argument("signature")
 
-    g = group("autopilot", "opt-in scheduled nudges that keep a project's session moving")
-    p = cmd(g, "add", autopilot_add, "add a project to autopilot")
+    g = group("job", "scheduled-job run records: the start, end and exit of each wrapped cron job")
+    p = cmd(g, "run", job_run, "record a run around a command and pass its exit code through (the cron wrapper)")
+    p.add_argument("name", help="job id (a-z, 0-9, '-'), the key its record is stored under")
+    p.add_argument("--every", type=int, help="minutes between runs; the supervisor flags a job with no end in every + grace")
+    p.add_argument("--grace", type=int, help="minutes of slack over --every (default: the same as --every)")
+    p.add_argument("cmd", nargs="+", metavar="command", help="the command and its arguments, after --")
+    cmd(g, "list", job_list, "every job's last run, window and failure streak")
+
+    def _wake_flags(p):
+        """--wake-ci / --no-wake-ci ... : a PR event the project wakes on (off by default, checked by `autopilot run`)."""
+        for k, what in (("ci", "CI finished on the linked PR"), ("merged", "the linked PR merged"),
+                        ("review", "a review asked for changes")):
+            p.add_argument(f"--wake-{k}", action=argparse.BooleanOptionalAction, default=None,
+                           help=f"wake the session when {what}")
+
+    g = group("autopilot", "opt-in nudges (timer and PR events) that keep a project's session moving")
+    p = cmd(g, "add", autopilot_add, "add a project to autopilot", write=True)
     p.add_argument("project")
     p.add_argument("--thread", required=True, help="T3 thread id to nudge")
-    p.add_argument("--goal", required=True, help="done criteria (one line)")
-    p.add_argument("--every", type=int, help="hours between nudges (1, 3, 6, 12, 24; default 3)")
+    p.add_argument("--goal", help="done criteria (one line)")
+    p.add_argument("--ask", action="store_true", help="ask the session to propose a goal instead of setting one now")
+    timer = p.add_mutually_exclusive_group()
+    timer.add_argument("--every", type=int, help="hours between nudges (1, 3, 6, 12, 24; default 3)")
+    timer.add_argument("--timer-off", action="store_true", help="no timer nudges: wake only on PR events (needs a --wake-* flag)")
+    _wake_flags(p)
     p.add_argument("--max-per-day", type=int, help="at most this many nudges per day (default 4)")
+    p.add_argument("--workers", type=int, help="parallel delegate workers a nudge may start (1-4, default 1)")
     p.add_argument("--off", action="store_true", help="add it disabled")
     p.add_argument("--force", action="store_true", help="add even when the thread is not a live T3 thread")
-    p = cmd(g, "set", autopilot_set, "change a project's autopilot")
+    p = cmd(g, "propose", autopilot_propose, "session proposes a goal (or reports busy/failed)", write=True)
+    p.add_argument("project")
+    p.add_argument("goal", nargs="?", help="proposed done criteria (one line)")
+    p.add_argument("--why", help="rationale or breakdown for the proposed goal")
+    p.add_argument("--error", choices=["busy", "failed"], help="report session unable to propose (busy or failed)")
+    p = cmd(g, "set", autopilot_set, "change a project's autopilot", write=True)
     p.add_argument("project")
     p.add_argument("--goal")
-    p.add_argument("--every", type=int)
+    timer = p.add_mutually_exclusive_group()
+    timer.add_argument("--every", type=int, help="hours between nudges (1, 3, 6, 12, 24); turns the timer back on")
+    timer.add_argument("--timer-off", action="store_true", help="no timer nudges (needs a PR event on)")
+    _wake_flags(p)
     p.add_argument("--max-per-day", type=int)
+    p.add_argument("--workers", type=int, help="parallel delegate workers a nudge may start (1-4)")
     p.add_argument("--thread")
     p.add_argument("--force", action="store_true")
     on_off = p.add_mutually_exclusive_group()
     on_off.add_argument("--on", action="store_true", help="enable nudges")
     on_off.add_argument("--off", action="store_true", help="disable nudges")
-    p = cmd(g, "remove", autopilot_remove, "remove a project from autopilot")
+    p = cmd(g, "remove", autopilot_remove, "remove a project from autopilot", write=True)
     p.add_argument("project")
     cmd(g, "list", autopilot_list, "list projects on autopilot")
-    cmd(g, "pause", autopilot_pause, "pause all autopilot nudges")
-    cmd(g, "resume", autopilot_resume, "resume autopilot nudges")
-    p = cmd(g, "done", autopilot_done, "the goal is met: disable it and record done")
+    p = cmd(g, "cap", autopilot_cap, "set the daily nudge cap shared by all projects", write=True)
+    p.add_argument("n", help=f"nudges per day across all projects (default {autopilot.DEFAULT_DAILY_CAP})")
+    cmd(g, "pause", autopilot_pause, "pause all autopilot nudges", write=True)
+    cmd(g, "resume", autopilot_resume, "resume autopilot nudges", write=True)
+    p = cmd(g, "done", autopilot_done, "the goal is met: disable it and record done", write=True)
     p.add_argument("project")
-    p = cmd(g, "run", autopilot_run, "nudge due projects now")
+    p = cmd(g, "run", autopilot_run, "nudge due projects now")  # cron job: logs nudge events itself
     p.add_argument("--dry-run", action="store_true", help="decide without nudging")
     p.add_argument("--project", help="only this project")
 
     g = group("board", "the factory board across every product's repos")
     p = cmd(g, "list", board_list, "list the board's issues")
     p.add_argument("--product", help="only this product")
-    p = cmd(g, "promote", board_promote, "promote an intake issue to triage (adds the factory label)")
+    p = cmd(g, "promote", board_promote, "promote an intake issue to triage (adds the factory label)", write=True)
     p.add_argument("repo")
     p.add_argument("number")
-    p = cmd(g, "close", board_close, "close an issue as not planned")
+    p = cmd(g, "close", board_close, "close an issue as not planned", write=True)
     p.add_argument("repo")
     p.add_argument("number")
 
     g = group("secret", "secrets read from stdin, printed by name only")
-    p = cmd(g, "set", secret_set, "set a secret value (read from stdin)")
+    p = cmd(g, "set", secret_set, "set a secret value (read from stdin)", write=True)
     p.add_argument("name", help="e.g. sentry-token or signoz-key")
     cmd(g, "list", secret_list, "list secret names (never values)")
 
     g = group("sweep", "file production errors as intake issues")
-    p = cmd(g, "map", sweep_map, "map an error source to a product repo")
+    p = cmd(g, "map", sweep_map, "map an error source to a product repo", write=True)
     p.add_argument("source", choices=["sentry", "signoz"], help="sentry: a project slug; signoz: a service name")
     p.add_argument("name", help="Sentry project slug, or SigNoz service name")
     p.add_argument("repo", help="owner/repo")
     gc = g.add_parser("config", parents=[common], help="sweep configuration").add_subparsers(
         dest="sub2", required=True, parser_class=Parser)
-    p = cmd(gc, "set", sweep_config_set, "set a sweep config value")
-    p.add_argument("key", help="sentry.base_url / sentry.org / signoz.base_url / signoz.default_repo / min_events / max_per_repo / include_performance / ignore (comma-separated substrings)")
+    p = cmd(gc, "set", sweep_config_set, "set a sweep config value", write=True)
+    p.add_argument("key", help="sentry.base_url / sentry.org / signoz.base_url / signoz.default_repo / min_events / max_per_repo / include_performance / foreign_filter / ignore (comma-separated substrings)")
     p.add_argument("value")
-    p = cmd(g, "run", sweep_run, "read errors and file intake issues")
+    p = cmd(g, "run", sweep_run, "read errors and file intake issues", write=True)
     p.add_argument("--source", choices=["sentry", "signoz", "all"], default="all", help="which source to read")
     p.add_argument("--dry-run", action="store_true", help="decide without filing or recording")
     p = cmd(g, "count", sweep_count, "print errors in the last hour (a release errors check)")
@@ -2133,7 +3405,7 @@ def parser():
     g = group("release", "daily release manager")
     gp = g.add_parser("product", parents=[common], help="product release configuration").add_subparsers(
         dest="sub2", required=True, parser_class=Parser)
-    p = cmd(gp, "add", release_product_add, "register a product for daily releases")
+    p = cmd(gp, "add", release_product_add, "register a product for daily releases", write=True)
     p.add_argument("name", help="product name")
     p.add_argument("--repo", required=True, help="owner/repo")
     p.add_argument("--flow", required=True, choices=release.ALLOWED_FLOWS, help="release flow")
@@ -2149,8 +3421,11 @@ def parser():
     p.add_argument("--comms-langs", action="extend", nargs="+", help="comms languages, first is the default (makes it a comms product)")
     p.add_argument("--comms-audiences", action="extend", nargs="+", help="comms audiences")
     p.add_argument("--comms-internal-scopes", action="extend", nargs="+", help="commit scopes that never reach users")
+    p.add_argument("--comms-feature-emails", choices=("on", "off"),
+                   help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
+    p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
 
-    p = cmd(gp, "set", release_product_set, "update a product release configuration")
+    p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
     p.add_argument("--thread", help="release T3 thread id")
     p.add_argument("--mode", choices=release.ALLOWED_MODES, help="release mode (shadow or live)")
@@ -2162,34 +3437,42 @@ def parser():
     p.add_argument("--comms-langs", action="extend", nargs="+", help="comms languages, first is the default (makes it a comms product)")
     p.add_argument("--comms-audiences", action="extend", nargs="+", help="comms audiences")
     p.add_argument("--comms-internal-scopes", action="extend", nargs="+", help="commit scopes that never reach users")
+    p.add_argument("--comms-feature-emails", choices=("on", "off"),
+                   help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
+    p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
 
-    p = cmd(g, "record", release_record, "record a release lifecycle event")
+    p = cmd(g, "record", release_record, "record a release lifecycle event", write=True)
     p.add_argument("product", help="product name")
     p.add_argument("event", choices=release.VALID_EVENTS, help="event name")
     p.add_argument("--pr", type=int, action="extend", nargs="+", help="PR number(s)")
     p.add_argument("--sha", help="commit SHA")
     p.add_argument("--note", default="", help="note or issue description")
 
-    p = cmd(g, "pause", release_pause, "pause releases for a product or globally")
+    p = cmd(g, "pause", release_pause, "pause releases for a product or globally", write=True)
     p.add_argument("product", nargs="?", default="*", help="product name (default: * for all)")
 
-    p = cmd(g, "resume", release_resume, "resume releases for a product or globally")
+    p = cmd(g, "resume", release_resume, "resume releases for a product or globally", write=True)
     p.add_argument("product", nargs="?", default="*", help="product name (default: * for all)")
 
-    p = cmd(g, "unhold", release_unhold, "lift a hold on a product after 24h")
+    p = cmd(g, "unhold", release_unhold, "lift a hold on a product after 24h", write=True)
     p.add_argument("product", help="product name")
+
+    p = cmd(g, "reland", release_reland, "put rolled-back PRs back in the plan (false-alarm rollback)", write=True)
+    p.add_argument("product", help="product name")
+    p.add_argument("--pr", type=int, nargs="+", required=True, help="rolled-back PR numbers")
+    p.add_argument("--note", default="", help="why (for example the rollback issue url)")
 
     p = cmd(g, "status", release_status, "show release status")
     p.add_argument("product", nargs="?", default=None, help="product name")
 
-    p = cmd(g, "plan", release_plan, "run the daily release plan")
+    p = cmd(g, "plan", release_plan, "run the daily release plan", write=True)
     p.add_argument("--only", help="product name (default: all except factory)")
     p.add_argument("--dry-run", action="store_true", help="decide without writing verdicts or relaying")
 
     p = cmd(g, "check", release_check, "run health and signal checks for a product (exit 3 on failure)")
     p.add_argument("product", help="product name")
 
-    p = cmd(g, "check-add", release_check_add, "add a health or signal check to a product")
+    p = cmd(g, "check-add", release_check_add, "add a health or signal check to a product", write=True)
     p.add_argument("product", help="product name")
     p.add_argument("--name", required=True, help="check name")
     p.add_argument("--kind", required=True, choices=["http", "errors", "business"], help="check kind")
@@ -2211,24 +3494,30 @@ def parser():
     p = cmd(g, "queue-recheck", release_queue_recheck, "re-check a PR before merge (exit 3 on failure)")
     p.add_argument("repo_pr", help="owner/repo#number (e.g. acme/app#42)")
 
-    p = cmd(g, "queue-done", release_queue_done, "record a completed queue action")
+    p = cmd(g, "queue-done", release_queue_done, "record a completed queue action", write=True)
     p.add_argument("repo_pr", help="owner/repo#number (e.g. acme/app#42) or product name with --develop-fix")
     p.add_argument("what", choices=["merged", "retargeted", "closed", "agent-sent"], help="action completed")
     p.add_argument("--develop-fix", action="store_true", help="record develop-fix agent for product (repo_pr is product name)")
     p.add_argument("--note", default="", help="optional note")
 
-    p = cmd(g, "queue-action", release_queue_action, "record an override action on a PR")
+    p = cmd(g, "queue-action", release_queue_action, "record an override action on a PR", write=True)
     p.add_argument("repo_pr", help="repo#number (e.g. acme/factory#50)")
     p.add_argument("action", choices=["ok", "front", "hold", "unhold", "agent", "retarget", "close"], help="action to take")
 
+    g = group("merges", "the daily merge batch: one owner answer for every review-clean PR")
+    p = cmd(g, "ask", merges_ask, "list the review-clean PRs and file one batch item (cron, weekdays 08:30)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print the batch it would file, write nothing")
+    p = cmd(g, "apply", merges_apply, "apply an answered batch: merge, skip or record, then resolve (cron, every 15 min)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="re-check every PR and print what it would do, merge and write nothing")
+
     g = group("comms", "release comms manager")
-    p = cmd(g, "changelog", comms_changelog, "generate changelog for product release")
+    p = cmd(g, "changelog", comms_changelog, "generate changelog for product release", write=True)
     p.add_argument("product", help="product name")
     p.add_argument("--at", help="shipped event ISO timestamp")
     p.add_argument("--titles", action="store_true", help="show PR titles instead of plain copy")
     p.add_argument("--refresh", action="store_true", help="re-fetch from GitHub and re-classify while keeping stored copy")
 
-    p = cmd(g, "copy", comms_copy, "set plain-words copy for changelog PRs")
+    p = cmd(g, "copy", comms_copy, "set plain-words copy for changelog PRs", write=True)
     p.add_argument("product_at", help="product@at (e.g. app@2026-11-10T08:00:00Z)")
     p.add_argument("--file", required=True, help="path to copies JSON file")
 
@@ -2236,58 +3525,122 @@ def parser():
     p.add_argument("product", nargs="?", default=None, help="product name")
     p.add_argument("--all", action="store_true", help="all products")
 
-    p = cmd(g, "draft", comms_draft, "validate and save draft for job")
+    p = cmd(g, "draft", comms_draft, "validate and save draft for job", write=True)
     p.add_argument("job_id", help="job id (e.g. f-app-42)")
     p.add_argument("--file", required=True, help="path to draft JSON file")
 
-    p = cmd(g, "decide", comms_decide, "decide on an approval: send, edit, or skip")
+    p = cmd(g, "decide", comms_decide, "decide on an approval: send, edit, or skip", write=True)
     p.add_argument("job_id", help="job id")
     p.add_argument("choice", choices=["send", "edit", "skip"], help="send | edit | skip")
     p.add_argument("--ask", help="the inbox item id the owner answered (required for send and edit)")
 
+    p = cmd(g, "bundle", comms_bundle, "fold other feature jobs into one, so one email announces their PRs", write=True)
+    p.add_argument("job_id", help="the job that keeps every PR (e.g. f-app-42)")
+    p.add_argument("--with", dest="with_jobs", nargs="+", required=True, help="feature jobs to fold into it")
+    p.add_argument("--revoke", action="store_true", help="allow approved (ready) jobs: their approval is dropped")
+
     p = cmd(g, "check", comms_check, "gate right before a send (exit 3 when it must not go out)")
     p.add_argument("job_id", help="job id")
 
-    p = cmd(g, "sent", comms_sent, "record job sent to recipient count")
+    p = cmd(g, "sent", comms_sent, "record job sent to recipient count", write=True)
     p.add_argument("job_id", help="job id")
     p.add_argument("--count", type=int, required=True, help="recipient count")
 
-    p = cmd(g, "failed", comms_failed, "record job send failure")
+    p = cmd(g, "failed", comms_failed, "record job send failure", write=True)
     p.add_argument("job_id", help="job id")
     p.add_argument("--reason", required=True, help="failure reason")
 
-    p = cmd(g, "video-failed", comms_video_failed, "record brag video failure for fallback")
+    p = cmd(g, "video-failed", comms_video_failed, "record brag video failure for fallback", write=True)
     p.add_argument("job_id", help="job id")
 
     p = cmd(g, "list", comms_list, "list comms jobs")
     p.add_argument("--product", help="filter by product")
 
-    cmd(g, "relay", comms_relay, "relay due comms jobs to product release threads")
+    cmd(g, "relay", comms_relay, "relay due comms jobs to product release threads", write=True)
 
 
     g = group("digest", "support digest: top customer asks from Chatwoot")
     gc = g.add_parser("config", parents=[common], help="digest configuration").add_subparsers(
         dest="sub2", required=True, parser_class=Parser)
-    p = cmd(gc, "set", digest_config_set, "set a digest config value")
+    p = cmd(gc, "set", digest_config_set, "set a digest config value", write=True)
     p.add_argument("key", help="enabled / chatwoot.base_url / chatwoot.account_id / llm.base_url / llm.model / llm.usd_per_mtok / project / "
                    "question / days / max_conversations / max_chars_per_conversation / daily_cap_usd")
     p.add_argument("value")
-    p = cmd(g, "inboxes", digest_inboxes, "set the Chatwoot inbox ids to read")
+    p = cmd(g, "inboxes", digest_inboxes, "set the Chatwoot inbox ids to read", write=True)
     p.add_argument("ids", nargs="+", help="inbox id (one or more)")
-    p = cmd(g, "run", digest_run, "run the support digest job")
+    p = cmd(g, "run", digest_run, "run the support digest job", write=True)
     p.add_argument("--dry-run", action="store_true", help="read Chatwoot, print prompt stats, make no model call")
 
+    g = group("intake", "file a bug the team reported in WhatsApp or Telegram as an intake issue")
+    gi = g.add_parser("config", parents=[common], help="intake configuration").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(gi, "set", intake_config_set, "set a repos.<product> or jam_read value", write=True)
+    p.add_argument("key", help="repos.<product> (owner/repo) or jam_read (a JSON list of strings)")
+    p.add_argument("value")
+
+    def intake_fields(p):
+        p.add_argument("--product", help="product key (maps to a repo in intake.json)")
+        p.add_argument("--title", help="one line saying what broke")
+        p.add_argument("--steps", help="how to make it happen, at least 2 numbered lines (1. ... 2. ...)")
+        p.add_argument("--jam", help="recording URL, https://jam.dev/c/<id>")
+        p.add_argument("--no-recording", action="store_true", help="the reporter cannot record: adds needs-recording")
+        p.add_argument("--affected", help="who or what it hits, e.g. the page or the account")
+        p.add_argument("--source-group", choices=["whatsapp", "telegram"], help="which group reported it")
+
+    p = cmd(g, "check", intake_check, "say what is missing or wrong, and the duplicate candidates")
+    intake_fields(p)
+    p = cmd(g, "file", intake_file, "file the bug as an intake issue", write=True)
+    intake_fields(p)
+    p.add_argument("--new", action="store_true", help="file it even when an open issue looks the same")
+    p.add_argument("--join", type=int, help="add the recording and steps to this open issue instead")
+    p.add_argument("--dry-run", action="store_true", help="print the issue it would file, file nothing")
+
+    from . import support as support_mod, support_outputs as outputs_mod
+    g = group("support", "support chat sweep: file bug clusters as intake issues")
+    gc = g.add_parser("config", parents=[common], help="support configuration").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(gc, "set", support_config_set, "set a support config value", write=True)
+    p.add_argument("key", help="enabled / weekly.enabled / outputs.enabled / outputs.kinds.<kind> / min_chats / max_per_repo / repos.<product>")
+    p.add_argument("value")
+    p = cmd(g, "sweep", support_sweep, "read recent chats and file intake issues", write=True)
+    p.add_argument("--dry-run", action="store_true", help="read chats, print prompt stats, file nothing, make no model call")
+    p = cmd(g, "weekly", support_weekly, "weekly bug analysis from intake issues", write=True)
+    p.add_argument("--dry-run", action="store_true", help="compute and print numbers, post nothing, record nothing")
+    go = g.add_parser("outputs", parents=[common], help="weekly draft items from support chats (content, faq, battle, help)").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(go, "run", support_outputs_run, "read recent chats and draft weekly outputs", write=True)
+    p.add_argument("--dry-run", action="store_true", help="read chats, print prompt stats, write nothing, make no model call")
+    p.add_argument("--force", action="store_true", help="run even when outputs already ran this ISO week")
+    p = cmd(go, "list", support_outputs_list, "list weekly output items")
+    p.add_argument("--state", choices=list(outputs_mod.STATES), help="filter by state")
+    p.add_argument("--kind", choices=list(support_mod.OUTPUT_KINDS), help="filter by kind")
+    p = cmd(go, "approve", support_outputs_approve, "approve a draft or edited output item", write=True)
+    p.add_argument("id")
+    p = cmd(go, "edit", support_outputs_edit, "edit an output item's main text and mark it edited", write=True)
+    p.add_argument("id")
+    p.add_argument("--text", required=True, help="new text for the item's main field")
+    p = cmd(go, "discard", support_outputs_discard, "discard an output item so it is not suggested again", write=True)
+    p.add_argument("id")
+
     g = group("fixlane", "the daily fix lane")
-    p = cmd(g, "run", fixlane_run, "pick ready issues and start fix tasks")
+    p = cmd(g, "run", fixlane_run, "pick ready issues and start fix tasks", write=True)
     p.add_argument("--dry-run", action="store_true", help="decide without writing tasks or modifying issues")
-    cmd(g, "collect", fixlane_collect, "collect results of finished fix tasks")
-    cmd(g, "triage", fixlane_triage, "ask the dispatcher for a triage agent on the intake issues (auto-promote)")
+    cmd(g, "collect", fixlane_collect, "collect results of finished fix tasks")  # cron job, every 15 min
+    cmd(g, "triage", fixlane_triage, "ask the dispatcher for a triage agent on the intake issues (auto-promote)", write=True)
     cmd(g, "status", fixlane_status, "list fix tasks with their state")
-    p = cmd(g, "retry", fixlane_retry, "mark an issue's latest fix task retired so it can be picked again")
+    p = cmd(g, "retry", fixlane_retry, "mark an issue's latest fix task retired so it can be picked again", write=True)
     p.add_argument("target", help="owner/repo#number")
 
+    g = group("explore", "batch explore intake issues with a read-only agent")
+    p = cmd(g, "prompt", explore_prompt, "print the read-only explore prompt for a repo's open intake issues")
+    p.add_argument("repo", help="owner/repo")
+    p = cmd(g, "apply", explore_apply, "validate and apply an explore verdict JSON to GitHub", write=True)
+    p.add_argument("repo", help="owner/repo")
+    p.add_argument("--file", required=True, help="path to the verdict JSON file")
+    p.add_argument("--dry-run", action="store_true", help="print planned actions without calling GitHub")
+
     g = group("office", "the office page")
-    p = cmd(g, "install", office_install, "install a built office HTML file")
+    p = cmd(g, "install", office_install, "install a built office HTML file", write=True)
     p.add_argument("file", help="path to office HTML file")
     p.add_argument("--public", action="store_true", help="install into site-public/index.html")
     cmd(g, "status", office_status, "office installation status")
@@ -2303,24 +3656,26 @@ def parser():
     p.add_argument("--product", help="filter by product key")
     p.add_argument("--status", choices=suggestions.STATUSES, help="filter by status")
     p.add_argument("--held", action="store_true", help="show held (screened=2) suggestions")
-    p = cmd(g, "status", suggestions_status, "change a suggestion status")
+    p = cmd(g, "status", suggestions_status, "change a suggestion status", write=True)
     p.add_argument("id", type=int, help="suggestion id")
     p.add_argument("status", choices=suggestions.STATUSES, help="new status")
-    p = cmd(g, "hide", suggestions_hide, "hide a suggestion from the public feed (the owner list still shows it)")
+    p = cmd(g, "hide", suggestions_hide, "hide a suggestion from the public feed (the owner list still shows it)", write=True)
     p.add_argument("id", type=int, help="suggestion id")
-    p = cmd(g, "unhide", suggestions_unhide, "show a hidden suggestion in the public feed again")
+    p = cmd(g, "unhide", suggestions_unhide, "show a hidden suggestion in the public feed again", write=True)
     p.add_argument("id", type=int, help="suggestion id")
-    p = cmd(g, "pass", suggestions_pass, "publish a held, pending or hidden suggestion")
+    p = cmd(g, "pass", suggestions_pass, "publish a held, pending or hidden suggestion", write=True)
     p.add_argument("id", type=int, help="suggestion id")
-    cmd(g, "screen", suggestions_screen, "run automatic screening on pending suggestions")
+    cmd(g, "screen", suggestions_screen, "run automatic screening on pending suggestions", write=True)
+    p = cmd(g, "digest", suggestions_digest, "post a daily digest of new office suggestions", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print the digest item without calling first_look or saving state")
 
     g = group("machine", "extra machines pushing agent telemetry")
-    p = cmd(g, "add", machine_add, "register a machine for remote agent telemetry")
+    p = cmd(g, "add", machine_add, "register a machine for remote agent telemetry", write=True)
     p.add_argument("id")
     p.add_argument("--label")
     p.add_argument("--rotate", action="store_true", help="rotate push token for existing machine")
     cmd(g, "list", machine_list, "list registered machines")
-    p = cmd(g, "remove", machine_remove, "remove a registered machine")
+    p = cmd(g, "remove", machine_remove, "remove a registered machine", write=True)
     p.add_argument("id")
 
     g = group("collect", "collector commands")
@@ -2329,18 +3684,131 @@ def parser():
     p.add_argument("--machine", required=True, help="this machine's registered id")
     p.add_argument("--key", default=os.environ.get("FACTORY_KEY"), help="key for local testing (?k=)")
 
+    p = cmd(sub, "events", events_list, "read the event log (read-only): what changed since a seq")
+    p.add_argument("--since", type=int, help="only events after this seq; says missed when it fell out of retention")
+    p.add_argument("--type", help="only this event type, e.g. cli, finding.opened")
+    p.add_argument("--project", help="only this project id")
+    p.add_argument("--limit", type=int, default=200, help="at most N events (default 200)")
+
     p = cmd(sub, "whoami", whoami, "print caller's agent handle, thread id, title and project")
     p.add_argument("--thread", help="override T3 thread id")
 
-    p = cmd(sub, "chatscan", chatscan, "scan T3 sessions for chat-only questions and file inbox items")
+    p = cmd(sub, "quota", quota_show, "per-account quota left, read from the host app's cache; mark, set, clear and route act on the Quota board")
+    p.add_argument("action", nargs="?", choices=("route", "mark", "set", "clear"),
+                   help="route: the launch order for a task; mark: a run died with a limit message, that family is out; "
+                        "set: set a family by hand (--out or --left N); clear: drop an account's marks")
+    p.add_argument("account", nargs="?", help="account id, as `factory quota --json` prints it (free models: opencode-free)")
+    p.add_argument("family", nargs="?", help=f"one of {', '.join(quota.FAMILIES)}")
+    p.add_argument("--error", help="mark: the limit message the run died with")
+    p.add_argument("--who", help="mark: the agent or run that hit it")
+    p.add_argument("--did", help="mark: what was done about it")
+    p.add_argument("--until", help="mark/set: when the family is back, ISO 8601")
+    p.add_argument("--out", action="store_true", help="set: the family is out")
+    p.add_argument("--left", type=float, help="set: percent left, 0 to 100")
+    p.add_argument("--needs-claude", action="store_true", help="route: the task needs a Claude model")
+    p.add_argument("--private", action="store_true", help="route: the task has private code (no free models)")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--free", choices=quota.FAMILIES, help="print the ids of the accounts with this family free, most left first")
+    g.add_argument("--model", help="like --free, for the family of this model slug")
+
+    g = group("effort", "effort dial: whole-factory agent pool and project allocation")
+    p = cmd(g, "pool", effort_pool, "get or set the whole-factory parallel agent pool (2-30 agents, default 12)", write=True)
+    p.add_argument("count", nargs="?", help="number of parallel agents (2-30); omit to print current pool")
+
+    p = cmd(g, "level", effort_level, "get or set project effort level (0-5, 0=paused)", write=True)
+    p.add_argument("project", help="project id")
+    p.add_argument("level", nargs="?", help="effort level (0-5)")
+
+    cmd(g, "levels", effort_levels, "list effort levels across projects")
+
+    p = cmd(g, "assign", effort_assign, "assign a reviewer to a project", write=True)
+    p.add_argument("project", help="project id")
+    p.add_argument("reviewer", nargs="?", help="reviewer id (e.g. 'you', 'alex'); omit to show current assignment")
+
+    p = cmd(g, "reviewer", effort_reviewer, "manage reviewers and daily review capacity", write=True)
+    p.add_argument("action", nargs="?", choices=["list", "add", "remove", "rate", "workload"], default="list", help="reviewer action (list, add, remove, rate, workload)")
+    p.add_argument("target", nargs="?", help="reviewer id or name")
+    p.add_argument("--rate", type=int, help="daily review capacity (1-20)")
+    p.add_argument("--id", help="optional reviewer id when adding")
+
+    p = cmd(g, "allocation", effort_allocation, "show parallel agent and reviewer allocation across projects")
+    p.add_argument("project", nargs="?", help="project id (optional: omit for all projects)")
+
+    p = cmd(g, "split", effort_split, "show dispatch split from pool and effort levels across projects")
+    p.add_argument("project", nargs="?", help="project id (optional: omit for all projects)")
+
+    p = cmd(g, "dates", effort_dates, "show or apply recalculated delivery dates from history pace and effort allocation", write=True)
+    p.add_argument("project", nargs="?", help="project id (optional: omit for all projects)")
+    p.add_argument("--apply", action="store_true", help="apply recalculated delivery dates to project plan phases")
+
+    g = group("infra", "infra lane: server fleet topology, checks and agent runbooks")
+    cmd(g, "status", infra_status, "show fleet topology, node vitals, and pending approvals")
+    cmd(g, "check", infra_check, "run the 6 check categories across fleet nodes")
+    p = cmd(g, "remediate", infra_remediate, "evaluate findings with policy d1127 and run safe fixes", write=True)
+    p.add_argument("--dry-run", action="store_true", help="evaluate policy without executing runbooks")
+    p = cmd(g, "runbook", infra_runbook, "execute a named runbook", write=True)
+    p.add_argument("name", help="runbook name (e.g. safe-disk-purge, service-restart)")
+    p.add_argument("--node", default="node-1.example.com", help="target node")
+    p.add_argument("--dry-run", action="store_true", help="dry run execution")
+    p = cmd(g, "log", infra_log, "show recent runbook execution logs")
+    p.add_argument("--limit", type=int, default=20, help="max lines")
+
+    p = cmd(sub, "chatscan", chatscan, "scan T3 sessions for chat-only questions and file inbox items")  # cron job, every 15 min
     p.add_argument("--dry-run", action="store_true", help="decide without filing")
     p.add_argument("--verbose", "-v", action="store_true", help="print skipped threads and reasons")
+
+    g = group("cron", "the cron lines in deploy/crontab.txt")
+    p = cmd(g, "sync", cron_sync, "install deploy/crontab.txt: replace every '# factory-' line of the crontab with the file's lines, keep the others")
+    p.add_argument("--dry-run", action="store_true", help="print the changes; touch nothing")
+
+    g = group("tokens", "token telemetry, model pricing, and cost accounting")
+    p = cmd(g, "cost", tokens_cost, "cost accounting: token spend joined with PRs, plan units, and goals")
+    p.add_argument("--project", help="filter by project ID")
+
+    g = group("telemetry", "OTLP trace telemetry and SigNoz integration")
+    cmd(g, "status", telemetry_status, "show SigNoz OTLP traces exporter configuration status")
+    p = cmd(g, "test", telemetry_test, "generate a sample turn trace and export or dry-run")
+    p.add_argument("--dry-run", action="store_true", help="build payload without sending over HTTP")
+    p.add_argument("--project", help="project ID for sample trace (default: fac-metrics)")
+    p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
+    p = cmd(g, "export", telemetry_export, "export an OTLP trace JSON file to SigNoz")
+    p.add_argument("path", help="path to OTLP JSON file")
+    p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
+
+    g = group("metrics", "factory metrics: time to green, merge rate, cost per PR, interventions")
+    p = cmd(g, "cost", tokens_cost, "cost accounting: token spend joined with PRs, plan units, and goals")
+    p.add_argument("--project", help="filter by project ID")
+    cmd(g, "telemetry", telemetry_status, "SigNoz OTLP trace telemetry status")
+    p = cmd(g, "trace", telemetry_test, "test turn trace export or dry-run")
+    p.add_argument("--dry-run", action="store_true", help="build payload without sending over HTTP")
+    p.add_argument("--project", help="project ID for sample trace (default: fac-metrics)")
+    p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
+
+    from . import review as review_mod
+    g = group("review", "PR review verdicts")
+    p = cmd(g, "record", review_record, "validate and append a PR review JSON verdict", write=True)
+    p.add_argument("target", help="owner/repo#number")
+    p.add_argument("sha", help="full 40-char lowercase hex commit SHA")
+    p.add_argument("--lens", required=True, help=f"review lens ({', '.join(review_mod.LENSES)})")
+    p.add_argument("--model", required=True, help="reviewer model name")
+    p.add_argument("--file", required=True, help="path to review JSON file")
+    p = cmd(g, "list", review_list, "list recorded PR reviews, newest last")
+    p.add_argument("--repo", help="filter by owner/repo")
+    p.add_argument("--pr", type=int, help="filter by PR number")
 
     cmd(sub, "build", build, "render ~/.factory/site/factory.html")
     cmd(sub, "doctor", doctor, "check every source")
     p = cmd(sub, "serve", serve, "serve the page on 127.0.0.1")
     p.add_argument("--port", type=int, default=3045)
     return top
+
+
+def log_write(a):
+    """One `cli` event after a write command succeeded: its name and project id, never an argument value."""
+    if getattr(a, "dry_run", False) or getattr(a, "exit_code", 0):
+        return
+    pid = getattr(a, "id", None) if a.cmdname.startswith("project ") else getattr(a, "project", None)
+    store.emit("cli", cmd=a.cmdname, project=pid if isinstance(pid, str) and store.ID.match(pid) else None, ok=True)
 
 
 def main(argv=None):
@@ -2356,6 +3824,8 @@ def main(argv=None):
     except Exception as e:  # the contract is one line on stderr, never a traceback
         print(f"factory: error: {type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}", file=sys.stderr)
         return 1
+    if getattr(a, "write", False):
+        log_write(a)
     if a.fn not in (serve, office_serve_public, office_serve_suggest):
         print(json.dumps(obj, ensure_ascii=False, indent=2) if a.json else text)
     return getattr(a, "exit_code", 0)

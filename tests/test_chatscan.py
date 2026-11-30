@@ -83,8 +83,8 @@ class ChatscanBase(unittest.TestCase):
     def add_run(self, tid, status="completed", requested="2026-10-27T13:00:00Z", completed="2026-10-27T13:50:00Z"):
         con = self.db()
         con.execute(
-            "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?)",
-            (tid, status, requested, completed, json.dumps({}), "claudeAgent"),
+            "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+            (tid, f"run-{tid}", status, requested, completed, json.dumps({}), "claudeAgent"),
         )
         con.commit()
         con.close()
@@ -176,6 +176,66 @@ class ChatscanTest(ChatscanBase):
         self.add_run("sess-1", status="completed")
         self.add_message("sess-1", role="assistant", text="Nothing is merged yet and the PR is waiting on your review, approve?")
         self.assertIn("filed a1", run_cli("chatscan")[1])
+
+    def test_report_naming_approvals_others_need_not_filed(self):
+        reports = [
+            "Launched the build agent in its own worktree. These need your approval in its thread:\n"
+            "- switching the job to live mode\n- merges",
+            "Launched a builder. The agent opens a PR and runs the review loop. Merging that PR needs your approval.",
+            "The builder runs in its own thread and will send draft rows for you to approve or drop.",
+            "All three agents I launched are running. Decisions they need from you will come through the inbox.",
+            "The builder still needs your go in its own thread.",
+            "The agent runs in its own worktree. It needs your approval before prod migrations, the cron or any merge.",
+            "Dispatched to another session. My replies only noted which steps need your approval.",
+            "The scan treats lists of what needs your approval as questions. The supervisor agent can fix it "
+            "if you send it there.",
+            "The repo had no project, so I registered it. The agent runs in its own worktree. "
+            "It needs your approval for prod or merges.",
+        ]
+        for i, text in enumerate(reports):
+            self.add_thread(f"sess-{i}", title=f"acme-ds/report-{i}")
+            self.add_run(f"sess-{i}", status="completed")
+            self.add_message(f"sess-{i}", role="assistant", text=text)
+        self.assertEqual(run_cli("chatscan")[1].strip(), "")
+
+    def test_owner_asked_for_approval_still_filed(self):
+        asks = [
+            "The PR is green. I need your approval to merge it.",
+            "Step 1 is done.\n- Approve the merge in the inbox.",
+            "The plan is ready. I'll start once you approve.",
+            "Checks pass; awaiting your go on the release.",
+            "We still need a decision from you on the price.",
+            "Need your approval to merge #12.",
+            "Your approval is needed to merge #12.",
+            "I\u2019d need your go before the release.",
+            "**Approve** the merge in the inbox.",
+            "PR #12 needs your approval to merge.",
+            "Only thing left: it needs your approval.",
+            "Here is the plan that needs your approval.",
+            "These need your approval: #12 and #13.",
+            "It needs your approval before merging or deploying.",
+            # names another session, but asks something itself
+            "I launched the reviewer. Its thread found 2 blockers; merging needs your approval before I continue.",
+            "The review agent in its own worktree is done. I need your approval to merge #12.",
+            "I launched the build. I'll merge if you approve.",
+            "The deploy is blocked: the agent can't merge without your approval.",
+            "The agent is running the tests. Merge needs your approval.",
+            "Our support agent will reply with this copy. The copy needs your approval.",
+        ]
+        # each own-ask shape still counts after a sentence about another session
+        report = "Launched the build agent in its own worktree. "
+        asks += [report + a for a in (
+            "Merge it now?", "Please approve #12.", "Approve #12 in the inbox.", "Just approve #12 in the inbox.",
+            "Need your approval to merge #12.", "Your approval is needed to merge #12.", "Your call: ship or hold.",
+            "Waiting for your approval on #12.", "Awaiting your go.", "I'll merge once you approve.",
+            "Want me to merge #12", "Reply with a or b.", "We still need your go.",
+        )]
+        for i, text in enumerate(asks):
+            self.add_thread(f"sess-{i}", title=f"acme-ds/ask-{i}")
+            self.add_run(f"sess-{i}", status="completed")
+            self.add_message(f"sess-{i}", role="assistant", text=text)
+        out = run_cli("chatscan")[1]
+        self.assertEqual(out.count("filed a"), len(asks), out)
 
     def test_thread_with_open_item_not_filed(self):
         self.add_thread("sess-1", title="acme-ds/migration")

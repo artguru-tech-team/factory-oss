@@ -1,0 +1,107 @@
+# The factory's schedules (audited 2026-11-26)
+
+One audit of everything the factory runs on a timer, and how each run is watched. The source of
+truth for the factory's own schedules is `deploy/crontab.txt` — installed on the host by
+`factory cron sync`, which every factory release runs (a file line starting with `#` is not
+installed). The audit compared that file with the installed host crontab (read-only) and the
+systemd user timers.
+
+## What the audit found
+
+- **27 factory lines**: 24 installed (22 timed jobs and the 2 `@reboot` watchdogs) plus the 3
+  support lines, which are `#off` until the owner says go. Every installed line runs through
+  `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
+  the `#off` lines carry the wrapper too, so they turn on already recording.
+- **Drift, now closed**: the installed crontab had four factory lines the repo file lacked
+  (the PM memo, the release comms relay, the public-office watchdog and its boot line); the
+  repo file now carries all of them, so the next cron sync converges the host to the audited
+  list.
+- **Nothing else factory-owned runs on a timer**: the one systemd user timer on the host
+  (a package cache cleaner) belongs to the operating system, not the factory.
+
+## How a run is watched
+
+A cron line is wrapped: `factory job run <id> --every N [--grace M] -- <command>`. The wrapper
+records the start, runs the command, records the end and its exit code, and passes the exit code
+through, so the cron log keeps working as before. `--every` is the schedule's own cadence; the
+window a job must end within is `every + grace` minutes (grace defaults to `every`).
+
+The supervisor (every 30 min) reads the records and raises a finding when:
+
+- a job **missed its window** — no recorded end for `every + grace` minutes (`warn`,
+  signature `jobrun:<id>:missed`, recorded only: visible on the tab and in
+  `factory supervise list`, mute-able, never an inbox item); or
+- a job **failed 3 runs in a row** — exit code not 0 three times consecutively (`crit`,
+  signature `jobrun:<id>:failing`). Three verified failures in a row is the outage
+  signature, so this one **files one inbox item** through the supervisor's escalation path
+  (live mode only; quiet for the rest of the episode, which ends when a success clears the
+  streak and the finding resolves).
+
+`factory job list` shows every job's last end, exit code and streak; the Automation > Supervisor
+tab shows the same as the Job runs table. This is the answer to a past outage where a deploy left
+a job failing silently run after run: the log kept being written, so a log-age check said "ok".
+A record of what the run actually exited is the signal; a log's mtime is not.
+
+Two limits, by design: a job that never started (bad deploy, host down) can only be caught by
+the missed-window finding if the supervisor itself still runs — external monitors, a separate
+project, watch the host from outside. And `jobs.json` is telemetry, never a gate: an unreadable
+record file is reset, so it can never stop the jobs it measures.
+
+## The factory's own jobs
+
+| Job id | Cron | Window | What it does | Log |
+|---|---|---|---|---|
+| `build` | `*/10` | 20 min | render the dashboard page | `build.log` |
+| `autopilot` | `*/30` | 60 min | nudge due autopilot projects | `autopilot.log` |
+| `chatscan` | `*/15` | 30 min | file chat-only questions from T3 sessions | `chatscan.log` |
+| `sweep` | daily 07:00 | 25 h | file production errors as intake issues | `sweep.log` |
+| `support` | daily 07:30 (`#off`) | 25 h | sweep support chats for bug clusters | `support.log` |
+| `support-weekly` | Mon 08:00 (`#off`) | 7.5 d | weekly bug summary inbox item | `support-weekly.log` |
+| `support-outputs` | Mon 08:15 (`#off`) | 7.5 d | weekly model-drafted support items | `support-outputs.log` |
+| `release` | Mon-Fri 07:30 | 74 h | the daily release plan, every product | `release.log` |
+| `release-self` | Mon-Fri 11:00 | 74 h | the release plan for the factory itself | `release.log` |
+| `release-self-2` | Mon-Fri 14:00 | 74 h | second factory release-plan pass | `release.log` |
+| `fixlane-triage` | daily 06:00 | 25 h | triage the board into the fix lane | `fixlane.log` |
+| `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, collect results | `fixlane.log` |
+| `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
+| `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
+| `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
+| `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
+| `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
+| `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
+| `pm-fit` | Mon 08:15 | 7.5 d | weekly fit check for overlapping open PRs | `pm.log` |
+| `pm-fill` | `*/30` | 60 min | keep the busy target agents working | `pm.log` |
+| `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
+| `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |
+| `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
+| `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
+| `watchdog-boot` | `@reboot` | — | the watchdog after a reboot | cron mail / script |
+| `public-watchdog` | `*/5` | 10 min | the public-office watchdog | `serve-public.log` |
+| `public-boot` | `@reboot` | — | boot the public office page | `serve-public.log` |
+| `suggest-watchdog` | `*/5` | 10 min | the suggestions write service watchdog | `serve-suggest.log` |
+| `suggest-boot` | `@reboot` | — | boot the suggestions write service | `serve-suggest.log` |
+
+Windows worth noting: weekday-only jobs get a 74-hour window (a Friday run covers the weekend
+and still counts as on time until Monday mid-morning — a weekend gap is the schedule, not an
+outage). Daily jobs get 25 hours, weekly 7.5 days (half a day of slack over the week). `@reboot` jobs record runs but have no window:
+nothing is "late" about a job that only runs at boot; their every-5-minute watchdogs are the
+health check. Jobs whose own steps hold a lock (the fix lane, the supervisor) keep it: the
+wrapper adds no serialization beyond the state's own short write lock.
+
+## Timers on the host the factory does not own
+
+The host runs other products' timers (dashboards and their tunnel watchdogs, a nightly visual
+test suite, a store's missed-run helper), host maintenance (stale-worktree cleanup, an inbox
+router, a PR review detector, monthly reminders, one systemd user timer that cleans a package
+cache) and a few expired one-off lines. The audit counted them; they stay listed here only for
+completeness. Each product owns its own schedules and their migration — the factory neither
+installs nor watches them, and a few already carry their own watchdogs.
+
+## Where this goes next (d1112)
+
+The long-term plan, decided when the prototype for this project was validated: move the
+factory's own schedules to a cloud scheduler (trigger.dev), which holds the schedule, retries
+and alerts, and calls a signed HTTPS route on the host that runs the job and reports back.
+That move needs an account and a signing secret on the host (filed as one owner action); until
+it is answered nothing moves, and the heartbeat records landed first so the migration can never
+leave a silent window behind it.

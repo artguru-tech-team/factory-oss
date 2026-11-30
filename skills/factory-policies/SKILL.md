@@ -1,0 +1,36 @@
+---
+name: factory-policies
+description: Working policies for software factory builds and PRs. Use before building any feature (prototype-first policy) and before merging any PR (mandatory review loop and merge gate).
+---
+
+# Factory working policies
+
+Two rules govern every feature build and every pull request in the software factory.
+
+## 1. Prototype first
+
+Before coding any feature:
+
+1. Build a functional prototype first using the `factory-prototyper` agent: real screens, realistic mock data, all reachable states (empty, loading, error, toggled), and key interactions working.
+2. Hand it to the owner via `factory proto add --product <key> --feature "<name>" --file <proto.html> --thread <id> --look-at "..."` (served on `127.0.0.1` by `factory serve`), and wait for explicit validation from the owner. Passing your own checks is not validation.
+3. Bug fixes and pure refactors are exempt from prototyping.
+4. Write down every decision made during prototype validation (for example in `docs/DECISIONS.md` or the feature brief); the `factory-builder` agent and implementation must follow those recorded decisions over any preference.
+5. Once the validated prototype is built, mark it with `factory proto built <id> --pr <N>`.
+
+See `BRIEF.md` and `RESULT.md` in this skill directory for the standard build brief and result package templates used by `factory-triage` and `factory-builder`.
+
+## 2. Review loop (every PR, no exceptions)
+
+Every PR goes through the full loop before it can be merged. The PreToolUse merge gate hook (`hooks/merge_gate.py`) enforces step 3 by blocking `gh pr merge` and `gh api .../pulls/<n>/merge` unless the exact head SHA carries `factory/review=success` from a trusted account (`FACTORY_REVIEW_TRUSTED`, `review.trusted` in `factory config`, or the active `gh` login).
+
+1. **Simplification pass:** run the `factory-simplifier` agent on the PR diff (reuse, simplification, efficiency, altitude). Apply behaviour-preserving fixes and push them first so reviewers inspect the simplified head.
+2. **Review rounds:** run `factory-reviewer` agents in parallel from at least three lenses — `adversarial`, `coupling`, and `spec` (add `security` or `money` when relevant) — at the exact head SHA. Fix actionable findings, push, and repeat on the new head SHA until a round finds nothing actionable. After **3 rounds** with remaining blockers or unresolved disagreements, stop and escalate to the owner with `factory ask`.
+3. **Post the review status:** once a round is clean, post the commit status on the exact head SHA:
+   ```sh
+   gh api repos/<owner>/<repo>/statuses/<full-head-sha> \
+     -f state=success \
+     -f context=factory/review \
+     -f description="review loop clean after K round(s)"
+   ```
+   A new push changes the head SHA and invalidates the status, requiring a new review round.
+4. **Never merge yourself:** once the status is posted, file one `factory ask --project <id> --kind action` for the owner to merge (or hand back for the owner/merge flow), and wait.

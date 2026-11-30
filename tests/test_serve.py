@@ -559,6 +559,136 @@ class ServerTest(unittest.TestCase):
         code, _ = self.req("/api/comms" + k, {"anything": True})
         self.assertEqual(code, 404)
 
+    def test_effort_api(self):
+        k = "?k=" + self.key
+        # GET default
+        code, out = self.req("/api/effort" + k)
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["pool"], 12)
+        self.assertIsNone(data["warning"])
+
+        # POST valid
+        code, out = self.req("/api/effort" + k, {"pool": 16})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["pool"], 16)
+        self.assertIsNone(data["warning"])
+
+        # POST valid with warning
+        code, out = self.req("/api/effort" + k, {"pool": 22})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["pool"], 22)
+        self.assertIn("Above 18 agents", data["warning"])
+
+        # POST invalid
+        code, out = self.req("/api/effort" + k, {"pool": 40})
+        self.assertEqual(code, 400)
+        self.assertIn("cannot exceed 30 agents", json.loads(out)["error"])
+
+        code, out = self.req("/api/effort" + k, {"other": 12})
+        self.assertEqual(code, 400)
+        self.assertIn("pool field is required", json.loads(out)["error"])
+
+        # POST level for single project
+        code, out = self.req("/api/effort" + k, {"project": "my-proj", "level": 3})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["levels"]["my-proj"], 3)
+
+        # POST batch levels
+        code, out = self.req("/api/effort" + k, {"levels": {"my-proj": 2, "other-proj": 0}})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["levels"]["my-proj"], 2)
+        self.assertEqual(data["levels"]["other-proj"], 0)
+
+        # POST invalid level
+        code, out = self.req("/api/effort" + k, {"project": "my-proj", "level": 10})
+        self.assertEqual(code, 400)
+        self.assertIn("level must be an integer between 0 and 5", json.loads(out)["error"])
+
+        # POST reviewer assignment
+        code, out = self.req("/api/effort" + k, {"project": "my-proj", "reviewer": "alex"})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["reviewer_assignments"]["my-proj"], "alex")
+
+        # POST add reviewer action
+        code, out = self.req("/api/effort" + k, {"action": "add_reviewer", "name": "Sam", "rate": 5})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertTrue(any(r["name"] == "Sam" for r in data["reviewers"]))
+
+        # GET /api/effort?dates=1
+        code, out = self.req("/api/effort" + k + "&dates=1")
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertIn("dates", data)
+
+        # POST recalculate_dates
+        code, out = self.req("/api/effort" + k, {"action": "recalculate_dates"})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertIn("dates", data)
+
+        # GET /api/effort?split=1
+        code, out = self.req("/api/effort" + k + "&split=1")
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertIn("projects", data)
+        self.assertIn("pool", data)
+
+        # POST action split
+        code, out = self.req("/api/effort" + k, {"action": "split"})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertIn("projects", data)
+
+        # POST action reviewer_workload
+        code, out = self.req("/api/effort" + k, {"action": "reviewer_workload"})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertIn("workloads", data)
+        self.assertIn("note", data)
+
+        # POST pool returns applied message
+        code, out = self.req("/api/effort" + k, {"pool": 14})
+        self.assertEqual(code, 200)
+        data = json.loads(out)
+        self.assertEqual(data["pool"], 14)
+        self.assertIn("Applied. Dispatch and reviewer assignments use the new split from the next nudge.", data.get("message", ""))
+
+    def test_save_assign_paused_project(self):
+        from factory import effort, serve
+        # Create a test project
+        p_dir = os.path.join(self.tmp.name, "products", "myprod", "projects")
+        os.makedirs(p_dir, exist_ok=True)
+        store.write(store.project_rel("myprod", "proj-assign"), {
+            "id": "proj-assign",
+            "name": "Assign Test Project",
+            "product": "myprod",
+            "kind": "build",
+            "total": 10,
+            "merged": 2,
+            "phases": [{"name": "Ph 1", "total": 10, "merged": 2, "due": "2028-09-01"}],
+        })
+
+        # Paused project
+        effort.set_level("proj-assign", 0, check_project=False)
+
+        # Assign new agent without force fails with 409
+        status, body = serve.save_assign({
+            "project": "proj-assign",
+            "mode": "new",
+            "provider": "antigravity",
+            "brief": "Do the work",
+        })
+        self.assertEqual(status, 409)
+        self.assertTrue(body.get("paused"))
+        self.assertIn("paused in the effort dial", body.get("error", ""))
+
 
 
 

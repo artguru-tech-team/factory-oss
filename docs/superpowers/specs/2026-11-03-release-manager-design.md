@@ -357,7 +357,8 @@ validated by the owner on 2026-11-10. The build follows that prototype.
 ### Decisions the owner made
 
 1. **Rhythm** (option a): a changelog at every release; every Friday one what's-new digest
-   email and one brag video per product; a big feature gets its own email and video the day it ships.
+   email and one brag video per product; a big feature gets its own email and video the day it ships (unless the product sets
+   `--comms-feature-emails off`: then it goes in the digest, which needs approval).
 2. **Audience** (option b): all three products from day one: App, Web, Store.
 3. **Approval** (option b): small updates send on their own; the owner approves every big
    feature's email and video in their inbox before it goes out (Send now / Edit first / Skip this one).

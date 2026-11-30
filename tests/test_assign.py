@@ -33,8 +33,11 @@ class AssignBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["FACTORY_HOME"] = self.tmp.name
+        # no host cache: the dispatch text must not depend on this machine's accounts
+        os.environ["FACTORY_T3_CACHE_DIR"] = os.path.join(self.tmp.name, "caches")
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME")
+        self.addCleanup(os.environ.pop, "FACTORY_T3_CACHE_DIR")
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["product", "set", "bk", "--name", "Acme", "--workspace", "/w"])
             cli.main(["project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "Design system"])
@@ -245,9 +248,90 @@ class AssignDataTest(AssignBase):
 
     def test_build_carries_the_block(self):
         from factory import build
-        with mock.patch.object(build, "agents_data", return_value=(self.rows, {}, {}, {}, [])), \
+        with mock.patch.object(build, "agents_data", return_value=(self.rows, {}, {}, {}, [], [], None)), \
              mock.patch.object(build.sources, "prs_for", return_value={}), \
              mock.patch.object(build.t3, "thread_handles", return_value={}):
             data = build.collect(NOW)
         self.assertEqual(data["assign"]["dispatcher"], "offline")
         self.assertEqual(data["assign"]["free"][0]["thread"], "free-1")
+
+
+class DispatchQuotaTest(unittest.TestCase):
+    """The dispatcher reads which accounts are free now, and never picks one that is out."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = os.path.join(self.tmp.name, "caches")
+        os.makedirs(self.dir)
+        p = mock.patch.dict(os.environ, {"FACTORY_T3_CACHE_DIR": self.dir, "FACTORY_HOME": os.path.join(self.tmp.name, "home")})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def account(self, stem, gemini_used, claude_used=100.0):
+        reset = iso(datetime.now(timezone.utc) + timedelta(days=3))
+        d = {"instanceId": stem, "displayName": stem, "driver": "antigravity", "enabled": True,
+             "usageLimits": {"checkedAt": iso(datetime.now(timezone.utc)), "windows": [
+                 {"label": "Gemini · Weekly", "usedPercent": gemini_used, "resetsAt": reset},
+                 {"label": "Claude & GPT (shared) · Weekly", "usedPercent": claude_used, "resetsAt": reset}]}}
+        with open(os.path.join(self.dir, f"{stem}.json"), "w", encoding="utf-8") as f:
+            json.dump(d, f)
+
+    def text(self, provider="antigravity"):
+        return assign.dispatch_text({"id": "ds", "name": "Design system"}, provider, "Do the thing")
+
+    def test_the_message_tells_the_dispatcher_how_to_mark_a_dead_launch_and_what_to_pick_next(self):
+        t = assign.dispatch_text({"id": "p1", "name": "Acme"}, "claude", "do it")
+        for part in ("factory quota mark <account id> <family> --error", "first two columns of `factory quota route`",
+                     "`--private`", "`--needs-claude`", "route exits 1"):
+            self.assertIn(part, t)
+
+    def test_another_provider_gets_no_gemini_accounts(self):
+        self.account("acct_1", 0.0)
+        for provider in ("claude", "opencode"):
+            t = self.text(provider)
+            self.assertNotIn("gemini", t)
+            self.assertIn("(pick an account with quota, per the workhorse policy, and run `factory quota`)", t)
+
+    def test_a_cache_that_cannot_be_read_keeps_the_plain_sentence(self):
+        self.account("acct_1", 0.0)
+        with mock.patch.object(assign.quota, "free", side_effect=RuntimeError("bad cache")):
+            self.assertIn("(pick an account with quota, per the workhorse policy, and run `factory quota`)", self.text())
+
+    def test_a_stale_account_is_not_named(self):
+        self.account("acct_1", 0.0)
+        p = os.path.join(self.dir, "acct_1.json")
+        d = json.load(open(p)); d["usageLimits"]["checkedAt"] = iso(datetime.now(timezone.utc) - timedelta(hours=7))
+        json.dump(d, open(p, "w"))
+        self.assertNotIn("acct_1", self.text())
+
+    def test_names_the_accounts_with_gemini_free(self):
+        self.account("acct_1", 0.0)
+        self.account("acct_2", 50.0)  # claude-gpt out there, gemini free: still named
+        t = self.text()
+        self.assertIn("accounts with gemini quota free now: acct_1, acct_2", t)
+        self.assertIn("use one of them with model gemini-3.8-flash-high", t)
+        self.assertIn("run `factory quota` for the full table", t)
+        self.assertIn("factory agent assign ds --thread <new thread id>", t)
+
+    def test_an_account_out_for_gemini_is_not_named(self):
+        self.account("acct_1", 100.0)
+        self.account("acct_2", 0.0)
+        self.assertIn("accounts with gemini quota free now: acct_2;", self.text())
+
+    def test_no_data_keeps_the_old_sentence(self):
+        t = self.text()
+        self.assertIn("(pick an account with quota, per the workhorse policy, and run `factory quota`)", t)
+
+    def test_nothing_free_keeps_the_old_sentence(self):
+        self.account("acct_1", 100.0)
+        self.assertIn("(pick an account with quota, per the workhorse policy, and run `factory quota`)", self.text())
+
+    def test_dispatch_text_includes_effort_and_reviewer(self):
+        from factory import effort
+        effort.set_level("ds", 2, check_project=False)
+        effort.set_reviewer_assignment("ds", "alex", check_project=False)
+        t = assign.dispatch_text({"id": "ds", "name": "Design system"}, "antigravity", "Do the work")
+        self.assertIn("Effort dial: level 2", t)
+        self.assertIn("assigned reviewer: Alex", t)
+        self.assertIn("PRs for this project are reviewed by Alex.", t)

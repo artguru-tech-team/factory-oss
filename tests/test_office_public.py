@@ -62,7 +62,7 @@ class TestOfficePublic(unittest.TestCase):
         }
         feed = office_public.build_public_feed(data, salt)
 
-        self.assertEqual(set(feed.keys()), {"builtAt", "products", "agents"})
+        self.assertEqual(set(feed.keys()), {"builtAt", "products", "projects", "agents"})
         self.assertEqual(set(feed["products"]["web"].keys()), {"name"})
         self.assertEqual(feed["products"]["web"]["name"], "Web")
 
@@ -70,7 +70,7 @@ class TestOfficePublic(unittest.TestCase):
         agent = feed["agents"][0]
         self.assertEqual(
             set(agent.keys()),
-            {"id", "parent", "product", "state", "provider", "since", "label"},
+            {"id", "parent", "product", "state", "provider", "since", "label", "project"},
         )
 
     def test_labels_from_table(self):
@@ -417,11 +417,11 @@ class TestOfficePublic(unittest.TestCase):
             self.assertNotIn(val, feed_str)
 
         # Output keys are an allowlist at every level
-        self.assertEqual(set(feed), {"builtAt", "products", "agents"})
+        self.assertEqual(set(feed), {"builtAt", "products", "projects", "agents"})
         for p in feed["products"].values():
             self.assertEqual(set(p), {"name"})
         for a in feed["agents"]:
-            self.assertEqual(set(a), {"id", "parent", "product", "state", "provider", "since", "label"})
+            self.assertEqual(set(a), {"id", "parent", "product", "state", "provider", "since", "label", "project"})
 
     def test_salt_file_created_600(self):
         salt_file = store.path(".public-salt")
@@ -471,7 +471,7 @@ class TestOfficePublic(unittest.TestCase):
         self.assertTrue(os.path.exists(public_path))
         with open(public_path, "r", encoding="utf-8") as f:
             feed = json.load(f)
-        self.assertEqual(set(feed.keys()), {"builtAt", "products", "agents"})
+        self.assertEqual(set(feed.keys()), {"builtAt", "products", "projects", "agents"})
 
     def _render_data(self):
         return {
@@ -536,7 +536,7 @@ class TestOfficePublic(unittest.TestCase):
         with mock.patch("factory.office_public.build_public_feed", side_effect=RuntimeError("boom")):
             out = build.render(data)
         with open(store.path("site-public", "office-public.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"builtAt": "2026-10-27T12:00:00Z", "products": {}, "agents": []})
+            self.assertEqual(json.load(f), {"builtAt": "2026-10-27T12:00:00Z", "products": {}, "projects": {}, "agents": []})
         with open(store.path("site", "factory.html"), encoding="utf-8") as f:
             self.assertIn("public office feed: boom", f.read())
         self.assertTrue(os.path.exists(store.path("site", "factory.html")))
@@ -645,6 +645,175 @@ class TestOfficePublic(unittest.TestCase):
 
         parsed_no_flag = p.parse_args(["office", "install", valid_file])
         self.assertFalse(parsed_no_flag.public)
+
+
+
+class TestTowerFeed(unittest.TestCase):
+    """projects, per-agent project and brand: what the public tower draws."""
+
+    SALT = b"test-salt-bytes-1234567890123456"
+    LOGO = "data:image/png;base64,iVBORw0KGgo="
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.config({"hiddenProjects": []})
+
+    def config(self, office):
+        config_mod.store.write(config_mod.CONFIG_REL, {"office": office})
+
+    def feed(self, projects=(), agents=(), warnings=None):
+        data = {
+            "builtAt": "2026-11-09T00:00:00Z",
+            "products": {"app": {"name": "App"}, "web": {"name": "Web"}},
+            "projects": list(projects),
+            "agents": list(agents),
+            "warnings": [] if warnings is None else warnings,
+        }
+        return office_public.build_public_feed(data, self.SALT)
+
+    @staticmethod
+    def agent(hc, product, project):
+        return {"hc": hc, "product": product, "project": project, "state": "running", "task": f"{product}/feat/x"}
+
+    def test_open_projects_of_public_products_only(self):
+        f = self.feed(projects=[
+            {"id": "a1", "product": "app", "name": "Checkout"},
+            {"id": "a2", "product": "app", "name": "Old", "closedAt": "2026-11-01"},
+            {"id": "s1", "product": "stealth", "name": "Secret"},
+            {"id": "a3", "product": "app", "name": ""},
+            "odd row",
+            {"id": "", "product": "app"},
+        ])
+        self.assertEqual(f["projects"], {"a1": {"name": "Checkout", "product": "app"}, "a3": {"name": "a3", "product": "app"}})
+
+    def test_hidden_project_is_dropped_and_its_agent_goes_to_the_product_room(self):
+        self.config({"hiddenProjects": ["a1"]})
+        f = self.feed(projects=[{"id": "a1", "product": "app", "name": "Sensitive"}, {"id": "a2", "product": "app", "name": "Open"}],
+                      agents=[self.agent("1A01", "app", "a1"), self.agent("1A02", "app", "a2")])
+        self.assertEqual(list(f["projects"]), ["a2"])
+        self.assertEqual([a["project"] for a in f["agents"]], [None, "a2"])
+        self.assertNotIn("Sensitive", json.dumps(f))
+
+    def test_bad_hide_list_fails_closed_with_a_warning(self):
+        for bad in ("a1", ["a1", 7], {"a1": True}):
+            self.config({"hiddenProjects": bad})
+            warnings = []
+            self.assertEqual(self.feed(projects=[{"id": "a1", "product": "app", "name": "X"}], warnings=warnings)["projects"], {})
+            self.assertTrue(any("office.hiddenProjects" in w for w in warnings), bad)
+
+    def test_hide_list_entries_are_stripped_and_unknown_ids_warn(self):
+        self.config({"hiddenProjects": [" a1 ", "typo"]})
+        warnings = []
+        f = self.feed(projects=[{"id": "a1", "product": "app", "name": "X"}], warnings=warnings)
+        self.assertEqual(f["projects"], {})
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].endswith(": typo"), warnings)
+
+    def test_unset_hide_list_shows_no_project(self):
+        self.config({})
+        warnings = []
+        f = self.feed(projects=[{"id": "a1", "product": "app", "name": "X"}], agents=[self.agent("1A01", "app", "a1")], warnings=warnings)
+        self.assertEqual(f["projects"], {})
+        self.assertEqual([a["project"] for a in f["agents"]], [None])
+        self.assertTrue(any("unset" in w for w in warnings))
+
+    def test_project_name_is_capped(self):
+        f = self.feed(projects=[{"id": "a1", "product": "app", "name": "N" * 100}])
+        self.assertEqual(f["projects"]["a1"]["name"], "N" * office_public.PROJECT_NAME_MAX)
+
+    def test_agent_project_must_match_its_product(self):
+        f = self.feed(projects=[{"id": "w1", "product": "web", "name": "Site"}],
+                      agents=[self.agent("1A01", "app", "w1"), self.agent("1A02", "web", "w1"), self.agent("1A03", "app", None)])
+        self.assertEqual([a["project"] for a in f["agents"]], [None, "w1", None])
+
+    def test_brand(self):
+        self.assertNotIn("brand", self.feed())
+        self.config({"brand": {"name": "  Acme  "}})
+        self.assertEqual(self.feed()["brand"], {"name": "Acme"})
+        self.config({"brand": {"name": "Acme", "logo": self.LOGO}})
+        self.assertEqual(self.feed()["brand"], {"name": "Acme", "logo": self.LOGO})
+        for bad in ("https://example.com/logo.png", "data:text/html;base64,PGI+", "data:image/png;base64," + "A" * 100_000,
+                    self.LOGO + '"', self.LOGO + "\n", "data:image/png;base64,",
+                    "data:image/png;base64,Q", "data:image/png;base64,QQ=", 7):
+            self.config({"brand": {"name": "Acme", "logo": bad}})
+            self.assertEqual(self.feed()["brand"], {"name": "Acme"})
+        for name in ("A" * 25, "  ", 3):
+            self.config({"brand": {"name": name, "logo": self.LOGO}})
+            self.assertNotIn("brand", self.feed())
+
+
+class TestVoteUrls(unittest.TestCase):
+    """products[key].voteUrl: where the public office sends "Sign in with <product>"."""
+
+    SALT = b"test-salt-bytes-1234567890123456"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        patcher = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.config({"hiddenProjects": []})
+
+    def config(self, office):
+        config_mod.store.write(config_mod.CONFIG_REL, {"office": {"hiddenProjects": [], **office}})
+
+    def feed(self, warnings):
+        data = {
+            "builtAt": "2026-11-09T00:00:00Z",
+            "products": {"app": {"name": "App"}, "web": {"name": "Web"}},
+            "projects": [],
+            "agents": [],
+            "warnings": warnings,
+        }
+        return office_public.build_public_feed(data, self.SALT)
+
+    def test_unset_means_no_vote_url_and_no_warning(self):
+        warnings = []
+        feed = self.feed(warnings)
+        self.assertEqual(feed["products"]["web"], {"name": "Web"})
+        self.assertEqual(warnings, [])
+
+    def test_vote_url_published_for_public_product(self):
+        self.config({"voteUrl": {"web": " https://vote.example.com/office-vote-token "}})
+        warnings = []
+        feed = self.feed(warnings)
+        self.assertEqual(feed["products"]["web"], {"name": "Web", "voteUrl": "https://vote.example.com/office-vote-token"})
+        self.assertEqual(feed["products"]["app"], {"name": "App"})
+        self.assertEqual(warnings, [])
+
+    def test_non_https_or_unparsable_is_skipped_with_a_warning(self):
+        for bad in ("http://vote.example.com/t", "vote.example.com/t", "https://", "ftp://x", "", "   ",
+                    7, None, "https://" + "a" * 2100,
+                    "https://vote.example.com/tok en", "https://vote.example.com/t\u0000ok"):
+            self.config({"voteUrl": {"web": bad}})
+            warnings = []
+            feed = self.feed(warnings)
+            self.assertEqual(feed["products"]["web"], {"name": "Web"}, bad)
+            self.assertEqual(len(warnings), 1, bad)
+            self.assertIn("must be an https URL", warnings[0], bad)
+
+    def test_group_must_be_a_map_of_products(self):
+        for bad in ("https://vote.example.com/t", ["web"], 7):
+            self.config({"voteUrl": bad})
+            warnings = []
+            self.assertEqual(self.feed(warnings)["products"]["web"], {"name": "Web"}, bad)
+            self.assertEqual(len(warnings), 1, bad)
+            self.assertIn("group of per-product keys", warnings[0], bad)
+
+    def test_key_no_public_product_has_warns_and_publishes_nothing(self):
+        self.config({"voteUrl": {"typo": "https://vote.example.com/office-vote-token"}})
+        warnings = []
+        feed = self.feed(warnings)
+        self.assertNotIn("typo", feed["products"])
+        self.assertNotIn("vote.example.com", json.dumps(feed))
+        self.assertEqual(len(warnings), 1)
+        self.assertTrue(warnings[0].endswith(": typo"), warnings[0])
 
 
 if __name__ == "__main__":

@@ -43,9 +43,24 @@ const noHscroll = page => page.evaluate(() => document.scrollingElement.scrollWi
 
 async function runView(name, viewport) {
   console.log(`[${name}] ${viewport.width}x${viewport.height}`);
+  // ---- project ap: enabled autopilot and no agent row ----
+  const apPage = await open(viewport, "ap");
+  const apBoxText = await apPage.textContent("#dwSlide .side-list");
+  check("autopilot-only project shows Autopilot drives this session",
+        apBoxText.includes("Autopilot drives this session") && apBoxText.includes("Autopilot idle session") && apBoxText.includes("next nudge"),
+        apBoxText);
+  check("autopilot-only project keeps + Assign in header", await apPage.locator("#dwSlide h2 .btn.sm[data-assign=ap]").count() === 1);
+  await apPage.close();
+  const gonePage = await open(viewport, "apgone");
+  const goneText = await gonePage.textContent("#dwSlide .side-list");
+  check("a gone autopilot session warns instead of claiming it drives the project",
+        goneText.includes("Autopilot session is gone: nothing will move") && !goneText.includes("drives this session"), goneText);
+  await gonePage.close();
+
   // ---- project ds: empty Agents box, New agent ----
   let page = await open(viewport, "ds");
   check("empty state + primary button", await page.locator("#dwSlide .as-empty [data-assign]").count() === 1);
+  check("empty state warns nothing will move", (await page.textContent("#dwSlide .as-empty")).includes("nothing will move"));
   await page.screenshot({ path: `${outDir}/assign-${name}-1-empty.png` });
   await page.click("#dwSlide [data-assign=ds]");
   await page.waitForSelector("#assignDrawer[open] #asBrief");

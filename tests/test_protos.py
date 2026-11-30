@@ -193,7 +193,7 @@ class ProtoServeTest(unittest.TestCase):
 
     def test_page_links_carry_the_file_token_not_the_key(self):
         self._add()
-        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [])), \
+        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [], [], None)), \
              mock.patch.object(build, "skills_data", return_value=[]), \
              mock.patch.object(sources, "prs_for", return_value={}), \
              mock.patch.object(t3, "thread_handles", return_value={}):
@@ -306,7 +306,7 @@ class ProtoBuildTest(unittest.TestCase):
         with mock.patch("sys.stdout"):
             cli.main(["product", "set", "shop", "--name", "Shop"])
         store.write_text("protos.json", "{corrupt")
-        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [])), \
+        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [], [], None)), \
              mock.patch.object(build, "skills_data", return_value=[]), \
              mock.patch.object(sources, "prs_for", return_value={}), \
              mock.patch.object(t3, "thread_handles", return_value={}):
@@ -326,7 +326,7 @@ class ProtoBuildTest(unittest.TestCase):
         for bad in ("{}", "[null]", '[{"id": "x", "versions": "no"}]', '[{"id": "x", "versions": []}]',
                     '[{"id": "x", "versions": [{"status": "waiting"}]}]'):
             store.write_text("protos.json", bad)
-            with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [])), \
+            with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [], [], None)), \
                  mock.patch.object(build, "skills_data", return_value=[]), \
                  mock.patch.object(sources, "prs_for", return_value={}), \
                  mock.patch.object(t3, "thread_handles", return_value={}):
@@ -342,7 +342,7 @@ class ProtoBuildTest(unittest.TestCase):
             f.write("<!doctype html><p>x</p>")
         with mock.patch("sys.stdout"):
             cli.main(["proto", "add", "--product", "shop", "--feature", "Pay link", "--file", p])
-        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [])), \
+        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [], [], None)), \
              mock.patch.object(build, "skills_data", return_value=[]), \
              mock.patch.object(sources, "prs_for", return_value={}), \
              mock.patch.object(t3, "thread_handles", return_value={}):

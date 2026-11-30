@@ -7,7 +7,7 @@ import unittest
 from datetime import date, datetime, timezone
 from unittest import mock
 
-from factory import cli, serve, sources, store
+from factory import cli, serve, ds_kit, sources, store
 
 
 def run(*argv):
@@ -180,6 +180,31 @@ class StateTest(unittest.TestCase):
         for bad in ("abc", "a#b#c", "#5", "../x#1"):
             self.assertIn("bad PR reference", self.fails("project", "set", "ds", "--pr", bad))
         self.assertEqual([x["id"] for x in self.ok("project", "list")], ["ds"])
+
+    def test_project_park_and_unpark(self):
+        from factory import build
+        self.ok("project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "DS")
+        self.ok("plan", "phase", "ds", "Build", "--total", "2", "--start", "2026-10-01", "--due", "2026-10-10")
+        self.assertIn("--park needs a reason", self.fails("project", "set", "ds", "--park", ""))
+        self.assertIn("--park needs a reason", self.fails("project", "set", "ds", "--park", "   "))
+        p = self.ok("project", "set", "ds", "--park", "Waiting on translation budget")
+        self.assertEqual(p["parked"]["reason"], "Waiting on translation budget")
+        self.assertTrue(p["parked"]["at"])
+        self.assertIn("cannot pass both", self.fails("project", "set", "ds", "--park", "x", "--unpark"))
+        d = build.project_data(store.find_project("ds"), store.products()["bk"], date(2026, 10, 5), [])
+        self.assertEqual(d["parked"], p["parked"])
+        first_at = p["parked"]["at"]
+        p = self.ok("project", "set", "ds", "--park", "New reason")  # editing the reason keeps the park date
+        self.assertEqual((p["parked"]["reason"], p["parked"]["at"]), ("New reason", first_at))
+        p = self.ok("project", "set", "ds", "--unpark")
+        self.assertNotIn("parked", p)
+        self.ok("project", "add", "lp", "--product", "bk", "--kind", "loop", "--name", "LP")
+        self.assertIn("only build projects can be parked", self.fails("project", "set", "lp", "--park", "x"))
+        self.ok("project", "set", "ds", "--park", "x")
+        self.ok("project", "close", "ds")
+        self.assertNotIn("parked", store.find_project("ds"))  # close clears the mark
+        self.assertIn("reopen it before parking", self.fails("project", "set", "ds", "--park", "x"))
+        self.assertIsNone(build.project_data(store.find_project("ds"), store.products()["bk"], date(2026, 10, 5), [])["parked"])
 
     def test_loop(self):
         self.ok("project", "add", "rev", "--product", "bk", "--kind", "loop", "--name", "Revenue")
@@ -399,20 +424,20 @@ class RunLaneTest(unittest.TestCase):
 
     def test_unit_status(self):
         u = lambda k: {"kitStatus": k}  # noqa: E731
-        self.assertEqual(sources.unit_status(u("merged (pr #1081, `e8570d68`)"), []), "merged")
-        self.assertEqual(sources.unit_status(u("done (answered 2026-10-11)"), []), "merged")
-        self.assertEqual(sources.unit_status(u("in review"), []), "in-pr")
-        self.assertEqual(sources.unit_status(u("todo"), [{"state": "OPEN"}]), "in-pr")
+        self.assertEqual(ds_kit.unit_status(u("merged (pr #1081, `e8570d68`)"), []), "merged")
+        self.assertEqual(ds_kit.unit_status(u("done (answered 2026-10-11)"), []), "merged")
+        self.assertEqual(ds_kit.unit_status(u("in review"), []), "in-pr")
+        self.assertEqual(ds_kit.unit_status(u("todo"), [{"state": "OPEN"}]), "in-pr")
 
     def test_kit_history_dates_a_unit_by_the_commit_that_marked_it_merged(self):
         row = lambda st: f"| BASELINE | x | t | 0 | W4 | a | b | c | d | e | {st} |"  # noqa: E731
         cells = {"a1": row("todo"), "b2": row("done (re-capture scheduled 2026-11-09)"), "c3": row("done (again)")}
         text = lambda sha: "## Catalogue\n" + cells[sha] + "\n"  # noqa: E731
         log = "a1 2026-11-01T10:00:00+01:00\nb2 2026-11-08T18:35:00+01:00\nc3 2026-11-10T09:00:00+01:00"
-        with mock.patch.object(sources, "kit_repo", return_value="/r"), mock.patch.object(sources, "kit_ref", return_value="ref"), \
+        with mock.patch.object(ds_kit, "kit_repo", return_value="/r"), mock.patch.object(ds_kit, "kit_ref", return_value="ref"), \
                 mock.patch.object(sources, "run", return_value=log), \
-                mock.patch.object(sources, "show", side_effect=lambda path, sha: text(sha)):
-            hist, done_on = sources.kit_history()
+                mock.patch.object(ds_kit, "show", side_effect=lambda path, sha: text(sha)):
+            hist, done_on = ds_kit.kit_history()
         self.assertEqual(hist, [("2026-11-01", 1), ("2026-11-08", 1), ("2026-11-10", 1)])
         # the commit day, not the planned date inside the cell
         self.assertEqual(done_on, {"BASELINE": "2026-11-08"})
@@ -421,10 +446,10 @@ class RunLaneTest(unittest.TestCase):
         row = lambda st: f"| X9 | x | t | 0 | W1 | a | b | c | d | e | {st} |"  # noqa: E731
         cells = {"a1": row("done"), "b2": row("in progress"), "c3": row("done")}
         log = "a1 2026-11-08T18:35:00+01:00\nb2 2026-11-08T18:42:00+01:00\nc3 2026-11-12T09:00:00+01:00"
-        with mock.patch.object(sources, "kit_repo", return_value="/r"), mock.patch.object(sources, "kit_ref", return_value="ref"), \
+        with mock.patch.object(ds_kit, "kit_repo", return_value="/r"), mock.patch.object(ds_kit, "kit_ref", return_value="ref"), \
                 mock.patch.object(sources, "run", return_value=log), \
-                mock.patch.object(sources, "show", side_effect=lambda path, sha: "## Catalogue\n" + cells[sha] + "\n"):
-            self.assertEqual(sources.kit_history()[1], {"X9": "2026-11-12"})
+                mock.patch.object(ds_kit, "show", side_effect=lambda path, sha: "## Catalogue\n" + cells[sha] + "\n"):
+            self.assertEqual(ds_kit.kit_history()[1], {"X9": "2026-11-12"})
 
     def test_ci_state(self):
         self.assertEqual(sources.ci_of([]), "none")
@@ -433,11 +458,11 @@ class RunLaneTest(unittest.TestCase):
         self.assertEqual(sources.ci_of([{"status": "COMPLETED", "conclusion": "FAILURE"}, {"state": "PENDING"}]), "fail")
 
     def test_week_dates(self):
-        self.assertEqual(sources.week_dates("W1"), (date(2026, 10, 12), date(2026, 10, 23)))  # FAST-TRACK Phase 0
-        self.assertEqual(sources.week_dates("W5"), (date(2026, 10, 26), date(2026, 10, 30)))
-        self.assertEqual(sources.week_dates("end W18")[0], date(2027, 1, 25))
-        self.assertEqual(sources.week_dates("W6 (moved by M1)")[0], date(2026, 11, 2))
-        self.assertIsNone(sources.week_dates("conditional"))
+        self.assertEqual(ds_kit.week_dates("W1"), (date(2026, 10, 12), date(2026, 10, 23)))  # FAST-TRACK Phase 0
+        self.assertEqual(ds_kit.week_dates("W5"), (date(2026, 10, 26), date(2026, 10, 30)))
+        self.assertEqual(ds_kit.week_dates("end W18")[0], date(2027, 1, 25))
+        self.assertEqual(ds_kit.week_dates("W6 (moved by M1)")[0], date(2026, 11, 2))
+        self.assertIsNone(ds_kit.week_dates("conditional"))
 
 
 class DevCheckoutGuardTest(unittest.TestCase):
@@ -485,6 +510,388 @@ class DevCheckoutGuardTest(unittest.TestCase):
             with mock.patch("factory.store.LIVE_PATH", parent_dir):
                 with self.assertRaises(store.FactoryError):
                     store.home()
+
+
+class TokensCostCliTest(unittest.TestCase):
+    def test_tokens_cost_table_and_json(self):
+        with tempfile.TemporaryDirectory() as d:
+            mock_projects = [
+                {
+                    "id": "proj-auth",
+                    "name": "Auth Service",
+                    "kind": "build",
+                    "prs": ["repo#101"],
+                    "phases": [{"name": "P1", "merged": 1, "total": 2, "prs": [["repo#101", 1]]}],
+                }
+            ]
+            mock_cost_data = {
+                "summary": {
+                    "totalTokens": 1000000,
+                    "totalTokensFormatted": "1.0M",
+                    "totalCostUsd": 10.0,
+                    "totalCostEur": 9.2,
+                    "totalMergedPrs": 1,
+                    "totalCompletedUnits": 1,
+                    "totalCompletedGoals": 1,
+                    "costPerMergedPr": 10.0,
+                    "costPerUnit": 10.0,
+                    "costPerGoal": 10.0,
+                    "eurUsdRate": 0.92,
+                },
+                "projects": [
+                    {
+                        "id": "proj-auth",
+                        "name": "Auth Service",
+                        "units": "1 / 2",
+                        "completedUnits": 1,
+                        "totalUnits": 2,
+                        "prs": 1,
+                        "mergedPrs": 1,
+                        "tokens": 1000000,
+                        "tokensFormatted": "1.0M",
+                        "costUsd": 10.0,
+                        "costEur": 9.2,
+                        "costPr": 10.0,
+                        "costUnit": 10.0,
+                        "costGoal": 10.0,
+                        "costPerMergedPr": 10.0,
+                        "costPerUnit": 10.0,
+                        "costPerGoal": 10.0,
+                        "completedGoals": 1,
+                    }
+                ],
+            }
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}), \
+                 mock.patch("factory.store.projects", return_value=mock_projects), \
+                 mock.patch("factory.tokens.compute_project_costs", return_value=mock_cost_data):
+                # Table output
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["tokens", "cost"])
+                self.assertEqual(code, 0)
+                out = buf.getvalue()
+                self.assertIn("proj-auth", out)
+                self.assertIn("1 / 2", out)
+                self.assertIn("$10.00", out)
+
+                # JSON output
+                buf_json = io.StringIO()
+                with contextlib.redirect_stdout(buf_json):
+                    code = cli.main(["tokens", "cost", "--json"])
+                self.assertEqual(code, 0)
+                parsed = json.loads(buf_json.getvalue())
+                self.assertIn("summary", parsed)
+                self.assertEqual(parsed["summary"]["totalCostUsd"], 10.0)
+
+                # Metrics alias
+                buf_metrics = io.StringIO()
+                with contextlib.redirect_stdout(buf_metrics):
+                    code = cli.main(["metrics", "cost", "--json"])
+                self.assertEqual(code, 0)
+                parsed_metrics = json.loads(buf_metrics.getvalue())
+                self.assertEqual(parsed_metrics["summary"]["totalTokens"], 1000000)
+
+    def test_tokens_cost_filter_project_not_found(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}), \
+                 mock.patch("factory.store.projects", return_value=[]):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(["tokens", "cost", "--project", "nonexistent"])
+                self.assertEqual(code, 1)
+                self.assertIn("project 'nonexistent' not found", err.getvalue())
+
+
+class EffortCliTest(unittest.TestCase):
+    def test_effort_pool_get_default(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "pool"])
+                self.assertEqual(code, 0)
+                self.assertIn("12 agents", buf.getvalue())
+
+                buf_json = io.StringIO()
+                with contextlib.redirect_stdout(buf_json):
+                    code = cli.main(["effort", "pool", "--json"])
+                self.assertEqual(code, 0)
+                data = json.loads(buf_json.getvalue())
+                self.assertEqual(data["pool"], 12)
+                self.assertIsNone(data["warning"])
+
+    def test_effort_pool_set(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "pool", "16"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: agent pool set to 16", buf.getvalue())
+
+                buf_read = io.StringIO()
+                with contextlib.redirect_stdout(buf_read):
+                    code = cli.main(["effort", "pool"])
+                self.assertEqual(code, 0)
+                self.assertIn("16 agents", buf_read.getvalue())
+
+    def test_effort_pool_set_with_warning(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "pool", "20"])
+                self.assertEqual(code, 0)
+                out = buf.getvalue()
+                self.assertIn("ok: agent pool set to 20", out)
+                self.assertIn("Above 18 agents", out)
+
+                buf_json = io.StringIO()
+                with contextlib.redirect_stdout(buf_json):
+                    code = cli.main(["effort", "pool", "--json"])
+                self.assertEqual(code, 0)
+                data = json.loads(buf_json.getvalue())
+                self.assertEqual(data["pool"], 20)
+                self.assertIn("Above 18 agents", data["warning"])
+
+    def test_effort_pool_set_invalid(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(["effort", "pool", "1"])
+                self.assertEqual(code, 1)
+                self.assertIn("at least 2 agents", err.getvalue())
+
+                err2 = io.StringIO()
+                with contextlib.redirect_stderr(err2):
+                    code = cli.main(["effort", "pool", "35"])
+                self.assertEqual(code, 1)
+                self.assertIn("cannot exceed 30 agents", err2.getvalue())
+
+    def test_effort_level_and_levels(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                # Get default level
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "level", "my-project"])
+                self.assertEqual(code, 0)
+                self.assertIn("my-project: level 1", buf.getvalue())
+
+                # Set level 3
+                buf_set = io.StringIO()
+                with contextlib.redirect_stdout(buf_set):
+                    code = cli.main(["effort", "level", "my-project", "3"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: my-project effort level set to 3", buf_set.getvalue())
+
+                # Verify get returns 3
+                buf_get = io.StringIO()
+                with contextlib.redirect_stdout(buf_get):
+                    code = cli.main(["effort", "level", "my-project"])
+                self.assertEqual(code, 0)
+                self.assertIn("my-project: level 3", buf_get.getvalue())
+
+                # Set level 0 (paused)
+                buf_pause = io.StringIO()
+                with contextlib.redirect_stdout(buf_pause):
+                    code = cli.main(["effort", "level", "my-project", "0"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: my-project paused (level 0)", buf_pause.getvalue())
+
+                # List levels
+                buf_list = io.StringIO()
+                with contextlib.redirect_stdout(buf_list):
+                    code = cli.main(["effort", "levels"])
+                self.assertEqual(code, 0)
+                self.assertIn("my-project", buf_list.getvalue())
+
+                # Invalid level
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(["effort", "level", "my-project", "8"])
+                self.assertEqual(code, 1)
+                self.assertIn("level must be an integer between 0 and 5", err.getvalue())
+
+    def test_effort_reviewer_and_assign(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                # List reviewers
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "reviewer", "list"])
+                self.assertEqual(code, 0)
+                self.assertIn("You", buf.getvalue())
+                self.assertIn("Alex", buf.getvalue())
+
+                # Add reviewer
+                buf_add = io.StringIO()
+                with contextlib.redirect_stdout(buf_add):
+                    code = cli.main(["effort", "reviewer", "add", "Sam", "--rate", "5"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: added reviewer Sam", buf_add.getvalue())
+
+                # Rate update
+                buf_rate = io.StringIO()
+                with contextlib.redirect_stdout(buf_rate):
+                    code = cli.main(["effort", "reviewer", "rate", "sam", "--rate", "7"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: reviewer sam capacity set to 7", buf_rate.getvalue())
+
+                # Show current reviewer assignment
+                buf_show = io.StringIO()
+                with contextlib.redirect_stdout(buf_show):
+                    code = cli.main(["effort", "assign", "my-project"])
+                self.assertEqual(code, 0)
+                self.assertIn("my-project: reviewer you (You)", buf_show.getvalue())
+
+                # Assign reviewer to project
+                buf_assign = io.StringIO()
+                with contextlib.redirect_stdout(buf_assign):
+                    code = cli.main(["effort", "assign", "my-project", "sam"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: my-project assigned to reviewer sam", buf_assign.getvalue())
+
+                # Reviewer workload
+                buf_workload = io.StringIO()
+                with contextlib.redirect_stdout(buf_workload):
+                    code = cli.main(["effort", "reviewer", "workload"])
+                self.assertEqual(code, 0)
+                self.assertIn("REVIEWS/DAY" if "REVIEWS/DAY" in buf_workload.getvalue() else "RATE", buf_workload.getvalue())
+
+                # Remove reviewer
+                buf_rm = io.StringIO()
+                with contextlib.redirect_stdout(buf_rm):
+                    code = cli.main(["effort", "reviewer", "remove", "sam"])
+                self.assertEqual(code, 0)
+                self.assertIn("ok: removed reviewer sam", buf_rm.getvalue())
+
+                # Removing default reviewer 'you' fails
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(["effort", "reviewer", "remove", "you"])
+                self.assertEqual(code, 1)
+                self.assertIn("cannot remove default reviewer 'you'", err.getvalue())
+
+    def test_effort_allocation_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "allocation"])
+                self.assertEqual(code, 0)
+                self.assertIn("Pool: 12 agents", buf.getvalue())
+
+    def test_effort_dates_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                # Setup a test project with phases and history
+                product_dir = os.path.join(d, "products", "myprod", "projects")
+                os.makedirs(product_dir, exist_ok=True)
+                proj_data = {
+                    "id": "proj-cli",
+                    "name": "CLI Project",
+                    "product": "myprod",
+                    "kind": "build",
+                    "total": 10,
+                    "merged": 2,
+                    "phases": [
+                        {"name": "P1", "total": 5, "merged": 2, "start": "2028-05-01", "due": "2028-05-15"},
+                        {"name": "P2", "total": 5, "merged": 0, "start": "2028-05-15", "due": "2028-06-01"},
+                    ],
+                    "history": {
+                        "2028-05-01": [10, 1],
+                        "2028-05-08": [10, 2],
+                    }
+                }
+                with open(os.path.join(product_dir, "proj-cli.json"), "w") as f:
+                    json.dump(proj_data, f)
+
+                # Show all dates table
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "dates"])
+                self.assertEqual(code, 0)
+                self.assertIn("proj-cli", buf.getvalue())
+
+                # Show single project dates
+                buf_single = io.StringIO()
+                with contextlib.redirect_stdout(buf_single):
+                    code = cli.main(["effort", "dates", "proj-cli"])
+                self.assertEqual(code, 0)
+                out = buf_single.getvalue()
+                self.assertIn("Project: proj-cli", out)
+                self.assertIn("Recalculated delivery:", out)
+                self.assertIn("PHASE", out)
+
+                # Apply dates without project errors
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(["effort", "dates", "--apply"])
+                self.assertEqual(code, 1)
+                self.assertIn("project is required with --apply", err.getvalue())
+
+                # Apply dates with project succeeds
+                buf_apply = io.StringIO()
+                with contextlib.redirect_stdout(buf_apply):
+                    code = cli.main(["effort", "dates", "proj-cli", "--apply"])
+                self.assertEqual(code, 0)
+                self.assertIn("applied recalculated delivery dates to proj-cli", buf_apply.getvalue())
+
+    def test_effort_split_and_allocation_single_project_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                product_dir = os.path.join(d, "products", "myprod", "projects")
+                os.makedirs(product_dir, exist_ok=True)
+                proj_data = {
+                    "id": "proj-split-cli",
+                    "name": "Split CLI Project",
+                    "product": "myprod",
+                    "kind": "build",
+                    "total": 10,
+                    "merged": 2,
+                    "phases": [
+                        {"name": "P1", "total": 10, "merged": 2, "due": "2028-09-01"},
+                    ],
+                }
+                with open(os.path.join(product_dir, "proj-split-cli.json"), "w") as f:
+                    json.dump(proj_data, f)
+
+                # Show all split table
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["effort", "split"])
+                self.assertEqual(code, 0)
+                self.assertIn("proj-split-cli", buf.getvalue())
+                self.assertIn("Pool:", buf.getvalue())
+
+                # Show single project split
+                buf_single = io.StringIO()
+                with contextlib.redirect_stdout(buf_single):
+                    code = cli.main(["effort", "split", "proj-split-cli"])
+                self.assertEqual(code, 0)
+                out = buf_single.getvalue()
+                self.assertIn("Project:    proj-split-cli", out)
+                self.assertIn("Workers:    ", out)
+
+                # Show single project split --json
+                buf_json = io.StringIO()
+                with contextlib.redirect_stdout(buf_json):
+                    code = cli.main(["effort", "split", "proj-split-cli", "--json"])
+                self.assertEqual(code, 0)
+                data = json.loads(buf_json.getvalue())
+                self.assertEqual(data["project"], "proj-split-cli")
+                self.assertIn("workers", data)
+                self.assertIn("eff", data)
+
+                # Single project allocation
+                buf_alloc = io.StringIO()
+                with contextlib.redirect_stdout(buf_alloc):
+                    code = cli.main(["effort", "allocation", "proj-split-cli"])
+                self.assertEqual(code, 0)
+                self.assertIn("Project:    proj-split-cli", buf_alloc.getvalue())
+
 
 
 if __name__ == "__main__":

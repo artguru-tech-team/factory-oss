@@ -83,11 +83,19 @@ and a key shared only between that product and the suggest service (one key per 
 secret store, never in config or code).
 
 - Standalone office page: "Sign in with <product>" opens the product's
-  `/office-vote-token?return=<office url>`. The product asks its user to log in if needed, then redirects
-  back with the token in the URL fragment. The page keeps it in memory and in `sessionStorage`.
+  `/office-vote-token?return=<office url>`. The office finds that URL in the public feed
+  (`products[key].voteUrl`, config `office.voteUrl.<product>`, https only). The product asks its user
+  to log in if needed, then redirects back with the token in the URL fragment. The page keeps it in
+  memory and in `sessionStorage`.
 - Office framed on the product's own site: the parent page sends the same token to the frame with
   `postMessage` (origin-checked on both sides), so a logged-in user votes without another login.
 - Token life 1 hour. `exp` is Unix seconds (integer or decimal). The service checks signature, product, expiry, then derives `account_hash`.
+- Sign-in return check (added 2026-11-26 from the review of the office client): the office stores a
+  random `state` value in `sessionStorage` before redirecting and accepts the returned token only when
+  the product echoes it back as `#suggest-state=` in the fragment, so a link carrying someone else's
+  token does not sign its visitor in. The product validates `return` against the office's public
+  address (never an open redirect: the token would leak in the fragment) and echoes `state` only when
+  it matches `[A-Za-z0-9_-]{16,128}` (so it cannot smuggle characters into the fragment or headers).
 
 This needs one small change in each product (an endpoint that signs the token), one PR per product
 repository.

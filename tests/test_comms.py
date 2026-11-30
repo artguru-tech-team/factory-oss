@@ -1017,6 +1017,173 @@ class CommsRound1Test(unittest.TestCase):
         self.assertEqual(comms.due("app", now=datetime(2026, 11, 27, 11, tzinfo=TUNIS))[0]["recap"], [])
 
 
+class CommsFeatureEmailsOffTest(unittest.TestCase):
+    """feature_emails off: big PRs get no email of their own and go in the Friday digest."""
+
+    setUp_base = CommsTest.setUp
+    tearDown = CommsTest.tearDown
+    _gh = CommsRegressionTest._gh
+    _ship = CommsRegressionTest._ship
+    _draft = CommsRegressionTest._draft
+    _send_digest = CommsRound1Test._send_digest
+    FRI = CommsRound1Test.FRI
+
+    def setUp(self):
+        self.setUp_base()
+        with store.lock():
+            r = release.release()
+            r["products"]["app"]["comms"]["feature_emails"] = False
+            release.save_release(r)
+        self._gh({5: {"number": 5, "title": "feat: big", "body": "", "labels": {"nodes": [{"name": "big"}]}},
+                  6: {"number": 6, "title": "fix: small", "body": "", "labels": {"nodes": []}}})
+
+    def test_big_pr_gets_no_feature_job_and_joins_the_digest(self):
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 11, 12, tzinfo=TUNIS)), [])
+        w = comms.window("app", now=datetime(2026, 11, 11, 12, tzinfo=TUNIS))
+        self.assertEqual(([p["n"] for p in w["pending"]], w["big_pending"]), ([5, 6], []))
+        [job] = comms.due("app", now=self.FRI)
+        self.assertEqual((job["kind"], [p["n"] for p in job["prs"]]), ("digest", [5, 6]))
+
+    def test_digest_with_a_big_pr_waits_for_approval_after_the_first_send(self):
+        self._ship([6], "2026-11-10T09:00:00Z")
+        self._send_digest("d-app-2026-11-13", [6], self.FRI)  # first send: approval either way
+        self._gh({5: {"number": 5, "title": "feat: big", "body": "", "labels": {"nodes": [{"name": "big"}]}},
+                  6: {"number": 6, "title": "fix: small", "body": "", "labels": {"nodes": []}},
+                  7: {"number": 7, "title": "fix: next", "body": "", "labels": {"nodes": []}}})
+        self._ship([5, 7], "2026-11-17T09:00:00Z")
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        comms.save_draft("d-app-2026-11-20", self._draft([7]), now=fri2)  # leaves #5 out: still approval
+        self.assertEqual(comms.comms()["jobs"]["d-app-2026-11-20"]["status"], "needs-approval")
+        comms.save_draft("d-app-2026-11-20", self._draft([5, 7]), now=fri2)
+        self.assertEqual(comms.comms()["jobs"]["d-app-2026-11-20"]["status"], "needs-approval")
+
+    def test_digest_of_small_prs_only_is_ready_after_the_first_send(self):
+        self._ship([6], "2026-11-10T09:00:00Z")
+        self._send_digest("d-app-2026-11-13", [6], self.FRI)
+        self._gh({7: {"number": 7, "title": "fix: next", "body": "", "labels": {"nodes": []}}})
+        self._ship([7], "2026-11-17T09:00:00Z")
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        comms.save_draft("d-app-2026-11-20", self._draft([7]), now=fri2)
+        self.assertEqual(comms.comms()["jobs"]["d-app-2026-11-20"]["status"], "ready")
+
+    def _flag(self, on):
+        with store.lock():
+            r = release.release()
+            r["products"]["app"]["comms"]["feature_emails"] = on
+            release.save_release(r)
+
+    def test_feature_job_skipped_after_a_digest_was_cut_goes_in_the_next_digest(self):
+        self._flag(True)
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        mon = datetime(2026, 11, 11, 12, tzinfo=TUNIS)
+        comms.save_draft("f-app-5", self._draft([5]), now=mon)
+        self._flag(False)
+        self._send_digest("d-app-2026-11-13", [6], self.FRI)  # #5 still held by its open feature job
+        decide_now("f-app-5", "skip", now=datetime(2026, 11, 16, 12, tzinfo=TUNIS))
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        self.assertEqual([(j["id"], [p["n"] for p in j["prs"]]) for j in comms.due("app", now=fri2)],
+                         [("d-app-2026-11-20", [5])])
+        self._send_digest("d-app-2026-11-20", [5], fri2)
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 27, 11, tzinfo=TUNIS)), [])  # once
+
+    def _skipped_feature_then(self):
+        self._flag(True)
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        comms.save_draft("f-app-5", self._draft([5]), now=datetime(2026, 11, 11, 12, tzinfo=TUNIS))
+        self._flag(False)
+        self._send_digest("d-app-2026-11-13", [6], self.FRI)
+        decide_now("f-app-5", "skip", now=datetime(2026, 11, 16, 12, tzinfo=TUNIS))
+
+    def test_a_skipped_digest_settles_a_released_pr(self):
+        self._skipped_feature_then()
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        [job] = comms.due("app", now=fri2)
+        comms.save_draft(job["id"], self._draft([5]), now=fri2)
+        decide_now(job["id"], "skip", now=fri2)
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 27, 11, tzinfo=TUNIS)), [])
+
+    def test_a_sent_digest_that_leaves_a_released_pr_out_settles_it(self):
+        self._skipped_feature_then()
+        self._gh({5: {"number": 5, "title": "feat: big", "body": "", "labels": {"nodes": [{"name": "big"}]}},
+                  6: {"number": 6, "title": "fix: small", "body": "", "labels": {"nodes": []}},
+                  7: {"number": 7, "title": "fix: next", "body": "", "labels": {"nodes": []}}})
+        self._ship([7], "2026-11-17T09:00:00Z")
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        self._send_digest("d-app-2026-11-20", [7], fri2)  # the owner approved a draft without #5
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 27, 11, tzinfo=TUNIS)), [])
+
+    def test_skipping_a_leftover_deferred_feature_job_does_not_repeat_its_pr(self):
+        self._flag(True)
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        comms.save_draft("f-app-5", dict(self._draft([5]), defer={"5": "2026-11-18"}),
+                         now=datetime(2026, 11, 11, 12, tzinfo=TUNIS))
+        self._flag(False)
+        self._send_digest("d-app-2026-11-13", [6], self.FRI)
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        self.assertEqual([p["n"] for p in comms.due("app", now=fri2)[0]["prs"]], [5])
+        self._send_digest("d-app-2026-11-20", [5], fri2)
+        decide_now("f-app-5", "skip", now=datetime(2026, 11, 23, 12, tzinfo=TUNIS))
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 27, 11, tzinfo=TUNIS)), [])
+
+    def test_turning_feature_emails_back_on_does_not_repeat_a_digest(self):
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        self._send_digest("d-app-2026-11-13", [5, 6], self.FRI)
+        self._flag(True)
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 16, 12, tzinfo=TUNIS)), [])
+        self.assertEqual(comms.window("app", now=datetime(2026, 11, 16, 12, tzinfo=TUNIS))["big_pending"], [])
+
+    def test_flag_on_a_pr_no_longer_big_with_an_open_feature_job_stays_in_the_digest(self):
+        self._flag(True)
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        comms.save_draft("f-app-5", self._draft([5]), now=datetime(2026, 11, 11, 12, tzinfo=TUNIS))
+        with store.lock():  # the big label is removed and the changelog refreshed
+            c = comms.comms()
+            for entry in c["changelogs"].values():
+                for it in entry["items"]:
+                    if it["n"] == 5:
+                        it["big"] = False
+            comms.save_comms(c)
+        self.assertEqual([p["n"] for p in comms.due("app", now=self.FRI)[-1]["prs"]], [5, 6])
+
+    def test_flag_on_recap_of_a_sent_feature_does_not_need_approval(self):
+        with store.lock():
+            r = release.release()
+            r["products"]["app"]["comms"]["feature_emails"] = True
+            release.save_release(r)
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        self._send_digest("d-app-2026-11-13", [6], self.FRI)
+        mon = datetime(2026, 11, 16, 12, tzinfo=TUNIS)
+        comms.save_draft("f-app-5", self._draft([5]), now=mon)
+        decide_now("f-app-5", "send", now=mon)
+        comms.sent("f-app-5", 5, now=mon)
+        self._gh({5: {"number": 5, "title": "feat: big", "body": "", "labels": {"nodes": [{"name": "big"}]}},
+                  7: {"number": 7, "title": "fix: next", "body": "", "labels": {"nodes": []}}})
+        self._ship([7], "2026-11-17T09:00:00Z")
+        fri2 = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        comms.save_draft("d-app-2026-11-20", self._draft([5, 7]), now=fri2)  # cites the recap of #5
+        self.assertEqual(comms.comms()["jobs"]["d-app-2026-11-20"]["status"], "ready")
+
+    def test_open_feature_job_keeps_its_pr_and_a_skipped_one_releases_it(self):
+        with store.lock():  # a feature job drafted while feature emails were still on
+            r = release.release()
+            r["products"]["app"]["comms"]["feature_emails"] = True
+            release.save_release(r)
+        self._ship([5, 6], "2026-11-10T09:00:00Z")
+        mon = datetime(2026, 11, 11, 12, tzinfo=TUNIS)
+        comms.save_draft("f-app-5", self._draft([5]), now=mon)
+        with store.lock():
+            r = release.release()
+            r["products"]["app"]["comms"]["feature_emails"] = False
+            release.save_release(r)
+        self.assertEqual([j["id"] for j in comms.due("app", now=mon)], ["f-app-5"])
+        self.assertEqual(comms.window("app", now=mon)["big_pending"], [{"n": 5, "title": "feat: big"}])
+        self.assertEqual([p["n"] for p in comms.due("app", now=self.FRI)[-1]["prs"]], [6])
+        decide_now("f-app-5", "skip", now=mon)
+        self.assertEqual([(j["id"], [p["n"] for p in j["prs"]]) for j in comms.due("app", now=self.FRI)],
+                         [("d-app-2026-11-13", [5, 6])])
+
+
 class CommsRound2Test(unittest.TestCase):
     """Review round 2 fixes."""
 
@@ -1637,7 +1804,13 @@ class CommsProductConfigTest(unittest.TestCase):
         self.assertEqual(p["flow_label"], "develop → main · 07:30")
         self.assertEqual(p["comms"], {"langs": ["fr", "en"], "audiences": ["users"], "internal_scopes": ["ops2"]})
         self.assertEqual(comms.comms_products(), {"alpha": {"langs": ["fr", "en"], "audiences": ["users"],
-                                                            "internal_scopes": {"ops2"}}})
+                                                            "internal_scopes": {"ops2"}, "feature_emails": True}})
+        self.add("set", "alpha", "--comms-feature-emails", "off")
+        self.assertIs(release.release()["products"]["alpha"]["comms"]["feature_emails"], False)
+        self.assertIs(comms.comms_cfg("alpha")["feature_emails"], False)
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertNotEqual(cli.main(["release", "product", "set", "zeta", "--comms-feature-emails", "off"]), 0)
+        self.assertNotIn("comms", release.release()["products"]["zeta"])
         self.assertEqual(list(release.release()["products"]), ["zeta", "alpha"])
         self.assertEqual(comms.product_name("alpha"), "Alpha One")
 
@@ -1647,6 +1820,16 @@ class CommsProductConfigTest(unittest.TestCase):
         self.assertIsNone(comms.comms_cfg("plain"))
         self.assertEqual(comms.product_name("plain"), "Plain")
         self.assertEqual(comms.due("plain"), [])
+
+    def test_a_passed_release_dict_never_reads_the_disk(self):
+        rel = {"products": {
+            "app": {"comms": {"langs": ["en"], "audiences": ["users"], "internal_scopes": ["ops"], "feature_emails": False}},
+            "plain": {}}}
+        with mock.patch("factory.comms.release.release", side_effect=AssertionError("read release.json")):
+            self.assertEqual(comms.comms_products(rel), {"app": {"langs": ["en"], "audiences": ["users"],
+                                                                "internal_scopes": {"ops"}, "feature_emails": False}})
+            self.assertIs(comms.comms_cfg("app", rel)["feature_emails"], False)
+            self.assertIsNone(comms.comms_cfg("plain", rel))
 
     def test_bad_color_refused(self):
         self.add("add", "x", "--repo", "o/x", "--flow", "pr", "--project", "x")
@@ -1675,3 +1858,204 @@ class CommsProductConfigTest(unittest.TestCase):
             with self.assertRaises(Exception):
                 comms._load_job("f-web-admin-3", None)
         self.assertEqual(sorted(seen), ["web", "web-admin"])
+
+
+class CommsBundleTest(unittest.TestCase):
+    """comms bundle: several feature jobs announced in one email."""
+
+    setUp = CommsTest.setUp
+    tearDown = CommsTest.tearDown
+    _gh = CommsRegressionTest._gh
+    _ship = CommsRegressionTest._ship
+    _draft = CommsRegressionTest._draft
+    _send_digest = CommsRound1Test._send_digest
+    MON = datetime(2026, 11, 16, 12, tzinfo=TUNIS)
+
+    def _big(self, *ns):
+        self._gh({n: {"number": n, "title": f"feat: big {n}", "body": "", "labels": {"nodes": [{"name": "big"}]}}
+                  for n in ns} | {9: {"number": 9, "title": "fix: small", "body": "", "labels": {"nodes": []}}})
+
+    def _inbox_ids(self):
+        return {x["id"] for x in store.inbox()["items"]}
+
+    def test_bundle_folds_prs_and_resets_the_primary(self):
+        self._big(5, 6, 7)
+        self._ship([5, 6, 7], "2026-11-16T09:00:00Z")
+        with self.assertRaises(CommsValidationError):
+            comms.save_draft("f-app-5", self._draft([5, 6]), now=self.MON)  # #6 is not in f-app-5 yet
+        first = comms.save_draft("f-app-5", self._draft([5]), now=self.MON)
+        other = comms.save_draft("f-app-6", self._draft([6]), now=self.MON)
+        self.assertEqual(first["status"], "needs-approval")
+        job = comms.bundle("f-app-5", ["f-app-7", "f-app-6"], now=self.MON)
+        self.assertEqual([comms._pr_num(p) for p in job["prs"]], [5, 6, 7])
+        self.assertIsNone(job["status"])
+        self.assertNotIn("draft", job)
+        self.assertEqual(job["bundled_from"], ["f-app-7", "f-app-6"])
+        open_asks = self._inbox_ids()
+        self.assertNotIn(first["ask_id"], open_asks)
+        self.assertNotIn(other["ask_id"], open_asks)
+        due = comms.due("app", now=self.MON)
+        self.assertEqual([j["id"] for j in due], ["f-app-5"])
+        stored = comms.comms()["jobs"]
+        self.assertEqual((stored["f-app-6"]["status"], stored["f-app-6"]["bundled_into"], stored["f-app-6"]["prs"]),
+                         ("bundled", "f-app-5", []))
+        again = comms.save_draft("f-app-5", self._draft([5, 6, 7]), now=self.MON)
+        self.assertEqual(again["status"], "needs-approval")
+        with self.assertRaises(CommsValidationError):
+            comms.save_draft("f-app-6", self._draft([6]), now=self.MON)
+
+    def test_a_ready_primary_needs_a_new_approval(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.save_draft("f-app-5", self._draft([5]), now=self.MON)
+        decide_now("f-app-5", "send", now=self.MON)
+        self.assertEqual(comms.comms()["jobs"]["f-app-5"]["status"], "ready")
+        with self.assertRaises(CommsValidationError):
+            comms.bundle("f-app-5", ["f-app-6"], now=self.MON)  # approved: may be sending now
+        comms.bundle("f-app-5", ["f-app-6"], revoke=True, now=self.MON)
+        self.assertFalse(comms.check("f-app-5", now=self.MON)["ok"])
+        with self.assertRaises(FactoryError):
+            comms.sent("f-app-5", 3, now=self.MON)
+
+    def test_bundle_refusals(self):
+        self._big(5, 6)
+        self._ship([5, 6, 9], "2026-11-13T07:00:00Z")
+        fri = datetime(2026, 11, 13, 11, tzinfo=TUNIS)
+        for primary, others in [("f-app-5", []), ("f-app-5", ["f-app-5"]), ("f-app-5", ["f-app-6", "f-app-6"]),
+                                ("f-app-5", ["d-app-2026-11-13"]), ("f-app-5", ["f-web-6"]), ("f-app-5", ["f-app-9"])]:
+            with self.assertRaises(CommsValidationError, msg=f"{primary} {others}"):
+                comms.bundle(primary, others, now=fri)
+        comms.bundle("f-app-5", ["f-app-6"], now=fri)
+        with self.assertRaises(CommsValidationError):
+            comms.bundle("f-app-6", ["f-app-5"], now=fri)  # f-app-6 is bundled now
+
+    def test_digest_recaps_every_bundled_pr_once(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        comms.save_draft("f-app-5", self._draft([5, 6]), now=self.MON)
+        decide_now("f-app-5", "send", now=self.MON)
+        comms.sent("f-app-5", 4, now=self.MON)
+        self.assertEqual(comms.due("app", now=self.MON), [])
+        fri = datetime(2026, 11, 20, 11, tzinfo=TUNIS)
+        job = comms.due("app", now=fri)[0]
+        self.assertEqual(sorted(p["n"] for p in job["recap"]), [5, 6])
+
+    def test_cli_bundle(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        out = io.StringIO()
+        with mock.patch.object(release, "_now_utc", lambda now=None: self.MON.astimezone(timezone.utc)), \
+                contextlib.redirect_stdout(out):
+            rc = cli.main(["comms", "bundle", "f-app-5", "--with", "f-app-6"])
+        self.assertIn(rc, (0, None))
+        self.assertIn("bundled f-app-6 into f-app-5: PRs #5, #6", out.getvalue())
+
+    def test_bundle_stays_due_when_its_own_pr_is_rolled_back(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        release.record("app", "rolled-back", prs=[5], now=datetime(2026, 11, 16, 10, tzinfo=timezone.utc))
+        due = comms.due("app", now=self.MON)
+        self.assertEqual([(j["id"], [comms._pr_num(p) for p in j["prs"]]) for j in due], [("f-app-5", [6])])
+        comms.save_draft("f-app-5", self._draft([6]), now=self.MON)
+        decide_now("f-app-5", "send", now=self.MON)
+        self.assertTrue(comms.check("f-app-5", now=self.MON)["ok"])
+        comms.sent("f-app-5", 2, now=self.MON)
+        self.assertEqual(comms.due("app", now=self.MON), [])
+
+    def test_a_sent_bundle_is_not_announced_again_after_a_rollback(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        comms.save_draft("f-app-5", self._draft([5, 6]), now=self.MON)
+        decide_now("f-app-5", "send", now=self.MON)
+        comms.sent("f-app-5", 2, now=self.MON)
+        release.record("app", "rolled-back", prs=[5], now=datetime(2026, 11, 16, 13, tzinfo=timezone.utc))
+        self.assertEqual(comms.due("app", now=self.MON), [])
+
+    def test_a_bundle_landing_while_deferring_wins(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        real, fired = comms._load_job, []
+
+        def load_then_bundle(job_id, now):
+            job = real(job_id, now)
+            if not fired:
+                fired.append(1)
+                comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+            return job
+        with mock.patch.object(comms, "_load_job", load_then_bundle):
+            with self.assertRaises(CommsValidationError):
+                comms.save_draft("f-app-5", {**self._draft([5]), "defer": {"5": "2026-12-01"}}, now=self.MON)
+        self.assertEqual(comms.comms()["jobs"]["f-app-5"]["bundled_from"], ["f-app-6"])
+
+    def test_a_bundle_cannot_be_deferred(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        with self.assertRaises(CommsValidationError):
+            comms.save_draft("f-app-5", {**self._draft([5]), "defer": {"6": "2026-12-01"}}, now=self.MON)
+
+    def test_a_bundle_landing_while_drafting_wins(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        real = store.add_ask_item
+
+        def ask_then_bundle(**kw):
+            ask_id = real(**kw)
+            comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+            return ask_id
+        with mock.patch.object(store, "add_ask_item", ask_then_bundle):
+            with self.assertRaises(CommsValidationError):
+                comms.save_draft("f-app-5", self._draft([5]), now=self.MON)
+        job = comms.comms()["jobs"]["f-app-5"]
+        self.assertEqual((job["bundled_from"], job["status"]), (["f-app-6"], None))
+        self.assertEqual(store.inbox()["items"], [])
+
+    def _send(self, job_id, prs):
+        comms.save_draft(job_id, self._draft(prs), now=self.MON)
+        decide_now(job_id, "send", now=self.MON)
+        comms.sent(job_id, 2, now=self.MON)
+
+    def test_absorbed_pr_rolled_back_before_the_send_comes_back_when_reshipped(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        release.record("app", "rolled-back", prs=[6], now=datetime(2026, 11, 16, 10, tzinfo=timezone.utc))
+        self._send("f-app-5", [5])
+        self.assertEqual(comms.due("app", now=self.MON), [])
+        self._ship([6], "2026-11-17T09:00:00Z")
+        tue = datetime(2026, 11, 17, 12, tzinfo=TUNIS)
+        due = comms.due("app", now=tue)
+        self.assertEqual([(j["id"], [comms._pr_num(p) for p in j["prs"]]) for j in due], [("f-app-6r2", [6])])
+        self.assertEqual([p["n"] for p in comms.window("app", now=tue)["big_pending"]], [6])
+        comms.save_draft("f-app-6r2", self._draft([6]), now=tue)
+
+    def test_primary_pr_rolled_back_before_the_send_comes_back_when_reshipped(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        release.record("app", "rolled-back", prs=[5], now=datetime(2026, 11, 16, 10, tzinfo=timezone.utc))
+        self.assertEqual([p["n"] for p in comms.window("app", now=self.MON)["big_pending"]], [6])
+        self._send("f-app-5", [6])
+        self._ship([5], "2026-11-17T09:00:00Z")
+        due = comms.due("app", now=datetime(2026, 11, 17, 12, tzinfo=TUNIS))
+        self.assertEqual([(j["id"], [comms._pr_num(p) for p in j["prs"]]) for j in due], [("f-app-5r2", [5])])
+
+    def test_a_sent_single_job_is_not_announced_again_when_reshipped(self):
+        self._big(5)
+        self._ship([5], "2026-11-16T09:00:00Z")
+        self._send("f-app-5", [5])
+        release.record("app", "rolled-back", prs=[5], now=datetime(2026, 11, 16, 13, tzinfo=timezone.utc))
+        self._ship([5], "2026-11-17T09:00:00Z")
+        self.assertEqual(comms.due("app", now=datetime(2026, 11, 17, 12, tzinfo=TUNIS)), [])
+
+    def test_a_bundle_draft_must_cite_every_pr(self):
+        self._big(5, 6)
+        self._ship([5, 6], "2026-11-16T09:00:00Z")
+        comms.bundle("f-app-5", ["f-app-6"], now=self.MON)
+        with self.assertRaises(CommsValidationError) as ctx:
+            comms.save_draft("f-app-5", self._draft([5]), now=self.MON)
+        self.assertIn("#6", str(ctx.exception))
+        self.assertEqual(store.inbox()["items"], [])

@@ -2,12 +2,13 @@ import contextlib
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import build, cli, store, supervisor
+from factory import build, cli, config, fixlane, jobs, pm, relay, store, supervisor, t3
 from factory.store import FactoryError
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
@@ -37,6 +38,7 @@ class Base(unittest.TestCase):
         p = mock.patch.object(supervisor.release, "send_queue_relay", return_value=True)
         self.enqueue = p.start()
         self.addCleanup(p.stop)
+        self.real_ask = store.add_ask_item  # the tests that file a real inbox item re-enable it
         p = mock.patch.object(supervisor.store, "add_ask_item", return_value={"id": "d1"})
         self.ask = p.start()
         self.addCleanup(p.stop)
@@ -104,14 +106,15 @@ class ChecksTest(Base):
     def health(self, p, reported, last="2026-11-10T09:00:00Z"):
         return supervisor.check_health({"now": NOW, "projects": [(p, [{"at": last, "health": reported}])]})
 
-    def test_health_overdue_phase_escalates(self):
+    def test_health_overdue_phase_goes_to_the_drift_agent(self):
         (f,) = self.health(self.project("2026-11-01", 1), "onTrack")
-        self.assertEqual((f["signature"], f["severity"], f["action"]["kind"]), ("feat:health-mismatch", "crit", "escalate"))
+        self.assertEqual((f["signature"], f["severity"], f["action"]), ("feat:health-mismatch", "crit",
+                                                                      {"kind": "agent", "agent": "drift", "project": "feat"}))
         self.assertIn("1 of 4 units", f["evidence"])
 
     def test_health_stale_update_is_recorded_only(self):
         (f,) = self.health(self.project("2026-12-01", 1), "onTrack", last="2026-11-05T09:00:00Z")
-        self.assertEqual((f["severity"], f["action"]), ("warn", {"kind": "record"}))
+        self.assertEqual((f["severity"], f["action"]), ("warn", {"kind": "record", "project": "feat"}))
         self.assertIn("computed atRisk", f["evidence"])
 
     def test_health_matching_or_done_or_unreported_is_quiet(self):
@@ -119,6 +122,68 @@ class ChecksTest(Base):
         self.assertEqual(self.health(self.project("2026-11-01", 1), "offTrack"), [])
         self.assertEqual(self.health(self.project("2026-11-01", 4), "offTrack"), [])
         self.assertEqual(supervisor.check_health({"now": NOW, "projects": [(self.project("2026-11-01", 1), [])]}), [])
+
+    def test_coverage_flags_uncovered_and_off_and_skips_closed_removed_and_enabled(self):
+        p_open = {"id": "a", "kind": "build", "phases": [{"name": "p1", "total": 2, "merged": 1}]}
+        p_off = {"id": "b", "kind": "build", "phases": [{"name": "p1", "total": 2, "merged": 1}]}
+        p_off_hist = {"id": "c", "kind": "build", "phases": [{"name": "p1", "total": 2, "merged": 1}]}
+        p_closed = {"id": "d", "kind": "build", "closedAt": "2026-11-01T00:00:00Z", "phases": []}
+        p_removed = {"id": "e", "kind": "build", "phases": []}
+        p_on = {"id": "f", "kind": "build", "phases": [{"name": "p1", "total": 2, "merged": 1}]}
+        ctx = {
+            "now": NOW,
+            "projects": [(p, []) for p in (p_open, p_off, p_off_hist, p_closed, p_removed, p_on)],
+            "autopilot": {
+                "b": {"thread": "t-b", "enabled": False, "history": []},
+                "c": {"thread": "t-c", "enabled": False, "history": [{"at": "2026-11-08T10:00:00Z", "result": "done"}]},
+                "f": {"thread": "t-f", "enabled": True, "history": []},
+            },
+            "autopilot_removed": ["e"],
+        }
+        got = {f["signature"]: f for f in supervisor.check_coverage(ctx)}
+        self.assertEqual(set(got), {"a:no-autopilot", "b:no-autopilot", "c:no-autopilot"})
+        self.assertEqual((got["a:no-autopilot"]["severity"], got["a:no-autopilot"]["title"],
+                          got["a:no-autopilot"]["evidence"], got["a:no-autopilot"]["action"]),
+                         ("warn", "a: no agent will move it", "no autopilot entry", {"kind": "record", "project": "a"}))
+        self.assertEqual(got["b:no-autopilot"]["evidence"], "autopilot off")
+        self.assertEqual(got["c:no-autopilot"]["evidence"], "autopilot off since 2026-11-08T10:00:00Z")
+        self.assertIn(("coverage", supervisor.check_coverage), supervisor.CHECKS)
+
+        # load_ctx reads autopilot projects + removed, and falls back to {} on corrupt autopilot.json
+        store.save_autopilot({"paused": False, "pausedAt": None, "daily_cap": 12,
+                              "projects": {"a": {"thread": "t1", "goal": "g", "every_hours": 3, "enabled": True, "max_per_day": 4, "history": []}},
+                              "removed": ["e"]})
+        with mock.patch.object(supervisor.shutil, "disk_usage", return_value=mock.Mock(used=1, total=10)):
+            loaded = supervisor.load_ctx(NOW)
+        self.assertIn("a", loaded["autopilot"])
+        self.assertEqual(loaded["autopilot_removed"], ["e"])
+        # a parked project is out of the supervisor's facts: no drift agent, no coverage flag
+        ph = [{"name": "A", "total": 2, "merged": 1, "inPR": 0, "blocked": 0, "start": "2026-10-01", "due": "2026-10-02"}]
+        for pid, extra in (("live", {}), ("pk", {"parked": {"reason": "budget", "at": "2026-11-01T00:00:00Z"}})):
+            store.save_project({"id": pid, "product": "bk", "kind": "build", "name": pid, "phases": ph, **extra})
+        with mock.patch.object(supervisor.shutil, "disk_usage", return_value=mock.Mock(used=1, total=10)):
+            ids = [p["id"] for p, _ in supervisor.load_ctx(NOW)["projects"]]
+        self.assertIn("live", ids)
+        self.assertNotIn("pk", ids)
+        store.write_text("autopilot.json", "{corrupt")
+        with mock.patch.object(supervisor.shutil, "disk_usage", return_value=mock.Mock(used=1, total=10)):
+            loaded_bad = supervisor.load_ctx(NOW)
+        self.assertIsNone(loaded_bad["autopilot"])
+        self.assertEqual(loaded_bad["autopilot_removed"], [])
+        # an unreadable autopilot.json is one finding, not one per project
+        bad = supervisor.check_coverage(dict(ctx, autopilot=None))
+        self.assertEqual([f["signature"] for f in bad], ["coverage:autopilot-unreadable"])
+
+    def test_coverage_flags_an_enabled_entry_whose_session_cannot_be_nudged(self):
+        ph = [{"name": "p1", "total": 2, "merged": 1}]
+        ctx = {"now": NOW, "projects": [({"id": i, "kind": "build", "phases": ph}, []) for i in ("g", "f", "w")],
+               "autopilot": {
+                   "g": {"thread": "t-g", "enabled": True, "history": [{"at": "x", "result": "skipped thread gone"}]},
+                   "f": {"thread": "t-f", "enabled": True, "history": [{"at": "x", "result": "skipped failed: check the session"}]},
+                   "w": {"thread": "t-w", "enabled": True, "history": [{"at": "x", "result": "skipped waiting on you"}]}}}
+        got = {f["signature"]: f["evidence"] for f in supervisor.check_coverage(ctx)}
+        self.assertEqual(got, {"g:no-autopilot": "autopilot session cannot be nudged: skipped thread gone",
+                               "f:no-autopilot": "autopilot session cannot be nudged: skipped failed: check the session"})
 
     def test_vps_thresholds(self):
         self.assertEqual(supervisor.check_vps(vps_ctx(79)), [])
@@ -135,6 +200,32 @@ class ChecksTest(Base):
         got = {f["signature"]: f for f in supervisor.check_jobs(ctx)}
         self.assertEqual(set(got), {"job:chat.log:stale", "job:new.log:stale"})
         self.assertEqual(got["job:chat.log:stale"]["action"]["kind"], "rerun")
+
+    def test_job_runs_findings_store_and_resolve_in_a_run(self):
+        config.set_value("supervisor.project", "fac-x")
+        late = {"build": {"every": 10, "grace": 10, "ended": store.iso(NOW - timedelta(minutes=40)), "exit": 1, "fails": 4}}
+        ctx = {**vps_ctx(10), "job_runs": late}
+        out = supervisor.run(live=True, now=NOW, ctx=ctx)
+        did = {r["signature"]: r["did"] for r in out["findings"]}
+        self.assertEqual(did["jobrun:build:missed"], "recorded")  # a late window is recorded only
+        self.assertTrue(did["jobrun:build:failing"].startswith("inbox"), did)  # 3+ verified failures reach the owner
+        self.assertIn("failed 4 times in a row", self.ask.call_args[0][2])
+        recs = supervisor.state()["findings"]
+        self.assertEqual((recs["jobrun:build:missed"]["status"], recs["jobrun:build:failing"]["status"]), ("open", "escalated"))
+        self.assertEqual(self.run_at(0, ctx=ctx)["findings"][0]["did"], "quiet")  # one item for the episode, quiet while it stays escalated
+        fresh = {**ctx, "job_runs": {"build": {"every": 10, "grace": 10, "ended": store.iso(NOW - timedelta(minutes=1)), "exit": 0, "fails": 0}}}
+        out = supervisor.run(live=True, now=NOW, ctx=fresh)
+        self.assertEqual(out["findings"], [])
+        self.assertEqual(set(out["resolved"]), {"jobrun:build:missed", "jobrun:build:failing"})
+        recs = supervisor.state()["findings"]
+        self.assertEqual(recs["jobrun:build:failing"]["status"], "resolved")
+
+    def test_job_runs_snapshot_reads_the_records(self):
+        jobs.record("build", every=10, now=NOW - timedelta(minutes=2))
+        jobs.finish("build", 0, now=NOW - timedelta(minutes=2))
+        snap = supervisor.snapshot({**vps_ctx(10), "job_runs": jobs.load()})
+        self.assertEqual([r["name"] for r in snap["runs"]], ["build"])
+        self.assertEqual((snap["runs"][0]["window"], snap["runs"][0]["late"]), (20, False))
 
 
 class EngineTest(Base):
@@ -211,6 +302,18 @@ class EngineTest(Base):
         args = self.ask.call_args[0]
         self.assertEqual((args[0], args[1], args[9]), ("proj", "urgent", None))
 
+    def test_an_escalated_escalate_finding_stays_quiet_as_today(self):
+        ctx = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])
+        with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
+            self.run_at(0, ctx=ctx)  # an old-style escalation: one real item, no item id stored
+        sig = f"app:plan-read-failed:{TODAY}"
+        self.assertEqual(supervisor.state()["findings"][sig]["status"], "escalated")
+        out = self.run_at(30, ctx=ctx)
+        self.assertEqual(out["findings"][0]["did"], "quiet")
+        items = store.inbox()["items"]
+        self.assertEqual((len(items), self.ask.call_count), (1, 0))  # no second item, nothing resolved
+        self.assertEqual(supervisor.state()["findings"][sig]["status"], "escalated")
+
     def test_dispatch_skips_when_the_release_run_already_claimed_it(self):
         self.enqueue.return_value = False
         out = self.run_at(0)
@@ -253,33 +356,125 @@ class EngineTest(Base):
         self.assertEqual(self.ask.call_count, 2 + supervisor.MAX_ESCALATIONS)
 
     def test_repeated_failures_make_status_degraded(self):
-        self.enqueue.side_effect = RuntimeError("relay down")
+        bad = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])  # an escalate finding
+        self.ask.side_effect = FactoryError("inbox down")
         for m in (0, 30, 60):
-            self.run_at(m)
+            self.run_at(m, ctx=bad)
         self.assertEqual(supervisor.heartbeat(self.at(61))[0], "degraded")
-        self.enqueue.side_effect = None
-        self.run_at(90)
+        self.ask.side_effect = None
+        self.run_at(90, ctx=bad)
         self.assertEqual(supervisor.heartbeat(self.at(91))[0], "alive")
 
     def test_failures_are_forgotten_when_a_finding_resolves(self):
-        self.enqueue.side_effect = RuntimeError("relay down")
+        bad = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])
+        sig = f"app:plan-read-failed:{TODAY}"
+        self.ask.side_effect = FactoryError("inbox down")
         for m in (0, 30, 60):
-            self.run_at(m)
+            self.run_at(m, ctx=bad)
         self.run_at(90, ctx=self.release_ctx(agents=[]))  # resolved
-        self.assertNotIn("fails", supervisor.state()["findings"][self.SIG])
-        self.run_at(120)  # back, first run fails once more: not degraded yet
+        self.assertNotIn("fails", supervisor.state()["findings"][sig])
+        self.run_at(120, ctx=bad)  # back, first run fails once more: not degraded yet
         self.assertEqual(supervisor.heartbeat(self.at(121))[0], "alive")
 
     def test_status_is_dead_on_a_corrupt_state_file(self):
         store.write(supervisor.REL, {"findings": "nope"})
         self.assertEqual(supervisor.heartbeat(NOW), ("dead", None))
 
-    def test_failed_send_is_retried_and_not_counted(self):
+    def test_failed_send_is_retried_once_then_escalates(self):
         self.enqueue.side_effect = RuntimeError("relay down")
         self.assertTrue(self.run_at(0)["findings"][0]["did"].startswith("error"))
-        self.assertEqual(self.rec()["actions_at"], [])
-        self.enqueue.side_effect = None
+        self.assertEqual(len(self.rec()["actions_at"]), 1)  # a failed dispatch spends the budget
+        self.assertTrue(self.run_at(30)["findings"][0]["did"].startswith("error"))
+        self.assertEqual(self.ask.call_count, 0)
+        self.assertEqual(self.rec()["message_state"], "failed")
+        self.run_at(60)  # budget spent: one "gave up" inbox item instead of a retry every run
+        self.assertEqual((self.enqueue.call_count, self.ask.call_count), (2, 1))
+        rec = self.rec()
+        self.assertEqual(rec["status"], "escalated")
+        (args, _), = self.ask.call_args_list
+        self.assertTrue(args[2].startswith("Supervisor gave up:"))
+        self.assertIn("The last dispatch failed: relay down; no more will be sent.", args[4])
+        self.assertEqual((rec["message"], rec["message_state"]), (f"{args[2]}\n\n{args[4]}", "sent"))
+
+    def test_a_failed_gave_up_item_does_not_blame_the_dispatch(self):
+        self.ask.side_effect = [FactoryError("inbox down"), {"id": "d1"}]
+        for m in (0, 30, 60, 90):  # two good dispatches spend the budget, the gave-up item fails once, then files
+            self.run_at(m)
+        self.assertEqual((self.enqueue.call_count, self.ask.call_count), (2, 2))
+        ctx = self.ask.call_args_list[-1][0][4]
+        self.assertNotIn("inbox down", ctx)
+        self.assertIn("2 actions in 24 h did not clear it", ctx)
+
+    def test_dispatch_errors_quoted_after_failed_gave_up_and_a_mute(self):
+        self.enqueue.side_effect = RuntimeError("relay down")
+        self.ask.side_effect = [FactoryError("inbox down"), {"id": "d1"}]
+        self.run_at(0)
+        self.run_at(30)
+        supervisor.mute(self.SIG, 0.5, now=self.at(31))  # reopening from a mute keeps the dispatch error
+        self.run_at(60)  # still muted: quiet
+        self.run_at(90)  # reopened, budget spent: the gave-up item fails (inbox down)
+        self.run_at(120)  # retried: files
+        self.assertEqual(self.ask.call_count, 2)
+        ctx = self.ask.call_args_list[-1][0][4]
+        self.assertIn("The last dispatch failed: relay down", ctx)
+        self.assertNotIn("inbox down", ctx)
+
+    def test_a_resolved_finding_forgets_its_dispatch_error(self):
+        self.enqueue.side_effect = RuntimeError("relay down")
+        self.run_at(0)
+        self.assertEqual(self.rec()["dispatch_error"], "relay down")
+        self.run_at(30, ctx=self.release_ctx(agents=[]))  # resolved: a later gave-up item must not quote it
+        self.assertNotIn("dispatch_error", self.rec())
+
+    def test_one_failed_send_then_a_good_one(self):
+        self.enqueue.side_effect = [RuntimeError("relay down"), True]
+        self.run_at(0)
         self.assertTrue(self.run_at(30)["findings"][0]["did"].startswith("dispatched"))
+        rec = self.rec()
+        self.assertEqual((len(rec["actions_at"]), rec["fails"], rec["message_state"]), (2, 0, "sent"))
+        self.run_at(60)  # budget spent by one failure and one send: the item says actions did not clear it
+        (args, _), = self.ask.call_args_list
+        self.assertIn("2 actions in 24 h did not clear it", args[4])
+
+    def test_a_dispatch_the_release_run_already_sent_shows_no_message(self):
+        self.enqueue.return_value = False
+        self.assertEqual(self.run_at(0)["findings"][0]["did"], "already sent by the release run")
+        self.assertNotIn("message", self.rec())
+
+    def test_failed_escalation_is_retried_every_run(self):
+        bad = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])
+        self.ask.side_effect = [FactoryError("inbox down"), {"id": "d1"}]
+        self.run_at(0, ctx=bad)
+        self.run_at(30, ctx=bad)
+        self.assertEqual(self.ask.call_count, 2)
+        self.assertEqual(supervisor.state()["findings"][f"app:plan-read-failed:{TODAY}"]["status"], "escalated")
+
+    def test_message_is_stored_dry_and_live(self):
+        self.run_at(0, live=False)
+        msg = self.rec()["message"]
+        self.assertIn("Release manager (factory release queue", msg)
+        self.assertIn("Product: app", msg)
+        self.assertEqual(self.rec()["message_state"], "would")
+        self.run_at(30)
+        self.assertEqual((self.rec()["message"], self.rec()["message_state"]), (msg, "sent"))  # the text the dry run showed
+        self.run_at(60, ctx=self.release_ctx(agents=[]))  # resolved: the message goes with it
+        self.assertNotIn("message", self.rec())
+        self.assertNotIn("message_state", self.rec())
+
+    def test_escalation_message_is_its_inbox_title_and_context(self):
+        bad = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])
+        self.run_at(0, ctx=bad, live=False)
+        rec = supervisor.state()["findings"][f"app:plan-read-failed:{TODAY}"]
+        self.assertEqual(rec["message"], f"{rec['title']}\n\n{rec['evidence']}")
+        self.run_at(30, ctx=bad)
+        (args, _), = self.ask.call_args_list
+        self.assertEqual((args[2], args[4]), (rec["title"], rec["evidence"]))
+
+    def test_a_message_that_cannot_be_built_does_not_stop_the_run(self):
+        with mock.patch.object(supervisor.release, "queue_message", side_effect=KeyError("x")):
+            out = self.run_at(0, live=False)
+        self.assertEqual(out["findings"][0]["did"], "would dispatch")
+        self.assertIn("could not be built", self.rec()["message"])
 
     def test_crashing_check_does_not_resolve_its_findings(self):
         self.run_at(0)
@@ -295,11 +490,272 @@ class EngineTest(Base):
             supervisor.state()
 
 
+class DriftAgentTest(Base):
+    """Off-track health: the drift PM agent takes the finding; the owner's inbox item only when the dispatcher
+    is offline, the target is ineligible, or an agent asked 3 days ago did not clear it."""
+
+    def setUp(self):
+        super().setUp()
+        p = {"id": "feat", "product": "acme", "kind": "build", "createdAt": "2026-10-01T00:00:00Z",
+             "phases": [{"name": "p1", "due": "2026-11-01", "merged": 1, "total": 4}],
+             "next": ["ship the checkout PR"]}
+        store.save_project(p)
+        store.append_line("updates/feat.jsonl", {"at": "2026-11-10T09:00:00Z", "health": "onTrack", "agent": "ab", "text": "x"})
+        self.ctx = {"now": NOW, "release": {}, "projects": [(store.find_project("feat"), store.read_lines("updates/feat.jsonl"))]}
+        self.sent = []
+
+    def relay_enqueue(self, thread, text, **kw):
+        self.sent.append((thread, text))
+        return {"id": f"m-{len(self.sent)}"}
+
+    def live(self):
+        """The dispatcher session is online and the relay accepts its messages (patched per test: offline is the default)."""
+        patches = (mock.patch("factory.assign.dispatcher", return_value="disp-thread"),
+                   mock.patch("factory.relay.enqueue_message", side_effect=self.relay_enqueue))
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def run_at(self, minutes=0, live=True, ctx=None):
+        ctx = dict(ctx or self.ctx)
+        ctx["now"] = self.at(minutes)
+        return supervisor.run(live=live, now=ctx["now"], ctx=ctx)
+
+    def rec(self):
+        return supervisor.state()["findings"]["feat:health-mismatch"]
+
+    def test_offtrack_with_a_live_dispatcher_sends_one_drift_agent_and_no_inbox_item(self):
+        self.live()
+        out = self.run_at(0)
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        self.assertEqual(self.ask.call_count, 0)
+        (thread, text), = self.sent
+        self.assertEqual((thread, text.split('"')[1]), ("disp-thread", "Get feat back on track"))
+        self.assertIn("phase p1 was due 2026-11-01 with 1 of 4 units merged", text)
+        st = store.read("pm.json", {})
+        self.assertEqual(st["sent"]["drift:feat"]["by"], "pm")
+        self.assertEqual([(e["kind"], e["target"], e["thread"]) for e in st["runs"][-1]["did"]],
+                         [("drift", "feat", "Get feat back on track")])
+        self.assertEqual(st["runs"][-1]["did"][0]["why"], f"The supervisor asked for it: {self.rec()['title']}.")
+        rec = self.rec()
+        self.assertEqual((rec["status"], rec["last_result"]), ("open", "agent asked: Get feat back on track"))
+
+    def test_a_new_off_track_episode_gets_a_new_agent_not_a_stale_owner_item(self):
+        self.live()
+        self.run_at(0)  # episode 1: an agent is asked
+        self.run_at(60, ctx={**self.ctx, "projects": []})  # the agent fixed it: the finding resolves
+        self.assertEqual(self.rec()["status"], "resolved")
+        out = self.run_at(30 * 24 * 60)  # 30 days later, off track again
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        self.assertEqual((len(self.sent), self.ask.call_count), (2, 0))
+
+    def test_off_track_again_within_three_days_waits_for_the_agent_already_asked(self):
+        self.live()
+        self.run_at(0)  # an agent is asked
+        self.run_at(6 * 60, ctx={**self.ctx, "projects": []})  # clears, for example the agent reported off track
+        outs = [self.run_at(24 * 60 + 30 * i) for i in range(4)]  # back the next day, 4 runs
+        self.assertEqual([o["findings"][0]["did"] for o in outs], ["quiet"] * 4)
+        self.assertEqual((len(self.sent), self.ask.call_count, self.rec().get("fails")), (1, 0, None))
+
+    def test_a_new_episode_after_a_false_alarm_gets_a_new_agent(self):
+        self.live()
+        self.run_at(0)
+        supervisor.false_alarm("feat:health-mismatch")
+        self.run_at(24 * 60, ctx={**self.ctx, "projects": []})  # clears while marked a false alarm
+        store.append_line("updates/feat.jsonl", {"at": "2026-12-05T09:00:00Z", "health": "onTrack", "agent": "ab", "text": "y"})
+        ctx = {**self.ctx, "projects": [(store.find_project("feat"), store.read_lines("updates/feat.jsonl"))]}
+        self.run_at(30 * 24 * 60, ctx=ctx)  # off track again 30 days later, with new evidence
+        self.assertEqual((len(self.sent), self.ask.call_count), (2, 0))
+
+    def test_a_new_episode_after_a_mute_gets_a_new_agent(self):
+        self.live()
+        self.run_at(0)
+        supervisor.mute("feat:health-mismatch", 24 * 10, now=self.at(1))
+        self.run_at(24 * 60, ctx={**self.ctx, "projects": []})  # clears during the mute
+        self.run_at(11 * 24 * 60)  # the mute is over and the project is off track again
+        self.assertEqual((len(self.sent), self.ask.call_count), (2, 0))
+
+    def test_a_cap_of_zero_files_the_owners_item(self):
+        self.live()
+        pm.set_auto(cap=0)  # the owner turned the PM's sends off: the finding must still reach someone
+        out = self.run_at(0)
+        self.assertTrue(out["findings"][0]["did"].startswith("inbox"), out["findings"][0])
+        self.assertEqual((self.sent, self.ask.call_count), ([], 1))
+
+    def test_offtrack_with_an_offline_dispatcher_files_the_owners_item_as_today(self):
+        out = self.run_at(0)  # no assign.dispatcher config: the dispatcher session is offline
+        self.assertEqual(self.rec()["action"], {"kind": "agent", "agent": "drift", "project": "feat"})
+        self.assertTrue(out["findings"][0]["did"].startswith("inbox"), out["findings"][0])
+        self.assertEqual((self.sent, self.ask.call_count), ([], 1))
+        args = self.ask.call_args[0]
+        self.assertEqual((args[0], args[1], args[9]), ("feat", "urgent", None))
+        self.assertEqual([args[2], args[4]], self.rec()["message"].split("\n\n"))
+        self.assertEqual(self.rec()["status"], "escalated")
+
+    def test_a_second_run_within_three_days_sends_and_files_nothing(self):
+        self.live()
+        self.run_at(0)
+        out = self.run_at(30)
+        self.assertEqual(out["findings"][0]["did"], "quiet")
+        self.assertEqual((len(self.sent), self.ask.call_count), (1, 0))
+
+    def test_still_offtrack_three_days_after_the_send_files_the_item_saying_an_agent_was_asked(self):
+        self.live()
+        self.run_at(0)
+        out = self.run_at(3 * 24 * 60 + 60)
+        self.assertTrue(out["findings"][0]["did"].startswith("inbox"), out["findings"][0])
+        self.assertEqual(len(self.sent), 1)  # no second agent: the owner's item says the first one did not clear it
+        self.assertEqual(self.ask.call_count, 1)
+        args = self.ask.call_args[0]
+        self.assertEqual(args[2], self.rec()["title"])
+        self.assertIn("An agent was asked on 2026-11-10 and the project is still off track.", args[4])
+        self.assertIn("computed offTrack (phase p1 was due 2026-11-01 with 1 of 4 units merged)", args[4])
+        self.assertEqual(self.rec()["status"], "escalated")
+
+    def test_a_reached_cap_defers_to_the_next_run_and_files_no_inbox_item(self):
+        self.live()
+        full = pm.CapReached("the limit of 3 agents per day is reached")
+        with mock.patch.object(supervisor.pm, "send_as_pm", side_effect=full):  # today's PM sends are used up
+            out = self.run_at(0)
+        self.assertEqual(out["findings"][0]["did"], "deferred: the limit of 3 agents per day is reached")
+        self.assertEqual((self.sent, self.ask.call_count), ([], 0))
+        rec = self.rec()
+        self.assertEqual((rec["status"], rec["actions_at"], rec["attempts"]), ("open", [], 0))
+        out = self.run_at(30)
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        self.assertEqual(self.ask.call_count, 0)
+
+    def test_an_older_open_escalation_item_resolves_when_the_agent_is_asked(self):
+        with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
+            self.run_at(0)  # the dispatcher is offline: the owner's item, as today
+        iid = self.rec()["escalated_item"]
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], [iid])
+        self.run_at(30, ctx={"now": self.at(30), "release": {}, "projects": []})  # the finding clears
+        self.live()
+        out = self.run_at(60)
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        box = store.inbox()
+        self.assertEqual(box["items"], [])
+        self.assertEqual([(x["id"], x["resolvedAt"]) for x in box["resolved"]], [(iid, store.iso(self.at(60)))])
+        self.assertNotIn("escalated_item", self.rec())
+
+    def old_escalation(self):
+        """An agent finding the pre-hand-over code escalated: status escalated, the owner's item open, no item id."""
+        with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
+            self.run_at(0)  # the dispatcher is offline: the owner's item, as the old code filed it
+        st = supervisor.state()
+        st["findings"]["feat:health-mismatch"].pop("escalated_item")  # the old code stored no item id
+        store.write(supervisor.REL, st)
+        (item,) = [x for x in store.inbox()["items"] if x["from"] == supervisor.SENDER]
+        return item
+
+    def test_an_escalation_from_before_the_handover_goes_to_the_agent_and_closes_the_owners_item(self):
+        item = self.old_escalation()
+        self.assertEqual(item["title"], "feat: reported onTrack, facts say offTrack")
+        self.live()
+        out = self.run_at(30)
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        (thread, text), = self.sent  # exactly one drift message
+        self.assertEqual((thread, text.split('"')[1]), ("disp-thread", "Get feat back on track"))
+        self.assertEqual(self.ask.call_count, 0)  # no second owner item
+        box = store.inbox()
+        self.assertEqual(box["items"], [])
+        self.assertEqual([(x["id"], x["resolvedAt"]) for x in box["resolved"]], [(item["id"], store.iso(self.at(30)))])
+        rec = self.rec()
+        self.assertEqual((rec["status"], rec["actions_at"]), ("open", [store.iso(self.at(0)), store.iso(self.at(30))]))
+        self.assertNotIn("escalated_item", rec)
+
+    def test_a_handover_with_the_dispatcher_offline_sends_nothing_and_is_tried_again_later(self):
+        self.old_escalation()
+        out = self.run_at(30)  # the dispatcher is still offline
+        self.assertEqual(out["findings"][0]["did"], "quiet")
+        self.assertEqual((self.sent, self.ask.call_count), ([], 0))
+        self.assertEqual(len(store.inbox()["items"]), 1)  # the old item stays, no second one
+        self.assertEqual(self.rec()["status"], "escalated")
+        self.live()
+        out = self.run_at(60)  # a later run hands it over once the dispatcher is back
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual(self.rec()["status"], "open")
+
+    def test_a_handover_waits_when_an_agent_was_asked_less_than_three_days_ago(self):
+        self.old_escalation()
+        st = pm.state()
+        st["sent"]["drift:feat"] = {"at": store.iso(self.at(10)), "msgId": "m-1", "by": "pm"}  # the PM asked after the item was filed
+        store.write(pm.PM_REL, st)
+        self.live()
+        out = self.run_at(30)
+        self.assertEqual(out["findings"][0]["did"], "quiet")
+        self.assertEqual((self.sent, self.ask.call_count), ([], 0))
+        self.assertEqual(len(store.inbox()["items"]), 1)
+        self.assertEqual(self.rec()["status"], "escalated")
+
+    def test_a_handover_blocked_by_the_cap_stays_escalated_and_sends_after_the_reset(self):
+        self.old_escalation()
+        self.live()
+        full = pm.CapReached("the limit of 3 agents per day is reached")
+        with mock.patch.object(supervisor.pm, "send_as_pm", side_effect=full):  # today's PM sends are used up
+            out = self.run_at(30)
+        self.assertEqual(out["findings"][0]["did"], "deferred: the limit of 3 agents per day is reached")
+        self.assertEqual((self.sent, self.ask.call_count), ([], 0))
+        rec = self.rec()
+        self.assertEqual((rec["status"], rec["actions_at"], rec["attempts"]), ("escalated", [store.iso(self.at(0))], 1))
+        self.assertEqual(len(store.inbox()["items"]), 1)  # never an owner item for a blocked hand-over
+        out = self.run_at(60)  # the cap reset: the hand-over goes out
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        (thread, text), = self.sent
+        self.assertEqual(self.rec()["status"], "open")
+        self.assertEqual(store.inbox()["items"], [])  # the owner's item closed itself
+
+    def test_the_fallback_resolves_only_the_item_with_this_sender_project_and_title(self):
+        item = self.old_escalation()
+        other_title = self.real_ask("feat", "urgent", "feat: something else", "Supervisor", "x",
+                                    [["seen", "Seen"]], "seen", "why", supervisor.SENDER, None)
+        other_project = self.real_ask("other", "urgent", item["title"], "Supervisor", "x",
+                                      [["seen", "Seen"]], "seen", "why", supervisor.SENDER, None)
+        other_sender = self.real_ask("feat", "urgent", item["title"], "Supervisor", "x",
+                                     [["seen", "Seen"]], "seen", "why", "someone-else", None)
+        self.live()
+        out = self.run_at(30)
+        self.assertEqual(out["findings"][0]["did"], "agent asked: Get feat back on track")
+        self.assertEqual([x["id"] for x in store.inbox()["items"]],
+                         [other_title["id"], other_project["id"], other_sender["id"]])
+        self.assertEqual([x["id"] for x in store.inbox()["resolved"]], [item["id"]])
+
+    def test_the_fallback_matches_the_item_when_the_reported_status_changed_since(self):
+        item = self.old_escalation()
+        box = store.inbox()
+        box["items"][0]["title"] = "feat: reported atRisk, facts say offTrack"  # filed when the project said atRisk
+        store.write("inbox.json", box)
+        self.live()
+        self.run_at(30)
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual([x["id"] for x in store.inbox()["resolved"]], [item["id"]])
+
+    def test_the_owner_can_undo_the_agent_the_supervisor_asked_for(self):
+        self.live()
+        self.run_at(0)
+        r = pm.undo("drift", "feat", now=self.at(1))
+        self.assertEqual(r["thread"], "Get feat back on track")
+        self.assertEqual(store.read("pm.json", {})["runs"][-1]["did"][0]["undone"], store.iso(self.at(1)))
+        self.assertIn("Stop the T3 thread", self.sent[-1][1])
+
+    def test_dry_run_sends_and_asks_nothing(self):
+        self.live()
+        out = self.run_at(0, live=False)
+        self.assertEqual(out["findings"][0]["did"], "would agent")
+        self.assertEqual((self.sent, self.ask.call_count), ([], 0))
+        self.assertIsNone(store.read("pm.json", None))
+        rec = self.rec()
+        self.assertEqual((rec["status"], rec.get("would"), rec["actions_at"]), ("open", "would agent", []))
+
+
+
 class HeartbeatAndCliTest(Base):
     def test_heartbeat_alive_late_dead(self):
         self.assertEqual(supervisor.heartbeat(NOW)[0], "dead")
         self.run_at(0, live=False)
-        for minutes, want in ((29, "alive"), (30, "late"), (59, "late"), (60, "dead")):
+        for minutes, want in ((29, "alive"), (34, "alive"), (35, "late"), (59, "late"), (60, "dead")):
             self.assertEqual(supervisor.heartbeat(NOW + timedelta(minutes=minutes))[0], want)
 
     def test_live_config_values(self):
@@ -399,6 +855,11 @@ class DashboardDataTest(Base):
         self.assertEqual((d["status"], d["live"], d["snapshot"], d["error"]), ("alive", False, {"jobs": []}, None))
         self.assertEqual(d["findings"][-1]["did"], "would infra")
 
+    def test_message_and_its_outcome_reach_the_page(self):
+        self.seed([self.rec("a", "open", "warn", store.iso(NOW), message="hello", message_state="failed")])
+        (f,), _ = self.data()[0]["findings"], None
+        self.assertEqual((f["message"], f["messageState"]), ("hello", "failed"))
+
     def test_did_is_the_last_result_when_live(self):
         self.seed([self.rec("a", "open", "warn", store.iso(NOW), would="would infra", last_result="sent")])
         store.write("config.json", {"supervisor": {"live": True}})
@@ -450,6 +911,355 @@ class DashboardDataTest(Base):
         self.assertEqual((d["status"], d["findings"], d["snapshot"]), ("dead", [], None))
         self.assertIn("not a supervisor state file", d["error"])
         self.assertEqual(len(w), 1)
+
+
+def make_fake_t3_db(db_path):
+    con = sqlite3.connect(db_path)
+    for table, cols in t3.COLUMNS.items():
+        con.execute(f"create table {table} ({', '.join(cols)})")
+    con.execute("insert into projection_projects values (?,?,?)", ("p1", "/w/acme", None))
+    con.commit()
+    con.close()
+
+
+class WatchAgentsTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.db = os.path.join(self.tmp.name, "statev2.sqlite")
+        make_fake_t3_db(self.db)
+        p = mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db})
+        p.start()
+        self.addCleanup(p.stop)
+
+        store.write("config.json", {
+            "assign": {"dispatcher": "t-disp"},
+            "supervisor": {"project": "acme-proj", "live": True},
+        })
+
+        self.seed_thread("t-disp", "Dispatcher", NOW)
+
+    def seed_thread(self, tid, title, created, root=None, parent=None, archived=None):
+        payload = {"lineage": {}}
+        if root:
+            payload["lineage"]["rootThreadId"] = root
+        if parent:
+            payload["lineage"]["parentThreadId"] = parent
+        iso = created.isoformat().replace("+00:00", "Z") if isinstance(created, datetime) else created
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                (tid, "p1", title, iso, iso, archived, None, json.dumps(payload))
+            )
+
+    def seed_run(self, tid, run_id, status, req=NOW, done=NOW, model="gemini-3.8-flash-high", inst="antigravity"):
+        req_iso = req.isoformat().replace("+00:00", "Z") if isinstance(req, datetime) else req
+        done_iso = done.isoformat().replace("+00:00", "Z") if isinstance(done, datetime) else done
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                (tid, run_id, status, req_iso, done_iso, json.dumps({"modelSelection": {"model": model}}), inst)
+            )
+
+    def seed_error(self, tid, run_id, failure_dict):
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                (tid, run_id, 1, "error", "failed", json.dumps({"failure": failure_dict}))
+            )
+
+    def test_dispatcher_child_failed_capacity_gives_relaunch_message(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {
+            "class": "provider_error",
+            "code": "UNAVAILABLE",
+            "message": "No capacity available for model gemini-3.8-flash-high",
+        })
+
+        out = supervisor.run(live=True, now=NOW)
+        findings = [f for f in out["findings"] if f["signature"] == "agent:t-child:dead"]
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f["action"], "relaunch")
+        self.assertEqual(f["status"], "open")
+
+        items = relay.load_outbox()
+        self.assertEqual(len(items), 1)
+        item = items[0]
+        self.assertEqual(item["thread"], "t-disp")
+        self.assertEqual(item["kind"], "release")
+        self.assertEqual(item["label"], "Supervisor")
+        self.assertIn('The agent thread "Intake triage" (t-child) died: capacity.', item["text"])
+        self.assertIn('Title the new thread "Intake triage (relaunch)".', item["text"])
+
+    def test_a_thread_stopped_on_purpose_is_not_relaunched(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "interrupted")  # the owner or its parent cancelled it
+        out = supervisor.run(live=True, now=NOW)
+        self.assertEqual([f for f in out["findings"] if f["signature"] == "agent:t-child:dead"], [])
+        self.assertEqual(relay.load_outbox(), [])
+
+    def test_a_death_the_pm_sent_and_is_watching_is_left_to_the_pm(self):
+        # a send in its starting window claims the title: pm fill reads the thread and asks the dispatcher itself
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "sent": {
+            "unit:p1": {"at": store.iso(NOW - timedelta(minutes=30)), "msgId": "m-1", "by": "pm", "title": "Intake triage"}}})
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        out = supervisor.run(live=True, now=NOW)
+        self.assertEqual([f for f in out["findings"] if f["signature"] == "agent:t-child:dead"], [])
+        self.assertEqual(relay.load_outbox(), [])
+
+    def test_a_send_past_its_starting_window_keeps_the_supervisor_on_the_death(self):
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "sent": {
+            "unit:p1": {"at": store.iso(NOW - timedelta(hours=2)), "msgId": "m-1", "by": "pm", "title": "Intake triage"}}})
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        out = supervisor.run(live=True, now=NOW)
+        self.assertIn("agent:t-child:dead", {f["signature"] for f in out["findings"]})
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_a_usage_limit_with_a_reset_is_left_to_t3s_own_resume(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"class": "usage_limit", "message": "You have reached your quota",
+                                          "resetAt": "2026-11-25T06:00:00Z"})
+        out = supervisor.run(live=True, now=NOW)
+        self.assertEqual([f for f in out["findings"] if f["signature"] == "agent:t-child:dead"], [])
+        self.assertEqual(relay.load_outbox(), [])
+
+    def test_a_stuck_task_whose_reason_names_the_fix_gate_is_still_retried(self):
+        with mock.patch.object(fixlane.sources, "run", return_value=""):
+            fixlane.save_state({"tasks": {"t1": {"id": "t1", "repo": "acme/repo", "number": 7, "state": "stuck",
+                                                 "reasons": ["fix-gate worker crashed"],
+                                                 "collectedAt": store.iso(NOW)}}})
+            out = supervisor.run(live=True, now=NOW)
+        f = next(f for f in out["findings"] if f["signature"] == "fixlane:t1:stuck")
+        self.assertEqual(f["action"], "fixlane-retry")
+
+    def test_a_thread_already_relaunched_is_not_relaunched_again_after_24h(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        supervisor.run(live=True, now=NOW)
+        self.assertEqual(len(relay.load_outbox()), 1)
+        self.seed_thread("t-new", "Intake triage (relaunch)", self.at(10), root="t-disp", parent="t-disp")
+        self.seed_run("t-new", "r2", "completed", req=self.at(10), done=self.at(40))
+        for i in range(1, 54):  # every 30 min for 26 h
+            supervisor.run(live=True, now=self.at(30 * i))
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_an_archived_relaunch_still_prevents_a_second_relaunch(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        supervisor.run(live=True, now=NOW)
+        self.seed_thread("t-new", "Intake triage (relaunch)", self.at(10), root="t-disp", parent="t-disp",
+                         archived=store.iso(self.at(300)))
+        for i in range(1, 54):
+            supervisor.run(live=True, now=self.at(30 * i))
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_an_older_relaunch_of_the_same_title_does_not_hide_a_new_death(self):
+        self.seed_thread("t-old", "Intake triage (relaunch)", self.at(-3 * 24 * 60), root="t-disp", parent="t-disp")
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        out = supervisor.run(live=True, now=NOW)
+        self.assertIn("agent:t-child:dead", {f["signature"] for f in out["findings"]})
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_an_unreadable_t3_is_a_check_failure_and_keeps_the_dead_finding(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        supervisor.run(live=True, now=NOW)
+        with mock.patch.object(supervisor.t3, "connect", side_effect=FactoryError("T3 schema changed")):
+            out = supervisor.run(live=True, now=self.at(30))
+        sigs = {f["signature"] for f in out["findings"]}
+        self.assertIn("supervisor:check-failed:agents", sigs)
+        self.assertNotEqual(supervisor.state()["findings"]["agent:t-child:dead"]["status"], "resolved")
+
+    def test_a_top_level_thread_the_factory_asked_for_is_watched_like_a_real_launch(self):
+        # T3 records no parent for an agent launch: the thread is found through the launch ledger
+        with mock.patch.object(supervisor.relay, "now_iso", return_value=store.iso(self.at(-2))):
+            relay.enqueue_message("t-disp", 'Launch a T3 worktree thread, titled "Unstick acme-app", give it this brief: x')
+        self.seed_thread("t-launched", "Unstick acme-app", NOW)  # no lineage, as T3 writes it
+        self.seed_run("t-launched", "r1", "failed")
+        self.seed_error("t-launched", "r1", {"code": "UNAVAILABLE", "message": "No capacity available"})
+        out = supervisor.run(live=True, now=NOW)
+        self.assertIn("agent:t-launched:dead", {f["signature"] for f in out["findings"]})
+        texts = [x["text"] for x in relay.load_outbox() if x.get("label") == "Supervisor"]
+        self.assertEqual(len(texts), 1)
+        self.assertIn('Title the new thread "Unstick acme-app (relaunch)"', texts[0])
+
+    def test_a_top_level_thread_nobody_asked_for_is_not_watched(self):
+        self.seed_thread("t-mine", "Some session of the owner", NOW)
+        self.seed_run("t-mine", "r1", "failed")
+        self.seed_error("t-mine", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        out = supervisor.run(live=True, now=NOW)
+        self.assertNotIn("agent:t-mine:dead", {f["signature"] for f in out["findings"]})
+
+    def test_a_ledger_title_asked_after_the_thread_was_created_does_not_count(self):
+        self.seed_thread("t-old", "Unstick acme-app", self.at(-120))
+        self.seed_run("t-old", "r1", "failed")
+        self.seed_error("t-old", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        relay.enqueue_message("t-disp", 'Launch a T3 worktree thread, titled "Unstick acme-app", give it: x')
+        out = supervisor.run(live=True, now=NOW)
+        self.assertNotIn("agent:t-old:dead", {f["signature"] for f in out["findings"]})
+
+    def test_next_run_inside_24h_sends_nothing_new(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+
+        supervisor.run(live=True, now=NOW)
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+        out2 = supervisor.run(live=True, now=self.at(30))
+        self.assertEqual(len(relay.load_outbox()), 1)
+        f2 = next(f for f in out2["findings"] if f["signature"] == "agent:t-child:dead")
+        self.assertEqual(f2["did"], "quiet")
+
+    def test_dead_relaunch_thread_gives_owner_item_and_no_second_relaunch(self):
+        self.seed_thread("t-rel", "Intake triage (relaunch)", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-rel", "r1", "failed")
+        self.seed_error("t-rel", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+
+        out = supervisor.run(live=True, now=NOW)
+        self.assertEqual(len(relay.load_outbox()), 0)
+        self.assertEqual(self.ask.call_count, 1)
+
+        args = self.ask.call_args[0]
+        self.assertIn("An agent died twice: Intake triage (relaunch)", args[2])
+        self.assertIn("capacity", args[2] + " " + args[4])
+
+        out2 = supervisor.run(live=True, now=self.at(30))
+        self.assertEqual(len(relay.load_outbox()), 0)
+        self.assertEqual(self.ask.call_count, 1)
+
+    def test_thread_whose_later_run_succeeded_is_not_dead(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed", req=NOW - timedelta(minutes=20), done=NOW - timedelta(minutes=10))
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        self.seed_run("t-child", "r2", "completed", req=NOW - timedelta(minutes=5), done=NOW)
+
+        out = supervisor.run(live=True, now=NOW)
+        agent_findings = [f for f in out["findings"] if f["signature"] == "agent:t-child:dead"]
+        self.assertEqual(agent_findings, [])
+        self.assertEqual(len(relay.load_outbox()), 0)
+
+    def test_thread_older_than_48h_is_ignored(self):
+        old_time = NOW - timedelta(hours=49)
+        self.seed_thread("t-old", "Intake triage", old_time, root="t-disp", parent="t-disp")
+        self.seed_run("t-old", "r1", "failed", req=old_time, done=old_time)
+        self.seed_error("t-old", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+
+        out = supervisor.run(live=True, now=NOW)
+        agent_findings = [f for f in out["findings"] if f["signature"] == "agent:t-old:dead"]
+        self.assertEqual(agent_findings, [])
+        self.assertEqual(len(relay.load_outbox()), 0)
+
+    def test_thread_not_child_of_dispatcher_is_ignored(self):
+        self.seed_thread("t-other", "Other task", NOW, root="t-other-disp", parent="t-other-disp")
+        self.seed_run("t-other", "r1", "failed")
+        self.seed_error("t-other", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+
+        out = supervisor.run(live=True, now=NOW)
+        agent_findings = [f for f in out["findings"] if f["signature"] == "agent:t-other:dead"]
+        self.assertEqual(agent_findings, [])
+        self.assertEqual(len(relay.load_outbox()), 0)
+
+    def test_dispatcher_offline_gives_owner_item(self):
+        with sqlite3.connect(self.db) as con:
+            con.execute("update orchestration_v2_projection_threads set archived_at = ? where thread_id = 't-disp'",
+                        (NOW.isoformat().replace("+00:00", "Z"),))
+
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+
+        supervisor.run(live=True, now=NOW)
+        self.assertEqual(len(relay.load_outbox()), 0)
+        self.assertEqual(self.ask.call_count, 1)
+
+    def test_dry_run_sends_nothing(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+
+        out = supervisor.run(live=False, now=NOW)
+        findings = [f for f in out["findings"] if f["signature"] == "agent:t-child:dead"]
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["did"], "would relaunch")
+        self.assertEqual(len(relay.load_outbox()), 0)
+        self.assertEqual(self.ask.call_count, 0)
+
+    def test_a_failed_retry_names_its_error_in_the_owners_item(self):
+        fixlane.save_state({"tasks": {"t1": {"id": "t1", "repo": "acme/repo", "number": 7, "state": "failed",
+                                             "reasons": ["stream ended without finish_reason"],
+                                             "collectedAt": store.iso(NOW)}}})
+        with mock.patch.object(supervisor.fixlane, "retry", side_effect=FactoryError("gh: HTTP 502")):
+            supervisor.run(live=True, now=NOW)
+            supervisor.run(live=True, now=self.at(30))
+            supervisor.run(live=True, now=self.at(60))
+        self.assertEqual(self.ask.call_count, 1)
+        args = self.ask.call_args[0]
+        self.assertIn("HTTP 502", args[2] + " " + args[4])
+
+    def test_a_no_result_stop_waits_24h_for_a_late_result_before_retry(self):
+        fixlane.save_state({"tasks": {"t1": {"id": "t1", "repo": "acme/repo", "number": 7, "state": "stuck",
+                                             "reasons": ["no result in 6 h"], "collectedAt": store.iso(NOW)}}})
+        with mock.patch.object(fixlane.sources, "run", return_value=""):
+            out = supervisor.run(live=True, now=self.at(60))
+            self.assertNotIn("fixlane:t1:stuck", {f["signature"] for f in out["findings"]})
+            out = supervisor.run(live=True, now=self.at(25 * 60))
+        f = next(f for f in out["findings"] if f["signature"] == "fixlane:t1:stuck")
+        self.assertEqual(f["action"], "fixlane-retry")
+
+    def test_fixlane_stuck_stream_error_retried_once_second_stuck_escalates_and_gate_rejection_never_retried(self):
+        with mock.patch.object(fixlane.sources, "run", return_value=""):
+            # 1. Stuck from stream error is retried once
+            fixlane.save_state({"tasks": {
+                "t1": {
+                    "id": "t1", "repo": "acme/repo", "number": 101, "state": "failed",
+                    "reasons": ["stream ended without finish_reason"],
+                    "collectedAt": store.iso(NOW),
+                }
+            }})
+
+            out1 = supervisor.run(live=True, now=NOW)
+            fl1 = next(f for f in out1["findings"] if f["signature"] == "fixlane:t1:stuck")
+            self.assertEqual(fl1["action"], "fixlane-retry")
+            st = fixlane.load_state()
+            self.assertEqual(st["tasks"]["t1"]["state"], "retired")
+            self.assertEqual(self.ask.call_count, 0)
+
+            # 2. A second stuck for the same issue escalates once
+            st["tasks"]["t2"] = {
+                "id": "t2", "repo": "acme/repo", "number": 101, "state": "failed",
+                "reasons": ["stream ended without finish_reason"],
+                "collectedAt": store.iso(self.at(30)),
+            }
+            fixlane.save_state(st)
+
+            out2 = supervisor.run(live=True, now=self.at(30))
+            fl2 = next(f for f in out2["findings"] if f["signature"] == "fixlane:t2:stuck")
+            self.assertEqual(fl2["action"], "escalate")
+            self.assertEqual(self.ask.call_count, 1)
+
+            # 3. A gate rejection is never retried
+            st["tasks"]["t3"] = {
+                "id": "t3", "repo": "acme/repo", "number": 102, "state": "refused",
+                "reasons": ["refused by the gate", "lint check failed"],
+                "collectedAt": store.iso(self.at(30)),
+            }
+            fixlane.save_state(st)
+
+            out3 = supervisor.run(live=True, now=self.at(35))
+            fl3 = [f for f in out3["findings"] if f["signature"] == "fixlane:t3:stuck"]
+            self.assertEqual(fl3, [])
 
 
 if __name__ == "__main__":

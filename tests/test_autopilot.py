@@ -95,6 +95,24 @@ class AutopilotRunTest(Base):
             "q": "skipped waiting on you", "s": "skipped working", "w": "skipped working"})
         me.assert_not_called()
 
+    def test_skips_waiting_for_goal_and_no_goal(self):
+        self.seed("ask", "t-ask")
+        self.seed("nog", "t-nog")
+        cfg = store.autopilot()
+        cfg["projects"]["ask"]["goal_status"] = "asked"
+        cfg["projects"]["ask"]["goal"] = ""
+        cfg["projects"]["nog"]["goal_status"] = "set"
+        cfg["projects"]["nog"]["goal"] = ""
+        store.save_autopilot(cfg)
+        agents = self.agents(**{"t-ask": "done", "t-nog": "done"})
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"]["ask"], "skipped waiting for goal")
+        self.assertEqual(summary["results"]["nog"], "skipped no goal set")
+        me.assert_not_called()
+
     def test_skips_waiting_on_unresolved_inbox_item(self):
         self.seed("ds", "idle1")
         box = store.inbox()
@@ -133,6 +151,95 @@ class AutopilotRunTest(Base):
                 summary, _ = autopilot.run(now=NOW)
             self.assertEqual(summary["results"], {"ds": "skipped waiting on you: answer a1"})
             me.assert_not_called()
+
+    def test_running_workers_block_a_re_nudge(self):
+        self.seed("ds", "idle1")
+        agents = self.agents(idle1="done")
+        agents["idle1"]["workers_running"] = 2
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"], {"ds": "skipped workers running"})
+        me.assert_not_called()
+
+    def test_working_session_with_workers_reports_working(self):
+        self.seed("ds", "busy")
+        agents = self.agents(busy="running")
+        agents["busy"]["workers_running"] = 1
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message"), mock.patch("factory.relay.trigger_delivery_async"):
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"], {"ds": "skipped working"})
+
+    def test_workers_shape_the_nudge(self):
+        one = autopilot.nudge_text("ship it", "ds", "the CLI")
+        self.assertEqual(autopilot.nudge_text("ship it", "ds", "the CLI", 1), one)
+        self.assertNotIn("workers", one)
+        three = autopilot.nudge_text("ship it", "ds", "the CLI", 3)
+        self.assertIn("up to 3 workers", three)
+        self.assertTrue(three.endswith("run `factory autopilot done ds`."))
+        self.seed("ds", "idle1")
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["workers"] = 3
+        store.save_autopilot(cfg)
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            autopilot.run(now=NOW)
+        self.assertIn("up to 3 workers", me.call_args[0][1])
+
+    def test_reviewer_in_nudge_text(self):
+        from factory import effort
+        # Default 'you' is omitted from nudge text
+        t_default = autopilot.nudge_text("ship it", "ds", "the CLI", reviewer="You")
+        self.assertNotIn("Assigned reviewer", t_default)
+
+        # Non-default reviewer is included
+        t_alex = autopilot.nudge_text("ship it", "ds", "the CLI", reviewer="Alex")
+        self.assertIn("Assigned reviewer for this project is Alex.", t_alex)
+
+        # Event nudge text with reviewer
+        ev_text = autopilot.event_nudge_text([{"text": "CI passed."}], "goal", reviewer="Alex")
+        self.assertIn("Assigned reviewer for this project is Alex.", ev_text)
+
+        # _queue picks up assigned reviewer
+        self.seed("ds", "idle1")
+        effort.set_reviewer_assignment("ds", "alex", check_project=False)
+        nudges = []
+        cfg = store.autopilot()
+        autopilot._queue("nudge", cfg["projects"]["ds"], "ds", nudges)
+        self.assertEqual(len(nudges), 1)
+        self.assertIn("Assigned reviewer for this project is Alex.", nudges[0][1])
+
+    def test_nudge_skips_paused_project_in_effort_dial(self):
+        from factory import effort
+        self.seed("ds_paused", "idle_p")
+        effort.set_level("ds_paused", 0, check_project=False)
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle_p="done")), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"], {"ds_paused": "skipped paused in effort dial"})
+        me.assert_not_called()
+
+    def test_deliverable_skips_paused_project(self):
+        from factory import effort
+        self.seed("ds_paused", "idle_p")
+        effort.set_level("ds_paused", 0, check_project=False)
+        self.assertFalse(autopilot.deliverable("idle_p"))
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle_p="done")):
+            self.assertTrue(autopilot.deliverable("idle_p", forced=True))
+
+    def test_store_rejects_bad_workers(self):
+        for bad in (9, 0, True, "2"):
+            self.seed("ds", "idle1")
+            cfg = store.autopilot()
+            cfg["projects"]["ds"]["workers"] = bad
+            store.save_autopilot(cfg)
+            with self.assertRaises(store.FactoryError):
+                store.autopilot()
+            os.remove(store.path(store.AUTOPILOT_REL))
 
     def test_per_project_cap(self):
         self.seed("ds", "idle1", max_per_day=1)
@@ -319,12 +426,66 @@ class AutopilotCliTest(Base):
             self.assertTrue(e["enabled"])
         lst = self.ok("autopilot", "list")
         self.assertIn("ds", lst["projects"])
+        p = store.find_project("ds")
+        p["phases"] = [{"name": "A", "total": 1, "merged": 1}]
+        store.save_project(p)
         self.ok("autopilot", "done", "ds")
         self.assertFalse(store.autopilot()["projects"]["ds"]["enabled"])
         self.assertEqual(store.autopilot()["projects"]["ds"]["history"][-1]["result"], "done")
         self.ok("autopilot", "remove", "ds")
         self.assertNotIn("ds", store.autopilot()["projects"])
         self.assertIn("not on autopilot", self.fails("autopilot", "set", "ds", "--goal", "x"))
+
+    def test_done_refuses_unfinished_or_ongoing_and_allows_done_or_closed(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", "ops", "--product", "bk", "--kind", "run", "--name", "Ops"])
+            cli.main(["project", "add", "lp", "--product", "bk", "--kind", "loop", "--name", "Loop"])
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}, "t2": {}, "t3": {}}):
+            self.ok("autopilot", "add", "ds", "--thread", "t1", "--goal", "g1")
+            self.ok("autopilot", "add", "ops", "--thread", "t2", "--goal", "g2")
+            self.ok("autopilot", "add", "lp", "--thread", "t3", "--goal", "g3")
+
+        # open build project with plan units left refuses
+        p = store.find_project("ds")
+        p["phases"] = [{"name": "A", "total": 2, "merged": 1}]
+        store.save_project(p)
+        err = self.fails("autopilot", "done", "ds")
+        self.assertIn("still has plan units open: finish them, or close the project with factory project close", err)
+        self.assertTrue(store.autopilot()["projects"]["ds"]["enabled"])
+
+        # run and loop projects refuse
+        self.assertIn("ops is a run project: it never finishes, so autopilot stays on",
+                      self.fails("autopilot", "done", "ops"))
+        self.assertIn("lp is a loop project: it never finishes, so autopilot stays on",
+                      self.fails("autopilot", "done", "lp"))
+
+        # build project with pm.done == True succeeds
+        p["phases"] = [{"name": "A", "total": 2, "merged": 2}]
+        store.save_project(p)
+        self.ok("autopilot", "done", "ds")
+        self.assertFalse(store.autopilot()["projects"]["ds"]["enabled"])
+
+        # closed project succeeds (even for run kind)
+        ops = store.find_project("ops")
+        ops["closedAt"] = "2026-10-27T12:00:00Z"
+        store.save_project(ops)
+        self.ok("autopilot", "done", "ops")
+        self.assertFalse(store.autopilot()["projects"]["ops"]["enabled"])
+
+    def test_cap(self):
+        self.ok("autopilot", "cap", "30")
+        self.assertEqual(store.autopilot()["daily_cap"], 30)
+        self.assertIn("bad cap", self.fails("autopilot", "cap", "0"))
+        self.assertEqual(store.autopilot()["daily_cap"], 30)
+
+    def test_workers_flag(self):
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {"state": "done"}}):
+            self.ok("autopilot", "add", "ds", "--thread", "t1", "--goal", "g1", "--workers", "3")
+        self.assertEqual(store.autopilot()["projects"]["ds"]["workers"], 3)
+        self.assertIn("bad --workers", self.fails("autopilot", "set", "ds", "--workers", "5"))
+        self.assertIn("bad --workers", self.fails("autopilot", "set", "ds", "--workers", "0"))
+        self.ok("autopilot", "set", "ds", "--workers", "1")
+        self.assertEqual(store.autopilot()["projects"]["ds"]["workers"], 1)
 
     def test_pause_and_resume(self):
         self.ok("autopilot", "pause")
@@ -346,6 +507,41 @@ class AutopilotCliTest(Base):
              mock.patch("factory.relay.send_queued") as sq:
             self.ok("autopilot", "run", "--dry-run")
         sq.assert_not_called()
+
+    def test_add_with_ask_and_propose_lifecycle(self):
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}}), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            e = self.ok("autopilot", "add", "ds", "--thread", "t1", "--ask")
+            self.assertEqual((e["thread"], e["goal"], e["enabled"], e["goal_status"]), ("t1", "", False, "asked"))
+            self.assertIsNotNone(e.get("asked_at"))
+            me.assert_called_once()
+            args, kwargs = me.call_args
+            self.assertEqual(args[0], "t1")
+            self.assertIn("factory autopilot propose ds", args[1])
+
+        # session reports busy error
+        e = self.ok("autopilot", "propose", "ds", "--error", "busy")
+        self.assertEqual(e["goal_status"], "busy")
+        self.assertIsNone(e.get("proposal"))
+        self.assertEqual(store.autopilot()["projects"]["ds"]["history"][-1]["result"], "proposal error: busy")
+
+        # invalid error
+        self.assertIn("invalid choice", self.fails("autopilot", "propose", "ds", "--error", "invalid"))
+
+        # session proposes a goal
+        e = self.ok("autopilot", "propose", "ds", "Finish fee-model and PR", "--why", "90% done")
+        self.assertEqual(e["goal_status"], "proposed")
+        self.assertEqual(e["proposal"]["goal"], "Finish fee-model and PR")
+        self.assertEqual(e["proposal"]["why"], "90% done")
+        self.assertEqual(store.autopilot()["projects"]["ds"]["history"][-1]["result"], "proposed goal: Finish fee-model and PR")
+
+        # propose with no goal and no error fails
+        self.assertIn("goal text is required", self.fails("autopilot", "propose", "ds"))
+
+        # setting a goal by hand clears the proposal and marks it set
+        e = self.ok("autopilot", "set", "ds", "--goal", "Final goal", "--on")
+        self.assertEqual((e["goal"], e["goal_status"], e["enabled"]), ("Final goal", "set", True))
+        self.assertIsNone(e.get("proposal"))
 
 
 class AutopilotServeTest(Base):
@@ -404,10 +600,60 @@ class AutopilotServeTest(Base):
         self.assertEqual((code, body["enabled"]), (200, True))
         code, body = serve.save_autopilot({"action": "save", "project": "ds", "goal": "g2", "every_hours": 12})
         self.assertEqual((code, body["goal"], body["every_hours"]), (200, "g2", 12))
+        code, body = serve.save_autopilot({"action": "save", "project": "ds", "workers": 2})
+        self.assertEqual((code, body["workers"]), (200, 2))
+        code, body = serve.save_autopilot({"action": "save", "project": "ds", "workers": 7})
+        self.assertEqual(code, 400)
+        self.assertIn("bad --workers", body["error"])
+        self.assertEqual(store.autopilot()["projects"]["ds"]["workers"], 2)
         code, body = serve.save_autopilot({"action": "pause"})
         self.assertEqual((code, body["paused"]), (200, True))
         code, body = serve.save_autopilot({"action": "resume"})
         self.assertEqual((code, body["paused"]), (200, False))
+
+    def test_save_autopilot_ask_and_proposal_lifecycle(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["product", "set", "bk", "--name", "Acme", "--workspace", WS])
+            cli.main(["project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "DS"])
+
+        # Add with ask: true
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}}), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            code, body = serve.save_autopilot({"action": "add", "project": "ds", "thread": "t1", "ask": True})
+            self.assertEqual(code, 200)
+            self.assertEqual((body["goal"], body["goal_status"], body["enabled"]), ("", "asked", False))
+            me.assert_called_once()
+
+        # Cannot toggle on when goal is not set
+        code, body = serve.save_autopilot({"action": "toggle", "project": "ds", "enabled": True})
+        self.assertEqual(code, 400)
+        self.assertIn("cannot enable autopilot without a set goal", body["error"])
+
+        # Propose via API
+        code, body = serve.save_autopilot({"action": "propose", "project": "ds", "goal": "Ship feature", "why": "Ready"})
+        self.assertEqual(code, 200)
+        self.assertEqual(body["goal_status"], "proposed")
+        self.assertEqual(body["proposal"]["goal"], "Ship feature")
+
+        # Use proposal via save with use_proposal: true
+        code, body = serve.save_autopilot({"action": "save", "project": "ds", "use_proposal": True})
+        self.assertEqual(code, 200)
+        self.assertEqual((body["goal"], body["goal_status"]), ("Ship feature", "set"))
+        self.assertIsNone(body.get("proposal"))
+
+        # Now toggling on succeeds
+        code, body = serve.save_autopilot({"action": "toggle", "project": "ds", "enabled": True})
+        self.assertEqual((code, body["enabled"]), (200, True))
+
+        # Ask again via action: ask with note
+        with mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            code, body = serve.save_autopilot({"action": "ask", "project": "ds", "note": "split into two"})
+            self.assertEqual(code, 200)
+            self.assertEqual(body["goal_status"], "asked")
+            me.assert_called_once()
+            self.assertIn("split into two", me.call_args[0][1])
 
     def test_send_on_waiting_thread_skips(self):
         self.seed("ds", "wait1")
@@ -497,7 +743,7 @@ class AutopilotBuildTest(unittest.TestCase):
         with mock.patch("sys.stdout"):
             cli.main(["product", "set", "shop", "--name", "Shop"])
         store.write_text("autopilot.json", "{corrupt")
-        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [])), \
+        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [], [], None)), \
              mock.patch.object(build, "skills_data", return_value=[]), \
              mock.patch.object(sources, "prs_for", return_value={}), \
              mock.patch.object(t3, "thread_handles", return_value={}):
@@ -516,7 +762,7 @@ class AutopilotBuildTest(unittest.TestCase):
         cfg["projects"]["ds"] = {"thread": "t1", "goal": "build it", "every_hours": 6, "enabled": True,
                                  "max_per_day": 4, "last_nudge_at": "2026-10-27T10:00:00Z", "history": []}
         store.save_autopilot(cfg)
-        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [])), \
+        with mock.patch.object(build, "agents_data", return_value=([], None, {}, [], [], [], None)), \
              mock.patch.object(build, "skills_data", return_value=[]), \
              mock.patch.object(sources, "prs_for", return_value={}), \
              mock.patch.object(t3, "thread_handles", return_value={}), \
@@ -609,6 +855,28 @@ class AutopilotBuildTest(unittest.TestCase):
         self.assertEqual(data["last_skipped"], 0)
         self.assertIsNotNone(data["next_run"])
 
+    def test_build_data_with_proposal_and_timeout(self):
+        cfg = store.autopilot()
+        cfg["projects"]["ds"] = {
+            "thread": "t1", "goal": "", "every_hours": 3, "enabled": False,
+            "max_per_day": 4, "last_nudge_at": None, "history": [],
+            "goal_status": "asked", "asked_at": (NOW - timedelta(hours=25)).isoformat()
+        }
+        store.save_autopilot(cfg)
+        data = self._ap_data(agent_rows={"t1": {"state": "done", "since": "2026-10-27T12:00:00Z", "tokens": 5}})
+        proj = data["projects"][0]
+        self.assertEqual(proj["goal_status"], "timeout")
+        self.assertEqual(proj["nudge"], "off")
+
+        # Now with proposed goal
+        cfg["projects"]["ds"]["goal_status"] = "proposed"
+        cfg["projects"]["ds"]["proposal"] = {"goal": "deploy to prod", "why": "Ready", "at": NOW.isoformat()}
+        store.save_autopilot(cfg)
+        data = self._ap_data(agent_rows={"t1": {"state": "done", "since": "2026-10-27T12:00:00Z", "tokens": 5}})
+        proj = data["projects"][0]
+        self.assertEqual(proj["goal_status"], "proposed")
+        self.assertTrue(proj["proposal_sensitive"])
+
 
 class AutopilotRound2Test(unittest.TestCase):
     def setUp(self):
@@ -666,6 +934,12 @@ class AutopilotRound2Test(unittest.TestCase):
             self.assertTrue(autopilot.deliverable("t1", forced=True))  # confirmed Send anyway
             rows["t1"] = {"state": "running"}
             self.assertFalse(autopilot.deliverable("t1", forced=True))
+            rows["t1"] = {"state": "done", "workers_running": 1}       # delegates started while it queued
+            self.assertFalse(autopilot.deliverable("t1"))
+            rows["t1"] = {"state": "waiting", "workers_running": 1}
+            self.assertFalse(autopilot.deliverable("t1", forced=True))  # Send anyway still waits for its workers
+            rows["t1"] = {"state": "done", "workers_running": 0}
+            self.assertTrue(autopilot.deliverable("t1"))
         with mock.patch.object(autopilot, "agent_rows", side_effect=store.FactoryError("no T3")):
             self.assertIsNone(autopilot.deliverable("t1"))             # keep it queued
         # a nudge queued to a delegate before delegates were refused is dropped, not sent
@@ -685,13 +959,418 @@ class AutopilotRound2Test(unittest.TestCase):
 
     def test_shape_rejects_zero_interval_bool_and_bad_daily_cap(self):
         base = {"thread": "t", "goal": "g", "every_hours": 3, "enabled": True, "max_per_day": 4, "history": []}
-        for bad in ({**base, "every_hours": 0}, {**base, "every_hours": True}):
+        for bad in ({**base, "every_hours": -1}, {**base, "every_hours": True}):
             store.write("autopilot.json", {"paused": False, "projects": {"p": bad}})
             with self.assertRaises(store.FactoryError):
                 store.autopilot()
         store.write("autopilot.json", {"paused": False, "daily_cap": "12", "projects": {"p": base}})
         with self.assertRaises(store.FactoryError):
             store.autopilot()
+
+
+class AutopilotEventsTest(Base):
+    """PR event wakeups: found by `autopilot run`, held while the session is busy, one nudge lists them."""
+
+    def setUp(self):
+        super().setUp()
+        store.write("products.json", {"bk": {"name": "Acme", "repos": ["acme/app"], "workspaces": [WS]}})
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "DS"])
+        self.link(95)
+
+    def link(self, *nums):
+        p = store.find_project("ds")
+        p["prs"] = [f"acme/app#{n}" for n in nums]
+        store.save_project(p)
+
+    def wake(self, every_hours=0, goal="build the thing", **events):
+        self.seed("ds", "idle1", goal=goal, every_hours=every_hours)
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["events"] = {"ci": True, "merged": True, "review": True, **events}
+        store.save_autopilot(cfg)
+
+    @staticmethod
+    def pr(state="OPEN", checks=(), reviews=(), sha="abc1234", merged_at=None):
+        return {"state": state, "mergedAt": merged_at, "headRefOid": sha,
+                "statusCheckRollup": [{"name": n, "status": st, "conclusion": c} for n, st, c in checks],
+                "reviews": [{"id": i, "state": "CHANGES_REQUESTED", "submittedAt": at} for i, at in reviews]}
+
+    def go(self, prs, state="done", now=NOW, comments=3, workers_running=0):
+        def gh(*args):
+            if args[:2] == ("pr", "view"):
+                got = prs[int(args[2])]
+                if isinstance(got, Exception):
+                    raise got
+                return got
+            if isinstance(comments, Exception):
+                raise comments
+            return {"data": {"node": {"comments": {"totalCount": comments}}}}
+        with mock.patch.object(autopilot, "agent_rows", return_value={"idle1": {"state": state, "since": "2026-10-27T12:00:00Z",
+                                                                         "workers_running": workers_running}}), \
+             mock.patch.object(sources, "gh_json", side_effect=gh), \
+             mock.patch("factory.relay.enqueue_message") as enq:
+            summary, _ = autopilot.run(now=now)
+        return summary["results"], enq
+
+    def entry(self):
+        return store.autopilot()["projects"]["ds"]
+
+    RUN = (("test", "COMPLETED", "SUCCESS"),)
+    RED = (("test", "COMPLETED", "FAILURE"), ("lint", "COMPLETED", "FAILURE"), ("build", "COMPLETED", "SUCCESS"))
+    WORKING = (("test", "IN_PROGRESS", None),)
+
+    def test_first_observation_emits_nothing(self):
+        self.wake()
+        res, enq = self.go({95: self.pr(checks=self.RED, reviews=[("r1", "2026-10-27T10:00:00Z")])})
+        self.assertEqual(res, {})
+        enq.assert_not_called()
+        e = self.entry()
+        self.assertEqual((e.get("held"), e["seen"]["pr"], e["seen"]["reviewId"]), (None, "acme/app#95", "r1"))
+        # the same state again is still nothing
+        res, enq = self.go({95: self.pr(checks=self.RED, reviews=[("r1", "2026-10-27T10:00:00Z")])})
+        self.assertEqual(res, {})
+        enq.assert_not_called()
+
+    def test_ci_red_names_failing_checks_and_never_wakes_twice(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual(res, {"ds": "nudged"})
+        enq.assert_called_once_with("idle1", "CI finished on #95: 2 checks failed (test, lint). Fix them and continue.",
+                                    kind="autopilot", label=None)
+        self.assertEqual(autopilot.pending(self.entry()), [])
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual(res, {})
+        enq.assert_not_called()
+        # a new push finishing green is a new result
+        self.go({95: self.pr(checks=self.WORKING, sha="def5678")})
+        res, enq = self.go({95: self.pr(checks=self.RUN, sha="def5678")})
+        self.assertEqual(enq.call_args[0][1], "CI finished on #95: all checks passed. Continue with the next step.")
+
+    def test_merged_fires_once_and_review_names_the_comment_count(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.RUN)})
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RUN, merged_at="2026-10-27T13:00:00Z")})
+        self.assertEqual(enq.call_args[0][1], "#95 merged. Continue with the next step of the plan.")
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RUN, merged_at="2026-10-27T13:00:00Z")})
+        enq.assert_not_called()
+        # review: a new change request, not the old one
+        self.link(96)
+        res, enq = self.go({96: self.pr(checks=self.RUN, reviews=[("r1", "2026-10-27T09:00:00Z")]),
+                            95: self.pr(state="MERGED", checks=self.RUN, merged_at="2026-10-27T13:00:00Z")})
+        # a newly linked PR is compared with a blank state: its CI result and change request are news
+        self.assertEqual(enq.call_args[0][1], "CI finished on #96: all checks passed. Continue with the next step. "
+                                              "Review on #96 asked for changes: 3 comments. Address them.")
+        res, enq = self.go({96: self.pr(checks=self.RUN, reviews=[("r1", "2026-10-27T09:00:00Z"), ("r2", "2026-10-27T13:30:00Z")])})
+        self.assertEqual(enq.call_args[0][1], "Review on #96 asked for changes: 3 comments. Address them.")
+        # no count available: no number
+        self.go({96: self.pr(checks=self.RUN, reviews=[("r2", "2026-10-27T13:30:00Z")])})
+        res, enq = self.go({96: self.pr(checks=self.RUN, reviews=[("r2", "2026-10-27T13:30:00Z"), ("r3", "2026-10-27T13:40:00Z")])},
+                           comments=sources.FactoryError("gh failed"))
+        self.assertEqual(enq.call_args[0][1], "Review on #96 asked for changes. Address them.")
+
+    def test_an_event_turned_off_is_never_held(self):
+        self.wake(merged=False, review=False)
+        self.go({95: self.pr(checks=self.RUN)})
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RUN, merged_at="2026-10-27T13:00:00Z",
+                                        reviews=[("r1", "2026-10-27T13:10:00Z")])})
+        self.assertEqual(res, {})
+        enq.assert_not_called()
+        self.assertEqual(autopilot.pending(self.entry()), [])
+
+    def test_red_again_on_a_new_push_wakes_again_without_a_pending_run_between(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        self.go({95: self.pr(checks=self.RED)})
+        res, enq = self.go({95: self.pr(checks=self.RED, sha="fed9876")})
+        self.assertEqual(res, {"ds": "nudged"})
+        self.assertTrue(enq.call_args[0][1].startswith("CI finished on #95: 2 checks failed"))
+
+    def test_a_dismissed_newer_review_does_not_revive_the_older_one(self):
+        self.wake(ci=False)
+        self.go({95: self.pr(reviews=[("r1", "2026-10-27T09:00:00Z")])})
+        self.go({95: self.pr(reviews=[("r1", "2026-10-27T09:00:00Z"), ("r2", "2026-10-27T13:00:00Z")])})
+        # r2 dismissed: GitHub no longer lists it as CHANGES_REQUESTED, r1 is the newest left
+        res, enq = self.go({95: self.pr(reviews=[("r1", "2026-10-27T09:00:00Z")])})
+        self.assertEqual(res, {})
+        enq.assert_not_called()
+
+    def test_one_unreadable_pr_pauses_only_its_own_project(self):
+        self.wake()
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", "ux", "--product", "bk", "--kind", "build", "--name", "UX"])
+        p = store.find_project("ux")
+        p["prs"] = ["acme/app#7"]
+        store.save_project(p)
+        cfg = store.autopilot()
+        cfg["projects"]["ux"] = {**cfg["projects"]["ds"], "thread": "idle1", "history": []}
+        store.save_autopilot(cfg)
+        self.go({95: self.pr(checks=self.WORKING), 7: sources.FactoryError("not found")})
+        self.go({95: self.pr(checks=self.RUN), 7: sources.FactoryError("not found")})
+        cfg = store.autopilot()["projects"]
+        self.assertTrue(cfg["ux"]["gh_down"])
+        self.assertNotIn("gh_down", cfg["ds"])
+        self.assertEqual(cfg["ds"]["seen"]["ci"], "pass:abc1234")
+
+    def test_an_odd_gh_reply_pauses_the_project_and_never_crashes_the_run(self):
+        self.wake(every_hours=3)
+        res, enq = self.go({95: {"state": "OPEN", "statusCheckRollup": [1, 2]}})
+        self.assertEqual(res, {"ds": "nudged"})  # the timer still runs
+        self.assertTrue(self.entry()["gh_down"])
+        res, enq = self.go({95: {"state": "OPEN", "headRefOid": 123}}, now=NOW + timedelta(hours=4))  # TypeError
+        self.assertEqual(res, {"ds": "nudged"})
+
+    def test_the_newest_pr_merging_wakes_even_with_an_older_one_open(self):
+        self.wake()
+        self.link(90, 95)
+        self.go({95: self.pr(checks=self.RUN), 90: self.pr(checks=self.RUN, sha="old0000")})
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RUN, merged_at="2026-10-27T13:00:00Z"),
+                            90: self.pr(checks=self.RUN, sha="old0000")})
+        self.assertEqual(enq.call_args[0][1], "#95 merged. Continue with the next step of the plan.")  # no stale CI on #90
+        self.assertEqual(self.entry()["seen"]["pr"], "acme/app#90")
+
+    def test_an_old_pr_that_cannot_be_read_never_blocks_the_new_one(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        self.link(96)
+        self.go({96: self.pr(checks=self.WORKING), 95: sources.FactoryError("repo gone")})
+        res, enq = self.go({96: self.pr(checks=self.RUN), 95: sources.FactoryError("repo gone")})
+        self.assertNotIn("gh_down", self.entry())
+        self.assertEqual(enq.call_args[0][1], "CI finished on #96: all checks passed. Continue with the next step.")
+
+    def test_a_nudge_the_relay_gave_up_on_puts_its_events_back_on_hold(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        self.go({95: self.pr(checks=self.RED)})
+        text = self.entry()["held"][0]["nudge"]
+        for state, held in (("sending", 1), ("sent", 1), ("stale", 1)):
+            store.write("relay.json", [{"id": "m1", "thread": "idle1", "kind": "autopilot", "raw": text, "state": state}])
+            res, enq = self.go({95: self.pr(checks=self.RED)}, state="running")  # busy: nothing is sent this run
+            self.assertEqual(len(self.entry()["held"]), held)
+        self.assertEqual(len(autopilot.pending(self.entry())), 1)  # stale: back on hold
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual(enq.call_args[0][1], text)
+        store.write("relay.json", [{"id": "m2", "thread": "idle1", "kind": "autopilot", "raw": text, "state": "delivered"}])
+        self.go({95: self.pr(checks=self.RED)}, state="running")
+        self.assertNotIn("held", self.entry())
+
+    def test_the_first_pr_of_a_project_with_none_wakes(self):
+        self.wake()
+        self.link()
+        self.go({})
+        self.link(95)
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual(res, {"ds": "nudged"})
+        self.assertTrue(enq.call_args[0][1].startswith("CI finished on #95: 2 checks failed"))
+
+    def test_falling_back_to_an_older_pr_wakes_nobody(self):
+        self.wake()
+        self.link(95, 96)
+        merged = self.pr(state="MERGED", checks=self.RUN, merged_at="2026-10-26T13:00:00Z")
+        self.go({96: self.pr(checks=self.WORKING), 95: merged})
+        # #96 abandoned: closed unmerged, the link falls back to the merged #95
+        res, enq = self.go({96: self.pr(state="CLOSED", checks=self.WORKING), 95: merged})
+        self.assertEqual(res, {})
+        enq.assert_not_called()
+        self.assertEqual(self.entry()["seen"]["pr"], "acme/app#95")
+
+    def test_send_now_the_outbox_refused_says_so_and_keeps_the_slot(self):
+        self.wake(every_hours=3)
+        with mock.patch.object(autopilot, "agent_rows", return_value={"idle1": {"state": "done", "since": "2026-10-27T12:00:00Z"}}), \
+             mock.patch("factory.relay.enqueue_message", side_effect=OSError("disk full")):
+            out = autopilot.nudge_project("ds", now=NOW)
+        self.assertEqual(out, {"result": "the outbox refused it (disk full)", "delivered": False})
+        self.assertEqual(autopilot._nudged_today(self.entry(), NOW), 0)
+
+    def test_a_nudge_the_outbox_refused_puts_its_events_back_on_hold(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        with mock.patch.object(autopilot, "agent_rows", return_value={"idle1": {"state": "done", "since": "2026-10-27T12:00:00Z"}}), \
+             mock.patch.object(sources, "gh_json", return_value=self.pr(checks=self.RED)), \
+             mock.patch("factory.relay.enqueue_message", side_effect=OSError("disk full")):
+            autopilot.run(now=NOW)
+        e = self.entry()
+        self.assertEqual([h["type"] for h in e["held"]], ["ci"])
+        self.assertIn("not queued: disk full", [h["result"] for h in e["history"]])
+
+    def test_a_dry_run_writes_nothing_to_the_event_log(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        with mock.patch.object(autopilot, "agent_rows", return_value={"idle1": {"state": "done", "since": "2026-10-27T12:00:00Z"}}), \
+             mock.patch.object(sources, "gh_json", return_value=self.pr(checks=self.RED)), \
+             mock.patch.object(store, "emit") as emit, \
+             mock.patch("factory.relay.enqueue_message") as enq:
+            autopilot.run(dry=True, now=NOW)
+        emit.assert_not_called()
+        enq.assert_not_called()
+
+    def test_a_second_run_while_one_is_in_progress_does_nothing(self):
+        self.wake()
+        with store.lock(".autopilot-run.lock"):
+            summary, out = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"], {})
+        self.assertIn("another autopilot run is in progress", out)
+
+    def test_linked_pr_is_the_newest_open_else_the_latest_merged(self):
+        self.wake()
+        self.link(90, 95, 99)
+        prs = {99: self.pr(state="MERGED", merged_at="2026-10-26T10:00:00Z"), 95: self.pr(), 90: self.pr()}
+        self.go(prs)
+        self.assertEqual(self.entry()["seen"]["pr"], "acme/app#95")
+        prs[95] = self.pr(state="MERGED", merged_at="2026-10-27T10:00:00Z")
+        self.go(prs)
+        self.assertEqual(self.entry()["seen"]["pr"], "acme/app#90")  # open again wins over merged
+        prs[90] = self.pr(state="MERGED", merged_at="2026-10-20T10:00:00Z")
+        self.go(prs)
+        self.assertEqual(self.entry()["seen"]["pr"], "acme/app#95")  # most recently merged
+
+    def test_busy_session_holds_then_one_nudge_lists_all_oldest_first(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, enq = self.go({95: self.pr(checks=self.RED, reviews=[("r1", "2026-10-27T14:00:00Z")])}, state="running")
+        self.assertEqual(res, {"ds": "skipped working"})
+        enq.assert_not_called()
+        self.assertEqual([h["type"] for h in self.entry()["held"]], ["ci", "review"])
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RED, reviews=[("r1", "2026-10-27T14:00:00Z")],
+                                        merged_at="2026-10-27T14:20:00Z")}, state="waiting")
+        self.assertEqual(res, {"ds": "skipped waiting on you"})
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RED, reviews=[("r1", "2026-10-27T14:00:00Z")],
+                                        merged_at="2026-10-27T14:20:00Z")})
+        self.assertEqual(res, {"ds": "nudged"})
+        enq.assert_called_once()  # ONE nudge for all three
+        self.assertEqual(enq.call_args[0][1],
+                         "CI finished on #95: 2 checks failed (test, lint). Fix them and continue. "
+                         "Review on #95 asked for changes: 3 comments. Address them. "
+                         "#95 merged. Continue with the next step of the plan.")
+        self.assertEqual(autopilot.pending(self.entry()), [])
+
+    def test_running_workers_keep_events_held(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, enq = self.go({95: self.pr(checks=self.RED)}, workers_running=2)
+        self.assertEqual(res, {"ds": "skipped workers running"})
+        enq.assert_not_called()
+        self.assertEqual(len(self.entry()["held"]), 1)
+
+    def test_event_nudge_carries_the_workers_line(self):
+        self.wake()
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["workers"] = 3
+        store.save_autopilot(cfg)
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual(res, {"ds": "nudged"})
+        self.assertIn("up to 3 workers", enq.call_args[0][1])
+
+    def test_failed_session_keeps_events_held(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, _ = self.go({95: self.pr(checks=self.RED)}, state="failed")
+        self.assertEqual(res, {"ds": "skipped failed: check the session"})
+        self.assertEqual(len(self.entry()["held"]), 1)
+
+    def test_events_share_the_timer_caps_and_stay_held_past_the_cap(self):
+        self.wake()
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["max_per_day"] = 1
+        store.save_autopilot(cfg)
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual((res, self.entry()["nudged_on"]), ({"ds": "nudged"}, {NOW.date().isoformat(): 1}))
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RED, merged_at="2026-10-27T14:20:00Z")})
+        self.assertEqual(res, {"ds": "skipped cap"})
+        enq.assert_not_called()
+        self.assertEqual(len(self.entry()["held"]), 1)
+        res, enq = self.go({95: self.pr(state="MERGED", checks=self.RED, merged_at="2026-10-27T14:20:00Z")},
+                           now=NOW + timedelta(days=1))
+        self.assertEqual(res, {"ds": "nudged"})
+        self.assertEqual(enq.call_args[0][1], "#95 merged. Continue with the next step of the plan.")
+
+    def test_global_cap_applies_to_events(self):
+        self.wake()
+        cfg = store.autopilot()
+        cfg["daily_cap"] = 1
+        cfg["projects"]["other"] = {**cfg["projects"]["ds"], "thread": "idle2", "nudged_on": {NOW.date().isoformat(): 1}}
+        store.save_autopilot(cfg)
+        self.go({95: self.pr(checks=self.WORKING)})
+        res, enq = self.go({95: self.pr(checks=self.RED)})
+        self.assertEqual(res["ds"], "skipped cap")
+        enq.assert_not_called()
+
+    def test_github_down_skips_events_and_the_timer_still_nudges(self):
+        self.wake(every_hours=3)
+        res, enq = self.go({95: sources.FactoryError("gh pr view failed: offline")})
+        self.assertEqual(res, {"ds": "nudged"})
+        self.assertEqual(enq.call_args[0][1], autopilot.nudge_text("build the thing", "ds"))
+        e = self.entry()
+        self.assertTrue(e["gh_down"])
+        self.assertNotIn("seen", e)
+        self.assertIn(autopilot.GH_DOWN, [h["result"] for h in e["history"]])
+        self.go({95: sources.FactoryError("gh pr view failed: offline")}, now=NOW + timedelta(minutes=30))
+        self.assertEqual([h["result"] for h in self.entry()["history"]].count(autopilot.GH_DOWN), 1)  # once per outage
+        self.go({95: self.pr(checks=self.RUN)}, now=NOW + timedelta(hours=1))
+        self.assertNotIn("gh_down", self.entry())
+
+    def test_timer_off_and_no_event_is_refused_by_cli_and_page(self):
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {"state": "done"}}):
+            code, _, err = run("autopilot", "add", "ds", "--thread", "t1", "--goal", "g", "--timer-off")
+            self.assertEqual(code, 2)
+            self.assertIn(autopilot.NO_WAKE, err)
+            code, obj, _ = run("autopilot", "add", "ds", "--thread", "t1", "--goal", "g", "--timer-off", "--wake-ci")
+            self.assertEqual((code, obj["every_hours"], obj["events"]), (0, 0, {"ci": True, "merged": False, "review": False}))
+        code, _, err = run("autopilot", "set", "ds", "--no-wake-ci")
+        self.assertEqual((code, autopilot.NO_WAKE in err), (2, True))
+        self.assertEqual(self.entry()["events"]["ci"], True)  # nothing saved
+        code, obj, _ = run("autopilot", "set", "ds", "--every", "6", "--no-wake-ci", "--wake-review")
+        self.assertEqual((code, obj["every_hours"], obj["events"]), (0, 6, {"ci": False, "merged": False, "review": True}))
+        # page
+        code, body = serve.save_autopilot({"action": "save", "project": "ds", "every_hours": 0, "events": {"review": False}})
+        self.assertEqual((code, body), (400, {"error": autopilot.NO_WAKE}))
+        code, body = serve.save_autopilot({"action": "save", "project": "ds", "every_hours": 0})
+        self.assertEqual((code, body["every_hours"]), (200, 0))
+        code, body = serve.save_autopilot({"action": "save", "project": "ds", "events": {"review": False}})
+        self.assertEqual((code, body), (400, {"error": autopilot.NO_WAKE}))
+        for bad in ({"ci": "yes"}, {"deploy": True}, ["ci"]):
+            code, body = serve.save_autopilot({"action": "save", "project": "ds", "events": bad})
+            self.assertEqual((code, body["error"]), (400, "events must be {ci, merged, review} booleans"))
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t2": {}}):
+            code, body = serve.save_autopilot({"action": "add", "project": "ds", "thread": "t2", "goal": "g", "every_hours": 0})
+        self.assertEqual((code, body), (400, {"error": autopilot.NO_WAKE}))
+
+    def test_sensitive_goal_event_nudge_gets_the_same_gate_as_the_timer(self):
+        self.wake(goal="ship to prod")
+        self.go({95: self.pr(checks=self.WORKING)})
+        _, enq = self.go({95: self.pr(checks=self.RUN)})
+        text = enq.call_args[0][1]
+        self.assertTrue(text.startswith("CI finished on #95: all checks passed. Continue with the next step. "))
+        self.assertTrue(text.endswith(autopilot.GATE.strip()))
+        self.seed("ds", "idle1", goal="build the thing", every_hours=0)  # an ordinary goal: no gate
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["events"] = {"ci": True}
+        store.save_autopilot(cfg)
+        self.go({95: self.pr(checks=self.WORKING, sha="n1")})
+        _, enq = self.go({95: self.pr(checks=self.RUN, sha="n1")})
+        self.assertNotIn("production", enq.call_args[0][1])
+
+    def test_old_config_without_events_behaves_as_before(self):
+        self.seed("ds", "idle1")
+        self.assertNotIn("events", self.entry())
+        res, enq = self.go({})  # any gh call would raise KeyError
+        self.assertEqual(res, {"ds": "nudged"})
+        enq.assert_called_once_with("idle1", autopilot.nudge_text("build the thing", "ds"), kind="autopilot", label=None)
+        self.assertEqual(self.entry().get("seen"), None)
+
+    def test_dry_run_changes_nothing(self):
+        self.wake()
+        self.go({95: self.pr(checks=self.WORKING)})
+        before = store.read("autopilot.json", None)
+        with mock.patch.object(autopilot, "agent_rows", return_value={"idle1": {"state": "done"}}), \
+             mock.patch.object(sources, "gh_json", return_value=self.pr(checks=self.RED)), \
+             mock.patch("factory.relay.enqueue_message") as enq:
+            summary, _ = autopilot.run(dry=True, now=NOW)
+        self.assertEqual(summary["results"], {"ds": "nudged"})
+        enq.assert_not_called()
+        self.assertEqual(store.read("autopilot.json", None), before)
 
 
 if __name__ == "__main__":
@@ -764,6 +1443,64 @@ class AgentRowsTest(unittest.TestCase):
         projects = [{"id": "bot", "product": "bk", "match": ["support-bot"]}]
         self.assertEqual(t3.thread_project("p", info, {}, roots, _bk_products(), projects, {}), "bot")
 
+    def test_running_delegates_counted_on_their_root(self):
+        from tests import test_t3
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "statev2.sqlite")
+            test_t3.fixture(db)
+            with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+                rows = autopilot.agent_rows(test_t3.PRODUCTS, test_t3.PROJECTS, test_t3.NOW)
+        # a running and a queued delegate plus a native subagent count; stalled and failed ones do not
+        self.assertEqual(rows["orch"]["workers_running"], 3)
+
+    def test_hung_delegate_silent_for_a_day_does_not_block_its_session(self):
+        from tests import test_t3
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "statev2.sqlite")
+            test_t3.fixture(db)
+            con = sqlite3.connect(db)
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        ("thread:delegated-task:hung", "p1", "Hung", "2026-10-26T07:00:00Z",
+                         "2026-10-26T07:00:00Z", None, None, json.dumps({"lineage": {"rootThreadId": "orch"}})))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        ("thread:delegated-task:hung", "run-1", "running", "2026-10-26T07:00:00Z", None,
+                         '{"modelSelection":{"model":"x"}}', "claudeAgent"))
+            con.commit()
+            con.close()
+            with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+                rows = autopilot.agent_rows(test_t3.PRODUCTS, test_t3.PROJECTS, test_t3.NOW)
+        self.assertIn("thread:delegated-task:hung", rows)       # still listed (fallback row) ...
+        self.assertEqual(rows["thread:delegated-task:hung"]["state"], "stalled")  # silent a day: not running (pm fill)
+        self.assertEqual(rows["orch"]["workers_running"], 3)     # ... but not counted as a worker
+
+    def test_recent_delegate_outside_every_product_still_counts(self):
+        """agents() drops a delegate whose product does not resolve; a recent active run still counts."""
+        from tests import test_t3
+        import sqlite3
+        with tempfile.TemporaryDirectory() as tmp:
+            db = os.path.join(tmp, "statev2.sqlite")
+            test_t3.fixture(db)
+            con = sqlite3.connect(db)
+            for tid, pid, title, root in (("sess", "p1", "fix the login bug", "sess"),
+                                          ("thread:delegated-task:out", "p2", "Unit", "sess")):
+                con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                            (tid, pid, title, "2026-10-27T13:55:00Z", "2026-10-27T13:55:00Z", None, None,
+                             json.dumps({"lineage": {"rootThreadId": root}})))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        ("sess", "run-2", "completed", "2026-10-27T13:00:00Z", "2026-10-27T13:50:00Z",
+                         '{"modelSelection":{"model":"x"}}', "claudeAgent"))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        ("thread:delegated-task:out", "run-3", "running", "2026-10-27T13:00:00Z", None,
+                         '{"modelSelection":{"model":"x"}}', "claudeAgent"))
+            con.commit()
+            con.close()
+            with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+                rows = autopilot.agent_rows(test_t3.PRODUCTS, test_t3.PROJECTS, test_t3.NOW)
+        self.assertEqual(rows["sess"]["state"], "done")
+        self.assertEqual(rows["sess"]["workers_running"], 1)
+        self.assertEqual(rows["old"]["workers_running"], 0)
+
     def test_fallback_unknown_status_is_unknown_not_done(self):
         from tests import test_t3
         with tempfile.TemporaryDirectory() as tmp:
@@ -775,8 +1512,8 @@ class AgentRowsTest(unittest.TestCase):
                 con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
                             ("thread:elsewhere-unknown", "p2", "Mystery", "2026-10-27T13:00:00Z",
                              "2026-10-27T13:00:00Z", None, None, "{}"))
-                con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?)",
-                            ("thread:elsewhere-unknown", "teleported", "2026-10-27T13:00:00Z", None,
+                con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                            ("thread:elsewhere-unknown", "run-teleported", "teleported", "2026-10-27T13:00:00Z", None,
                              '{"modelSelection":{"model":"x"}}', "claudeAgent"))
                 con.commit()
                 con.close()
@@ -791,3 +1528,200 @@ class AgentRowsTest(unittest.TestCase):
              mock.patch.object(t3, "load_threads", return_value=({}, {})):
             autopilot.agent_rows({}, {}, NOW)
         con.close.assert_called_once()
+
+
+class AutopilotAutoEnrolTest(Base):
+    def setUp(self):
+        super().setUp()
+        with mock.patch("sys.stdout"):
+            cli.main(["product", "set", "bk", "--name", "Acme", "--workspace", WS])
+
+    def _add_project(self, pid, name="DS", closed_at=None):
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", pid, "--product", "bk", "--kind", "build", "--name", name])
+        if closed_at:
+            p = store.find_project(pid)
+            p["closedAt"] = closed_at
+            store.save_project(p)
+
+    def test_open_project_with_linked_thread_gets_enrolled_on_run(self):
+        self._add_project("ds", name="DS")
+        self._add_project("other", name="Other")
+        self.seed("other", "t-taken", goal="keep going")
+        agents = {
+            "t-taken": {"state": "running", "since": "2026-10-27T13:50:00Z", "project": "ds"},
+            "thread:delegated-task:d1": {"state": "done", "since": "2026-10-27T13:40:00Z", "project": "ds"},
+            "thread:provider:s1": {"state": "done", "since": "2026-10-27T13:30:00Z", "project": "ds"},
+            "t-old": {"state": "done", "since": "2026-10-27T10:00:00Z", "project": "ds"},
+            "t-new": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"},
+        }
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            summary, text = autopilot.run(now=NOW)
+        self.assertIn("enrolled ds t-new", text.splitlines())
+        entry = store.autopilot()["projects"]["ds"]
+        self.assertEqual(entry["thread"], "t-new")
+        self.assertTrue(entry["enabled"])
+        self.assertEqual(entry["every_hours"], 3)
+        self.assertEqual(entry["events"], {"ci": True, "merged": True, "review": True})
+        self.assertEqual(entry["max_per_day"], 4)
+        self.assertEqual(entry["workers"], 1)
+        self.assertEqual(entry["goal"], "DS: every plan unit merged through the review loop")
+        self.assertEqual(entry["goal_source"], "auto")
+        self.assertEqual(entry["goal_status"], "set")
+        self.assertNotIn("ds", summary["results"])  # enrolled this run: its first nudge waits for the next run
+        me.assert_not_called()
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"]["ds"], "nudged")
+        self.assertEqual(me.call_args.args[0], "t-new")
+
+    def test_existing_off_entry_stays_off(self):
+        self._add_project("ds", name="DS")
+        self._add_project("ds2", name="DS2")
+        self.seed("ds", "t-old", goal="custom goal", every_hours=6, enabled=False)
+        agents = {
+            "t-new": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"},
+            "t2": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds2"},
+        }
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            _, text = autopilot.run(now=NOW)
+        entry = store.autopilot()["projects"]["ds"]
+        self.assertFalse(entry["enabled"])
+        self.assertEqual((entry["thread"], entry["goal"], entry["every_hours"]), ("t-old", "custom goal", 6))
+        self.assertIn("enrolled ds2 t2", text.splitlines())
+        me.assert_not_called()
+
+    def test_closed_project_is_not_enrolled(self):
+        self._add_project("ds-closed", name="Closed", closed_at="2026-10-26T10:00:00Z")
+        self._add_project("ds-open", name="Open")
+        agents = {
+            "t-closed": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds-closed"},
+            "t-open": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds-open"},
+        }
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message"):
+            _, text = autopilot.run(now=NOW)
+        projs = store.autopilot()["projects"]
+        self.assertNotIn("ds-closed", projs)
+        self.assertIn("ds-open", projs)
+        self.assertIn("enrolled ds-open t-open", text.splitlines())
+        self.assertNotIn("ds-closed", text)
+
+    def test_no_thread_skips_and_writes_nothing(self):
+        self._add_project("ds", name="DS")
+        agents = {
+            "thread:delegated-task:d1": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"},
+            "thread:provider:s1": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"},
+        }
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch.object(store, "emit") as emit:
+            _, text = autopilot.run(now=NOW)
+        self.assertIn("skipped ds no agent thread", text.splitlines())
+        self.assertIsNone(store.read("autopilot.json", None))
+        me.assert_not_called()
+        emit.assert_not_called()
+
+    def test_dry_run_enrol_writes_nothing(self):
+        self._add_project("ds", name="DS")
+        agents = {"t1": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch.object(store, "emit") as emit:
+            _, text = autopilot.run(dry=True, now=NOW)
+        self.assertIn("would enrol ds t1", text.splitlines())
+        self.assertIsNone(store.read("autopilot.json", None))
+        me.assert_not_called()
+        emit.assert_not_called()
+
+    def test_removed_project_is_not_enrolled_again_until_added(self):
+        self._add_project("ds", name="DS")
+        agents = {"t1": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message"):
+            autopilot.run(now=NOW)
+            with mock.patch("sys.stdout"):
+                cli.main(["autopilot", "remove", "ds"])
+            _, text = autopilot.run(now=NOW)
+        self.assertNotIn("ds", store.autopilot()["projects"])
+        self.assertNotIn("enrolled ds", text)
+        with mock.patch("sys.stdout"):
+            cli.main(["autopilot", "add", "ds", "--thread", "t1", "--goal", "back on", "--force"])
+        cfg = store.autopilot()
+        self.assertEqual(cfg["projects"]["ds"]["goal"], "back on")
+        self.assertNotIn("ds", cfg.get("removed") or [])  # add clears the opt-out
+
+    def test_failed_and_old_threads_are_not_picked(self):
+        self._add_project("ds", name="DS")
+        agents = {
+            "t-failed": {"state": "failed", "since": "2026-10-27T13:00:00Z", "project": "ds"},
+            "t-stalled": {"state": "stalled", "since": "2026-10-27T13:00:00Z", "project": "ds"},
+            "t-ancient": {"state": "done", "since": "2026-09-01T12:00:00Z", "project": "ds"},
+        }
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message"):
+            _, text = autopilot.run(now=NOW)
+        self.assertIn("skipped ds no agent thread", text.splitlines())
+        self.assertIsNone(store.read("autopilot.json", None))
+
+    def test_loop_project_gets_a_goal_it_can_meet(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", "lp", "--product", "bk", "--kind", "loop", "--name", "Loop"])
+        agents = {"t1": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "lp"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message"):
+            autopilot.run(now=NOW)
+        self.assertNotIn("plan unit", store.autopilot()["projects"]["lp"]["goal"])
+
+    def test_hand_set_entries_get_the_shared_cap_before_auto_ones(self):
+        self.seed("a-auto", "t-auto", daily_cap=1)
+        self.seed("z-hand", "t-hand")
+        cfg = store.autopilot()
+        cfg["projects"]["a-auto"]["goal_source"] = "auto"  # sorts first by name, must still go last
+        store.save_autopilot(cfg)
+        agents = {"t-auto": {"state": "done", "since": "2026-10-27T12:00:00Z"},
+                  "t-hand": {"state": "done", "since": "2026-10-27T12:00:00Z"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"]["z-hand"], "nudged")
+        self.assertEqual(me.call_args_list[0].args[0], "t-hand")
+        self.assertNotEqual(summary["results"]["a-auto"], "nudged")
+
+    def test_a_removed_list_of_the_wrong_shape_is_refused(self):
+        store.write("autopilot.json", {"paused": False, "pausedAt": None, "daily_cap": 12, "projects": {}, "removed": "ds"})
+        with self.assertRaises(store.FactoryError):
+            store.autopilot()
+
+    def test_parked_project_is_skipped_and_not_enrolled(self):
+        self._add_project("ds-parked", name="Parked")
+        self.seed("ds-parked", "t-parked")
+        p = store.find_project("ds-parked")
+        p["parked"] = {"reason": "Waiting on budget", "at": "2026-10-27T10:00:00Z"}
+        store.save_project(p)
+        self._add_project("ds-new-parked", name="New Parked")
+        p2 = store.find_project("ds-new-parked")
+        p2["parked"] = {"reason": "Hold", "at": "2026-10-27T10:00:00Z"}
+        store.save_project(p2)
+        self._add_project("ds-open", name="Open")
+        agents = {
+            "t-parked": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds-parked"},
+            "t-new-parked": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds-new-parked"},
+            "t-open": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds-open"},
+        }
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            summary, text = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"]["ds-parked"], "skipped parked")
+        projs = store.autopilot()["projects"]
+        self.assertNotIn("ds-new-parked", projs)
+        self.assertIn("ds-open", projs)
+        self.assertNotIn("ds-new-parked", text)
+        # only ds-open (newly enrolled) should be nudged, never t-parked or t-new-parked
+        nudged_threads = [c.args[0] for c in me.call_args_list]
+        self.assertNotIn("t-parked", nudged_threads)
+        self.assertNotIn("t-new-parked", nudged_threads)

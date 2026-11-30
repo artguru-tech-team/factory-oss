@@ -13,7 +13,7 @@ STATE = {
 
 
 class PublicScanTest(unittest.TestCase):
-    def run_scan(self, files, ignore=None, state=STATE, home=None):
+    def run_scan(self, files, ignore=None, state=STATE, home=None, origin=None):
         with tempfile.TemporaryDirectory() as h, tempfile.TemporaryDirectory() as repo:
             os.makedirs(os.path.join(h, "products", "acme"))
             for name, data in state.items():
@@ -27,6 +27,8 @@ class PublicScanTest(unittest.TestCase):
                 with open(os.path.join(repo, ".public-scan-ignore"), "w") as f:
                     f.write(ignore)
             subprocess.run(["git", "init", "-q", repo], check=True)
+            if origin:
+                subprocess.run(["git", "-C", repo, "remote", "add", "origin", origin], check=True)
             subprocess.run(["git", "-C", repo, "add", "-A"], check=True)
             env = dict(os.environ, FACTORY_HOME=home or h)
             return subprocess.run([SCAN, repo], capture_output=True, text=True, env=env)
@@ -57,6 +59,8 @@ class PublicScanTest(unittest.TestCase):
         r = self.run_scan({"factory/x.py": 'MSG = "secret partner launch in the north region"\n',
                            "README.md": "secret partner launch in the north region\n"})
         self.assertEqual(r.returncode, 0)
+        r = self.run_scan({"factory/x.py": 'MSG = "Northwind rollout"\n', "README.md": "the Northwind rollout\n"})
+        self.assertEqual(r.returncode, 0)  # a short string the code writes
 
     def test_ignore_matches_whole_hits_only(self):
         files = {"a.md": "the Northwind rollout\n"}
@@ -75,6 +79,26 @@ class PublicScanTest(unittest.TestCase):
                 f.write('{"note": "Quarterly payroll vendor swap"}\n{"cut off')
             self.assertEqual(self.run_scan({"a.md": "Northwind rollout plan\n"}, state={}, home=h).returncode, 0)
             self.assertEqual(self.run_scan({"a.md": "Quarterly payroll vendor swap\n"}, state={}, home=h).returncode, 1)
+
+    def test_own_pr_bodies_skipped_other_text_read_and_agent_status_map_skipped(self):
+        state = {"comms.json": {
+            "changelogs": {"x": {"items": [
+                {"url": "https://github.com/acme/app/pull/1", "title": "Hidden merger codename project",
+                 "body": "see the docs about the agents box"},
+                {"url": "https://github.com/acme/app-private/pull/2", "body": "quarterly payroll vendor swap notes"},
+                {"url": "https://github.com/acme/app/issues/9", "body": "customer asked for a refund twice"}]}},
+            "jobs": {"j": {"draft": {"sentences": [{"text": {"en": "northwind launch lands next week"}}]}}}},
+                 "events-agents.json": {"thread:provider:acme:native-thread:pending": "running"}}
+        own = "git@github.com:acme/app.git"
+        for text, code in [("see the docs about the agents box", 0),      # own PR body
+                           ("thread provider acme native thread", 0),     # status map key
+                           ("Hidden merger codename project", 1),         # own PR title
+                           ("quarterly payroll vendor swap notes", 1),    # another repo's PR body
+                           ("northwind launch lands next week", 1),       # drafted release copy
+                           ("customer asked for a refund twice", 1)]:     # own issue body
+            self.assertEqual(self.run_scan({"a.md": text + "\n"}, state=state, origin=own).returncode, code, text)
+        # without an origin remote no body is skipped
+        self.assertEqual(self.run_scan({"a.md": "see the docs about the agents box\n"}, state=state).returncode, 1)
 
     def test_not_a_git_checkout_exits_2(self):
         with tempfile.TemporaryDirectory() as d:

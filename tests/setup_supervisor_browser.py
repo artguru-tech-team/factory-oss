@@ -31,12 +31,17 @@ def main():
         rec("acme:done", "resolved", "warn", "acme: closed one", "e", "infra", now - timedelta(hours=1), did="would infra"),
         rec('acme:"q"<x>', "open", "warn", "acme: <i>quoted</i> signature", "e", "dispatch", now - timedelta(minutes=50),
             did="error: RuntimeError: the relay webhook answered 503 Service Unavailable after three retries",
-            actions_at=[iso(now - timedelta(minutes=50))]),
+            actions_at=[iso(now - timedelta(minutes=50))],
+            message="Release manager (factory release queue, 2026-11-10):\nProduct: acme\n<b>develop-fix</b> " + "x" * 120, message_state="failed"),
         rec("acme:escalated", "escalated", "crit", "acme: escalated one", "e", "escalate", now - timedelta(minutes=20),
             did="quiet", last_result="inbox a42", actions_at=[iso(now - timedelta(hours=3))]),
     ]
     snap = {"at": iso(now), "jobs": [{"name": "chatscan", "max_min": 15, "last": iso(now - timedelta(minutes=3)), "stale": False},
                                       {"name": "digest", "max_min": 60, "last": iso(now - timedelta(hours=2)), "stale": True}],
+            "runs": [{"name": "build", "every": 10, "window": 20, "ended": iso(now - timedelta(minutes=3)), "exit": 0, "fails": 0, "runs": 412, "late": False, "failing": False},
+                     {"name": "release", "every": 1440, "window": 4440, "ended": iso(now - timedelta(hours=80)), "exit": 0, "fails": 0, "runs": 12, "late": True, "failing": False},
+                     {"name": "fixlane-collect", "every": 15, "window": 30, "ended": iso(now - timedelta(minutes=4)), "exit": 2, "fails": 3, "runs": 96, "late": False, "failing": True},
+                     {"name": "public-boot", "every": None, "window": None, "ended": None, "exit": None, "fails": 0, "runs": 0, "late": False, "failing": False}],
             "health": [{"project": "acme", "reported": "onTrack", "computed": "atRisk", "why": "no update since 2026-11-01"},
                        {"project": "web", "reported": "onTrack", "computed": "onTrack", "why": "on schedule with a recent update"}],
             "vps": {"disk_pct": 92.1, "mem_pct": 55.0, "thresholds": {"disk_warn": 80, "disk_crit": 90, "mem_warn": 90}}}

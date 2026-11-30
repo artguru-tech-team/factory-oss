@@ -7,11 +7,12 @@ read and projects not ready to draw, which are left out with a warning (DATA.war
 import contextlib
 import json
 import os
+import sqlite3
 import sys
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, config, fixlane, office, office_public, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens
+from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -74,11 +75,11 @@ def sync_phases(raw, rows, warnings):
 def project_data(p, product, today, warnings):
     repo = (product.get("repos") or [None])[0]
     ups = sorted(store.read_lines(f"updates/{p['id']}.jsonl"), key=lambda u: u["at"], reverse=True)[:10]
-    out = {k: p.get(k) for k in ("id", "product", "kind", "name", "feat", "prio", "closedAt", "closeNote")}
+    out = {k: p.get(k) for k in ("id", "product", "kind", "name", "feat", "prio", "closedAt", "closeNote", "parked")}
     out.update(next=p.get("next") or [], prs=[sources.pr_key(n, repo) for n in p.get("prs", [])],
                updates=[[u["at"], u["agent"], u["health"], u["text"]] for u in ups])
     if p["kind"] == "build" and p.get("source") == "ds-kit":
-        kit = sources.ds_kit(today)
+        kit = ds_kit.ds_kit(today)
         if not kit:
             warnings.append(f"{p['id']}: source ds-kit but kit.repo is unset, shown empty (factory config set kit.repo <path>)")
         kit = kit or dict(phases=[], scopes=[["Whole programme", []]], added=0, series=[],
@@ -112,10 +113,11 @@ def log_rows(box, projects, ids):
         if it["project"] not in ids:
             continue
         a = it.get("answer")
-        choice = a["choice"] if a else it.get("reco")
-        label = next((t for k, t in it["options"] if k == choice), choice or "resolved")
+        # an ask closed by the factory (comms bundle) has an answer with a note and no choice
+        choice = a.get("choice") if a else it.get("reco")
+        label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
         rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "text": it["title"],
-                     "choice": label, "by": "you" if a else "default"})
+                     "choice": label, "by": "you" if choice and a else "closed" if a else "default"})
     for it in box.get("items", []):
         if it["kind"] == "applied" and it["project"] in ids:
             label = next((t for k, t in it["options"] if k == it["reco"]), it["reco"])
@@ -131,10 +133,27 @@ def log_rows(box, projects, ids):
 
 
 def agents_data(products, projects, now, warnings):
-    with closing(t3.connect()) as con:
-        rows, sessions = t3.agents(products, projects, now, con)
-        thread_map, hcs = t3.thread_attribution_map(con, products, projects)
-    unknown = t3.unknown_statuses(rows)
+    try:
+        with closing(t3.connect()) as con:
+            rows, sessions = t3.agents(products, projects, now, con)
+            thread_map, hcs = t3.thread_attribution_map(con, products, projects)
+            rates = t3.success_rates(con, now)
+        agents_down = None
+    except (sqlite3.Error, t3.T3SchemaError, OSError, store.FactoryError) as e:
+        saved = store.read("agents-last.json", {})
+        # the last good read, with every state unknown: no view may claim a state the banner says is not read
+        rows = [{**r, "state": "unknown"} for r in saved.get("rows") or []]
+        rates = saved.get("rates") or []
+        sessions, thread_map, hcs = saved.get("sessions") or {}, saved.get("threadMap") or {}, saved.get("hcs") or {}
+        agents_down = {"error": str(e), "at": saved.get("readAt")}
+        warnings.append(f"T3 unreadable ({e}); showing last good read from {saved.get('readAt') or 'never'}")
+    else:
+        try:  # kept for the next build that cannot read T3; a failed save never hides a good read
+            store.write("agents-last.json", {"rows": rows, "rates": rates, "sessions": sessions,
+                                             "threadMap": thread_map, "hcs": hcs, "readAt": store.iso(now)})
+        except (OSError, store.FactoryError) as e:
+            warnings.append(f"agents-last.json not saved: {e}")
+    unknown = {} if agents_down else t3.unknown_statuses(rows)  # saved rows are marked unknown, not new statuses
     for st, n in unknown.items():
         warnings.append(f"T3 run status {st!r} is unknown ({n} run(s)): those agents show as 'Unknown T3 status'; "
                         "teach factory/t3.py what it means")
@@ -151,7 +170,7 @@ def agents_data(products, projects, now, warnings):
         rows.append({"hc": hc, "who": a.get("who") or hc, "provider": a.get("provider") or "unknown",
                      "model": a.get("model") or "", "via": a.get("via") or "factory CLI", "product": a["product"],
                      "project": a.get("project"), "state": a["state"], "since": a["since"], "tokens": None,
-                     "task": a.get("task") or ""})
+                     "task": a.get("task") or "", "branch": a.get("branch") or ""})
     for r in rows:
         tid = r.get("thread")
         is_subagent = bool(tid and t3.role_of(tid)[0] == "3")
@@ -165,7 +184,7 @@ def agents_data(products, projects, now, warnings):
     token_warnings = []
     token_history, agent_tokens, meta = tokens.token_history_and_agents(
         rows, sessions, now, warnings, thread_map=thread_map, hcs=hcs, token_warnings=token_warnings)
-    return rows, meta, token_history, agent_tokens, token_warnings
+    return rows, meta, token_history, agent_tokens, token_warnings, rates, agents_down
 
 
 def skills_data(now, warnings):
@@ -189,6 +208,102 @@ def protos_data(warnings):
         for v in p["versions"]:
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
     return protos, None
+
+
+def _stage_times(raw):
+    """Normalize own/took stage times to a {stage_name: hours} dict."""
+    if isinstance(raw, list):
+        return {feature.STAGES[i]: v for i, v in enumerate(raw) if i < len(feature.STAGES) and v is not None}
+    if isinstance(raw, dict):
+        out = {}
+        for k, v in raw.items():
+            if isinstance(k, str) and k.isdigit() and int(k) < len(feature.STAGES):
+                out[feature.STAGES[int(k)]] = v
+            elif isinstance(k, int) and 0 <= k < len(feature.STAGES):
+                out[feature.STAGES[k]] = v
+            elif isinstance(k, str):
+                out[k] = v
+        return out
+    return {}
+
+
+def features_data(now, warnings):
+    """Feature records for the page: sorted by project, dropping released ones older than 30 days."""
+    root = store.path(feature.FEATURES_DIR)
+    if not os.path.exists(root):
+        return []
+    if not os.path.isdir(root):
+        warnings.append(f"features: {root} is not a directory")
+        return []
+    try:
+        names = os.listdir(root)
+    except OSError as e:
+        warnings.append(f"features unreadable ({e})")
+        return []
+    cutoff = release._now_utc(now) - timedelta(days=30)
+    out = []
+    for name in sorted(names):
+        if not name.endswith(".json") or not feature.FID_RE.match(name[:-5]):
+            continue
+        rel = f"{feature.FEATURES_DIR}/{name}"
+        try:
+            rec = store.read(rel, None)
+        except (OSError, ValueError, FactoryError) as e:
+            warnings.append(f"{rel}: {e}")
+            continue
+        if not isinstance(rec, dict):
+            warnings.append(f"{rel}: expected a JSON object")
+            continue
+        fid = rec.get("id")
+        proj = rec.get("project")
+        if not isinstance(fid, str) or not fid or not isinstance(proj, str) or not proj:
+            warnings.append(f"{rel}: expected string id and project")
+            continue
+        at = rec.get("at")
+        done_at = rec.get("doneAt") or (rec.get("since") if isinstance(at, int) and at >= 7 else None)
+        if isinstance(at, int) and at >= 7 and isinstance(done_at, str) and done_at:
+            try:
+                if feature._parse_iso(done_at) < cutoff:
+                    continue
+            except ValueError:
+                pass
+        ask_id = rec.get("ask_id")
+        ask_ids = list(rec.get("ask_ids") or [])
+        if ask_id and ask_id not in ask_ids:
+            ask_ids.append(ask_id)
+        out.append({
+            "id": fid,
+            "idea": rec.get("idea") or "",
+            "repo": rec.get("repo") or "",
+            "project": proj,
+            "product": rec.get("product") or "",
+            "at": at if isinstance(at, int) else 0,
+            "cur": rec.get("cur") or "run",
+            "run_id": rec.get("run_id"),
+            "proto_id": rec.get("proto_id"),
+            "pr": rec.get("pr"),
+            "merged": bool(rec.get("merged")),
+            "release": rec.get("release"),
+            "ask_id": ask_id,
+            "ask_ids": ask_ids,
+            "rev": rec.get("rev") or 0,
+            "msg": rec.get("msg"),
+            "fail_kind": rec.get("fail_kind"),
+            "rechecks": rec.get("rechecks"),
+            "snooze_until": rec.get("snooze_until"),
+            "born": rec.get("born"),
+            "since": rec.get("since"),
+            "doneAt": done_at,
+            "history": rec.get("history") or [],
+            "own": _stage_times(rec.get("own")),
+            "took": _stage_times(rec.get("took")),
+        })
+    out.sort(key=lambda r: (
+        str(r.get("project") or ""),
+        int(r["id"][1:]) if isinstance(r.get("id"), str) and r["id"][1:].isdigit() else 0,
+        str(r.get("id") or ""),
+    ))
+    return out
 
 
 AP_STATE_LABEL = {"running": "Working", "waiting": "Waiting on you", "stalled": "Working",
@@ -249,9 +364,11 @@ def autopilot_data(products, projects, now, warnings):
         last_result = hist[-1].get("result") if hist else None
         last_nudge = entry.get("last_nudge_at")
         try:
-            next_due = store.iso(t3.ts(last_nudge) + timedelta(hours=every)) if last_nudge else None
+            next_due = store.iso(t3.ts(last_nudge) + timedelta(hours=every)) if last_nudge and every else None
         except (ValueError, TypeError):
             next_due = None
+        keys = autopilot.pr_keys(pid, products, projects)
+        linked = (entry.get("seen") or {}).get("pr") or (keys[0] if keys else None)
         if t3_error:
             row, state = None, "unknown"
         else:
@@ -261,7 +378,19 @@ def autopilot_data(products, projects, now, warnings):
         state_label = _idle_label(row.get("since"), now) if state == "done" else AP_STATE_LABEL.get(state, "Unknown")
         if state == "waiting" and waiting_on:
             state_label = f"Waiting on you: {autopilot.name_ids(waiting_on)}"
-        if not enabled and last_result == "done":
+        goal_status = entry.get("goal_status") or ("set" if goal else "waiting")
+        asked_at = entry.get("asked_at")
+        if goal_status == "asked" and asked_at:
+            try:
+                if (now - t3.ts(asked_at)).total_seconds() >= 24 * 3600:
+                    goal_status = "timeout"
+            except Exception:
+                pass
+        proposal = entry.get("proposal")
+        prop_sens = autopilot.touches_sensitive(proposal.get("goal")) if proposal else False
+        if goal_status == "asked":
+            nudge = "waiting_goal"
+        elif not enabled and last_result == "done":
             nudge = "skip"
         elif not enabled:
             nudge = "off"
@@ -274,20 +403,26 @@ def autopilot_data(products, projects, now, warnings):
         rows.append({
             "project": pid, "thread": thread, "goal": goal, "every_hours": every, "enabled": enabled,
             "max_per_day": entry.get("max_per_day", autopilot.DEFAULT_MAX_PER_DAY),
+            "workers": entry.get("workers", 1), "workersRunning": (row or {}).get("workers_running", 0),
             "last_nudge_at": last_nudge, "next_due": next_due,
             "state": state, "stateLabel": state_label,
+            "goal_status": goal_status, "proposal": proposal, "proposal_sensitive": prop_sens, "asked_at": asked_at,
             "idle_since": row.get("since") if row else None,
             "tokens": row.get("tokens") if row else None,
             "last_result": last_result,
             "last_result_at": hist[-1].get("at") if hist else None,
             "nudge": nudge, "history": hist[-autopilot.HISTORY_MAX:], "waitingOn": waiting_on,
+            "events": autopilot.events_of(entry), "pr": int(linked.rsplit("#", 1)[1]) if linked else None,
+            "held": autopilot.pending(entry), "gh_down": bool(entry.get("gh_down")),
+            "checked_at": entry.get("checked_at"), "nudged_today": autopilot._nudged_today(entry, now),
         })
     nudged = sum(1 for r in rows if r["last_result"] == "nudged")
     skipped = sum(1 for r in rows if r["last_result"] and str(r["last_result"]).startswith("skipped"))
     return {"paused": bool(cfg.get("paused")), "pausedAt": cfg.get("pausedAt"),
             "daily_cap": cfg.get("daily_cap", autopilot.DEFAULT_DAILY_CAP), "projects": rows,
             "error": None, "t3Error": t3_error,
-            "next_run": _next_run(now), "last_nudged": nudged, "last_skipped": skipped,
+            "next_run": _next_run(now), "last_check": max((r["checked_at"] for r in rows if r["checked_at"]), default=None),
+            "last_nudged": nudged, "last_skipped": skipped,
             "sessions": autopilot_sessions(by_thread)}
 
 
@@ -381,10 +516,10 @@ def supervisor_data(now, warnings):
         rows.append({"signature": rec.get("signature"), "severity": rec.get("severity"), "status": rec["status"],
                      "title": rec.get("title"), "evidence": rec.get("evidence"), "check": rec.get("check"),
                      "action": kind, "did": rec.get("did") or (rec.get("last_result") if live else rec.get("would")),
-                     "lastResult": rec.get("last_result"),
-                     # only dispatch and escalate spend the budget (supervisor.perform); escalate files once
-                     "used": min(used, supervisor.BUDGET if kind == "dispatch" else 1) if kind in ("dispatch", "escalate") else None,
-                     "budget": {"dispatch": supervisor.BUDGET, "escalate": 1}.get(kind),
+                     "lastResult": rec.get("last_result"), "message": rec.get("message"), "messageState": rec.get("message_state"),
+                     # only dispatch, escalate, relaunch and fixlane-retry spend the budget (supervisor.perform); escalate/relaunch/fixlane-retry file/send once
+                     "used": min(used, supervisor.BUDGET if kind == "dispatch" else 1) if kind in ("dispatch", "escalate", "relaunch", "fixlane-retry") else None,
+                     "budget": {"dispatch": supervisor.BUDGET, "escalate": 1, "relaunch": 1, "fixlane-retry": 1}.get(kind),
                      "first_seen": rec.get("first_seen"), "last_seen": rec.get("last_seen")})
     rows.sort(key=lambda r: str(r["last_seen"] or ""), reverse=True)
     rows.sort(key=lambda r: (r["status"] not in ("open", "escalated"), r["severity"] != "crit"))
@@ -402,7 +537,7 @@ def digest_data(now, warnings):
                 "at": None, "result": None, "error": str(e), "last_run": None}
     hist = cfg.get("history", [])
     last = hist[-1] if hist else {}
-    spend = digest_mod.today_spend(cfg, now)
+    spend = digest_mod.today_spend(cfg, now) + digest_mod.other_jobs_spend(now)
     cap = float(cfg.get("daily_cap_usd", 1.0))
     last_run = {
         "at": last.get("at"),
@@ -435,7 +570,13 @@ def collect(now=None):
     warnings.extend(sources.stale_phases(raw, rows, today))
     projects = [x for x in (project_data(p, products[p["product"]], today, warnings) for p in raw) if x]
     ids = {p["id"] for p in projects}
-    agents, tok, token_history, agent_tokens, token_warnings = agents_data(products, raw, now, warnings)
+    agents, tok, token_history, agent_tokens, token_warnings, agent_rates, agents_down = agents_data(
+        products, raw, now, warnings)
+    try:
+        project_costs = tokens.compute_project_costs(raw, products=products, merged_prs_map=rows, now=now)
+    except Exception as e:
+        warnings.append(f"project cost accounting: {e}")
+        project_costs = {"summary": {}, "projects": []}
     for a in agents:
         if a["project"] not in ids:
             a["project"] = None
@@ -472,6 +613,7 @@ def collect(now=None):
         warnings.append(f"assign: {e}")
         assign_block = assign.empty()
     roadmap_block = roadmap_data(projects, agents, today, warnings)
+    effort_block = effort.data(warnings)
     try:
         pm_total = pm.sweep(now)["total"]
     except Exception as e:  # a malformed phase must cost the PM badge, not the whole page
@@ -481,18 +623,25 @@ def collect(now=None):
         "builtAt": iso(now),
         "assign": assign_block,
         "products": {k: {"name": v.get("name", k)} for k, v in products.items()},
+        "productRepos": {k: list(v.get("repos") or []) for k, v in products.items()},
         "projects": projects, "agents": agents, "tokens": tok,
+        "agentRates": agent_rates, "agentsDown": agents_down,
         "tokenHistory": token_history, "agentTokens": agent_tokens,
         "tokenWarnings": token_warnings,
         "tokenSourcesLoaded": token_history.get("sourcesLoaded", True),
         "eurUsdRate": tokens.EUR_USD_RATE,
+        "projectCosts": project_costs,
         "skills": skills_data(now, warnings),
         "protos": protos, "protoError": proto_error,
+        "features": features_data(now, warnings),
         "autopilot": autopilot_rows,
         "board": board_rows,
         "supervisor": supervisor_data(now, warnings),
+        "effort": effort_block,
+        "org": org.org_data(now, warnings, agents=agents),
         "roadmap": roadmap_block,
         "pm": {"total": pm_total},
+        "fit": fit.data(warnings),
         "digest": digest_block,
         "levers": levers, "answers": answers,
         "prs": {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
@@ -549,7 +698,7 @@ def render(data):
             public = office_public.build_public_feed(public_view(data), office_public.public_salt())
         except Exception as e:
             data.setdefault("warnings", []).append(f"public office feed: {e}; published an empty office")
-            public = {"builtAt": data["builtAt"], "products": {}, "agents": []}
+            public = {"builtAt": data["builtAt"], "products": {}, "projects": {}, "agents": []}
         # "<" only occurs inside JSON strings; escaping all of them stops "</script>" and "<!--<script" breakouts
         blob = json.dumps(data, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         store.write_text(os.path.join("site", "built-at"), data["builtAt"] + "\n")
@@ -566,10 +715,44 @@ def render(data):
     return store.path("site", "factory.html")
 
 
+def agent_events(agents, built_at):
+    """Log an agent.status event for each agent whose state changed since the previous build."""
+    try:
+        with store.lock("events-agents.lock"):  # two builds at once must not both log the same change
+            _agent_events(agents, built_at)
+    except Exception as e:  # the page matters more than its event log
+        print(f"warning: agent events: {type(e).__name__}", file=sys.stderr)
+
+
+def _agent_events(agents, built_at):
+    try:
+        raw = store.read("events-agents.json", {})
+    except FactoryError:  # damaged: start a new baseline instead of failing every build
+        raw = {}
+    if isinstance(raw, dict) and isinstance(raw.get("agents"), dict):
+        prev, prev_at = raw["agents"], raw.get("at")
+    else:  # damaged, or the flat map older builds wrote
+        prev, prev_at = (raw if isinstance(raw, dict) else {}), None
+    if isinstance(prev_at, str) and built_at < prev_at:
+        return  # a build that collected later already logged and saved newer states
+    cur = {}
+    for a in agents:
+        key = a.get("thread") or a["hc"]
+        cur[key] = a["state"]
+        if key in prev and prev[key] != a["state"]:
+            store.emit("agent.status", thread=a.get("thread"), project=a.get("project"), hc=a["hc"],
+                       old=prev[key], new=a["state"])
+    store.write("events-agents.json", {"at": built_at, "agents": cur})
+
+
 def build(now=None):
     try:
         roadmap.sync()  # a failing source is recorded in roadmap.json sources and shown on the page
     except Exception as e:
         print(f"warning: roadmap sync: {e}", file=sys.stderr)
     data = collect(now)
-    return render(data), data
+    path = render(data)
+    if data["written"]:
+        if not data.get("agentsDown"):  # states not read this build: no status change to log
+            agent_events(data["agents"], data["builtAt"])
+    return path, data

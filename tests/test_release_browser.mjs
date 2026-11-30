@@ -42,7 +42,7 @@ async function open(url, viewport) {
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error" && !m.text().includes("Content Security Policy") && !m.text().includes("Failed to load resource")) errors.push(m.text()); });
-  await page.goto(url + "#/all/automation", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/all/ship/release/products", { waitUntil: "domcontentloaded" });
   return { page, errors };
 }
 
@@ -63,8 +63,9 @@ try {
   await page.waitForSelector("[data-rl-card]", { timeout: 30000 });
   await page.unrouteAll({ behavior: "wait" });
 
-  const tabs = await page.$$eval("[data-autotab]", els => els.map(e => [e.dataset.autotab, e.getAttribute("aria-selected")]));
-  check(tabs[0][0] === "releases" && tabs[0][1] === "true", `Releases is the first and default tab (${JSON.stringify(tabs[0])})`);
+  const relTab = await page.$eval('[data-gtab="release"]', e => e.getAttribute("aria-selected"));
+  const relSub = await page.$eval('[data-gsub="products"]', e => e.getAttribute("aria-current"));
+  check(relTab === "true" && relSub === "true", `Ship > Release > Per product is selected (${relTab}/${relSub})`);
   check(await page.$$eval("[data-rl-card]", e => e.length) === 3, "one card per product");
   await shot(page, "01-default.png");
 
@@ -146,7 +147,7 @@ try {
   // ---- cross-product journal on the page
   check((await api()).journal.length > 0, "the API returns the global journal");
   const lp = await browser.newPage({ viewport: { width: 1280, height: 900 } });
-  await lp.goto(url + "#/all/automation", { waitUntil: "domcontentloaded" });
+  await lp.goto(url + "#/all/ship/release/products", { waitUntil: "domcontentloaded" });
   await lp.waitForSelector("[data-rl-card]");
   check((await lp.textContent("body")).includes("Release journal: last"), "the cross-product journal panel renders");
   await lp.close();

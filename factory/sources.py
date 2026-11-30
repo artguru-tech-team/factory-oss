@@ -1,25 +1,28 @@
-"""External sources read by the build: GitHub (gh), the DS migration kit, DS dashboard notes.
+"""External sources read by the build: GitHub (gh) and DS dashboard notes.
 
-Everything here is read-only (git show, gh list/view; no fetch). The DS kit logic (catalogue parsing, unit to PR matching, unit
-status) is the same as the DS dashboard's build_progress.py; it is copied, not imported, so the build
-never writes bytecode into the DS dashboard.
+Everything here is read-only (git show, gh list/view; no fetch). The ds-kit plan source lives in ds_kit.py.
 """
 import json
 import os
 import re
 import subprocess
-from contextlib import closing
+import threading
+from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 
-from . import config, store
+from . import config, ds_kit, store
 from .store import FactoryError
 
 # ---------- commands ----------
 
 
+_gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
+
+
 def run(*cmd):
     try:
-        return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
+        with _gh_slots if cmd[0] == "gh" else nullcontext():
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
     except FileNotFoundError:
         raise FactoryError(f"{cmd[0]} is not installed")
     except subprocess.CalledProcessError as e:
@@ -85,10 +88,22 @@ def pr_key(ref, default_repo):
     return f"{m.group(1) or default_repo}#{int(m.group(2))}"
 
 
+MERGED_PRS_REL = "prs-merged.json"  # a merged PR never changes state again: read it from GitHub once
+
+
+def _merged_prs():
+    try:
+        return store.read(MERGED_PRS_REL, {})
+    except FactoryError:  # only a cache: a bad file means reading GitHub again, never a broken build
+        return {}
+
+
 def prs_for(keys, warnings):
-    """Title, CI state and status of each PR key, one gh call per repo plus one per PR not open.
-    A repo or PR gh cannot read is left out (the page shows "Not found on GitHub") and warned about."""
+    """Title, CI state and status of each PR key, one gh call per repo plus one per PR not open
+    and not already known merged. A repo or PR gh cannot read is left out (the page shows
+    "Not found on GitHub") and warned about."""
     out, by_repo = {}, {}
+    merged, found = _merged_prs(), {}
     for k in keys:
         repo, n = k.split("#")
         by_repo.setdefault(repo, set()).add(int(n))
@@ -102,11 +117,23 @@ def prs_for(keys, warnings):
             if p["number"] in nums:
                 out[f"{repo}#{p['number']}"] = pr_row(p)
         for n in nums:
-            if f"{repo}#{n}" not in out:
-                try:
-                    out[f"{repo}#{n}"] = pr_row(gh_json("pr", "view", str(n), "--repo", repo, "--json", PR_FIELDS))
-                except FactoryError as e:
-                    warnings.append(f"PR {repo}#{n} not shown: {e}")
+            k = f"{repo}#{n}"
+            if k in out:
+                continue
+            if k in merged:
+                out[k] = merged[k]
+                continue
+            try:
+                out[k] = pr_row(gh_json("pr", "view", str(n), "--repo", repo, "--json", PR_FIELDS))
+            except FactoryError as e:
+                warnings.append(f"PR {repo}#{n} not shown: {e}")
+                continue
+            # its CI can still change after the merge (checks running, a rerun of a failure): keep reading those
+            if out[k][2] == "Merged" and out[k][1] in ("pass", "none"):
+                found[k] = out[k]
+    if found:
+        with store.lock("prs-merged.lock"):  # its own lock: `factory plan phase` calls this under the state lock
+            store.write(MERGED_PRS_REL, {**_merged_prs(), **found})
     return out
 
 
@@ -195,222 +222,9 @@ def run_lane(product, today=None):
     return daily, items
 
 
-# ---------- DS migration kit (logic from the DS dashboard's build_progress.py) ----------
-
-KIT_UNITS = "docs/ds-migration/UNITS.md"
-# FAST-TRACK.md: "Week n still starts on 2026-09-28 + 7(n-1) days", except Phase 0 (v2 W1-W4), which
-# it compresses into 2026-10-12 -> 2026-10-23 ("Where a Phase 0 ... date in another kit file differs, this file wins").
-WEEK1 = date(2026, 9, 28)
-COMPRESSED = (4, date(2026, 10, 12), date(2026, 10, 23))
-PHASES = {"−1": "Prerequisites", "0": "Tools, tests, copy", "1": "Foundations", "2": "Primitives and shell",
-          "FLIP": "Flip", "3": "Screens after the flip", "4": "Cleanup"}
-PRE_FLIP = {"−1", "0", "1", "2", "FLIP"}  # progress.tpl.html: "Avant le flip (phases −1 à 2, FLIP)"
-
-
-def kit_repo():
-    v = config.get("kit.repo")
-    return os.path.expanduser(v) if v else None
-
-
-def kit_ref():
-    return config.get("kit.ref", "main")
-
-
-def kit_gh():
-    return config.get("kit.gh")
-
-
-def kit_notes():
-    v = config.get("kit.notes")
-    return os.path.expanduser(v) if v else None
-
-
-def kit_bases():
-    v = config.get("kit.bases") or []
-    if not isinstance(v, list) or not all(isinstance(b, str) for b in v):
-        raise FactoryError("kit.bases must be a JSON list of branch names (factory config set kit.bases --as-json '[...]')")
-    return v
-
-
-def kit_search_base():
-    return config.get("kit.search_base", "develop")
-
-
-def kit_search():
-    return config.get("kit.search", "ds- in:head")
-
-
-def show(path, ref=None):
-    repo = kit_repo()
-    if not repo:
-        return ""
-    ref = ref or kit_ref()
-    try:
-        return run("git", "-C", repo, "show", f"{ref}:{path}")
-    except FactoryError:
-        return ""
-
-
-def plain(cell):
-    cell = re.sub(r"<br>\s*", " — ", cell)
-    cell = re.sub(r"[*`]", "", cell)
-    return re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cell).strip()
-
-
-def catalogue(text):
-    units, on = [], False
-    for line in text.splitlines():
-        if line.startswith("## Catalogue"):
-            on = True
-            continue
-        if on and line.startswith("## "):
-            break
-        if not on or not line.startswith("| ") or line.startswith("| ID") or line.startswith("|---"):
-            continue
-        c = [x.strip() for x in line.strip().strip("|").split(" | ")]
-        if len(c) < 11:
-            continue
-        units.append({"id": plain(c[0]), "title": plain(c[2].split("<br>")[0]), "phase": plain(c[3]),
-                      "week": plain(c[4]), "kitStatus": plain(c[10]).lower()})
-    return units
-
-
-def kit_prs():
-    repo = kit_repo()
-    gh = kit_gh()
-    if not repo or not gh:
-        return []
-    out = []
-    bases = kit_bases()
-    search_base = kit_search_base()
-    search_query = kit_search()
-    for base in bases:
-        search_arg = search_query if base == search_base else ""
-        out += gh_json("pr", "list", "--repo", gh, "--base", base, "--state", "all", "--limit", "300",
-                       "--search", search_arg,
-                       "--json", "number,state,headRefName,mergedAt")
-    return out
-
-
-def unit_match(unit_id, branch):
-    return re.search(rf"/ds-{re.escape(unit_id.lower())}(-|$)", branch.lower()) is not None
-
-
-def unit_status(u, mine):
-    if any(p["state"] == "MERGED" for p in mine):
-        return "merged"
-    if any(p["state"] == "OPEN" for p in mine):
-        return "in-pr"
-    # "merged (PR #1081, ...)" and "done (answered ...)" count too; build_progress.py compares the whole
-    # cell and reads them as to do, the one place this copy differs
-    k = u["kitStatus"].split(" (")[0].strip()
-    if k in ("released", "done", "merged", "in prod", "decided", "answered"):
-        return "merged"
-    if k.startswith("in review") or k.startswith("claimed"):
-        return "in-pr"
-    if "block" in k:
-        return "blocked"
-    return "todo"
-
-
-def week_dates(week):
-    m = re.search(r"\bW(\d+)", week or "")
-    if not m:
-        return None
-    if int(m.group(1)) <= COMPRESSED[0]:
-        return COMPRESSED[1], COMPRESSED[2]
-    start = WEEK1 + timedelta(days=7 * (int(m.group(1)) - 1))
-    return start, start + timedelta(days=4)
-
-
-def kit_history():
-    """([(day, unit count)], {unit id: first day its kit status read merged}) from every commit that touched UNITS.md.
-
-    The status cell says what a unit is, not when it got there (its dates can be plans, like "scheduled 2026-11-09"),
-    so a unit with no merged PR is dated by the commit that first marked it merged."""
-    # ponytail: the commit day is when the kit recorded the unit, which trails the real day when status batches lag
-    # (BASELINE, P1.06 and TRIAGE-DS land on 2026-11-08); a per-unit done date column would fix it if it matters
-    repo = kit_repo()
-    if not repo:
-        return [], {}
-    hist, done_on = [], {}
-    log = run("git", "-C", repo, "log", "--reverse", "--format=%H %cI", kit_ref(), "--", KIT_UNITS)
-    for line in log.splitlines():
-        sha, when = line.split()
-        units = catalogue(show(KIT_UNITS, sha))
-        hist.append((when[:10], len(units)))
-        for u in units:
-            # a reopened unit loses its date, so a mark that was later reverted never dates it
-            if unit_status(u, []) == "merged":
-                done_on.setdefault(u["id"], when[:10])
-            else:
-                done_on.pop(u["id"], None)
-    return hist, done_on
-
-
-def scope_history():
-    """[(day, unit count)] from every commit that touched UNITS.md."""
-    return kit_history()[0]
-
-
-def ds_kit(today=None):
-    """Phases, scopes, project-graph series, scope added and open PRs of the DS migration."""
-    # no git fetch here: the DS dashboard cron fetches this ref every 10 minutes, and the build stays read-only
-    repo = kit_repo()
-    if not repo:
-        return {}
-    today = today or date.today()
-    ref = kit_ref()
-    units = catalogue(show(KIT_UNITS))
-    if not units:
-        raise FactoryError(f"no unit catalogue at {ref}:{KIT_UNITS}")
-    prs = kit_prs()
-    notes_path = kit_notes()
-    notes = read_json_file(notes_path) if notes_path else {}
-    gh = kit_gh() or ""
-    hist, done_on = kit_history()
-    merged_on, open_prs = {}, set()
-    for u in units:
-        mine = [p for p in prs if unit_match(u["id"], p["headRefName"])]
-        over = notes.get("status", {})
-        u["status"] = over[u["id"]] if u["id"] in over else unit_status(u, mine)
-        dates = sorted(iso_day(p["mergedAt"]) for p in mine if p["state"] == "MERGED" and p["mergedAt"])
-        merged_on[u["id"]] = dates[0] if dates else done_on.get(u["id"])
-        if u["status"] == "in-pr" and gh:
-            open_prs |= {f"{gh}#{p['number']}" for p in mine if p["state"] == "OPEN"}
-
-    order = list(dict.fromkeys(u["phase"] for u in units))
-    all_weeks = [w for w in (week_dates(u["week"]) for u in units) if w]
-    phases = []
-    for ph in order:
-        mine = [u for u in units if u["phase"] == ph]
-        weeks = [w for w in (week_dates(u["week"]) for u in mine) if w] or all_weeks
-        n = lambda s: sum(1 for u in mine if u["status"] == s)  # noqa: E731
-        phases.append([PHASES.get(ph, "Phase " + ph), n("merged"), len(mine), min(w[0] for w in weeks).isoformat(),
-                       max(w[1] for w in weeks).isoformat(), n("in-pr"), n("blocked")])
-    start = min(date.fromisoformat(p[3]) for p in phases)
-    if today < start:
-        raise FactoryError(f"the DS kit starts on {start}, after today")
-
-    series = []
-    for i in range((today - start).days + 1):
-        d = (start + timedelta(days=i)).isoformat()
-        scope = next((c for day, c in reversed(hist) if day <= d), hist[0][1] if hist else len(units))
-        # merged units with no merged PR and no merged status in the UNITS.md history have no date: counted from the start
-        done = sum(1 for u in units if u["status"] == "merged" and (merged_on[u["id"]] or "") <= d)
-        series.append([scope, done])
-    series[-1][0] = len(units)
-    return {"phases": phases,
-            "scopes": [["Whole programme", list(range(len(phases)))],
-                       ["Before the flip", [i for i, ph in enumerate(order) if ph in PRE_FLIP]]],
-            "added": len(units) - (hist[0][1] if hist else len(units)),
-            "series": series, "prs": sorted(open_prs), "next": notes.get("next", []),
-            "undatedMerged": sum(1 for u in units if u["status"] == "merged" and not merged_on[u["id"]])}
-
-
 def ds_notes_items(project, notes_path=None, answered_path=None):
     """Inbox items for the open decisions and actions."""
-    notes_path = notes_path or kit_notes()
+    notes_path = notes_path or ds_kit.kit_notes()
     answered_path = answered_path or config.get("kit.answered")
     if answered_path is not None and not isinstance(answered_path, str):
         raise FactoryError("kit.answered must be a path")
@@ -532,14 +346,14 @@ def doctor_checks():
     check("board labels", board_labels)
     if any(p.get("source") == "ds-kit" for p in store.projects()):
         def kit():
-            repo = kit_repo()
+            repo = ds_kit.kit_repo()
             if not repo:
                 raise FactoryError("a ds-kit project exists but kit.repo is unset (factory config set kit.repo <path>)")
-            ref = kit_ref()
+            ref = ds_kit.kit_ref()
             return run("git", "-C", repo, "rev-parse", "--short", ref).strip() + f" ({ref})"
 
         def notes():
-            kn = kit_notes()
+            kn = ds_kit.kit_notes()
             if not kn or not os.access(kn, os.R_OK):
                 raise FactoryError(f"cannot read {kn}")
             return kn

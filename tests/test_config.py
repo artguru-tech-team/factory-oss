@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from factory import access_jwt, build, cli, config, skills, sources, store, t3, tokens
+from factory import access_jwt, build, cli, config, ds_kit, skills, sources, store, t3, tokens
 from tests import datasource_env
 
 NOW = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
@@ -90,7 +90,7 @@ class ConfigTest(unittest.TestCase):
             config.set_value("kit.bases", "not json", as_json=True)
         config.set_value("kit.bases", "develop")  # a string, not a list
         with self.assertRaises(store.FactoryError):
-            sources.kit_bases()
+            ds_kit.kit_bases()
         with open(store.path("config.json"), "w") as f:
             json.dump(["not", "an", "object"], f)
         with self.assertRaises(store.FactoryError):
@@ -200,11 +200,11 @@ class ConfigTest(unittest.TestCase):
 
     def test_kit_source_disabled_and_factory_build_succeeds(self):
         # With empty config, kit source is disabled
-        self.assertFalse(sources.kit_repo())
-        self.assertEqual(sources.show("UNITS.md"), "")
-        self.assertEqual(sources.kit_prs(), [])
-        self.assertEqual(sources.scope_history(), [])
-        self.assertEqual(sources.ds_kit(), {})
+        self.assertFalse(ds_kit.kit_repo())
+        self.assertEqual(ds_kit.show("UNITS.md"), "")
+        self.assertEqual(ds_kit.kit_prs(), [])
+        self.assertEqual(ds_kit.scope_history(), [])
+        self.assertEqual(ds_kit.ds_kit(), {})
         with self.assertRaises(store.FactoryError):
             sources.ds_notes_items("any_project")
 
@@ -241,8 +241,8 @@ class ConfigTest(unittest.TestCase):
         from factory import relay
         self.assertEqual(config.owner(), "the owner")
         self.assertEqual(relay._owner_title(), "The owner")
-        self.assertEqual(sources.kit_search_base(), "develop")
-        self.assertEqual(sources.kit_search(), "ds- in:head")
+        self.assertEqual(ds_kit.kit_search_base(), "develop")
+        self.assertEqual(ds_kit.kit_search(), "ds- in:head")
 
         config.set_value("owner.name", "alice")
         self.assertEqual(config.get("owner.name"), "alice")
@@ -258,7 +258,27 @@ class ConfigTest(unittest.TestCase):
             f.write("{}")
 
         config.set_value("kit.search_base", "main")
-        self.assertEqual(sources.kit_search_base(), "main")
+        self.assertEqual(ds_kit.kit_search_base(), "main")
 
         config.set_value("kit.search", "feature- in:head")
-        self.assertEqual(sources.kit_search(), "feature- in:head")
+        self.assertEqual(ds_kit.kit_search(), "feature- in:head")
+
+    def test_review_creators(self):
+        self.assertIsNone(config.review_creators("acme/shop"))
+
+        config.set_value(
+            "review.ci_creators",
+            '{"acme/shop": ["github-actions[bot]"], "acme/empty": []}',
+            as_json=True,
+        )
+        self.assertEqual(config.review_creators("acme/shop"), {"github-actions[bot]"})
+        self.assertEqual(config.review_creators("Acme/Shop"), {"github-actions[bot]"})
+        self.assertIsNone(config.review_creators("acme/other"))
+        self.assertEqual(config.review_creators("acme/empty"), set())
+
+        config.set_value("review.ci_creators", '{"acme/shop": "github-actions[bot]"}', as_json=True)
+        with self.assertRaises(store.FactoryError):
+            config.review_creators("acme/shop")
+        store.write(config.CONFIG_REL, {"review": {"ci_creators": "not-a-dict"}})
+        with self.assertRaises(store.FactoryError):
+            config.review_creators("acme/shop")

@@ -17,6 +17,25 @@ ASKS = re.compile(
     r"|tell me (which|if|whether|\d)|want me to|should i\b|waiting (on|for) you|which (one|option)",
     re.I,
 )
+# A reply about other sessions (a link to another thread, work it launched, what those sessions
+# will do or need from the owner) asks nothing, even with approval words in it: "launched the builder
+# in its own worktree; merging its PR needs your approval". It is filed only if it also asks something
+# itself (OWN_ASK). Sentence wording alone cannot tell "these need your approval" in a report from the
+# same words in an ask, so the whole reply is judged. The cost: a coordinating reply whose only ask is
+# a bare "X needs your approval" is not filed; the agents' Stop hook still sends it to the inbox.
+OTHER_SESSION = re.compile(
+    r"t3-thread://|\b((launch(ed|ing)?|spawned|dispatched|delegated)\b[^.\n]{0,40}\b(agent|session|thread|worktree|builder)s?"
+    r"|another (agent|session|thread)|(its|their|that|the other) (own )?(thread|session|worktree)s?"
+    r"|(the|another|all|both|each) ([\w-]+ ){0,3}?agents? ([^.\n]{0,20}? )?(will|would|can|could|are running)\b(?!['’]| have\b))",
+    re.I)
+OWN_ASK = re.compile(
+    r"\?|\b(i|we)\b[^.?!\n]{0,30}\b(need|needs|waiting|wait|can't|cannot)\b|\b(before|until|once) (i|we)\b"
+    r"|\b(once|when|after|until) you\b|\bif you (approve|agree|want|say|prefer|decide|confirm)"
+    r"|want me to|should (i|we)\b|reply with|reply \"|\bsay \"|tell me|which (one|option)|\bplease\b"
+    r"|(^|[.!:;\n])\s*([-*]|\d+[.)])?\s*(\*\*|__)?(just |now |then |go ahead and )?(approve|need your)\b"
+    r"|\b(just|go ahead and) approve\b|\byour (call|answer)\b|\byour (approval|go|decision) is needed\b"
+    r"|\b(awaiting|waiting (on|for)) your\b|\bthis needs your\b",
+    re.I)
 # An agent that says nothing waits on the owner is not waiting, whatever else its message offers.
 NOT_WAITING = re.compile(r"(don't|do not|doesn't|no) need (a |an |any )?\w* ?from you|nothing\b[^.?!\n;:]{0,60}?\b(waits|is waiting) on you\b|"
                          r"nothing (to do|needed) (for|from) you", re.I)
@@ -94,6 +113,8 @@ def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     tail = text[-600:]
     if not tail or not ASKS.search(tail) or NOT_WAITING.search(tail):
         return "does not end on a question", None, None
+    if OTHER_SESSION.search(tail) and not OWN_ASK.search(tail):
+        return "reports on other sessions, asks nothing", None, None
     if set(INBOX_ID.findall(tail)) & open_ids:
         return "names an open inbox item", None, None
     if tid in open_threads:

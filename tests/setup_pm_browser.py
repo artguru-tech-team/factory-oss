@@ -2,7 +2,8 @@
 """Setup for the product manager browser test: a temp FACTORY_HOME seeded with projects that cover every
 sweep group (finished, validated prototype not built, quiet, late) plus a closed one, a Now lane, support digest
 runs, an owner message, an old inbox item, two release products (GitHub read faked), project PRs at each lifecycle
-stage (open, merged, shipped and announced), the built page, then a server. Prints one JSON line with the URL; serves until killed.
+stage (open, merged, shipped and announced), the built page, then a server (its dispatcher check is faked: online
+unless <home>/dispatcher-off exists). Prints one JSON line with the URL; serves until killed.
 """
 import json
 import os
@@ -15,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import comms, digest, release, serve, store, t3
+from factory import assign, comms, digest, release, relay, serve, store, t3
 from tests import datasource_env
 
 NOW = datetime.now(timezone.utc)
@@ -64,10 +65,11 @@ def seed():
     # phase 2: a Now lane, support digest runs, an owner message and an inbox item waiting for 2 days
     now_rows = ["Faster search page", "Team invites by email", "Bulk export for large workspaces", "Saved filters"]
     store.write("roadmap.json", {"sources": {}, "items": [
-        {"id": f"ACME-{k}", "product": "acme", "title": t, "lane": "now", "rank": k, "source": "factory"} for k, t in enumerate(now_rows, 1)]})
+        *[{"id": f"ACME-{k}", "product": "acme", "title": t, "lane": "now", "rank": k, "source": "factory"} for k, t in enumerate(now_rows, 1)],
+        {"id": "STORE-1", "product": "store", "title": "Gift cards at checkout", "lane": "now", "rank": 1, "source": "factory"}]})
     # two older digest runs (outside the 7-day signal window) kept the asks the acme launch answers; conversation 41 is in both
     ask = lambda n, ids: {"title": "Bulk export for large workspaces", "count": n, "conversation_ids": ids}
-    store.write("digest.json", dict(digest.DEFAULT_DIGEST, chatwoot={"base_url": "https://support.example.com", "account_id": 1, "inboxes": [3]}, history=[
+    store.write("digest.json", dict(digest.DEFAULT_DIGEST, enabled=True, project="healthy", chatwoot={"base_url": "https://support.example.com", "account_id": 1, "inboxes": [3]}, history=[
         {"at": ago(9), "conversations": 30, "cost_usd": 0.01, "result": "Bulk export for large workspaces (2 tickets)", "error": None,
          "posted": True, "asks": [ask(2, [41, 42])]},
         {"at": ago(8), "conversations": 33, "cost_usd": 0.01, "result": "Bulk export for large workspaces (3 tickets)", "error": None,
@@ -102,7 +104,15 @@ def seed_release():
         p = store.find_project(pid)
         store.save_project(dict(p, prs=[f"acme/app#{n}" for n in prs]))
     stages = {"acme:ACME-1": {"stage": "Roadmap", "at": ago(20)}, "acme:ACME-4": {"stage": "Roadmap", "at": ago(16)}}
-    store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "stages": stages, "launches": {"shop:5e1f00d": {"at": ago(8), "checks": {"d1": {
+    # the morning run Today shows: two things the PM did alone (Undo) and one it held back
+    run = {"at": ago(0), "total": 0, "counts": {}, "checked": {"projects": 9, "prototypes": 1, "launches": 0}, "unread": [], "did": [
+        {"rule": "unstick", "kind": "unstick", "target": "kyc-lock", "title": "Unstick Lock SSO: Roadmap for 20 days",
+         "why": "It has been in Roadmap for 20 days, 6 over the limit of 14.", "at": ago(0), "thread": "Unstick kyc-lock"},
+        {"rule": "keep", "kind": "keep", "target": "shop:5e1f00d", "title": "Keep shop release 9 Nov",
+         "why": "Day 7: sentry: 2 (baseline 3).", "at": ago(0), "verdictAt": ago(0)}],
+        "held": [{"rule": "fix", "kind": "fix", "target": "unreleased shop", "title": "Fix the unreleased shop source",
+                  "why": "the limit of 3 agents per day is reached"}]}
+    store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "runs": [run], "stages": stages, "launches": {"shop:5e1f00d": {"at": ago(8), "checks": {"d1": {
         "at": ago(7), "chips": [{"name": "Comms sent", "state": "w", "detail": "no comms configured"},
                                 {"name": "Errors since launch", "state": "y", "detail": "sentry: 2 (baseline 3)"},
                                 {"name": "Support tickets", "state": "y", "detail": "0 mention it"}]}}}},
@@ -118,7 +128,7 @@ def seed_release():
     release._run_signal_check = lambda c, judge: dict(ok, **({"ok": False, "value": 41, "detail": "41 > 11 (baseline 3)"}
                                                              if c["cmd"] == ["shop-errors"] else {}))
 
-    def fake(cfg):
+    def fake(cfg, **kw):
         if cfg["repo"] == "acme/shop":
             raise store.FactoryError("gh: HTTP 502 from the GitHub API")
         return [{"number": 1498, "title": "Search: highlight matches"}, {"number": 1502, "title": "Export as CSV"}], "sha", []
@@ -154,6 +164,13 @@ def main():
         if k not in os.environ or k in ("FACTORY_HOME", "PATH"):
             os.environ[k] = v
     seed_release()  # after the build, which never reads it: the server process gets the faked GitHub read
+    # Send agent: the dispatcher is online unless the test drops <home>/dispatcher-off; nothing is delivered to T3
+    off = os.path.join(info["factoryHome"], "dispatcher-off")
+    assign.dispatcher = lambda: None if os.path.exists(off) else "t-dispatcher"
+    relay.trigger_delivery_async = lambda: None
+    # PM agent: live unless the test drops <home>/pm-agent-off (the thread id itself is set through `factory pm thread`)
+    pm_off = os.path.join(info["factoryHome"], "pm-agent-off")
+    relay.is_thread_live = lambda t: bool(t) and not os.path.exists(pm_off)
     srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
     port = srv.server_address[1]
     sys.stdout.write(json.dumps({"url": f"http://127.0.0.1:{port}/?k={info['key']}", "factoryHome": info["factoryHome"],

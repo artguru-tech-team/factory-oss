@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -332,6 +333,57 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("compare truncated: 0 of 300 commits", str(ctx.exception))
 
     @mock.patch.object(sources, "gh_json")
+    def test_details_false_reads_only_the_commit_lookups(self, mock_gh):
+        product = {"repo": "acme/app", "flow": "release-branch", "base": "develop", "head": "main"}
+        pull = lambda n, at: [{"number": n, "title": f"PR {n}", "merged_at": at, "base": {"ref": "develop"}}]
+        answers = {
+            "repos/acme/app/commits/develop": {"sha": "c2"},
+            "repos/acme/app/compare/main...c2": {"commits": [{"sha": "c1"}, {"sha": "c2"}]},
+            "repos/acme/app/commits/c1/pulls": pull(11, "2026-11-01T10:00:00Z"),
+            "repos/acme/app/commits/c2/pulls": pull(12, "2026-11-02T10:00:00Z"),
+        }
+        calls = []
+
+        def fake_gh(cmd, path):
+            calls.append(path)
+            return answers[path]  # a pulls/<n> or files call raises KeyError
+        mock_gh.side_effect = fake_gh
+        prs, base_sha, unmapped = release.unreleased_prs(product, details=False)
+        self.assertEqual(prs, [{"number": 11, "title": "PR 11", "mergedAt": "2026-11-01T10:00:00Z"},
+                               {"number": 12, "title": "PR 12", "mergedAt": "2026-11-02T10:00:00Z"}])
+        self.assertEqual((base_sha, unmapped), ("c2", []))
+        self.assertFalse([c for c in calls if "/pulls/" in c or "/files" in c])
+
+    @mock.patch.object(sources, "gh_json")
+    def test_commit_lookups_run_one_at_a_time_with_details_and_in_parallel_without(self, mock_gh):
+        product = {"repo": "acme/app", "flow": "release-branch", "base": "develop", "head": "main"}
+        shas = [f"c{i}" for i in range(6)]
+        lock, state = threading.Lock(), {}
+
+        def fake_gh(cmd, path):
+            if path == "repos/acme/app/commits/develop":
+                return {"sha": "c5"}
+            if "/compare/" in path:
+                return {"commits": [{"sha": s} for s in shas]}
+            if path.endswith("/pulls") and "/commits/" in path:
+                with lock:
+                    state["now"] += 1
+                    state["peak"] = max(state["peak"], state["now"])
+                time.sleep(0.05)
+                with lock:
+                    state["now"] -= 1
+                return []
+            raise AssertionError(path)
+        mock_gh.side_effect = fake_gh
+        for details, expect in ((True, "one"), (False, "many")):
+            state.update(now=0, peak=0)
+            release.unreleased_prs(product, details=details)
+            if expect == "one":
+                self.assertEqual(state["peak"], 1)  # the release manager keeps its sequential reads
+            else:
+                self.assertGreater(state["peak"], 1)
+
+    @mock.patch.object(sources, "gh_json")
     def test_unreleased_prs_reads_develop_tip_and_returns_plain_tuple(self, mock_gh):
         product = {
             "repo": "org/repo",
@@ -501,6 +553,45 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn("app", state["holds"])
         self.assertEqual(len(state["journal"]), 1)
         self.assertEqual(state["journal"][0]["event"], "rollback-failed")
+
+    def test_reland_puts_a_rolled_back_pr_back_in_the_plan(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app",
+                "--flow", "release-branch", "--project", "c2e")
+        unreleased = mock.patch.object(release, "unreleased_prs", lambda cfg: ([{"number": 12}], "sha", []))
+        unreleased.start()
+        self.addCleanup(unreleased.stop)
+        t0 = datetime(2026, 11, 5, 6, 0, tzinfo=timezone.utc)
+        release.record("app", "shipped", prs=[11], sha="s1", now=t0)
+        release.record("app", "rolled-back", prs=[12], note="false alarm", now=t0)
+        self.assertEqual(release.release()["shipped_prs"]["app"], [11, 12])
+        with self.assertRaises(FactoryError):
+            release.reland("app", [11], now=t0)  # shipped, not rolled back
+        with self.assertRaises(FactoryError):
+            release.reland("app", [13], now=t0)  # never released
+        entry = release.reland("app", [12], note="issue 1", now=t0)
+        self.assertEqual((entry["event"], entry["prs"]), ("relanded", [12]))
+        state = release.release()
+        self.assertEqual(state["shipped_prs"]["app"], [11])
+        self.assertEqual(state["journal"][-1]["event"], "relanded")
+        with self.assertRaises(FactoryError):
+            release.reland("app", [12], now=t0)  # already relanded
+        release.record("app", "shipped", prs=[12], sha="s2", now=t0)
+        self.assertEqual(release.release()["shipped_prs"]["app"], [11, 12])
+
+    def test_reland_refused_when_the_revert_reached_the_base_branch(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app",
+                "--flow", "release-branch", "--project", "c2e")
+        t0 = datetime(2026, 11, 5, 6, 0, tzinfo=timezone.utc)
+        release.record("app", "rolled-back", prs=[12], now=t0)
+        with mock.patch.object(release, "unreleased_prs", lambda cfg: ([], "sha", [])):
+            with self.assertRaises(FactoryError) as ctx:
+                release.reland("app", [12, 12], now=t0)  # ship-all rollback: develop has the revert
+        self.assertIn("reverts the revert", str(ctx.exception))
+        self.assertIn(12, release.release()["shipped_prs"]["app"])
+        self.ok("release", "product", "add", "fac", "--repo", "acme/fac", "--flow", "factory", "--project", "f")
+        release.record("fac", "rolled-back", prs=[3], now=t0)
+        with self.assertRaises(FactoryError):
+            release.reland("fac", [3], now=t0)
 
     def test_unhold_refused_before_24h(self):
         self.ok(
@@ -1602,7 +1693,7 @@ class ReleasePlanTest(unittest.TestCase):
             text = args[1] if len(args) > 1 else kwargs.get("text")
             self.assertIn("Waiting on you:", text)
             self.assertIn("#50 stale PR", text)
-            self.assertIn("https://factory.example.com/#/automation", text)
+            self.assertIn("https://factory.example.com/#/all/ship/prs/pipeline", text)
 
         state = release.release()
         self.assertIn("org/c2e#50", state.get("queue_asked", {}).get("c2e", []))
@@ -2140,6 +2231,88 @@ class ReleasePlanTest(unittest.TestCase):
             "repos/org/repo/commits/mysha123/check-runs?per_page=100&page=1",
             "repos/org/repo/commits/mysha123/check-runs?per_page=100&page=2",
         ])
+
+    def test_ci_green_with_ci_workflow_success_even_if_other_workflows_fail(self):
+        prod = {"repo": "org/repo", "base": "main", "ci_workflow": "CI"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            mock_gh.side_effect = [
+                {"state": "success", "total_count": 1},
+                {
+                    "workflow_runs": [
+                        {"name": "deploy-sync", "status": "completed", "conclusion": "failure", "id": 20},
+                        {"name": "CI", "status": "completed", "conclusion": "success", "id": 10},
+                    ]
+                },
+            ]
+            self.assertTrue(release.ci_green(prod))
+            self.assertEqual(mock_gh.call_args_list[1][0][1], "repos/org/repo/actions/runs?head_sha=main")
+
+    def test_ci_green_with_ci_workflow_failure(self):
+        prod = {"repo": "org/repo", "base": "develop", "ci_workflow": "CI"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            mock_gh.side_effect = [
+                {"state": "success", "total_count": 0},
+                {
+                    "workflow_runs": [
+                        {"name": "CI", "status": "completed", "conclusion": "failure", "id": 10},
+                    ]
+                },
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_with_ci_workflow_in_progress(self):
+        prod = {"repo": "org/repo", "base": "develop", "ci_workflow": "CI"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            mock_gh.side_effect = [
+                {"state": "success", "total_count": 0},
+                {
+                    "workflow_runs": [
+                        {"name": "CI", "status": "in_progress", "conclusion": None, "id": 10},
+                    ]
+                },
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_with_ci_workflow_missing(self):
+        prod = {"repo": "org/repo", "base": "develop", "ci_workflow": "CI"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            mock_gh.side_effect = [
+                {"state": "success", "total_count": 0},
+                {
+                    "workflow_runs": [
+                        {"name": "other-workflow", "status": "completed", "conclusion": "success", "id": 10},
+                    ]
+                },
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_product_add_and_set_ci_workflow(self):
+        self.ok(
+            "release", "product", "add", "customprod",
+            "--repo", "org/customprod",
+            "--flow", "pr",
+            "--project", "customproj",
+            "--ci-workflow", "CI",
+        )
+        state = release.release()
+        prod = state["products"]["customprod"]
+        self.assertEqual(prod.get("ci_workflow"), "CI")
+
+        self.ok(
+            "release", "product", "set", "customprod",
+            "--ci-workflow", "Build check",
+        )
+        state = release.release()
+        prod = state["products"]["customprod"]
+        self.assertEqual(prod.get("ci_workflow"), "Build check")
+
+        self.ok(
+            "release", "product", "set", "customprod",
+            "--ci-workflow", "",
+        )
+        state = release.release()
+        prod = state["products"]["customprod"]
+        self.assertNotIn("ci_workflow", prod)
 
     def test_cli_release_plan_dry_run_and_json(self):
         self.ok(

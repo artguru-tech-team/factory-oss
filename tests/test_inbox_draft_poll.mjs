@@ -1,16 +1,15 @@
 // Self-contained Playwright test in Chromium:
-// Tests inbox poll with live draft across 3 routes:
-// 1. home (#/bk)
+// Tests inbox poll with live draft across 2 routes:
+// 1. Inbox > Waiting (#/all/inbox/waiting)
 // 2. drawer (#/p/ds) with draft opened inside #drawer
-// 3. all (#/all)
 //
 // In each view:
 // - A and B are open.
 // - B is opened, draft text is typed in textarea, and a radio option is checked.
 // - A is resolved via `factory resolve <itemA>`.
 // - Polling triggers within 35 s.
-// - A vanishes everywhere (all copies in #main and #drawer).
-// - All counts and badges are consistent (inbox ct, side nav, project cards, drawer strip, all group headers).
+// - A vanishes everywhere (in #main on Inbox > Waiting and in #drawer).
+// - All counts and badges are consistent (inbox ct, side nav, project cards, drawer strip, status text).
 // - B's draft note and checked radio option remain completely intact.
 // - No console errors. Tested at 390 and 1440 px.
 
@@ -104,10 +103,9 @@ const problems = [];
 const viewResults = [];
 
 const viewsToTest = [
-  { name: "home", route: "#/bk", viewport: { width: 1440, height: 900 }, openInDrawer: false },
+  { name: "inbox", route: "#/all/inbox/waiting", viewport: { width: 1440, height: 900 }, openInDrawer: false },
   { name: "drawer", route: "#/p/ds", viewport: { width: 1440, height: 900 }, openInDrawer: true },
-  { name: "all", route: "#/all", viewport: { width: 1440, height: 900 }, openInDrawer: false },
-  { name: "home-mobile", route: "#/bk", viewport: { width: 390, height: 844 }, openInDrawer: false },
+  { name: "inbox-mobile", route: "#/all/inbox/waiting", viewport: { width: 390, height: 844 }, openInDrawer: false },
   { name: "drawer-mobile", route: "#/p/ds", viewport: { width: 390, height: 844 }, openInDrawer: true },
 ];
 
@@ -140,8 +138,8 @@ try {
 
     const aCopiesInitial = await page.locator(`.ib[data-id="${itemA}"]`).count();
     console.log(`Item ${itemA} initial copies: ${aCopiesInitial}`);
-    if (tc.openInDrawer && aCopiesInitial < 2) {
-      viewErrors.push(`Expected 2 copies of item A on drawer view (#main and #drawer), found ${aCopiesInitial}`);
+    if (tc.openInDrawer && aCopiesInitial !== 1) {
+      viewErrors.push(`Expected 1 copy of item A on drawer view (#drawer only), found ${aCopiesInitial}`);
     }
 
     // Open item B and type draft note and check radio option
@@ -170,7 +168,7 @@ try {
     // Read counts before resolving A
     const countsBefore = await page.evaluate(() => {
       const ibCt = document.querySelector(".inbox .panel-h .ct")?.textContent?.trim() || "";
-      const sideHome = document.querySelector('#side .nav[data-sec="home"] .cnt')?.textContent?.trim() || "";
+      const sideHome = document.querySelector('#side .nav[data-group="inbox"] .cnt')?.textContent?.trim() || "";
       const cardBadges = [...document.querySelectorAll(".card .cnt")].map(el => el.textContent.trim());
       const stripBadges = [...document.querySelectorAll("#dwStrip a .cnt")].map(el => el.textContent.trim());
       const grpHeader = document.querySelector(".grp-h span.fog")?.textContent?.trim() || "";
@@ -214,7 +212,7 @@ try {
     // Read counts after resolving A
     const countsAfter = await page.evaluate(() => {
       const ibCt = document.querySelector(".inbox .panel-h .ct")?.textContent?.trim() || "";
-      const sideHome = document.querySelector('#side .nav[data-sec="home"] .cnt')?.textContent?.trim() || "";
+      const sideHome = document.querySelector('#side .nav[data-group="inbox"] .cnt')?.textContent?.trim() || "";
       const cardBadges = [...document.querySelectorAll(".card .cnt")].map(el => el.textContent.trim());
       const stripBadges = [...document.querySelectorAll("#dwStrip a .cnt")].map(el => el.textContent.trim());
       const grpHeader = document.querySelector(".grp-h span.fog")?.textContent?.trim() || "";

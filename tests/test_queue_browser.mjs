@@ -80,8 +80,7 @@ try {
     await route.continue();
   });
 
-  await page1280.goto(url + "#/all/automation", { waitUntil: "domcontentloaded" });
-  await page1280.click('[data-autotab=\"develop-queue\"]');
+  await page1280.goto(url + "#/all/ship/prs/pipeline", { waitUntil: "domcontentloaded" });
 
   // Verify skeleton while loading
   const skCount = await page1280.$$eval(".sk", els => els.length).catch(() => 0);
@@ -108,8 +107,6 @@ try {
   console.log(`[PASS] Normal 1280 screenshot saved: ${shotNormal1280}`);
 
   // Check: short ids and flow labels come from the release config
-  const rowIds = await page1280.$$eval(".row .id", els => els.map(e => e.textContent));
-  if (!rowIds.some(t => /^(app|web|sto) #\d+/.test(t))) problems.push(`Queue row ids do not use configured short ids: ${rowIds.join(", ")}`);
   const flows = await page1280.$$eval(".tp span", els => els.map(e => e.textContent));
   if (!flows.includes("develop → main · 07:30")) problems.push(`Queue does not show the configured flow label: ${flows.join(", ")}`);
   if (!flows.includes("PR → main · 11:00")) problems.push("Queue does not show the factory flow label");
@@ -122,29 +119,6 @@ try {
   const condTiles = await page1280.$$(".tk.cond");
   if (condTiles.length === 0) problems.push("Expected at least one .tk.cond tile (review PR)");
   else console.log(`[PASS] .tk.cond tile found (${condTiles.length} tile(s))`);
-
-  // Check: dependency batch tile
-  const depsTile = await page1280.$('.tk[data-k="bots"]');
-  if (!depsTile) {
-    problems.push("Expected deps batch tile .tk[data-k='bots'] on Wednesday");
-  } else {
-    const text = await depsTile.textContent();
-    if (!text.includes("deps") || !text.includes("bumps:")) {
-      problems.push(`Deps tile text unexpected: ${text}`);
-    } else {
-      console.log(`[PASS] Deps tile renders correctly: "${text.trim()}"`);
-    }
-
-    // Clicking deps tile expands the Dependency batch group
-    await depsTile.click();
-    await page1280.waitForTimeout(200);
-    const botsExpanded = await page1280.$eval('.gh[data-g="bots"]', el => el.getAttribute("aria-expanded"));
-    if (botsExpanded !== "true") {
-      problems.push(`Expected .gh[data-g='bots'] aria-expanded to be 'true' after clicking deps tile, got '${botsExpanded}'`);
-    } else {
-      console.log("[PASS] Clicking deps tile expanded Dependency batch group");
-    }
-  }
 
   // Check: today dot only Mon-Thu
   const todayCols = await page1280.$$eval(".th .today", els => els.length);
@@ -184,6 +158,31 @@ try {
     render();
   });
   await page1280.waitForTimeout(200);
+
+  // Check: dependency batch tile (clicking opens Open PRs list with Dependency batch expanded)
+  const depsTile = await page1280.$('.tk[data-k="bots"]');
+  if (!depsTile) {
+    problems.push("Expected deps batch tile .tk[data-k='bots'] on Wednesday");
+  } else {
+    const text = await depsTile.textContent();
+    if (!text.includes("deps") || !text.includes("bumps:")) {
+      problems.push(`Deps tile text unexpected: ${text}`);
+    } else {
+      console.log(`[PASS] Deps tile renders correctly: "${text.trim()}"`);
+    }
+
+    // Clicking deps tile opens Open PRs and expands the Dependency batch group
+    await depsTile.click();
+    await page1280.waitForSelector('.gh[data-g="bots"]', { timeout: 3000 });
+    const botsExpanded = await page1280.$eval('.gh[data-g="bots"]', el => el.getAttribute("aria-expanded"));
+    if (botsExpanded !== "true") {
+      problems.push(`Expected .gh[data-g='bots'] aria-expanded to be 'true' after clicking deps tile, got '${botsExpanded}'`);
+    } else {
+      console.log("[PASS] Clicking deps tile expanded Dependency batch group");
+    }
+  }
+  const rowIds = await page1280.$$eval(".row .id", els => els.map(e => e.textContent));
+  if (!rowIds.some(t => /^(app|web|sto) #\d+/.test(t))) problems.push(`Queue row ids do not use configured short ids: ${rowIds.join(", ")}`);
 
   // Check: Hold moves the row into "Held or closed" after the POST
   console.log("Testing Hold action...");
@@ -254,6 +253,10 @@ try {
     await page1280.waitForTimeout(200);
   }
 
+  // Return to Pipeline for error / retry / empty state checks
+  await page1280.goto(url + "#/all/ship/prs/pipeline", { waitUntil: "domcontentloaded" });
+  await page1280.waitForSelector(".pipe", { timeout: 6000 });
+
   // Check: Error state on 500 with Retry working
   console.log("Testing error state on 500 with Retry working...");
   await page1280.route("**/api/queue*", route => {
@@ -317,8 +320,7 @@ try {
   // ----------------------------------------------------
   console.log("\nTesting 390px viewport...");
   const { page: page390 } = await newPage({ width: 390, height: 844 }, "2026-11-10T08:00:00+01:00");
-  await page390.goto(url + "#/all/automation", { waitUntil: "networkidle" });
-  await page390.click('[data-autotab=\"develop-queue\"]');
+  await page390.goto(url + "#/all/ship/prs/pipeline", { waitUntil: "networkidle" });
   await page390.waitForSelector(".pipe", { timeout: 8000 });
   await page390.waitForTimeout(300);
 
@@ -342,7 +344,9 @@ try {
   await page390.screenshot({ path: shotNormal390, fullPage: true });
   console.log(`[PASS] Normal 390 screenshot saved: ${shotNormal390}`);
 
-  // Open panel and verify width at 390px
+  // Open panel and verify width at 390px (switch to Open PRs list)
+  await page390.goto(url + "#/all/ship/prs/list", { waitUntil: "domcontentloaded" });
+  await page390.waitForSelector(".row", { timeout: 5000 });
   const rowAt390 = await page390.$(".row");
   if (rowAt390) {
     await rowAt390.click();

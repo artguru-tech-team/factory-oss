@@ -38,8 +38,8 @@ def setup_temp_factory(base_dir=None):
         con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
                     (tid, "p1", "task " + tid, iso(updated), iso(updated), None, None, payload))
         if status:
-            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?)",
-                        (tid, status, iso(updated), iso(updated),
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        (tid, f"run-{tid}", status, iso(updated), iso(updated),
                          json.dumps({"modelSelection": {"model": "claude-opus-5-5"}}), "claudeAgent"))
         if waiting:
             con.execute("insert into orchestration_v2_projection_runtime_requests values (?,?)", (tid, "pending"))
@@ -66,6 +66,8 @@ def setup_temp_factory(base_dir=None):
 
     for pid in ("ds", "rel"):
         p = store.find_project(pid)
+        if pid == "ds":
+            p["prs"] = ["o/r#95"]  # "rel" has no PR linked: its event chips are greyed
         p.update(phases=[{"name": "A", "total": 4, "start": "2026-10-20", "due": "2026-10-31",
                           "merged": 2, "inPR": 1, "blocked": 0}])
         store.save_project(p)
@@ -73,7 +75,16 @@ def setup_temp_factory(base_dir=None):
     cfg = store.autopilot()
     cfg["projects"]["ds"] = {"thread": "idle1", "goal": "Migrate Button and Tag to DS tokens",
                              "every_hours": 3, "enabled": True, "max_per_day": 4,
-                             "last_nudge_at": None, "history": []}
+                             "last_nudge_at": None, "history": [
+                                 {"at": iso(now - timedelta(minutes=40)), "result": "event: CI finished on #95"},
+                                 {"at": iso(now - timedelta(minutes=30)), "result": "skipped working"}],
+                             "events": {"ci": True, "merged": False, "review": True},
+                             "seen": {"pr": "o/r#95", "ci": "fail:abc1234", "merged": False, "reviewId": "r1"},
+                             "checked_at": iso(now - timedelta(minutes=20)),
+                             "held": [{"at": iso(now - timedelta(minutes=40)), "type": "ci", "pr": "o/r#95",
+                                       "text": "CI finished on #95: 2 checks failed (test, lint). Fix them and continue."},
+                                      {"at": iso(now - timedelta(minutes=30)), "type": "review", "pr": "o/r#95",
+                                       "text": "Review on #95 asked for changes: 3 comments. Address them."}]}
     cfg["projects"]["rel"] = {"thread": "wait1", "goal": "Wait for merge of #95 before continuing",
                               "every_hours": 6, "enabled": True, "max_per_day": 4,
                               "last_nudge_at": None, "history": []}

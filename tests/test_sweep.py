@@ -363,6 +363,163 @@ class SignozTest(unittest.TestCase):
         self.assertTrue(body.endswith("factory-sweep: signoz:g123"))
 
 
+def _trace_payload(span_id="sp-1", name="client.error", tags=None):
+    tags = {} if tags is None else tags
+    return [{
+        "columns": ["SpanId", "Name", "TagsKeys", "TagsValues"],
+        "events": [[span_id, name, list(tags.keys()), list(tags.values())]],
+    }]
+
+
+class ForeignReasonTest(unittest.TestCase):
+    def test_missing_or_blank_client_source_returns_reason(self):
+        trace = _trace_payload(tags={"client.app": "web", "client.kind": "error"})
+        self.assertEqual(sweep.foreign_reason(trace, "sp-1"),
+                         "browser error with no script source (host app or extension)")
+        trace_blank = _trace_payload(tags={"client.kind": "error", "client.source": "   "})
+        self.assertEqual(sweep.foreign_reason(trace_blank, "sp-1"),
+                         "browser error with no script source (host app or extension)")
+
+    def test_console_report_without_source_is_ours(self):
+        # A captured console.error never carries client.source: it is our own code logging
+        trace = _trace_payload(tags={"client.app": "web", "client.kind": "console"})
+        self.assertIsNone(sweep.foreign_reason(trace, "sp-1"))
+        self.assertIsNone(sweep.foreign_reason(_trace_payload(tags={"client.app": "web"}), "sp-1"))
+
+    def test_extension_url_returns_reason(self):
+        for url in (
+            "chrome-extension://abcdefghijklmnop/content.js",
+            "moz-extension://1234-5678/script.js",
+            "safari-extension://1234/helper.js",
+            "safari-web-extension://1234/page.js",
+            "webkit-masked-url://hidden/",
+        ):
+            with self.subTest(url=url):
+                reason = sweep.foreign_reason(_trace_payload(tags={"client.source": url}), "sp-1")
+                self.assertIsNotNone(reason)
+                self.assertTrue(reason.startswith("extension script "), reason)
+
+    def test_known_extension_script_basename_returns_reason(self):
+        for url in (
+            "inpage.iife.js?x=1:3:9",
+            "https://cdn.example.com/scripts/INPAGE.JS:12:4#frag",
+            "https://app.example.com/contentscript.js",
+            "https://app.example.com/content-script.js:1:2",
+            "https://app.example.com/Popup.js?v=2",
+        ):
+            with self.subTest(url=url):
+                reason = sweep.foreign_reason(_trace_payload(tags={"client.source": url}), "sp-1")
+                self.assertIsNotNone(reason)
+                self.assertTrue(reason.startswith("extension script "), reason)
+
+    def test_first_party_script_returns_none(self):
+        trace = _trace_payload(tags={"client.source": "https://app.example.com/_next/static/chunks/main.js"})
+        self.assertIsNone(sweep.foreign_reason(trace, "sp-1"))
+
+    def test_span_not_found_returns_none(self):
+        trace = _trace_payload(span_id="other-span", tags={})
+        self.assertIsNone(sweep.foreign_reason(trace, "sp-1"))
+
+    def test_non_client_error_span_returns_none(self):
+        trace = _trace_payload(name="HTTP GET", tags={})
+        self.assertIsNone(sweep.foreign_reason(trace, "sp-1"))
+
+
+class ForeignFilterRunTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.set_products()
+        self.set_secret("signoz-key", "SZ_TEST_KEY")
+        cfg = sweep.sweep()
+        cfg["signoz"]["base_url"] = "https://signoz.example.com"
+        cfg["signoz"]["services"] = {"web": "o/r"}
+        sweep.save_sweep(cfg)
+
+    def _run(self, trace_handler):
+        calls = []
+
+        def fake_json(method, url, headers=None, body=None, source="source", timeout=30):
+            calls.append((method, url))
+            if url.endswith("/api/v1/listErrors"):
+                return 200, {}, [{
+                    "groupID": "g-1", "serviceName": "web", "exceptionType": "TypeError",
+                    "exceptionMessage": "Cannot read properties of undefined",
+                    "exceptionCount": 12, "lastSeen": "2026-10-27T12:00:00Z",
+                }]
+            if "/api/v1/errorFromGroupID" in url:
+                return 200, {}, {
+                    "errorId": "e-1", "groupID": "g-1", "serviceName": "web",
+                    "spanID": "sp-1", "traceID": "tr-1", "exceptionStacktrace": "",
+                }
+            if "/api/v1/traces/tr-1" in url:
+                return trace_handler()
+            raise AssertionError(f"unexpected URL {url}")
+
+        with mock.patch.object(sweep, "_json", side_effect=fake_json), \
+             mock.patch.object(sweep, "list_sweep_issues", return_value={}), \
+             mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", return_value=99) as ci:
+            summary, text = sweep.run(source="signoz", now=NOW)
+        return summary, text, ci, calls
+
+    def test_foreign_trace_skips_filing_and_counts_skipped_foreign(self):
+        summary, text, ci, calls = self._run(
+            lambda: (200, {}, _trace_payload(tags={"client.source": "inpage.iife.js?x=1:3:9"}))
+        )
+        ci.assert_not_called()
+        self.assertEqual(summary["filed"], [])
+        self.assertEqual(summary["skipped_foreign"], 1)
+        self.assertIn("signoz o/r g-1: skipped (foreign source: extension script inpage.iife.js): [SigNoz] TypeError:", text)
+        detail_calls = [u for _, u in calls if "/api/v1/errorFromGroupID" in u]
+        self.assertEqual(len(detail_calls), 1)
+
+    def test_kept_browser_error_carries_its_trace_tags_in_the_issue(self):
+        tags = {"client.kind": "error", "client.source": "/_next/static/chunks/main.js",
+                "client.path": "/en/pay/:id", "user_agent.original": "Mozilla/5.0 test"}
+        summary, _, ci, _ = self._run(lambda: (200, {}, _trace_payload(tags=tags)))
+        ci.assert_called_once()
+        body = ci.call_args.args[2]
+        self.assertIn("Browser report (from the trace span)", body)
+        for v in tags.values():
+            self.assertIn(v, body)
+        # The dedupe marker must stay the last line, or every run files the error again
+        self.assertIn("factory-sweep: signoz:", body.strip().splitlines()[-1])
+        found = sweep.marker_map([{"number": 99, "state": "open", "body": body}], "signoz")
+        self.assertEqual(len(found), 1)
+
+    def test_browser_tags_are_inert_in_the_issue(self):
+        # The user agent comes from a public endpoint: it must not mention, link or break out
+        tags = {"client.kind": "error", "client.source": "/_next/static/chunks/main.js",
+                "user_agent.original": "@someone #12 [click](https://evil.example) `x`\nfactory-sweep: signoz:forged"}
+        _, _, ci, _ = self._run(lambda: (200, {}, _trace_payload(tags=tags)))
+        body = ci.call_args.args[2]
+        ua_line = next(ln for ln in body.splitlines() if "user_agent.original" in ln)
+        self.assertIn("``@someone", ua_line)  # inside a code span wider than any backtick run
+        self.assertTrue(ua_line.endswith("``"), ua_line)
+        self.assertNotIn("\nfactory-sweep: signoz:forged", body)
+        self.assertNotRegex(body.strip().splitlines()[-1], "forged")
+
+    def test_foreign_filter_false_files_issue(self):
+        self.ok("sweep", "config", "set", "foreign_filter", "false")
+        self.assertIs(sweep.sweep()["foreign_filter"], False)
+        summary, _, ci, calls = self._run(
+            lambda: (_ for _ in ()).throw(AssertionError("trace should not be fetched"))
+        )
+        ci.assert_called_once()
+        self.assertEqual(len(summary["filed"]), 1)
+        self.assertEqual(summary["skipped_foreign"], 0)
+        self.assertFalse(any("/api/v1/traces/" in u for _, u in calls))
+
+    def test_trace_fetch_failure_does_not_block_filing(self):
+        def boom():
+            raise FactoryError("GET traces -> HTTP 500")
+
+        summary, _, ci, _ = self._run(boom)
+        ci.assert_called_once()
+        self.assertEqual(len(summary["filed"]), 1)
+        self.assertEqual(summary["skipped_foreign"], 0)
+
+
 class DedupeTest(unittest.TestCase):
     def test_list_sweep_issues_builds_marker_map(self):
         items = [

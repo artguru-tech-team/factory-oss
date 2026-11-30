@@ -59,8 +59,12 @@ thread as a message. Same product and feature again = v2. Once the validated pro
 `factory proto built <id> --pr N`.
 
 **Autopilot:** an "Autopilot nudge from the factory dashboard" message means keep working toward
-the goal it names. Blocked, or the next step needs a merge, deploy, money or prod: `factory ask`.
-Goal met: `factory autopilot done <project>`, which stops the nudges.
+the goal it names. Blocked, or the next step needs deploy, money or prod: `factory ask`.
+A review-clean PR is not blocked: post the `factory/review` success on the head, then stop.
+Don't file a merge ask when the PR is in a product the develop queue merges (live, not the
+factory flow, a PR into `develop`) or one the daily merge batch lists (factory flow, shadow products,
+`merges.repos`, a PR into that product's base branch); elsewhere, still ask with `factory ask`. Goal met: `factory autopilot done
+<project>`, which stops the nudges.
 
 **Loop projects:** one line per experiment.
 - `factory loop start <project> "<change>"` when it starts
@@ -75,8 +79,12 @@ A loop with no update for 3 days folds away as "No update" on the page.
 Put every decision in the inbox with `factory ask`, never only in chat. Pick the kind:
 - `applied`: low-risk and reversible. Apply your recommended option now, then report it:
   `factory ask --project P --kind applied --title "..." --context "..." --option a="..." --option b="..." --reco a --why "..." --from <handle>`
-- `urgent`: anything touching production, infrastructure, money, secrets, force-push or a merge.
-  Ask with options and `--reco`, then wait. Do nothing until the answer arrives.
+- `urgent`: anything touching production, infrastructure, money, secrets, force-push or a merge
+  outside the daily merge batch. Ask with options and `--reco`, then wait. Do nothing until the
+  answer arrives. A PR whose review loop is clean needs no merge ask: post the `factory/review`
+  success on the head, then stop. Don't file a merge ask when the PR is in a product the develop
+  queue merges (live, not the factory flow, a PR into `develop`) or one the daily merge batch lists (factory flow,
+  shadow products, `merges.repos`, a PR into that product's base branch); elsewhere, still ask with `factory ask`.
 - `action`: something only the owner can do (a login, a payment, a review). Options default to
   Done / Blocked.
 

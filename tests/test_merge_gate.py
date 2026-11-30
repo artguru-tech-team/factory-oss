@@ -1,0 +1,201 @@
+import importlib.util
+import io
+import json
+import os
+import unittest
+from unittest import mock
+
+HOOK_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "hooks",
+    "merge_gate.py",
+)
+
+
+def load_merge_gate():
+    spec = importlib.util.spec_from_file_location("merge_gate", HOOK_PATH)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+merge_gate = load_merge_gate()
+
+
+class MergeGateTest(unittest.TestCase):
+    def _run_main(self, payload):
+        stdin = io.StringIO(json.dumps(payload))
+        stdout = io.StringIO()
+        with mock.patch("sys.stdin", stdin), mock.patch("sys.stdout", stdout):
+            with self.assertRaises(SystemExit) as ctx:
+                merge_gate.main()
+        self.assertEqual(ctx.exception.code, 0)
+        return stdout.getvalue()
+
+    def test_non_bash_tool_passes(self):
+        with mock.patch.object(merge_gate.subprocess, "run") as m_run:
+            out = self._run_main({"tool_name": "Read", "tool_input": {"file_path": "README.md"}})
+        self.assertEqual(out, "")
+        m_run.assert_not_called()
+
+    def test_command_without_merge_passes(self):
+        with mock.patch.object(merge_gate.subprocess, "run") as m_run:
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr view 12 -R acme/app"}})
+        self.assertEqual(out, "")
+        m_run.assert_not_called()
+
+    def test_targets_extracts_repo_and_pr(self):
+        self.assertEqual(list(merge_gate.targets("gh pr merge 12 -R acme/app")), [("acme/app", "12")])
+        self.assertEqual(
+            list(merge_gate.targets("gh pr merge https://github.com/acme/app/pull/7")),
+            [("acme/app", "7")],
+        )
+        self.assertEqual(
+            list(merge_gate.targets("gh api repos/acme/app/pulls/3/merge")),
+            [("acme/app", "3")],
+        )
+
+    def test_trusted_reads_env_first_then_config_then_gh_user(self):
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice, bob"}, clear=False):
+            with mock.patch.object(merge_gate.subprocess, "run") as m_run:
+                self.assertEqual(merge_gate.trusted_accounts(), {"alice", "bob"})
+            m_run.assert_not_called()
+
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": ""}, clear=False):
+            cfg_res = mock.Mock(returncode=0, stdout="carol,dave\n", stderr="")
+            with mock.patch.object(merge_gate.subprocess, "run", return_value=cfg_res) as m_run:
+                self.assertEqual(merge_gate.trusted_accounts(), {"carol", "dave"})
+            m_run.assert_called_once_with(
+                ["factory", "config", "get", "review.trusted"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": ""}, clear=False):
+            responses = [
+                mock.Mock(returncode=1, stdout="", stderr="not set"),
+                mock.Mock(returncode=0, stdout="octocat\n", stderr=""),
+            ]
+            with mock.patch.object(merge_gate.subprocess, "run", side_effect=responses) as m_run:
+                self.assertEqual(merge_gate.trusted_accounts(), {"octocat"})
+            self.assertEqual(m_run.call_count, 2)
+
+    def test_main_allows_trusted_success_and_denies_missing_or_untrusted(self):
+        sha = "abcdef1234567890" * 2 + "abcdef12"
+        pr_view = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({"headRefOid": sha, "url": "https://github.com/acme/app/pull/12"}),
+            stderr="",
+        )
+        ok_statuses = mock.Mock(
+            returncode=0,
+            stdout=json.dumps([
+                {"context": "factory/review", "state": "success", "creator": {"login": "alice"}},
+            ]),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False):
+            with mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view, ok_statuses]):
+                out = self._run_main({
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "gh pr merge 12 -R acme/app"},
+                })
+        self.assertEqual(out, "")
+
+        bad_statuses = mock.Mock(
+            returncode=0,
+            stdout=json.dumps([
+                {"context": "factory/review", "state": "success", "creator": {"login": "mallory"}},
+            ]),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False):
+            with mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view, bad_statuses]):
+                out = self._run_main({
+                    "tool_name": "Bash",
+                    "tool_input": {"command": "gh pr merge 12 -R acme/app"},
+                })
+        parsed = json.loads(out)
+        hook_out = parsed["hookSpecificOutput"]
+        self.assertEqual(hook_out["permissionDecision"], "deny")
+        self.assertIn("skills/factory-policies/SKILL.md", hook_out["permissionDecisionReason"])
+
+    def _decision(self, statuses, trusted="alice"):
+        sha = "ab" * 20
+        pr_view = mock.Mock(returncode=0, stdout=json.dumps({"headRefOid": sha, "url": "https://github.com/acme/app/pull/12"}), stderr="")
+        st = mock.Mock(returncode=0, stdout=json.dumps(statuses), stderr="")
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": trusted}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view, st]):
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}})
+        return json.loads(out)["hookSpecificOutput"]["permissionDecision"] if out else "allow"
+
+    def test_status_cases(self):
+        ok = {"context": "factory/review", "state": "success", "creator": {"login": "alice"}}
+        self.assertEqual(self._decision([ok]), "allow")
+        self.assertEqual(self._decision([]), "deny")  # no status at all
+        self.assertEqual(self._decision([{"context": "ci", "state": "success", "creator": {"login": "alice"}}]), "deny")
+        self.assertEqual(self._decision([{**ok, "state": "pending"}]), "deny")
+        self.assertEqual(self._decision([{**ok, "state": "failure"}, ok]), "deny")  # the newest entry counts
+        self.assertEqual(self._decision([ok, {**ok, "state": "failure"}]), "allow")
+
+    def test_targets_gh_root_flags_and_wrappers(self):
+        for cmd, want in [("gh -R acme/app pr merge 5", [("acme/app", "5")]),
+                          ("gh --repo acme/app pr merge 5", [("acme/app", "5")]),
+                          ("gh --repo=acme/app pr merge 5", [("acme/app", "5")]),
+                          ("/usr/bin/gh pr merge 3", [(None, "3")]),
+                          ("(gh pr merge 4)", [(None, "4")]),
+                          ("gh pr view 3 && gh pr merge 3 --auto", [(None, "3")]),
+                          ("gh -Racme/app pr merge 5", [("acme/app", "5")]),
+                          ("gh -R=acme/app pr merge 5", [("acme/app", "5")]),
+                          ("gh pr merge 5 -Racme/app", [("acme/app", "5")]),
+                          ("gh pr merge 5 -R=acme/app", [("acme/app", "5")]),
+                          ("gh pr merge 5 --repo acme/app", [("acme/app", "5")]),
+                          ("gh pr merge 5 -sR acme/app", [("acme/app", "5")]),
+                          ("gh pr merge 5 -dRacme/app", [("acme/app", "5")]),
+                          ("gh pr merge 5 -s -d", [(None, "5")]),
+                          ("gh -R", [])]:
+            self.assertEqual(list(merge_gate.targets(cmd)), want, cmd)
+
+    def test_repo_shift_without_explicit_repo_denies(self):
+        for cmd in ("cd ../other && gh pr merge 5", "pushd ../other && gh pr merge 5",
+                    "GH_REPO=acme/other gh pr merge 5"):
+            with mock.patch.object(merge_gate.subprocess, "run") as m_run:
+                out = self._run_main({"tool_name": "Bash", "tool_input": {"command": cmd}})
+            self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny", cmd)
+            m_run.assert_not_called()
+
+    def test_missing_factory_home_dir_raises(self):
+        with mock.patch.dict(os.environ, {"FACTORY_HOME": "/nonexistent/factory-home", "FACTORY_REVIEW_TRUSTED": "alice"}, clear=False):
+            with self.assertRaises(RuntimeError):
+                merge_gate.trusted_accounts()
+
+    def test_trusted_config_json_list_and_failures(self):
+        run = merge_gate.subprocess
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": ""}, clear=False):
+            with mock.patch.object(run, "run", return_value=mock.Mock(returncode=0, stdout='[\n  "bot"\n]\n', stderr="")):
+                self.assertEqual(merge_gate.trusted_accounts(), {"bot"})
+            # set but empty, or unreadable for another reason: never fall back to the gh user
+            for res in (mock.Mock(returncode=0, stdout="[]\n", stderr=""),
+                        mock.Mock(returncode=1, stdout="", stderr="this is a development checkout")):
+                with mock.patch.object(run, "run", return_value=res) as m_run, self.assertRaises(RuntimeError):
+                    merge_gate.trusted_accounts()
+                self.assertEqual(m_run.call_count, 1)
+
+    def test_unreadable_trust_config_denies_merge(self):
+        res = mock.Mock(returncode=1, stdout="", stderr="this is a development checkout")
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": ""}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", return_value=res):
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}})
+        self.assertEqual(json.loads(out)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_script_fails_closed_on_error(self):
+        import subprocess
+        import sys
+        r = subprocess.run([sys.executable, "-I", HOOK_PATH], input="not json", capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+
+if __name__ == "__main__":
+    unittest.main()

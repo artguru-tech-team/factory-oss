@@ -1,17 +1,37 @@
 # factory dashboard, run from ~/factory-live (a clone detached at origin/main, never edited by hand).
-# Install: see README "Running live".
-*/10 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory build >> $HOME/.factory/build.log 2>&1 # factory-build
-*/30 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory autopilot run >> $HOME/.factory/autopilot.log 2>&1 # factory-autopilot
-*/15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory chatscan >> $HOME/.factory/chatscan.log 2>&1 # factory-chatscan
-0 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory sweep run >> $HOME/.factory/sweep.log 2>&1 # factory-sweep
-30 7 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory release plan >> $HOME/.factory/release.log 2>&1 # factory-release
-0 11 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory release plan --only factory >> $HOME/.factory/release.log 2>&1 # factory-release-self
-0 14 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory release plan --only factory >> $HOME/.factory/release.log 2>&1 # factory-release-self-2
-0 6 * * * /usr/bin/python3 $HOME/factory-live/bin/factory fixlane triage >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-triage
-0 7 * * * { /usr/bin/python3 $HOME/factory-live/bin/factory fixlane run && /usr/bin/python3 $HOME/factory-live/bin/factory fixlane collect; } >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-run
-*/15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory fixlane collect >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-collect
-0 18 * * * /usr/bin/python3 $HOME/factory-live/bin/factory digest run >> $HOME/.factory/digest.log 2>&1 # factory-digest
-*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory relay retry >> $HOME/.factory/relay.log 2>&1 # factory-relay
-*/30 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory supervise >> $HOME/.factory/supervisor.log 2>&1 # factory-supervise
-*/5 * * * * $HOME/factory-live/deploy/watchdog.sh # factory-watchdog
-@reboot $HOME/factory-live/deploy/watchdog.sh # factory-watchdog-boot
+# Install: see README "Running live" (factory cron sync, run by every Factory release). A line starting
+# with # is not installed (the support lines wait for the owner's go).
+# Every installed line is wrapped with `factory job run <id> --every N [--grace M] --` so each run
+# records its start, end and exit code in the factory state (jobs.json); the supervisor raises a finding
+# when a job misses its window (no end for every + grace minutes) or fails 3 times in a row. @reboot jobs
+# record runs but have no window. Weekday jobs get a window that spans the weekend. The full audit, with
+# the window for each job, lives in docs/CRONS.md.
+*/10 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run build --every 10 -- /usr/bin/python3 $HOME/factory-live/bin/factory build >> $HOME/.factory/build.log 2>&1 # factory-build
+*/30 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run autopilot --every 30 -- /usr/bin/python3 $HOME/factory-live/bin/factory autopilot run >> $HOME/.factory/autopilot.log 2>&1 # factory-autopilot
+*/15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run chatscan --every 15 -- /usr/bin/python3 $HOME/factory-live/bin/factory chatscan >> $HOME/.factory/chatscan.log 2>&1 # factory-chatscan
+0 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run sweep --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory sweep run >> $HOME/.factory/sweep.log 2>&1 # factory-sweep
+#off 30 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run support --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory support sweep >> $HOME/.factory/support.log 2>&1 # factory-support
+#off 0 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run support-weekly --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory support weekly >> $HOME/.factory/support-weekly.log 2>&1 # factory-support-weekly
+#off 15 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run support-outputs --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory support outputs run >> $HOME/.factory/support-outputs.log 2>&1 # factory-support-outputs
+30 7 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run release --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory release plan >> $HOME/.factory/release.log 2>&1 # factory-release
+0 11 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run release-self --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory release plan --only factory >> $HOME/.factory/release.log 2>&1 # factory-release-self
+0 14 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run release-self-2 --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory release plan --only factory >> $HOME/.factory/release.log 2>&1 # factory-release-self-2
+0 6 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run fixlane-triage --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory fixlane triage >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-triage
+0 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run fixlane-run --every 1440 --grace 60 -- sh -c '{ /usr/bin/python3 $HOME/factory-live/bin/factory fixlane run && /usr/bin/python3 $HOME/factory-live/bin/factory fixlane collect; }' >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-run
+*/15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run fixlane-collect --every 15 -- /usr/bin/python3 $HOME/factory-live/bin/factory fixlane collect >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-collect
+0 18 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run digest --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory digest run >> $HOME/.factory/digest.log 2>&1 # factory-digest
+30 18 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run suggest-digest --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory suggestions digest >> $HOME/.factory/suggest-digest.log 2>&1 # factory-suggest-digest
+*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run relay --every 5 -- /usr/bin/python3 $HOME/factory-live/bin/factory relay retry >> $HOME/.factory/relay.log 2>&1 # factory-relay
+*/30 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run supervise --every 30 -- /usr/bin/python3 $HOME/factory-live/bin/factory supervise >> $HOME/.factory/supervisor.log 2>&1 # factory-supervise
+*/30 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-fill --every 30 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm fill >> $HOME/.factory/pm.log 2>&1 # factory-pm-fill
+*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run watchdog --every 5 -- $HOME/factory-live/deploy/watchdog.sh # factory-watchdog
+@reboot /usr/bin/python3 $HOME/factory-live/bin/factory job run watchdog-boot -- $HOME/factory-live/deploy/watchdog.sh # factory-watchdog-boot
+30 8 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run merges-ask --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory merges ask >> $HOME/.factory/merges.log 2>&1 # factory-merges-ask
+*/15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run merges-apply --every 15 -- /usr/bin/python3 $HOME/factory-live/bin/factory merges apply >> $HOME/.factory/merges.log 2>&1 # factory-merges-apply
+*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run public-watchdog --every 5 -- sh -c 'curl -s -o /dev/null --max-time 5 http://127.0.0.1:3046/office-public.json || (cd $HOME/factory-live && setsid -f nohup /usr/bin/python3 bin/factory office serve-public >> $HOME/.factory/serve-public.log 2>&1 </dev/null)' # factory-public-watchdog
+@reboot /usr/bin/python3 $HOME/factory-live/bin/factory job run public-boot -- sh -c 'cd $HOME/factory-live && setsid -f nohup /usr/bin/python3 bin/factory office serve-public >> $HOME/.factory/serve-public.log 2>&1 </dev/null' # factory-public-boot
+*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run suggest-watchdog --every 5 -- sh -c 'curl -s -o /dev/null --max-time 5 http://127.0.0.1:3047/suggest/ideas.json || (cd $HOME/factory-live && setsid -f nohup /usr/bin/python3 bin/factory office serve-suggest >> $HOME/.factory/serve-suggest.log 2>&1 </dev/null)' # factory-suggest-watchdog
+@reboot /usr/bin/python3 $HOME/factory-live/bin/factory job run suggest-boot -- sh -c 'cd $HOME/factory-live && setsid -f nohup /usr/bin/python3 bin/factory office serve-suggest >> $HOME/.factory/serve-suggest.log 2>&1 </dev/null' # factory-suggest-boot
+5 9-19 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run comms-relay --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory comms relay >> $HOME/.factory/comms.log 2>&1 # factory-comms-relay
+0 8 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-memo --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm memo >> $HOME/.factory/pm.log 2>&1 # factory-pm
+15 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-fit --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm fit >> $HOME/.factory/pm.log 2>&1 # factory-pm-fit

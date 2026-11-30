@@ -34,6 +34,24 @@ def owner():
     return name.strip() if isinstance(name, str) and name.strip() else "the owner"
 
 
+def review_creators(repo):
+    """Return the set of trusted creator logins for factory/review on repo, or None if unconfigured."""
+    raw = get("review.ci_creators")
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise FactoryError("review.ci_creators must be a JSON object mapping owner/repo to a list of logins")
+    target = (repo or "").strip().lower()
+    for k, v in raw.items():
+        if isinstance(k, str) and k.strip().lower() == target:
+            if v is None:
+                return None
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                raise FactoryError(f"review.ci_creators[{k!r}] must be a list of GitHub logins")
+            return {x.strip() for x in v if x.strip()}
+    return None
+
+
 def set_value(key, val_str, as_json=False):
     """Set a config value by dotted key. Stored as a string unless as_json (then parsed as JSON)."""
     if not key or not all(k for k in key.split(".")):

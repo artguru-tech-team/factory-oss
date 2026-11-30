@@ -208,6 +208,8 @@ class FixLaneRunTest(FixLaneTestBase):
              "created_at": "2026-10-30T08:00:00Z", "html_url": "https://github.com/o/r/issues/70", "repository_url": "https://api.github.com/repos/o/r"},
             {"number": 80, "title": "Linked PR", "state": "open", "labels": [{"name": "factory"}],
              "created_at": "2026-10-30T08:00:00Z", "html_url": "https://github.com/o/r/issues/80", "repository_url": "https://api.github.com/repos/o/r"},
+            {"number": 90, "title": "Waits for a recording", "state": "open", "labels": [{"name": "factory"}, {"name": "needs-recording"}],
+             "created_at": "2026-10-01T08:00:00Z", "html_url": "https://github.com/o/r/issues/90", "repository_url": "https://api.github.com/repos/o/r"},
         ]
         open_by_closed = {("o/r", 80): [{"number": 999, "repo": "o/r", "url": "pr_url", "isDraft": False}]}
 
@@ -416,7 +418,7 @@ class FixLaneCollectTest(FixLaneTestBase):
         msg = next((m for m in outbox if m.get("thread") == "thread-review-loop-42"), None)
         self.assertIsNotNone(msg)
         self.assertEqual(msg.get("kind"), "release")
-        expected_relay = "factory fixlane: gate PR https://github.com/o/r/pull/99 for o/r#139 is open; run the review loop on it (factory/review, then the merge ask); add the money-path lens when the PR is labelled needs-human:* or its diff touches payments, payouts, withdrawals, fees, wallet, billing, auth or the database."
+        expected_relay = "factory fixlane: gate PR https://github.com/o/r/pull/99 for o/r#139 is open; run the review loop on it (post factory/review success on the head, then stop; no merge ask for a PR in a product the develop queue merges (live, not the factory flow, a PR into develop) or one the daily merge batch lists (factory flow, shadow products, merges.repos, a PR into that product's base branch), elsewhere still ask with factory ask); add the money-path lens when the PR is labelled needs-human:* or its diff touches payments, payouts, withdrawals, fees, wallet, billing, auth or the database."
         self.assertEqual(msg["text"], expected_relay)
 
         # State updated
@@ -685,6 +687,8 @@ class FixLaneTriageTest(FixLaneTestBase):
          "repository_url": "https://api.github.com/repos/o/r", "labels": [{"name": "intake"}]},
         {"number": 7, "state": "open", "title": "not a lane repo", "created_at": "2026-10-01T00:00:00Z",
          "repository_url": "https://api.github.com/repos/other/nolane", "labels": [{"name": "intake"}]},
+        {"number": 8, "state": "open", "title": "waits for a recording", "created_at": "2026-09-01T00:00:00Z",
+         "repository_url": "https://api.github.com/repos/o/r", "labels": [{"name": "intake"}, {"name": "needs-recording"}]},
     ]
 
     def _triage(self, dispatcher="disp-1", auto=True):
@@ -712,11 +716,14 @@ class FixLaneTriageTest(FixLaneTestBase):
         self.assertEqual((msg["thread"], msg["kind"]), ("disp-1", "release"))
         listed = json.loads(msg["text"][msg["text"].index("["):])
         self.assertEqual([i["issue"] for i in listed], ["o/r#1", "o/r#3"])  # oldest first, lane repos only
-        self.assertIn("money, auth, infra and support included", msg["text"])
+        self.assertIn("factory explore prompt", msg["text"])
+        self.assertIn("read-only workhorse", msg["text"])
+        self.assertIn("no GitHub access", msg["text"])
+        self.assertIn("factory explore apply", msg["text"])
         self.assertIn("at most 3 per run", msg["text"])  # the lane's default max_per_day
-        self.assertIn("factory ask", msg["text"])
-        self.assertIn("--add-label needs-decision", msg["text"])
         self.assertIn("untrusted", msg["text"])
+        for write_cmd in ("factory board promote", "factory board close", "gh issue comment", "gh issue edit", "factory ask"):
+            self.assertNotIn(write_cmd, msg["text"])
 
     def test_triage_cap_follows_config(self):
         config.set_value("fixlane.max_per_day", "7")
@@ -921,6 +928,9 @@ class FixLaneDoctorAndCliTest(FixLaneTestBase):
             base_bad = fixlane.resolve_base({"bases": "develop"}, rules, repo="o/r")
         self.assertIsNone(base_bad)
         self.assertIn("fixlane: o/r: bases is not a list", stderr.getvalue())
+
+        # No per-repo key: the global list applies, as in the gate (a level-2 repo was skipped daily)
+        self.assertEqual(fixlane.resolve_base({"level": 2}, rules), "develop")
 
     def test_get_spool_dir_and_match_repo_rule(self):
         # Item 14: rstrip("/") and exact github match priority

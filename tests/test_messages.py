@@ -484,11 +484,11 @@ class MessagesApiTest(unittest.TestCase):
         hist = json.loads(out)
         self.assertEqual(len(hist), 1)
 
-        # Verify template treats kind !== "message" as answer
+        # Verify the template treats a missing kind (and only kind "answer") as an answer: message kinds such as pm-talk are messages
         template_path = os.path.join(os.path.dirname(__file__), "..", "template", "factory.html")
         with open(template_path, "r", encoding="utf-8") as f:
             tmpl = f.read()
-        self.assertIn('const isAns=m.kind!=="message";', tmpl)
+        self.assertIn('const isAns=!m.kind||m.kind==="answer";', tmpl)
 
     def test_finding7_show_server_error_text_on_failure(self):
         """Review 7: Show server error text (r.json().error) instead of HTTP 400."""
@@ -519,9 +519,9 @@ class MessagesApiTest(unittest.TestCase):
             tmpl = f.read()
         self.assertIn(".msg-badge.delivered", tmpl)
         self.assertIn(".msg-badge.sent", tmpl)
-        self.assertIn('isDelivered?`<span class="msg-badge delivered" title="Seen in the session">', tmpl)
-        self.assertIn('isSent?`<span class="msg-badge sent" title="T3 accepted">', tmpl)
-        self.assertIn('isFailed?`<span class="msg-badge failed">', tmpl)
+        self.assertIn('isDelivered?`<span class="msg-badge delivered" ${Tf("Seen in the session")}>', tmpl)
+        self.assertIn('isSent?`<span class="msg-badge sent" ${Tf("T3 accepted")}>', tmpl)
+        self.assertIn('isFailed?`<span class="msg-badge failed" ${Tf("Message delivery failed or thread went stale.")}>', tmpl)
         self.assertIn('data-retry-msg="${esc(m.id)}"', tmpl)
 
 

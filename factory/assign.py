@@ -3,13 +3,14 @@ messages the dispatcher T3 session (config assign.dispatcher), which launches th
 it with `factory agent assign`; for an existing session it writes the link and messages that session."""
 from datetime import timedelta
 
-from . import config, relay, store, t3
+from . import config, quota, relay, store, t3
 
 PROVIDERS = ("claude", "antigravity", "opencode")
 PENDING_REL = "assign-pending.json"
 STALE_AFTER = timedelta(minutes=30)   # a "starting" row turns red after this
 DROP_AFTER = timedelta(hours=24)      # and is dropped from the page after this
 FIX = "factory config set assign.dispatcher <thread>"
+WORKER_MODEL = "gemini-3.8-flash-high"   # the default worker model: its family is the one dispatch checks
 
 
 def dispatcher():
@@ -21,12 +22,39 @@ def dispatcher():
     return tid if relay.is_thread_live(tid) else None
 
 
+def quota_hint(provider):
+    """For an Antigravity agent, the accounts free now for the default worker family, so the dispatcher
+    does not pick an out one. Other providers, no data, or a cache that cannot be read: the plain sentence."""
+    plain = "pick an account with quota, per the workhorse policy, and run `factory quota`"
+    if provider != "antigravity":
+        return plain
+    try:
+        ids = quota.free(quota.DEFAULT_FAMILY)
+    except Exception:  # a hint must never block a dispatch
+        return plain
+    if not ids:
+        return plain
+    return (f"accounts with {quota.DEFAULT_FAMILY} quota free now: " + ", ".join(ids) +
+            f"; use one of them with model {WORKER_MODEL}, and run `factory quota` for the full table")
+
+
 def dispatch_text(project, provider, brief):
+    from . import effort
+    lvl = effort.get_level(project["id"])
+    workers = effort.project_workers(project["id"])
+    rev = effort.project_reviewer(project["id"])
+    effort_line = f"Effort dial: level {lvl} (up to {workers} workers, assigned reviewer: {rev['name']})\n" if lvl else ""
     return (f"Assign an agent to project {project['id']} ({project['name']}).\n"
+            f"{effort_line}"
             f"Provider: {provider}\nBrief:\n{brief}\n\n"
-            "Launch a T3 worktree thread for this project with that provider (pick an account with quota, "
-            "per the workhorse policy), titled with the project, give it the brief, then run "
-            f"`factory agent assign {project['id']} --thread <new thread id>`.")
+            f"Launch a T3 worktree thread for this project with that provider ({quota_hint(provider)}), "
+            "titled with the project, give it the brief, then run "
+            f"`factory agent assign {project['id']} --thread <new thread id>`. "
+            f"PRs for this project are reviewed by {rev['name']}. "
+            "If the thread dies on a limit message, run `factory quota mark <account id> <family> --error \"<message>\"` "
+            "(the id and family are the first two columns of `factory quota route`) and relaunch on the next pick of "
+            "`factory quota route`, adding `--private` when the brief has private code and `--needs-claude` for a Claude model. "
+            "If route exits 1, nothing can run: file one `factory ask` instead of launching.")
 
 
 def _at(entry):

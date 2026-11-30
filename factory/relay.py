@@ -30,7 +30,7 @@ _worker_lock = threading.Lock()
 
 
 # outbox kinds addressed to a thread (not an inbox answer): expiry and liveness apply, no inbox item
-MESSAGE_KINDS = ("message", "autopilot", "release")
+MESSAGE_KINDS = ("message", "autopilot", "release", "pm-talk", "pm-ping")
 
 def mask_url(url):
     """Mask a webhook URL: show scheme and host[:port], path masked as /…"""
@@ -80,6 +80,14 @@ def count_queued():
     return sum(1 for x in load_outbox() if x.get("state") == "queued")
 
 
+def _mark_stale(it, at, error=None):
+    """Drop an outbox item unsent and log a relay.stale event."""
+    it["state"], it["staleAt"] = "stale", at
+    if error:
+        it["lastError"] = error
+    store.emit("relay.stale", item=it.get("id"), thread=it.get("thread"), error=error)
+
+
 def prune_outbox(items, now=None):
     """Drop sent or stale items older than 7 days; keep queued/sending items (expire messages >24h)."""
     now_dt = now or datetime.now(timezone.utc)
@@ -91,9 +99,7 @@ def prune_outbox(items, now=None):
                 try:
                     at_dt = datetime.fromisoformat(at_str.replace("Z", "+00:00"))
                     if (now_dt - at_dt) > MESSAGE_MAX_AGE:
-                        it["state"] = "stale"
-                        it["staleAt"] = store.iso(now_dt)
-                        it["lastError"] = "message expired (> 24h old)"
+                        _mark_stale(it, store.iso(now_dt), "message expired (> 24h old)")
                 except Exception:
                     pass
     return [
@@ -173,14 +179,35 @@ def is_thread_live(thread):
     return thread in threads
 
 
+LAUNCHES_REL = "launches.json"  # titles the factory asked the dispatcher to launch: {title, at}
+LAUNCH_KEEP = timedelta(days=7)
+_LAUNCH_TITLE = re.compile(r'(?:titled|Title the new thread) \\?"([^"\\]+)\\?"')
+
+
+def requested_launches(text):
+    """The thread titles a dispatcher message asks for (`titled "X"`, `Title the new thread "X"`)."""
+    return _LAUNCH_TITLE.findall(text or "")
+
+
+def launches(now=None):
+    """[{title, at}] of the launches asked of the dispatcher in the last LAUNCH_KEEP."""
+    cut = (now or datetime.now(timezone.utc)) - LAUNCH_KEEP
+    out = []
+    for x in store.read(LAUNCHES_REL, []):
+        when = t3.ts(x.get("at")) if isinstance(x, dict) else None
+        if when and when > cut and x.get("title"):
+            out.append(x)
+    return out
+
+
 def enqueue_message(thread, text, kind="message", label=None):
     """Append a relay outbox entry for a message to an agent (under store.lock()).
 
-    kind="message" (the default) wraps the text as a message from the dashboard. kind in ("autopilot", "release")
-    stores the text verbatim (it already names its source) and never says who sent it."""
+    kind="message" (the default) and "pm-talk" wrap the text as a message from the dashboard. kind in ("autopilot",
+    "release", "pm-ping") stores the text verbatim (it already names its source) and never says who sent it."""
     at = now_iso()
     base_id = f"m-{at}"
-    if kind in ("autopilot", "release"):
+    if kind in ("autopilot", "release", "pm-ping"):
         msg = text
     else:
         msg = f"Message from {config.owner()} via the factory dashboard: {json.dumps(text, ensure_ascii=False)}"
@@ -208,6 +235,13 @@ def enqueue_message(thread, text, kind="message", label=None):
         items.append(entry)
         items = prune_outbox(items)
         store.write(RELAY_REL, items)
+        # A launch the factory asks the dispatcher for: remember its title, so the supervisor can watch the
+        # thread to the end (T3 records no parent link for a thread an agent launches).
+        titles = requested_launches(text) if thread and thread == config.get("assign.dispatcher") else []
+        if titles:
+            kept = [x for x in store.read(LAUNCHES_REL, []) if isinstance(x, dict)
+                    and (t3.ts(x.get("at")) or datetime.now(timezone.utc)) > datetime.now(timezone.utc) - LAUNCH_KEEP]
+            store.write(LAUNCHES_REL, kept + [{"title": t, "at": at} for t in titles])
     return entry
 
 
@@ -293,6 +327,7 @@ def confirm_sent(now=None, con=None):
                     it["state"] = "delivered"
                     it["deliveredAt"] = now_iso_str
                     it.pop("lastError", None)
+                    store.emit("relay.delivered", item=it["id"], thread=tid)
                     changed = True
                 else:
                     try:
@@ -306,6 +341,7 @@ def confirm_sent(now=None, con=None):
                         if confirm_tries >= 3:
                             it["state"] = "failed"
                             it["lastError"] = "not confirmed in the session"
+                            store.emit("relay.failed", item=it["id"], thread=tid, error=it["lastError"])
                         else:
                             it["state"] = "queued"
                             sends = it.get("sends", 0) + 1
@@ -368,9 +404,7 @@ def send_queued(now=None):
                         except Exception:
                             pass
                     if is_expired:
-                        it["state"] = "stale"
-                        it["staleAt"] = stamp(now)
-                        it["lastError"] = "message expired (> 24h old)"
+                        _mark_stale(it, stamp(now), "message expired (> 24h old)")
                         continue
                 else:
                     item_id = _extract_item_id(it)
@@ -384,8 +418,7 @@ def send_queued(now=None):
                         or ("note" in it and (current_ans.get("note") or "") != (it.get("note") or ""))
                     )
                     if is_stale:
-                        it["state"] = "stale"
-                        it["staleAt"] = stamp(now)
+                        _mark_stale(it, stamp(now))
                         continue
 
                 it["state"] = "sending"
@@ -412,8 +445,7 @@ def send_queued(now=None):
             if target.get("claimedAt") != it.get("claimedAt"):
                 continue
             if it.get("kind") not in MESSAGE_KINDS and item_id not in open_item_ids:
-                target["state"] = "stale"
-                target["staleAt"] = stamp(now)
+                _mark_stale(target, stamp(now))
                 current_items = prune_outbox(current_items, now=now_dt)
                 store.write(RELAY_REL, current_items)
                 continue
@@ -429,10 +461,8 @@ def send_queued(now=None):
                 store.write(RELAY_REL, current_items)
                 continue
             if not live:
-                target["state"] = "stale"
-                target["staleAt"] = stamp(now)
-                target["lastError"] = ("autopilot: paused, project off, or session not idle at delivery"
-                                       if it.get("kind") == "autopilot" else "thread no longer live")
+                _mark_stale(target, stamp(now), "autopilot: paused, project off, or session not idle at delivery"
+                            if it.get("kind") == "autopilot" else "thread no longer live")
                 current_items = prune_outbox(current_items, now=now_dt)
                 store.write(RELAY_REL, current_items)
                 continue

@@ -18,7 +18,8 @@ CACHE_REL = "board-cache.json"
 BOARD_LABELS = ("intake", "factory", "needs-decision", "building")
 
 # source:* labels -> the source key shown on the card (anything else is "manual").
-SOURCE_LABELS = {"source:sentry": "sentry", "source:signoz": "signoz", "source:bug": "bug", "source:support": "support"}
+SOURCE_LABELS = {"source:sentry": "sentry", "source:signoz": "signoz", "source:bug": "bug", "source:support": "support",
+                "source:team-chat": "team-chat"}
 
 MERGE_WINDOW = timedelta(hours=24)   # "merged today"
 STUCK_WINDOW = timedelta(hours=48)   # no update in triage/building -> stuck
@@ -418,6 +419,8 @@ def promote(repo, number):
     state, labels = _issue_state(repo, number)
     if state != "open" or "intake" not in labels or "factory" in labels:
         raise BoardError("already promoted or closed on GitHub", 409)
+    if "needs-recording" in labels:
+        raise BoardError("waiting for a recording: add one with `factory intake file --join`", 409)
     _ensure_label(repo, "factory", FACTORY_LABEL_DESC, FACTORY_LABEL_COLOR)
     edit = ["gh", "issue", "edit", str(number), "--repo", repo, "--add-label", "factory"]
     for gone in ("intake", "needs-decision"):  # an answered outlier is promoted out of "waiting" too

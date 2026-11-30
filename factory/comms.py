@@ -13,22 +13,26 @@ DEFAULT_COMMS = {
     "jobs": {},
     "since": {},
     "deferred": {},
+    "released": {},  # feature emails off: PRs a skipped feature job hands to the next digest, product -> {pr: date}
     "relayed": {},
 }
 
-def comms_products() -> dict[str, dict]:
-    """Comms products, in release-config order: those with a `comms` block (langs, audiences, internal_scopes)."""
+def comms_products(rel_data: dict | None = None) -> dict[str, dict]:
+    """Comms products, in release-config order: those with a `comms` block (langs, audiences, internal_scopes,
+    feature_emails). feature_emails off: big PRs get no email of their own and go in the Friday digest.
+    rel_data: the already-read release config (None: read it here), so a caller mid-pass needs no second read."""
     out = {}
-    for name, p in release.release().get("products", {}).items():
+    for name, p in (release.release() if rel_data is None else rel_data).get("products", {}).items():
         c = p.get("comms")
         if isinstance(c, dict) and c.get("langs"):  # no language = nothing to send
             out[name] = {"langs": list(c.get("langs") or []), "audiences": list(c.get("audiences") or []),
-                         "internal_scopes": set(c.get("internal_scopes") or [])}
+                         "internal_scopes": set(c.get("internal_scopes") or []),
+                         "feature_emails": c.get("feature_emails") is not False}
     return out
 
 
-def comms_cfg(product: str) -> dict | None:
-    return comms_products().get(product)
+def comms_cfg(product: str, rel_data: dict | None = None) -> dict | None:
+    return comms_products(rel_data).get(product)
 
 
 def product_name(product: str) -> str:
@@ -409,13 +413,14 @@ def _pr_num(p) -> int | None:
     return v if type(v) is int else None
 
 
-def _sync(product: str, now_utc: datetime, write: bool = True) -> tuple[dict, dict[int, tuple[datetime, dict]], list[dict]]:
+def _sync(product: str, now_utc: datetime, write: bool = True, rel_data: dict | None = None) -> tuple[dict, dict[int, tuple[datetime, dict]], list[dict]]:
     """Store missing changelogs since the product's comms start; return (comms data, live items, journal).
 
     live: PR number -> (shipped at, changelog item) for user-facing PRs in production, newest release wins.
     `since` is the Monday that opened the week comms first ran, so switching comms on announces nothing old.
+    rel_data: the already-read release config (None: read it here), so a caller mid-pass needs no second read.
     """
-    journal = release.release().get("journal", [])
+    journal = (release.release() if rel_data is None else rel_data).get("journal", [])
     with store.lock():
         c_data = comms()
         if product not in c_data.get("since", {}):
@@ -458,25 +463,67 @@ def _refresh(job: dict, live: dict) -> dict | None:
     return job if job["prs"] or job["recap"] else None
 
 
-DONE = ("sent", "skipped")  # terminal statuses
+DONE = ("sent", "skipped", "bundled")  # terminal statuses; bundled = folded into another job
 
 
-def due(product: str, now: datetime | None = None, write: bool = True) -> list[dict]:
-    """Comms jobs due now for product: feature jobs, unfinished digests, and this Friday's digest."""
-    if product not in release.release().get("products", {}):
+def _feature_slot(product: str, n: int, jobs_store: dict) -> str | None:
+    """The id of the feature job that should announce big PR n, or None when a job already covers it.
+
+    A PR is covered when a sent or skipped feature job carried it, or an open bundle holds it.
+    Otherwise it needs its own job: f-<product>-<n>, or f-<product>-<n>r2, r3... when that id is
+    already terminal (a bundle sent without it, or a job whose PR was rolled back and shipped again).
+    """
+    for j in jobs_store.values():
+        if j.get("kind") == "digest" and j.get("status") == "sent" and n in {_pr_num(p) for p in j.get("prs", [])}:
+            return None  # announced in a digest while feature emails were off
+        if j.get("kind") != "feature" or n not in {_pr_num(p) for p in j.get("prs", [])}:
+            continue
+        if j.get("status") in ("sent", "skipped") or (j.get("bundled_from") and j.get("status") not in DONE):
+            return None
+    job_id, k = f"f-{product}-{n}", 1
+    while (jobs_store.get(job_id) or {}).get("status") in DONE:
+        k += 1
+        job_id = f"f-{product}-{n}r{k}"
+    return job_id
+
+
+def _announced_alone(n: int, jobs_store: dict) -> bool:
+    """True when a feature job keeps PR n out of the digest: it was sent (the digest recaps it) or it is
+    still open. A skipped or deferred feature job does not: with feature emails off, its PR joins the digest."""
+    for j in jobs_store.values():
+        if j.get("kind") != "feature" or n not in {_pr_num(p) for p in j.get("prs", [])}:
+            continue
+        if j.get("status") == "sent" or j.get("status") not in DONE + ("deferred",):
+            return True
+    return False
+
+
+def _clear_released(c_data: dict, digest: dict) -> None:
+    """A digest that held a released PR settles it, sent (cited or left out by the owner) or skipped."""
+    released = c_data["released"].get(digest["product"], {})
+    for p in digest.get("prs", []):
+        released.pop(str(_pr_num(p)), None)
+
+
+def due(product: str, now: datetime | None = None, write: bool = True, rel_data: dict | None = None) -> list[dict]:
+    """Comms jobs due now for product: feature jobs, unfinished digests, and this Friday's digest.
+    rel_data: the already-read release config (None: read it here), so a caller mid-pass needs no second read."""
+    rel = release.release() if rel_data is None else rel_data
+    if product not in rel.get("products", {}):
         raise FactoryError(f"unknown product {product!r}")
-    if comms_cfg(product) is None:
+    cfg = comms_cfg(product, rel)
+    if cfg is None:
         return []
     now_utc = release._now_utc(now)
     now_tunis = now_utc.astimezone(release.TUNIS)
     today = now_tunis.date()
-    c_data, live, _ = _sync(product, now_utc, write=write)
+    c_data, live, _ = _sync(product, now_utc, write=write, rel_data=rel)
     if product not in c_data.get("since", {}):
         return []
     jobs_store = {k: j for k, j in c_data["jobs"].items() if j.get("product") == product and j.get("kind")}
     deferred = c_data["deferred"].get(product, {})
+    released = c_data["released"].get(product, {})
     first_send = not any(j.get("status") == "sent" for j in jobs_store.values())
-    cfg = comms_cfg(product)
     base = {"product": product, "audiences": cfg["audiences"], "langs": cfg["langs"], "first_send": first_send}
 
     jobs: list[dict] = []
@@ -485,16 +532,27 @@ def due(product: str, now: datetime | None = None, write: bool = True) -> list[d
     for n, (_, item) in sorted(live.items()):
         if not item.get("big"):
             continue
-        job_id = f"f-{product}-{n}"
+        job_id = _feature_slot(product, n, jobs_store)
+        if job_id is None:
+            continue  # announced, skipped, or held by an open bundle (step 1b)
         existing = jobs_store.get(job_id)
-        if existing and existing.get("status") in DONE:
-            continue
+        if not cfg["feature_emails"] and (not existing or existing.get("status") == "deferred"):
+            continue  # feature emails off: no new feature job, the PR goes in the Friday digest
         if deferred.get(str(n)) and date.fromisoformat(deferred[str(n)]) > today:
             continue  # a scheduled launch: its email is drafted on or after the date
         job = _refresh(existing, live) if existing else {
             **base, "id": job_id, "kind": "feature", "prs": [_pr_obj(item)], "recap": []}
         if job:
             jobs.append(job)
+
+    # 1b. A bundle stays due while any of its PRs is live, even when its own PR was rolled back.
+    listed = {j["id"] for j in jobs}
+    for job_id, existing in sorted(jobs_store.items()):
+        if (existing.get("kind") == "feature" and existing.get("bundled_from") and job_id not in listed
+                and existing.get("status") not in DONE):
+            job = _refresh(existing, live)
+            if job:
+                jobs.append(job)
 
     # 2. Digests already cut but not sent or skipped stay due (a failed or late-approved digest is not lost).
     for job_id, existing in sorted(jobs_store.items()):
@@ -516,11 +574,14 @@ def due(product: str, now: datetime | None = None, write: bool = True) -> list[d
                 if j.get("kind") == "digest" and j.get("status") not in DONE for p in j.get("prs", [])}
         for n, (shipped_dt, item) in sorted(live.items()):
             defer = deferred.get(str(n))
-            if item.get("big"):
+            if item.get("big") and (cfg["feature_emails"] or _announced_alone(n, jobs_store)):
                 continue  # announced by its own email; recapped below once sent
             if defer:
                 if date.fromisoformat(defer) <= today and n not in held:
                     prs.append(_pr_obj(item))  # a scheduled change, announced on or after its date
+            elif str(n) in released:
+                if n not in held:
+                    prs.append(_pr_obj(item))  # a skipped feature email, feature emails off
             elif cutoff_dt <= shipped_dt < until_dt:
                 prs.append(_pr_obj(item))
         recapped = {_pr_num(p) for j in jobs_store.values() if j.get("kind") == "digest" for p in j.get("recap", [])}
@@ -549,11 +610,14 @@ def due(product: str, now: datetime | None = None, write: bool = True) -> list[d
     return jobs
 
 
-def window(product: str, now: datetime | None = None) -> dict:
-    """Read-only summary of the current digest window and pending comms for product."""
-    if product not in release.release().get("products", {}):
+def window(product: str, now: datetime | None = None, rel_data: dict | None = None) -> dict:
+    """Read-only summary of the current digest window and pending comms for product.
+    rel_data: the already-read release config (None: read it here), so a caller mid-pass needs no second read."""
+    rel = release.release() if rel_data is None else rel_data
+    if product not in rel.get("products", {}):
         raise FactoryError(f"unknown product {product!r}")
-    if comms_cfg(product) is None:
+    cfg = comms_cfg(product, rel)
+    if cfg is None:
         return {
             "not_started": True,
             "cutoff": None,
@@ -566,11 +630,12 @@ def window(product: str, now: datetime | None = None) -> dict:
     now_utc = release._now_utc(now)
     now_tunis = now_utc.astimezone(release.TUNIS)
     today = now_tunis.date()
-    c_data, live, journal = _sync(product, now_utc, write=False)
+    c_data, live, journal = _sync(product, now_utc, write=False, rel_data=rel)
 
     jobs_store = {k: j for k, j in c_data.get("jobs", {}).items()
                   if j.get("product") == product and j.get("kind")}
     deferred = c_data.get("deferred", {}).get(product, {})
+    released = c_data.get("released", {}).get(product, {})
 
     # until: the next Friday 10:00 Tunis at or after now.
     # On Friday before 10:00 that is today; from Friday 10:00 on it is next Friday,
@@ -615,7 +680,7 @@ def window(product: str, now: datetime | None = None) -> dict:
               if j.get("kind") == "digest" and j.get("until")]
     cutoff_dt = max(untils) if untils else release._parse_utc(c_data["since"][product])
 
-    # pending: user-facing, non-big, in-production PRs from stored changelogs whose release falls in [cutoff, until),
+    # pending: user-facing in-production PRs (big ones only when feature emails are off) from stored changelogs whose release falls in [cutoff, until),
     # plus deferred PRs whose date is on or before until. Each is {n, title}.
     held = {_pr_num(p) for j in jobs_store.values()
             if j.get("kind") == "digest" and j.get("status") not in DONE for p in j.get("prs", [])}
@@ -625,11 +690,14 @@ def window(product: str, now: datetime | None = None) -> dict:
         until_date = until_dt.astimezone(release.TUNIS).date()
         out = []
         for n, (shipped_dt, item) in sorted(live.items()):
-            if item.get("big"):
+            if item.get("big") and (cfg["feature_emails"] or _announced_alone(n, jobs_store)):
                 continue
             defer = deferred.get(str(n))
             if defer:
                 if date.fromisoformat(defer) <= until_date and n not in held:
+                    out.append({"n": n, "title": item["title"]})
+            elif str(n) in released:
+                if n not in held:
                     out.append({"n": n, "title": item["title"]})
             elif cutoff_dt <= shipped_dt < until_utc:
                 out.append({"n": n, "title": item["title"]})
@@ -652,10 +720,12 @@ def window(product: str, now: datetime | None = None) -> dict:
     for n, (_, item) in sorted(live.items()):
         if not item.get("big"):
             continue
-        job_id = f"f-{product}-{n}"
-        existing = jobs_store.get(job_id)
-        if existing and existing.get("status") in DONE:
-            continue
+        open_bundle = any(j.get("bundled_from") and j.get("status") not in DONE
+                          and n in {_pr_num(p) for p in j.get("prs", [])} for j in jobs_store.values())
+        if _feature_slot(product, n, jobs_store) is None and not open_bundle:
+            continue  # announced or skipped; a PR held by an open bundle is still pending
+        if not cfg["feature_emails"] and not _announced_alone(n, jobs_store):
+            continue  # feature emails off: it is in the digest's pending list
         defer = deferred.get(str(n))
         if defer and date.fromisoformat(defer) > until_date:
             continue  # a launch scheduled after this window: due() skips it until its date
@@ -735,6 +805,57 @@ def _close_ask(ask_id: str, note: str) -> None:
             store.write("inbox.json", box)
 
 
+def bundle(primary_id: str, other_ids: list[str], revoke: bool = False, now: datetime | None = None) -> dict:
+    """Fold other due feature jobs into primary_id, so one email announces all their PRs.
+
+    The primary keeps every PR and needs a fresh draft (its PR set changed, so an earlier approval
+    is void). Each absorbed job becomes "bundled": terminal, with no PRs of its own.
+    """
+    if not other_ids:
+        raise CommsValidationError("bundle needs at least one job in --with")
+    if primary_id in other_ids:
+        raise CommsValidationError(f"{primary_id} cannot be bundled into itself")
+    if len(set(other_ids)) != len(other_ids):
+        raise CommsValidationError("a job is listed twice in --with")
+    jobs = [_load_job(j, now) for j in [primary_id, *other_ids]]
+    for j in jobs:
+        if j.get("status") == "ready" and not revoke:
+            raise CommsValidationError(f"{j['id']} is approved and may be sending now: pass --revoke "
+                                       "once you know it is not, and it will need a new approval")
+        if j.get("kind") != "feature":
+            raise CommsValidationError(f"{j['id']} is a {j.get('kind')}: only feature jobs can be bundled")
+        if j["product"] != jobs[0]["product"]:
+            raise CommsValidationError(f"{j['id']} is for {j['product']}, not {jobs[0]['product']}")
+    prs = {}
+    for j in jobs:
+        for p in j.get("prs", []):
+            prs.setdefault(_pr_num(p), p)
+    now_iso = store.iso(release._now_utc(now))
+    asks = []
+    with store.lock():
+        c_data = comms()
+        for j in jobs:
+            status = (c_data["jobs"].get(j["id"]) or {}).get("status")
+            if status in DONE or (status == "ready" and not revoke):
+                raise CommsValidationError(f"job {j['id']} changed while bundling: read it again")
+        primary = c_data["jobs"].setdefault(primary_id, jobs[0])
+        asks += [primary.get("ask_id")]
+        primary.pop("draft", None)
+        primary.update({"prs": [prs[n] for n in sorted(prs)], "status": None, "ask_id": None,
+                        "bundled_from": [*primary.get("bundled_from", []), *other_ids], "updated": now_iso})
+        for j in jobs[1:]:
+            stored = c_data["jobs"].setdefault(j["id"], j)
+            asks += [stored.get("ask_id")]
+            stored.pop("draft", None)
+            # no PRs left: the primary announces them (and counts as their announcement)
+            stored.update({"status": "bundled", "bundled_into": primary_id, "prs": [], "ask_id": None,
+                           "updated": now_iso})
+        save_comms(c_data)
+    for ask_id in filter(None, asks):
+        _close_ask(ask_id, f"bundled into {primary_id}: a new draft follows")
+    return primary
+
+
 def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
     """Validate the agent's draft against the truth rules and store it; ask the owner when approval is needed.
 
@@ -770,12 +891,17 @@ def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
         if d <= today:
             raise CommsValidationError(f"PR #{key} is scheduled for {when}, which is not in the future: announce it now")
         deferred[str(int(key))] = when
+    if job["kind"] == "feature" and deferred and job.get("bundled_from"):
+        raise CommsValidationError(f"{job_id} is a bundle: defer its PRs before bundling, not after")
     if job["kind"] == "feature" and deferred:
         # A scheduled big feature: no email now; the job comes back on its date for a fresh draft.
         with store.lock():
             c_data = comms()
-            if (c_data["jobs"].get(job_id) or {}).get("status") in DONE:
-                raise CommsValidationError(f"job {job_id} is already {c_data['jobs'][job_id]['status']}")
+            current = c_data["jobs"].get(job_id) or {}
+            if current.get("status") in DONE:
+                raise CommsValidationError(f"job {job_id} is already {current['status']}")
+            if current.get("bundled_from") != job.get("bundled_from"):
+                raise CommsValidationError(f"job {job_id} was bundled while drafting: draft it again")
             old_ask = job.get("ask_id")
             job.update({"status": "deferred", "ask_id": None, "updated": store.iso(now_utc)})
             c_data["jobs"][job_id] = job
@@ -806,11 +932,16 @@ def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
             raise CommsValidationError("video needs its frames: every on-screen line cites PRs")
         for i, f in enumerate(video["frames"], 1):
             cited.update(_check_claim(f"video frame {i}", f, langs, allowed, live))
+    missing = sorted({_pr_num(p) for p in job.get("prs", [])} - cited) if job.get("bundled_from") else []
+    if missing:
+        raise CommsValidationError(f"{job_id} is a bundle: the draft must cite every PR in it, PR #{missing[0]} is missing")
     early = sorted(cited & {int(k) for k in deferred})
     if early:
         raise CommsValidationError(f"PR #{early[0]} is deferred: it cannot be announced before its date")
 
-    status = "needs-approval" if job["kind"] == "feature" or job.get("first_send") else "ready"
+    # a digest holding a big PR (feature emails off), cited or left out; a recap line does not count
+    big = any(n in live and live[n][1].get("big") for n in {_pr_num(p) for p in job.get("prs", [])})
+    status = "needs-approval" if job["kind"] == "feature" or job.get("first_send") or big else "ready"
     old_ask = job.get("ask_id")
     ask_id = None
     if status == "needs-approval":
@@ -828,7 +959,7 @@ def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
                      f"{', '.join(sorted(audiences))} · {len(cited)} PRs · {media}"),
             options=[["a", "Send now"], ["b", "Edit first"], ["c", "Skip this one"]],
             reco="a",
-            why=(f"Job {job_id}. A big feature or a product's first send waits for the owner. "
+            why=(f"Job {job_id}. An email with a big feature or a product's first send waits for the owner. "
                  f"Apply the answer with `factory comms decide {job_id} send|edit|skip --ask <this item's id>`."),
             sender="comms",
             thread=(release.release().get("products", {}).get(product) or {}).get("thread"),
@@ -840,11 +971,17 @@ def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
         current = c_data["jobs"].get(job_id) or {}
         if current.get("status") in DONE:
             raise CommsValidationError(f"job {job_id} became {current['status']} while drafting")
-        job.update({"draft": draft, "status": status, "ask_id": ask_id, "updated": store.iso(now_utc)})
-        c_data["jobs"][job_id] = job
-        prod_deferred = c_data["deferred"].setdefault(product, {})
-        prod_deferred.update(deferred)
-        save_comms(c_data)
+        bundled = current.get("bundled_from") != job.get("bundled_from")  # a bundle landed while drafting
+        if not bundled:
+            job.update({"draft": draft, "status": status, "ask_id": ask_id, "updated": store.iso(now_utc)})
+            c_data["jobs"][job_id] = job
+            prod_deferred = c_data["deferred"].setdefault(product, {})
+            prod_deferred.update(deferred)
+            save_comms(c_data)
+    if bundled:
+        if ask_id:
+            _close_ask(ask_id, f"{job_id} was bundled while drafting: a new draft follows")
+        raise CommsValidationError(f"job {job_id} was bundled while drafting: draft it again")
     return job
 
 
@@ -886,6 +1023,21 @@ def decide(job_id: str, choice: str, ask: str | None = None, now: datetime | Non
             raise FactoryError(f"job {job_id} changed while deciding: read it again")
         cur["status"] = statuses[choice]
         cur["updated"] = store.iso(release._now_utc(now))
+        product = cur["product"]
+        if choice == "skip" and cur.get("kind") == "feature" and not (comms_cfg(product) or {}).get(
+                "feature_emails", True):
+            # feature emails off: the skipped PRs go in the next digest whatever their ship date,
+            # unless a sent digest already announced them or a scheduled date already holds them
+            today = release._now_utc(now).astimezone(release.TUNIS).date().isoformat()
+            announced = {n for j in c_data["jobs"].values() if j.get("product") == product
+                         and j.get("kind") == "digest" and j.get("status") == "sent" for n in _cited(j)}
+            scheduled = c_data["deferred"].get(product, {})
+            released = c_data["released"].setdefault(product, {})
+            for n in {_pr_num(p) for p in cur.get("prs", [])} - {None} - announced:
+                if str(n) not in scheduled:
+                    released.setdefault(str(n), today)
+        if choice == "skip" and cur.get("kind") == "digest":
+            _clear_released(c_data, cur)
         save_comms(c_data)
         return cur
 
@@ -932,6 +1084,8 @@ def sent(job_id: str, count: int, now: datetime | None = None) -> dict:
         prod_deferred = c_data["deferred"].get(job["product"], {})
         for n in _cited(job):
             prod_deferred.pop(str(n), None)  # a scheduled change announced: no longer deferred
+        if job.get("kind") == "digest":
+            _clear_released(c_data, job)
         save_comms(c_data)
         return job
 
@@ -1015,7 +1169,7 @@ def relay(now: datetime | None = None) -> dict:
     configured = rel_data.get("products", {})
 
     out: dict[str, dict] = {}
-    for product in comms_products():
+    for product in comms_products(rel_data):
         prod_cfg = configured[product]
         off = relay_off(rel_data, product)
         if off:
@@ -1024,7 +1178,7 @@ def relay(now: datetime | None = None) -> dict:
         thread = prod_cfg["thread"]
 
         try:
-            due_jobs = due(product, now=now)
+            due_jobs = due(product, now=now, rel_data=rel_data)
         except Exception as err:
             out[product] = {"relayed": [], "skipped": None, "error": str(err)}
             continue

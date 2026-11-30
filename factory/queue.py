@@ -3,7 +3,7 @@ import re
 import time
 from datetime import datetime
 
-from . import release, sources, store
+from . import config, release, review_trust, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -26,6 +26,7 @@ OPEN_PRS_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
         title
         baseRefName
         headRefName
+        headRefOid
         isDraft
         mergeable
         createdAt
@@ -41,6 +42,7 @@ OPEN_PRS_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
         commits(last: 1) {
           nodes {
             commit {
+              oid
               statusCheckRollup {
                 state
                 contexts(first: 100) {
@@ -53,6 +55,10 @@ OPEN_PRS_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
                     ... on StatusContext {
                       context
                       state
+                      targetUrl
+                      creator {
+                        login
+                      }
                     }
                   }
                 }
@@ -81,6 +87,27 @@ def _split_repo(repo_str: str) -> tuple[str, str]:
     return parts[0], parts[1]
 
 
+def wanted_base(product: dict) -> str:
+    """The base the queue merges onto: the product's own base (default main)
+    on the factory flow, develop everywhere else."""
+    if product.get("flow") == "factory":
+        return product.get("base", "main")
+    return "develop"
+
+
+def paused_or_held(data: dict, prod_name: str) -> str:
+    """'' when the product is in play; else why it is out — paused (itself or
+    through the global *) or on hold. The recheck and the merge batch read
+    the same fields the same way."""
+    paused = data.get("paused") or {}
+    if paused.get(prod_name) or paused.get("*"):
+        return f"product {prod_name} is paused"
+    hold = (data.get("holds") or {}).get(prod_name)
+    if hold:
+        return f"product {prod_name} is on hold ({hold.get('issue', 'held')})"
+    return ""
+
+
 def is_bot_login(login: str | None) -> bool:
     if not login:
         return False
@@ -91,6 +118,7 @@ def is_bot_login(login: str | None) -> bool:
 def open_prs(product: dict) -> list[dict]:
     repo = product.get("repo", "")
     owner, name = _split_repo(repo)
+    trusted_creators = config.review_creators(repo)
 
     prs = []
     cursor = None
@@ -138,6 +166,10 @@ def open_prs(product: dict) -> list[dict]:
             # Parse commit & statuses
             commits_nodes = (node.get("commits") or {}).get("nodes") or []
             last_commit = commits_nodes[0].get("commit") if commits_nodes else {}
+            head_ref_oid = node.get("headRefOid") or ""
+            commit_oid = last_commit.get("oid") or ""
+            head_moved = bool(head_ref_oid and commit_oid and head_ref_oid != commit_oid)
+            head_sha = "" if head_moved else (head_ref_oid or commit_oid)
 
             status_rollup = last_commit.get("statusCheckRollup") or {}
             contexts_nodes = (status_rollup.get("contexts") or {}).get("nodes") or []
@@ -158,7 +190,16 @@ def open_prs(product: dict) -> list[dict]:
                     st = (ctx.get("state") or "").upper()
                     c_name = ctx.get("context", "")
                     if c_name == "factory/review":
-                        review_state = st
+                        creator_login = ((ctx.get("creator") or {}).get("login") or "").strip()
+                        if trusted_creators is not None and st == "SUCCESS":
+                            if review_trust.ci_review_ok(
+                                repo, node.get("number"), head_sha, creator_login, ctx.get("targetUrl")
+                            ):
+                                review_state = "SUCCESS"
+                            else:
+                                review_state = "UNTRUSTED"
+                        else:
+                            review_state = st
                     if st in ("FAILURE", "ERROR"):
                         failing_contexts += 1
                     elif st in ("PENDING", "EXPECTED"):
@@ -234,15 +275,12 @@ def classify(
 
     # Wanted base: if flow is "factory", base is product's "base" (defaults to main); else "develop"
     flow = product_dict.get("flow")
-    if flow == "factory":
-        wanted_base = product_dict.get("base", "main")
-    else:
-        wanted_base = "develop"
+    wanted = wanted_base(product_dict)
 
     base_ref = pr.get("baseRefName", "")
     # The release manager's own release, revert and hotfix PRs into main are the release
     # stage, not queue items
-    if flow != "factory" and base_ref != wanted_base and RELEASE_HEAD_RE.match(pr.get("headRefName", "")):
+    if flow != "factory" and base_ref != wanted and RELEASE_HEAD_RE.match(pr.get("headRefName", "")):
         return {"group": "release", "status": "release", "why": "release PR in flight", "does": "release manager ships it"}
     is_bot = pr.get("is_bot", False)
     mergeable = pr.get("mergeable", "UNKNOWN")
@@ -256,11 +294,11 @@ def classify(
     idle_days = (now_utc - updated_at).total_seconds() / 86400.0
 
     # 1. Wrong base: base is not develop (main for Factory)
-    if base_ref != wanted_base:
+    if base_ref != wanted:
         return {
             "group": "you",
             "status": "base",
-            "why": f"base is {base_ref}, not {wanted_base}",
+            "why": f"base is {base_ref}, not {wanted}",
             "does": "retarget or close",
         }
 
@@ -632,6 +670,30 @@ def record_queue_action(repo_pr: str, action: str, now: datetime | None = None) 
         return {"repo_pr": key, "action": action, "flags": flags, "removed": removed}
 
 
+RELEASE_END = ("shipped", "rolled-back")
+
+
+def live_pipe(data: dict, name: str, pipe: dict, today_tunis, read_at: str | None = None) -> dict:
+    """The pipe row's release facts, read from the release state now: the queue snapshot is
+    taken at plan time (read_at), so a release that ends later that day must not still show
+    as unreleased, nor its release PR as open."""
+    events = [j for j in data.get("journal", []) if j.get("product") == name]
+    # rel: the snapshot's release PRs, unless the product's last release event ended a release after the read
+    last = next((j for j in reversed(events) if j.get("event") in RELEASE_END + ("started",)), None)
+    end_at = _try_parse_utc(last.get("at") or "") if last and last.get("event") in RELEASE_END else None
+    snap_at = _try_parse_utc(read_at or "")
+    ended = bool(end_at and snap_at and end_at > snap_at)
+    shipped = set(data.get("shipped_prs", {}).get(name, []))
+    # prod: the last shipped journal entry ({at, sha})
+    prod_entry = next(({"at": j.get("at"), "sha": j.get("sha")} for j in reversed(events)
+                       if j.get("event") == "shipped"), None)
+    # health: None = no check ran today, [] = the gate ran and passed, names = the gate held the release
+    verdict = (data.get("verdicts", {}).get(today_tunis.isoformat(), {}) or {}).get(name) or {}
+    health = list(verdict["gate"]) if verdict.get("gate") else [] if verdict.get("gate_checked") else None
+    return {**pipe, "dev": [p for p in pipe.get("dev") or [] if isinstance(p, dict) and p.get("number") not in shipped],
+            "rel": [] if ended else pipe.get("rel") or [], "prod": prod_entry, "health": health}
+
+
 def queue(
     product: str | None = None,
     now: datetime | None = None,
@@ -704,8 +766,6 @@ def queue(
         else:
             try:
                 unreleased, _, _ = release.unreleased_prs(prod_cfg)
-                shipped_set = set(data.get("shipped_prs", {}).get(name, []))
-                unreleased = [p for p in unreleased if p["number"] not in shipped_set]
                 dev_prs = [
                     {
                         "number": p["number"],
@@ -723,29 +783,12 @@ def queue(
             if p.get("classification", {}).get("group") == "release"
         ]
 
-        # prod: last shipped journal entry for product from release.release()["journal"] ({at, sha})
-        prod_entry = None
-        for j in reversed(data.get("journal", [])):
-            if j.get("product") == name and j.get("event") == "shipped":
-                prod_entry = {"at": j.get("at"), "sha": j.get("sha")}
-                break
-
-        # health: None = no check ran today, [] = the gate ran and passed, names = the gate held the release
-        prod_verdict = (data.get("verdicts", {}).get(today_tunis.isoformat(), {}) or {}).get(name) or {}
-        if prod_verdict.get("gate"):
-            health = list(prod_verdict["gate"])
-        elif prod_verdict.get("gate_checked"):
-            health = []
-        else:
-            health = None
-
         pipe = {
             "open": open_count,
             "dev": dev_prs,
             "rel": rel_prs,
-            "prod": prod_entry,
-            "health": health,
         }
+        pipe = live_pipe(data, name, pipe, today_tunis)
         if pipe_err:
             pipe["error"] = pipe_err
 
@@ -865,6 +908,10 @@ RECHECK_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
                   ... on StatusContext {
                     context
                     state
+                    targetUrl
+                    creator {
+                      login
+                    }
                   }
                 }
               }
@@ -1059,13 +1106,9 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
     if today_tunis.weekday() >= 4:
         return False, "no queue merges on Friday-Sunday", ""
 
-    global_paused = bool(data.get("paused", {}).get("*"))
-    if bool(data.get("paused", {}).get(prod_name) or global_paused):
-        return False, f"product {prod_name} is paused", ""
-
-    hold = data.get("holds", {}).get(prod_name)
-    if hold:
-        return False, f"product {prod_name} is on hold ({hold.get('issue', 'held')})", ""
+    out_reason = paused_or_held(data, prod_name)
+    if out_reason:
+        return False, out_reason, ""
 
     if release._has_release_in_flight(data.get("journal", []), today_tunis, verdicts=data.get("verdicts", {}), product=prod_name):
         return False, "release in flight", ""
@@ -1194,12 +1237,21 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
         # factory/review status SUCCESS on the head
         contexts_nodes = (status_rollup.get("contexts") or {}).get("nodes") or []
         review_state = None
+        review_creator = None
+        review_target_url = None
         for ctx in contexts_nodes:
             if ctx.get("__typename") == "StatusContext" and ctx.get("context") == "factory/review":
                 review_state = (ctx.get("state") or "").upper()
+                review_creator = ((ctx.get("creator") or {}).get("login") or "").strip() or None
+                review_target_url = ctx.get("targetUrl")
                 break
         if review_state != "SUCCESS":
             return False, f"factory/review is {review_state or 'missing'}, needs SUCCESS", head_sha
+        if config.review_creators(canonical_repo) is not None:
+            if not review_trust.ci_review_ok(
+                canonical_repo, number, head_sha, review_creator, review_target_url
+            ):
+                return False, review_trust.REFUSAL_REASON, head_sha
 
     # No no-release label
     labels_nodes = (pr.get("labels") or {}).get("nodes") or []

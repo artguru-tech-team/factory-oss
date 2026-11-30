@@ -1,0 +1,97 @@
+"""Scheduled-job run records: what a wrapped cron job did, kept in the factory state.
+
+`factory job run <name> [--every N] [--grace M] -- <command...>` records the start, runs the
+command, records the end and its exit code, and passes the exit code through. The supervisor
+reads the records and raises a finding when a job with a window misses it (no end for
+`every + grace` minutes) or fails FAILS_MAX times in a row. See README "Supervisor".
+
+jobs.json is telemetry, never a gate: an unreadable file is reset (one line on stderr), so a
+broken record file never stops the jobs it measures; the records rebuild as jobs run."""
+import json
+import subprocess
+import sys
+from datetime import timedelta
+
+from . import release, store
+
+REL = "jobs.json"
+FAILS_MAX = 3  # consecutive failed runs that make the supervisor raise a finding
+
+
+def load():
+    """jobs.json as {name: record}, never raising: a damaged file reads as empty and is rebuilt."""
+    try:
+        with open(store.path(REL), encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as e:
+        print(f"factory: {REL} could not be read ({e}); starting it fresh", file=sys.stderr)
+        return {}
+    return data if isinstance(data, dict) and all(isinstance(k, str) for k in data) else {}
+
+
+def record(name, every=None, grace=None, now=None):
+    """Write the start of one run: the window it is expected in, and when it began."""
+    now = store.now_iso() if now is None else store.iso(now)
+    with store.lock():
+        recs = load()
+        prev = recs.get(name, {})
+        recs[name] = {"every": every, "grace": grace if grace is not None else every, "started": now,
+                      "ended": prev.get("ended"), "exit": prev.get("exit"),
+                      "fails": prev.get("fails") if isinstance(prev.get("fails"), int) else 0,
+                      "runs": prev.get("runs") if isinstance(prev.get("runs"), int) else 0}
+        store.write(REL, recs)
+
+
+def finish(name, code, now=None):
+    """Write the end of one run: when it ended, its exit code, and the failure streak."""
+    now = store.now_iso() if now is None else store.iso(now)
+    with store.lock():
+        recs = load()
+        rec = recs.setdefault(name, {})
+        ok = code == 0
+        fails = rec.get("fails") if isinstance(rec.get("fails"), int) else 0
+        rec.update(ended=now, exit=code, fails=0 if ok else fails + 1,
+                   runs=(rec.get("runs") if isinstance(rec.get("runs"), int) else 0) + 1)
+        store.write(REL, recs)
+
+
+def window(rec):
+    """Minutes an end is expected in (every + grace, grace defaulting to every), or None when the
+    job has no schedule. One place for the supervisor check and the snapshot to agree on."""
+    every = rec.get("every")
+    if not isinstance(every, int) or every <= 0:
+        return None
+    grace = rec.get("grace")
+    return every + (grace if isinstance(grace, int) and grace >= 0 else every)
+
+
+def run(name, argv, every=None, grace=None, now=None):
+    """Record the start, run argv (no shell), record the end, return the command's exit code."""
+    record(name, every=every, grace=grace, now=now)
+    try:
+        code = subprocess.run(argv).returncode
+    except OSError as e:  # the command itself could not start: that is a failed run
+        print(f"factory: job {name}: {e}", file=sys.stderr)
+        code = 127
+    if code < 0:  # killed by a signal: report it the way a shell does (137 for SIGKILL), not -9
+        code = 128 - code
+    finish(name, code, now=now)
+    return code
+
+
+def snapshot(now):
+    """The runs the dashboard shows: one row per recorded job, `late` when it missed its window."""
+    out = []
+    for name, rec in sorted(load().items()):
+        ended = release._try_parse_utc(rec["ended"]) if isinstance(rec.get("ended"), str) else None
+        win = window(rec)
+        fails = rec.get("fails", 0)
+        out.append({"name": name, "every": rec.get("every") if isinstance(rec.get("every"), int) else None,
+                    "window": win,
+                    "ended": rec.get("ended"), "exit": rec.get("exit"),
+                    "fails": fails, "runs": rec.get("runs", 0),
+                    "late": win is not None and (ended is None or now - ended > timedelta(minutes=win)),
+                    "failing": isinstance(fails, int) and fails >= FAILS_MAX})
+    return out

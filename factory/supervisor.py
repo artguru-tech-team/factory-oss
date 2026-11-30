@@ -5,11 +5,12 @@ returns findings {signature, severity, title, evidence, action}. A finding is st
 supervisor.json, acted on at most twice per signature per 24 h, escalated once after that, then left quiet
 until it clears. See README "Supervisor"."""
 import os
+import re
 import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import comms, config, pm, queue, relay, release, store
+from . import assign, comms, config, fixlane, jobs, pm, queue, relay, release, store, t3
 from .store import FactoryError
 
 REL = "supervisor.json"
@@ -19,7 +20,7 @@ BUDGET = 2  # actions per signature per window
 MAX_ESCALATIONS = 3  # inbox items per run; the rest wait for the next run
 DEGRADED_FAILS = 3  # consecutive failed actions on one finding that make `status` say degraded
 WINDOW = timedelta(hours=24)
-LATE_MIN, DEAD_MIN = 30, 60
+LATE_MIN, DEAD_MIN = 35, 60  # late: 5 min of slack over the */30 cron, so a build in the run's minute does not flicker
 STALE_UPDATE_DAYS = 3
 STATUSES = ("open", "resolved", "muted", "false_alarm", "escalated")
 DEFAULTS = {"disk_warn": 80, "disk_crit": 90, "mem_warn": 90}
@@ -96,7 +97,7 @@ def check_health(ctx):
         out.append(finding(f"{p['id']}:health-mismatch", "crit" if off else "warn",
                            f"{p['id']}: reported {reported}, facts say {computed}",
                            f"computed {computed} ({why}); reported {reported} at {ups[-1].get('at')}",
-                           {"kind": "escalate", "project": p["id"]} if off else {"kind": "record"}))
+                           {"kind": "agent", "agent": "drift", "project": p["id"]} if off else {"kind": "record", "project": p["id"]}))
     return out
 
 
@@ -131,7 +132,204 @@ def check_jobs(ctx):
     return out
 
 
-CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs))
+def check_job_runs(ctx):
+    """Wrapped-job run records: a job that missed its window (no end for every + grace minutes), or failed
+    FAILS_MAX times in a row (ctx: job_runs, now). Records come from `factory job run` (jobs.json)."""
+    now = ctx["now"]
+    out = []
+    for name, rec in sorted((ctx.get("job_runs") or {}).items()):
+        if not isinstance(rec, dict):
+            continue
+        win = jobs.window(rec)
+        if win is not None:
+            ended = _parse(rec.get("ended"))
+            if ended is None or now - ended > timedelta(minutes=win):
+                out.append(finding(f"jobrun:{name}:missed", "warn", f"job {name} missed its window",
+                                   f"{name} has no recorded end within {win} min "
+                                   f"(last end {rec.get('ended') or 'never'})", {"kind": "rerun", "lane": name}))
+        fails = rec.get("fails", 0)
+        if isinstance(fails, int) and fails >= jobs.FAILS_MAX:
+            out.append(finding(f"jobrun:{name}:failing", "crit", f"job {name} failed {fails} times in a row",
+                               f"last exit {rec.get('exit')} at {rec.get('ended') or 'never'}",
+                               {"kind": "escalate"}))  # three verified failures in a row reach the owner; a late window alone does not
+    return out
+
+
+def _asked_for(thread, asked):
+    """True when the launch ledger asked for this thread's title before (or within a minute after) it was created."""
+    title, created = (thread.get("title") or "").strip(), t3.ts(thread.get("created"))
+    if not title or not created:
+        return False
+    return any(x["title"].strip() == title and (t3.ts(x["at"]) or created) <= created + timedelta(minutes=1)
+               for x in asked)
+
+
+def check_agents(ctx):
+    """Dispatcher child threads that died and fix-gate stuck tasks (ctx: now, t3_con?, fixlane_state?)."""
+    now = ctx["now"]
+    out = []
+
+    # 1. T3 dead agent threads
+    dispatcher = config.get("assign.dispatcher")
+    if dispatcher and isinstance(dispatcher, str):
+        con = ctx.get("t3_con")
+        own_con = False
+        if con is None:  # an unreadable T3 raises: run() records supervisor:check-failed:agents
+            con = t3.connect()
+            own_con = True
+        if con is not None:
+            try:
+                roots, every = t3.load_threads(con, include_gone=True)  # archived relaunches count too
+                threads = {k: v for k, v in every.items() if not v.get("gone")}
+                asked = relay.launches(now)
+                claims = pm.death_claims(now)  # titles the PM sent and watches: its liveness asks first, once
+                relaunches = {}  # base title -> creation times of its "(relaunch)" threads
+                for v in every.values():
+                    title = (v.get("title") or "").strip()
+                    if title.endswith(" (relaunch)"):
+                        relaunches.setdefault(title[:-len(" (relaunch)")], []).append(t3.ts(v.get("created")))
+                for tid, t in threads.items():
+                    if tid == dispatcher or t.get("gone"):
+                        continue
+                    # A thread the factory asked the dispatcher to launch: its title is in the launch ledger, asked
+                    # before it was created (T3 keeps no parent link for agent launches); a child in T3's own
+                    # lineage counts too.
+                    if dispatcher not in t3.thread_ancestors(tid, threads) and not _asked_for(t, asked):
+                        continue
+                    created_dt = t3.ts(t.get("created"))
+                    if created_dt and any(c and c > created_dt for c in relaunches.get((t.get("title") or "").strip(), [])):
+                        continue  # relaunched already: a "(relaunch)" of this title created after this thread
+                    if not created_dt or (now - created_dt) > timedelta(hours=48):
+                        continue
+                    if (t.get("title") or "").strip() in claims:
+                        continue  # the PM sent it and is watching it (pm fill liveness): its relaunch ask owns the death
+                    runs = con.execute(
+                        "select run_id, status, requested_at, completed_at, payload_json "
+                        "from orchestration_v2_projection_runs where thread_id = ? "
+                        "order by requested_at, rowid", (tid,)
+                    ).fetchall()
+                    if not runs:
+                        runs = con.execute(
+                            "select null, status, started_at, completed_at, payload_json "
+                            "from orchestration_v2_projection_subagents where child_thread_id = ? "
+                            "order by started_at, rowid", (tid,)
+                        ).fetchall()
+                    if not runs:
+                        continue
+                    latest_run = runs[-1]
+                    latest_status = latest_run[1]
+                    c_dt = t3.ts(latest_run[3]) if latest_run[3] else None
+                    has_later_success = bool(c_dt) and any(r[1] in ("completed", "done") and r[3] and (t3.ts(r[3]) or c_dt) > c_dt for r in runs)
+                    if has_later_success:
+                        continue
+                    if latest_status not in ("failed", "errored", "rolled_back"):
+                        continue  # interrupted: stopped on purpose (owner or parent cancelled it), not dead
+
+                    run_id = latest_run[0]
+                    failure = (run_id is not None and t3.last_failure(con, tid, run_id)) or t3.last_failure(con, tid)
+
+                    reason_key, reset_at = t3.failure_reason(failure)
+                    if reset_at:
+                        continue  # a usage limit with a reset time: T3 resumes the thread itself then
+                    reason = reason_key or "unknown"
+
+                    title = t.get("title") or ""
+                    sig = f"agent:{tid}:dead"
+                    f = finding(sig, "warn", f'agent thread "{title}" died', f'"{title}": {reason}',
+                                {"kind": "relaunch", "thread": tid, "title": title})
+                    f["reason"] = reason
+                    out.append(f)
+            finally:
+                if own_con:
+                    con.close()
+
+    # 2. Fixlane stuck tasks
+    fl_st = ctx.get("fixlane_state")
+    if fl_st is None:
+        try:
+            fl_st = fixlane.load_state()
+        except Exception:
+            fl_st = {}
+    tasks = fl_st.get("tasks", {})
+    if isinstance(tasks, dict):
+        for task_id, task in sorted(tasks.items()):
+            if not isinstance(task, dict):
+                continue
+            st_state = task.get("state")
+            if st_state not in ("stuck", "failed"):
+                continue
+            reasons = task.get("reasons") or []  # a gate rejection is state "refused": never retried
+            collected_at = t3.ts(task.get("collectedAt") or task.get("startedAt"))
+            if not collected_at or (now - collected_at) > timedelta(hours=48):
+                continue
+            if "no result in 6 h" in reasons and now - collected_at < timedelta(hours=24):
+                continue  # fixlane still collects a late result for 24 h; a retry now would cut that off
+
+            repo = task.get("github") or task.get("repo") or ""
+            num = task.get("number")
+            issue = f"{repo}#{num}" if repo and num is not None else task_id
+            older_tasks = [
+                t for tid, t in tasks.items()
+                if tid != task_id and isinstance(t, dict)
+                and (t.get("github") or t.get("repo") or "") == repo
+                and t.get("number") == num
+                and t.get("state") in ("retired", "stuck", "failed")
+            ]
+            proj = config.get("supervisor.project")
+            if older_tasks:
+                out.append(finding(
+                    f"fixlane:{task_id}:stuck", "warn",
+                    f"fixlane: {issue} stuck twice",
+                    f'task {task_id} for {issue} stopped as stuck after retry: {", ".join(str(r) for r in reasons)}',
+                    {"kind": "escalate", "project": proj, "issue": issue, "task": task_id,
+                     "title": f"Fixlane: {issue} stuck twice",
+                     "context": f'Issue {issue} is stuck again ({", ".join(str(r) for r in reasons)}).'}
+                ))
+            else:
+                out.append(finding(
+                    f"fixlane:{task_id}:stuck", "warn",
+                    f"fixlane: task {task_id} stuck",
+                    f'task {task_id} for {issue} stopped as stuck: {", ".join(str(r) for r in reasons)}',
+                    {"kind": "fixlane-retry", "task": task_id}
+                ))
+
+    return out
+
+
+DEAD_SESSION = ("skipped thread gone", "skipped failed")  # autopilot.decide results: enabled, but nothing moves
+
+
+def check_coverage(ctx):
+    """Open unfinished projects with no enabled autopilot entry (ctx: projects, autopilot, autopilot_removed?)."""
+    if "autopilot" in ctx and ctx["autopilot"] is None:  # load_ctx could not read autopilot.json
+        return [finding("coverage:autopilot-unreadable", "warn", "autopilot.json could not be read",
+                        "check_coverage cannot tell which projects have an agent", {"kind": "record"})]
+    ap = ctx.get("autopilot") or {}
+    removed = set(ctx.get("autopilot_removed") or ())
+    out = []
+    for p, _ in ctx.get("projects") or []:
+        pid = p["id"]
+        if p.get("closedAt") or pm.done(p) or pid in removed:
+            continue
+        entry = ap.get(pid)
+        if entry is None:
+            ev = "no autopilot entry"
+        elif not entry.get("enabled", True):
+            hist = entry.get("history") or []
+            last_at = hist[-1].get("at") if hist and isinstance(hist[-1], dict) else None
+            ev = f"autopilot off since {last_at}" if last_at else "autopilot off"
+        else:
+            last = ((entry.get("history") or [{}])[-1] or {}).get("result") or ""
+            if not last.startswith(DEAD_SESSION):
+                continue
+            ev = f"autopilot session cannot be nudged: {last}"
+        out.append(finding(f"{pid}:no-autopilot", "warn", f"{pid}: no agent will move it", ev,
+                           {"kind": "record", "project": pid}))
+    return out
+
+
+CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
+          ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage))
 
 
 # ---------- loading the facts the checks read ----------
@@ -159,30 +357,44 @@ def load_ctx(now):
                 queue_today[name] = queue.today(name, now=now)
             except Exception:
                 pass  # a product whose queue cannot be read has no develop-fix claim to compare
-    jobs = config.get("supervisor.jobs")
-    jobs = {k: v for k, v in jobs.items() if os.path.basename(k) == k and type(v) in (int, float)} if isinstance(jobs, dict) else {}
+    logs = config.get("supervisor.jobs")
+    logs = {k: v for k, v in logs.items() if os.path.basename(k) == k and type(v) in (int, float)} if isinstance(logs, dict) else {}
     mtimes = {}
-    for name in jobs:
+    for name in logs:
         try:
             mtimes[name] = datetime.fromtimestamp(os.stat(store.path(name)).st_mtime, timezone.utc)
         except OSError:
             mtimes[name] = None
     du = shutil.disk_usage("/")
+    fl_st = None
+    try:
+        fl_st = fixlane.load_state()
+    except Exception:
+        pass
+    try:
+        ap = store.autopilot()
+    except Exception:
+        ap = None
     return {
-        "release": rel, "queue_today": queue_today, "now": now, "jobs": jobs, "mtimes": mtimes,
-        "projects": [(p, store.read_lines(f"updates/{p['id']}.jsonl")) for p in store.projects() if not pm.done(p)],
+        "release": rel, "queue_today": queue_today, "now": now, "jobs": logs, "mtimes": mtimes,
+        "job_runs": jobs.load(),
+        "projects": [(p, store.read_lines(f"updates/{p['id']}.jsonl")) for p in store.projects() if not pm.done(p) and not p.get("parked")],  # parked: no drift agent, no coverage flag
         "disk_pct": 100 * du.used / du.total, "mem_pct": _mem_pct(),
         "thresholds": {k: _num(f"supervisor.{k}", v) for k, v in DEFAULTS.items()},
+        "fixlane_state": fl_st,
+        "autopilot": None if ap is None else ap.get("projects", {}),
+        "autopilot_removed": (ap or {}).get("removed", []),
     }
 
 
 def snapshot(ctx):
-    """The facts a run saw, for the dashboard: job ages, reported versus computed health, VPS usage."""
+    """The facts a run saw, for the dashboard: job ages, wrapped-job run records, reported versus
+    computed health, VPS usage."""
     now = ctx["now"]
-    jobs = []
+    logs = []
     for name, max_min in sorted((ctx.get("jobs") or {}).items()):
         mt = (ctx.get("mtimes") or {}).get(name)
-        jobs.append({"name": name, "max_min": max_min, "last": store.iso(mt) if mt else None,
+        logs.append({"name": name, "max_min": max_min, "last": store.iso(mt) if mt else None,
                      "stale": mt is None or now - mt > timedelta(minutes=max_min)})
     health = []
     today = now.astimezone(release.TUNIS).date()
@@ -193,7 +405,7 @@ def snapshot(ctx):
         computed, why = computed_health(p, ups, today, now)
         health.append({"project": p["id"], "reported": ups[-1].get("health"), "computed": computed, "why": why})
     pct = lambda v: None if v is None else round(v, 1)
-    return {"at": store.iso(now), "jobs": jobs, "health": health,
+    return {"at": store.iso(now), "jobs": logs, "runs": jobs.snapshot(now), "health": health,
             "vps": {"disk_pct": pct(ctx.get("disk_pct")), "mem_pct": pct(ctx.get("mem_pct")),
                     "thresholds": {**DEFAULTS, **(ctx.get("thresholds") or {})}}}
 
@@ -246,30 +458,190 @@ def _escalate(project, title, context):
                               "seen", "The supervisor found a gap between the plan and the facts.", SENDER, None)["id"]
 
 
-def perform(f, action, budget_hit=False, now=None):
+def _escalation(f, budget_hit, last_error=None, agent_at=None):
+    """(title, context) of the inbox item an escalate action files. last_error: the failed dispatch that spent
+    the budget, so the item does not read as if the message went out. agent_at: an agent was asked for this
+    finding pm.SENT_DAYS+ ago and it is still open: the item says so."""
+    if agent_at:
+        return f["title"], f"{f['evidence']}. An agent was asked on {agent_at[:10]} and the project is still off track."
+    if not budget_hit:
+        return f["title"], f["evidence"]
+    if last_error:
+        why = f"the last dispatch failed: {last_error}"
+    else:
+        why = f"{BUDGET} actions in 24 h did not clear it"
+    return f"Supervisor gave up: {f['title']}", f"{f['evidence']}. {why[0].upper() + why[1:]}; no more will be sent."
+
+
+def _relaunch_text(f, action):
+    """The dispatcher message that relaunches a dead agent thread once."""
+    title, tid = action.get("title") or "", action.get("thread")
+    return (f'The agent thread "{title}" ({tid}) died: {f.get("reason") or "unknown"}. '
+            'Relaunch it once with the same brief, on the next account with quota for its model family '
+            '(run `factory quota`; Antigravity Gemini first, then the workhorse order). '
+            f'Title the new thread "{title} (relaunch)".')
+
+
+def message(f, action, budget_hit=False, now=None, last_error=None):
+    """The text an action sends (the Supervisor tab shows it), or None for actions that send nothing."""
+    if action["kind"] == "dispatch":  # the same builder send_queue_relay uses
+        return release.queue_message(action["product"], f["queue"], now=now)
+    if action["kind"] == "relaunch":
+        return _relaunch_text(f, action)
+    if action["kind"] == "escalate":
+        if action.get("title") and action.get("context"):
+            return f"{action['title']}\n\n{action['context']}"
+        return "\n\n".join(_escalation(f, budget_hit, last_error, action.get("agent_at")))
+    return None
+
+
+def perform(f, action, budget_hit=False, now=None, last_error=None):
     """Do one action (live only). Returns (result, counts against the budget); raises on failure."""
     kind = action["kind"]
     if kind == "dispatch":
         if not release.send_queue_relay(action["product"], f["queue"], action["date"], now=now):
             return "already sent by the release run", False
         return f"dispatched to {action['thread']}", True
+    if kind == "relaunch":
+        title = action.get("title") or ""
+        tid = action.get("thread")
+        reason = f.get("reason") or "unknown"
+        project = store.thread_links().get(tid) or config.get("supervisor.project")
+        if title.strip().endswith("(relaunch)"):
+            item_id = _escalate(project, f"An agent died twice: {title}. Reason: {reason}.", f"Reason: {reason}.")
+            return f"inbox {item_id}", True
+        disp = assign.dispatcher()
+        if not disp:
+            item_id = _escalate(project, f"Dispatcher offline for {title}", f'The agent thread "{title}" ({tid}) died: {reason}.')
+            return f"inbox {item_id}", True
+        relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")
+        return f"relaunched to {disp}", True
+    if kind == "fixlane-retry":
+        task_id = action.get("task")
+        st = fixlane.load_state()
+        t = st.get("tasks", {}).get(task_id)
+        if not t:
+            raise FactoryError(f"fixlane task {task_id} not found")
+        repo = t.get("github") or t.get("repo")
+        number = t.get("number")
+        target = f"{repo}#{number}"
+        fixlane.retry(target)
+        return f"retried fixlane task {task_id} for {target}", True
+    if kind == "agent":
+        try:  # a PM send: the cap, the 3-day rule and the offline dispatcher all apply inside
+            title = pm.send_as_pm(action["agent"], action["project"], now=now,
+                                  why=f"The supervisor asked for it: {f['title']}.")["title"]
+        except pm.CapReached as e:  # the PM is out of agent sends for today: retry the next run, do not escalate
+            return f"deferred: {e}", False
+        return "agent asked: " + title, True
     if kind == "escalate":
-        if budget_hit:
-            ctx = f"{f['evidence']}. {BUDGET} actions in 24 h did not clear it; no more will be sent."
-            return "inbox " + _escalate(action.get("project"), f"Supervisor gave up: {f['title']}", ctx), True
-        return "inbox " + _escalate(action.get("project"), f["title"], f["evidence"]), True
+        esc = ((action["title"], action["context"]) if action.get("title") and action.get("context")
+               else _escalation(f, budget_hit, last_error, action.get("agent_at")))
+        return "inbox " + _escalate(action.get("project"), *esc), True
     return "recorded", False  # rerun, infra, record: v1 records only
+
+
+def _agent_action(act, now, since=None):
+    """The action an agent finding needs, or None when quiet: an agent asked less than pm.SENT_DAYS ago is still on
+    it; an agent asked that long ago with the finding still open did not clear it, and the owner's item says so. An
+    offline dispatcher, or a target that is not eligible for a reason other than a recent ask, falls back to today's
+    owner's item. Anything unreadable in pm.json does too: a broken hand-off must still reach the owner.
+    since: when this episode of the finding opened; a send before it belongs to an earlier episode and is ignored.
+    A PM cap of 0 means the owner turned the PM's sends off, so the finding goes to the owner."""
+    try:
+        sent = _parse((pm.state()["sent"].get(f"{act['agent']}:{act['project']}") or {}).get("at"))
+        if sent and now - sent < timedelta(days=pm.SENT_DAYS):
+            return None  # an agent is on it, whatever episode asked it (send_agent would refuse a second ask anyway)
+        if sent and since and sent < since:
+            sent = None
+        if not sent and pm.auto_policy()["cap"] == 0:
+            return {"kind": "escalate", "project": act["project"]}
+        if sent:  # asked SENT_DAYS+ ago and the finding is still here: the agent did not fix it
+            return {"kind": "escalate", "project": act["project"], "agent_at": store.iso(sent)}
+        pm._dispatcher()
+        pm._agent_brief(act["agent"], act["project"], now)
+    except FactoryError:
+        return {"kind": "escalate", "project": act["project"]}
+    return act
+
+
+def _resolve_escalation_item(rec, at):
+    """An agent takes the finding over: close the owner's inbox item an earlier escalation filed, the way
+    `factory resolve` does. No item, or one already answered or resolved: nothing to close."""
+    iid = rec.pop("escalated_item", None)
+    if not iid:
+        # an escalation filed before the agent hand-over stored no item id: find the owner's open item
+        project = (rec.get("action") or {}).get("project") or config.get("supervisor.project")
+        # the health title names the reported status, which may have changed since: compare without it
+        key = lambda t: re.sub(r": reported \w+, ", ": ", t or "")
+        iid = next((x["id"] for x in store.inbox()["items"] if x.get("from") == SENDER
+                    and x.get("project") == project and key(x.get("title")) == key(rec.get("title"))), None)
+    if not iid:
+        return
+    try:
+        store.resolve_item(iid, at)
+    except FactoryError:
+        pass
 
 
 def _decide(rec, f, now):
     """(action, budget_hit) the next occurrence needs, or (None, False) when quiet."""
     rec["actions_at"] = [t for t in rec["actions_at"] if (_parse(t) or now) > now - WINDOW]
     act = f["action"]
-    if rec["status"] == "escalated" or (act["kind"] == "escalate" and rec["actions_at"]):
+    if rec["status"] == "escalated" and act["kind"] != "agent":
         return None, False  # one inbox item per signature per 24 h, even when it flaps
+    if act["kind"] == "escalate" and rec["actions_at"]:
+        return None, False
+    if act["kind"] == "agent":
+        act = _agent_action(act, now, _parse(rec.get("opened_at") or rec.get("first_seen")))
+        if act is None or (rec["status"] == "escalated" and act["kind"] != "agent"):
+            return None, False  # an agent is on it, or the owner already has an item: never file a second one
+    if rec["status"] == "escalated":
+        # an escalation from before the agent hand-over: the agent gets the finding, never a second owner item
+        if len(rec["actions_at"]) >= BUDGET:
+            return None, False  # the budget is spent: a later run tries the hand-over again
+        return act, False
+    if act["kind"] == "relaunch":
+        if rec["actions_at"]:
+            return None, False  # relaunched once per 24 h
+        title = act.get("title") or ""
+        tid = act.get("thread")
+        reason = f.get("reason") or "unknown"
+        project = store.thread_links().get(tid) or config.get("supervisor.project")
+        if title.strip().endswith("(relaunch)"):
+            return {"kind": "escalate", "project": project, "dead_twice": True,
+                    "title": f"An agent died twice: {title}. Reason: {reason}.",
+                    "context": f"Reason: {reason}."}, False
+        if not assign.dispatcher():
+            return {"kind": "escalate", "project": project, "dispatcher_offline": True,
+                    "title": f"Dispatcher offline for {title}",
+                    "context": f'The agent thread "{title}" ({tid}) died: {reason}, but the dispatcher is offline.'}, False
+    if act["kind"] == "fixlane-retry":
+        if rec["actions_at"]:
+            proj = act.get("project") or config.get("supervisor.project")
+            err = rec.get("dispatch_error")
+            return {"kind": "escalate", "project": proj,
+                    "title": (f"Fixlane: the retry of task {act.get('task')} failed" if err
+                              else f"Fixlane: task {act.get('task')} stuck twice"),
+                    "context": f.get("evidence", "Fixlane task stuck twice.") + (f". The retry failed: {err}" if err else "")}, True
     if act["kind"] not in ("record", "escalate") and len(rec["actions_at"]) >= BUDGET:
         return {"kind": "escalate", "project": act.get("project")}, True
     return act, False
+
+
+def _set_message(rec, f, action, budget_hit, now, last_error, state):
+    """Store the text this action sent, failed to send or would send, with that outcome (the Supervisor tab
+    labels it by the outcome, not by the mode of a later run). state None, or an action that sends nothing,
+    clears it."""
+    try:
+        text = message(f, action, budget_hit, now, last_error) if state else None
+    except Exception as err:  # a preview must never stop the run
+        text = f"(message could not be built: {type(err).__name__})"
+    if text is None:
+        rec.pop("message", None)
+        rec.pop("message_state", None)
+    else:
+        rec["message"], rec["message_state"] = text, state
 
 
 def run(live=None, now=None, ctx=None):
@@ -280,6 +652,7 @@ def run(live=None, now=None, ctx=None):
     report = {"at": iso, "live": live, "findings": [], "resolved": []}
     ctx = ctx or load_ctx(now)
     escalations = 0
+    evs = []  # (type, signature, severity, project): logged after the state is written; findings are stored in every run, live or not
     with store.lock(LOCK):
         st = state()
         recs, found, failed = st["findings"], {}, set()
@@ -294,13 +667,17 @@ def run(live=None, now=None, ctx=None):
         for sig, f in sorted(found.items(), key=lambda kv: kv[1]["severity"] != "crit"):
             rec = recs.get(sig)
             if rec is None:
-                rec = recs[sig] = {"signature": sig, "first_seen": iso, "attempts": 0, "status": "open", "actions_at": []}
+                rec = recs[sig] = {"signature": sig, "first_seen": iso, "opened_at": iso, "attempts": 0, "status": "open", "actions_at": []}
+                evs.append(("finding.opened", sig, f["severity"], f["action"].get("project")))
             quiet = None
             if rec["status"] == "false_alarm" and rec.get("false_alarm_evidence") == f["evidence"]:
                 quiet = "false alarm"
             elif _muted(rec, now):
                 quiet = "muted"
             elif rec["status"] in ("false_alarm", "muted", "resolved"):
+                if rec["status"] == "resolved":
+                    evs.append(("finding.opened", sig, f["severity"], f["action"].get("project")))
+                rec["opened_at"] = iso  # a new episode: an agent asked in an earlier one does not count
                 rec["status"] = "open"
                 rec.pop("fails", None)  # a reopened finding starts with a clean failure count
             rec.update(last_seen=iso, severity=f["severity"], title=f["title"], evidence=f["evidence"], check=f["check"], action=f["action"])
@@ -308,27 +685,44 @@ def run(live=None, now=None, ctx=None):
             action, budget_hit = (None, False) if quiet else _decide(rec, f, now)
             if not quiet and action is not None and action["kind"] == "escalate" and escalations >= MAX_ESCALATIONS:
                 quiet = "deferred: escalation cap for this run"
+            last_error = rec.get("dispatch_error")  # a failed dispatch spent the budget: the gave-up item names it
             if quiet or action is None:
                 row["did"] = quiet or "quiet"
             elif not live:
                 row["did"] = "would " + ("escalate (budget)" if budget_hit else action["kind"])
                 rec["would"] = row["did"]
                 escalations += action["kind"] == "escalate"
+                _set_message(rec, f, action, budget_hit, now, last_error, "would")
             else:
                 try:
-                    row["did"], counted = perform(f, action, budget_hit, now=now)
+                    row["did"], counted = perform(f, action, budget_hit, now=now, last_error=last_error)
                     rec["last_result"] = row["did"]
                 except Exception as err:
                     row["did"] = rec["last_result"] = f"error: {err}"
-                    rec["fails"] = rec.get("fails", 0) + 1  # retried next run; `status` says degraded after a few
+                    rec["fails"] = rec.get("fails", 0) + 1  # an escalate is retried every run, a dispatch until the budget is spent
+                    if action["kind"] != "escalate":  # a failing dispatch spends the budget, then escalates once
+                        rec["actions_at"].append(iso)
+                        rec["dispatch_error"] = str(err)
+                    _set_message(rec, f, action, budget_hit, now, last_error, "failed")
                 else:
+                    if action["kind"] == "dispatch":
+                        rec.pop("dispatch_error", None)
+                    # "already sent by the release run": the release run sent its own text, not this one
+                    _set_message(rec, f, action, budget_hit, now, last_error, "sent" if counted else None)
                     rec["fails"] = 0
                     escalations += action["kind"] == "escalate"
                     if counted:
                         rec["actions_at"].append(iso)
                         rec["attempts"] += 1
-                    if action["kind"] == "escalate":
+                        if action["kind"] == "agent":
+                            _resolve_escalation_item(rec, iso)  # an agent takes over: the owner's earlier item closes itself
+                            if rec["status"] == "escalated":
+                                rec["status"] = "open"  # the hand-over worked: a later escalation can file a new item
+                    if action["kind"] == "escalate" or row["did"].startswith("inbox "):
                         rec["status"], rec["escalated_at"] = "escalated", iso
+                        if row["did"].startswith("inbox "):
+                            rec["escalated_item"] = row["did"][len("inbox "):]
+                        evs.append(("finding.escalated", sig, f["severity"], f["action"].get("project")))
                     rec.pop("would", None)
             rec["did"] = row["did"]  # what this run did or would do, deferrals included (the dashboard shows it)
             report["findings"].append(row)
@@ -339,7 +733,11 @@ def run(live=None, now=None, ctx=None):
                 rec.pop("would", None)
                 rec.pop("did", None)
                 rec.pop("fails", None)
+                rec.pop("message", None)
+                rec.pop("message_state", None)
+                rec.pop("dispatch_error", None)
                 report["resolved"].append(sig)
+                evs.append(("finding.resolved", sig, rec.get("severity"), (rec.get("action") or {}).get("project")))
         st["last_run"], st["live"] = iso, live
         try:
             st["snapshot"] = snapshot(ctx)
@@ -347,6 +745,8 @@ def run(live=None, now=None, ctx=None):
             st.pop("snapshot", None)  # show nothing rather than facts from an older run
             print(f"supervisor: snapshot failed: {type(err).__name__}: {err}", file=sys.stderr)
         store.write(REL, st)
+    for typ, sig, severity, project in evs:
+        store.emit(typ, signature=sig, severity=severity, project=project)
     return report
 
 

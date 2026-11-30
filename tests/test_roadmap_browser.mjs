@@ -275,7 +275,8 @@ async function testInjectionAndToast() {
 // - .status max-width must be 78ch
 async function testHomeCssLeak() {
   const { page, errors } = await newPage({ width: 1440, height: 900 });
-  await page.goto(url + "#", { waitUntil: "networkidle" });
+  // the old Home route now redirects to Projects > Cards, which carries the same .status line
+  await page.goto(url + "#/bk/projects/cards", { waitUntil: "networkidle" });
   await page.waitForSelector(".status", { timeout: 10000 });
 
   // Add stale-data banner on home view to test its styling
@@ -336,9 +337,9 @@ async function testReopenRoadmapAndDrawerSave() {
   });
 
   // Switch to Home view then back to Roadmap view
-  await page.goto(url + "#/bk", { waitUntil: "networkidle" });
+  await page.goto(url + "#/bk/projects/cards", { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
-  await page.goto(url + "#/bk/roadmap", { waitUntil: "networkidle" });
+  await page.goto(url + "#/bk/projects/board/lanes", { waitUntil: "networkidle" });
   await page.waitForSelector(".board", { timeout: 10000 });
   await page.waitForTimeout(400);
 

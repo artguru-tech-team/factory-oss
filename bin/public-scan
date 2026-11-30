@@ -14,8 +14,10 @@ Not checked, so keep the keyword `git grep` for these:
 - agent messages (inbox, relay, answers, autopilot, chatscan, agents-extra,
   assign-pending): only their title, short, question, name and goal fields are
   read, because their bodies quote the docs;
-- the secrets, site, site-public and protos folders, dot folders, and the skill
-  and token caches.
+- the body of a PR in this checkout's own origin repo (its url names that repo),
+  because it quotes this repo; bodies of other repos' PRs are read;
+- the secrets, site, site-public and protos folders, dot folders, the skill
+  and token caches, and the agent status map (events-agents).
 
 A reviewed, harmless hit goes in .public-scan-ignore, copied exactly as printed.
 
@@ -30,7 +32,8 @@ import sys
 MIN_CHARS = 16
 SHINGLE = 5  # words; a shortened copy of a long title still shares a 5-word run
 CODE_DIRS = ("factory/", "template/", "bin/", "deploy/")
-SKIP_FILES = {"skills-cache.json", "tokens-cache.json"}  # skill and model names
+SKIP_FILES = {"skills-cache.json", "tokens-cache.json",  # skill and model names
+              "events-agents.json"}  # thread ids mapped to a status
 SKIP_DIRS = {"secrets", "site", "site-public", "protos"}
 # Agent prose quotes the docs: read only these keys there.
 PROSE_FILES = {"inbox.json", "relay.json", "answers.json", "autopilot.json", "chatscan.json",
@@ -38,24 +41,27 @@ PROSE_FILES = {"inbox.json", "relay.json", "answers.json", "autopilot.json", "ch
 PROSE_KEYS = {"title", "short", "question", "name", "goal"}
 
 
-def strings(node, keys=None):
+def strings(node, keys=None, own=None):
     if isinstance(node, str):
         if keys is None:
             yield node
     elif isinstance(node, dict):
+        mine = own and isinstance(node.get("url"), str) and own + "pull/" in node["url"]
         for k, v in node.items():
+            if mine and k == "body":
+                continue
             if keys is None:
                 yield k
             if keys is not None and k in keys:
-                yield from strings(v)
+                yield from strings(v, None, own)
             else:
-                yield from strings(v, keys)
+                yield from strings(v, keys, own)
     elif isinstance(node, list):
         for v in node:
-            yield from strings(v, keys)
+            yield from strings(v, keys, own)
 
 
-def state_strings(home):
+def state_strings(home, own=None):
     for root, dirs, names in os.walk(home):
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS and not d.startswith(".")]
         for name in names:
@@ -74,7 +80,14 @@ def state_strings(home):
                 except ValueError:
                     continue  # a line cut off mid-append
             for doc in docs:
-                yield from strings(doc, keys)
+                yield from strings(doc, keys, own)
+
+
+def own_repo(repo):
+    """'github.com/owner/name/' for a GitHub origin remote, or None."""
+    r = subprocess.run(["git", "-C", repo, "remote", "get-url", "origin"], capture_output=True, text=True)
+    m = re.search(r"(?:^|[@/])github\.com[:/]([^/\s]+/[^/\s]+?)(?:\.git)?/?$", r.stdout.strip())
+    return f"github.com/{m.group(1)}/" if m else None
 
 
 def words(text):
@@ -108,12 +121,15 @@ def main(argv):
         short[path] = " " + " ".join(ws) + " "
         for s in shingles(ws):
             where.setdefault(s, path)
+    code = []
     for p in [p for p in short if p.startswith(CODE_DIRS)]:
-        for s in shingles(short.pop(p).split()):
+        code.append(short.pop(p))
+        for s in shingles(code[-1].split()):
             where.pop(s, None)
+    code = "\n".join(code)
     blob = "\n".join(short.values())
     hits = {}
-    for s in set(state_strings(home)):
+    for s in set(state_strings(home, own_repo(repo))):
         ws = words(s)
         if len(ws) >= SHINGLE:
             for sh in shingles(ws):
@@ -121,7 +137,7 @@ def main(argv):
                     hits.setdefault(sh, where[sh])
         elif len(ws) >= 2 and len(" ".join(ws)) >= MIN_CHARS:
             key = " " + " ".join(ws) + " "
-            if key in blob:
+            if key in blob and key not in code:
                 hits.setdefault(key.strip(), next(p for p, t in short.items() if key in t))
     try:
         with open(os.path.join(repo, ".public-scan-ignore")) as f:

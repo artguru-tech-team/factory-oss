@@ -24,8 +24,11 @@ HISTORY_MAX = 30
 INTAKE_LABEL = "intake"
 INTAKE_LABEL_DESC = "Filed by an automated error sweep"
 INTAKE_LABEL_COLOR = "7057ff"
-SOURCE_LABEL_DESC = {"sentry": "Filed by the Sentry sweep", "signoz": "Filed by the SigNoz sweep"}
-SOURCE_LABEL_COLOR = {"sentry": "3626e3", "signoz": "e16537"}
+SOURCE_LABEL_DESC = {"sentry": "Filed by the Sentry sweep", "signoz": "Filed by the SigNoz sweep",
+                     "team-chat": "Filed from the team chat", "support": "Filed by the support chat sweep"}
+SOURCE_LABEL_COLOR = {"sentry": "3626e3", "signoz": "e16537", "team-chat": "1d76db", "support": "1d76db"}
+NEEDS_LABEL_DESC = "Needs a human check"
+NEEDS_LABEL_COLOR = "d93f0b"
 
 DEFAULT_SWEEP = {
     "sentry": {"base_url": "https://de.sentry.io", "org": "", "projects": {}},
@@ -33,6 +36,7 @@ DEFAULT_SWEEP = {
     "min_events": 5,
     "max_per_repo": 5,
     "include_performance": False,
+    "foreign_filter": True,
     # Next.js control-flow signals (notFound(), redirect()) are thrown as errors but are not bugs
     "ignore": ["NEXT_HTTP_ERROR_FALLBACK", "NEXT_REDIRECT", "NEXT_NOT_FOUND"],
     "history": [],
@@ -66,6 +70,7 @@ def sweep():
             and type(data.get("min_events")) is int and data.get("min_events") >= 1
             and type(data.get("max_per_repo")) is int and data.get("max_per_repo") >= 1
             and isinstance(data.get("include_performance"), bool)
+            and isinstance(data.get("foreign_filter", True), bool)
             and isinstance(data.get("ignore", []), list) and all(isinstance(x, str) for x in data.get("ignore", []))
             and isinstance(data.get("history"), list)
         )
@@ -419,6 +424,80 @@ def signoz_detail(base, key, group_id, last_seen):
     return data or {}
 
 
+EXTENSION_PREFIXES = (
+    "chrome-extension://",
+    "moz-extension://",
+    "safari-extension://",
+    "safari-web-extension://",
+    "webkit-masked-url://",
+)
+BROWSER_TAGS = ("client.kind", "client.source", "client.path", "client.app", "user_agent.original")
+EXTENSION_SCRIPTS = {
+    "inpage.js",
+    "inpage.iife.js",
+    "contentscript.js",
+    "content-script.js",
+    "popup.js",
+}
+
+
+def signoz_trace(base, key, trace_id):
+    """GET /api/v1/traces/{traceID} for the trace spans."""
+    status, _, data = _json(
+        "GET", f"{base}/api/v1/traces/{urllib.parse.quote(str(trace_id))}",
+        headers={"SIGNOZ-API-KEY": key}, source="signoz")
+    if status != 200:
+        raise FactoryError(f"GET traces -> HTTP {status}")
+    return data or []
+
+
+def _script_name(source):
+    clean = source.split("#", 1)[0].split("?", 1)[0]
+    return re.sub(r"(?::\d+)+$", "", clean.rsplit("/", 1)[-1])
+
+
+def client_span_tags(trace_json, span_id):
+    """The tags of our browser reporter's `client.error` span `span_id` in a SigNoz trace,
+    or None when the span is missing or is not a browser report."""
+    if not span_id or not isinstance(trace_json, list) or not trace_json or not isinstance(trace_json[0], dict):
+        return None
+    cols, events = trace_json[0].get("columns"), trace_json[0].get("events")
+    if not isinstance(cols, list) or not isinstance(events, list):
+        return None
+    idx = {c: i for i, c in enumerate(cols) if isinstance(c, str)}
+    if "SpanId" not in idx or "Name" not in idx:
+        return None
+    span_row = next((r for r in events if isinstance(r, list) and len(r) > idx["SpanId"] and r[idx["SpanId"]] == span_id), None)
+    if span_row is None or len(span_row) <= idx["Name"] or span_row[idx["Name"]] != "client.error":
+        return None
+    tags = {}
+    if "TagsKeys" in idx and "TagsValues" in idx and len(span_row) > max(idx["TagsKeys"], idx["TagsValues"]):
+        keys, vals = span_row[idx["TagsKeys"]], span_row[idx["TagsValues"]]
+        if isinstance(keys, list) and isinstance(vals, list):
+            tags = {k: v for k, v in zip(keys, vals) if isinstance(k, str)}
+    return tags
+
+
+def foreign_reason(trace_json, span_id):
+    """Return a reason when a SigNoz browser error span came from an extension or host-app
+    bridge instead of our scripts, or None otherwise."""
+    tags = client_span_tags(trace_json, span_id)
+    if tags is None:
+        return None
+    source = tags.get("client.source")
+    if not isinstance(source, str) or not source.strip():
+        # Only an uncaught error names its script; a captured console.error never does,
+        # so a missing source is evidence only for client.kind "error".
+        if tags.get("client.kind") == "error":
+            return "browser error with no script source (host app or extension)"
+        return None
+    src = source.strip()
+    name = _script_name(src)
+    if src.lower().startswith(EXTENSION_PREFIXES) or name.lower() in EXTENSION_SCRIPTS:
+        return f"extension script {name or src}"
+    return None
+
+
 def signoz_frames(stacktrace):
     """The first 8 non-empty lines of a stacktrace string."""
     return [ln for ln in (stacktrace or "").splitlines() if ln.strip()][:8]
@@ -512,22 +591,29 @@ def signoz_body(group, frames, base):
 # ---------- filing ----------
 
 
-def list_sweep_issues(repo, source):
-    """{marker: issue} for this repo's existing sweep issues, read once per run with the REST
-    issues API (not search: `gh issue list --label` goes through the search index, which lags).
-    Only bodies whose LAST non-empty line is exactly a marker count. An open issue wins; among
-    closed ones the most recently closed wins. A read failure raises: the caller must not file
-    blind (that would duplicate every open issue)."""
+def list_source_issues(repo, source=None, state="all", label=None, since=None):
+    """Raw issue rows carrying the `source:<source>` label or a custom `label` (pull requests dropped),
+    read with the REST issues API (not search: `gh issue list --label` goes through the search index, which lags).
+    `since` (an ISO timestamp) keeps the issues updated after it: opening or closing one updates it.
+    A read failure raises: the caller must not file blind (that would duplicate every open issue)."""
     items = []
+    lbl = label if label is not None else f"source:{source}"
+    tail = f"&since={urllib.parse.quote(since)}" if since else ""
     for page in range(1, 11):
-        url = (f"repos/{repo}/issues?state=all&per_page=100&page={page}&labels="
-               + urllib.parse.quote(f"source:{source}"))
+        url = (f"repos/{repo}/issues?state={state}&per_page=100&page={page}&labels="
+               + urllib.parse.quote(lbl) + tail)
         batch = sources.gh_json("api", url)
         if not isinstance(batch, list):
             raise FactoryError(f"listing {repo} issues returned {type(batch).__name__}")
         items.extend(it for it in batch if "pull_request" not in it)
         if len(batch) < 100:
             break
+    return items
+
+
+def marker_map(items, source):
+    """{marker: issue} from raw issue rows. Only bodies whose LAST non-empty line is exactly a
+    marker count. An open issue wins; among closed ones the most recently closed wins."""
     by_marker = {}
     prefix = f"factory-sweep: {source}:"
     for it in items:
@@ -535,11 +621,18 @@ def list_sweep_issues(repo, source):
         if not lines or not lines[-1].startswith(prefix):
             continue
         issue = {"number": it.get("number"), "state": (it.get("state") or "").upper(),
-                 "stateReason": it.get("state_reason") or "", "closedAt": it.get("closed_at")}
+                 "stateReason": it.get("state_reason") or "", "closedAt": it.get("closed_at"),
+                 "title": it.get("title") or ""}
         cur = by_marker.get(lines[-1])
         if cur is None or _better_prior(issue, cur):
             by_marker[lines[-1]] = issue
     return by_marker
+
+
+def list_sweep_issues(repo, source):
+    """{marker: issue} for this repo's existing sweep issues, read once per run (see
+    `list_source_issues` for why the REST API)."""
+    return marker_map(list_source_issues(repo, source), source)
 
 
 def _better_prior(new, cur):
@@ -565,21 +658,27 @@ def candidate_body(c, cfg):
     try:
         detail = signoz_detail(base, secrets.get_secret("signoz-key"), c["key"], c.get("lastSeen"))
         frames = signoz_frames(detail.get("exceptionStacktrace"))
+        c["detail"] = detail
     except Exception:
         frames = []
     return signoz_body(c["raw"], frames, base)
 
 
-def ensure_labels(repo, source):
+def ensure_labels(repo, source, labels=()):
     from . import board
     board._ensure_label(repo, INTAKE_LABEL, INTAKE_LABEL_DESC, INTAKE_LABEL_COLOR)
     label = f"source:{source}"
     board._ensure_label(repo, label, SOURCE_LABEL_DESC[source], SOURCE_LABEL_COLOR[source])
+    for extra in labels:
+        board._ensure_label(repo, extra, NEEDS_LABEL_DESC, NEEDS_LABEL_COLOR)
 
 
-def create_issue(repo, title, body, source):
-    out = sources.run("gh", "issue", "create", "--repo", repo, "--title", title, "--body", body,
-                      "--label", INTAKE_LABEL, "--label", f"source:{source}")
+def create_issue(repo, title, body, source, labels=()):
+    argv = ["gh", "issue", "create", "--repo", repo, "--title", title, "--body", body,
+            "--label", INTAKE_LABEL, "--label", f"source:{source}"]
+    for label in labels:
+        argv += ["--label", label]
+    out = sources.run(*argv)
     number = (out or "").strip().rstrip("/").split("/")[-1]
     try:
         return int(number)
@@ -695,11 +794,34 @@ def run(source="all", dry=False, now=None):
             continue
 
         body = candidate_body(c, cfg)  # detail fetch only for issues that will be filed
+        title = _format_title(src, c["title"])
+
+        if src == "signoz" and cfg.get("foreign_filter", True):
+            detail = c.get("detail") or {}
+            trace_id, span_id = detail.get("traceID"), detail.get("spanID")
+            if trace_id and span_id:
+                try:
+                    trace = signoz_trace(_signoz_conf(cfg), secrets.get_secret("signoz-key"), trace_id)
+                    reason = foreign_reason(trace, span_id)
+                    tags = client_span_tags(trace, span_id) or {}
+                except Exception:
+                    reason, tags = None, {}
+                if reason:
+                    seen_markers.add(m)
+                    skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
+                    results.append(f"{src} {repo} {key}: skipped (foreign source: {reason}): {title}")
+                    continue
+                # The fix agent reads the issue: give it the evidence the trace holds
+                # Values come from a public endpoint: render each as inert inline code, and keep
+                # the dedupe marker as the body's last line (marker_map reads only that line).
+                shown = [(k, tags[k]) for k in BROWSER_TAGS if str(tags.get(k) or "").strip()]
+                if shown:
+                    head, marker = body.rstrip().rsplit("\n", 1)
+                    report = "\n".join(f"- `{k}`: {_safe_inline(str(v)[:300])}" for k, v in shown)
+                    body = f"{head}\n\n**Browser report (from the trace span)**\n{report}\n\n{marker}"
 
         if regression_of is not None:
             body = f"Regression of #{regression_of}\n\n{body}"
-
-        title = _format_title(src, c["title"])
 
         try:  # one failing issue never stops the run
             if (repo, src) not in ensured:
@@ -717,7 +839,7 @@ def run(source="all", dry=False, now=None):
 
     summary = {"source": source, "dry": dry, "swept": len(candidates),
                "filed": [{"repo": f["repo"], "number": f["number"], "source": f["source"]} for f in filed],
-               "skipped": skipped, "error": errors}
+               "skipped": skipped, "skipped_foreign": len(skipped.get("foreign", [])), "error": errors}
     if not dry:
         _record_history(cfg, now, summary)
     text = "\n".join(results) or "no errors to file"

@@ -12,7 +12,7 @@ for _var in _VARS:
 
 
 def datasource_env(base_dir, **overrides):
-    """Return dictionary of 8 data-source environment variables pointing inside base_dir."""
+    """Return dictionary of 9 data-source environment variables pointing inside base_dir."""
     env = {
         "FACTORY_T3_DB": os.path.join(base_dir, "statev2.sqlite"),
         "FACTORY_USAGE_CACHE": os.path.join(base_dir, "usage-scan-cache.json"),
@@ -22,6 +22,7 @@ def datasource_env(base_dir, **overrides):
         "FACTORY_CLAUDE_SKILLS": os.path.join(base_dir, "skills"),
         "FACTORY_AGENTS_SKILLS": os.path.join(base_dir, "agents-skills"),
         "FACTORY_PLUGINS_FILE": os.path.join(base_dir, "plugins.json"),
+        "FACTORY_T3_CACHE_DIR": os.path.join(base_dir, "t3-caches"),
     }
     env.update(overrides)
     return env

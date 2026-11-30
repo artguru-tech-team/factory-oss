@@ -168,6 +168,8 @@ For products registered with `--comms-*` flags.
    user-facing PR from its body (never beyond what the body says), in each of the product's
    languages, into a JSON file and run `factory comms copy <product>@<at> --file <copies.json>`.
 2. **What is due:** `factory comms due <product> --json`. Nothing due: stop.
+   A big PR gets its own feature email, unless the product has `--comms-feature-emails off`: then it
+   waits for the Friday digest, and a feature job skipped by the owner also sends its PRs there.
 3. **Draft** each due job with no draft, or with status `needs-edit` or `failed`, then
    `factory comms draft <job> --file <draft.json>`. A `ready` job is already approved: go to step 6.
    The command refuses anything untrue: fix the draft, never the rule.
@@ -175,10 +177,13 @@ For products registered with `--comms-*` flags.
      `caption` and `video.frames`. Text comes only from the PR body; no numbers the PR does not state.
    - Languages and audiences: the product's `--comms-langs` and `--comms-audiences`.
    - A change that starts later: `"defer": {"<pr>": "YYYY-MM-DD"}`; it comes back on its date.
+   - Several feature jobs the owner wants in one email: `factory comms bundle <job> --with <job>...`
+     first (an approved `ready` job also needs `--revoke`). The first job keeps every PR and needs a new
+     draft and approval; the others become `bundled`. Defer PRs before bundling, not after.
 4. **Video** (feature email and Friday digest), if you have a video skill: 9:16, 20 s at most,
    frames = the draft's `video.frames`, real product screens only. If the render fails:
    `factory comms video-failed <job>`; after 2 h the job sends with a static card.
-5. **Approval:** a feature job or a product's first send returns `needs-approval` and opens one
+5. **Approval:** a feature job, a digest carrying a big PR or a product's first send returns `needs-approval` and opens one
    inbox item. When the answer arrives, `factory comms decide <job> send|edit|skip --ask dN`, then
    `factory resolve dN`. Never send a job that is not `ready`.
 6. **Gate, right before sending:** `factory comms check <job>`. Exit 3 means do not send.
@@ -242,7 +247,10 @@ When the watch exits 3:
      --option a="Investigate root cause and review revert PR" --reco a
    ```
 6. **Record:** `factory release record <product> rolled-back --pr <the release's PRs> --note "<issue url>"`.
-   Those PRs count as done; a reland is a new PR. `rolled-back` sets a 24-hour hold.
+   Those PRs count as done; a reland is a new PR, unless the owner calls the rollback a false alarm:
+   after a cherry-pick or solo-red rollback, `factory release reland <product> --pr <n>...` puts them
+   back in the next plan; after a ship-all or factory rollback the revert reached the base branch, so
+   the reland is a PR that reverts the revert. `rolled-back` sets a 24-hour hold.
 7. **If the rollback itself fails:** `factory release record <product> rollback-failed --note "<details>"`
    (this pauses the product) and post an urgent ask "CRITICAL: Rollback failed on <product>".
 8. **Unhold:** the release thread runs `factory release unhold <product>` itself, only after the
@@ -273,6 +281,9 @@ steps 1 to 3 do not apply.
   5. If you run the Office, rebuild its bundle and `factory office install <file>`; a failed Office
      build does not block the release, say so in the report.
   6. `~/factory-live/bin/factory build`, stop the server (README), then `~/factory-live/deploy/watchdog.sh`.
+  7. `~/factory-live/bin/factory cron sync` installs the cron lines of `deploy/crontab.txt` (skip it when
+     `factory cron --help` fails: an older SHA). List its added, changed and removed lines in the report.
+     A failed sync does not roll back the deploy: post an urgent `factory ask` with its error.
 - **Watch** (30 minutes; 60 when the verdict is `solo-red`: use `--minutes 60` and a background
   timeout of 4500000 ms): it must not run the code it just deployed. Read the previous SHA from the
   latest `started` note (`prev=<sha>`) in `factory --json release status factory`, then in ONE
@@ -284,7 +295,9 @@ steps 1 to 3 do not apply.
 - **Rollback (exit 3 only):**
   1. Take the previous SHA from `lastStarted.note` (`prev=<sha>`). Empty: stop and post an urgent ask
      "Factory rollback aborted: prev SHA missing".
-  2. `git -C ~/factory-live checkout -q --detach <prev-sha>`, build, stop the server, run the watchdog.
+  2. `git -C ~/factory-live checkout -q --detach <prev-sha>`, build, stop the server, run the watchdog,
+     then `~/factory-live/bin/factory cron sync` when that SHA has it (it puts back that SHA's cron
+     lines; name them in the urgent ask).
      Then do generic Rollback steps 2, 4 and 5: `factory release check factory`, file the issue,
      post the urgent "Rollback on factory" ask.
   3. Revert PR into `main` so the next run does not redeploy the bad commits (the reverse diff works

@@ -1,0 +1,68 @@
+name: public-scan
+
+# Fails a PR that names the instance (owner, products, domains, home paths).
+# The terms are a regex in the PRIVATE_TERMS_REGEX secret, so this file stays
+# neutral. The log never prints a matched term: content hits show file:line
+# (a path that holds a term is redacted), the other checks print counts.
+# pull_request_target gives fork PRs the secret; it is safe because the job
+# only greps the PR tree and never runs its code.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Scan
+        env:
+          TERMS: ${{ secrets.PRIVATE_TERMS_REGEX }}
+          # PR: the base commit. Push: the commit before the push (all zeros for a new branch).
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # The title and body become the squash commit, so they are scanned too.
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          if [ -z "$TERMS" ]; then echo "PRIVATE_TERMS_REGEX secret is not set"; exit 1; fi
+          g() { git -c core.quotePath=false "$@"; }  # print non-ASCII paths as they are
+          fail=0
+          rc=0
+          # -a: read every file as text, so a PR's .gitattributes (binary, -diff) cannot hide one.
+          out=$(g grep -naiE --no-textconv -- "$TERMS" -- . ':!LICENSE') || rc=$?
+          if [ "$rc" -gt 1 ]; then echo "scan error: the regex is invalid"; exit 1; fi
+          if [ "$rc" -eq 0 ]; then
+            echo "Instance terms found in $(printf '%s\n' "$out" | wc -l) line(s), first 100:"
+            # file:line, redacted whole when it holds a term (a path may contain ':')
+            printf '%s\n' "$out" | head -100 | cut -d: -f1,2 | while IFS= read -r h; do
+              if printf '%s' "$h" | grep -qiE -- "$TERMS"; then h='<path redacted>'; fi
+              echo "$h"
+            done
+            fail=1
+          fi
+          n=$(g ls-files | grep -ciE -- "$TERMS" || true)
+          if [ "$n" -gt 0 ]; then echo "$n file path(s) name an instance term"; fail=1; fi
+          if [ -z "$BASE" ] || [ "$BASE" = 0000000000000000000000000000000000000000 ]; then
+            range=(-1 HEAD)
+          else
+            git cat-file -e "$BASE^{commit}" || { echo "base commit $BASE is missing"; exit 1; }
+            range=("$BASE..HEAD")
+          fi
+          # Messages only: authors are the people who merge and may be public. Every message is
+          # scanned, minus the fixed "Merge pull request #N from <owner>/" prefix GitHub writes
+          # (the branch name after it is still scanned).
+          n=$({ printf '%s\n%s\n' "$TITLE" "$BODY"; git log --format='%B' "${range[@]}" | sed -E 's|^Merge pull request #[0-9]+ from [^/ ]+/||'; } | grep -ciE -- "$TERMS" || true)
+          if [ "$n" -gt 0 ]; then echo "$n line(s) in the PR title, body or commits name an instance term"; fail=1; fi
+          if [ "$fail" -eq 0 ]; then echo "clean"; fi
+          exit "$fail"

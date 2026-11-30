@@ -12,6 +12,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -213,7 +214,8 @@ def _is_valid_product(prod, name: str = ""):
     cm = prod.get("comms")
     if cm is not None and not (isinstance(cm, dict) and all(
             isinstance(cm.get(k, []), list) and all(isinstance(x, str) and x.strip() for x in cm.get(k, []))
-            for k in ("langs", "audiences", "internal_scopes"))):
+            for k in ("langs", "audiences", "internal_scopes"))
+            and isinstance(cm.get("feature_emails", True), bool)):
         return False
     checks = prod.get("checks")
     if not isinstance(checks, list):
@@ -229,7 +231,7 @@ def _is_valid_product(prod, name: str = ""):
 def automation_url() -> str | None:
     """The dashboard's Develop queue link (config site.url), or None when it is not set."""
     base = config.get("site.url")
-    return f"{base.rstrip('/')}/#/automation" if isinstance(base, str) and base.strip() else None
+    return f"{base.rstrip('/')}/#/all/ship/prs/pipeline" if isinstance(base, str) and base.strip() else None
 
 
 def close_comment() -> str:
@@ -317,6 +319,12 @@ def _apply_meta(cur, a):
             if key == "color" and not _HEX.match(v):
                 raise FactoryError(f"--color must be a hex colour like #4670CF, got {v!r}")
             cur[key] = v
+    ci_wf = getattr(a, "ci_workflow", None)
+    if ci_wf is not None:
+        if ci_wf.strip():
+            cur["ci_workflow"] = ci_wf.strip()
+        else:
+            cur.pop("ci_workflow", None)
     given = {k: getattr(a, f"comms_{k}", None) for k in ("langs", "audiences", "internal_scopes")}
     if any(v is not None for v in given.values()):
         comms = cur.setdefault("comms", {"langs": [], "audiences": [], "internal_scopes": []})
@@ -325,6 +333,12 @@ def _apply_meta(cur, a):
                 if any(not x.strip() for x in v):
                     raise FactoryError(f"--comms-{k.replace('_', '-')} values must not be empty")
                 comms[k] = list(v)
+    fe = getattr(a, "comms_feature_emails", None)
+    if fe is not None:
+        comms = cur.setdefault("comms", {"langs": [], "audiences": [], "internal_scopes": []})
+        if not comms.get("langs"):
+            raise FactoryError("--comms-feature-emails needs a comms product: set --comms-langs first")
+        comms["feature_emails"] = fe == "on"
 
 
 def product_add(a):
@@ -374,7 +388,17 @@ def product_set(a):
 FACTORY_WAIT = "factory deploys all of main"
 
 
-def unreleased_prs(product: dict) -> tuple[list[dict], str | None, list[str]]:
+def par(fn, items):
+    """fn over items on up to 6 threads, results in the order of items."""
+    items = list(items)
+    if len(items) < 2:
+        return [fn(i) for i in items]
+    with ThreadPoolExecutor(min(6, len(items))) as ex:
+        return list(ex.map(fn, items))
+
+
+def unreleased_prs(product: dict, details: bool = True) -> tuple[list[dict], str | None, list[str]]:
+    """details=False builds each PR from the commit lookup alone: number, title and mergedAt, no labels, files or patch."""
     repo = product["repo"]
     base = product.get("base", "develop")
     flow = product.get("flow")
@@ -401,23 +425,27 @@ def unreleased_prs(product: dict) -> tuple[list[dict], str | None, list[str]]:
 
     unmapped_commits = []
     kept_pr_numbers = {}
-    for c in commits:
+    look = lambda c: sources.gh_json("api", f"repos/{repo}/commits/{c['sha']}/pulls") or []
+    commit_pulls = par(look, commits) if not details else [look(c) for c in commits]  # the release plan stays sequential
+    for c, pulls in zip(commits, commit_pulls):
         sha = c["sha"]
-        pulls = sources.gh_json("api", f"repos/{repo}/commits/{sha}/pulls") or []
         commit_has_kept_pr = False
         for pr in pulls:
             if not pr.get("merged_at"):
                 continue
             if pr.get("base", {}).get("ref") != base:
                 continue
-            kept_pr_numbers[pr["number"]] = None
+            kept_pr_numbers[pr["number"]] = pr
             commit_has_kept_pr = True
         parents = c.get("parents") or []
         if len(parents) == 1 and not commit_has_kept_pr:
             unmapped_commits.append(sha)
 
     prs = []
-    for num in kept_pr_numbers:
+    for num, found in kept_pr_numbers.items():
+        if not details:
+            prs.append({"number": num, "title": found.get("title", ""), "mergedAt": found.get("merged_at", "")})
+            continue
         pr_info = sources.gh_json("api", f"repos/{repo}/pulls/{num}")
         title = pr_info.get("title", "")
         merged_at = pr_info.get("merged_at", "")
@@ -824,6 +852,50 @@ def unhold(product: str, now: datetime | None = None) -> dict:
     return removed
 
 
+def reland(product: str, prs: list[int], note: str = "", now: datetime | None = None) -> dict:
+    """Put rolled-back PRs back in the plan: drop them from shipped_prs and journal "relanded".
+
+    A rollback counts its PRs as done so the plan does not ship them again by itself. When the
+    rollback was a false alarm, the owner can reland them instead of opening new PRs.
+    Only a PR whose latest shipped/rolled-back event is "rolled-back" can be relanded, and only while
+    the base branch still has its code, i.e. the plan would see it as unreleased (a cherry-pick or
+    solo-red rollback). After a ship-all or factory rollback the revert sits on the base branch:
+    reland it with a PR that reverts the revert instead.
+    """
+    prs = list(dict.fromkeys(int(p) for p in prs or []))
+    if not prs:
+        raise FactoryError("reland needs at least one --pr")
+    prod_cfg = release().get("products", {}).get(product)
+    if prod_cfg is None:
+        raise FactoryError(f"unknown product {product!r}")
+    if prod_cfg.get("flow") == "factory":
+        raise FactoryError("the factory flow reverts on main: reland with a PR that reverts the revert")
+    unreleased = {p["number"] for p in unreleased_prs(prod_cfg)[0]}
+    gone = [n for n in prs if n not in unreleased]
+    if gone:
+        raise FactoryError(f"PR #{gone[0]} is no longer on {prod_cfg.get('base', 'the base branch')} "
+                           "(the rollback revert reached it): reland with a PR that reverts the revert")
+    with store.lock():
+        data = release()
+        if product not in data.get("products", {}):
+            raise FactoryError(f"unknown product {product!r}")
+        last = {}
+        for e in data.get("journal", []):
+            if e.get("product") == product and e.get("event") in ("shipped", "rolled-back", "relanded"):
+                for n in e.get("prs") or []:
+                    last[n] = e["event"]
+        for n in prs:
+            if last.get(n) != "rolled-back":
+                raise FactoryError(f"PR #{n} was not rolled back (last event: {last.get(n) or 'none'})")
+        shipped = data.setdefault("shipped_prs", {}).setdefault(product, [])
+        data["shipped_prs"][product] = [n for n in shipped if n not in prs]
+        entry = {"at": _format_time(now), "product": product, "event": "relanded", "prs": prs,
+                 "sha": None, "note": note or ""}
+        data["journal"].append(entry)
+        save_release(data)
+    return entry
+
+
 def _build_product_status(data: dict, product: str, today_tunis: str, global_paused: bool) -> tuple[dict, list[str]]:
     paused = bool(data.get("paused", {}).get(product) or global_paused)
     hold = data.get("holds", {}).get(product, None)
@@ -896,6 +968,16 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
     statuses_ok = (status_res.get("state") == "success" or status_res.get("total_count", 0) == 0)
     if not statuses_ok:
         return False
+    ci_wf = product.get("ci_workflow")
+    if ci_wf:
+        runs_res = sources.gh_json("api", f"repos/{repo}/actions/runs?head_sha={target_sha}") or {}
+        wf_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+        matching = [w for w in wf_runs if w.get("name", "").lower() == ci_wf.lower()]
+        if not matching:
+            return False
+        matching.sort(key=lambda w: w.get("id", 0), reverse=True)
+        latest = matching[0]
+        return latest.get("status") == "completed" and latest.get("conclusion") in ("success", "skipped", "neutral")
     runs = []
     for page in range(1, 11):
         runs_res = sources.gh_json("api", f"repos/{repo}/commits/{target_sha}/check-runs?per_page=100&page={page}") or {}

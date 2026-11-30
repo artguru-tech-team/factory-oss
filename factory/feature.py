@@ -1,0 +1,998 @@
+"""Features: walk one idea to a released feature through 7 gated stages."""
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import fcntl
+import inspect
+import json
+import os
+import re
+import subprocess
+import sys
+
+from . import config, review_trust, runner, sources, store
+from .store import FactoryError
+
+STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
+CURS = ("run", "wait", "fail", "done")
+FEATURES_DIR = "features"
+SEQ_REL = "features/seq.json"
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+FID_RE = re.compile(r"^f[0-9]+$")
+GH_TIMEOUT = 60
+MAX_ERRORS = 3  # errors in a row before a feature fails: one gh timeout or 5xx only retries next run
+
+PROTO_BRIEF = (
+    "Follow the factory-prototyper agent and the factory-policies skill.\n"
+    "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
+    "Feature {id} (project: {project}, product: {product}):\n"
+    "{idea}\n\n"
+    "Build the interactive HTML prototype for this idea and register it with:\n"
+    'factory proto add --product {product} --feature "{id} {idea_short}" --file <path> --look-at "<what to check>"\n'
+    "Then stop."
+)
+
+BUILD_BRIEF = (
+    "Follow the factory-builder agent and the factory-policies skill.\n"
+    "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
+    "Feature {id} (project: {project}, product: {product}):\n"
+    "{idea}\n\n"
+    "Implement what the validated prototype {proto_id} shows (read `factory proto show {proto_id}` "
+    "and its decisions), on branch factory/feat/{id} from the repo's default branch, with tests.\n"
+    "Push the branch and open a PR to the repo's default branch with `gh pr create -R {repo}`; never merge."
+)
+
+REVIEW_BRIEF = (
+    "Follow the factory-reviewer agent and the factory-policies skill.\n"
+    "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
+    "Feature {id} (project: {project}, product: {product}): PR #{pr} on {repo}.\n"
+    "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; "
+    "when a round is clean, post the `factory/review=success` status on the exact head SHA; never merge.{builder_note}"
+)
+
+
+def _idea_short(idea):
+    cleaned = re.sub(r'["$`\\]', "", idea or "")
+    return " ".join(cleaned.split())[:60].strip()
+
+
+def stage_name(at):
+    if isinstance(at, int) and 0 <= at < len(STAGES):
+        return STAGES[at]
+    return "released"
+
+
+def _parse_iso(s):
+    t = datetime.fromisoformat(s.replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _elapsed_hours(since_iso, now_dt):
+    if not since_iso:
+        return 0.0
+    try:
+        dt = _parse_iso(since_iso)
+    except ValueError:
+        return 0.0
+    return round(max(0.0, (now_dt - dt).total_seconds() / 3600.0), 4)
+
+
+def _feature_rel(fid):
+    if not isinstance(fid, str) or not FID_RE.match(fid):
+        raise FactoryError(f"bad feature id {fid!r}: expected f<n>")
+    return f"{FEATURES_DIR}/{fid}.json"
+
+
+def _read_feature(fid):
+    rec = store.read(_feature_rel(fid), None)
+    if not isinstance(rec, dict):
+        raise FactoryError(f"no feature {fid!r}")
+    return rec
+
+
+def _list_features(project=None):
+    root = store.path(FEATURES_DIR)
+    if not os.path.isdir(root):
+        return []
+    ids = sorted(
+        (n[:-5] for n in os.listdir(root) if n.endswith(".json") and FID_RE.match(n[:-5])),
+        key=lambda fid: int(fid[1:]),
+    )
+    out = []
+    for fid in ids:
+        rel = _feature_rel(fid)
+        try:
+            rec = store.read(rel, None)
+        except (FactoryError, OSError, UnicodeDecodeError) as e:
+            sys.stderr.write(f"warning: skipping unreadable feature {store.path(rel)}: {e}\n")
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get("id"), str):
+            sys.stderr.write(f"warning: skipping invalid feature {store.path(rel)}\n")
+            continue
+        if project is None or rec.get("project") == project:
+            out.append(rec)
+    return out
+
+
+def _next_id():
+    with store.lock():
+        seq_data = store.read(SEQ_REL, {"seq": 0})
+        if not isinstance(seq_data, dict) or type(seq_data.get("seq", 0)) is not int:
+            raise FactoryError(f"{store.path(SEQ_REL)} is invalid")
+        n = seq_data.get("seq", 0) + 1
+        store.write(SEQ_REL, {"seq": n})
+    return f"f{n}"
+
+
+def _write_feature(rec):
+    rel = _feature_rel(rec["id"])
+    with store.lock():
+        store.write(rel, rec)
+
+
+def _update_feature(fid, mutator):
+    rel = _feature_rel(fid)
+    with store.lock():
+        rec = store.read(rel, None)
+        if not isinstance(rec, dict):
+            raise FactoryError(f"no feature {fid!r}")
+        mutator(rec)
+        store.write(rel, rec)
+        return rec
+
+
+@contextmanager
+def _feature_lock(fid):
+    """Non-blocking per-feature lock, separate from store.lock() and never taken inside it."""
+    _feature_rel(fid)
+    store.mkdir(store.path(FEATURES_DIR))
+    with open(store.path(FEATURES_DIR, f"{fid}.lock"), "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def _work_repo(fid):
+    return os.path.join(store.path("work", fid), "repo")
+
+
+def _launch(brief, title, fid):
+    """Create <factory home>/work/<id> and launch via runner.get() outside store.lock()."""
+    work_dir = store.path("work", fid)
+    store.mkdir(work_dir)
+    r = runner.get()
+    kwargs = {}
+    sig = inspect.signature(r.launch)
+    if "cwd" in sig.parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
+        kwargs["cwd"] = work_dir
+    return r.launch(brief, title=title, **kwargs)
+
+
+def _gh(*args):
+    """Run gh via subprocess with timeout, raising FactoryError on failure."""
+    cmd = ["gh", *args]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=GH_TIMEOUT)
+        return res.stdout
+    except FileNotFoundError:
+        raise FactoryError("gh is not installed")
+    except subprocess.CalledProcessError as e:
+        lines = (e.stderr or e.stdout or "").strip().splitlines()
+        msg = lines[-1] if lines else f"exit {e.returncode}"
+        raise FactoryError(f"gh {' '.join(args[:2])} failed: {msg}")
+    except subprocess.TimeoutExpired:
+        raise FactoryError(f"gh {' '.join(args[:2])} timed out")
+
+
+def _gh_json(*args):
+    out = _gh(*args)
+    try:
+        return json.loads(out)
+    except ValueError as e:
+        raise FactoryError(f"gh {' '.join(args[:2])} returned invalid JSON: {e}")
+
+
+def _head_sha(repo, pr_num):
+    """Return PR headRefOid on repo, or None when missing."""
+    pr_info = _gh_json("pr", "view", str(pr_num), "-R", repo, "--json", "headRefOid")
+    return (pr_info.get("headRefOid") or None) if isinstance(pr_info, dict) else None
+
+
+def _parse_logins(raw):
+    """Logins from a config value (list, JSON list string, or comma-separated string)."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            raw = raw.split(",")
+        if isinstance(raw, str):
+            raw = raw.split(",")
+    if not isinstance(raw, list):
+        return set()
+    return {x.strip() for x in raw if isinstance(x, str) and x.strip()}
+
+
+def _trusted_reviewers():
+    """Trusted GitHub logins: config review.trusted if set, else the gh user. A config naming no login
+    trusts no one (nothing merges); an unreadable config or gh user raises, so advance counts it as an error."""
+    raw = config.get("review.trusted")
+    if raw is not None:
+        return _parse_logins(raw)
+    login = _gh("api", "user", "-q", ".login").strip()
+    if not login:
+        raise FactoryError("gh api user returned no login")
+    return {login}
+
+
+def _review_clean(repo, sha, pr_num=None):
+    """Return True iff the newest factory/review commit status on sha is success from a trusted creator."""
+    statuses = _gh_json("api", f"repos/{repo}/commits/{sha}/statuses")
+    if not isinstance(statuses, list):
+        return False
+    matching = [s for s in statuses if isinstance(s, dict) and s.get("context") == "factory/review"]
+    if not matching:
+        return False
+    newest = max(matching, key=lambda s: s.get("updated_at") or s.get("created_at") or "")
+    if (newest.get("state") or "").lower() != "success":
+        return False
+    creator = newest.get("creator")
+    login = creator.get("login") if isinstance(creator, dict) else None
+    if not login:
+        return False
+    if config.review_creators(repo) is not None:
+        return review_trust.ci_review_ok(
+            repo, pr_num, sha, login, newest.get("target_url"), gh_json=_gh_json,
+        )
+    return login in _trusted_reviewers()
+
+
+def _ask_dismissed(ask_id, answers=None):
+    """True when ask_id is no longer in open inbox items and has no answer in answers.json."""
+    if not ask_id:
+        return False
+    if answers is None:
+        answers = store.read("answers.json", {})
+    ans = answers.get(ask_id)
+    if isinstance(ans, dict) and ans.get("choice"):
+        return False
+    items = store.inbox().get("items") or []
+    return not any(isinstance(it, dict) and it.get("id") == ask_id for it in items)
+
+
+def _existing_release_url(repo, tag):
+    """Return existing GitHub release URL for tag on repo, or None if not found."""
+    try:
+        info = _gh_json("release", "view", tag, "-R", repo, "--json", "url")
+    except FactoryError as e:
+        low = str(e).lower()
+        if "not found" in low or "404" in low:
+            return None
+        raise
+    return info.get("url") if isinstance(info, dict) else None
+
+
+def _resolve_if_open(ask_id):
+    if not ask_id:
+        return
+    try:
+        store.resolve_item(ask_id)
+    except FactoryError as e:
+        if "no open inbox item" not in str(e):
+            raise
+
+
+def _brief_vars(rec):
+    return {
+        "id": rec["id"],
+        "idea": rec["idea"],
+        "idea_short": _idea_short(rec["idea"]),
+        "repo": rec["repo"],
+        "project": rec["project"],
+        "product": rec["product"],
+        "proto_id": rec.get("proto_id") or "",
+        "pr": rec.get("pr") or "",
+        "work_repo": _work_repo(rec["id"]),
+    }
+
+
+def _proto_brief(rec, reason=None):
+    text = PROTO_BRIEF.format(**_brief_vars(rec))
+    if reason:
+        text += f"\n\nPrevious prototype feedback (rev {rec.get('rev', 0)}): {reason}"
+    return text
+
+
+def _build_brief(rec):
+    return BUILD_BRIEF.format(**_brief_vars(rec))
+
+
+def _review_brief(rec, builder_note=""):
+    return REVIEW_BRIEF.format(**_brief_vars(rec), builder_note=builder_note)
+
+
+def _file_validate_ask(rec):
+    idea_short = _idea_short(rec["idea"])
+    title = f'Validate the prototype of "{idea_short}"'
+    context = (
+        f"Prototype {rec['proto_id']} (rev {rec['rev']}) is waiting for review.\n"
+        f"Decide in the dashboard Prototypes view (`factory serve`) or `factory proto`.\n"
+        f"The factory reads the verdict from the prototype, not from this answer."
+    )
+    return store.add_ask_item(
+        rec["project"], "action", title, "Validate prototype", context,
+        [["a", "Validated in Prototypes"], ["b", "Sent back"]],
+        "a", "Prototype ready for validation",
+        sender="feature", thread=None,
+    )
+
+
+def _file_merge_ask(rec):
+    idea_short = _idea_short(rec["idea"])
+    title = f"Merge PR #{rec['pr']}: {idea_short}"
+    context = (
+        f"PR #{rec['pr']} on {rec['repo']} passed the review loop (factory/review=success).\n"
+        f"Merge squashes and deletes the branch, then publishes GitHub Release feature-{rec['id']}."
+    )
+    return store.add_ask_item(
+        rec["project"], "action", title, "Merge and release", context,
+        [["merge", "Merge"], ["notnow", "Not now"]],
+        "merge", "Review clean; ships feature release",
+        sender="feature", thread=None,
+    )
+
+
+def create(idea, repo, project, now=None):
+    """Create a feature record at stage 1 (proto) and launch the prototyper."""
+    clean_idea = (idea or "").strip()
+    if not clean_idea:
+        raise FactoryError("idea is empty")
+    if not isinstance(repo, str) or not REPO_RE.match(repo):
+        raise FactoryError(f"bad --repo {repo!r}: use owner/name")
+    proj = store.find_project(project)
+    if hidden := store.why_hidden(proj):
+        raise FactoryError(f"project {project!r} is hidden ({hidden})")
+    product = proj["product"]
+
+    fid = _next_id()
+    now_iso = store.iso(now) if now else store.now_iso()
+    rec = {
+        "id": fid,
+        "idea": clean_idea,
+        "repo": repo,
+        "project": project,
+        "product": product,
+        "at": 1,
+        "cur": "run",
+        "run_id": None,
+        "proto_id": None,
+        "pr": None,
+        "merged": False,
+        "release": None,
+        "ask_id": None,
+        "rev": 0,
+        "msg": None,
+        "snooze_until": None,
+        "born": now_iso,
+        "since": now_iso,
+        "history": [{"at": now_iso, "event": "created", "stage": "idea"}],
+        "own": {},
+        "took": {"idea": 0},
+    }
+    run_id = _launch(_proto_brief(rec), f"feature {fid}: prototype", fid)
+    rec["run_id"] = run_id
+    rec["history"].append({"at": now_iso, "event": f"launched prototyper ({run_id})", "stage": "proto"})
+    _write_feature(rec)
+    return rec, fid
+
+
+def list_features(project=None):
+    """List features, optionally filtered by project."""
+    rows = _list_features(project=project)
+    lines = [
+        f"{r['id']}\t{stage_name(r.get('at'))}\t{r.get('cur', '?')}\t"
+        f"{r.get('project', '')}\t{r.get('repo', '')}\t{_idea_short(r.get('idea', ''))}"
+        for r in rows
+    ]
+    return rows, "\n".join(lines) or "no features"
+
+
+def show(fid):
+    """Show one feature record."""
+    rec = _read_feature(fid)
+    lines = [
+        f"{rec['id']}\t{stage_name(rec.get('at'))} (at={rec.get('at')})\t{rec.get('cur')}",
+        f"project: {rec.get('project')} ({rec.get('product')})  repo: {rec.get('repo')}",
+        f"idea: {rec.get('idea')}",
+        f"proto: {rec.get('proto_id') or '-'}  pr: {rec.get('pr') or '-'}  "
+        f"merged: {bool(rec.get('merged'))}  release: {rec.get('release') or '-'}",
+        f"ask: {rec.get('ask_id') or '-'}  rev: {rec.get('rev', 0)}  "
+        f"run: {rec.get('run_id') or '-'}  snooze: {rec.get('snooze_until') or '-'}",
+    ]
+    if rec.get("msg"):
+        lines.append(f"msg: {rec['msg']}")
+    for h in rec.get("history") or []:
+        lines.append(f"  {h.get('at', '')} [{h.get('stage', '')}] {h.get('event', '')}")
+    return rec, "\n".join(lines)
+
+
+def _advance_result(rec, action, detail):
+    return {
+        "id": rec["id"],
+        "at": rec["at"],
+        "stage": stage_name(rec["at"]),
+        "cur": rec["cur"],
+        "action": action,
+        "detail": detail,
+    }, f"{rec['id']}\t{detail}"
+
+
+def _move(fid, now_dt, now_iso, event, stage, acct=None, accts=(), extra_events=(), **fields):
+    """Field updates, optional took/own hours and history lines in one locked write."""
+    def mutate(rec):
+        items = list(accts) + ([acct] if acct else [])
+        for item in items:
+            if len(item) == 3:
+                bucket, key, since_iso = item
+            else:
+                bucket, key = item
+                since_iso = rec.get("since")
+            d = rec.setdefault(bucket, {})
+            d[key] = round(d.get(key, 0.0) + _elapsed_hours(since_iso, now_dt), 4)
+        rec.update(fields)
+        rec.pop("errors", None)  # a transition (or a fail) ends a run of errors
+        if rec.get("cur") != "fail":
+            rec.pop("fail_kind", None)
+        if "rechecks" not in fields:
+            rec.pop("rechecks", None)  # only back-to-back retries count
+        h = rec.setdefault("history", [])
+        h.append({"at": now_iso, "event": event, "stage": stage})
+        h.extend({"at": now_iso, "event": ev, "stage": st} for ev, st in extra_events)
+    return _update_feature(fid, mutate)
+
+
+def _fail(fid, stage, msg, now_iso, **fields):
+    """cur=fail. fail_kind "error": repeated errors (retry re-checks); "outcome": the stage's result is wrong (retry relaunches)."""
+    fields.setdefault("fail_kind", "outcome")
+    cur_rec = _read_feature(fid)
+    if cur_rec.get("rechecks"):
+        fields.setdefault("rechecks", cur_rec["rechecks"])  # a fail is not progress: the next retry relaunches
+    if cur_rec.get("at") == 6:
+        if cur_rec.get("ask_id"):
+            _resolve_if_open(cur_rec["ask_id"])
+            fields.setdefault("ask_id", None)
+        fields.setdefault("snooze_until", None)
+    rec = _move(fid, None, now_iso, msg, stage, cur="fail", msg=msg, **fields)
+    return _advance_result(rec, "failed", msg)
+
+
+def _advance_proto(rec, now_dt, now_iso):
+    fid = rec["id"]
+    expected_proto_id = store.slug(f"{rec['product']} {fid} {_idea_short(rec['idea'])}")
+    proto = store.find_proto(store.protos(), expected_proto_id)
+    versions = (proto.get("versions") or []) if proto else []
+    if any(v.get("status") == "waiting" for v in versions):
+        ask_item = _file_validate_ask({**rec, "proto_id": expected_proto_id})
+        updated = _move(
+            fid, now_dt, now_iso,
+            f"prototype {expected_proto_id} ready; ask {ask_item['id']} filed", "validated",
+            acct=("took", "proto"),
+            at=2, cur="wait", proto_id=expected_proto_id, ask_id=ask_item["id"],
+            msg=None, since=now_iso,
+        )
+        return _advance_result(updated, "advanced", f"proto {expected_proto_id} waiting; ask {ask_item['id']}")
+
+    st = runner.get().status(rec["run_id"])
+    if st == "failed":
+        return _fail(fid, "proto", "prototyper run failed", now_iso)
+    if st == "done":
+        why = (
+            f"prototyper finished without a waiting version for {expected_proto_id}"
+            if proto else f"prototyper finished without creating proto {expected_proto_id}"
+        )
+        return _fail(fid, "proto", why, now_iso)
+    if st == "waiting" and _stopped(st):  # a headless run stopped to ask instead of registering a prototype
+        return _fail(fid, "proto", "prototyper stopped with a question and no prototype", now_iso)
+    return _advance_result(rec, "none", f"proto {st}")
+
+
+def _advance_validated(rec, now_dt, now_iso):
+    fid = rec["id"]
+    proto = store.find_proto(store.protos(), rec.get("proto_id"))
+    if not proto or not proto.get("versions"):
+        raise FactoryError(f"prototype {rec.get('proto_id')!r} not found")
+    latest = max(proto["versions"], key=lambda v: v.get("v", 0))
+    status = latest.get("status")
+
+    if status == "validated":
+        _resolve_if_open(rec.get("ask_id"))
+        new_run_id = _launch(_build_brief(rec), f"feature {fid}: build", fid)
+        updated = _move(
+            fid, now_dt, now_iso,
+            f"prototype validated; launched builder ({new_run_id})", "built",
+            accts=(("took", "validated"), ("own", "validated")),
+            at=3, cur="run", run_id=new_run_id, ask_id=None,
+            msg=None, since=now_iso,
+        )
+        return _advance_result(updated, "advanced", f"validated; launched builder ({new_run_id})")
+
+    if status == "sent-back":
+        _resolve_if_open(rec.get("ask_id"))
+        reason = latest.get("sent_back_reason") or latest.get("note") or "changes requested"
+        new_rev = (rec.get("rev") or 0) + 1
+        r = runner.get()
+        run_id = rec.get("run_id")
+        st = r.status(run_id) if run_id else "running"
+        if st != "running":
+            msg = (
+                f"Prototype {rec['proto_id']} was sent back (rev {new_rev}): {reason}\n"
+                f"Update the prototype and register the new version with:\n"
+                f'factory proto add --product {rec["product"]} --feature "{fid} {_idea_short(rec["idea"])}" '
+                f'--file <path> --look-at "<what to check>"\nThen stop.'
+            )
+            r.send(run_id, msg)
+            new_run_id = run_id
+        else:
+            new_run_id = _launch(
+                _proto_brief({**rec, "rev": new_rev}, reason=reason),
+                f"feature {fid}: prototype rev {new_rev}",
+                fid,
+            )
+
+        updated = _move(
+            fid, now_dt, now_iso,
+            f"sent back (rev {new_rev}): {reason}", "proto",
+            accts=(("took", "validated"), ("own", "validated")),
+            rev=new_rev, at=1, cur="run", run_id=new_run_id, ask_id=None,
+            msg=None, since=now_iso,
+        )
+        return _advance_result(updated, "sent-back", f"sent back (rev {new_rev})")
+
+    ask_id = rec.get("ask_id")
+    if _ask_dismissed(ask_id):
+        ask_item = _file_validate_ask(rec)
+        updated = _move(
+            fid, now_dt, now_iso,
+            "ask dismissed; filed again", "validated",
+            ask_id=ask_item["id"],
+        )
+        return _advance_result(updated, "asked", f"ask dismissed; filed again ({ask_item['id']})")
+
+    return _advance_result(rec, "none", f"waiting on prototype validation ({status})")
+
+
+def _open_feature_pr(rec):
+    """The open PR on factory/feat/<id> from the repo owner's own branch, or None."""
+    prs = _gh_json(
+        "pr", "list", "-R", rec["repo"], "--head", f"factory/feat/{rec['id']}",
+        "--state", "open", "--json", "number,headRefOid,headRepositoryOwner",
+    )
+    owner = rec["repo"].split("/", 1)[0].lower()
+    prs = [
+        p for p in (prs if isinstance(prs, list) else [])
+        if isinstance(p, dict)
+        and isinstance(p.get("headRepositoryOwner"), dict)
+        and (p["headRepositoryOwner"].get("login") or "").lower() == owner
+    ]
+    return int(prs[0]["number"]) if prs else None
+
+
+def _launch_review(rec, pr_num, now_dt, now_iso, event, builder_note=""):
+    new_run_id = _launch(_review_brief({**rec, "pr": pr_num}, builder_note), f"feature {rec['id']}: review", rec["id"])
+    updated = _move(
+        rec["id"], now_dt, now_iso, f"{event}; launched reviewer ({new_run_id})", "reviewed",
+        acct=("took", "built") if now_dt else None,
+        pr=pr_num, at=4, cur="run", run_id=new_run_id, msg=None, since=now_iso,
+    )
+    return _advance_result(updated, "advanced", f"PR #{pr_num} found; launched reviewer ({new_run_id})")
+
+
+def _stopped(st):
+    """A run that will not go on by itself: done or failed, or waiting on a backend nobody can answer."""
+    return st in ("done", "failed") or (st == "waiting" and not getattr(runner.get(), "answerable", False))
+
+
+def _advance_built(rec, now_dt, now_iso):
+    fid = rec["id"]
+    st = runner.get().status(rec["run_id"])
+    if not _stopped(st):  # running, or waiting on an answer in T3
+        return _advance_result(rec, "none", f"builder {st}")
+    # the outcome decides, not the run's exit: a run that stopped or failed after opening its PR still built it
+    pr_num = _open_feature_pr(rec)
+    if not pr_num:
+        return _fail(fid, "built", f"builder {st} with no open PR on factory/feat/{fid}", now_iso)
+    if st == "done":
+        return _launch_review(rec, pr_num, now_dt, now_iso, f"PR #{pr_num} opened")
+    note = (f"\nThe builder run ended {st} after opening the PR: check the PR implements all of prototype "
+            f"{rec.get('proto_id') or ''} (`factory proto show`) before calling it clean.")
+    return _launch_review(rec, pr_num, now_dt, now_iso, f"PR #{pr_num} open, builder run {st}", note)
+
+
+def _advance_reviewed(rec, now_dt, now_iso):
+    fid = rec["id"]
+    st = runner.get().status(rec["run_id"])
+    if st == "failed":
+        return _fail(fid, "reviewed", "reviewer run failed", now_iso)
+    if st not in ("done", "waiting"):
+        return _advance_result(rec, "none", f"reviewer {st}")
+
+    pr_num = rec.get("pr")
+    sha = _head_sha(rec["repo"], pr_num)
+    if not sha:
+        raise FactoryError(f"PR #{pr_num} on {rec['repo']} has no headRefOid")
+
+    if _review_clean(rec["repo"], sha, pr_num=pr_num):
+        ask_item = _file_merge_ask(rec)
+        updated = _move(
+            fid, now_dt, now_iso,
+            f"PR #{pr_num} review clean (factory/review=success)", "pr",
+            accts=(("took", "reviewed", rec.get("since")), ("took", "pr", now_iso)),
+            extra_events=((f"waiting to merge PR #{pr_num}; ask {ask_item['id']} filed", "released"),),
+            at=6, cur="wait", ask_id=ask_item["id"], review_sha=sha,
+            msg=None, since=now_iso,
+        )
+        return _advance_result(updated, "advanced", f"PR #{pr_num} review clean; merge ask {ask_item['id']}")
+
+    if st == "done":
+        return _fail(fid, "reviewed", f"reviewer finished without factory/review=success on PR #{pr_num}", now_iso)
+    if not _stopped(st):  # waiting on an answer in T3: it goes on once answered
+        return _advance_result(rec, "none", "reviewer waiting")
+    # a headless run stopped to ask instead of posting a clean status
+    return _fail(fid, "reviewed", f"reviewer stopped with a question and no review status on PR #{pr_num}", now_iso)
+
+
+def _publish_release(rec, ask_id, ans, now_dt, now_iso):
+    fid = rec["id"]
+    pr_num = rec.get("pr")
+    repo = rec["repo"]
+    merged_info = _gh_json("pr", "view", str(pr_num), "-R", repo, "--json", "mergeCommit,title,body")
+    mc = (merged_info or {}).get("mergeCommit") if isinstance(merged_info, dict) else None
+    merge_sha = mc.get("oid") if isinstance(mc, dict) else mc
+    if not merge_sha:
+        raise FactoryError(f"PR #{pr_num} on {repo} has no mergeCommit SHA")
+    pr_title = (merged_info.get("title") or "") if isinstance(merged_info, dict) else ""
+    pr_body = (merged_info.get("body") or "") if isinstance(merged_info, dict) else ""
+    notes = f"{pr_title}\n\n{pr_body}" if pr_body else pr_title
+    idea_short = _idea_short(rec["idea"])
+    tag = f"feature-{fid}"
+    release_url = _existing_release_url(repo, tag)
+    if not release_url:
+        rel_out = _gh(
+            "release", "create", tag, "-R", repo,
+            "--target", merge_sha, "--title", idea_short, "--notes", notes,
+        )
+        release_url = next((ln.strip() for ln in reversed(rel_out.splitlines()) if ln.strip()), "")
+    _resolve_if_open(ask_id)
+    ans_at = ans.get("at") if isinstance(ans, dict) else None
+    updated = _move(
+        fid, now_dt, now_iso,
+        f"merged PR #{pr_num}; published release {release_url or tag}", "released",
+        accts=(("own", "released", rec.get("since")), ("took", "released", ans_at or rec.get("since"))),
+        merged=True, release=release_url, ask_id=None, at=7, cur="done",
+        snooze_until=None, msg=None, since=now_iso,
+    )
+    return _advance_result(updated, "released", f"merged PR #{pr_num}; release {release_url}")
+
+
+def _advance_released(rec, now_dt, now_iso):
+    fid = rec["id"]
+    ask_id = rec.get("ask_id")
+    if rec.get("merged"):
+        answers = store.read("answers.json", {})
+        ans = answers.get(ask_id) if ask_id else None
+        return _publish_release(rec, ask_id, ans, now_dt, now_iso)
+
+    answers = store.read("answers.json", {})
+    ans = answers.get(ask_id) if ask_id else None
+    choice = ans.get("choice") if isinstance(ans, dict) else None
+
+    snooze_until = rec.get("snooze_until")
+    if snooze_until:
+        try:
+            snooze_dt = _parse_iso(snooze_until)
+        except ValueError:
+            snooze_dt = now_dt
+        if snooze_dt > now_dt:
+            if choice != "merge":
+                return _advance_result(rec, "none", f"snoozed until {snooze_until}")
+            rec = _update_feature(fid, lambda cur_rec: cur_rec.__setitem__("snooze_until", None))
+        elif not ask_id or choice == "notnow":
+            _resolve_if_open(ask_id)
+            ask_item = _file_merge_ask(rec)
+            updated = _move(
+                fid, now_dt, now_iso,
+                "snooze ended; merge ask filed again", "released",
+                snooze_until=None, ask_id=ask_item["id"],
+            )
+            return _advance_result(updated, "unsnoozed", f"snooze ended; merge ask {ask_item['id']}")
+        else:
+            rec = _update_feature(fid, lambda cur_rec: cur_rec.__setitem__("snooze_until", None))
+
+    if not ask_id:
+        ask_item = _file_merge_ask(rec)
+        updated = _update_feature(fid, lambda cur_rec: cur_rec.__setitem__("ask_id", ask_item["id"]))
+        return _advance_result(updated, "asked", f"filed merge ask {ask_item['id']}")
+
+    if not isinstance(ans, dict) or not choice:
+        if _ask_dismissed(ask_id, answers):
+            ask_item = _file_merge_ask(rec)
+            updated = _move(
+                fid, now_dt, now_iso,
+                "ask dismissed; filed again", "released",
+                ask_id=ask_item["id"],
+            )
+            return _advance_result(updated, "asked", f"ask dismissed; filed again ({ask_item['id']})")
+        return _advance_result(rec, "none", f"waiting on merge ask {ask_id}")
+
+    if choice == "notnow":
+        until = store.iso(now_dt + timedelta(hours=24))
+        updated = _move(
+            fid, now_dt, now_iso,
+            f"merge snoozed 24h until {until}", "released",
+            snooze_until=until,
+        )
+        return _advance_result(updated, "snoozed", f"snoozed until {until}")
+
+    if choice == "merge":
+        pr_num = rec.get("pr")
+        repo = rec["repo"]
+        pr_info = _gh_json(
+            "pr", "view", str(pr_num), "-R", repo, "--json",
+            "state,isDraft,headRefOid,baseRefName,headRepositoryOwner,statusCheckRollup,mergeCommit",
+        )
+        if not isinstance(pr_info, dict):
+            raise FactoryError(f"PR #{pr_num} on {repo} returned invalid JSON")
+
+        state = pr_info.get("state")
+        if state == "MERGED":
+            _update_feature(fid, lambda cur_rec: cur_rec.__setitem__("merged", True))
+            return _publish_release(rec, ask_id, ans, now_dt, now_iso)
+
+        def fail_merge(msg):
+            _resolve_if_open(ask_id)
+            return _fail(fid, "released", msg, now_iso, ask_id=None)
+
+        if state != "OPEN":
+            return fail_merge(f"PR #{pr_num} state is {state or 'unknown'}, not OPEN")
+
+        head_sha = pr_info.get("headRefOid") or None
+        if not head_sha:
+            raise FactoryError(f"PR #{pr_num} on {repo} has no headRefOid")
+
+        review_sha = rec.get("review_sha")
+        if head_sha != review_sha:
+            _resolve_if_open(ask_id)
+            new_run_id = _launch(_review_brief(rec), f"feature {fid}: review", fid)
+            updated = _move(
+                fid, now_dt, now_iso,
+                "head moved since review", "reviewed",
+                at=4, cur="run", run_id=new_run_id, ask_id=None, review_sha=None,
+                msg=None, since=now_iso,
+            )
+            return _advance_result(updated, "re-review", "head moved since review")
+
+        if pr_info.get("isDraft"):
+            return fail_merge(f"PR #{pr_num} is a draft")
+
+        repo_owner = repo.split("/", 1)[0]
+        head_owner = (
+            (pr_info.get("headRepositoryOwner") or {}).get("login")
+            if isinstance(pr_info.get("headRepositoryOwner"), dict) else None
+        )
+        if not head_owner or head_owner.lower() != repo_owner.lower():
+            return fail_merge(f"PR #{pr_num} headRepositoryOwner {head_owner!r} is not {repo_owner!r}")
+
+        repo_info = _gh_json("repo", "view", repo, "--json", "defaultBranchRef")
+        default_branch = (
+            (repo_info.get("defaultBranchRef") or {}).get("name")
+            if isinstance(repo_info, dict) else None
+        )
+        base_ref = pr_info.get("baseRefName")
+        if not default_branch or base_ref != default_branch:
+            return fail_merge(f"PR #{pr_num} base {base_ref!r} is not default branch {default_branch!r}")
+
+        if not _review_clean(repo, review_sha, pr_num=pr_num):
+            return fail_merge(f"PR #{pr_num} head missing trusted factory/review=success status")
+
+        checks = [c for c in (pr_info.get("statusCheckRollup") or []) if isinstance(c, dict)]
+        ci = sources.ci_of(checks)
+        if ci == "fail":
+            bad = [
+                c.get("name") or c.get("context") or "check" for c in checks
+                if (c.get("conclusion") or c.get("state") or "") in sources.BAD
+            ]
+            return fail_merge(f"PR #{pr_num} CI failed: {', '.join(bad) or 'check failed'}")
+        if ci == "run":
+            pending_ev = f"PR #{pr_num} CI pending"
+            if not (rec.get("history") and rec["history"][-1].get("event") == pending_ev):
+                _update_feature(
+                    fid,
+                    lambda cur_rec: cur_rec.setdefault("history", []).append(
+                        {"at": now_iso, "event": pending_ev, "stage": "released"}
+                    ),
+                )
+            return _advance_result(rec, "none", pending_ev)
+
+        # a refused merge raises: advance counts it, and the feature fails after MAX_ERRORS in a row
+        _gh(
+            "pr", "merge", str(pr_num), "-R", repo,
+            "--squash", "--delete-branch", "--match-head-commit", review_sha,
+        )
+        _update_feature(fid, lambda cur_rec: cur_rec.__setitem__("merged", True))
+        return _publish_release(rec, ask_id, ans, now_dt, now_iso)
+
+    return _advance_result(rec, "none", f"ignored answer {choice!r}")
+
+
+def advance(fid, now=None):
+    """Check one feature's current stage and advance at most one transition."""
+    with _feature_lock(fid) as got:
+        if not got:
+            return _advance_result(_read_feature(fid), "busy", "already advancing")
+        rec = _read_feature(fid)
+        now_dt = now or datetime.now(timezone.utc)
+        now_iso = store.iso(now_dt)
+        at = rec.get("at", 0)
+        cur = rec.get("cur")
+
+        if at >= 7:
+            return _advance_result(rec, "none", "already released")
+        if cur == "fail":
+            return _advance_result(rec, "none", f"failed: {rec.get('msg') or ''}".strip())
+
+        stage = stage_name(at)
+        handler = {2: _advance_validated, 3: _advance_built, 4: _advance_reviewed, 6: _advance_released}.get(at)
+        if at == 1 and cur == "run":
+            handler = _advance_proto
+        try:
+            if handler:
+                out = handler(rec, now_dt, now_iso)
+                if rec.get("errors") or rec.get("rechecks"):  # a poll that did not raise ends both runs
+                    _update_feature(fid, lambda r: (r.pop("errors", None), r.pop("rechecks", None)))
+                return out
+        except Exception as e:
+            err = str(e).splitlines()[0] if str(e) else type(e).__name__
+            n = (rec.get("errors") or 0) + 1
+            if n >= MAX_ERRORS:
+                return _fail(fid, stage, f"{err} ({n} errors in a row)", now_iso, fail_kind="error")
+
+            def count(cur_rec):
+                cur_rec["errors"] = n
+                cur_rec.setdefault("history", []).append(
+                    {"at": now_iso, "event": f"error {n}/{MAX_ERRORS}, trying again next run: {err}", "stage": stage})
+            return _advance_result(_update_feature(fid, count), "error", f"{err} (trying again next run)")
+        return _advance_result(rec, "none", f"no transition at stage {at} ({cur})")
+
+
+def advance_all(now=None, project=None):
+    """Advance every non-released feature (at < 7). Turns stage errors into feature failures."""
+    features = [r for r in _list_features(project=project) if (r.get("at") or 0) < 7]
+    results = []
+    lines = []
+    for rec in features:
+        fid = rec["id"]
+        try:
+            res, line = advance(fid, now=now)
+            results.append(res)
+            lines.append(line)
+        except Exception as e:
+            err = str(e).splitlines()[0] if str(e) else type(e).__name__
+            now_iso = store.iso(now) if now else store.now_iso()
+            try:
+                cur_rec = _read_feature(fid)
+                res, line = _fail(fid, stage_name(cur_rec.get("at", 0)), err, now_iso)
+                results.append(res)
+                lines.append(line)
+                continue
+            except Exception:
+                pass
+            results.append({"id": fid, "action": "error", "error": err})
+            lines.append(f"{fid}\terror: {err}")
+    return {"results": results}, "\n".join(lines) or "no features to advance"
+
+
+def retry(fid, now=None):
+    """Relaunch or resume the current stage for a failed feature."""
+    with _feature_lock(fid) as got:
+        if not got:
+            return _advance_result(_read_feature(fid), "busy", "already advancing")
+        rec = _read_feature(fid)
+        if rec.get("cur") != "fail":
+            raise FactoryError(f"feature {fid} is {rec.get('cur')}, not fail")
+
+        at = rec.get("at", 1)
+        now_iso = store.iso(now) if now else store.now_iso()
+        if at == 2:
+            updated = _move(
+                fid, None, now_iso,
+                "retried validated: waiting on prototype", "validated",
+                at=2, cur="wait", msg=None, since=now_iso,
+            )
+            return updated, f"ok: {fid} retried (validated)"
+
+        if at == 6:
+            if rec.get("merged"):
+                _resolve_if_open(rec.get("ask_id"))
+                updated = _move(
+                    fid, None, now_iso,
+                    "retried released: continuing to release", "released",
+                    at=6, cur="wait", ask_id=None, msg=None, since=now_iso,
+                )
+                return updated, f"ok: {fid} retried (released)"
+            pr_num = rec.get("pr")
+            if pr_num:
+                pr_info = _gh_json("pr", "view", str(pr_num), "-R", rec["repo"], "--json", "state")
+                state = pr_info.get("state") if isinstance(pr_info, dict) else None
+                if state == "MERGED":
+                    _resolve_if_open(rec.get("ask_id"))
+                    updated = _move(
+                        fid, None, now_iso,
+                        f"retried released: PR #{pr_num} already merged", "released",
+                        at=6, cur="wait", merged=True, ask_id=None, msg=None, since=now_iso,
+                    )
+                    return updated, f"ok: {fid} retried (released)"
+                review_sha = rec.get("review_sha")
+                if state == "OPEN" and review_sha:
+                    head_sha = _head_sha(rec["repo"], pr_num)
+                    if head_sha == review_sha and _review_clean(rec["repo"], review_sha, pr_num=pr_num):
+                        _resolve_if_open(rec.get("ask_id"))
+                        ask_item = _file_merge_ask(rec)
+                        updated = _move(
+                            fid, None, now_iso,
+                            f"retried released: merge ask {ask_item['id']} filed", "released",
+                            at=6, cur="wait", ask_id=ask_item["id"], msg=None, since=now_iso,
+                        )
+                        return updated, f"ok: {fid} retried (released)"
+
+        # the stage's agent finished or still works: check again, never start a second one
+        # the first retry after errors re-checks the agent it has; the second retry in a row, or a run the
+        # runner no longer knows (backend switched, run dir gone), starts a new one
+        if at in (1, 3, 4) and rec.get("run_id") and rec.get("fail_kind") == "error" and not rec.get("rechecks"):
+            try:
+                st = runner.get().status(rec["run_id"])
+            except Exception as e:
+                st = None if "unknown run" in str(e) else "unknown"
+            if st in ("running", "waiting", "done", "unknown"):
+                updated = _move(fid, None, now_iso, f"retried {stage_name(at)}: agent {st}, checking again",
+                                stage_name(at), cur="run", msg=None, rechecks=1)
+                return updated, f"ok: {fid} retried ({stage_name(at)}, checking again)"
+
+        # a gh failure raises here: retry refuses rather than risk a second builder on an open PR's branch
+        open_pr = _open_feature_pr(rec) if at == 3 else None
+        if open_pr:  # the builder's PR is open: review it, do not build again
+            pr_num = open_pr
+            note = ("\nThe builder failed before; check the PR implements all of the validated prototype "
+                    "before calling it clean.")
+            res, _ = _launch_review(rec, pr_num, None, now_iso, "retried built: PR open", note)
+            return _read_feature(fid), f"ok: {fid} retried (built, PR #{pr_num} open, reviewer launched)"
+
+        prev_msg = rec.get("msg") or "unknown error"
+        suffix = f"\n\nNote: a previous run failed: {prev_msg}"
+        target_at = at
+        if at == 1:
+            brief = _proto_brief(rec) + suffix
+            title = f"feature {fid}: prototype"
+        elif at == 3:
+            brief = _build_brief(rec) + suffix
+            title = f"feature {fid}: build"
+        elif at in (4, 6):
+            _resolve_if_open(rec.get("ask_id"))
+            brief = _review_brief(rec) + suffix
+            title = f"feature {fid}: review"
+            target_at = 4
+        else:
+            raise FactoryError(f"feature {fid} cannot retry stage {stage_name(at)}")
+
+        new_run_id = _launch(brief, title, fid)
+        extra_fields = {"ask_id": None, "review_sha": None} if at == 6 else {}
+        updated = _move(
+            fid, None, now_iso,
+            f"retried {stage_name(target_at)}: launched ({new_run_id})", stage_name(target_at),
+            at=target_at, cur="run", run_id=new_run_id,
+            msg=None, since=now_iso, **extra_fields,
+        )
+        return updated, f"ok: {fid} retried ({stage_name(target_at)})"

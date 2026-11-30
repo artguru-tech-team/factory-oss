@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import sys
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -55,6 +56,12 @@ def check_id(value, what="id"):
     return value
 
 
+def slug(s):
+    """'Pay link' -> 'pay-link'; the prototype id is the slug of product + feature."""
+    out = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
+    return out or "x"
+
+
 def check_mode_600(rel):
     p = path(rel)
     if os.path.exists(p):
@@ -76,14 +83,19 @@ def mkdir(d):
 
 
 @contextmanager
-def lock(name=".lock"):
+def lock(name=".lock", wait=True):
     """Exclusive lock on a file in the factory home. The default guards every json write;
-    a named one serializes one feature's longer operations without blocking the others."""
+    a named one serializes one feature's longer operations without blocking the others.
+    With wait=False it never blocks: it yields False when another process holds the lock."""
     mkdir(home())
     with open(path(name), "w") as f:
-        fcntl.flock(f, fcntl.LOCK_EX)
         try:
-            yield
+            fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
         finally:
             fcntl.flock(f, fcntl.LOCK_UN)
 
@@ -146,6 +158,106 @@ def read_lines(rel):
     return out
 
 
+# ---------- event log ----------
+
+EVENTS = "events.jsonl"
+EVENTS_OLD = "events.1.jsonl"
+EVENTS_MAX_BYTES = 20 * 1024 * 1024  # about 50,000 events; past it the next emit moves EVENTS to EVENTS_OLD
+EVENTS_LOCK = "events.lock"
+
+
+def _is_event(e):
+    return isinstance(e, dict) and type(e.get("seq")) is int  # not bool: True would count as seq 1
+
+
+def _event_files():
+    """Every event on disk, oldest first. A torn or foreign line is skipped, never fatal.
+    Both files are opened under the emit lock (an open file keeps reading the same generation even if a
+    rotation renames it), then parsed outside it, so a long read never holds up writers."""
+    handles = []
+    with lock(EVENTS_LOCK):
+        for rel in (EVENTS_OLD, EVENTS):
+            try:
+                handles.append(open(path(rel), encoding="utf-8"))
+            except FileNotFoundError:
+                pass
+    out = []
+    for f in handles:
+        with f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if _is_event(e):
+                    out.append(e)
+    return out
+
+
+def _last_seq(rel):
+    """Seq of the last valid line of a log file, reading only its tail; None when it has none."""
+    try:
+        f = open(path(rel), "rb")
+    except FileNotFoundError:
+        return None
+    with f:
+        end, size = f.seek(0, 2), 4096
+        while True:
+            start = max(0, end - size)
+            f.seek(start)
+            lines = f.read(end - start).split(b"\n")
+            for line in reversed(lines[1:] if start else lines):  # the first piece of a tail may be cut
+                try:
+                    e = json.loads(line)
+                except ValueError:
+                    continue
+                if _is_event(e):
+                    return e["seq"]
+            if not start:
+                return None
+            size *= 4
+
+
+def emit(typ, **data):
+    """Append one event {"seq", "at", "type", ...data} to the log; returns its seq, or None on failure.
+    The log is the only record of the last seq, so a crash at any point can lose at most the event being
+    written, never repeat a seq. Never raises: the caller's own write has already happened and must stand
+    (failure = one line on stderr)."""
+    try:
+        with lock(EVENTS_LOCK):
+            seq = max(_last_seq(EVENTS) or 0, _last_seq(EVENTS_OLD) or 0)  # a damaged tail never sends seq back
+            p = path(EVENTS)
+            size = os.path.getsize(p) if os.path.exists(p) else 0
+            if size >= EVENTS_MAX_BYTES:
+                os.replace(p, path(EVENTS_OLD))
+            elif size:
+                with open(p, "rb+") as f:  # a torn last line (crash mid-write) must not swallow this event
+                    f.seek(-1, 2)
+                    if f.read(1) != b"\n":
+                        f.write(b"\n")
+            seq += 1
+            append_line(EVENTS, {"seq": seq, "at": now_iso(), "type": typ, **data})
+            return seq
+    except Exception as e:
+        print(f"factory: events: could not log {typ!r}: {type(e).__name__}", file=sys.stderr)
+        return None
+
+
+def events(since=None, typ=None, project=None, limit=200):
+    """{"missed", "oldest", "events"}: events after `since` (all when None); the newest `limit` without
+    `since`, the oldest `limit` with it. missed: re-read state, events after `since` are gone (retention or reset)."""
+    if since is not None and since < 0:
+        raise FactoryError("since must be 0 or more")
+    allev = _event_files()
+    oldest = allev[0]["seq"] if allev else None
+    newest = allev[-1]["seq"] if allev else 0
+    # missed: the events right after `since` were dropped by retention, or the log was reset below `since`
+    missed = since is not None and ((oldest is not None and since < oldest - 1) or since > newest)
+    rows = [e for e in allev if (since is None or e["seq"] > since) and typ in (None, e["type"])
+            and project in (None, e.get("project"))]
+    return {"missed": missed, "oldest": oldest, "events": rows[-limit:] if since is None else rows[:limit]}
+
+
 def key():
     """The ?k= key, created on first use with mode 600. An empty key file is replaced."""
     try:
@@ -194,6 +306,27 @@ def add_ask_item(project, kind, title, short, context, options, reco, why, sende
     return item
 
 
+def close_item(item_id, at=None):
+    """Move one open inbox item to the decision log. The caller holds store.lock() (it is not reentrant).
+    Returns the item; raises FactoryError when no open item has that id."""
+    box = inbox()
+    item = next((x for x in box["items"] if x["id"] == item_id), None)
+    if not item:
+        raise FactoryError(f"no open inbox item {item_id!r}")
+    box["items"].remove(item)
+    item["resolvedAt"] = at or now_iso()
+    item["answer"] = read("answers.json", {}).get(item_id)
+    box["resolved"].append(item)
+    write("inbox.json", box)
+    return item
+
+
+def resolve_item(item_id, at=None):
+    """close_item under store.lock(): the resolve path `factory resolve` uses."""
+    with lock():
+        return close_item(item_id, at)
+
+
 def products():
     return read("products.json", {})
 
@@ -219,6 +352,16 @@ def set_thread_link(thread, project):
         links[thread] = project
     write(LINKS_REL, links)
     return prev
+
+
+def autopilot_links():
+    """{thread id: project id} of enabled autopilot entries. t3.thread_project applies them to that thread only:
+    an autopilot session (often a dispatcher) starts delegates for other projects, so they must not inherit it."""
+    try:
+        ap = autopilot().get("projects", {})
+    except FactoryError:
+        ap = {}
+    return {e["thread"]: pid for pid, e in ap.items() if e.get("enabled") and e.get("thread")}
 
 
 def projects():
@@ -299,6 +442,11 @@ def find_proto(protos, pid):
 # ---------- autopilot ----------
 
 AUTOPILOT_REL = "autopilot.json"
+MAX_WORKERS = 4  # parallel delegate workers one autopilot nudge may start
+
+
+def workers_ok(v):
+    return type(v) is int and 1 <= v <= MAX_WORKERS
 
 
 def autopilot():
@@ -311,10 +459,21 @@ def autopilot():
             return False
         if not isinstance(v.get("thread"), str) or not isinstance(v.get("goal"), str):
             return False
-        for k in ("every_hours", "max_per_day"):
-            if type(v.get(k)) is not int or not 1 <= v[k] <= 1000:
+        for k, low in (("every_hours", 0), ("max_per_day", 1)):  # every_hours 0 = timer off
+            if type(v.get(k)) is not int or not low <= v[k] <= 1000:
                 return False
+        for k, kind in (("events", dict), ("seen", dict), ("held", list), ("proposal", dict)):
+            if v.get(k) is not None and not isinstance(v[k], kind):
+                return False
+        if v.get("goal_status") is not None and not isinstance(v["goal_status"], str):
+            return False
+        if v.get("asked_at") is not None and not isinstance(v["asked_at"], str):
+            return False
+        if not all(isinstance(h, dict) and isinstance(h.get("text"), str) for h in v.get("held") or []):
+            return False
         if not isinstance(v.get("enabled"), bool):
+            return False
+        if "workers" in v and not workers_ok(v["workers"]):
             return False
         hist = v.get("history", [])
         if not isinstance(hist, list) or not all(isinstance(h, dict) for h in hist):
@@ -326,6 +485,7 @@ def autopilot():
 
     ok = (isinstance(data, dict) and isinstance(data.get("projects"), dict)
           and type(data.get("daily_cap", 12)) is int
+          and isinstance(data.get("removed", []), list) and all(isinstance(x, str) for x in data.get("removed", []))
           and all(isinstance(k, str) and entry_ok(v) for k, v in data.get("projects", {}).items()))
     if not ok:
         raise FactoryError(f"{path(AUTOPILOT_REL)} is not an autopilot config: fix or restore it")
@@ -372,5 +532,23 @@ def mark_proto_built(proto_id, pr=0):
             raise FactoryError(f"{proto_id} v{target.get('v')} is {target.get('status')}, not validated")
         target["status"] = "built"
         target["pr"] = pr
+        save_protos(all_protos)
+    return target
+
+
+def unmark_proto_built(proto_id):
+    """Undo the PM's own mark (pm undo built): the newest built version goes back to validated. Refuses a
+    version that carries a PR count, so it never reverts an owner's `factory proto built --pr N`."""
+    with lock():
+        all_protos = protos()
+        proto = find_proto(all_protos, proto_id)
+        if proto is None:
+            raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
+        versions = proto.get("versions", [])
+        target = next((v for v in versions if v.get("status") in ("validated", "built")), versions[0])
+        if target.get("status") != "built" or target.get("pr"):
+            raise FactoryError(f"{proto_id} v{target.get('v')} was not marked built by the PM: nothing to undo")
+        target["status"] = "validated"
+        target.pop("pr", None)
         save_protos(all_protos)
     return target

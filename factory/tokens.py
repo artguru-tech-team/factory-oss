@@ -867,3 +867,220 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                 "Cache reads excluded from total. Agents outside T3 or without recorded telemetry show 'No data'.",
     }
     return token_history, merged_24h_agents, meta
+
+
+def format_token_volume(tokens):
+    """Format token counts: 6200000 -> '6.2M', 850000 -> '850K', 1400000000 -> '1.4B', 450 -> '450'."""
+    if not tokens or tokens <= 0:
+        return "0"
+    if tokens >= 1_000_000_000:
+        val = tokens / 1_000_000_000.0
+        return f"{val:.1f}B" if val < 10 else f"{round(val)}B"
+    if tokens >= 1_000_000:
+        val = tokens / 1_000_000.0
+        return f"{val:.1f}M" if val < 10 else f"{round(val)}M"
+    if tokens >= 1_000:
+        val = tokens / 1_000.0
+        return f"{val:.1f}K" if val < 10 else f"{round(val)}K"
+    return str(tokens)
+
+
+def compute_project_costs(projects, products=None, events=None, session_to_thread=None,
+                          merged_prs_map=None, autopilot_cfg=None, now=None):
+    """Token spend and cost accounting joined to projects:
+    - Token volume
+    - Cost in USD and EUR (at EUR_USD_RATE)
+    - Completed plan units
+    - Merged PR count
+    - Completed autopilot goals
+    - Cost per merged PR (USD / merged_prs)
+    - Cost per plan unit (USD / completed_units)
+    - Cost per goal (USD / completed_goals)
+    """
+    now = now or datetime.now(timezone.utc)
+    if products is None:
+        try:
+            products = store.products()
+        except Exception:
+            products = {}
+
+    # 1. Telemetry events and session attribution map
+    if events is None or session_to_thread is None:
+        cutoff_30d = (now - timedelta(days=30)).timestamp()
+        tokens_cache = load_tokens_cache()
+        c_events, _ = load_claude_events(cutoff_30d, cache_data=tokens_cache)
+        oc_events = load_opencode_events(cutoff_30d)
+        ag_events = load_antigravity_events(cutoff_30d, cache_data=tokens_cache)
+        events = c_events + oc_events + ag_events
+
+    if session_to_thread is None:
+        session_to_thread = {}
+        try:
+            from . import t3
+            with t3.connect() as con:
+                session_to_thread, _ = t3.thread_attribution_map(con, products, projects)
+        except Exception:
+            links = store.thread_links()
+            for tid, pid in links.items():
+                session_to_thread[tid] = {"thread": tid, "project": pid}
+
+    # 2. Known merged PRs
+    known_merged = {}
+    try:
+        from . import sources
+        known_merged = sources._merged_prs()
+    except Exception:
+        pass
+    if merged_prs_map is None:
+        merged_prs_map = known_merged
+    else:
+        merged_prs_map = {**known_merged, **merged_prs_map}
+
+    # 3. Autopilot configuration
+    if autopilot_cfg is None:
+        try:
+            autopilot_cfg = store.autopilot()
+        except Exception:
+            autopilot_cfg = {"projects": {}}
+
+    # Group events by project
+    project_events = {}
+    for e in events:
+        sid = e.get("session_id")
+        tinfo = session_to_thread.get(sid) if sid else None
+        pid = tinfo.get("project") if tinfo else None
+        if pid:
+            project_events.setdefault(pid, []).append(e)
+
+    ap_projects = autopilot_cfg.get("projects", {})
+
+    project_rows = []
+    for p in projects:
+        pid = p["id"]
+        evs = project_events.get(pid, [])
+
+        tot_tokens = sum(e.get("total", 0) for e in evs)
+        has_cost = False
+        cost_sum = 0.0
+        for e in evs:
+            if e.get("cost") is not None:
+                cost_sum += e["cost"]
+                has_cost = True
+        cost_usd = round(cost_sum, 2) if has_cost else (0.0 if evs else None)
+        cost_eur = round(cost_usd * EUR_USD_RATE, 2) if cost_usd is not None else None
+
+        # Plan units
+        if p.get("kind") == "build" and p.get("source") == "ds-kit":
+            try:
+                from . import ds_kit
+                kit = ds_kit.ds_kit(now.date()) or {}
+                completed_units = kit.get("undatedMerged", 0) + sum(ph[1] for ph in kit.get("phases", []))
+                total_units = kit.get("undatedMerged", 0) + sum(ph[2] for ph in kit.get("phases", []))
+            except Exception:
+                completed_units = 0
+                total_units = 0
+        elif p.get("kind") == "build":
+            phases = p.get("phases", [])
+            completed_units = 0
+            total_units = 0
+            for ph in phases:
+                if isinstance(ph, dict):
+                    completed_units += ph.get("merged", 0)
+                    total_units += ph.get("total", 0)
+                elif isinstance(ph, (list, tuple)) and len(ph) >= 3:
+                    completed_units += ph[1]
+                    total_units += ph[2]
+        else:
+            completed_units = 0
+            total_units = 0
+
+        # Merged PRs
+        phase_pr_keys = []
+        for ph in p.get("phases", []):
+            if isinstance(ph, dict):
+                for item in ph.get("prs", []):
+                    key = item[0] if isinstance(item, (list, tuple)) else item
+                    phase_pr_keys.append(key)
+        all_pr_keys = set(p.get("prs", []) + phase_pr_keys)
+        merged_prs = 0
+        for k in all_pr_keys:
+            val = merged_prs_map.get(k)
+            if val in ("Merged", "MERGED"):
+                merged_prs += 1
+            elif isinstance(val, (list, tuple)) and len(val) > 2 and val[2] in ("Merged", "MERGED"):
+                merged_prs += 1
+            elif isinstance(val, dict) and (val.get("state") == "MERGED" or val.get("status") == "Merged"):
+                merged_prs += 1
+            elif k in known_merged:
+                merged_prs += 1
+
+        # Completed autopilot goals
+        ap_entry = ap_projects.get(pid, {})
+        history = ap_entry.get("history", [])
+        done_goals = sum(1 for h in history if h.get("result") == "done")
+        if done_goals == 0 and p.get("closedAt") and ap_entry.get("goal"):
+            done_goals = 1
+
+        # Costs per entity
+        cost_pr = round(cost_usd / merged_prs, 2) if (cost_usd is not None and merged_prs > 0) else None
+        cost_unit = round(cost_usd / completed_units, 2) if (cost_usd is not None and completed_units > 0) else None
+        cost_goal = round(cost_usd / done_goals, 2) if (cost_usd is not None and done_goals > 0) else None
+
+        units_str = f"{completed_units} / {total_units}" if total_units > 0 else (str(completed_units) if completed_units > 0 else "0")
+
+        row = {
+            "id": pid,
+            "name": p.get("name") or pid,
+            "units": units_str,
+            "completedUnits": completed_units,
+            "totalUnits": total_units,
+            "prs": merged_prs,
+            "mergedPrs": merged_prs,
+            "tokens": tot_tokens,
+            "tokensFormatted": format_token_volume(tot_tokens),
+            "costUsd": cost_usd,
+            "costEur": cost_eur,
+            "costPr": cost_pr,
+            "costUnit": cost_unit,
+            "costGoal": cost_goal,
+            "costPerMergedPr": cost_pr,
+            "costPerUnit": cost_unit,
+            "costPerGoal": cost_goal,
+            "completedGoals": done_goals,
+        }
+        project_rows.append(row)
+
+    # Sort project rows by total cost desc, then tokens desc
+    project_rows.sort(key=lambda r: (r["costUsd"] or 0.0, r["tokens"]), reverse=True)
+
+    # Summary totals
+    tot_tokens_all = sum(r["tokens"] for r in project_rows)
+    tot_cost_usd_all = sum(r["costUsd"] for r in project_rows if r["costUsd"] is not None)
+    tot_cost_eur_all = round(tot_cost_usd_all * EUR_USD_RATE, 2)
+    tot_merged_prs_all = sum(r["mergedPrs"] for r in project_rows)
+    tot_completed_units_all = sum(r["completedUnits"] for r in project_rows)
+    tot_completed_goals_all = sum(r["completedGoals"] for r in project_rows)
+
+    avg_cost_pr = round(tot_cost_usd_all / tot_merged_prs_all, 2) if tot_merged_prs_all > 0 else None
+    avg_cost_unit = round(tot_cost_usd_all / tot_completed_units_all, 2) if tot_completed_units_all > 0 else None
+    avg_cost_goal = round(tot_cost_usd_all / tot_completed_goals_all, 2) if tot_completed_goals_all > 0 else None
+
+    summary = {
+        "totalTokens": tot_tokens_all,
+        "totalTokensFormatted": format_token_volume(tot_tokens_all),
+        "totalCostUsd": round(tot_cost_usd_all, 2),
+        "totalCostEur": tot_cost_eur_all,
+        "totalMergedPrs": tot_merged_prs_all,
+        "totalCompletedUnits": tot_completed_units_all,
+        "totalCompletedGoals": tot_completed_goals_all,
+        "costPerMergedPr": avg_cost_pr,
+        "costPerUnit": avg_cost_unit,
+        "costPerGoal": avg_cost_goal,
+        "eurUsdRate": EUR_USD_RATE,
+    }
+
+    return {
+        "summary": summary,
+        "projects": project_rows,
+    }
+

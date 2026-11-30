@@ -27,9 +27,10 @@ def fixture(path):
         con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
                     (tid, pid, title, updated, updated, archived, None, json.dumps(payload)))
 
-    def runrow(tid, status, req, done=None, model="claude-opus-5-5", inst="claudeAgent"):
-        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?)",
-                    (tid, status, req, done, json.dumps({"modelSelection": {"model": model}}), inst))
+    def runrow(tid, status, req, done=None, model="claude-opus-5-5", inst="claudeAgent", run_id=None):
+        rid = run_id or f"run-{tid}-{req}"
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    (tid, rid, status, req, done, json.dumps({"modelSelection": {"model": model}}), inst))
 
     thread("orch", "p1", "acme-ds/migration-orchestrator", "2026-10-27T13:50:00Z")
     runrow("orch", "completed", "2026-10-27T13:00:00Z", "2026-10-27T13:50:00Z")
@@ -171,12 +172,12 @@ class T3Test(unittest.TestCase):
                 ("thread-test-1", "user", "2026-10-30T01:00:00Z", json.dumps({"text": "Hello queued message", "createdBy": "agent", "creationSource": "mcp"}))
             )
             con.execute(
-                "insert into orchestration_v2_projection_turn_items values (?,?,?,?)",
-                ("thread-test-1", 1000001, "user_message", json.dumps({"text": "Hello user message"}))
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                ("thread-test-1", None, 1000001, "user_message", None, json.dumps({"text": "Hello user message"}))
             )
             con.execute(
-                "insert into orchestration_v2_projection_turn_items values (?,?,?,?)",
-                ("thread-test-1", 1000002, "agent_message", json.dumps({"text": "Agent reply"}))
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                ("thread-test-1", None, 1000002, "agent_message", None, json.dumps({"text": "Agent reply"}))
             )
             # User chat message (createdBy == 'user') is ignored
             con.execute(
@@ -198,13 +199,13 @@ class T3Test(unittest.TestCase):
                 ("t", "user", "2026-10-30T01:05:00Z", mcp("[factory relay d2] kept")),
                 ("t", "assistant", "2026-10-30T01:05:30Z", json.dumps({"text": "Applied d2."})),
             ])
-            con.executemany("insert into orchestration_v2_projection_turn_items values (?,?,?,?)", [
-                ("t", 1000001, "user_message", mcp("[factory relay d1] dropped")),
+            con.executemany("insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)", [
+                ("t", None, 1000001, "user_message", None, mcp("[factory relay d1] dropped")),
                 # the a51 shape seen live: the drop is only a system_notice turn item, no messages row
-                ("t", 138000001, "user_message", mcp("[factory relay a51] dropped")),
-                ("t", 138000002, "system_notice", json.dumps({"message": "Prompt dropped by a hook: cache-tax: 497,095 tokens"})),
-                ("t", 139000001, "user_message", mcp("[factory relay a52] kept")),
-                ("t", 139000002, "assistant_message", json.dumps({"text": "Applied a52."})),
+                ("t", None, 138000001, "user_message", None, mcp("[factory relay a51] dropped")),
+                ("t", None, 138000002, "system_notice", None, json.dumps({"message": "Prompt dropped by a hook: cache-tax: 497,095 tokens"})),
+                ("t", None, 139000001, "user_message", None, mcp("[factory relay a52] kept")),
+                ("t", None, 139000002, "assistant_message", None, json.dumps({"text": "Applied a52."})),
             ])
         con = t3.connect(self.db)
         self.assertEqual(t3.thread_user_messages(con, "t"), ["[factory relay d2] kept", "[factory relay a52] kept"])
@@ -247,6 +248,145 @@ class T3Test(unittest.TestCase):
     def test_missing_db(self):
         with self.assertRaises(FactoryError):
             t3.connect(os.path.join(self.tmp.name, "nope.sqlite"))
+
+    def test_failure_reason(self):
+        # 1. usage_limit+RESOURCE_EXHAUSTED
+        self.assertEqual(
+            t3.failure_reason({"class": "usage_limit", "code": "RESOURCE_EXHAUSTED",
+                               "message": "You have reached your Antigravity quota for this period.",
+                               "resetAt": "2026-11-25T08:00:00Z"}),
+            ("quota", "2026-11-25T08:00:00Z"))
+        # 2. usage_limit+api_error_429
+        self.assertEqual(
+            t3.failure_reason({"class": "usage_limit", "code": "api_error_429",
+                               "message": "Claude API rate limit reached."}),
+            ("quota", None))
+        # 3. provider_error+UNAVAILABLE
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": "UNAVAILABLE",
+                               "message": "No capacity available for model gemini-3.8-flash-high on the server"}),
+            ("capacity", None))
+        # 4. provider_error+null (timed out)
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": None,
+                               "message": "Claude timed out while starting up. Retry the turn..."}),
+            ("timeout", None))
+        # 5. provider_error+null (sent nothing for)
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": None,
+                               "message": "Antigravity sent nothing for 15 minutes, so T3 Code stopped the turn..."}),
+            ("timeout", None))
+        # 6. provider.go-limit
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": "provider.go-limit",
+                               "message": "OpenCode Go monthly usage limit reached..."}),
+            ("plan", None))
+        # 7. provider.free-limit
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": "provider.free-limit",
+                               "message": "Free usage limit reached...", "resetAt": "2026-11-20T00:00:00Z"}),
+            ("quota", "2026-11-20T00:00:00Z"))
+        # 8. provider.quota
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": "provider.quota",
+                               "message": "Insufficient account funds"}),
+            ("quota", None))
+        # 9. provider.transport
+        self.assertEqual(
+            t3.failure_reason({"class": "provider_error", "code": "provider.transport",
+                               "message": "Timed out waiting for response headers"}),
+            ("timeout", None))
+        # 10. code oom_kill -> provider even with class usage_limit
+        self.assertEqual(
+            t3.failure_reason({"class": "usage_limit", "code": "oom_kill",
+                               "message": "Out of memory"}),
+            ("provider", None))
+        # 11. None -> unknown
+        self.assertEqual(t3.failure_reason(None), ("unknown", None))
+        # 12. Generic/unrecognized failure
+        self.assertEqual(
+            t3.failure_reason({"class": "unknown_err", "code": "SOMETHING_NEW",
+                               "message": "Something unexpected"}),
+            ("provider", None))
+
+    def test_agents_failure_reason_and_raw(self):
+        fixture(self.db)
+        long_msg = "Error: " + "x" * 350
+        with sqlite3.connect(self.db) as raw:
+            rid = "run-thread:delegated-task:f-2026-10-27T11:00:00Z"
+            raw.execute(
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                ("thread:delegated-task:f", rid, 50, "error", "failed",
+                 json.dumps({"failure": {
+                     "class": "usage_limit",
+                     "code": "RESOURCE_EXHAUSTED",
+                     "message": long_msg,
+                     "resetAt": "2026-11-25T08:00:00Z",
+                 }}))
+            )
+            noise = json.dumps({"failure": {"class": "provider_error", "code": "UNAVAILABLE", "message": "wrong item"}})
+            item = "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)"
+            raw.execute(item, ("thread:delegated-task:f", "run-thread:delegated-task:f-2026-10-26T10:00:00Z", 99, "error", "failed", noise))  # earlier run
+            raw.execute(item, ("thread:delegated-task:f", rid, 10, "error", "failed", noise))  # older item of this run
+            raw.execute(item, ("thread:delegated-task:f", rid, 90, "error", "completed", noise))  # not a failure
+        con = t3.connect(self.db)
+        rows, _ = t3.agents(PRODUCTS, PROJECTS, NOW, con)
+        by = {r["thread"]: r for r in rows}
+
+        failed_f = by["thread:delegated-task:f"]
+        self.assertEqual(failed_f["state"], "failed")
+        self.assertEqual(failed_f["reason"], "quota")
+        self.assertEqual(failed_f["raw"], long_msg[:300])
+        self.assertEqual(len(failed_f["raw"]), 300)
+        self.assertEqual(failed_f["resetAt"], "2026-11-25T08:00:00Z")
+
+        failed_i = by["thread:delegated-task:i"]
+        self.assertEqual(failed_i["state"], "failed")
+        self.assertEqual(failed_i["reason"], "stopped")  # interrupted with no error item: stopped by hand
+        self.assertEqual(failed_i["raw"], "")
+        self.assertIsNone(failed_i["resetAt"])
+
+    def test_success_rates(self):
+        fixture(self.db)
+        with sqlite3.connect(self.db) as raw:
+            raw.execute("delete from orchestration_v2_projection_runs")
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t1", "r1", "completed", "2026-10-25T10:00:00Z", "2026-10-25T11:00:00Z",
+                 json.dumps({"modelSelection": {"model": "opus-5-5"}}), "claudeAgent"))
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t2", "r2", "failed", "2026-10-26T10:00:00Z", "2026-10-26T11:00:00Z",
+                 json.dumps({"modelSelection": {"model": "opus-5-5"}}), "claudeAgent"))
+            # Cancelled & idle runs (ignored)
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t3", "r3", "cancelled", "2026-10-26T10:00:00Z", "2026-10-26T11:00:00Z",
+                 json.dumps({"modelSelection": {"model": "opus-5-5"}}), "claudeAgent"))
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t4", "r4", "idle", "2026-10-26T10:00:00Z", "2026-10-26T11:00:00Z",
+                 json.dumps({"modelSelection": {"model": "opus-5-5"}}), "claudeAgent"))
+            # Cutoff: completed > 7 days ago (ignored)
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t5", "r5", "completed", "2026-10-15T10:00:00Z", "2026-10-15T11:00:00Z",
+                 json.dumps({"modelSelection": {"model": "opus-5-5"}}), "claudeAgent"))
+            # Model B (Antigravity · gemini-3.8): interrupted + rolled_back = 0% ok
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t6", "r6", "interrupted", "2026-10-24T10:00:00Z", "2026-10-24T11:00:00Z",
+                 json.dumps({"modelSelection": {"model": "gemini-3.8"}}), "antigravity"))
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t7", "r7", "rolled_back", "2026-10-24T12:00:00Z", "2026-10-24T13:00:00Z",
+                 json.dumps({"modelSelection": {"model": "gemini-3.8"}}), "antigravity"))
+
+        con = t3.connect(self.db)
+        rates = t3.success_rates(con, NOW)
+        self.assertEqual(len(rates), 2)
+        self.assertEqual(rates[0], {"provider": "Antigravity", "model": "gemini-3.8", "runs": 2, "ok": 0})
+        self.assertEqual(rates[1], {"provider": "Claude", "model": "opus-5-5", "runs": 2, "ok": 50})
 
     def test_whoami(self):
         fixture(self.db)
@@ -388,6 +528,40 @@ class ThreadLinkTest(unittest.TestCase):
         store.write("thread-projects.json", {"asks": "other", "old": "other"})
         rows = autopilot.agent_rows(PRODUCTS, self.projects, NOW)
         self.assertEqual((rows["asks"]["project"], rows["old"]["project"]), ("other", "other"))  # "old" is the fallback path
+
+    def test_autopilot_thread_counts_as_project_link_until_overridden_or_disabled(self):
+        projects = self.projects + [{"id": "third", "product": "bk", "match": ["third/"]}]
+        # "orch" title matches "ds", but it is the enabled autopilot thread for "other"
+        store.save_autopilot({
+            "paused": False, "pausedAt": None, "daily_cap": 12,
+            "projects": {"other": {"thread": "orch", "goal": "g", "every_hours": 3, "enabled": True, "max_per_day": 4, "history": []}},
+        })
+        self.assertEqual(store.autopilot_links(), {"orch": "other"})
+        self.assertEqual(store.thread_links(), {})
+        rows, _ = t3.agents(PRODUCTS, projects, NOW, self.con)
+        by = {r["thread"]: r["project"] for r in rows}
+        self.assertEqual(by["orch"], "other")
+        # its delegates do not inherit it: an autopilot session (a dispatcher) starts work for other projects
+        self.assertEqual(by["thread:delegated-task:a"], "ds")
+        self.assertEqual(t3.whoami(PRODUCTS, projects, thread_id="orch", con=self.con)["project"], "other")
+        mapped, _ = t3.thread_attribution_map(self.con, PRODUCTS, projects)
+        self.assertEqual({m["thread"]: m["project"] for m in mapped.values()}["orch"], "other")
+        self.assertEqual(autopilot.agent_rows(PRODUCTS, projects, NOW)["orch"]["project"], "other")
+
+        # an explicit link to "third" beats the autopilot entry
+        store.write("thread-projects.json", {"orch": "third"})
+        rows, _ = t3.agents(PRODUCTS, projects, NOW, self.con)
+        self.assertEqual({r["thread"]: r["project"] for r in rows}["orch"], "third")
+        self.assertEqual(autopilot.agent_rows(PRODUCTS, projects, NOW)["orch"]["project"], "third")
+
+        # disabled autopilot entry is ignored: falls back to title match ("ds")
+        store.write("thread-projects.json", {})
+        cfg = store.autopilot()
+        cfg["projects"]["other"]["enabled"] = False
+        store.save_autopilot(cfg)
+        self.assertEqual(store.autopilot_links(), {})
+        rows, _ = t3.agents(PRODUCTS, projects, NOW, self.con)
+        self.assertEqual({r["thread"]: r["project"] for r in rows}["orch"], "ds")
 
 
 if __name__ == "__main__":

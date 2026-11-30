@@ -171,7 +171,7 @@ Background rgba(255,255,255,0.05), text #8a8f98, border-radius 4px, padding 0px 
 ### Logo Mark
 **Role:** Brand identification in nav
 
-Linear wordmark + geometric glyph, Inter 16px / weight 510, color #ffffff. Glyph rendered as inline SVG in white.
+Factory wordmark in Inter 16px / weight 510, color #ffffff, next to the agent-grid mark: the small cut (lit cells only) in `--lime`, as inline SVG. Files and rules: `docs/brand/README.md`.
 
 ### Logo Bar (Customer Strip)
 **Role:** Social proof — customer logos in a horizontal row

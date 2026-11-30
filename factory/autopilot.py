@@ -4,18 +4,25 @@ Plain Python, no LLM call of its own. A nudge is a warm message pushed through t
 project's existing thread. Goals touching production, money or a merge are nudged with one more line
 (GATE): the session does the work up to that gate and asks you there.
 """
+import copy
 import re
+import sys
 import unicodedata
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import relay, store, t3
+from . import feature, relay, runner, sources, store, t3
 
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
 DEFAULT_MAX_PER_DAY = 4
 DEFAULT_DAILY_CAP = 12
-HISTORY_MAX = 20
+HISTORY_MAX = 50
+EVENTS = ("ci", "merged", "review")  # PR events a project can wake on; all off by default
+NO_WAKE = "Turn on the timer or at least one event."
+GH_DOWN = "PR events paused: GitHub unreachable"
+PR_LOOKBACK = 3  # newest PRs read when looking for the linked one
+PR_FIELDS = "state,mergedAt,statusCheckRollup,reviews,headRefOid"
 # A goal matching any of these gets the GATE line in its nudge. Matched after NFKC
 # normalisation with camelCase and snake_case split into words ("PROD_API_KEY", "prodDeploy" and
 # "payment_webhook" count), case-insensitive. A false match only adds that line; a miss
@@ -42,17 +49,47 @@ def touches_sensitive(goal):
     return bool(SENSITIVE_RE.search(text))
 
 
-def nudge_text(goal, project, source="the dashboard"):
+def nudge_text(goal, project, source="the dashboard", workers=1, reviewer=None):
+    rev_clause = f"Assigned reviewer for this project is {reviewer}. " if reviewer and reviewer.lower() != "you" else ""
     return (f"Autopilot nudge from the factory dashboard (goal set from {source}): {goal}. "
             f"Keep going toward it. If something blocks you, ask with `factory ask`. "
+            f"{rev_clause}"
             f"{GATE if touches_sensitive(goal) else ''}"
+            f"{WORKERS.format(n=workers) if workers > 1 else ''}"
             f"When the goal is met, run `factory autopilot done {project}`.")
+
+
+def ask_message(project, note=None):
+    """The message sent to a session asking it to propose a goal."""
+    msg = (
+        f"The owner is setting up autopilot for project '{project}' on your session.\n"
+        f"Please propose a clear, concise done criteria (one line goal) and explain why.\n"
+        f"Reply with: factory autopilot propose {project} \"<goal>\" --why \"...\"\n"
+        f"If you are busy with another task or unable, reply with: factory autopilot propose {project} --error busy"
+    )
+    if note and str(note).strip():
+        msg += f"\n\nNote from the owner: {str(note).strip()}"
+    return msg
+
+
+def workers_error(v):
+    if not store.workers_ok(v):
+        return f"bad --workers {v!r}: a whole number from 1 to {store.MAX_WORKERS}"
+    return None
 
 
 # A goal names its end state ("live on prod", "merged"), so the word list matches most goals. The session
 # still gets nudged: it does the work up to the gate itself and asks there, never "unblock me" (2026-11-10).
 GATE = ("This goal reaches production, money or a merge: do every step before that point yourself, then ask "
         "one specific `factory ask` at the gate (what, why, the numbers). Never ask only to be unblocked. ")
+
+
+# With workers > 1 the session may fan out. Autopilot does not re-nudge while any of its delegates
+# still runs (decide), so one nudge never stacks a second batch of workers on the first.
+WORKERS = ("You may run up to {n} workers in parallel. Split the remaining work into independent units that a "
+           "brief fully describes, and start each with `delegate_task` on a workhorse account, following your instructions "
+           "for which accounts to try and how to probe (if no workhorse has quota, do the work yourself). Review every result against its brief before you build on it. Workers never merge, "
+           "deploy, or touch money or secrets: keep those steps yourself. ")
 
 
 NOT_DRIVABLE = "is a delegate, subagent or scheduled-task thread: pick the session that started it"
@@ -79,22 +116,36 @@ def agent_rows(products, projects, now=None):
     from its last run status (done / waiting / running / failed / unknown — never nudged)."""
     with closing(t3.connect()) as con:
         rows = {r["thread"]: r for r in t3.agents(products, projects, now, con=con)[0] if r.get("thread")}
+        # workers: children agents() calls running (a child silent for hours is "stalled" there), plus
+        # fallback children it dropped (no product) whose active run spoke within t3.SILENT. A hung
+        # delegate never blocks its session forever.
+        live = [tid for tid, r in rows.items() if r.get("state") == "running"]
         roots, threads = t3.load_threads(con)
         last = {tid: st for tid, st in con.execute(
             "select thread_id, status from orchestration_v2_projection_runs order by requested_at")}
         now = now or datetime.now(timezone.utc)
         hcs = t3.handles_for(threads)
-        links = store.thread_links()
+        links, own = store.thread_links(), store.autopilot_links()
         for tid, t in threads.items():
             if tid in rows or tid not in last:
                 continue
             st = last[tid]
-            state = ("waiting" if st == "waiting" else "running" if st in t3.ACTIVE
+            silent = now - (t["updated"] or now) > t3.SILENT
+            if st in t3.ACTIVE and not silent:
+                live.append(tid)
+            # an active run silent SILENT+ is stalled, as in agents(): autopilot skips both alike, pm fill counts only running
+            state = ("waiting" if st == "waiting" else ("stalled" if silent else "running") if st in t3.ACTIVE
                      else "failed" if st in t3.FAILED else "done" if st in t3.DONE else "unknown")
             rows[tid] = {"thread": tid, "state": state, "since": store.iso(t["updated"] or now),
                          "hc": hcs.get(tid), "task": t["title"],
                          "product": t3.thread_product(t, threads, roots, products),
-                         "project": t3.thread_project(tid, t, threads, roots, products, projects, links)}
+                         "project": t3.thread_project(tid, t, threads, roots, products, projects, links, own)}
+        for r in rows.values():
+            r.setdefault("workers_running", 0)
+        for tid in live:
+            for anc in t3.thread_ancestors(tid, threads):  # never tid itself
+                if anc in rows:
+                    rows[anc]["workers_running"] += 1
     return rows
 
 
@@ -109,14 +160,20 @@ def deliverable(thread, forced=False):
     if not drivable(thread) or cfg.get("paused") or not any(e.get("enabled") and e.get("thread") == thread
                                     for e in cfg.get("projects", {}).values()):
         return False
+    from . import effort
+    for pid, e in cfg.get("projects", {}).items():
+        if e.get("enabled") and e.get("thread") == thread:
+            if effort.is_paused(pid) and not forced:
+                return False
     try:
         rows = agent_rows(store.products(), store.projects())
     except Exception:
         return None
-    state = (rows.get(thread) or {}).get("state")
+    row = rows.get(thread) or {}
+    state = row.get("state")
     if state == "done" and thread not in open_inbox_threads():
-        return True
-    return forced and state in ("done", "waiting")
+        return not row.get("workers_running")
+    return forced and state in ("done", "waiting") and not row.get("workers_running")
 
 
 def open_inbox_threads(threads=None):
@@ -158,6 +215,8 @@ def _parse(s):
 
 
 def _due(entry, now):
+    if entry.get("every_hours", DEFAULT_EVERY) == 0:  # timer off
+        return False
     last = entry.get("last_nudge_at")
     if not last:
         return True
@@ -171,7 +230,7 @@ def _nudged_today(entry, now):
     return (entry.get("nudged_on") or {}).get(now.date().isoformat(), 0)
 
 
-def _record(entry, result, now):
+def _record(entry, result, now, project=None):
     """Append one history entry, but never two of the same non-nudge result in a row ("nudged" is
     always appended). A nudge also bumps the daily counter `nudged_on` (today's and yesterday's
     keys only) and the last nudge time."""
@@ -181,6 +240,7 @@ def _record(entry, result, now):
         hist[-1]["at"] = store.iso(now)              # last time: shows how long it has been stuck
         return
     hist.append({"at": store.iso(now), "result": result})
+    store.emit("nudge", project=project, thread=entry.get("thread"), result=result)
     del hist[:-HISTORY_MAX]
     if result == "nudged":
         entry["last_nudge_at"] = hist[-1]["at"]
@@ -193,10 +253,87 @@ def _record(entry, result, now):
                 del nudged[day]
 
 
-def _finish(entry, result, dry, now):
-    if not dry:
-        _record(entry, result, now)
-    return result
+def _closed(proj):
+    return bool(proj and proj.get("closedAt"))
+
+
+def _parked(proj):
+    return bool(proj and proj.get("parked"))
+
+
+def make_entry(thread, goal="", every_hours=DEFAULT_EVERY, enabled=True,
+               max_per_day=DEFAULT_MAX_PER_DAY, events=None, workers=1,
+               goal_source="cli", goal_status="set", asked_at=None):
+    """Build one autopilot project entry; shared by `factory autopilot add` and auto-enrol."""
+    ev = events_of({"events": events}) if events is not None else events_of({})
+    entry = {
+        "thread": thread,
+        "goal": goal,
+        "every_hours": every_hours,
+        "enabled": enabled,
+        "max_per_day": max_per_day,
+        "events": ev,
+        "workers": workers,
+        "goal_source": goal_source,
+        "last_nudge_at": None,
+        "history": [],
+    }
+    if goal_status:
+        entry["goal_status"] = goal_status
+    if asked_at:
+        entry["asked_at"] = asked_at
+    return entry
+
+
+PICK_STATES = ("running", "waiting", "done")  # failed, stalled and unknown sessions are not worth driving
+
+
+def _pick_thread(cfg, pid, agents, now):
+    """Newest top-level T3 thread linked to pid, active within t3.DONE_WINDOW and not driving another project, or None."""
+    cands = [
+        (row.get("since") or "", tid)
+        for tid, row in agents.items()
+        if row.get("project") == pid
+        and drivable(tid)
+        and row.get("state") in PICK_STATES
+        and row.get("since") and now - _parse(row["since"]) < t3.DONE_WINDOW
+        and not thread_taken(cfg, tid, pid)
+    ]
+    return max(cands)[1] if cands else None
+
+
+def _goal(proj):
+    name = proj.get("name") or proj.get("id")
+    if proj.get("kind", "build") == "build":
+        return f"{name}: every plan unit merged through the review loop"
+    return f"{name}: the next item on the project's next list done, and the dashboard kept true"
+
+
+def _enrol(cfg, projects, agents, dry, only, now):
+    """Auto-enrol every open project without an autopilot entry yet, except ones removed with `autopilot remove`.
+    Returns (status lines, enrolled ids)."""
+    lines, enrolled = [], set()
+    projs = cfg.setdefault("projects", {})
+    removed = set(cfg.get("removed") or [])
+    for proj in sorted(projects, key=lambda p: p.get("id") or ""):
+        pid = proj.get("id")
+        if not pid or (only and pid != only) or pid in projs or pid in removed or _closed(proj) or _parked(proj):
+            continue
+        thread = _pick_thread(cfg, pid, agents, now)
+        if not thread:
+            lines.append(f"skipped {pid} no agent thread")
+            continue
+        enrolled.add(pid)
+        projs[pid] = make_entry(
+            thread,
+            goal=_goal(proj),
+            every_hours=DEFAULT_EVERY,
+            enabled=True,
+            events={k: True for k in EVENTS},
+            goal_source="auto",
+        )
+        lines.append(f"{'would enrol' if dry else 'enrolled'} {pid} {thread}")
+    return lines, enrolled
 
 
 def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting=False):
@@ -206,30 +343,196 @@ def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting
     effect (relay enqueue) outside store.lock(), because the relay takes its own lock.
     """
     entry = cfg["projects"][pid]
-    if require_due and not _due(entry, now):
+
+    def fin(result):
+        if not dry:
+            _record(entry, result, now, pid)
+        return result
+
+    if require_due and not _due(entry, now) and not pending(entry):
         return "not due", None
+    if entry.get("goal_status") == "asked":
+        return fin("skipped waiting for goal"), None
     proj = next((p for p in store.projects() if p.get("id") == pid), None)
-    if proj and proj.get("closedAt"):
-        return _finish(entry, "skipped project closed", dry, now), None
+    if _closed(proj):
+        return fin("skipped project closed"), None
+    if _parked(proj):
+        return fin("skipped parked"), None
+    from . import effort
+    if effort.is_paused(pid):
+        return fin("skipped paused in effort dial"), None
     thread = entry.get("thread")
     if thread and not drivable(thread):
-        return _finish(entry, NOT_DRIVABLE_SKIP, dry, now), None
+        return fin(NOT_DRIVABLE_SKIP), None
     if not thread or thread not in agents:
-        return _finish(entry, "skipped thread gone", dry, now), None
+        return fin("skipped thread gone"), None
+    if not entry.get("goal"):
+        return fin("skipped no goal set"), None
     state = agents[thread]["state"]
     waiting = state == "waiting" or thread in inbox_threads
     if waiting and not allow_waiting:
-        return _finish(entry, waiting_result(inbox_threads.get(thread)), dry, now), None
+        return fin(waiting_result(inbox_threads.get(thread))), None
     if state in SKIP and state != "waiting":
-        return _finish(entry, SKIP[state], dry, now), None
+        return fin(SKIP[state]), None
     if state not in ("done", "waiting"):
-        return _finish(entry, "skipped working", dry, now), None
+        return fin("skipped working"), None
+    if agents[thread].get("workers_running"):
+        return fin("skipped workers running"), None
     if (_nudged_today(entry, now) >= entry.get("max_per_day", DEFAULT_MAX_PER_DAY)
             or sum(_nudged_today(e, now) for e in cfg["projects"].values()) >= cfg.get("daily_cap", DEFAULT_DAILY_CAP)):
-        return _finish(entry, "skipped cap", dry, now), None
+        return fin("skipped cap"), None
     if _undelivered(thread):
-        return _finish(entry, "skipped earlier nudge not delivered yet", dry, now), None
-    return _finish(entry, "nudged", dry, now), (None if dry else "nudge")
+        return fin("skipped earlier nudge not delivered yet"), None
+    return fin("nudged"), (None if dry else "nudge")
+
+
+# ---------- PR events ----------
+
+def pr_keys(pid, products, projects):
+    """The project's PR keys (owner/repo#N), newest number first."""
+    proj = next((p for p in projects if p.get("id") == pid), None) or {}
+    repo = (((products or {}).get(proj.get("product")) or {}).get("repos") or [None])[0]
+    keys = set()
+    for ref in proj.get("prs", []):
+        try:
+            keys.add(sources.pr_key(ref, repo))
+        except store.FactoryError:
+            pass  # a bad reference is the plan's problem, not an event
+    return sorted(keys, key=lambda k: int(k.rsplit("#", 1)[1]), reverse=True)
+
+
+def linked_pr(keys):
+    """(key, gh JSON) of the newest open PR, else the most recently merged one, else None.
+    Reads at most PR_LOOKBACK PRs. A gh failure raises FactoryError (GitHub unreachable)."""
+    merged = None
+    for k in keys[:PR_LOOKBACK]:
+        repo, n = k.split("#")
+        pr = sources.gh_json("pr", "view", n, "--repo", repo, "--json", PR_FIELDS)
+        if pr.get("state") == "OPEN":
+            return k, pr
+        if pr.get("state") == "MERGED" and (merged is None or (pr.get("mergedAt") or "") > (merged[1].get("mergedAt") or "")):
+            merged = (k, pr)
+    return merged
+
+
+def pr_state(key, pr):
+    """What the three events compare: merged?, CI (none / pending / pass / fail), newest change request."""
+    checks = pr.get("statusCheckRollup") or []
+    bad = [c for c in checks if (c.get("conclusion") or c.get("state") or "") in sources.BAD]
+    rest = [c for c in checks if c not in bad]
+    ci = "none" if not checks else "pending" if sources.ci_of(rest) == "run" else "fail" if bad else "pass"
+    asked = sorted((r for r in pr.get("reviews") or [] if r.get("state") == "CHANGES_REQUESTED"),
+                   key=lambda r: r.get("submittedAt") or "")
+    return {"pr": key, "merged": pr.get("state") == "MERGED", "ci": ci, "sha": (pr.get("headRefOid") or "")[:7],
+            "failed": [c.get("name") or c.get("context") or "check" for c in bad],
+            "review": asked[-1] if asked else None}
+
+
+def review_comments(review_id):
+    """Comment count of one review (one extra call, only when a new change request shows up), or None."""
+    try:
+        out = sources.gh_json("api", "graphql", "-f", f"id={review_id}", "-f",
+                              "query=query($id:ID!){node(id:$id){... on PullRequestReview{comments{totalCount}}}}")
+        return out["data"]["node"]["comments"]["totalCount"]
+    except (store.FactoryError, KeyError, TypeError, ValueError):
+        return None
+
+
+def _plural(n, word):
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def _newer(key, old):
+    """True when key is a later PR of the same repo than old (a newly opened PR, not a fallback)."""
+    (r1, n1), (r2, n2) = key.rsplit("#", 1), (old or "#0").rsplit("#", 1)
+    return r1 == r2 and int(n1) > int(n2)
+
+
+def detect(seen, st):
+    """(new seen, events) for a PR state against the last one saved. The very first look only records it
+    (no wake for what was there before events were turned on). When the linked PR changes, the last state
+    of the PR it was watching (st["prev"]) is compared first, so its merge still wakes; then a newer PR
+    is compared with a blank state (its first CI result or change request wakes) and a fallback to an
+    older PR is only recorded. Each event is {type, short, text}."""
+    n = st["pr"].rsplit("#", 1)[1]
+    ci = "pending" if st["ci"] == "pending" else f"{st['ci']}:{st['sha']}"  # a new push is a new CI result
+    rid, rat = (st["review"] or {}).get("id"), (st["review"] or {}).get("submittedAt") or ""
+    new = {"pr": st["pr"], "ci": ci, "merged": st["merged"], "reviewId": rid, "reviewAt": rat}
+    if not seen:
+        return new, []
+    out = []
+    if seen.get("pr") != st["pr"]:
+        prev = st.get("prev")
+        if prev and prev["pr"] == seen.get("pr"):
+            out = detect(seen, prev)[1]
+        if seen.get("pr") and not _newer(st["pr"], seen["pr"]):
+            return new, out
+        seen = {"pr": st["pr"]}
+    if st["ci"] in ("pass", "fail") and ci != seen.get("ci"):
+        text = (f"CI finished on #{n}: {_plural(len(st['failed']), 'check')} failed ({', '.join(st['failed'])}). Fix them and continue."
+                if st["ci"] == "fail" else f"CI finished on #{n}: all checks passed. Continue with the next step.")
+        out.append({"type": "ci", "short": f"CI finished on #{n}", "text": text})
+    if rid and rid != seen.get("reviewId") and rat > (seen.get("reviewAt") or ""):  # a dismissed newer one never revives an older one
+        c = st.get("review_comments")
+        asked = f"Review on #{n} asked for changes" + (f": {_plural(c, 'comment')}" if c is not None else "")
+        out.append({"type": "review", "short": f"Review on #{n} asked for changes", "text": asked + ". Address them."})
+    if st["merged"] and not seen.get("merged"):
+        out.append({"type": "merged", "short": f"#{n} merged", "text": f"#{n} merged. Continue with the next step of the plan."})
+    return new, out
+
+
+DOWN = "down"  # observe() could not read this project's PR
+
+
+def observe(cfg, products, projects, only=None):
+    """{pid: PR state, None when no PR is linked, or DOWN}. One gh read per linked PR, for the enabled
+    projects with an event on. A failed read pauses events for that project only."""
+    states = {}
+    for pid, e in sorted(cfg.get("projects", {}).items()):
+        on = events_of(e)
+        if (only and pid != only) or not e.get("enabled", True) or not any(on.values()):
+            continue
+        try:
+            hit = linked_pr(pr_keys(pid, products, projects))
+            st = states[pid] = pr_state(*hit) if hit else None
+            seen = e.get("seen") or {}
+            if st and on["review"] and st["review"] and seen and st["review"].get("id") != seen.get("reviewId"):
+                st["review_comments"] = review_comments(st["review"]["id"])
+            if st and seen.get("pr") and seen["pr"] != st["pr"]:  # the linked PR changed: read the one we watched once more
+                try:
+                    repo, n = seen["pr"].split("#")
+                    st["prev"] = pr_state(seen["pr"], sources.gh_json("pr", "view", n, "--repo", repo, "--json", PR_FIELDS))
+                except (store.FactoryError, ValueError, AttributeError, TypeError, KeyError):
+                    pass  # an old PR gone for good must never block the new one: its last events are skipped
+        except (store.FactoryError, ValueError, AttributeError, TypeError, KeyError):  # gh down or an odd reply
+            states[pid] = DOWN
+    return states
+
+
+def _watch(entry, pid, states, now, dry=False):
+    """Compare the observed PR with entry["seen"]; each wanted event goes to entry["held"] until a nudge
+    delivers it. GitHub down: say so once in the history and keep the timer going."""
+    on = events_of(entry)
+    if not any(on.values()):
+        return
+    if pid not in states:
+        return
+    if states[pid] == DOWN:
+        if not entry.get("gh_down") and not dry:  # once per outage, not every run
+            _record(entry, GH_DOWN, now, pid)
+        entry["gh_down"] = True
+        return
+    entry.pop("gh_down", None)
+    entry["checked_at"] = store.iso(now)
+    if states[pid] is None:
+        entry.setdefault("seen", {"pr": None})  # so the first PR linked later is compared with a blank state
+        return
+    entry["seen"], found = detect(entry.get("seen"), states[pid])
+    for ev in found:
+        if on[ev["type"]]:
+            entry.setdefault("held", []).append({"at": store.iso(now), "type": ev["type"], "pr": states[pid]["pr"], "text": ev["text"]})
+            if not dry:
+                _record(entry, "event: " + ev["short"], now, pid)
 
 
 def _undelivered(thread):
@@ -240,29 +543,116 @@ def _undelivered(thread):
 
 
 def every_error(v):
-    """The one rule for an interval, shared by the CLI and the page."""
-    if type(v) is not int or v not in EVERY_CHOICES:
-        return f"every_hours must be one of {', '.join(map(str, EVERY_CHOICES))}"
+    """The one rule for an interval, shared by the CLI and the page. 0 = timer off."""
+    if type(v) is not int or (v and v not in EVERY_CHOICES):
+        return f"every_hours must be one of 0 (timer off), {', '.join(map(str, EVERY_CHOICES))}"
     return None
 
 
+def events_of(entry):
+    """{ci, merged, review: bool}; a config saved before events existed has them all off."""
+    on = entry.get("events") if isinstance(entry.get("events"), dict) else {}
+    return {k: on.get(k) is True for k in EVENTS}
+
+
+def events_error(v):
+    """The one rule for an events patch ({ci, merged, review} booleans), shared by the page routes."""
+    if not isinstance(v, dict) or set(v) - set(EVENTS) or not all(isinstance(x, bool) for x in v.values()):
+        return "events must be {ci, merged, review} booleans"
+    return None
+
+
+def wake_error(every, events):
+    """A project must wake on something: the timer or at least one event."""
+    return None if every or any(events.values()) else NO_WAKE
+
+
 def _source(entry):
-    return "the CLI" if entry.get("goal_source") == "cli" else "the dashboard"
+    return {"cli": "the CLI", "auto": "auto-enrolment"}.get(entry.get("goal_source"), "the dashboard")
+
+
+def pending(entry):
+    """Held events not yet sent with a nudge."""
+    return [h for h in entry.get("held") or [] if not h.get("nudge")]
+
+
+def settle(entry):
+    """Held events sent with a nudge carry its text in "nudge" until the outbox shows how it ended:
+    delivered (or no longer in the outbox) drops them, stale or failed puts them back on hold, so the relay
+    giving up on a nudge never loses its events."""
+    last = {it.get("raw"): it.get("state") for it in relay.load_outbox()
+            if it.get("kind") == "autopilot" and it.get("thread") == entry.get("thread")}  # the newest item wins
+    keep = []
+    for h in entry.get("held") or []:
+        if h.get("nudge"):
+            st = last.get(h["nudge"])
+            if st in ("stale", "failed"):
+                h.pop("nudge")
+            elif st not in ("queued", "sending", "sent"):  # sent = posted, not yet confirmed in the session
+                continue
+        keep.append(h)
+    if keep:
+        entry["held"] = keep
+    else:
+        entry.pop("held", None)
+
+
+def event_nudge_text(held, goal, workers=1, reviewer=None):
+    """One nudge listing every held event, oldest first."""
+    rev_clause = [f"Assigned reviewer for this project is {reviewer}."] if reviewer and reviewer.lower() != "you" else []
+    return " ".join([h["text"] for h in held] + rev_clause + ([GATE.strip()] if touches_sensitive(goal) else [])
+                    + ([WORKERS.format(n=workers).strip()] if workers > 1 else []))
 
 
 def _queue(action, entry, pid, nudges, forced=False):
     if action == "nudge":
-        nudges.append((entry["thread"], nudge_text(entry.get("goal", ""), pid, _source(entry)), forced))
+        from . import effort
+        workers = effort.project_workers(pid) or entry.get("workers", 1)
+        rev = effort.project_reviewer(pid)
+        rev_name = rev.get("name") if rev else None
+        held = pending(entry)
+        text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
+        for h in held:
+            h["nudge"] = text  # kept until settle() sees how the nudge ended
+        nudges.append((entry["thread"], text, forced, pid))
 
 
-def _apply(nudges):
-    """Side effects after store.lock() is released (the relay takes its own lock)."""
-    for thread, text, forced in nudges:
-        relay.enqueue_message(thread, text, kind="autopilot", label="forced" if forced else None)
+def _apply(nudges, now):
+    """Side effects after store.lock() is released (the relay takes its own lock). A nudge the outbox
+    refused puts its events back on hold and gives back its daily slot. Returns {pid: error} of those."""
+    failed = {}
+    for thread, text, forced, pid in nudges:
+        try:
+            runner.get().send(thread, text, kind="autopilot", label="forced" if forced else None)
+        except Exception as e:
+            failed[pid] = str(e)
+            with store.lock():
+                cfg = store.autopilot()
+                entry = cfg.get("projects", {}).get(pid)
+                if entry is not None:
+                    for h in entry.get("held") or []:
+                        if h.get("nudge") == text:
+                            h.pop("nudge")
+                    day = now.date().isoformat()
+                    if entry.get("nudged_on", {}).get(day):
+                        entry["nudged_on"][day] -= 1
+                    _record(entry, f"not queued: {e}", now, pid)
+                    store.save_autopilot(cfg)
+    return failed
 
 
 def run(dry=False, only=None, now=None):
-    """The `factory autopilot run` core. Returns (summary dict, one-line-per-project text)."""
+    """The `factory autopilot run` core. Returns (summary dict, one-line-per-project text). Two runs never
+    overlap: the second would save a PR state older than the first one's and wake twice."""
+    if dry:
+        return _run(dry, only, now)
+    with store.lock(".autopilot-run.lock", wait=False) as got:
+        if not got:
+            return {"paused": False, "results": {}}, "another autopilot run is in progress: this one does nothing"
+        return _run(dry, only, now)
+
+
+def _run(dry, only, now):
     now = now or datetime.now(timezone.utc)
     products, projects = store.products(), store.projects()
     try:
@@ -272,16 +662,31 @@ def run(dry=False, only=None, now=None):
         agents, t3_error = {}, (str(e).splitlines()[0] if str(e) else type(e).__name__)
     inbox_threads = open_inbox_threads()
     nudges, results = [], {}
+    peek = store.autopilot()  # the PR reads run outside the lock (gh is slow)
+    if not dry and not peek.get("paused"):
+        try:
+            feature.advance_all(project=only)
+        except Exception as e:
+            sys.stderr.write(f"feature advance error: {e}\n")
+    states = {} if peek.get("paused") else observe(peek, products, projects, only)
     with store.lock():
         cfg = store.autopilot()
         if cfg.get("paused"):
             return {"paused": True, "results": {}}, "autopilot is paused: run does nothing"
-        for pid in sorted(cfg.get("projects", {})):
-            if only and pid != only:
+        orig_cfg = None if dry else copy.deepcopy(cfg)
+        if dry:
+            cfg = copy.deepcopy(cfg)  # a dry run changes nothing, not even what it saw
+        enrol_lines, enrolled = ([], set()) if t3_error else _enrol(cfg, projects, agents, dry, only, now)
+        # hand-set entries first, so auto-enrolled ones never take the shared daily cap from them; a project
+        # enrolled this run waits for the next one (no burst of nudges on the first run)
+        for pid in sorted(cfg.get("projects", {}), key=lambda k: (cfg["projects"][k].get("goal_source") == "auto", k)):
+            if (only and pid != only) or pid in enrolled:
                 continue
             entry = cfg["projects"][pid]
             if not entry.get("enabled", True):
                 continue
+            settle(entry)
+            _watch(entry, pid, states, now, dry)
             if t3_error:
                 results[pid] = "T3 unreadable"
                 continue
@@ -290,9 +695,12 @@ def run(dry=False, only=None, now=None):
                 continue
             results[pid] = res
             _queue(action, entry, pid, nudges)
-        store.save_autopilot(cfg)
-    _apply(nudges)
-    out = "\n".join(f"{pid}\t{res}" for pid, res in sorted(results.items())) or "no projects on autopilot"
+        if not dry and cfg != orig_cfg:
+            store.save_autopilot(cfg)
+    for pid, err in _apply(nudges, now).items():
+        results[pid] = f"not queued: {err}"
+    lines = enrol_lines + [f"{pid}\t{res}" for pid, res in sorted(results.items())]
+    out = "\n".join(lines) or "no projects on autopilot"
     return {"paused": False, "results": results}, out
 
 
@@ -317,10 +725,13 @@ def nudge_project(pid, now=None, allow_waiting=False):
             raise store.FactoryError(f"project {pid!r} is not on autopilot (see: factory autopilot list)")
         if not entry.get("enabled", True):
             return {"result": "skipped: autopilot off for this project", "delivered": False}
+        settle(entry)
         res, action = decide(cfg, pid, now, agents, inbox_threads, dry=False, require_due=False,
                              allow_waiting=allow_waiting)
         _queue(action, entry, pid, nudges, forced=allow_waiting)
         store.save_autopilot(cfg)
-    _apply(nudges)
+    failed = _apply(nudges, now)
+    if pid in failed:
+        return {"result": f"the outbox refused it ({failed[pid]})", "delivered": False}
     relay.trigger_delivery_async()
     return {"result": res, "delivered": action == "nudge", "waitingOn": inbox_threads.get(entry.get("thread"), [])}

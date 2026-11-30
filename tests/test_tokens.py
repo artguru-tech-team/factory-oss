@@ -662,5 +662,147 @@ class TokenHistoryAndAgentsTest(unittest.TestCase):
             self.assertEqual(sum(b["total"] for b in h24["bars"]), h24["tot"])
 
 
+class ProjectCostsTest(unittest.TestCase):
+    def test_format_token_volume(self):
+        self.assertEqual(tokens.format_token_volume(0), "0")
+        self.assertEqual(tokens.format_token_volume(500), "500")
+        self.assertEqual(tokens.format_token_volume(1500), "1.5K")
+        self.assertEqual(tokens.format_token_volume(50000), "50K")
+        self.assertEqual(tokens.format_token_volume(6200000), "6.2M")
+        self.assertEqual(tokens.format_token_volume(25000000), "25M")
+        self.assertEqual(tokens.format_token_volume(1400000000), "1.4B")
+
+    def test_compute_project_costs_normal(self):
+        projects = [
+            {
+                "id": "proj-auth",
+                "name": "Auth Service",
+                "kind": "build",
+                "prs": ["repo#101", "repo#102"],
+                "phases": [
+                    {"name": "Phase 1", "merged": 2, "total": 3, "prs": [["repo#101", 1], ["repo#102", 1]]},
+                ],
+            },
+            {
+                "id": "proj-billing",
+                "name": "Billing Service",
+                "kind": "build",
+                "prs": ["repo#201"],
+                "phases": [
+                    {"name": "Phase 1", "merged": 1, "total": 2, "prs": [["repo#201", 1]]},
+                ],
+            },
+        ]
+        events = [
+            {"session_id": "ses-a1", "total": 1_000_000, "cost": 10.00},
+            {"session_id": "ses-a2", "total": 500_000, "cost": 5.00},
+            {"session_id": "ses-b1", "total": 2_000_000, "cost": 20.00},
+            {"session_id": "ses-orphan", "total": 100_000, "cost": 1.00},
+        ]
+        session_to_thread = {
+            "ses-a1": {"thread": "t1", "project": "proj-auth"},
+            "ses-a2": {"thread": "t2", "project": "proj-auth"},
+            "ses-b1": {"thread": "t3", "project": "proj-billing"},
+        }
+        merged_prs = {
+            "repo#101": "Merged",
+            "repo#102": "Merged",
+            "repo#201": "Open",
+        }
+        autopilot_cfg = {
+            "projects": {
+                "proj-auth": {"goal": "ship auth", "history": [{"result": "done"}]},
+                "proj-billing": {"goal": "ship billing", "history": [{"result": "nudged"}]},
+            }
+        }
+
+        res = tokens.compute_project_costs(
+            projects,
+            events=events,
+            session_to_thread=session_to_thread,
+            merged_prs_map=merged_prs,
+            autopilot_cfg=autopilot_cfg,
+        )
+
+        p_map = {p["id"]: p for p in res["projects"]}
+        self.assertIn("proj-auth", p_map)
+        self.assertIn("proj-billing", p_map)
+
+        pa = p_map["proj-auth"]
+        self.assertEqual(pa["tokens"], 1_500_000)
+        self.assertEqual(pa["tokensFormatted"], "1.5M")
+        self.assertEqual(pa["costUsd"], 15.00)
+        self.assertEqual(pa["costEur"], round(15.00 * tokens.EUR_USD_RATE, 2))
+        self.assertEqual(pa["completedUnits"], 2)
+        self.assertEqual(pa["totalUnits"], 3)
+        self.assertEqual(pa["units"], "2 / 3")
+        self.assertEqual(pa["mergedPrs"], 2)
+        self.assertEqual(pa["completedGoals"], 1)
+        self.assertEqual(pa["costPerMergedPr"], 7.50)  # 15.00 / 2
+        self.assertEqual(pa["costPerUnit"], 7.50)      # 15.00 / 2
+        self.assertEqual(pa["costPerGoal"], 15.00)     # 15.00 / 1
+
+        pb = p_map["proj-billing"]
+        self.assertEqual(pb["tokens"], 2_000_000)
+        self.assertEqual(pb["costUsd"], 20.00)
+        self.assertEqual(pb["completedUnits"], 1)
+        self.assertEqual(pb["mergedPrs"], 0)  # repo#201 is Open
+        self.assertEqual(pb["completedGoals"], 0)
+        self.assertIsNone(pb["costPerMergedPr"])
+        self.assertEqual(pb["costPerUnit"], 20.00)
+        self.assertIsNone(pb["costPerGoal"])
+
+        # Summary verification
+        s = res["summary"]
+        self.assertEqual(s["totalTokens"], 3_500_000)
+        self.assertEqual(s["totalCostUsd"], 35.00)
+        self.assertEqual(s["totalMergedPrs"], 2)
+        self.assertEqual(s["totalCompletedUnits"], 3)
+        self.assertEqual(s["totalCompletedGoals"], 1)
+        self.assertEqual(s["costPerMergedPr"], 17.50)   # 35.00 / 2
+        self.assertEqual(s["costPerUnit"], round(35.00 / 3, 2))  # 11.67
+        self.assertEqual(s["costPerGoal"], 35.00)       # 35.00 / 1
+
+    def test_compute_project_costs_zero_and_missing_edge_cases(self):
+        projects = [
+            {
+                "id": "proj-empty",
+                "name": "Empty Project",
+                "kind": "build",
+                "phases": [],
+            },
+            {
+                "id": "proj-closed",
+                "name": "Closed Project",
+                "kind": "build",
+                "closedAt": "2026-11-20T10:00:00Z",
+                "phases": [{"name": "P1", "merged": 0, "total": 0}],
+            },
+        ]
+        autopilot_cfg = {
+            "projects": {
+                "proj-closed": {"goal": "closed goal met", "history": []},
+            }
+        }
+        res = tokens.compute_project_costs(
+            projects,
+            events=[],
+            session_to_thread={},
+            merged_prs_map={},
+            autopilot_cfg=autopilot_cfg,
+        )
+        p_map = {p["id"]: p for p in res["projects"]}
+        pe = p_map["proj-empty"]
+        self.assertEqual(pe["tokens"], 0)
+        self.assertIsNone(pe["costUsd"])
+        self.assertIsNone(pe["costPerMergedPr"])
+        self.assertIsNone(pe["costPerUnit"])
+        self.assertIsNone(pe["costPerGoal"])
+
+        pc = p_map["proj-closed"]
+        self.assertEqual(pc["completedGoals"], 1)  # closed project with goal
+
+
+
 if __name__ == "__main__":
     unittest.main()

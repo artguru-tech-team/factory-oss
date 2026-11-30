@@ -30,8 +30,7 @@ try {
     const errors = [];
     page.on("console", m => { if (m.type() === "error" && !m.text().includes("Content Security Policy")) errors.push(m.text()); });
     page.on("pageerror", e => errors.push(e.message));
-    await page.goto(info.url + "#/bk/automation", { waitUntil: "networkidle" });
-    await page.click('[data-autotab="supervisor"]');
+    await page.goto(info.url + "#/bk/agents/supervisor", { waitUntil: "networkidle" });
     await page.waitForSelector("[data-sv-card]");
     const w = viewport.width;
     const text = () => page.locator("body").innerText();
@@ -47,6 +46,9 @@ try {
     check(quoted.includes("<i>quoted</i>") && quoted.includes("1 of 2 in 24 h"), `${w}: title escaped, dispatch budget shown: ${quoted}`);
     let t = await text();
     check(/ALIVE/.test(t) && /last run \d\d:\d\d UTC \(5 min ago\)/.test(t) && /next \d\d:\d\d UTC/.test(t), `${w}: header line`);
+    await page.evaluate(() => { DATA.supervisor._lr = DATA.supervisor.lastRun; DATA.supervisor.lastRun = new Date(Date.now() - 32 * 6e4).toISOString(); render(); });
+    check(/next due now/.test(await text()), `${w}: alive past the 30-min mark says due now, not a past time`);
+    await page.evaluate(() => { DATA.supervisor.lastRun = DATA.supervisor._lr; render(); });
     check(t.includes("Dry run: nothing is sent") && t.includes("factory config set supervisor.live true"), `${w}: dry-run badge`);
     check(t.includes("4 open") && t.includes("6 total"), `${w}: counts`);
     check(!t.includes("factory supervise mute"), `${w}: cards start collapsed`);
@@ -55,6 +57,7 @@ try {
     await diskCard().click();
     t = await text();
     check(t.includes("factory supervise mute vps:disk --hours 24") && t.includes("factory supervise false-alarm vps:disk") && /Status open/.test(t), `${w}: expanded CLI lines and status`);
+    check(!t.includes("Would send"), `${w}: a finding with no message shows no message block`);
     check(await diskCard().getAttribute("aria-expanded") === "true", `${w}: aria-expanded`);
     await page.locator(".sv-detail pre").click();
     check((await text()).includes("factory supervise mute"), `${w}: clicking the commands (to copy them) keeps the card open`);
@@ -68,6 +71,15 @@ try {
     check(!(await text()).includes("factory supervise mute"), `${w}: Space collapses it`);
     await page.locator("[data-sv-card]", { hasText: "quoted" }).click();
     check((await text()).includes(`factory supervise mute 'acme:"q"<x>' --hours 24`), `${w}: a signature with quotes expands, escaped and shell-quoted`);
+    t = await text();
+    check(t.includes("Not sent (the action failed)") && t.includes("Product: acme\n<b>develop-fix</b>"), `${w}: a failed action's message, escaped, lines kept, labelled by its outcome`);
+    const setState = st => page.evaluate(st => { DATA.supervisor.findings.find(f => f.message).messageState = st; render(); }, st);
+    await setState("sent");
+    check((await text()).includes("Sent\n") && !(await text()).includes("Would send"), `${w}: a sent message says Sent`);
+    await setState("would");
+    await page.evaluate(() => { DATA.supervisor.live = true; render(); });
+    check((await text()).includes("Would send (dry run)"), `${w}: a dry-run message keeps its label after live is turned on`);
+    await page.evaluate(() => { DATA.supervisor.live = false; render(); });
     await page.locator("[data-sv-card]", { hasText: "quoted" }).click({ position: { x: 5, y: 5 } });
     await page.evaluate(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector("h2")); getSelection().removeAllRanges(); getSelection().addRange(r); });
     await diskCard().focus();
@@ -86,6 +98,13 @@ try {
 
     t = await text();
     check(/chatscan/.test(t) && /digest/.test(t) && /\blate\b/.test(t), `${w}: job table`);
+    check(t.includes("Job runs") && t.includes("factory job run"), `${w}: job runs table with its note`);
+    const jrow = await page.locator("tr", { hasText: "fixlane-collect" }).innerText();
+    check(jrow.includes("failing") && jrow.includes("3"), `${w}: a 3-fail streak row reads failing: ${jrow}`);
+    const orow = await page.locator("tr", { hasText: "release" }).innerText();
+    check(orow.includes("late") && orow.includes("4440 min"), `${w}: a missed-window row reads late with its window: ${orow}`);
+    check(t.includes("never ended") && t.includes("public-boot"), `${w}: a boot job that never ended shows it`);
+    check(await page.locator("tr", { hasText: "build" }).innerText().then(x => /\bok\b/.test(x) && x.includes("20 min")), `${w}: a healthy run row reads ok with its window`);
     check(t.includes("Project health") && t.includes("disagree") && t.includes("at risk"), `${w}: health table with disagree`);
     check(await page.locator("tr", { hasText: "web" }).innerText().then(x => !x.includes("disagree")), `${w}: agreeing row not flagged`);
     check(t.includes("92.1%") && t.includes("55%") && t.includes("arrive with the infra agent"), `${w}: VPS block`);
