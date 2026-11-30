@@ -406,11 +406,19 @@ def pm_redate(a):
 
 
 def pm_fit(a):
+    if a.plans:
+        text = fit.plans()
+        return {"plans": text}, text
     r = fit.run(dry=a.dry_run)
     for w in r.get("warnings") or []:
         sys.stderr.write(f"warning: {w}\n")
     lines = [f"{p['id']}\t{p['product']}\t{p['why']}" for p in r["pairs"]]
     return r, "\n".join(lines) or "no conflicts found"
+
+
+def pm_fit_add(a):
+    r = fit.add_plan_pair(a.a, a.b, a.reason)
+    return r, f"ok: pair {r['id']} added"
 
 
 def pm_fit_dismiss(a):
@@ -3105,6 +3113,11 @@ def parser():
     p.add_argument("--at", help="the proposal's at, as `pm roadmaps` shows it (default: the stored one); another proposal since is refused")
     p = cmd(g, "fit", pm_fit, "check open build projects of each product for overlapping open PR files", write=True)
     p.add_argument("--dry-run", action="store_true", help="compute overlapping pairs without writing fit.json")
+    p.add_argument("--plans", action="store_true", help="print open build plans and current fit pairs without running the check")
+    p = cmd(g, "fit-add", pm_fit_add, "add a plan-reading conflict pair between two open build projects", write=True)
+    p.add_argument("a", help="first project id")
+    p.add_argument("b", help="second project id")
+    p.add_argument("--reason", required=True, help="one-sentence reason they clash in behaviour (max 300 chars)")
     p = cmd(g, "fit-dismiss", pm_fit_dismiss, "dismiss a fit check pair so it is not flagged again", write=True)
     p.add_argument("pair", help="pair id (e.g. proj-a:proj-b)")
     cmd(g, "fit-restore", pm_fit_restore, "restore all dismissed fit check pairs", write=True)
@@ -3805,7 +3818,7 @@ def parser():
 
 def log_write(a):
     """One `cli` event after a write command succeeded: its name and project id, never an argument value."""
-    if getattr(a, "dry_run", False) or getattr(a, "exit_code", 0):
+    if getattr(a, "dry_run", False) or getattr(a, "plans", False) or getattr(a, "exit_code", 0):
         return
     pid = getattr(a, "id", None) if a.cmdname.startswith("project ") else getattr(a, "project", None)
     store.emit("cli", cmd=a.cmdname, project=pid if isinstance(pid, str) and store.ID.match(pid) else None, ok=True)

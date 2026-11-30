@@ -2332,8 +2332,8 @@ function viewFit(prod){
   const skipped=f.skipped||[];
   const notes=(hubs.length?`<p class="fog" style="font-size:12px;margin:6px 0 0" ${Tf("A file 4 or more open features of one product change is shared plumbing, not a clash, so it does not pair them.")}>Shared by 4+ features, not paired: <span class="mono">${esc(hubs.slice(0,5).join(", "))}${hubs.length>5?` and ${hubs.length-5} more`:""}</span></p>`:"")
     +(skipped.length?`<p class="fog" style="font-size:12px;margin:4px 0 0">Skipped, GitHub does not know: ${esc(skipped.slice(0,3).join("; "))}</p>`:"");
-  const lede=`<p class="sprint-lede"><b>Fit check:</b> pairs of open features that change the same thing.${f.lastRun?` ${num(openCount,"Pairs in the selected scope not dismissed and not answered yet.")} to look at.`:""} Every Monday the PM compares the files each open feature's pull requests change and flags two that change the same file. You decide if it is real.${checkedStr} ${measuredLbl("open build projects and GitHub PR changed files")}</p>${notes}`;
-  if(!f.lastRun){
+  const lede=`<p class="sprint-lede"><b>Fit check:</b> pairs of open features that change the same thing.${f.lastRun||allPairs.length?` ${num(openCount,"Pairs in the selected scope not dismissed and not answered yet.")} to look at.`:""} Every Monday the PM compares the files each open feature's pull requests change and flags two that change the same file. You decide if it is real.${checkedStr} ${measuredLbl("open build projects and GitHub PR changed files")}</p>${notes}`;
+  if(!f.lastRun&&!allPairs.length){
     return lede+warn+`<div class="panel" style="margin-top:12px"><div class="empty" style="text-align:center;padding:32px 16px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--paper)">The weekly fit check has not run yet</h3><p class="fog" style="margin:0">Run <span class="mono">factory pm fit</span> or wait for Monday's scheduled check.</p></div></div>`;
   }
   if(!allPairs.length){
@@ -2350,7 +2350,12 @@ function viewFit(prod){
       :askedId
       ?`<a class="badge" href="${hrefOf(p.product,"inbox","waiting")}" data-sprint-inbox="${esc(askedId)}" data-sprint-prod="${esc(p.product)}" data-fit-asked="${esc(askedId)}" ${Tf(`Inbox Decision ${askedId} filed to reconcile these features. Opens it in the Inbox.`)}>Inbox ${esc(askedId)}</a><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`
       :`<button class="btn primary" type="button" data-fit-ask="${esc(p.id)}" ${busy?"disabled":""} ${T("File one Decision in the Inbox asking which plan changes so they stop clashing.")}>Ask agent to reconcile</button><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`;
-    return `<div class="pm-row fit-row" data-fit-pair="${esc(p.id)}"><div class="main"><div class="t"><a href="${cardHref(p.product,p.a)}" ${T("Open feature "+nameA)}>${esc(nameA)}</a> <span class="fog" aria-hidden="true">✕</span> <a href="${cardHref(p.product,p.b)}" ${T("Open feature "+nameB)}>${esc(nameB)}</a>${prodB}</div><div class="e why" ${Tf("Files changed by both features' open pull requests.")}>${esc(p.why)}</div></div><div class="pm-acts">${acts}</div></div>`;
+    const whyHtml=p.source==="plan"
+      ?`<div class="e why" ${Tf("Behaviour clash flagged by the PM agent from reading open plans.")}><span class="pm-tag">from plan reading</span>${esc(p.why)}</div>`
+      :p.source==="both"
+      ?`<div class="e why" ${Tf("Files changed by both features' open pull requests.")}>${esc(p.why)}</div><div class="e why" ${Tf("Behaviour clash flagged by the PM agent from reading open plans.")}><span class="pm-tag">from plan reading</span>${esc(p.reason||"")}</div>`
+      :`<div class="e why" ${Tf("Files changed by both features' open pull requests.")}>${esc(p.why)}</div>`;
+    return `<div class="pm-row fit-row" data-fit-pair="${esc(p.id)}"><div class="main"><div class="t"><a href="${cardHref(p.product,p.a)}" ${T("Open feature "+nameA)}>${esc(nameA)}</a> <span class="fog" aria-hidden="true">✕</span> <a href="${cardHref(p.product,p.b)}" ${T("Open feature "+nameB)}>${esc(nameB)}</a>${prodB}</div>${whyHtml}</div><div class="pm-acts">${acts}</div></div>`;
   }).join("");
   const footer=dismissed.size?`<div style="margin-top:10px;display:flex;justify-content:flex-end"><button class="btn sm" type="button" data-fit-restore ${fitBusy.has("restore")?"disabled":""} ${T("Restore dismissed conflict pairs so they appear again.")}>Restore dismissed</button></div>`:"";
   return lede+warn+`<div class="fit-list" style="margin-top:12px">${rows}</div>${footer}`;

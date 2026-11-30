@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import pm, build, cli, fit, serve, sources, store
+from factory import pm, build, cli, fit, relay, serve, sources, store
 from factory.store import FactoryError
 from tests import datasource_env
 
@@ -383,6 +383,180 @@ class FitStatefulTest(unittest.TestCase):
         with self.assertRaises(FactoryError):
             fit.ask("acme-a:acme-b", now=NOW)
         self.assertEqual(store.inbox()["items"], [])
+
+    def test_add_plan_pair_validations(self):
+        store.save_project(_build_proj("acme-done", product="acme", name="Done", merged=4, total=4))
+        store.save_project(_build_proj("acme-loop", product="acme", name="Loop", kind="loop"))
+
+        cases = [
+            ("missing", "acme-a", "unknown"),
+            ("acme-a", "missing", "unknown"),
+            ("acme-a", "acme-closed", "closed"),
+            ("acme-a", "acme-done", "done"),
+            ("acme-a", "acme-loop", "build"),
+            ("acme-a", "beta-a", "different products"),
+            ("acme-a", "acme-a", "itself"),
+            ("acme-a", "acme-b", "   "),
+            ("acme-a", "acme-b", "x" * 301),
+        ]
+        for a, b, reason in cases:
+            args = (a, b, "valid reason") if reason in ("unknown", "closed", "done", "build", "different products", "itself") else (a, b, reason)
+            with self.subTest(a=a, b=b, reason=len(reason)), self.assertRaises(FactoryError):
+                fit.add_plan_pair(*args, now=NOW)
+
+        # Dismissed pair refused until restored
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(now=NOW)
+        fit.dismiss("acme-a:acme-b")
+        with self.assertRaises(FactoryError) as ctx:
+            fit.add_plan_pair("acme-a", "acme-b", "Both mutate cart discounts", now=NOW)
+        self.assertIn("dismissed: restore it first", str(ctx.exception))
+
+        # Answered "Not a conflict" refused
+        fit.restore()
+        iid = fit.ask("acme-a:acme-b", now=NOW)["id"]
+        store.write("answers.json", {iid: {"choice": "d", "note": "", "at": store.iso(NOW)}})
+        with self.assertRaises(FactoryError) as ctx2:
+            fit.add_plan_pair("acme-a", "acme-b", "Both mutate cart discounts", now=NOW)
+        self.assertIn("answered not a conflict", str(ctx2.exception))
+
+    def test_state_rejects_bad_plan_pairs(self):
+        store.write(fit.FIT_REL, {"lastRun": None, "pairs": [], "dismissed": [], "asked": {}, "planPairs": []})
+        with self.assertRaises(FactoryError):
+            fit.state()
+        store.write(fit.FIT_REL, {"lastRun": None, "pairs": [], "dismissed": [], "asked": {}, "planPairs": {"a:b": "bad"}})
+        with self.assertRaises(FactoryError):
+            fit.state()
+
+    def test_plan_pair_immediate_survives_run_updates_closes_and_dismisses(self):
+        store.save_project(_build_proj("acme-c", product="acme", name="Cart tax", prs=[]))
+
+        # Added in reverse id order, stripped reason, visible in data() at once
+        added = fit.add_plan_pair("acme-c", "acme-a", "  Both rewrite checkout tax calculation  ", now=NOW)
+        self.assertEqual(added["id"], "acme-a:acme-c")
+        self.assertEqual(added["a"], "acme-a")
+        self.assertEqual(added["b"], "acme-c")
+        self.assertEqual(added["source"], "plan")
+        self.assertEqual(added["why"], "Both rewrite checkout tax calculation")
+        self.assertEqual(added["files"], [])
+        self.assertEqual(added["at"], "2026-11-30T08:15:00Z")
+
+        d = fit.data()
+        self.assertEqual([p["id"] for p in d["pairs"]], ["acme-a:acme-c"])
+        self.assertEqual(d["pairs"][0]["source"], "plan")
+
+        # Re-adding updates the reason without duplicating
+        fit.add_plan_pair("acme-a", "acme-c", "Updated tax conflict reason", now=NOW + timedelta(hours=1))
+        self.assertEqual(len(fit.data()["pairs"]), 1)
+        self.assertEqual(fit.data()["pairs"][0]["why"], "Updated tax conflict reason")
+
+        # Survives run() alongside file pair acme-a:acme-b
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            r = fit.run(now=NOW)
+        self.assertEqual([p["id"] for p in r["pairs"]], ["acme-a:acme-b", "acme-a:acme-c"])
+        self.assertEqual(r["pairs"][1]["source"], "plan")
+        self.assertEqual(r["pairs"][1]["why"], "Updated tax conflict reason")
+        self.assertIn("acme-a:acme-c", fit.state()["planPairs"])
+
+        # Closing a project drops the pair from computed pairs
+        proj_c = store.find_project("acme-c")
+        proj_c["closedAt"] = "2026-11-30T09:00:00Z"
+        store.save_project(proj_c)
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            r2 = fit.run(now=NOW + timedelta(days=7))
+        self.assertEqual([p["id"] for p in r2["pairs"]], ["acme-a:acme-b"])
+
+        # Reopen and dismiss -> removes from pairs and planPairs
+        proj_c.pop("closedAt")
+        store.save_project(proj_c)
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(now=NOW + timedelta(days=7))
+        fit.dismiss("acme-a:acme-c")
+        self.assertNotIn("acme-a:acme-c", fit.state()["planPairs"])
+        self.assertNotIn("acme-a:acme-c", [p["id"] for p in fit.data()["pairs"]])
+
+    def test_plan_pair_merges_with_file_pair_as_both(self):
+        # 1. File pair exists first -> add_plan_pair upgrades it to source="both" immediately
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(now=NOW)
+        fit.add_plan_pair("acme-a", "acme-b", "Coupons double-apply during checkout retry", now=NOW)
+        pairs_now = fit.data()["pairs"]
+        self.assertEqual(len(pairs_now), 1)
+        self.assertEqual(pairs_now[0]["source"], "both")
+        self.assertEqual(pairs_now[0]["files"], ["src/pricing.py"])
+        self.assertEqual(pairs_now[0]["why"], "Both change src/pricing.py")
+        self.assertEqual(pairs_now[0]["reason"], "Coupons double-apply during checkout retry")
+
+        # 2. Subsequent run() preserves source="both" and reason
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            r = fit.run(now=NOW + timedelta(days=7))
+        self.assertEqual(len(r["pairs"]), 1)
+        self.assertEqual(r["pairs"][0]["source"], "both")
+        self.assertEqual(r["pairs"][0]["reason"], "Coupons double-apply during checkout retry")
+
+    def test_plans_output_and_no_gh_calls(self):
+        p_a = store.find_project("acme-a")
+        p_a["next"] = ["Finish stripe webhook", "Add refund guard"]
+        store.save_project(p_a)
+        fit.add_plan_pair("acme-a", "acme-b", "Both alter cart totals", now=NOW)
+
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("plans() must not call gh")):
+            out = fit.plans()
+
+        self.assertIn("acme-a: Checkout flow", out)
+        self.assertIn("Build 0/4", out)
+        self.assertIn("Finish stripe webhook; Add refund guard", out)
+        self.assertIn("acme/app#101", out)
+        self.assertIn("acme-a:acme-b: Both alter cart totals", out)
+        self.assertNotIn("acme-closed", out)
+
+    def test_run_notifies_pm_agent_when_thread_set_and_handles_relay_error(self):
+        # Dry run sends nothing
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(dry=True, now=NOW)
+        self.assertEqual(relay.load_outbox(), [])
+
+        # Real run with pm.thread set queues one pm-ping message
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            res = fit.run(dry=False, now=NOW)
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["thread"], "t-pm-agent")
+        self.assertEqual(outbox[0]["kind"], pm.PING_KIND)
+        self.assertIn("Weekly fit check ran: 1 pairs from shared files.", outbox[0]["text"])
+        self.assertIn("factory pm fit --plans", outbox[0]["text"])
+        self.assertIn("factory pm fit-add A B --reason", outbox[0]["text"])
+        self.assertEqual(res["warnings"], [])
+
+        # Relay error does not fail the run; appends to warnings
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh), \
+             mock.patch.object(relay, "enqueue_message", side_effect=RuntimeError("disk full")):
+            res_err = fit.run(dry=False, now=NOW + timedelta(days=7))
+        self.assertEqual(len(res_err["pairs"]), 1)
+        self.assertTrue(any("PM agent" in w and "disk full" in w for w in res_err["warnings"]))
+
+        # Unset pm.thread sends nothing
+        store.write("config.json", {})
+        with mock.patch.object(sources, "gh_json", side_effect=self._mock_gh):
+            fit.run(dry=False, now=NOW + timedelta(days=14))
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_cli_fit_add_and_fit_plans(self):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            code = cli.main(["pm", "fit-add", "acme-a", "acme-b", "--reason", "Shared session key"])
+        self.assertEqual(code, 0)
+        self.assertEqual(buf.getvalue().strip(), "ok: pair acme-a:acme-b added")
+        self.assertIn("acme-a:acme-b", fit.state()["planPairs"])
+
+        buf_plans = io.StringIO()
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("fit --plans must not call gh")), \
+             contextlib.redirect_stdout(buf_plans):
+            code_plans = cli.main(["pm", "fit", "--plans"])
+        self.assertEqual(code_plans, 0)
+        self.assertIn("acme-a: Checkout flow", buf_plans.getvalue())
+        self.assertIn("acme-a:acme-b: Shared session key", buf_plans.getvalue())
+        self.assertIsNone(fit.state()["lastRun"])
 
 
 class HubFileTest(unittest.TestCase):

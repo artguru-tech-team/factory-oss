@@ -40,6 +40,10 @@ When the owner answers a gate on the Today tab, you get a message: "The owner an
 tell the owner what you see; "Not now" means leave it alone until tomorrow. Then reply with
 `factory pm reply`.
 
+## Weekly duties
+
+- On the Monday fit message, read `factory pm fit --plans` and add behaviour clashes with `factory pm fit-add <A> <B> --reason "..."` and a one-sentence reason.
+
 ## Fit check answers
 
 A "Reconcile A and B" inbox item comes from the weekly fit check (`factory pm fit`); its context names
