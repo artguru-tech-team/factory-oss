@@ -6,8 +6,9 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
-from factory import cli, jobs, store, supervisor
+from factory import cli, config, jobs, store, supervisor
 
 NOW = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 
@@ -184,6 +185,144 @@ class SnapshotTest(Base):
     def test_never_ended_is_late(self):
         jobs.record("build", every=10, now=dt(-40))
         self.assertTrue(self.rows()["build"]["late"])
+
+
+class HeartbeatTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.calls = []
+
+        def fetch(url, timeout=5):
+            self.calls.append(url)
+
+        self.fetch = fetch
+
+    def set_kuma(self):
+        config.set_value("uptime.url", "https://status.example.com")
+        store.write_text("secrets/uptime-push-build", "abc-token\n")
+
+    def test_up_on_exit_zero_and_exit_code_in_msg_on_failure(self):
+        config.set_value("uptime.url", " https://status.example.com/ ")
+        store.write_text("secrets/uptime-push-build", "abc-token\n")
+        jobs.heartbeat("build", 0, 42, fetch=self.fetch)
+        jobs.heartbeat("build", 3, 105, fetch=self.fetch)
+        self.assertEqual(self.calls, [
+            "https://status.example.com/api/push/abc-token?status=up&msg=ok&ping=42",
+            "https://status.example.com/api/push/abc-token?status=up&msg=exit+3&ping=105"])
+
+    def test_no_config_sends_nothing(self):
+        store.write_text("secrets/uptime-push-build", "abc-token\n")
+        jobs.heartbeat("build", 0, 42, fetch=self.fetch)
+        self.assertEqual(self.calls, [])
+
+    def test_no_secret_sends_nothing(self):
+        config.set_value("uptime.url", "https://status.example.com")
+        jobs.heartbeat("build", 0, 42, fetch=self.fetch)
+        self.assertEqual(self.calls, [])
+
+    def test_unreadable_secret_never_raises(self):
+        self.set_kuma()
+        with mock.patch.object(jobs, "get_secret", side_effect=PermissionError("denied")):
+            jobs.heartbeat("build", 0, 42, fetch=self.fetch)
+        self.assertEqual(self.calls, [])
+
+    def test_run_pings_and_passes_exit_code_through(self):
+        self.set_kuma()
+        captured = []
+
+        def fetch(url, timeout=5):
+            captured.append(url)
+
+        with mock.patch.object(jobs, "_http_get", fetch):
+            code, out, _ = self.run_job("build", "--every", "10", "--", sys.executable,
+                                        "-c", "import sys; sys.exit(3)")
+        self.assertEqual(code, 3)
+        self.assertEqual(out["exit"], 3)
+        self.assertEqual(len(captured), 1)
+        self.assertTrue(captured[0].startswith(
+            "https://status.example.com/api/push/abc-token?status=up&msg=exit+3&ping="))
+
+    def test_fetch_that_raises_leaves_run_code_unchanged(self):
+        self.set_kuma()
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), mock.patch.object(jobs, "_http_get",
+                                                                side_effect=OSError("down")):
+            code = jobs.run("build", [sys.executable, "-c", "import sys; sys.exit(3)"])
+        self.assertEqual(code, 3)
+        self.assertEqual(err.getvalue().count("\n"), 1)
+        self.assertNotIn("abc-token", err.getvalue())
+
+    def test_broken_stderr_still_keeps_the_exit_code(self):
+        self.set_kuma()
+
+        class Gone(io.StringIO):
+            def write(self, _):
+                raise BrokenPipeError()
+
+        with contextlib.redirect_stderr(Gone()), mock.patch.object(jobs, "_http_get", side_effect=OSError("down")):
+            code = jobs.run("build", [sys.executable, "-c", "import sys; sys.exit(3)"])
+        self.assertEqual(code, 3)
+
+    def test_snapshot_shows_heartbeat_true_and_false(self):
+        self.set_kuma()
+        jobs.record("build", every=10, now=dt(-2))
+        jobs.finish("build", 0, now=dt(-2))
+        jobs.record("digest", every=60, now=dt(-2))
+        jobs.finish("digest", 0, now=dt(-2))
+        rows = {r["name"]: r for r in jobs.snapshot(NOW)}
+        self.assertTrue(rows["build"]["heartbeat"])
+        self.assertFalse(rows["digest"]["heartbeat"])
+        for broken in ("", 5):  # no url, or a hand-edited non-string: nothing is pinged, so "off"
+            config.set_value("uptime.url", json.dumps(broken), as_json=True)
+            self.assertFalse({r["name"]: r for r in jobs.snapshot(NOW)}["build"]["heartbeat"])
+            jobs.heartbeat("build", 0, 42, fetch=self.fetch)
+        self.assertEqual(self.calls, [])
+
+    def test_snapshot_survives_a_corrupt_config_and_an_empty_secret(self):
+        self.set_kuma()
+        jobs.record("build", every=10, now=dt(-2))
+        store.write_text("secrets/uptime-push-build", "\n")  # empty: get_secret refuses it
+        self.assertFalse(jobs.snapshot(NOW)[0]["heartbeat"])
+        store.write_bytes("secrets/uptime-push-build", b"\xff\xfe")  # not UTF-8: off, never a crash
+        self.assertFalse(jobs.snapshot(NOW)[0]["heartbeat"])
+        with open(store.path("config.json"), "w") as f:
+            f.write("{")
+        self.assertFalse(jobs.snapshot(NOW)[0]["heartbeat"])
+        os.remove(store.path("config.json"))
+        os.mkdir(store.path("config.json"))  # unreadable config (OSError), portable even as root
+        self.assertFalse(jobs.snapshot(NOW)[0]["heartbeat"])
+
+    def test_error_text_holding_the_url_never_reaches_stderr(self):
+        self.set_kuma()
+        err = io.StringIO()
+
+        def fetch(url, timeout=5):
+            raise ValueError(f"unknown url type: {url!r}")  # what urllib says for a malformed url
+
+        with contextlib.redirect_stderr(err):
+            jobs.heartbeat("build", 0, 42, fetch=fetch)
+        self.assertIn("ValueError", err.getvalue())
+        self.assertNotIn("abc-token", err.getvalue())
+
+    def test_bad_mode_secret_says_why_on_the_ping_path(self):
+        self.set_kuma()
+        store.write_text("secrets/uptime-push-build", "abc-token\n", mode=0o644)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(jobs.run("build", [sys.executable, "-c", "import sys; sys.exit(3)"]), 3)
+        self.assertIn("uptime-push-build", err.getvalue())
+        self.assertNotIn("abc-token", err.getvalue())
+        self.assertEqual(self.calls, [])
+
+    def test_closed_stderr_or_ctrl_c_during_the_ping_keep_the_exit_code(self):
+        self.set_kuma()
+        closed = io.StringIO()
+        closed.close()
+        with contextlib.redirect_stderr(closed), mock.patch.object(jobs, "_http_get", side_effect=OSError("down")):
+            self.assertEqual(jobs.run("build", [sys.executable, "-c", "import sys; sys.exit(3)"]), 3)
+        with mock.patch.object(jobs, "_http_get", side_effect=KeyboardInterrupt()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(jobs.run("build", [sys.executable, "-c", "import sys; sys.exit(3)"]), 3)
 
 
 if __name__ == "__main__":

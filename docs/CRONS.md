@@ -43,9 +43,10 @@ a job failing silently run after run: the log kept being written, so a log-age c
 A record of what the run actually exited is the signal; a log's mtime is not.
 
 Two limits, by design: a job that never started (bad deploy, host down) can only be caught by
-the missed-window finding if the supervisor itself still runs — external monitors, a separate
-project, watch the host from outside. And `jobs.json` is telemetry, never a gate: an unreadable
-record file is reset, so it can never stop the jobs it measures.
+the missed-window finding if the supervisor itself still runs, unless the job has an Uptime Kuma
+push heartbeat (README, Job runs): Kuma watches it from outside and alerts when its pings stop.
+And `jobs.json` is telemetry, never a gate: an unreadable record file is reset, so it can never
+stop the jobs it measures.
 
 ## The factory's own jobs
 

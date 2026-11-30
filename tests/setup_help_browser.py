@@ -242,7 +242,7 @@ def seed(temp_dir, env):
     snap = {
         "at": ago(minutes=5),
         "jobs": [{"name": "build", "max_min": 60, "last": ago(minutes=10), "stale": False}],
-        "runs": [{"name": "sweep", "window": 60, "ended": ago(minutes=15), "exit": 0, "fails": 0, "late": False, "failing": False}],
+        "runs": [{"name": "sweep", "window": 60, "ended": ago(minutes=15), "exit": 0, "fails": 0, "late": False, "failing": False, "heartbeat": True}, {"name": "build", "window": 20, "ended": ago(minutes=5), "exit": 0, "fails": 0, "late": False, "failing": False, "heartbeat": False}],
         "health": [{"project": "acme-build", "reported": "onTrack", "computed": "onTrack", "why": "units merged"}],
         "vps": {"disk_pct": 42, "mem_pct": 58, "thresholds": {"disk_warn": 75, "disk_crit": 90, "mem_warn": 80}},
     }
