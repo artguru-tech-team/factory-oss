@@ -1751,7 +1751,9 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
     st = _guarded(errs, "pm.json", state, None) or {"stages": {}, "nudged": {}, "launches": {}, "sent": {}}
     src = {"sigs": sigs, "rel": rel, "launches": st["launches"], "protos": _guarded(errs, "protos.json", store.protos, []),
            "jobs": _guarded(errs, "comms.json", lambda: [j for j in comms.comms()["jobs"].values() if isinstance(j, dict)], []),
-           "repos": {cfg.get("repo"): k for k, cfg in rel["products"].items() if isinstance(cfg, dict)},
+           # a former repo's shipped numbers sit under the repo's own name (release product set --repo)
+           "repos": {**{k: k for k in rel["shipped_prs"] if "/" in k},
+                     **{cfg.get("repo"): k for k, cfg in rel["products"].items() if isinstance(cfg, dict)}},
            "shipped": {k: set(v) for k, v in rel["shipped_prs"].items()},
            "merged": {u["product"]: {x["number"]: x.get("mergedAt") for x in u["prs"]} for u in unrel if not u.get("error")},
            "launched": list(_shipped(rel, now))}

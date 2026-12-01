@@ -1345,6 +1345,14 @@ class Phase4(Base):
         r = self.rows(self.T + timedelta(days=11))["old"]  # 36 days after the ship: the launch left the window
         self.assertEqual((r["stageName"], r["stuck"]), ("Prod", False))
 
+    def test_a_pr_shipped_from_a_former_repo_stays_shipped(self):
+        self.project("moved", [], prs=["acme/old#7"], createdAt=self.ago(9))
+        data = store.read("release.json", None)
+        # release product set --repo filed the old repo's shipped numbers under its name; 7 is free in the new repo
+        store.write("release.json", dict(data, shipped_prs={"acme": [], "acme/old": [7]}, journal=[self.ship(8, [7])]))
+        with mock.patch("factory.pm._pr_state", side_effect=AssertionError("no GitHub read for a shipped PR")):
+            self.assertEqual(self.rows()["moved"]["stageName"], "Prod")
+
     def test_answered_unstick_items_resolve_on_a_quiet_day(self):
         self.stuck_review()
         iid = pm.unstick("rev", now=self.T)["item"]

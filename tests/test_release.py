@@ -95,15 +95,18 @@ class ReleaseTest(unittest.TestCase):
         )
         st = release.release()
         st["shipped_prs"] = {"app": [1, 2], "other": [1]}
-        st["stale_asked"] = {"app#2": "2026-01-01", "other#2": "2026-01-01"}
+        st["stale_asked"] = {"app#2": "2026-01-01", "app:stall#2": "2026-01-01", "app2#2": "2026-01-01"}
         release.save_release(st)
-        self.ok("release", "product", "set", "app", "--repo", "acme/app")  # same repo: history kept
+        self.ok("release", "product", "set", "app", "--repo", "Acme/App")  # same repo: history kept
         self.assertEqual(release.release()["shipped_prs"]["app"], [1, 2])
         self.ok("release", "product", "set", "app", "--repo", "acme/new-app")
         st = release.release()
         self.assertEqual(st["products"]["app"]["repo"], "acme/new-app")
-        self.assertEqual(st["shipped_prs"], {"other": [1]})  # new repo numbers restart
-        self.assertEqual(st["stale_asked"], {"other#2": "2026-01-01"})
+        # new repo numbers restart: the old ones are filed under the old repo, old asks dropped
+        self.assertEqual(st["shipped_prs"], {"other": [1], "Acme/App": [1, 2]})
+        self.assertEqual(st["stale_asked"], {"app2#2": "2026-01-01"})
+        self.ok("release", "product", "set", "app", "--repo", "Acme/App")  # moving back takes them back
+        self.assertEqual(release.release()["shipped_prs"], {"other": [1], "app": [1, 2]})
 
         code, _, err = run("release", "product", "set", "app", "--repo", "no-slash")
         self.assertNotEqual(code, 0)
