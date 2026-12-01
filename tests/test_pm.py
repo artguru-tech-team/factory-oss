@@ -2623,7 +2623,6 @@ class Agents(Base):
                      'The project\'s next list: ["ship the checkout PR"]',
                      "Either finish the overdue phase (open the PRs, run the review loop), or, when that cannot happen soon, "
                      "move the phase's due date with `factory plan phase` and say why in `factory update`.",
-                     "Ask the owner with `factory ask` only for a gate: production, money, a merge, the Now priority or a customer email. "
                      "For a date change or a scope cut, use kind `applied` with your recommendation as the default."):
             self.assertIn(part, r["text"])
         self.assertTrue(r["text"].endswith(pm.AGENT_END))
@@ -3917,7 +3916,7 @@ class Fill(Base):
         self.assertIn(f"The project's next list: {json.dumps(['ship the checkout PR'])}.", brief)
         self.assertIn("Do the next unit of that phase, open the PR and run the review loop.", brief)
         self.assertIn("`factory plan units` and `factory update`", brief)
-        self.assertIn("Ask the owner with `factory ask` only for a gate", brief)
+        self.assertNotIn("only for a gate", brief)  # the gate line is AGENT_END's, said once
         self.assertIn("reviewer: You", brief)
         r = pm.send_agent("unit", "p1", dry=True, now=self.T)
         self.assertTrue(r["text"].startswith('Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled "Next unit on p1"'), r["text"])

@@ -1869,9 +1869,9 @@ def _limit(cap):
 
 
 AGENT_END = ("Decide reversible choices yourself: take the recommended option, record it with "
-             "`factory ask --kind applied --reco <option>` and keep working. Ask the owner with `factory ask` only at "
-             "a gate (production, money, a merge, the Now priority, a customer email). "
-             "Never merge, deploy or push to a public repo.")
+             "`factory ask --kind applied --reco <option>` and keep working. Ask the owner with `factory ask` only "
+             "for a gate (production, money, a merge, the Now priority, a customer email), a prototype's validation, "
+             "or what only the owner has (a secret, an account, access). Never merge, deploy or push to a public repo.")
 
 
 AGENT_LABEL = "pm-agent"  # a PM button's brief to the dispatcher: not a request from the owner, so no "You" signal
@@ -1974,8 +1974,7 @@ def _agent_brief(kind, target, now, errors=None):
             f"The project's next list: {_data(p.get('next') or [])}. "
             "Either finish the overdue phase (open the PRs, run the review loop), or, when that cannot happen soon, "
             "move the phase's due date with `factory plan phase` and say why in `factory update`. "
-            "Ask the owner with `factory ask` only for a gate: production, money, a merge, the Now priority or a "
-            "customer email. For a date change or a scope cut, use kind `applied` with your recommendation as the default.")
+            "For a date change or a scope cut, use kind `applied` with your recommendation as the default.")
     if kind == "unit":
         p = next((p for p in store.projects() if p["id"] == target), None)
         if p is None:
@@ -1994,8 +1993,7 @@ def _agent_brief(kind, target, now, errors=None):
             f"First unfinished phase {_data(ph['name'])}: {ph['merged']} of {ph['total']} units merged{f", {ph['inPR']} in open PRs (pick a unit none of them carries)" if ph.get('inPR') else ""}, due {ph.get('due') or 'no date'}. "
             f"The project's next list: {_data(p.get('next') or [])}. "
             "Do the next unit of that phase, open the PR and run the review loop. Then record what changed with "
-            "`factory plan units` and `factory update`. "
-            "Ask the owner with `factory ask` only for a gate: production, money, a merge, the Now priority or a customer email.")
+            "`factory plan units` and `factory update`.")
     if kind == "build":
         f = next((f for f in _read("sweep", lambda: sweep(now))["findings"] if f["group"] == "proto" and f.get("key") == target), None)
         pr = next((x for x in _read("protos.json", store.protos) if x["id"] == target), None) if f else None
