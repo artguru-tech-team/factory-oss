@@ -9,10 +9,11 @@ import json
 import os
 import sqlite3
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, jobs, levels, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -573,6 +574,62 @@ def supervisor_data(now=None, warnings=None):
             "snapshot": _sv_snapshot(st.get("snapshot"), now=now), "error": None}
 
 
+ROUTING_MAX_PRS = 30  # each plan costs about four gh calls
+
+
+def routing_pr(p):
+    """The page's slice of one review.plan(): what the Review routing rows draw and the override drawer edits."""
+    return {"risk": p["triage_risk"], "tier": p["effective_tier"], "fallback": p["unknown_fallback"],
+            "locked": p["money_locked"], "ghError": p["gh_error"], "overridden": p["overridden"],
+            "override": p["override"], "blocked": p["override_blocked"], "why": p["why"], "rounds": p["rounds"],
+            "lenses": [{"lens": s["lens"], "model": s["model"]} for s in p["lenses"]],
+            "skipped": p["skipped_lenses"], "secForced": p["security_forced"]}
+
+
+def review_routing_data(products, warnings):
+    """Settings > Policies > Review routing: the routing table and, for the open PRs of the products'
+    repos (at most ROUTING_MAX_PRS, read once per build), the plan each gets. A gh failure is an error
+    on the page and a warning, never a failed build."""
+    out = {"lenses": list(review.PLAN_LENSES), "tiers": list(review.TIERS), "maxRounds": review.MAX_ROUNDS,
+           "moneyMinRounds": review.MONEY_MIN_ROUNDS, "table": None, "prs": [], "more": 0,
+           "repoErrors": {}, "error": None}
+    try:
+        out["table"] = review.routing_table()
+    except FactoryError as e:
+        out["error"] = str(e)
+        warnings.append(f"review routing: {e}")
+        return out
+    repos = sorted({r for p in products.values() for r in p.get("repos") or []})
+    rows = []
+    for repo in repos:
+        try:
+            listed = sources.gh_json("pr", "list", "--repo", repo, "--state", "open", "--limit", str(ROUTING_MAX_PRS + 1),
+                                     "--json", "number,title,headRefOid,isDraft,url")
+            if not isinstance(listed, list):
+                raise FactoryError("gh pr list returned no list")
+            rows += [{"repo": repo, **r} for r in listed if isinstance(r, dict) and type(r.get("number")) is int]
+        except Exception as e:
+            out["repoErrors"][repo] = board._err(e)
+    if repos and len(out["repoErrors"]) == len(repos):
+        out["error"] = "; ".join(f"{r}: {m}" for r, m in out["repoErrors"].items())
+    for repo, msg in out["repoErrors"].items():
+        warnings.append(f"review routing: {repo}: {msg}")
+    rows.sort(key=lambda r: (r["repo"], r["number"]))
+    out["more"] = max(0, len(rows) - ROUTING_MAX_PRS)
+    rows = rows[:ROUTING_MAX_PRS]
+    try:
+        with ThreadPoolExecutor(max_workers=4) as pool:  # plan() never raises: a gh failure locks that PR
+            plans = list(pool.map(lambda r: review.plan(f"{r['repo']}#{r['number']}"), rows))
+    except Exception as e:  # e.g. a damaged review.overrides: the table still shows
+        out["error"] = out["error"] or f"plans: {board._err(e)}"
+        warnings.append(f"review routing: {e}")
+        return out
+    out["prs"] = [{"repo": r["repo"], "number": r["number"], "title": r.get("title") or "", "url": r.get("url"),
+                   "draft": bool(r.get("isDraft")), "sha": r.get("headRefOid") or p["sha"], **routing_pr(p)}
+                  for r, p in zip(rows, plans)]
+    return out
+
+
 def digest_data(now, warnings):
     try:
         from . import digest as digest_mod
@@ -742,6 +799,7 @@ def collect(now=None):
         "autopilot": autopilot_rows,
         "board": board_rows,
         "supervisor": supervisor_data(now, warnings),
+        "reviewRouting": review_routing_data(products, warnings),
         "uptime": uptime_data(warnings),
         "effort": effort_block,
         "levels": levels.data(warnings),
@@ -785,7 +843,7 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    out = {k: v for k, v in data.items() if k not in ("t3", "levels", "productBudgets", "productBudgetUnattributedUsd", "prCosts")}
+    out = {k: v for k, v in data.items() if k not in ("t3", "levels", "productBudgets", "productBudgetUnattributedUsd", "prCosts", "reviewRouting")}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     return out
 

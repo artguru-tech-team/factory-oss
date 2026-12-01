@@ -24,7 +24,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, roadmap, store, supervisor, support_outputs, t3, uptime
+from . import access_jwt, assign, autopilot, board, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -964,6 +964,48 @@ def save_supervisor(patch):
     return 200, build.supervisor_data()
 
 
+def review_routing_state():
+    """GET /api/review-routing: the routing table and the per-PR overrides as saved now (no gh), so a reload
+    before the next build still shows an edit. Returns (status, body)."""
+    try:
+        return 200, {"table": review.routing_table(), "overrides": review._overrides(config.get("review.overrides"))}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def save_review_routing(patch):
+    """POST /api/review-routing, one of
+    {action: "set", tier, lenses?: [lens...], rounds?, models?: {lens: model}}: edit one tier of the routing table;
+    {action: "override", target: "owner/repo#N", tier, why}: route that PR by another tier;
+    {action: "reset", target}: drop its override.
+    review.routing_set refuses what the money lock forbids. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action, target = patch.get("action"), patch.get("target")
+    try:
+        if action == "set":
+            lenses, models = patch.get("lenses"), patch.get("models")
+            if lenses is not None and not (isinstance(lenses, list) and all(l in review.PLAN_LENSES for l in lenses)):
+                return 400, {"error": f"lenses must be a list of: {', '.join(review.PLAN_LENSES)}"}
+            if models is not None and not (isinstance(models, dict) and all(isinstance(m, str) for m in models.values())):
+                return 400, {"error": "models must map a lens to a model name"}
+            review.routing_set(patch.get("tier"), lenses=None if lenses is None else ",".join(lenses),
+                               rounds=patch.get("rounds"), models=[f"{l}={m}" for l, m in (models or {}).items()])
+            return 200, {"table": review.routing_table()}
+        if action in ("override", "reset"):
+            if not isinstance(target, str):
+                return 400, {"error": "target (owner/repo#N) is required"}
+            if action == "reset":
+                review.override(target, off=True)
+            else:
+                review.override(target, tier=patch.get("tier"), why=patch.get("why"))
+            repo, number = review.parse_repo_pr(target)
+            return 200, {"repo": repo, "number": number, **build.routing_pr(review.plan(target))}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 400, {"error": "action is set, override or reset"}
+
+
 def comms_data():
     """GET /api/comms: changelogs, jobs, due, and rules summary per comms product in the release config."""
     rel = release.release()
@@ -1750,6 +1792,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, release_data())
         if p == "/api/supervisor":
             return self._json(200, build.supervisor_data())
+        if p == "/api/review-routing":
+            return self._json(*review_routing_state())
         if p == "/api/comms":
             return self._json(200, comms_data())
         if p == "/api/office":
@@ -1826,7 +1870,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -1881,6 +1925,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_release(patch))
         elif p == "/api/supervisor":
             self._json(*save_supervisor(patch))
+        elif p == "/api/review-routing":
+            self._json(*save_review_routing(patch))
         elif p == "/api/features":
             self._json(*save_features(patch))
         else:

@@ -765,6 +765,7 @@ def plan(target, pr_data=None, gh_json=None):
         "unknown_fallback": unknown_fallback,
         "money_locked": money_locked,
         "gh_error": gh_error,
+        "security_forced": bool(paths["migration"] or paths["auth"]),
         "overridden": overridden,
         "override": ovr,
         "override_blocked": override_blocked,
