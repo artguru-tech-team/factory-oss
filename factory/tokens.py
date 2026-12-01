@@ -1,7 +1,7 @@
 """Token counts and costs across Claude, Antigravity, and OpenCode telemetry.
 
 Telemetry sources:
-- Claude: T3's usage scan cache (~/.t3/userdata/usage-scan-cache-v9.json)
+- Claude: T3's usage scan cache (newest ~/.t3/userdata/usage-scan-cache-v<N>.json)
 - Antigravity: SQLite conversation DBs (~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations/<id>.db)
   table gen_metadata (protobuf data blob)
 - OpenCode: SQLite database (~/.local/share/opencode/opencode.db) table session_message and message
@@ -19,7 +19,6 @@ from datetime import datetime, timedelta, timezone
 from . import store
 from .store import FactoryError, iso
 
-VERSION = 9
 CACHE_VERSION = 2
 WINDOW = timedelta(hours=24)
 EUR_USD_RATE = 0.92  # 1 USD = 0.92 EUR (fixed rate)
@@ -38,6 +37,7 @@ MODEL_PRICES = {
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     "claude-haiku-4-5": {"input": 1.0, "output": 5.0, "cache_read": 0.10, "cache_write": 1.25},
+    "claude-fable-5-2": {"input": 8.0, "output": 40.0, "cache_read": 0.20, "cache_write": 10.0},
     "claude-fable-5-1": {"input": 10.0, "output": 50.0, "cache_read": 0.25, "cache_write": 12.50},
     "claude-fable-5": {"input": 10.0, "output": 50.0, "cache_read": 0.25, "cache_write": 12.50},
 }
@@ -61,7 +61,7 @@ def normalize_model(model):
 
 
 def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0):
-    m = normalize_model(model)
+    m = normalize_model(model).removesuffix("-thinking")  # thinking variants bill at the base model's price
     m = MODEL_ALIASES.get(m, m)
     p = MODEL_PRICES.get(m)
     if not p:
@@ -72,7 +72,12 @@ def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0):
 
 
 def cache_path():
-    return os.environ.get("FACTORY_USAGE_CACHE") or os.path.expanduser("~/.t3/userdata/usage-scan-cache-v9.json")
+    """FACTORY_USAGE_CACHE, else the highest-numbered cache: T3 renames the file on every format change."""
+    if os.environ.get("FACTORY_USAGE_CACHE"):
+        return os.environ["FACTORY_USAGE_CACHE"]
+    prefix = os.path.expanduser("~/.t3/userdata/usage-scan-cache-v")
+    found = [p for p in glob.glob(glob.escape(prefix) + "*.json") if p[len(prefix):-5].isdigit()]
+    return max(found, key=lambda p: int(p[len(prefix):-5]), default=prefix + "*.json")
 
 
 def opencode_db_path():
@@ -90,8 +95,16 @@ def load(path=None):
             d = json.load(f)
     except FileNotFoundError:
         raise FactoryError(f"T3 usage cache not found: {path}")
-    if d.get("version") != VERSION or not isinstance(d.get("sessions"), list) or not isinstance(d.get("files"), dict):
-        raise FactoryError(f"T3 usage cache format changed (expected version {VERSION} with sessions and files): {path}")
+    # Checked by shape, not version number: v9 and v17 rows start with the same seven numbers,
+    # [ms, model, session, input, cache read, cache write, output], and later versions only append.
+    ok = (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
+          and isinstance(d.get("files"), dict))
+    if ok:
+        row = next((f["r"][0] for f in d["files"].values() if f.get("p") == "claude" and f.get("r")), None)
+        ok = row is None or (isinstance(row, list) and len(row) >= 7
+                             and all(isinstance(v, (int, float)) for v in row[:7]))
+    if not ok:
+        raise FactoryError(f"T3 usage cache format changed (expected sessions, models and numeric file rows): {path}")
     return d, datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
 
 

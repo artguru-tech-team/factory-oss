@@ -105,11 +105,84 @@ class ModelCostTest(unittest.TestCase):
         c = tokens.model_cost("claude-haiku-4-5-20251001", 1_000_000, 1_000_000)
         self.assertAlmostEqual(c, 1.0 + 5.0)
 
+    def test_fable_5_2_and_thinking_variants(self):
+        self.assertAlmostEqual(tokens.model_cost("claude-fable-5-2", 1_000_000, 1_000_000, 1_000_000, 1_000_000),
+                               8.0 + 40.0 + 0.20 + 10.0)
+        self.assertEqual(tokens.model_cost("claude-opus-4-6-thinking", 1000, 500),
+                         tokens.model_cost("claude-opus-4-6", 1000, 500))
+        self.assertIsNone(tokens.model_cost("gemini-4-argon-thinking", 1000, 500))
+
     def test_unknown_model_returns_none(self):
         self.assertIsNone(tokens.model_cost("mysterious-custom-llm-v1", 1000, 1000))
 
     def test_eur_rate_constant(self):
         self.assertEqual(tokens.EUR_USD_RATE, 0.92)
+
+
+class ClaudeUsageCacheTest(unittest.TestCase):
+    # Row shapes copied from real caches, ids replaced:
+    # [ms, model, session, input, cache read, cache write, output, reasoning, dedupe key, ...]
+    V17_ROWS = [
+        [1793993871229, 1, 1, 2, 255555, 715, 1174, 0, "msg_a:req_a", None, 0, None, None, 715],
+        [1794678351864, 0, 0, 2, 341825, 1332, 568, 0, "msg_b:req_b", None, 0, None],
+    ]
+    MODELS = ["claude-opus-5-5", "claude-sonnet-5-5"]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.dir = os.path.join(self.tmp.name, ".t3", "userdata")
+        os.makedirs(self.dir)
+        env = mock.patch.dict(os.environ, {"HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("FACTORY_USAGE_CACHE", None)
+
+    def write(self, version, rows):
+        entry = {"s": 100, "m": 1.5, "p": "claude", "r": rows, "t": [], "mr": 0, "o": 100, "gl": 64, "gh": 1, "cs": None}
+        doc = {"files": {"/x/a.jsonl": entry}, "sources": {}, "coveredSince": {}, "version": version,
+               "models": self.MODELS, "sessions": ["sess-a", "sess-b"]}
+        path = os.path.join(self.dir, f"usage-scan-cache-v{version}.json")
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        return path
+
+    def load(self):
+        warnings = []
+        events, _ = tokens.load_claude_events(0, warnings)
+        return events, warnings
+
+    def test_v9_and_v17_parse_to_the_same_cost(self):
+        results = []
+        for version, rows in ((9, [r[:9] for r in self.V17_ROWS]), (17, self.V17_ROWS)):
+            path = self.write(version, rows)
+            events, warnings = self.load()
+            self.assertEqual(warnings, [])
+            results.append(events)
+            os.unlink(path)
+        self.assertEqual(results[0], results[1])
+        self.assertEqual([e["session_id"] for e in results[1]], ["sess-b", "sess-a"])
+        # sonnet 5.5: 2 in, 1174 out, 255555 read, 715 write; opus 5.5: 2 in, 568 out, 341825 read, 1332 write
+        self.assertAlmostEqual(sum(e["cost"] for e in results[1]),
+                               (2 * 2 + 1174 * 10 + 255555 * 0.2 + 715 * 2.5
+                                + 2 * 4 + 568 * 20 + 341825 * 0.2 + 1332 * 5) / 1e6)
+
+    def test_newest_version_wins(self):
+        self.write(9, self.V17_ROWS[:1])
+        newest = self.write(17, self.V17_ROWS)
+        self.assertEqual(tokens.cache_path(), newest)  # by number: "v9" sorts after "v17" as text
+        self.assertEqual(len(self.load()[0]), 2)
+
+    def test_missing_unreadable_or_reshaped_cache_warns(self):
+        self.assertIn("not found", self.load()[1][0])
+        path = self.write(17, self.V17_ROWS)
+        with open(path, "w") as f:
+            f.write("{not json")
+        self.assertIn("unreadable", self.load()[1][0])
+        self.write(18, [{"ms": 1793993871229, "input": 2}])
+        events, warnings = self.load()
+        self.assertEqual(events, [])
+        self.assertIn("format changed", warnings[0])
 
 
 class OpenCodeStoreTest(unittest.TestCase):
