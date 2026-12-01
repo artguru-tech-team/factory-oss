@@ -9,7 +9,7 @@ The owner's control page for the AI software factory: what waits on the owner, w
 
 ## Install
 
-Python 3.10+ with the standard library; PyJWT for the Cloudflare Access check (`pip install pyjwt`). `gh` logged in, and `git`. For code graph search, the `factory-triage`, `factory-simplifier` and `factory-reviewer` agents call the `graft` CLI: install it with `npm i -g @nanonets/graft` and index each product repo per graft's docs.
+Python 3.10+ with the standard library; PyJWT for the Cloudflare Access check (`pip install pyjwt`). `gh` logged in, and `git`. Optional: the `factory-triage`, `factory-simplifier` and `factory-reviewer` agents are allowed to run the `graft` CLI for code graph search (`npm i -g @nanonets/graft`, then index each product repo per graft's docs); without it they use grep.
 
 ```sh
 ln -s "$PWD/bin/factory" ~/.local/bin/factory   # or run bin/factory, or python3 -m factory
@@ -39,7 +39,7 @@ The Skills view on the dashboard lists every skill installed on the machine (`~/
 
 #### Other agent harnesses
 
-The plugin installs into Claude Code only. Harnesses that load `SKILL.md` folders get the skills by symlinking each folder under `skills/` (`factory`, `factory-policies`, `intake`, `release-manager`) from the clone into that harness's skill folder, for example `ln -s "$PWD/skills/factory" ~/.agents/skills/factory` (the shared `~/.agents/skills` folder several harnesses read) or into `~/.gemini/skills/` for Gemini-based harnesses; check your harness's docs for its folder. The five sub-agents in `agents/` and the merge-gate hook are Claude Code features: other harnesses do not get them, so the hook does not block merges they run, and the `factory/review=success` commit status check stays the guard.
+The plugin installs into Claude Code only. Harnesses that load `SKILL.md` folders get the skills by symlinking each folder under `skills/` (`factory`, `factory-policies`, `intake`, `release-manager`) from the clone into that harness's skill folder, for example `ln -s "$PWD/skills/factory" ~/.agents/skills/factory` (the shared `~/.agents/skills` folder several harnesses read) or into `~/.gemini/skills/` for Gemini-based harnesses; check your harness's docs for its folder. The five sub-agents in `agents/` and the merge-gate hook are Claude Code features: other harnesses do not get them, so nothing stops a `gh pr merge` they run. The factory's own merge paths (`factory feature`, the merge batch, the develop queue) still check `factory/review=success` from a trusted login. For anything else, make `factory/review` a required status check in the repo's branch protection; GitHub then checks that the status exists, not who posted it.
 
 ## Where state lives
 
@@ -383,11 +383,11 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 - `factory effort split [project] [--json]`: show the dispatch split from the pool and effort levels (allocated agents, parallel workers, reviewer, limit, and ETA) for one project or all projects.
 - `factory effort dates [project] [--apply] [--json]`: show recalculated delivery dates from 7-day history pace and allocated effort; `--apply` writes recalculated phase due dates to `<project>` (requires `<project>`).
 
-**Infra** (server fleet topology, health checks, and runbooks, stored in `infra.json`)
-- `factory infra status [--json]`: show fleet topology, node vitals, last check status, and remediation count.
-- `factory infra check [--json]`: run the 6 check categories across fleet nodes (disk, memory, services, TLS certs, backups, crons) and store findings.
+**Infra** (server fleet topology, health checks, and runbooks, stored in `infra.json`). A preview lane: disk and memory are read on the local machine; services, TLS, backups and crons report fixed sample values; runbooks print their commands and run nothing; escalations are printed, not filed to the inbox.
+- `factory infra status [--json]`: show fleet topology, node vitals and remediation count (`--json` adds the last check results).
+- `factory infra check [--json]`: run the 6 check categories across fleet nodes (disk, memory, services, TLS certs, backups, crons) and store the results in `infra.json`.
 - `factory infra remediate [--dry-run] [--json]`: evaluate check findings under the safe-fix policy: safe fixes (service restarts, log vacuums, idle worktree purges) run unattended, risky ones (packages, config edits, firewall, a stateful production database) wait for owner approval (`--dry-run` evaluates without running runbooks).
-- `factory infra runbook <name> [--node NODE] [--dry-run] [--json]`: execute a named runbook on `--node` (default `node-1.example.com`) with the same safe-fix checks (`--dry-run` prints commands without executing).
+- `factory infra runbook <name> [--node NODE] [--dry-run] [--json]`: run a named runbook on `--node` (default `node-1.example.com`; simulated, see above) and log it. It reports whether the runbook is safe but does not refuse a risky one; `service-restart` needs a service parameter the CLI cannot pass yet (`--dry-run` prints the commands).
 - `factory infra log [--limit LIMIT] [--json]`: show recent runbook execution logs (`--limit`, default `20`).
 
 **Tokens** (token telemetry and cost accounting)
@@ -405,7 +405,7 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 - `factory comms failed <job_id> --reason REASON [--json]`: mark a `ready` job as `failed` with `--reason` so it remains due for re-drafting.
 - `factory comms video-failed <job_id> [--json]`: record a brag video render failure and file an urgent inbox ask (after 2 hours the job falls back to a static card).
 - `factory comms list [--product PRODUCT] [--json]`: list comms jobs, optionally filtered by `--product`.
-- `factory comms relay [--json]`: relay due comms jobs to product release threads for live, configured, unpaused products (at most once per day in the release time zone).
+- `factory comms relay [--json]`: relay due comms jobs to product release threads for live, configured, unpaused products (each job at most once per day in the release time zone).
 
 **Imports, build, checks, server**
 - `factory import ds-notes [--project ds] [--notes PATH] [--answered PATH]` seeds the inbox with the open decisions and actions of the notes file (`--notes`, default `kit.notes`; ids `ds-<id>`; idempotent; items already answered in `--answered`, default `kit.answered`, are skipped).
