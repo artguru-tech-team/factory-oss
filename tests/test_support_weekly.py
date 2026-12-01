@@ -20,9 +20,17 @@ def run(*argv):
     return code, (json.loads(out.getvalue()) if code == 0 and out.getvalue().strip() else None), err.getvalue()
 
 
+class _FixedClock(datetime):
+    """The CLI reads the real clock; the fixtures are dated from NOW."""
+    @classmethod
+    def now(cls, tz=None):
+        return NOW
+
+
 def run_text(*argv):
     out, err = io.StringIO(), io.StringIO()
-    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+            mock.patch.object(support_weekly, "datetime", _FixedClock):
         code = cli.main(list(argv))
     return code, out.getvalue(), err.getvalue()
 
