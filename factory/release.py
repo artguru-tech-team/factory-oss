@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, relay, sources, store
+from . import config, intake, relay, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -309,7 +309,6 @@ def save_release(data):
 
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
-_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 def _apply_meta(cur, a):
@@ -374,7 +373,7 @@ def product_set(a):
             raise FactoryError(f"unknown product {a.name!r}")
         cur = data["products"][a.name]
         if getattr(a, "repo", None) is not None:
-            if not _REPO.fullmatch(a.repo):
+            if not intake.REPO_RE.fullmatch(a.repo):
                 raise FactoryError("--repo must be owner/name")
             cur["repo"] = a.repo
         if getattr(a, "thread", None) is not None:

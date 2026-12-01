@@ -87,8 +87,6 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("app", err)
 
     def test_product_set_updates_repo(self):
-        from argparse import Namespace
-
         self.ok(
             "release", "product", "add", "app",
             "--repo", "acme/app",
@@ -98,8 +96,6 @@ class ReleaseTest(unittest.TestCase):
         self.ok("release", "product", "set", "app", "--repo", "acme/new-app")
         self.assertEqual(release.release()["products"]["app"]["repo"], "acme/new-app")
 
-        with self.assertRaises(FactoryError):
-            release.product_set(Namespace(name="app", repo="no-slash"))
         code, _, err = run("release", "product", "set", "app", "--repo", "no-slash")
         self.assertNotEqual(code, 0)
         self.assertIn("owner/name", err)
