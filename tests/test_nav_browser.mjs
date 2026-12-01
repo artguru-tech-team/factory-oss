@@ -486,13 +486,13 @@ const redirects = [
     }
   }
   // When a matching project and prototype exist in DATA, Project: <name> opens its drawer and See the prototype links to latest version
-  await page.goto(url + "#/all/health/uptime", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/all/health/infra", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const resolved = await page.evaluate(() => {
-    const p = { ...DATA.projects[0], id: "fac-uptime", name: "Uptime monitors", product: "acme", feat: "uptime" };
+    const p = { ...DATA.projects[0], id: "fac-infra", name: "Infra checks", product: "acme", feat: "infra" };
     DATA.projects.push(p);
-    DATA.protos.push({ id: "fac-uptime-proto", product: "acme", feature: "Uptime monitors", project: "fac-uptime",
-      versions: [{ v: 2, status: "waiting", file: "protos/fac-uptime-proto/v2.html", date: DATA.builtAt }] });
+    DATA.protos.push({ id: "fac-infra-proto", product: "acme", feature: "Infra checks", project: "fac-infra",
+      versions: [{ v: 2, status: "waiting", file: "protos/fac-infra-proto/v2.html", date: DATA.builtAt }] });
     render();
     const pl = document.querySelector('#main .stub-card a[href*="/projects/cards/"]');
     const pr = document.querySelector('#main .stub-card a[href*="protos/"]');
@@ -503,14 +503,14 @@ const redirects = [
       protoHref: pr ? pr.getAttribute("href") : "",
     };
   });
-  check(resolved.projText === "Project: Uptime monitors" && resolved.projHref === "#/acme/projects/cards/fac-uptime",
+  check(resolved.projText === "Project: Infra checks" && resolved.projHref === "#/acme/projects/cards/fac-infra",
     `matched project link rendered (${JSON.stringify(resolved)})`);
-  check(resolved.protoText === "See the prototype" && resolved.protoHref.startsWith("protos/fac-uptime-proto/v2.html"),
+  check(resolved.protoText === "See the prototype" && resolved.protoHref.startsWith("protos/fac-infra-proto/v2.html"),
     `matched prototype link rendered (${JSON.stringify(resolved)})`);
   await page.evaluate(h => { location.hash = h; }, resolved.projHref);
   await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
   const dwTitle = await page.locator("#drawer .pp-title").textContent();
-  check(dwTitle.trim() === "Uptime monitors", `clicking Project link opens drawer for ${dwTitle}`);
+  check(dwTitle.trim() === "Infra checks", `clicking Project link opens drawer for ${dwTitle}`);
   check(errors.length === 0, `marked placeholders: ${errors.join("; ")}`);
   await page.close();
 }

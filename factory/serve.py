@@ -24,7 +24,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, comms, config, effort, feature, fit, fixlane, growth, office, pm, quota, queue, relay, release, roadmap, store, support_outputs, t3
+from . import access_jwt, assign, autopilot, board, comms, config, effort, feature, fit, fixlane, growth, office, pm, quota, queue, relay, release, roadmap, store, support_outputs, t3, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1622,8 +1622,8 @@ class Handler(BaseHTTPRequestHandler):
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.
         if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"):
             if not access_jwt.is_person(self.headers) and not (
-                    self.command == "POST" and MACHINE_AGENTS_PATH.fullmatch(url.path)):
-                self._json(403, {"error": "a service token may only push machine agents"})
+                    self.command == "POST" and (MACHINE_AGENTS_PATH.fullmatch(url.path) or url.path == "/api/alerts")):
+                self._json(403, {"error": "a service token may only push machine agents or uptime alerts"})
                 return None
             return url.path
         q = parse_qs(url.query)
@@ -1781,7 +1781,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/alerts") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -1802,6 +1802,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "body is not JSON"})
         if m_push:
             self._json(*save_machine_agents(m_push.group(1), patch, self.headers))
+        elif p == "/api/alerts":
+            self._json(*uptime.handle_alert(patch))
         elif p == "/api/answers":
             self._json(*save_answers(patch))
         elif p == "/api/messages":

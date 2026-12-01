@@ -47,6 +47,9 @@ MODEL_ALIASES = {
 }
 
 
+T3_KEYS = ("thread", "parentThread")  # Open in T3 fields carried to the Tokens table
+
+
 def normalize_model(model):
     if not model:
         return ""
@@ -729,6 +732,7 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
         r_info = rows_by_hc.get(hc)
         for sid in sids:
             if sid not in session_to_thread:
+                parent_hc = r_info.get("parent") if (r_info and r_info.get("who") == "Subagent") else None
                 session_to_thread[sid] = {
                     "thread": r_info.get("thread") if r_info else None,
                     "hc": hc,
@@ -737,7 +741,8 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "model": r_info.get("model", "") if r_info else "",
                     "via": r_info.get("via", "") if r_info else "",
                     "project": r_info.get("project") if r_info else None,
-                    "parent": r_info.get("parent") if (r_info and r_info.get("who") == "Subagent") else None,
+                    "parent": parent_hc,
+                    "parentThread": rows_by_hc.get(parent_hc, {}).get("thread") if parent_hc else None,
                 }
 
     # Finding 3: Build table directly from events
@@ -761,6 +766,7 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                         "model": tinfo["model"] or (ev_list[0]["model"] if ev_list else ""),
                         "project": tinfo["project"],
                         "parent": tinfo.get("parent"),
+                        **{k: tinfo.get(k) for k in T3_KEYS},
                         "sids": set(),
                         "events": [],
                     }
@@ -777,6 +783,8 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "model": mod,
                     "project": None,
                     "parent": None,
+                    "thread": None,
+                    "parentThread": None,
                     "sids": {sid},
                     "events": ev_list,
                 }
@@ -791,6 +799,7 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                 "model": tagg["model"],
                 "project": tagg["project"],
                 "parent": tagg.get("parent"),
+                **{k: tagg.get(k) for k in T3_KEYS},
                 "input": inp,
                 "output": out,
                 "cache": cr,
@@ -824,13 +833,16 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
             # Finding 7: "counted in parent" apply only when who == "Subagent"
             is_subagent = (r.get("who") == "Subagent") and bool(r.get("parent"))
             if is_subagent:
+                p_hc = r.get("parent")
                 merged_24h_agents.append({
                     "hc": hc,
                     "who": r.get("who", hc),
                     "provider": r.get("provider", "unknown"),
                     "model": r.get("model", ""),
                     "project": r.get("project"),
-                    "parent": r.get("parent"),
+                    "parent": p_hc,
+                    "thread": r.get("thread"),
+                    "parentThread": rows_by_hc.get(p_hc, {}).get("thread") if p_hc else None,
                     "input": None, "output": None, "cache": None, "cache_write": None, "tot": None, "cost": None,
                     "unmetered": True,
                     "why": f"Tokens counted in parent session {r['parent']}.",
@@ -844,6 +856,8 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "model": r.get("model", ""),
                     "project": r.get("project"),
                     "parent": None,
+                    "thread": r.get("thread"),
+                    "parentThread": None,
                     "input": None, "output": None, "cache": None, "cache_write": None, "tot": None, "cost": None,
                     "unmetered": True,
                     "why": why,

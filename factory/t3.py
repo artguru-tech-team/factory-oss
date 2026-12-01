@@ -8,6 +8,7 @@ import json
 import os
 import sqlite3
 from datetime import datetime, timedelta, timezone
+from contextlib import closing
 
 from . import store
 from .store import FactoryError, iso
@@ -48,6 +49,28 @@ class T3SchemaError(FactoryError):
 
 def db_path():
     return os.environ.get("FACTORY_T3_DB") or os.path.expanduser("~/.t3/userdata/statev2.sqlite")
+
+
+def environment_id(path=None):
+    """Read the T3 environment id from `environment-id` beside statev2.sqlite, or None if missing/unreadable."""
+    db = path or db_path()
+    env_file = os.path.join(os.path.dirname(db), "environment-id")
+    try:
+        with open(env_file, encoding="utf-8") as f:
+            val = f.read().strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    if not val or any(c.isspace() for c in val) or "/" in val:
+        return None
+    return val
+
+
+def closed_threads(tids):
+    """The ids in tids that T3 no longer has open (archived, deleted or unknown). Raises when T3
+    cannot be read; the caller then greys nothing out."""
+    with closing(connect()) as con:
+        _, live = load_threads(con)
+    return sorted(t for t in set(tids) if t not in live)
 
 
 def connect(path=None):
@@ -530,6 +553,7 @@ def thread_attribution_map(con, products, projects):
             "via": via,
             "project": project,
             "parent": hcs.get(parent_tid) if parent_tid else None,
+            "parentThread": parent_tid or None,
         }
     return mapped, hcs
 
