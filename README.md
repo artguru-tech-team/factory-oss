@@ -78,6 +78,7 @@ A guard protects against development checkouts writing live state: when running 
 | `updates/<project>.jsonl` | project updates, one JSON line each |
 | `reviews.jsonl` | PR review verdicts recorded by `factory review record`, one JSON line each (`{at, repo, pr, sha, lens, model, review}`) |
 | `retro.jsonl` | weekly retro runs (`{type: "run", id, date, last, run_count, ask_id, candidates}`), applied batches, and 30-day rejection records (`{type: "rejection", run_id, fingerprint, date, kind, title}`) written under `store.lock()` |
+| `review-overrides.json` | per-PR review routing overrides (`{ "<owner/repo>#<pr>": {tier, why, at} }`), written by `factory review override` |
 | `events.jsonl`, `events.1.jsonl` | the event log and its previous file (see Events); `events.lock` serializes writers and readers |
 | `events-agents.json` | `{at, agents}`: each agent's state at the last build and when that build collected it, the baseline for `agent.status` events; an older build that finishes after a newer one logs nothing (safe to delete: the next build starts a new one) |
 | `inbox.json` | open inbox items and resolved ones (the decision log) |
@@ -142,6 +143,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `merges.repos` | Extra repos (a JSON list of `owner/repo`) whose open PRs join the daily merge batch, besides the products it covers; an entry that is a product's repo follows that product's rule, so it adds nothing | `[]` |
 | `merges.project` | The project the merge batch item is filed on | `factory-run` |
 | `review.trusted` | GitHub logins (a JSON list or comma-separated) whose `factory/review=success` commit status counts as a clean review: for the plugin's merge gate hook (`FACTORY_REVIEW_TRUSTED` overrides it there) and for `factory feature` merges. Set but naming no login: nothing merges; the hook also refuses when the key cannot be read (set `FACTORY_HOME` in the agent's environment) | Unset (the gh user's login) |
+| `review.routing` | Risk-routed review table (`{low\|medium\|high\|money: {rounds, lenses: {lens: {on, model}}}}`) controlling which lenses (`simplify`, `adversarial`, `coupling`, `spec`, `security`, `money`, `privacy`, `hygiene`), model per lens, and max rounds run per PR risk tier; `money` is locked to all lenses and at least 2 rounds | Uniform loop (`simplify` on `sonnet`; `adversarial`, `coupling`, `spec` on `opus`; 3 rounds; `money` all lenses) |
 | `uptime.url` | Base URL of the Uptime Kuma instance (e.g. `https://status.example.com`) for job heartbeats and the Health > Uptime view | Unset |
 | `uptime.status_page` | Public status page slug in Uptime Kuma read by Health > Uptime | Unset |
 | `uptime.project` | Project id that Uptime Kuma down alerts file urgent inbox items under (`POST /api/alerts` returns 503 if unset or not a project the page shows) | Unset |
@@ -346,7 +348,11 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 **Key**
 - `factory key rotate` under `store.lock()`, replaces `.key` with a new random key (mode 600, atomic), printing only `ok: key rotated` (never the key; `--json` returns `{"rotated": true}`).
 
-**Reviews** (validated PR review verdicts stored for retro)
+**Reviews** (risk-routed review plans and validated PR review verdicts stored for retro)
+- `factory review routing [--json]` — list the risk routing table across `low`, `medium`, `high`, and `money` (defaults match the uniform loop until edited; `money` is locked to every lens and at least 2 rounds).
+- `factory review routing set <tier> [--lenses a,b] [--rounds N] [--model lens=model]... [--json]` — update a risk tier in config `review.routing` (`lenses`: `simplify`, `adversarial`, `coupling`, `spec`, `security`, `money`, `privacy`, `hygiene`). Refuses disabling any lens or setting `rounds < 2` on `money`.
+- `factory review plan <owner/repo>#<pr> [--json]` — compute and print the PR's review plan: triage risk (from PR/issue triage brief or labels; `"unknown risk: high plan"` when untriaged), why (money-path files, migrations, auth, overrides), enabled lenses, model per lens (with next healthy account per `factory quota route`), and max rounds. Any PR touching a money path or labelled `needs-human:money`/`risk:money` is locked to all lenses and at least 2 rounds; the effort dial does not override risk routing.
+- `factory review override <owner/repo>#<pr> (--tier <tier> --why TEXT | --off) [--json]` — set or clear a per-PR tier override in `review-overrides.json`. A money-locked PR cannot be lowered by an override.
 - `factory review record <owner/repo>#<pr> <sha> --lens <name> --model <name> --file <review.json> [--json]` — validates `<sha>` (40-char lowercase hex), `<pr>` (positive integer), `--lens` (`adversarial`, `coupling`, `spec`, `security`, `money`, `privacy`, `hygiene`), and the review JSON: `verdict` (`clean` or `not-clean`), `findings` (each: `axis` `standards`|`spec`, `severity` `blocker`|`important`|`nit`, `path` or null, `line` (integer from 1, or null), `title` (at most 120 characters), `body`, `evidence`), `rules_wanted` (strings); unknown or repeated keys are refused, text fields are at most 4000 characters, a `clean` verdict cannot carry a blocker or important finding, and a `not-clean` one needs at least one finding, then appends one record to `reviews.jsonl` under `store.lock()` and prints `ok: review recorded (<lens>, <verdict>, N findings)` (or the stored object with `--json`). Invalid input prints a one-line error naming the first bad field and writes nothing.
 - `factory review list [--repo R] [--pr N] [--json]` — lists recorded reviews, newest last, optionally filtered by repo and/or PR number.
 
