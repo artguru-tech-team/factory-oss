@@ -20,6 +20,7 @@ DEFAULT_REVIEW_MODEL = "opus"
 DEFAULT_UNIFORM_ON = frozenset({SIMPLIFY_LENS, "adversarial", "coupling", "spec"})
 MAX_MODEL_LEN = 120
 MAX_WHY_LEN = 500
+MAX_REPO_LEN = 140  # GitHub: 39 owner + / + 100 name
 
 # On top of release.py's red-path globs: review locks and raises on more than release scoring flags.
 EXTRA_MONEY_GLOBS = ("**/withdraw*", "**/billing*", "**/pricing*", "**/ledger*", "**/stripe*",
@@ -65,6 +66,7 @@ FINDING_KEYS = ("axis", "severity", "path", "line", "title", "body", "evidence")
 MAX_TITLE_LEN = 120
 MAX_TEXT_LEN = 4000  # body, evidence, path and each rules_wanted entry
 
+_MODEL_NAME_RE = re.compile(r"opus|sonnet|haiku|fable|(?:claude|gpt|gemini)-[A-Za-z0-9._-]+")
 REPO_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 
@@ -176,7 +178,7 @@ def parse_repo_pr(target):
     if not isinstance(target, str) or "#" not in target:
         raise FactoryError(f"target: expected <owner/repo>#<pr>, got {target!r}")
     repo, _, pr_str = target.strip().partition("#")
-    if not REPO_RE.fullmatch(repo):
+    if len(repo) > MAX_REPO_LEN or not REPO_RE.fullmatch(repo):
         raise FactoryError(f"repo: expected owner/repo, got {repo!r}")
     if not re.fullmatch(r"[0-9]+", pr_str) or int(pr_str) < 1:
         raise FactoryError(f"pr: must be a positive integer, got {pr_str!r}")
@@ -271,8 +273,8 @@ def default_routing():
 
 def _validate_model(model, field="model"):
     val = _require_non_empty_str(model, field, max_len=MAX_MODEL_LEN).strip()
-    # quota.family_of names every family the quota board meters, all of tokens.MODEL_PRICES included
-    if any(ch.isspace() or ord(ch) < 32 for ch in val) or quota.family_of(val) == "all":
+    # a whole name, never a substring: "evil=haiku" is not haiku (every tokens.MODEL_PRICES key fits)
+    if not _MODEL_NAME_RE.fullmatch(val) or quota.family_of(val) == "all":
         raise FactoryError(
             f"{field}: unknown model {val!r}; use opus, sonnet, haiku, fable or a claude-*, gpt-* or gemini-* name")
     return val
@@ -366,13 +368,23 @@ def _parse_models_arg(models):
 
 
 def routing_set(tier, lenses=None, rounds=None, models=None):
-    """Update one tier in config review.routing, enforcing the money-tier lock."""
+    """The CLI form of routing_update: `lenses` is "a,b" and each of `models` is "lens=model"."""
+    enabled = None if lenses is None else _parse_lenses_arg(lenses)
+    return routing_update(tier, enabled=enabled, rounds=rounds, picked=_parse_models_arg(models))
+
+
+def routing_update(tier, enabled=None, rounds=None, picked=None):
+    """Update one tier in config review.routing, enforcing the money-tier lock. `enabled` is a set of
+    lenses, `picked` a {lens: model} dict; both already parsed (see routing_set, serve.save_review_routing)."""
     if tier not in TIERS:
         raise FactoryError(f"tier: must be one of {', '.join(TIERS)}")
-    if lenses is None and rounds is None and not models:
+    if enabled is None and rounds is None and not picked:
         raise FactoryError("pass at least one of --lenses, --rounds, or --model")
-
-    enabled = None if lenses is None else _parse_lenses_arg(lenses)
+    picked = {lens: _validate_model(model, f"model.{lens}") for lens, model in (picked or {}).items()}
+    if enabled is not None and not (enabled and enabled <= set(PLAN_LENSES)):
+        raise FactoryError(f"lenses: choose at least one of {', '.join(PLAN_LENSES)}")
+    if not set(picked) <= set(PLAN_LENSES):
+        raise FactoryError(f"model: unknown lens; choose from {', '.join(PLAN_LENSES)}")
     if rounds is not None:
         _check_rounds(rounds, "rounds")
     if tier == "money":
@@ -380,7 +392,6 @@ def routing_set(tier, lenses=None, rounds=None, models=None):
             raise FactoryError("money tier is locked: all lenses must remain enabled")
         if rounds is not None and rounds < MONEY_MIN_ROUNDS:
             raise FactoryError(f"money tier is locked: minimum rounds is {MONEY_MIN_ROUNDS}")
-    picked = _parse_models_arg(models)
 
     def change(raw):
         cfg = _validate_tier_config(tier, raw)

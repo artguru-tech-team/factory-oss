@@ -9,6 +9,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
@@ -574,22 +575,87 @@ def supervisor_data(now=None, warnings=None):
             "snapshot": _sv_snapshot(st.get("snapshot"), now=now), "error": None}
 
 
-ROUTING_MAX_PRS = 30  # each plan costs about four gh calls
+ROUTING_MAX_PRS = 30
+ROUTING_CACHE = "review-routing-cache.json"
+ROUTING_TTL = 6 * 3600  # a linked issue's labels change without touching the PR's updatedAt
 
 
-def routing_pr(p):
+def routing_pr(p, stale=False):
     """The page's slice of one review.plan(): what the Review routing rows draw and the override drawer edits."""
     return {"risk": p["triage_risk"], "tier": p["effective_tier"], "fallback": p["unknown_fallback"],
             "locked": p["money_locked"], "ghError": p["gh_error"], "overridden": p["overridden"],
             "override": p["override"], "blocked": p["override_blocked"], "why": p["why"], "rounds": p["rounds"],
             "lenses": [{"lens": s["lens"], "model": s["model"]} for s in p["lenses"]],
-            "skipped": p["skipped_lenses"], "secForced": p["security_forced"]}
+            "skipped": p["skipped_lenses"], "secForced": p["security_forced"], "stale": stale}
+
+
+def _slim(args, resp):
+    """What plan() reads of a REST file list is the paths: the patches would bloat the cache."""
+    if args and args[0] == "api" and isinstance(resp, list) and "/files" in args[1]:
+        return [{k: f[k] for k in ("filename", "previous_filename") if isinstance(f, dict) and k in f} for f in resp]
+    return resp
+
+
+def _replay_plan(repo, number, calls):
+    """review.plan() over the gh answers saved with the cache entry: no gh call, so the routing table and
+    the overrides can change without a fetch. A call the entry lacks counts as gh unreachable."""
+    return review.plan(f"{repo}#{number}", gh_json=lambda *a: calls[json.dumps(a)])
+
+
+def _fetch_plan(repo, number):
+    """review.plan() over live gh, recording each answer. Returns (plan, calls)."""
+    calls = {}
+
+    def gh(*a):
+        calls[json.dumps(a)] = resp = _slim(a, sources.gh_json(*a))
+        return resp
+
+    return review.plan(f"{repo}#{number}", gh_json=gh), calls
+
+
+def _routing_plan(row, entry, now):
+    """(plan, cache entry) of one listed PR. The entry is reused while the PR's head and updatedAt are
+    unchanged, and kept (marked stale) when a refetch fails, so one gh failure never flips a PR to locked."""
+    repo, number = row["repo"], row["number"]
+    key = [row.get("headRefOid"), row.get("updatedAt")]
+    if entry and entry.get("key") == key and None not in key and now - entry["at"] < ROUTING_TTL:
+        p = _replay_plan(repo, number, entry["calls"])
+        if not p["gh_error"]:
+            return p, entry
+    p, calls = _fetch_plan(repo, number)
+    if not p["gh_error"]:
+        return p, {"key": key, "at": now, "calls": calls, "stale": False}
+    if entry:
+        old = _replay_plan(repo, number, entry["calls"])
+        if not old["gh_error"]:
+            return old, {**entry, "stale": True}
+    return p, None  # nothing good to keep: the locked plan shows, as it must
+
+
+def cached_plans():
+    """{"owner/repo#N": routing_pr} for every PR in the cache, recomputed with no gh: what the endpoint
+    returns after a routing table or override edit."""
+    out = {}
+    for k, e in (store.read(ROUTING_CACHE, {}) or {}).items():
+        repo, _, number = k.rpartition("#")
+        out[k] = routing_pr(_replay_plan(repo, int(number), e["calls"]), e.get("stale", False))
+    return out
+
+
+def plan_for(repo, number):
+    """routing_pr of one PR from the cache when it holds it, else live (a PR outside the listed 30)."""
+    want = f"{repo}#{number}".lower()
+    e = next((v for k, v in (store.read(ROUTING_CACHE, {}) or {}).items() if k.lower() == want), None)
+    if e:
+        return routing_pr(_replay_plan(repo, number, e["calls"]), e.get("stale", False))
+    return routing_pr(review.plan(f"{repo}#{number}"))
 
 
 def review_routing_data(products, warnings):
     """Settings > Policies > Review routing: the routing table and, for the open PRs of the products'
-    repos (at most ROUTING_MAX_PRS, read once per build), the plan each gets. A gh failure is an error
-    on the page and a warning, never a failed build."""
+    repos (at most ROUTING_MAX_PRS, one `gh pr list` per repo per build), the plan each gets. A PR's gh
+    reads are cached in review-routing-cache.json by (repo, number, head, updatedAt). A gh failure is an
+    error on the page and a warning, never a failed build."""
     out = {"lenses": list(review.PLAN_LENSES), "tiers": list(review.TIERS), "maxRounds": review.MAX_ROUNDS,
            "moneyMinRounds": review.MONEY_MIN_ROUNDS, "table": None, "prs": [], "more": 0,
            "repoErrors": {}, "error": None}
@@ -604,7 +670,7 @@ def review_routing_data(products, warnings):
     for repo in repos:
         try:
             listed = sources.gh_json("pr", "list", "--repo", repo, "--state", "open", "--limit", str(ROUTING_MAX_PRS + 1),
-                                     "--json", "number,title,headRefOid,isDraft,url")
+                                     "--json", "number,title,headRefOid,updatedAt,isDraft,url")
             if not isinstance(listed, list):
                 raise FactoryError("gh pr list returned no list")
             rows += [{"repo": repo, **r} for r in listed if isinstance(r, dict) and type(r.get("number")) is int]
@@ -618,15 +684,29 @@ def review_routing_data(products, warnings):
     out["more"] = max(0, len(rows) - ROUTING_MAX_PRS)
     rows = rows[:ROUTING_MAX_PRS]
     try:
+        cache = store.read(ROUTING_CACHE, {})
+        if not isinstance(cache, dict):
+            cache = {}
+    except FactoryError:
+        cache = {}
+    now = time.time()
+    try:
         with ThreadPoolExecutor(max_workers=4) as pool:  # plan() never raises: a gh failure locks that PR
-            plans = list(pool.map(lambda r: review.plan(f"{r['repo']}#{r['number']}"), rows))
+            done = list(pool.map(lambda r: _routing_plan(r, cache.get(f"{r['repo']}#{r['number']}"), now), rows))
     except Exception as e:  # e.g. a damaged review.overrides: the table still shows
         out["error"] = out["error"] or f"plans: {board._err(e)}"
         warnings.append(f"review routing: {e}")
         return out
+    # entries of PRs now merged or closed drop out; a repo whose list failed keeps its entries
+    keep = {k: e for k, e in cache.items() if k.rpartition("#")[0] in out["repoErrors"]}
+    keep.update({f"{r['repo']}#{r['number']}": e for r, (_, e) in zip(rows, done) if e})
+    if keep != cache:
+        with store.lock():
+            store.write(ROUTING_CACHE, keep)
     out["prs"] = [{"repo": r["repo"], "number": r["number"], "title": r.get("title") or "", "url": r.get("url"),
-                   "draft": bool(r.get("isDraft")), "sha": r.get("headRefOid") or p["sha"], **routing_pr(p)}
-                  for r, p in zip(rows, plans)]
+                   "draft": bool(r.get("isDraft")), "sha": r.get("headRefOid") or p["sha"],
+                   **routing_pr(p, bool(e and e.get("stale")))}
+                  for r, (p, e) in zip(rows, done)]
     return out
 
 

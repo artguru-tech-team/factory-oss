@@ -965,10 +965,11 @@ def save_supervisor(patch):
 
 
 def review_routing_state():
-    """GET /api/review-routing: the routing table and the per-PR overrides as saved now (no gh), so a reload
-    before the next build still shows an edit. Returns (status, body)."""
+    """GET /api/review-routing: the routing table, the per-PR overrides and the cached plans as saved
+    now (no gh), so a reload before the next build still shows an edit. Returns (status, body)."""
     try:
-        return 200, {"table": review.routing_table(), "overrides": review._overrides(config.get("review.overrides"))}
+        return 200, {"table": review.routing_table(), "overrides": review._overrides(config.get("review.overrides")),
+                     "plans": build.cached_plans()}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
 
@@ -978,29 +979,31 @@ def save_review_routing(patch):
     {action: "set", tier, lenses?: [lens...], rounds?, models?: {lens: model}}: edit one tier of the routing table;
     {action: "override", target: "owner/repo#N", tier, why}: route that PR by another tier;
     {action: "reset", target}: drop its override.
-    review.routing_set refuses what the money lock forbids. Returns (status, body)."""
+    review.routing_update refuses what the money lock forbids; a target must be a product repo.
+    "set" answers {table, plans} (every cached plan, recomputed with no gh); the others the one PR's plan.
+    Returns (status, body)."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
-    action, target = patch.get("action"), patch.get("target")
+    action = patch.get("action")
     try:
         if action == "set":
             lenses, models = patch.get("lenses"), patch.get("models")
-            if lenses is not None and not (isinstance(lenses, list) and all(l in review.PLAN_LENSES for l in lenses)):
-                return 400, {"error": f"lenses must be a list of: {', '.join(review.PLAN_LENSES)}"}
-            if models is not None and not (isinstance(models, dict) and all(isinstance(m, str) for m in models.values())):
-                return 400, {"error": "models must map a lens to a model name"}
-            review.routing_set(patch.get("tier"), lenses=None if lenses is None else ",".join(lenses),
-                               rounds=patch.get("rounds"), models=[f"{l}={m}" for l, m in (models or {}).items()])
-            return 200, {"table": review.routing_table()}
+            if lenses is not None and not (isinstance(lenses, list) and all(isinstance(l, str) for l in lenses)):
+                raise store.FactoryError("lenses must be a list of lens names")
+            if models is not None and not isinstance(models, dict):
+                raise store.FactoryError("models must map a lens to a model name")
+            review.routing_update(_str(patch, "tier"), enabled=None if lenses is None else set(lenses),
+                                  rounds=_num(patch, "rounds", whole=True, optional=True), picked=models)
+            return 200, {"table": review.routing_table(), "plans": build.cached_plans()}
         if action in ("override", "reset"):
-            if not isinstance(target, str):
-                return 400, {"error": "target (owner/repo#N) is required"}
+            repo, number = review.parse_repo_pr(_str(patch, "target"))
+            if repo.lower() not in {r.lower() for p in store.products().values() for r in p.get("repos") or []}:
+                raise store.FactoryError(f"{repo} is not a repo of a configured product")
             if action == "reset":
-                review.override(target, off=True)
+                review.override(f"{repo}#{number}", off=True)
             else:
-                review.override(target, tier=patch.get("tier"), why=patch.get("why"))
-            repo, number = review.parse_repo_pr(target)
-            return 200, {"repo": repo, "number": number, **build.routing_pr(review.plan(target))}
+                review.override(f"{repo}#{number}", tier=_str(patch, "tier"), why=patch.get("why"))
+            return 200, {"repo": repo, "number": number, **build.plan_for(repo, number)}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 400, {"error": "action is set, override or reset"}

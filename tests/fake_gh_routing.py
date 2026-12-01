@@ -37,6 +37,7 @@ def main():
         empty = os.environ.get("FACTORY_ROUTING_EMPTY") == "1"
         print(json.dumps([] if empty else [
             {"number": n, "title": t, "headRefOid": f"{n:040x}", "isDraft": False,
+             "updatedAt": "2026-12-01T00:00:00Z",
              "url": f"https://github.com/{REPO}/pull/{n}"} for n, (t, _, _) in PRS.items()]))
         return
     if argv[0] == "pr" and argv[1] == "view":

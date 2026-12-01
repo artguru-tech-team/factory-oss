@@ -184,11 +184,18 @@ try {
     const wide = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, win: innerWidth, main: document.querySelector("#main").scrollWidth }));
     check(wide.doc <= wide.win && wide.main <= wide.win, `${w}: no horizontal scroll ${JSON.stringify(wide)}`);
 
+    // ---- a PR url that is not http(s) never becomes a link target ----
+    await page.evaluate(() => { DATA.reviewRouting.prs[0].url = "javascript:alert(1)"; render(); });
+    const hrefs = await page.locator("[data-rr-pr] a[target=_blank]").evaluateAll(a => a.map(e => e.getAttribute("href")));
+    check(hrefs.length === 5 && !hrefs.some(h => /^javascript:/i.test(h)), `${w}: a non-http url is not rendered as a link: ${hrefs}`);
+
     // ---- the error state, from the page data ----
     await page.evaluate(() => { DATA.reviewRouting.error = "o/r: gh pr list failed: GitHub unreachable"; DATA.reviewRouting.prs = []; render(); });
     t = await text();
     check(t.includes("Open PR queue unavailable") && t.includes("GitHub unreachable") && t.includes("factory build"), `${w}: error state names the cause and the fix`);
     check(await page.locator(".rr-row").count() === 4, `${w}: the table still shows in the error state`);
+    const dot = await page.locator(".rr-empty .dot").boundingBox();
+    check(dot && dot.width >= 6 && dot.height >= 6, `${w}: the error dot has a size: ${JSON.stringify(dot)}`);
     check((await untipped(page)).length === 0, `${w}: error state numbers have tooltips`);
     check(errors.length === 0, `${w}: console errors ${errors}`);
     console.log(`[${problems.length ? "FAIL" : "PASS"}] ${w}px`);

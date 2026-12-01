@@ -26,6 +26,7 @@ def fake_gh(prs=None, down=False):
             raise FactoryError("gh pr list failed: GitHub unreachable")
         if args[:2] == ("pr", "list"):
             return [{"number": n, "title": p["title"], "headRefOid": p["headRefOid"], "isDraft": False,
+                     "updatedAt": p.get("updatedAt", "t0"),
                      "url": f"https://github.com/acme/app/pull/{n}"} for n, p in prs.items()]
         if args[:2] == ("pr", "view"):
             return dict(prs[int(args[2])])
@@ -112,9 +113,109 @@ class BuildDataTest(RoutingBase):
         self.assertNotIn("reviewRouting", build.public_view(data))
 
 
+class Counting:
+    """fake_gh that counts the calls it answers."""
+
+    def __init__(self, gh):
+        self.gh, self.calls = gh, []
+
+    def __call__(self, *args):
+        self.calls.append(args)
+        return self.gh(*args)
+
+    def reset(self):
+        n, self.calls = len(self.calls), []
+        return n
+
+
+class CacheTest(RoutingBase):
+    def build(self, gh, prs=PRODUCTS):
+        with mock.patch.object(sources, "gh_json", side_effect=gh):
+            return build.review_routing_data(prs, [])
+
+    def prs_gh(self, count=3):
+        prs = {n: _pr(n, f"PR {n}", labels=["risk:low"], files=["docs/a.md"]) for n in range(1, count + 1)}
+        return Counting(fake_gh(prs))
+
+    def test_a_warm_build_is_one_gh_call_per_repo(self):
+        gh = self.prs_gh()
+        cold = self.build(gh)
+        n_cold = gh.reset()
+        warm = self.build(gh)
+        n_warm = gh.reset()
+        self.assertEqual(n_warm, 1)  # the one `gh pr list`
+        self.assertGreaterEqual(n_cold, 1 + 3 * 3)  # list + view, files, linked issues per PR
+        self.assertEqual(cold["prs"], warm["prs"])
+        self.assertTrue(os.path.exists(store.path(build.ROUTING_CACHE)))
+
+    def test_a_new_updated_at_refetches_only_that_pr(self):
+        prs = {n: _pr(n, f"PR {n}", labels=["risk:low"], files=["docs/a.md"]) for n in (1, 2, 3)}
+        gh = Counting(fake_gh(prs))
+        self.build(gh)
+        cold = gh.reset()
+        prs[2]["updatedAt"] = "t1"
+        self.build(gh)
+        one_pr = gh.reset()
+        self.assertEqual(one_pr, 1 + (cold - 1) // 3)  # the list, then PR 2's reads only
+
+    def test_a_table_or_override_edit_needs_no_gh(self):
+        gh = self.prs_gh()
+        self.build(gh)
+        gh.reset()
+        review.routing_set("low", rounds=2)
+        review.override("acme/app#1", tier="high", why="cookies")
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("gh must not run")):
+            plans = build.cached_plans()
+            one = build.plan_for("acme/app", 1)
+        self.assertEqual(plans["acme/app#2"]["rounds"], 2)
+        self.assertEqual((plans["acme/app#1"]["tier"], plans["acme/app#1"]["overridden"]), ("high", True))
+        self.assertEqual(one["tier"], "high")
+
+    def test_a_gh_failure_on_one_pr_keeps_its_last_good_plan_marked_stale(self):
+        gh = self.prs_gh(2)
+        first = self.build(gh)
+        listed = gh.gh
+
+        def flaky(*args):
+            if args[:2] == ("pr", "list"):
+                return [dict(r, updatedAt="changed") for r in listed(*args)]
+            raise FactoryError("gh: HTTP 502")
+
+        d = self.build(flaky)
+        self.assertEqual([p["tier"] for p in d["prs"]], [p["tier"] for p in first["prs"]])
+        self.assertTrue(all(p["stale"] and not p["locked"] and p["ghError"] is None for p in d["prs"]))
+        again = self.build(lambda *a: [dict(r, updatedAt="changed") for r in listed(*a)] if a[:2] == ("pr", "list") else listed(*a))
+        # gh is back: refetched and no longer stale
+        self.assertFalse(any(p["stale"] for p in again["prs"]))
+
+    def test_a_gh_failure_with_no_cache_still_locks_the_pr(self):
+        listed = fake_gh()
+
+        def flaky(*args):
+            if args[:2] == ("pr", "list"):
+                return listed(*args)
+            raise FactoryError("gh: HTTP 502")
+
+        d = self.build(flaky)
+        self.assertTrue(all(p["locked"] and p["ghError"] for p in d["prs"]))
+        self.assertFalse(os.path.exists(store.path(build.ROUTING_CACHE)))  # nothing good to keep
+
+    def test_closed_prs_leave_the_cache(self):
+        self.build(self.prs_gh(3))
+        self.build(self.prs_gh(1))
+        self.assertEqual(list(store.read(build.ROUTING_CACHE, {})), ["acme/app#1"])
+
+    def test_the_file_list_is_cached_without_patches(self):
+        self.build(self.prs_gh(1))
+        calls = store.read(build.ROUTING_CACHE, {})["acme/app#1"]["calls"]
+        files = next(v for k, v in calls.items() if "/files" in k)
+        self.assertTrue(all(set(f) <= {"filename", "previous_filename"} for f in files))
+
+
 class EndpointTest(RoutingBase):
     def setUp(self):
         super().setUp()
+        store.write("products.json", PRODUCTS)
         self.key = store.key()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -147,6 +248,19 @@ class EndpointTest(RoutingBase):
         self.assertEqual(review.routing_table()["low"]["rounds"], 2)  # saved in config
         self.assertEqual(review.routing_table()["medium"]["rounds"], 3)
 
+    def test_set_returns_recomputed_plans_from_the_cache_with_no_gh(self):
+        gh = Counting(fake_gh())
+        with mock.patch.object(sources, "gh_json", side_effect=gh):
+            build.review_routing_data(PRODUCTS, [])
+            gh.reset()
+            status, b = self.req({"action": "set", "tier": "low", "rounds": 2, "models": {"spec": "haiku"}})
+            self.assertEqual(status, 200)
+            self.assertEqual(gh.calls, [])
+            self.assertEqual(b["plans"]["acme/app#7"]["rounds"], 2)
+            self.assertIn({"lens": "spec", "model": "haiku"}, b["plans"]["acme/app#7"]["lenses"])
+            self.assertEqual(self.req()[1]["plans"], b["plans"])
+            self.assertEqual(gh.calls, [])
+
     def test_the_money_lock_is_refused_by_the_server(self):
         for body in ({"rounds": 1}, {"lenses": ["simplify"]}, {"rounds": 1, "lenses": list(review.PLAN_LENSES)}):
             status, b = self.req({"action": "set", "tier": "money", **body})
@@ -167,6 +281,19 @@ class EndpointTest(RoutingBase):
             self.assertEqual(status, 400, body)
             self.assertIn("error", b)
         self.assertEqual(self.req([1])[0], 400)
+        long_repo = "a/" + "b" * 139
+        for body in ({"action": "set", "tier": "low", "models": {"spec": "evil=haiku"}},
+                     {"action": "set", "tier": "low", "models": {"spec": "haiku evil"}},
+                     {"action": "set", "tier": "low", "models": {"nope": "haiku"}},
+                     {"action": "set", "tier": "low", "rounds": True}, {"action": "set", "tier": "low", "rounds": 1.5},
+                     {"action": "set", "tier": "low", "lenses": [1]}, {"action": "set", "tier": "low", "models": []},
+                     {"action": "override", "target": "evil/other#1", "tier": "high", "why": "x"},
+                     {"action": "reset", "target": "evil/other#1"},
+                     {"action": "override", "target": f"{long_repo}#1", "tier": "high", "why": "x"}):
+            status, b = self.req(body)
+            self.assertEqual(status, 400, body)
+        self.assertEqual(review.routing_table()["low"]["lenses"]["spec"]["model"], "opus")
+        self.assertEqual(config.get("review.overrides"), None)
         self.assertEqual(review.routing_table()["low"]["rounds"], 3)
 
     def test_override_and_reset_a_pr(self):
