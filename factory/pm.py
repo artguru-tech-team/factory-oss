@@ -1642,31 +1642,7 @@ _pr_state_cache = {}
 
 def _pr_state(repo, n):
     """Check a PR's state from the merged cache or GitHub: returns (state, mergedAt)."""
-    key = f"{repo}#{n}"
-    if key in _pr_state_cache:
-        return _pr_state_cache[key]
-    cached = sources._merged_prs().get(key)
-    if cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
-                   or isinstance(cached, dict) and cached.get("state") == "MERGED"):
-        _pr_state_cache[key] = ("merged", cached.get("mergedAt") if isinstance(cached, dict) else None)
-        return _pr_state_cache[key]
-    try:
-        data = sources.gh_json("pr", "view", str(n), "--repo", repo, "--json", "state,mergedAt,title")
-        st = data.get("state")
-        if st == "MERGED":
-            _pr_state_cache[key] = ("merged", data.get("mergedAt"))
-            try:
-                with store.lock("prs-merged.lock"):
-                    store.write(sources.MERGED_PRS_REL, {**sources._merged_prs(), key: [data.get("title") or "", "none", "Merged"]})
-            except Exception:
-                pass
-        elif st in ("OPEN", "CLOSED"):
-            _pr_state_cache[key] = (st.lower(), None)
-        else:
-            _pr_state_cache[key] = (None, None)
-    except Exception:
-        _pr_state_cache[key] = (None, None)
-    return _pr_state_cache[key]
+    return sources.pr_state(repo, n, cache=_pr_state_cache)
 
 
 def _reached(title, product, p, row, src, now, unread):

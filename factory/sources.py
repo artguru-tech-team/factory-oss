@@ -98,6 +98,40 @@ def _merged_prs():
         return {}
 
 
+def pr_state(repo, n, cache=None, merged=None, persist=True):
+    """Check a PR's state from the merged cache or GitHub: returns (state, mergedAt)."""
+    key = pr_key(f"{repo}#{n}", None)
+    if cache is not None and key in cache:
+        return cache[key]
+    cached = (merged if merged is not None else _merged_prs()).get(key)
+    if cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
+                   or isinstance(cached, dict) and cached.get("state") == "MERGED"):
+        res = ("merged", cached.get("mergedAt") if isinstance(cached, dict) else None)
+        if cache is not None:
+            cache[key] = res
+        return res
+    try:
+        data = gh_json("pr", "view", str(n), "--repo", repo, "--json", "state,mergedAt,title")
+        st = data.get("state")
+        if st == "MERGED":
+            res = ("merged", data.get("mergedAt"))
+            if persist:
+                try:
+                    with store.lock("prs-merged.lock"):
+                        store.write(MERGED_PRS_REL, {**_merged_prs(), key: [data.get("title") or "", "none", "Merged"]})
+                except Exception:
+                    pass
+        elif st in ("OPEN", "CLOSED"):
+            res = (st.lower(), None)
+        else:
+            res = (None, None)
+    except Exception:
+        res = (None, None)
+    if cache is not None:
+        cache[key] = res
+    return res
+
+
 def prs_for(keys, warnings):
     """Title, CI state and status of each PR key, one gh call per repo plus one per PR not open
     and not already known merged. A repo or PR gh cannot read is left out (the page shows
