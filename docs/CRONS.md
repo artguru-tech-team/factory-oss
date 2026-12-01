@@ -8,7 +8,7 @@ systemd user timers.
 
 ## What the audit found
 
-- **27 factory lines**: 24 installed (22 timed jobs and the 2 `@reboot` watchdogs) plus the 3
+- **30 factory lines**: 27 installed (24 timed jobs and the 3 `@reboot` watchdogs) plus the 3
   support lines, which are `#off` until the owner says go. Every installed line runs through
   `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
   the `#off` lines carry the wrapper too, so they turn on already recording.
@@ -55,6 +55,7 @@ stop the jobs it measures.
 | `build` | `*/10` | 20 min | render the dashboard page | `build.log` |
 | `autopilot` | `*/30` | 60 min | nudge due autopilot projects | `autopilot.log` |
 | `chatscan` | `*/15` | 30 min | file chat-only questions from T3 sessions | `chatscan.log` |
+| `uptime-escalate` | `*/5` | 10 min | send a read-only diagnostic agent for a down alert unanswered 10 min; ask its incident report on recovery | `uptime.log` |
 | `sweep` | daily 07:00 | 25 h | file production errors as intake issues | `sweep.log` |
 | `support` | daily 07:30 (`#off`) | 25 h | sweep support chats for bug clusters | `support.log` |
 | `support-weekly` | Mon 08:00 (`#off`) | 7.5 d | weekly bug summary inbox item | `support-weekly.log` |

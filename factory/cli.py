@@ -2787,6 +2787,28 @@ def explore_apply(a):
     return obj, text
 
 
+# ---------- uptime ----------
+
+def uptime_escalate(a):
+    from . import uptime as uptime_mod
+    rows = uptime_mod.escalate(dry=a.dry_run)
+    if any(r["sent"] for r in rows):
+        try:
+            res = relay.send_queued()
+            if not res.get("webhook", True):
+                sys.stderr.write("queued, but no relay webhook is set: the dispatcher gets it once one is\n")
+        except Exception as e:
+            sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    if not a.dry_run and any(r["error"] and "not escalated" not in r["error"] for r in rows):
+        a.exit_code = 1  # a failing streak reaches the supervisor through `factory job run`
+    lines = []
+    for r in rows:
+        state = (r["error"] or ("queued" if r["sent"] else "would queue" if r.get("would")
+                 else f"waiting, down {r['minutes']} min"))
+        lines.append(f"{r['item']}\t{r['kind']}\t{r['name']}\t{state}")
+    return rows, "\n".join(lines) or "nothing to escalate"
+
+
 # ---------- merges (the daily merge batch) ----------
 
 def merges_ask(a):
@@ -3810,6 +3832,10 @@ def parser():
     p = cmd(g, "list", review_list, "list recorded PR reviews, newest last")
     p.add_argument("--repo", help="filter by owner/repo")
     p.add_argument("--pr", type=int, help="filter by PR number")
+
+    g = group("uptime", "Uptime Kuma alerts and escalation")
+    p = cmd(g, "escalate", uptime_escalate, "ask the dispatcher for a read-only diagnostic agent on unanswered down alerts", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print what would be sent; send and write nothing")
 
     cmd(sub, "build", build, "render ~/.factory/site/factory.html")
     cmd(sub, "doctor", doctor, "check every source")

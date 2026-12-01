@@ -173,11 +173,12 @@ class CollectTest(unittest.TestCase):
 
     def test_collect_includes_uptime_and_warns_on_error(self):
         d = build.collect(NOW)
-        self.assertEqual(d["uptime"], {"configured": False, "error": None, "groups": [], "alerts": []})
+        self.assertEqual(d["uptime"], {"configured": False, "error": None, "groups": [], "alerts": [], "dispatchAfter": 10})
 
         with mock.patch("factory.uptime.status", return_value={"configured": True, "error": "timeout", "groups": []}):
             d2 = build.collect(NOW)
         self.assertEqual(d2["uptime"]["error"], "timeout")
+        self.assertEqual(d2["uptime"]["dispatchAfter"], 10)
         self.assertTrue(any("uptime: timeout" in w for w in d2["warnings"]))
 
     def test_agents_down_fallback(self):

@@ -84,7 +84,7 @@ A guard protects against development checkouts writing live state: when running 
 | `assign-pending.json` | new-agent asks sent to the dispatcher: `{project: {provider, at, msgId}}`, shown as "starting" until `factory agent assign` answers, dropped after 24 h |
 | `tokens-cache.json` | token event cache, 30 days, mode 600, safe to delete, rebuilt on the next build |
 | `machines.json` | registered machines pushing agent telemetry: `{id: {label, tokenHash, createdAt, lastPushAt, agents}}` |
-| `uptime.jsonl` | Uptime Kuma webhook alerts, one JSON line each (`{at, monitor, name, status, msg, item}`; status 0 down, 1 up, null for a notice such as the Test button); the page reads the newest 20, safe to delete |
+| `uptime.jsonl` | Uptime Kuma webhook alerts and escalations, one JSON line each (`{at, monitor, name, status, msg, item}`; status 0 down, 1 up, null for a notice such as the Test button, `"dispatch"` when a diagnostic agent is sent, `"report"` when an incident report is asked); the page reads the newest 20, safe to delete |
 | `site/factory.html` | the built page |
 | `site/office.json` | the office data feed |
 | `site/office.html` | the installed office page |
@@ -140,6 +140,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `uptime.status_page` | Public status page slug in Uptime Kuma read by Health > Uptime | Unset |
 | `uptime.project` | Project id that Uptime Kuma down alerts file urgent inbox items under (`POST /api/alerts` returns 503 if unset or not a project the page shows) | Unset |
 | `uptime.thread` | Optional T3 thread id attached to inbox items created from Uptime Kuma down alerts | Unset |
+| `uptime.dispatch_after` | Minutes an unanswered down inbox item waits before `factory uptime escalate` dispatches a diagnostic agent (non-int or `< 1` falls back to `10`) | `10` |
 
 Users without the T3 app can run sessions with headless Claude Code (`claude -p` on `PATH`) by setting `factory config set runner.backend claude`. Each run lives under `$FACTORY_HOME/runs/<run_id>/`, with status derived from its exit code and `out.jsonl` transcript and follow-ups resumed via `--resume`. Override the binary or extra CLI flags with `runner.claude.bin` and `runner.claude.args` (`--as-json`).
 
@@ -418,6 +419,9 @@ factory config set uptime.project <project-id>
 factory config set uptime.thread <thread-id>   # optional
 ```
 2. In Uptime Kuma, add a **Webhook** notification with **Post URL** `https://<dashboard host>/api/alerts`, **Request Body** set to `application/json`, and extra headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` from a Cloudflare Access service token allowed on that path.
+
+Escalation runs every 5 minutes as `factory uptime escalate` (the `uptime-escalate` line in `deploy/crontab.txt`). A down inbox item unanswered for `uptime.dispatch_after` minutes (10 by default) makes it ask the dispatcher for a read-only diagnostic agent, a thread titled `Outage: <monitor name> (<item id>)`. The agent's only write is a `factory update` with its findings and the recommended option; restart and rollback stay the owner's answer on the item. A down item older than 6 hours is not escalated.
+After a dispatched monitor recovers, the next run asks that `Outage` thread for the incident report (wiki page and project update), within 24 hours of the recovery. The webhook itself never waits on T3. Each message is queued once; a dispatch whose message went stale is sent again. `--dry-run` writes and sends nothing.
 
 
 ## Office

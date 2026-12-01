@@ -892,6 +892,74 @@ class EffortCliTest(unittest.TestCase):
                 self.assertEqual(code, 0)
                 self.assertIn("Project:    proj-split-cli", buf_alloc.getvalue())
 
+    def test_uptime_escalate_cli(self):
+        from datetime import timedelta
+        from factory import assign, config, relay, uptime
+
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}):
+                config.set_value("uptime.project", "acme-run")
+                store.save_project({"id": "acme-run", "product": "acme", "name": "Acme run", "kind": "build",
+                                    "phases": [{"name": "Run", "total": 1, "merged": 0}]})
+                now = datetime.now(timezone.utc)
+                with mock.patch.object(store, "now_iso", return_value=store.iso(now - timedelta(minutes=15))):
+                    code, body = uptime.handle_alert({
+                        "heartbeat": {"status": 0, "msg": "502", "time": "2026-11-30 12:00:00"},
+                        "monitor": {"id": 42, "name": "Acme Web"},
+                    })
+                self.assertEqual(code, 200)
+                with mock.patch.object(store, "now_iso", return_value=store.iso(now - timedelta(minutes=3))):
+                    code2, body2 = uptime.handle_alert({
+                        "heartbeat": {"status": 0, "msg": "503", "time": "2026-11-30 12:12:00"},
+                        "monitor": {"id": 43, "name": "Acme API"},
+                    })
+                self.assertEqual(code2, 200)
+
+                # --dry-run --json
+                out, err = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+                        mock.patch.object(relay, "enqueue_message") as m_enq:
+                    exit_code = cli.main(["uptime", "escalate", "--dry-run", "--json"])
+                self.assertEqual(exit_code, 0, err.getvalue())
+                m_enq.assert_not_called()
+                rows = json.loads(out.getvalue())
+                self.assertEqual([r["item"] for r in rows], [body["item"], body2["item"]])
+                self.assertEqual([r["sent"] for r in rows], [False, False])
+                self.assertGreaterEqual(rows[0]["minutes"], 14)
+                self.assertLess(rows[1]["minutes"], 10)
+                self.assertNotIn("dispatchedAt", store.inbox()["items"][0])
+
+                # --dry-run text output shows "would queue" and "waiting"
+                out2, err2 = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2), \
+                        mock.patch.object(assign, "dispatcher", return_value="t-disp"):
+                    exit_code2 = cli.main(["uptime", "escalate", "--dry-run"])
+                self.assertEqual(exit_code2, 0, err2.getvalue())
+                lines = out2.getvalue().strip().splitlines()
+                self.assertEqual(len(lines), 2)
+                self.assertIn("would queue", lines[0])
+                self.assertIn("waiting", lines[1])
+
+                # dispatcher offline still exits 0
+                out3, err3 = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out3), contextlib.redirect_stderr(err3), \
+                        mock.patch.object(assign, "dispatcher", return_value=None):
+                    exit_code3 = cli.main(["uptime", "escalate"])
+                self.assertEqual(exit_code3, 1, err3.getvalue())
+                self.assertIn("dispatcher offline", out3.getvalue())
+
+                # a real send: queued, delivered by send_queued, a warning when no relay webhook is set
+                out4, err4 = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out4), contextlib.redirect_stderr(err4), \
+                        mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                        mock.patch.object(relay, "send_queued", return_value={"sent": 0, "webhook": False}) as m_send:
+                    exit_code4 = cli.main(["uptime", "escalate"])
+                self.assertEqual(exit_code4, 0, err4.getvalue())
+                m_send.assert_called_once()
+                self.assertIn("queued", out4.getvalue().splitlines()[0])
+                self.assertIn("no relay webhook", err4.getvalue())
+                self.assertEqual(len([e for e in relay.load_outbox() if e.get("label") == "uptime"]), 1)
+
 
 
 if __name__ == "__main__":
