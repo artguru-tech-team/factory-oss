@@ -332,6 +332,12 @@ class RetroApplyAndSuppressionTest(RetroBase):
         self.assertIn("Caught twice", first_call.args[2])
         self.assertIn(run_id, first_call.args[2])
         self.assertIn("seen in 2 of 2 runs", first_call.args[2])
+        # Evidence lines quote run notes and project names: never in a (possibly public) issue
+        seeded = next(r for r in store.read_lines(retro.REL) if r.get("type") == "run" and r.get("id") == run_id)
+        evidence_lines = [line for c in seeded["candidates"] for line in c.get("evidence_summary") or []]
+        self.assertTrue(evidence_lines)
+        for line in evidence_lines:
+            self.assertNotIn(line, first_call.args[2])
 
         second_call = m_issue.call_args_list[1]
         self.assertEqual(second_call.args[1], "Keep functions short")

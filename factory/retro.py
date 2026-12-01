@@ -495,18 +495,15 @@ def _issue_repo() -> str:
 
 
 def _issue_body(cand: dict, run_id: str, run_count: int | None) -> str:
-    ev_lines = cand.get("evidence_summary") or []
-    ev_text = "\n".join(f"- {intake._defuse(line)}" for line in ev_lines) if ev_lines else (
-        ", ".join(str(i) for i in cand.get("evidence") or [])
-    )
+    # The issue repo may be public: evidence lines quote run notes and project names,
+    # so they stay in retro.jsonl and the issue carries only the count and the run id.
     seen = cand.get("seen", len(cand.get("evidence") or []))
     seen_str = f"seen in {seen} of {run_count} runs" if run_count else f"seen in {seen} rows"
     parts = [
         f"**Kind:** {cand['kind']}",
         f"**Change:** {intake._defuse(cand['change'])}",
         f"**Why:** {intake._defuse(cand['why'])}",
-        f"**Evidence ({seen_str}):**\n{ev_text}",
-        f"**Retro run:** {run_id}",
+        f"**Evidence:** {seen_str}; details in `{REL}` under run `{run_id}`.",
     ]
     return "\n\n".join(parts)
 
