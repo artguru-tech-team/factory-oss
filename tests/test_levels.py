@@ -9,7 +9,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import autopilot, board, build, cli, config, feature, fixlane, levels, pm, skills, sources, store, supervisor, t3, tokens
+from factory import autopilot, board, build, cli, config, feature, fixlane, levels, pm, release, serve, skills, sources, store, supervisor, t3, tokens
 from tests import datasource_env
 
 NOW = datetime(2026, 11, 20, 10, 0, tzinfo=timezone.utc)
@@ -231,6 +231,7 @@ class CatalogueAndPolicyTest(LevelsBase):
             code, _, err = run_cli(*argv)
             self.assertNotEqual(code, 0, argv)
             self.assertIn("loosens", err, argv)
+            self.assertIn("loosen it on the dashboard (Settings > Policies > Action levels)", err, argv)
         self.assertEqual((levels.level("open-pr"), levels.level("open-pr", product="acme-web")), ("ask", "off"))
         self.assertEqual(run_cli("config", "set", "levels.global.open-pr", "off")[0], 0)  # tightening through config is fine
         code, _, err = run_cli("config", "undo", "levels.global.open-pr")  # an undo that would loosen is refused too
@@ -245,6 +246,48 @@ class CatalogueAndPolicyTest(LevelsBase):
         code, _, err = run_cli("pm", "send-agent", "prototype", "p1", "--by", "owner")
         self.assertNotEqual(code, 0)
         self.assertIn("invalid choice", err)
+
+    def test_planted_overrides_are_refused_and_tightening_tightens_looser_children(self):
+        # No-op overrides at product or project scope are refused ("nothing to tighten")
+        for argv in (("levels", "set", "send-agent", "allowed", "--product", "acme-web"),
+                     ("levels", "set", "send-agent", "allowed", "--project", "p1"),
+                     ("config", "set", "levels.products.acme-web.send-agent", "allowed"),
+                     ("config", "set", "levels.projects.p1.send-agent", "allowed")):
+            code, _, err = run_cli(*argv)
+            self.assertNotEqual(code, 0, argv)
+            self.assertIn("nothing to tighten", err, argv)
+        self.assertEqual(levels.data()["overrides"], {"products": {}, "projects": {}})
+
+        # Valid tightenings create overrides, then a same-level child override is still refused
+        self.assertEqual(run_cli("levels", "set", "send-agent", "ask", "--product", "acme-web")[0], 0)
+        code, _, err = run_cli("levels", "set", "send-agent", "ask", "--project", "p1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("nothing to tighten", err)
+
+        # Plant a project override on p2 (under acme-api) at ask, then tighten global to off:
+        # both acme-web (ask) and p2 (ask) must be tightened to off and named in the output.
+        self.assertEqual(run_cli("levels", "set", "send-agent", "ask", "--project", "p2")[0], 0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["levels", "set", "send-agent", "off"]), 0)
+        self.assertIn("product acme-web", out.getvalue())
+        self.assertIn("project p2", out.getvalue())
+        self.assertEqual(levels.level("send-agent"), "off")
+        self.assertEqual(levels.level("send-agent", product="acme-web"), "off")
+        self.assertEqual(levels.level("send-agent", project="p1"), "off")
+        self.assertEqual(levels.level("send-agent", project="p2"), "off")
+
+        # Tightening a product tightens looser project overrides under that product only
+        levels.set_level("open-pr", "ask", product="acme-web", by="owner")
+        levels.set_level("open-pr", "allowed", project="p1", by="owner")
+        levels.set_level("open-pr", "ask", project="p2", by="owner")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["levels", "set", "open-pr", "off", "--product", "acme-web"]), 0)
+        self.assertIn("project p1", out.getvalue())
+        self.assertNotIn("project p2", out.getvalue())
+        self.assertEqual(levels.level("open-pr", project="p1"), "off")
+        self.assertEqual(levels.level("open-pr", project="p2"), "ask")
 
 
 def answer(item_id, choice, at):
@@ -812,3 +855,76 @@ class UnattendedSendsAreGated(LevelsBase):
             res, _ = supervisor.perform({"title": "x", "reason": "limit"}, {"kind": "relaunch", "thread": "t1", "title": "Worker"}, now=NOW)
         self.assertEqual(store.inbox()["items"][0]["level_key"], "relaunch-agent:t1")
         self.assertEqual(len(store.inbox()["items"]), 1)
+
+    def test_cli_close_keep_and_mark_built_are_gated_while_owner_page_is_unblocked(self):
+        levels.set_level("close-project", "ask", project="p1")
+        levels.set_level("mark-keep", "ask", product="acme-web")
+        levels.set_level("mark-built", "ask", project="p1")
+
+        # 1. factory project close is gated as PM; page handler passes by="owner"
+        code, _, err = run_cli("project", "close", "p1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("close-project requires approval", err)
+        self.assertIsNone(store.find_project("p1").get("closedAt"))
+        close_ask = next(i for i in store.inbox()["items"] if i.get("level_key") == "close-project:close:p1")
+
+        self.assertEqual(serve.save_pm({"action": "close", "project": "p1"})[0], 200)
+        self.assertTrue(store.find_project("p1").get("closedAt"))
+        pm.reopen("p1")
+        answer(close_ask["id"], "approve", datetime.now(timezone.utc))
+        code, data, err = run_cli("project", "close", "p1")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(data["closedAt"])
+
+        # 2. factory pm verdict <id> keep is gated as PM; page handler passes by="owner"
+        recent = store.iso(datetime.now(timezone.utc) - timedelta(days=1))
+        rel = {"products": {"acme-web": {"repo": "acme/web"}},
+               "journal": [{"event": "shipped", "product": "acme-web", "sha": "r1", "prs": [1], "at": recent}]}
+        with mock.patch.object(release, "release", return_value=rel):
+            code, _, err = run_cli("pm", "verdict", "acme-web:r1", "keep")
+            self.assertNotEqual(code, 0)
+            self.assertIn("mark-keep requires approval", err)
+            self.assertNotIn("acme-web:r1", pm.state()["launches"])
+            keep_ask = next(i for i in store.inbox()["items"] if i.get("level_key") == "mark-keep:keep:acme-web:r1")
+
+            status, body = serve.save_pm({"action": "verdict", "launch": "acme-web:r1", "verdict": "keep"})
+            self.assertEqual((status, body["verdict"]["by"]), (200, "keep"))
+            pm.verdict("acme-web:r1", None)  # Undo is not mark-keep
+            answer(keep_ask["id"], "approve", datetime.now(timezone.utc))
+            code, data, err = run_cli("pm", "verdict", "acme-web:r1", "keep")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(data["verdict"]["by"], "keep")
+
+        # 3. pm.mark_built is gated as PM; page handler passes by="owner"
+        store.write("protos.json", [{
+            "id": "acme-proto", "product": "acme-web", "feature": "Feat", "project": "p1",
+            "versions": [{"v": 1, "status": "validated", "date": store.iso(NOW)}],
+        }])
+        with self.assertRaises(levels.ActionBlocked) as ctx:
+            pm.mark_built("p1", "acme-proto")
+        self.assertEqual(ctx.exception.action, "mark-built")
+        self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
+        self.assertEqual(serve.save_pm({"action": "proto-built", "project": "p1", "proto": "acme-proto"}), (200, {"ok": True}))
+        self.assertEqual(store.protos()[0]["versions"][0]["status"], "built")
+
+    def test_fixlane_no_base_does_not_consume_owner_approval(self):
+        levels.set_level("send-agent", "ask", product="acme-web")
+        ask_id = levels.check_in("send-agent", "fixlane:acme/web#139", product="acme-web", now=NOW)[1]
+        answer(ask_id, "approve", NOW)
+        self.assertEqual(levels.peek("send-agent", "fixlane:acme/web#139", product="acme-web", now=NOW), "approved")
+
+        config.set_value("fixlane.enabled", "true")
+        cand = {
+            "repo": "acme/web", "gate_repo": "web", "number": 139, "title": "Fix bug", "body": "",
+            "labels": ["factory"], "created_at": "2026-11-01T00:00:00Z",
+            "url": "https://github.com/acme/web/issues/139",
+            "rcfg": {"product": "acme-web", "path": self.tmp.name}, "base": None,
+        }
+        rules = {"repos": {"web": {"product": "acme-web", "github": "acme/web", "path": self.tmp.name}}}
+        with mock.patch.object(fixlane, "load_rules", return_value=rules), \
+             mock.patch.object(fixlane, "get_ready_issues", return_value=[cand]), \
+             mock.patch.object(fixlane, "resolve_base", return_value=None):
+            res, _ = fixlane.run(dry=False, now=NOW)
+        self.assertEqual(res["picked"], [])
+        self.assertEqual(levels.peek("send-agent", "fixlane:acme/web#139", product="acme-web", now=NOW), "approved")
+        self.assertEqual([i["id"] for i in store.inbox()["items"]], [ask_id])

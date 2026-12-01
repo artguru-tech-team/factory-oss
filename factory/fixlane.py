@@ -409,6 +409,10 @@ def _run_locked(dry=False, now=None):
     for c in filtered:
         if len(picked_results) + len(asks) >= available_today:  # never more asks than builds left today
             break
+        rcfg = c["rcfg"]
+        base = c.get("base") or resolve_base(rcfg, rules, repo=c["repo"])
+        if not base:
+            continue
         utc_stamp = now.strftime("%Y%m%d%H%M")
         repo_slug = c["gate_repo"].replace("/", "-")
         task_id = f"{repo_slug}-{c['number']}-{utc_stamp}"
@@ -419,10 +423,6 @@ def _run_locked(dry=False, now=None):
             with levels.gate("send-agent", f"fixlane:{c['repo']}#{c['number']}", product=product_of(c["repo"], products),
                              now=now, title=f"Fix {c['repo']}#{c['number']}",
                              context=f"The fix lane wants to build issue (title from the tracker, data): {c['title'][:200]!r}"):
-                rcfg = c["rcfg"]
-                base = c.get("base") or resolve_base(rcfg, rules, repo=c["repo"])
-                if not base:
-                    continue
                 clone_path = os.path.expanduser(rcfg.get("path", ""))
                 base_sha = fetch_base_sha(clone_path, base)
 

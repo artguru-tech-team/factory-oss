@@ -264,11 +264,57 @@ def loosened(old, new):
     return None
 
 
+def _without_override(action, product, project, pol):
+    """Effective level that (product, project) gets for action without an override at that exact scope."""
+    scope_key = "projects" if project else "products"
+    sid = project or product
+    stripped = {**pol, scope_key: {**pol[scope_key], sid: {k: v for k, v in pol[scope_key].get(sid, {}).items() if k != action}}}
+    return resolve(action, product=product, project=project, pol=stripped)["level"]
+
+
 def refuse_loosening(old, new, by):
     """Only the owner (a click on the page: by="owner") loosens a level. The CLI, which agents run too, only tightens."""
-    if by != "owner" and (what := loosened(old, new)):
+    if by == "owner":
+        return
+    if what := loosened(old, new):
         raise FactoryError(f"refused: this loosens {what}. The CLI only tightens a level (allowed -> ask -> off): "
-                           "the owner loosens it on the dashboard, or answers the ask it files")
+                           "loosen it on the dashboard (Settings > Policies > Action levels)")
+    for scope_key, label, prod_fn in (
+        ("products", "product", lambda s: (s, None)),
+        ("projects", "project", lambda s: (product_for_project(s), s)),
+    ):
+        for sid in sorted(new[scope_key]):
+            prod, proj = prod_fn(sid)
+            old_map = old[scope_key].get(sid, {})
+            for action, lvl in sorted(new[scope_key][sid].items()):
+                if action in LOCKED_ACTIONS:
+                    continue
+                base = _without_override(action, prod, proj, new)
+                if action not in old_map:
+                    if RANK[lvl] <= RANK[base]:
+                        raise FactoryError(f"refused: {action} ({label} {sid}) is already {base}: nothing to tighten")
+                elif RANK[lvl] < RANK[base] and RANK[base] > RANK[_without_override(action, prod, proj, old)]:
+                    raise FactoryError(f"refused: tightening {action} leaves looser override ({label} {sid}) at {lvl}: "
+                                       "use `factory levels set` to tighten child overrides too")
+
+
+def _tighten_children(pol, action, lvl, product=None):
+    """Tighten any child overrides for action that are looser than lvl; return their scope labels."""
+    tightened = []
+    if product is None:
+        for p in sorted(pol["products"]):
+            cur = pol["products"][p].get(action)
+            if cur is not None and RANK[cur] < RANK[lvl]:
+                pol["products"][p][action] = lvl
+                tightened.append(f"product {p}")
+    for x in sorted(pol["projects"]):
+        if product is not None and product_for_project(x) != product:
+            continue
+        cur = pol["projects"][x].get(action)
+        if cur is not None and RANK[cur] < RANK[lvl]:
+            pol["projects"][x][action] = lvl
+            tightened.append(f"project {x}")
+    return tightened
 
 
 def _change(mutate, by):
@@ -292,17 +338,33 @@ def set_level(action, lvl, product=None, project=None, by="pm"):
     if act["locked"] and lvl != "ask":
         raise FactoryError(f"action {action!r} is locked at 'ask': {act['lockWhy']}")
 
+    tightened = []
+
     def mutate(pol):
         if act["locked"]:
             return
         if project:
+            if by != "owner":
+                cur = resolve(action, project=project, pol=pol)["level"]
+                if RANK[lvl] == RANK[cur]:
+                    raise FactoryError(f"refused: {action} (project {project}) is already {cur}: nothing to tighten")
             pol["projects"].setdefault(project, {})[action] = lvl
         elif product:
+            if by != "owner":
+                cur = resolve(action, product=product, pol=pol)["level"]
+                tightened.extend(_tighten_children(pol, action, lvl, product=product))
+                if RANK[lvl] == RANK[cur] and not tightened:
+                    raise FactoryError(f"refused: {action} (product {product}) is already {cur}: nothing to tighten")
             pol["products"].setdefault(product, {})[action] = lvl
         else:
             pol["global"][action] = lvl
+            if by != "owner":
+                tightened.extend(_tighten_children(pol, action, lvl))
 
-    return resolve(action, product=product, project=project, pol=_change(mutate, by))
+    res = resolve(action, product=product, project=project, pol=_change(mutate, by))
+    if tightened:
+        res["tightened"] = tightened
+    return res
 
 
 def reset_level(action, product=None, project=None, by="pm"):
@@ -323,7 +385,11 @@ def set_pm_rules(on=(), off=(), by="pm"):
     """Set the global levels behind `factory pm auto` rules: on -> allowed, off -> off."""
     def mutate(pol):
         pol["global"].update({PM_RULE_TO_ACTION[r]: "allowed" for r in on})
-        pol["global"].update({PM_RULE_TO_ACTION[r]: "off" for r in off})
+        for r in off:
+            action = PM_RULE_TO_ACTION[r]
+            pol["global"][action] = "off"
+            if by != "owner":
+                _tighten_children(pol, action, "off")
 
     _change(mutate, by)
 

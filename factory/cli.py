@@ -3128,7 +3128,8 @@ def levels_list(a):
 def levels_set(a):
     r = levels.set_level(a.action, a.level, product=a.product, project=a.project)
     scope = f"project {a.project}" if a.project else f"product {a.product}" if a.product else "global"
-    return r, f"ok: {a.action} -> {r['level']} ({scope})"
+    extra = f"; also tightened: {', '.join(r['tightened'])}" if r.get("tightened") else ""
+    return r, f"ok: {a.action} -> {r['level']} ({scope}{extra})"
 
 
 def levels_reset(a):

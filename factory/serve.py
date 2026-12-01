@@ -1261,7 +1261,7 @@ def save_pm(patch):
                 return 200, {"ok": True, **pm.kit(lid, patch.get("undo", False))}
             if action == "told":
                 return 200, {"ok": True, **pm.told(lid, patch.get("undo", False))}
-            return 200, {"ok": True, **pm.verdict(lid, by)}
+            return 200, {"ok": True, **pm.verdict(lid, by, by="owner")}
         except pm.KitError as e:
             return 500, {"error": str(e)}
         except store.FactoryError as e:
@@ -1363,7 +1363,7 @@ def save_pm(patch):
         return 400, {"error": "project is required"}
     try:
         if action == "close":
-            pm.close(pid, "closed from the page")
+            pm.close(pid, "closed from the page", by="owner")
         elif action == "reopen":
             pm.reopen(pid)
         elif action == "snooze":
@@ -1371,7 +1371,7 @@ def save_pm(patch):
         elif action == "nudge":
             return 200, {"ok": True, **pm.nudge(pid, by="owner")}
         else:
-            pm.mark_built(pid, patch.get("proto"))
+            pm.mark_built(pid, patch.get("proto"), by="owner")
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 200, {"ok": True}

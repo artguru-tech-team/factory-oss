@@ -5,6 +5,7 @@ support digest and inbox that factory already keeps; only "merged, not in prod" 
 release manager's read). A project is `closed` once its work is done; closed projects leave the
 page's lists. Snoozes, hidden signals and rejected moves live in pm.json.
 """
+import contextlib
 import json
 import math
 import re
@@ -301,16 +302,23 @@ def record(result, acting=False):
         store.write(PM_REL, st)
 
 
-def close(pid, note="", now=None):
-    with store.lock():
-        p = store.find_project(pid)
-        if p.get("closedAt"):
-            raise FactoryError(f"project {pid!r} is already closed (reopen it: factory project reopen {pid})")
-        p["closedAt"] = store.iso(now or datetime.now(timezone.utc))
-        p.pop("parked", None)  # a closed project is done or dropped, not set aside
-        if note := note.strip():
-            p["closeNote"] = note
-        store.save_project(p)
+def close(pid, note="", now=None, by="pm"):
+    """Close a project. Gated as close-project unless by="owner" (the page)."""
+    p = store.find_project(pid)
+    if p.get("closedAt"):
+        raise FactoryError(f"project {pid!r} is already closed (reopen it: factory project reopen {pid})")
+    with levels.gate("close-project", f"close:{pid}", product=p.get("product"), project=pid, now=now, by=by,
+                     title=f"Close project {p.get('name') or pid}",
+                     context=f"Close project {pid} ({p.get('name') or pid})."):
+        with store.lock():
+            p = store.find_project(pid)
+            if p.get("closedAt"):
+                raise FactoryError(f"project {pid!r} is already closed (reopen it: factory project reopen {pid})")
+            p["closedAt"] = store.iso(now or datetime.now(timezone.utc))
+            p.pop("parked", None)  # a closed project is done or dropped, not set aside
+            if note := note.strip():
+                p["closeNote"] = note
+            store.save_project(p)
     return p
 
 
@@ -385,14 +393,20 @@ def redate(now=None, dry=False):
     return {"dated": [{"project": pid, "name": v["name"], **f} for pid, v in changed.items() for f in v["phases"]]}
 
 
-def mark_built(pid, proto_id):
-    """Mark one validated prototype of project pid as built (`factory proto built`): only the row clicked."""
-    store.find_project(pid)
-    ids = [pr["id"] for pr in store.protos() if pr.get("project") == pid and pr["versions"][0].get("status") == "validated"]
-    if proto_id not in ids:
+def mark_built(pid, proto_id, by="pm"):
+    """Mark one validated prototype of project pid as built (`factory proto built`): only the row clicked.
+    Gated as mark-built unless by="owner" (the page)."""
+    proj = store.find_project(pid)
+    proto = next((pr for pr in store.protos() if pr.get("id") == proto_id and pr.get("project") == pid
+                  and pr["versions"][0].get("status") == "validated"), None)
+    if not proto:
         raise FactoryError(f"prototype {proto_id!r} is not a validated prototype of project {pid!r}")
-    # pr 0 = built with no PR to name: the page shows a PR badge only for a non-zero number
-    return store.mark_proto_built(proto_id, 0)
+    product = proto.get("product") or proj.get("product")
+    with levels.gate("mark-built", f"built:{proto_id}", product=product, project=pid, by=by,
+                     title=f"Mark {proto_id} built",
+                     context=f"Mark validated prototype {proto_id} of project {pid} as built."):
+        # pr 0 = built with no PR to name: the page shows a PR badge only for a non-zero number
+        return store.mark_proto_built(proto_id, 0)
 
 
 def _n(n, one, many):
@@ -1597,31 +1611,36 @@ def record_checks(cards, now=None, blind=False):
     return done
 
 
-def verdict(lid, by, now=None, only_new=False):
+def verdict(lid, choice, now=None, only_new=False, by="pm"):
     """The owner's verdict on a launch (keep, iterate, rollback), or None to remove it (Undo). Nothing is rolled back:
     a rollback verdict names how to do it. only_new: refused when the launch has a verdict already (the PM never
-    overwrites the owner's)."""
+    overwrites the owner's). Setting `keep` is gated as mark-keep unless by="owner" (the page)."""
     now = now or datetime.now(timezone.utc)
     at = None
-    if by is not None:
-        if by not in VERDICTS:
-            raise FactoryError(f"bad verdict {by!r}: use one of {', '.join(VERDICTS)}")
+    if choice is not None:
+        if choice not in VERDICTS:
+            raise FactoryError(f"bad verdict {choice!r}: use one of {', '.join(VERDICTS)}")
         at = next((e["at"] for i, e, _, _ in _shipped(release.release(), now) if i == lid), None)
         if not at:
             raise FactoryError(f"no launch {lid!r} in the last {LAUNCH_DAYS} days")
-    with store.lock():
-        st = state()
-        rec = st["launches"].get(lid) or {}
-        if by is None:
-            if rec.pop("verdict", None) is None:
-                raise FactoryError(f"launch {lid!r} has no verdict")
-        elif only_new and rec.get("verdict"):
-            raise FactoryError(f"launch {lid!r} has a verdict already")
-        else:
-            # only_new is the PM's keep: pmKept stays after any undo, so the PM keeps a launch once
-            st["launches"][lid] = rec = {"at": at, **rec, "verdict": {"by": by, "at": store.iso(now)}, **({"pmKept": store.iso(now)} if only_new else {})}
-        store.write(PM_REL, st)
-    return {"launch": lid, "verdict": rec.get("verdict"), **({"command": ROLLBACK_HINT} if by == "rollback" else {})}
+    product = lid.split(":", 1)[0] if ":" in lid else None
+    gate_ctx = (levels.gate("mark-keep", f"keep:{lid}", product=product, now=now, by=by,
+                            title=f"Mark launch {lid} keep", context=f"Mark launch {lid} as Keep.")
+                if choice == "keep" else contextlib.nullcontext())
+    with gate_ctx:
+        with store.lock():
+            st = state()
+            rec = st["launches"].get(lid) or {}
+            if choice is None:
+                if rec.pop("verdict", None) is None:
+                    raise FactoryError(f"launch {lid!r} has no verdict")
+            elif only_new and rec.get("verdict"):
+                raise FactoryError(f"launch {lid!r} has a verdict already")
+            else:
+                # only_new is the PM's keep: pmKept stays after any undo, so the PM keeps a launch once
+                st["launches"][lid] = rec = {"at": at, **rec, "verdict": {"by": choice, "at": store.iso(now)}, **({"pmKept": store.iso(now)} if only_new else {})}
+            store.write(PM_REL, st)
+    return {"launch": lid, "verdict": rec.get("verdict"), **({"command": ROLLBACK_HINT} if choice == "rollback" else {})}
 
 
 # ---------- lifecycle ----------
@@ -2718,12 +2737,12 @@ def _item(c):
     return {k: c[k] for k in ("rule", "kind", "target", "title", "why")}
 
 
-def _mark_built(proto_id):
+def _mark_built(proto_id, by="pm"):
     """Mark a validated prototype built by its own id (plan's candidate carries no project)."""
     proto = next((pr for pr in store.protos() if pr.get("id") == proto_id), None)
     if not proto:
         raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
-    return mark_built(proto.get("project"), proto_id)
+    return mark_built(proto.get("project"), proto_id, by=by)
 
 
 def _run_candidate(c, r, now, cap):
@@ -2734,13 +2753,13 @@ def _run_candidate(c, r, now, cap):
     action, key = levels.PM_RULE_TO_ACTION[c["rule"]], f"{c['kind']}:{c['target']}"
     product, project = _agent_scope(c["kind"], c["target"], r)
     if c["kind"] in ("keep", "close", "built"):
-        with levels.gate(action, key, product=product, project=project, title=c["title"], context=c["why"], now=now):
+        with levels.gate(action, key, product=product, project=project, title=c["title"], context=c["why"], now=now) as who:
             if c["kind"] == "keep":  # verdictAt lets undo remove this verdict and no other
-                item["verdictAt"] = verdict(c["target"], "keep", now=now, only_new=True)["verdict"]["at"]
+                item["verdictAt"] = verdict(c["target"], "keep", now=now, only_new=True, by=who)["verdict"]["at"]
             elif c["kind"] == "close":  # closedAt lets undo say whether the owner reopened first
-                item["closedAt"] = close(c["target"], now=now)["closedAt"]
+                item["closedAt"] = close(c["target"], now=now, by=who)["closedAt"]
             else:
-                item["builtAt"] = _mark_built(c["target"])["date"]
+                item["builtAt"] = _mark_built(c["target"], by=who)["date"]
     else:
         # before the source read; send_agent's check under the lock stays the authority
         if _used_today(state(), now) >= cap and levels.peek(action, key, product, project, now) == "allowed":
