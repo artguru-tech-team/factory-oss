@@ -211,6 +211,11 @@ try {
     await page.waitForSelector('[data-ctrl-agent="t-run"]');
     check(!(await page.locator('[data-ctrl-agent="t-run"]').innerText()).includes("AP paused"), "Resume AP persists across reload");
 
+    // Pause AP is disabled for a project that is not on autopilot (the server would 404)
+    const apWait = page.locator('[data-ctrl-agent="t-wait"] [data-ctrl-act="toggle-proj-ap"]');
+    check(await apWait.isDisabled() && (await apWait.getAttribute("data-tip") || "").includes("not on autopilot"),
+      "Pause AP disabled with a reason for a project not on autopilot");
+
     // 2b. Relaunch picker: refuses out-of-quota (worker-2), unverified (worker-3), and free-for-private (opencode-free);
     // allows eligible (claude-1) even when daily cap is exhausted (owner relaunch past cap!)
     await page.evaluate(() => { DATA.control.usedToday = DATA.control.dailyCap; render(); });
@@ -225,6 +230,17 @@ try {
     check((await page.locator("#ctrlRelaunchDlg").innerText()).includes("bypasses the daily cap"), "Relaunch modal notes owner bypasses daily cap");
 
     await page.locator('#ctrlRelaunchDlg [data-acct="claude-1"]').click();
+    // a failed relaunch shows its error inside the modal: a toast would sit under the dialog's top layer
+    await page.route("**/api/control*", r => r.request().method() === "POST"
+      ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "injected relaunch failure" }) })
+      : r.continue());
+    const errsBefore = errors.length;
+    await page.locator('#ctrlRelaunchDlg [data-ctrl-act="confirm-relaunch"]').click();
+    await page.waitForSelector("#ctrlRelaunchDlg [data-ctrl-relaunch-err]");
+    errors.splice(errsBefore);  // the injected 500's own console line
+    check((await page.locator("#ctrlRelaunchDlg [data-ctrl-relaunch-err]").innerText()).includes("injected relaunch failure"),
+      "failed relaunch shows its error inside the open modal");
+    await page.unroute("**/api/control*");
     const relaunchResp = page.waitForResponse(r => r.url().includes("/api/control") && r.request().method() === "POST");
     await page.locator('#ctrlRelaunchDlg [data-ctrl-act="confirm-relaunch"]').click();
     check((await relaunchResp).status() === 200, "Relaunch POST returned 200");

@@ -6342,8 +6342,11 @@ function ctrlPost(url, body, onSuccess){
     .catch(err=>{
       if(seq!==ctrlSeq){ctrlBusy=false;return false;}
       ctrlBusy=false;
+      const msg=(err&&err.message)||"Request failed";
+      const inDlg=Boolean(document.getElementById("ctrlRelaunchDlg")?.open);
+      if(inDlg)ctrlRelaunchErr=msg;  // the toast would sit under the modal's top layer: show it in the dialog
       render();
-      toast((err&&err.message)||"Request failed",false,true);
+      if(!inDlg)toast(msg,false,true);
       return false;
     });
 }
@@ -6412,7 +6415,9 @@ function ctrlOpenRelaunch(agentId, triggerEl, preselectAcctId=null){
   syncCtrlRelaunchDlg();
 }
 
+let ctrlRelaunchErr="";
 function ctrlCloseRelaunch(restoreFocus=true){
+  ctrlRelaunchErr="";
   ctrlRelaunchId=null;
   ctrlRelaunchAcctId=null;
   const dlg=document.getElementById("ctrlRelaunchDlg");
@@ -6473,6 +6478,7 @@ function syncCtrlRelaunchDlg(){
         </button>`;
       }).join(""):`<div class="fog" style="font-size:12.5px">No quota accounts available.</div>`}
     </div>
+    ${ctrlRelaunchErr?`<div class="ctrl-acct-why" role="alert" data-ctrl-relaunch-err>${esc(ctrlRelaunchErr)}</div>`:""}
     <div class="ctrl-modal-foot">
       <button class="btn" type="button" data-ctrl-act="close-modal">Cancel</button>
       <button class="btn primary" type="button" data-ctrl-act="confirm-relaunch" ${ctrlRelaunchAcctId&&!ctrlBusy?"":"disabled"}>Relaunch on selected</button>
@@ -6565,7 +6571,7 @@ function viewControl(){
   }
   const outAccts=accounts.filter(a=>a.status==="out");
   const unvAccts=accounts.filter(a=>a.status==="unverified");
-  if(!errMsg&&outAccts.length){
+  if(!errMsg&&(outAccts.length||unvAccts.length)){
     const parts=[];
     if(outAccts.length)parts.push(`${outAccts.length} out of quota (${outAccts.map(a=>a.name).join(", ")})`);
     if(unvAccts.length)parts.push(`${unvAccts.length} unverified (${unvAccts.map(a=>a.name).join(", ")})`);
@@ -6739,8 +6745,8 @@ function viewControl(){
     const canMsg=mut&&!ctrlBusy&&a.canReceive!==false&&!isStopped&&a.state!=="starting"&&hasThread;
     const msgBtn=`<button class="btn sm ${isSteerOpen?"active":""}" type="button" data-ctrl-act="toggle-steer" data-id="${esc(a.id)}" ${!canMsg?`disabled ${T(disReason||(a.canReceive===false?"Subagent cannot receive direct messages":"Thread cannot be messaged right now"))}`:T("Send an inline steering message to this thread.")}>${isSteerOpen?"Close":"Message"}</button>`;
 
-    const canAp=mut&&!ctrlBusy&&Boolean(a.project);
-    const pauseProjBtn=`<button class="btn sm" type="button" data-ctrl-act="toggle-proj-ap" data-id="${esc(a.id)}" ${!canAp?`disabled ${T(disReason||"No project linked to this thread")}`:T(a.autopilotPaused?"Resume scheduled autopilot nudges for this project.":"Pause scheduled autopilot nudges for this project.")}>${a.autopilotPaused?"Resume AP":"Pause AP"}</button>`;
+    const canAp=mut&&!ctrlBusy&&Boolean(a.project)&&a.autopilotEnrolled!==false;
+    const pauseProjBtn=`<button class="btn sm" type="button" data-ctrl-act="toggle-proj-ap" data-id="${esc(a.id)}" ${!canAp?`disabled ${T(disReason||(a.project?"This project is not on autopilot":"No project linked to this thread"))}`:T(a.autopilotPaused?"Resume scheduled autopilot nudges for this project.":"Pause scheduled autopilot nudges for this project.")}>${a.autopilotPaused?"Resume AP":"Pause AP"}</button>`;
 
     const t3Link=errMsg
       ?`<span class="t3b dis" role="link" aria-disabled="true" ${Tf("T3 unreadable")}>Open in T3</span>`
@@ -12758,6 +12764,7 @@ document.addEventListener("click",e=>{
     return;
   }
   if(act==="confirm-relaunch"){
+    ctrlRelaunchErr="";
     const a=(c.agents||[]).find(x=>x.id===ctrlRelaunchId);
     const acct=(c.accounts||[]).find(x=>x.id===ctrlRelaunchAcctId);
     if(!a||!a.thread||!acct)return;

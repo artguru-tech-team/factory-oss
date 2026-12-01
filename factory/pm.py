@@ -4059,6 +4059,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
             "lastOutput": last_out or "",
             "pr": _pr_badge_for_project(proj, products, prs),
             "autopilotPaused": (not ap_entry.get("enabled", True)) if ap_entry else False,
+            "autopilotEnrolled": bool(ap_entry),
             "recommendedAccountId": rec_acct,
             "relaunchBlocked": relaunch_blk["why"] if relaunch_blk else None,
             "messageBlocked": msg_blk["why"] if msg_blk else None,
@@ -4097,6 +4098,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
                 "lastOutput": "Dispatched; waiting for thread to start.",
                 "pr": _pr_badge_for_project(proj, products, prs),
                 "autopilotPaused": (not ap_entry.get("enabled", True)) if ap_entry else False,
+                "autopilotEnrolled": bool(ap_entry),
                 "recommendedAccountId": None,
             })
 
