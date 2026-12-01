@@ -276,6 +276,26 @@ try {
       return { n: d.length, tabbable: d.filter(e => e.hasAttribute("tabindex")).length, named: d.filter(e => e.getAttribute("aria-label")).length };
     });
     check(dots.n > 0 && dots.tabbable === 0 && dots.named === dots.n, `lifecycle dots named and not tab stops (${JSON.stringify(dots)})`);
+
+    // mkBadge on placeholder card and Coverage carries its own tooltip
+    await page.goto(url + "#/acme/projects/suggestions", { waitUntil: "networkidle" });
+    await waitStable(page);
+    const stubMk = await page.evaluate(() => document.querySelector("#main .stub-card .mk")?.getAttribute("data-tip") || "");
+    check(stubMk.includes("In build:"), `placeholder card mkBadge has its own tooltip (${stubMk})`);
+
+    await page.goto(url + "#/all/settings/coverage", { waitUntil: "networkidle" });
+    await waitStable(page);
+    const covMk = await page.evaluate(() => {
+      const badges = [...document.querySelectorAll("#main .panel .mk")];
+      return { n: badges.length, tipped: badges.filter(b => b.hasAttribute("data-tip")).length };
+    });
+    check(covMk.n > 0 && covMk.tipped === covMk.n, `Coverage mkBadge pills all have tooltips (${JSON.stringify(covMk)})`);
+
+    // Features flow view is populated with followed features
+    await page.goto(url + "#/acme/projects/lifecycle/flow", { waitUntil: "networkidle" });
+    await waitStable(page);
+    const flowCount = await page.locator("#main .ff-f").count();
+    check(flowCount >= 5, `Features flow view renders seeded features (${flowCount})`);
     check(errors.length === 0, `measured labels errors: ${errors.join("; ")}`);
     await ctx.close();
   }
@@ -306,30 +326,8 @@ try {
     await ctx.close();
   }
 
-  // ---- 4. Visible-number audit across EVERY route (both product acme and all) ----
+  // ---- 4. Visible-number audit across EVERY route and drawer (1280px & 390px) ----
   {
-    const { ctx, page, errors } = await newPage({ width: 1280, height: 900 });
-    await page.goto(url, { waitUntil: "networkidle" });
-    await waitStable(page);
-
-    const routePaths = await page.evaluate(() => {
-      const out = [];
-      for (const [g, G] of Object.entries(GROUPS)) {
-        const prods = G.prod ? ["acme", "all"] : ["all"];
-        for (const p of prods) {
-          for (const t of G.tabs) {
-            const secs = t[3];
-            if (secs && secs.length) {
-              for (const s of secs) out.push(hrefOf(p, g, t[0], s[0]));
-            } else {
-              out.push(hrefOf(p, g, t[0], null));
-            }
-          }
-        }
-      }
-      return out;
-    });
-
     // Explicit short allowlist with reasons for non-metric text containing digits:
     const AUDIT_ALLOWLIST = [
       { id: "how-banner", reason: "How-to-read banner prose explains thresholds/windows in plain words", match: h => h.inBanner },
@@ -340,13 +338,10 @@ try {
       { id: "model-or-id", reason: "Model versions (e.g. claude-sonnet-4-6), PR/Issue/Roadmap IDs (#12, ACME-1), and release/card prose titles", match: h => h.inIdOrTitle || /^#\d+$/.test(h.txt) || /^PR #\d+$/.test(h.txt) || /^\d{4}-\d{2}-\d{2}$/.test(h.txt) },
     ];
 
-    const unexpected = [];
-    for (const hash of routePaths) {
-      await page.goto(url + hash, { waitUntil: "networkidle" });
-      await waitStable(page);
-      const hits = await page.evaluate(hHash => {
+    async function collectHits(page, label, rootSelectors) {
+      return page.evaluate(({ lbl, sels }) => {
         const res = [];
-        const roots = [document.getElementById("main"), document.getElementById("side"), document.getElementById("bottombar")].filter(Boolean);
+        const roots = sels.map(s => document.querySelector(s)).filter(Boolean);
         for (const root of roots) {
           const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
           let node;
@@ -354,7 +349,7 @@ try {
             const txt = (node.nodeValue || "").trim();
             if (!txt || !/\d/.test(txt)) continue;
             const el = node.parentElement;
-            if (!el || el.closest("script, style, [hidden], #tip, #refresh")) continue;
+            if (!el || el.closest("script, style, textarea, [hidden], #tip, #refresh")) continue;
             const cs = getComputedStyle(el);
             if (cs.display === "none" || cs.visibility === "hidden") continue;
             const rect = el.getBoundingClientRect();
@@ -371,33 +366,191 @@ try {
 
             const cls = [el.tagName, el.className || "", el.parentElement?.className || ""].join("|");
             const inBanner = Boolean(el.closest(".how-banner"));
-            const inStaticDoc = Boolean(el.closest(".stub-card, .unmetered-banner, #boardRules, .pm-why, .as-note, .cov-note, .rc-rules-list, .pm-lead, .pm-rule .w, .gr-card.n > .fog, .og-center")) || hHash.endsWith("/settings/coverage") || (el.closest(".banner") && !el.closest(".banner.warn, .banner.stop")) || /^(No quota errors in the last 24 hours\.|Per-product monthly budgets,|From jobs\.json:|record every start)/.test(txt);
+            const inStaticDoc = Boolean(el.closest(".stub-card, .unmetered-banner, #boardRules, .pm-why, .pm-grp > .why, .as-note, .cov-note, .rc-rules-list, .pm-lead, .pm-rule .w, .gr-card.n > .fog, .og-center, .asknote, .ev-note")) || lbl.endsWith("/settings/coverage") || (el.closest(".banner") && !el.closest(".banner.warn, .banner.stop")) || /^(No quota errors in the last 24 hours\.|Per-product monthly budgets,|From jobs\.json:|record every start)/.test(txt);
             const inSvgText = Boolean(el.closest("svg text"));
             const inStep = Boolean(el.closest(".rc-screen-btn > span:first-child"));
             const inKbd = Boolean(el.closest(".kbd"));
-            const inIdOrTitle = Boolean(el.closest(".pm-tag, .mdl, .via, .rc-timeline-card .rc-paper, .rc-changelog-item, .rc-email-body, .rc-storyboard-card, .opt, .upd .txt, .card-h .nm, .bcard .t, .row .t, .tk .t, .rc .nm, .s, .ctx, .why, .og-job, .tx, .skill-desc, .rl-list, .gr-trace, .gr-tbl, .so-pre")) || (el.matches(".mono.fog") && /claude|gpt|opus|sonnet|gemini/i.test(txt));
-            res.push({ hash: hHash, txt: txt.slice(0, 80), cls: cls.slice(0, 70), inBanner, inStaticDoc, inSvgText, inStep, inKbd, inIdOrTitle });
+            const inIdOrTitle = Boolean(el.closest(".pm-tag, .mdl, .via, .rc-timeline-card .rc-paper, .rc-changelog-item, .rc-email-body, .rc-storyboard-card, .ib-body .opt > span, .upd .txt, .update p, .card-h .nm, .bcard .t, .row .t, .tk .t, .rc .nm, .ib-row .t, .ib-row .s, .ib-msg .row > .fog, .ib-msg [data-lm-send], .ctx, .ib-body .why, .og-job, .og-it .tx, .skill-desc, .gr-trace, .gr-tbl .gr-log, .as-sess .agent, #boardDwTitle, label[for=\"apAddThread\"], .so-pre")) || (el.matches(".mono.fog") && /claude|gpt|opus|sonnet|gemini/i.test(txt));
+            res.push({ hash: lbl, txt: txt.slice(0, 80), cls: cls.slice(0, 70), inBanner, inStaticDoc, inSvgText, inStep, inKbd, inIdOrTitle });
           }
         }
         return res;
-      }, hash);
-      for (const h of hits) {
-        if (!AUDIT_ALLOWLIST.some(r => r.match(h))) unexpected.push(h);
-      }
+      }, { lbl: label, sels: rootSelectors });
     }
-    if (unexpected.length) {
-      const byGroup = new Map();
-      for (const u of unexpected) {
-        const key = `${u.hash} | ${u.cls}`;
-        if (!byGroup.has(key)) byGroup.set(key, { count: 0, sample: u.txt });
-        byGroup.get(key).count++;
+
+    async function runAuditPass(vp) {
+      const tag = `${vp.width}px`;
+      const { ctx, page, errors } = await newPage(vp);
+      await page.goto(url, { waitUntil: "networkidle" });
+      await waitStable(page);
+
+      const routePaths = await page.evaluate(() => {
+        const out = [];
+        for (const [g, G] of Object.entries(GROUPS)) {
+          const prods = G.prod ? ["acme", "all"] : ["all"];
+          for (const p of prods) {
+            for (const t of G.tabs) {
+              const secs = t[3];
+              if (secs && secs.length) {
+                for (const s of secs) out.push(hrefOf(p, g, t[0], s[0]));
+              } else {
+                out.push(hrefOf(p, g, t[0], null));
+              }
+            }
+          }
+        }
+        return out;
+      });
+
+      const unexpected = [];
+      const record = hits => {
+        for (const h of hits) {
+          if (!AUDIT_ALLOWLIST.some(r => r.match(h))) unexpected.push(h);
+        }
+      };
+
+      for (const hash of routePaths) {
+        await page.goto(url + hash, { waitUntil: "networkidle" });
+        await waitStable(page);
+        record(await collectHits(page, `${tag} ${hash}`, ["#main", "#side", "#bottombar"]));
       }
-      console.error(`Unexpected untipped numeric elements (${unexpected.length} total, ${byGroup.size} unique route+element):`);
-      for (const [k, v] of byGroup) console.error(`  ${k} (${v.count}x) -> ${JSON.stringify(v.sample)}`);
+
+      // Expanded inline inbox item & growth "Why?"
+      await page.goto(url + "#/all/inbox/waiting", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator("#main .ib-row").first().click();
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #/all/inbox/waiting[expanded]`, ["#main"]));
+
+      await page.goto(url + "#/all/agents/growth/exps", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator('#main [data-gr="why"]').first().click();
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #/all/agents/growth/exps[why]`, ["#main"]));
+
+      // Project drawers (build, loop, run, done, proto, rev, sprint) + nested Assign & New Feature dialogs
+      for (const routeHash of [
+        "#/acme/projects/cards/acme-build",
+        "#/acme/projects/cards/acme-loop",
+        "#/acme/projects/cards/acme-run",
+        "#/acme/projects/cards/acme-done",
+        "#/acme/projects/cards/acme-proto",
+        "#/acme/projects/cards/acme-rev",
+        "#/acme/projects/sprint/board/acme-build",
+      ]) {
+        await page.goto(url + routeHash, { waitUntil: "networkidle" });
+        await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
+        await page.waitForTimeout(100);
+        record(await collectHits(page, `${tag} ${routeHash}[#drawer]`, ["#drawer"]));
+      }
+
+      await page.goto(url + "#/acme/projects/cards/acme-build", { waitUntil: "networkidle" });
+      await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
+      await page.locator('#drawer [data-assign="acme-build"]').first().click();
+      await page.waitForSelector("#assignDrawer[open]", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #assignDrawer`, ["#assignDrawer"]));
+      await page.click("#asClose");
+
+      await page.locator('#drawer [data-ff-new="acme-build"]').first().click();
+      await page.waitForSelector("#ffDlg[open]", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #ffDlg`, ["#ffDlg"]));
+      await page.click("#ffDlg [data-ff-cancel]");
+
+      // Roadmap card drawer
+      await page.goto(url + "#/acme/projects/board/lanes", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator("#main .rc").first().click();
+      await page.waitForSelector("#layer .rm-drawer", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} .rm-drawer`, ["#layer .rm-drawer"]));
+      await page.locator("#layer .rm-drawer [data-close]").first().click();
+
+      // Prototype drawer
+      await page.goto(url + "#/acme/projects/prototypes", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator("#main [data-popen] .nm").first().click();
+      await page.waitForSelector("#protoDrawer[open]", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #protoDrawer`, ["#protoDrawer"]));
+      await page.click("#protoDwClose");
+
+      // Intake board card drawer
+      await page.goto(url + "#/acme/ship/intake/queue", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator("#main [data-bcard]").first().click();
+      await page.waitForSelector("#boardDrawer[open]", { timeout: 5000 });
+      await page.waitForTimeout(100);
+      record(await collectHits(page, `${tag} #boardDrawer`, ["#boardDrawer"]));
+      await page.click("#boardDwClose");
+
+      // Ship PRs pipeline & list drawers (#panel)
+      await page.goto(url + "#/acme/ship/prs/pipeline", { waitUntil: "networkidle" });
+      await waitStable(page);
+      for (const st of ["dev", "rel", "prod"]) {
+        await page.locator(`#main .st[data-st="${st}"]`).first().click();
+        await page.waitForSelector("body.open #panel", { timeout: 5000 });
+        await page.waitForTimeout(80);
+        record(await collectHits(page, `${tag} #panel[pipeline:${st}]`, ["#panel"]));
+        await page.click("#panel #x");
+      }
+
+      await page.goto(url + "#/acme/ship/prs/list", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator('#main [data-k]:not([data-k="bots"])').first().click();
+      await page.waitForSelector("body.open #panel", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #panel[pr]`, ["#panel"]));
+      await page.click("#panel #x");
+
+      // Agents > Roles org drawer (#ogDrawer)
+      await page.goto(url + "#/all/agents/roles/chart", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator('#main [data-og-id="builder"]').first().click();
+      await page.waitForSelector("#ogDrawer.on", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #ogDrawer`, ["#ogDrawer"]));
+      await page.click("#ogClose");
+
+      // Autopilot drawers (edit, history, add)
+      await page.goto(url + "#/all/agents/autopilot", { waitUntil: "networkidle" });
+      await waitStable(page);
+      await page.locator("#main [data-ap-edit]").first().click();
+      await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #apDrawer[edit]`, ["#apDrawer"]));
+      await page.click("#apDwClose");
+
+      await page.locator("#main [data-ap-row] td").first().click();
+      await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #apDrawer[hist]`, ["#apDrawer"]));
+      await page.click("#apDwClose");
+
+      await page.locator("#main [data-ap-add]").first().click();
+      await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
+      await page.waitForTimeout(80);
+      record(await collectHits(page, `${tag} #apDrawer[add]`, ["#apDrawer"]));
+      await page.click("#apDwClose");
+
+      if (unexpected.length) {
+        const byGroup = new Map();
+        for (const u of unexpected) {
+          const key = `${u.hash} | ${u.cls}`;
+          if (!byGroup.has(key)) byGroup.set(key, { count: 0, sample: u.txt });
+          byGroup.get(key).count++;
+        }
+        console.error(`[${tag}] Unexpected untipped numeric elements (${unexpected.length} total, ${byGroup.size} unique route+element):`);
+        for (const [k, v] of byGroup) console.error(`  ${k} (${v.count}x) -> ${JSON.stringify(v.sample)}`);
+      }
+      check(unexpected.length === 0, `${tag} visible-number audit found ${unexpected.length} untipped number(s)`);
+      check(errors.length === 0, `${tag} audit runtime errors: ${errors.join("; ")}`);
+      await ctx.close();
     }
-    check(unexpected.length === 0, `full-route visible-number audit found ${unexpected.length} untipped number(s)`);
-    check(errors.length === 0, `audit runtime errors: ${errors.join("; ")}`);
-    await ctx.close();
+
+    await runAuditPass({ width: 1280, height: 900 });
+    await runAuditPass({ width: 390, height: 844 });
   }
 } finally {
   await browser.close().catch(() => {});

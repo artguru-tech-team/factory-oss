@@ -120,14 +120,14 @@ def seed(temp_dir, env):
 
     # Acme covers every sprint column + loop + run
     save_proj("acme-proto", "acme", "Usage metering flow", [phase("Design", 0, 6, -4, 10)],
-              history={day(-4): [6, 0], day(0): [6, 0]})
+              feat="ACME-2", history={day(-4): [6, 0], day(0): [6, 0]})
     save_proj("acme-build", "acme", "Webhook delivery queue", [phase("Core", 2, 8, -10, 12, in_pr=1, blocked=1)],
-              prio=1)
+              feat="ACME-1", prio=1)
     save_proj("acme-rev", "acme", "Search filter bar", [phase("UI", 4, 10, -14, 5, in_pr=2)],
               prs=["acme/web#12"])
     save_proj("acme-ship", "acme", "Billing invoice export", [phase("Export", 5, 5, -18, 2)])
     save_proj("acme-done", "acme", "CSV importer", [phase("Import", 6, 6, -20, -2)],
-              closedAt=ago(days=2), closeNote="in prod")
+              feat="ACME-5", closedAt=ago(days=2), closeNote="in prod")
 
     # Loop and run projects
     store.save_project({
@@ -176,6 +176,36 @@ def seed(temp_dir, env):
     store.add_ask_item("delta-flow", "action", "Enable strict schema check?", "Schema check", "Reject malformed payloads.",
                        [["a", "Enable strict"], ["b", "Log warning only"]],
                        "a", "Prevents bad state.", None, None, at=ago(days=1))
+    merge_ask = store.add_ask_item("acme-rev", "action", "Merge PR #12 for Search filter bar", "Merge PR #12",
+                                   "PR #12 passed CI and review.",
+                                   [["merge", "Merge"], ["notnow", "Not now"]],
+                                   "merge", "All checks are green.", "ar", "t-rev", at=ago(hours=2))
+
+    # Followed features spanning validate gate, merge gate, failed, moving, and released
+    store.write("features/seq.json", {"seq": 5})
+    for fid, feat in [
+        ("f1", {"id": "f1", "idea": "Usage metering flow", "repo": "acme/web", "project": "acme-proto", "product": "acme",
+                "at": 2, "cur": "wait", "proto_id": "acme-proto-flow", "pr": None, "merged": False, "rev": 1,
+                "born": ago(days=3), "since": ago(hours=5), "own": {}, "took": {"idea": 0.2, "proto": 2.4}}),
+        ("f2", {"id": "f2", "idea": "Search filter autocomplete", "repo": "acme/web", "project": "acme-rev", "product": "acme",
+                "at": 6, "cur": "wait", "proto_id": None, "pr": 12, "merged": False, "ask_id": merge_ask["id"],
+                "born": ago(days=5), "since": ago(hours=3), "own": {"validated": 0.8},
+                "took": {"idea": 0.2, "proto": 2.1, "built": 6.5, "reviewed": 2.0, "pr": 0.6}}),
+        ("f3", {"id": "f3", "idea": "Dead-letter retry worker", "repo": "acme/web", "project": "acme-build", "product": "acme",
+                "at": 3, "cur": "fail", "msg": "Unit test timed out", "fail_kind": "error", "rechecks": 0,
+                "born": ago(days=4), "since": ago(hours=2), "own": {"validated": 1.1},
+                "took": {"idea": 0.3, "proto": 3.0}}),
+        ("f4", {"id": "f4", "idea": "Rate-limit header tuning", "repo": "delta/api", "project": "delta-flow", "product": "delta",
+                "at": 4, "cur": "run", "note": "round 2",
+                "born": ago(days=2), "since": ago(hours=1), "own": {"validated": 0.4},
+                "took": {"idea": 0.2, "proto": 1.8, "built": 4.2}}),
+        ("f5", {"id": "f5", "idea": "CSV bulk invoice export", "repo": "acme/web", "project": "acme-done", "product": "acme",
+                "at": 7, "cur": "done", "pr": 11, "merged": True,
+                "born": ago(days=6), "since": ago(days=1), "doneAt": ago(days=1),
+                "own": {"validated": 1.5, "released": 0.5},
+                "took": {"idea": 0.2, "proto": 2.5, "built": 8.0, "reviewed": 3.0, "pr": 0.8, "released": 1.2}}),
+    ]:
+        store.write(f"features/{fid}.json", feat)
 
     # History log (for inbox/history and drawer activity)
     store.append_line("log.jsonl", {"at": ago(days=2), "project": "acme-build", "text": "Retry policy approved", "choice": "Exponential", "by": "you"})
@@ -270,7 +300,19 @@ def seed(temp_dir, env):
         "acme": {"repo": "acme/web", "flow": "pr", "base": "develop", "head": "main", "thread": None, "red_paths": [],
                  "project": "acme-build", "mode": "live", "comms": {"langs": ["en"], "audiences": ["users"]},
                  "checks": [{"name": "errors", "kind": "errors", "cmd": ["errors-now"], "baseline_cmd": ["errors-baseline"]}]},
-    }, shipped_prs={"acme": [1490]}, journal=[{"at": ago(days=5), "product": "acme", "event": "shipped", "prs": [1490], "sha": "a1b2c3d", "note": ""}]))
+    }, shipped_prs={"acme": [1490]}, journal=[{"at": ago(days=5), "product": "acme", "event": "shipped", "prs": [1490], "sha": "a1b2c3d", "note": ""}],
+    queue={
+        "at": ago(minutes=10),
+        "products": {"acme": {
+            "train": {"blocked": False, "days": [[{"number": 12, "title": "Search filter bar", "kind": "feature"}], [], [], []]},
+            "pipe": {"open": 1, "dev": [{"number": 1498, "title": "Export CSV", "mergedAt": ago(days=1)}], "rel": [],
+                     "prod": {"at": ago(days=5), "sha": "a1b2c3d"}, "health": []},
+            "prs": [{"number": 12, "repo": "acme/web", "title": "Search filter bar", "head": "feat/search", "base": "develop",
+                     "createdAt": ago(days=2), "updatedAt": ago(hours=2), "review_state": "SUCCESS", "failing_contexts": 0,
+                     "mergeable": "MERGEABLE", "author": "acme-bot",
+                     "classification": {"group": "ready", "status": "ready", "why": "Checks green", "does": "Merges in next train"}}],
+        }},
+    }))
     store.write("comms.json", {
         "changelogs": {"acme": [{"key": "cl-1", "at": ago(days=5), "label": "2026-11-24", "sha": "a1b2c3d",
                                  "items": [{"n": 1490, "title": "feat: invoice export", "group": "new", "copy": {"en": "Export invoices in one click."}}]}]},
@@ -297,7 +339,10 @@ def main():
         [[10, 6], [12, 8], [14, 9], [16, 12]],
         [["#101", "Export times out", day(-4), "in progress"], ["#102", "Reset link expires", day(-1), "queued"]],
     )
-    sources.gh_json = lambda *a, **kw: []
+    sources.gh_json = lambda *a, **kw: (
+        {"createdAt": ago(days=2)} if a and a[0] == "issue"
+        else [{"event": "labeled", "created_at": ago(hours=6), "label": {"name": "waiting"}}]
+    )
     build.board_data = lambda products, now, warnings: {
         "cards": store.read("board-cache.json", {}).get("cards", []),
         "fetchedAt": ago(minutes=20), "error": None, "repoErrors": {},
