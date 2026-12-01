@@ -2079,7 +2079,7 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
     title, brief = _agent_brief(kind, target, now, errors)
     built = (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\", "
-            f"or if you decide not to launch it, run `factory pm declined {kind} {target} --why \"<one sentence>\"` "
+            f"or if you decide not to launch it, run `factory pm declined {kind} {json.dumps(target)} --why \"<one sentence>\"` "
             f"so the slot is freed. Otherwise give it this brief:\n{brief}\n{AGENT_END}")
     if dry:
         return {"kind": kind, "target": target, "text": built}
@@ -2748,12 +2748,19 @@ def fill(now=None, dry=False):
     # a unit thread still open (waiting on an ask, or stalled) keeps its project taken: a merge-count rise must not
     # send a second agent onto it. It does not count as working, and it holds only while its send is under UNIT_DAYS
     # old: a thread left open for good (a dead run after a restart) must not block the project forever.
-    held = {pid for r in rows.values() if r.get("state") in ("waiting", "stalled")
-            and (t := str(r.get("task") or "")).startswith(UNIT_TITLE)
-            and (at := _ts((st["sent"].get(f"unit:{(pid := t[len(UNIT_TITLE):].removesuffix(RELAUNCH_SUFFIX))}") or {}).get("at")))
-            and now - at < timedelta(days=UNIT_DAYS)}
-    on = started | started_proto | held | {r["project"] for r in rows.values()
-                                          if r.get("project") and r.get("state") in ("running", "waiting")}
+    def held_by(title, kind, days):
+        return {pid for r in rows.values() if r.get("state") in ("waiting", "stalled")
+                and (t := str(r.get("task") or "")).startswith(title) and not t.startswith("Prototype for support ask ")
+                and (at := _ts((st["sent"].get(f"{kind}:{(pid := t[len(title):].removesuffix(RELAUNCH_SUFFIX))}") or {}).get("at")))
+                and now - at < timedelta(days=days)}
+
+    held = held_by(UNIT_TITLE, "unit", UNIT_DAYS) | held_by(PROTO_TITLE, "prototype", SENT_DAYS)
+    # any other open thread on a project holds it too, a waiting one only while it moved in the last UNIT_DAYS
+    # (a thread left waiting for good must not block the project forever)
+    on = started | started_proto | held | {
+        r["project"] for r in rows.values() if r.get("project") and (
+            r.get("state") == "running" or (r.get("state") == "waiting" and (since := _ts(r.get("since")))
+                                            and now - since < timedelta(days=UNIT_DAYS)))}
     # a unit (or fill prototype) sent lately whose own thread is not running yet (declined sends leave the slot free)
     def pending_for(kind, started_set):
         prefix = f"{kind}:"

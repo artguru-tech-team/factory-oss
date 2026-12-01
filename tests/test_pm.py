@@ -4141,7 +4141,11 @@ class Fill(Base):
         pm.set_auto(busy=2, cap=30)
         self.proj("p1", "R1")
         self.proj("p2", "R2")
-        self.mocks["agent_rows"].return_value = {"t1": {"state": "waiting", "project": "p1", "task": "Acme feature thread"}}
+        self.mocks["agent_rows"].return_value = {"t1": {"state": "waiting", "project": "p1", "task": "Acme feature thread",
+                                                        "since": store.iso(self.T - timedelta(days=3))}}
+        self.assertEqual(pm.fill(self.T, dry=True)["sent"], ["p1", "p2"])  # waiting for days: the hold expired
+        self.mocks["agent_rows"].return_value = {"t1": {"state": "waiting", "project": "p1", "task": "Acme feature thread",
+                                                        "since": store.iso(self.T - timedelta(hours=1))}}
         r = pm.fill(self.T)
         self.assertEqual((r["working"], r["sent"]), (0, ["p2"]))  # waiting owner thread does not count as working, still holds p1
         self.mocks["agent_rows"].return_value = {"t1": {"state": "running", "project": "p1", "task": "Acme feature thread"}}
