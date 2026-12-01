@@ -24,7 +24,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, build, comms, config, effort, feature, fit, fixlane, growth, office, pm, quota, queue, relay, release, roadmap, store, supervisor, support_outputs, t3, uptime
+from . import access_jwt, assign, autopilot, board, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, roadmap, store, supervisor, support_outputs, t3, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -711,6 +711,39 @@ def save_effort(patch):
         return 200, res
     except store.FactoryError as e:
         return 400, {"error": str(e)}
+
+
+def save_levels(patch):
+    """POST /api/levels: {action: set, id, level} | {action: reset, id} | {action: reset-all}, each with an optional
+    product or project scope, or {action: caps[, cap][, busy]}. A locked action is refused whatever the verb. This is
+    the owner's page, so every write is by="owner": the one way to loosen a level or raise a cap (the CLI only
+    tightens). Returns (status, {ok, levels: the fresh page block})."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action = patch.get("action")
+    scope = {k: None if patch.get(k) == "" else patch.get(k) for k in ("product", "project")}
+    if any(v is not None and not isinstance(v, str) for v in scope.values()):
+        return 400, {"error": "product and project must be strings"}
+    try:
+        if action in ("set", "reset"):
+            act = levels.validate_action(patch.get("id"))
+            if act["locked"]:
+                return 400, {"error": act["lockWhy"]}
+            if action == "set":
+                levels.set_level(act["id"], patch.get("level"), by="owner", **scope)
+            else:
+                levels.reset_level(act["id"], by="owner", **scope)
+        elif action == "reset-all":
+            levels.reset_all(by="owner", **scope)
+        elif action == "caps":
+            if patch.get("cap") is None and patch.get("busy") is None:
+                return 400, {"error": "cap or busy is required"}
+            pm.set_auto(cap=patch.get("cap"), busy=patch.get("busy"), by="owner")
+        else:
+            return 400, {"error": "action must be one of set, reset, reset-all, caps"}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"ok": True, "levels": levels.data()}
 
 
 def quota_data(query):
@@ -1696,6 +1729,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, quota_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/queue":
             return self._json(200, queue_data())
+        if p == "/api/levels":
+            return self._json(200, levels.data())
         if p == "/api/pm":
             return self._json(*pm_data(live=parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"))
         if p == "/api/pm/talk":
@@ -1784,7 +1819,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/alerts") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -1833,6 +1868,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_support_outputs(patch))
         elif p == "/api/effort":
             self._json(*save_effort(patch))
+        elif p == "/api/levels":
+            self._json(*save_levels(patch))
         elif p == "/api/release":
             self._json(*save_release(patch))
         elif p == "/api/supervisor":

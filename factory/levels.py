@@ -390,6 +390,18 @@ def reset_level(action, product=None, project=None, by="pm"):
     return resolve(action, product=product, project=project, pol=_change(mutate, by))
 
 
+def reset_all(product=None, project=None, by="pm"):
+    """Remove all action overrides at the given product or project scope (removing an override loosens: owner only)."""
+    if not product and not project:
+        raise FactoryError("pass product or project")
+    _validate_scope(product, project)
+
+    def mutate(pol):
+        pol["projects" if project else "products"].pop(project or product, None)
+
+    _change(mutate, by)
+
+
 def set_pm_rules(on=(), off=(), by="pm"):
     """Set the global levels behind `factory pm auto` rules: on -> allowed, off -> off."""
     def mutate(pol):
@@ -401,6 +413,35 @@ def set_pm_rules(on=(), off=(), by="pm"):
                 _tighten_children(pol, action, "off")
 
     _change(mutate, by)
+
+
+def _pm_summary():
+    """For the levels page: the PM's caps and today's use, and what it did alone that can still be undone
+    (pm.UNDO_DAYS days), newest first. An unreadable pm.json is said so, not shown as defaults."""
+    from . import pm  # here, not at the top: pm imports this module
+    now = datetime.now(timezone.utc)
+    try:
+        st = pm.state()
+    except FactoryError as e:
+        return {"pm": None, "did": [], "pmError": str(e)}
+    auto = pm.auto_view(st, now)
+    since = now - timedelta(days=pm.UNDO_DAYS)
+    did = []
+    for run in reversed(st["runs"]):
+        if not isinstance(run, dict) or (pm._ts(run.get("at")) or since) < since:  # what pm.undo accepts
+            continue
+        for e in reversed(pm._entries(run, "did")):
+            kind, target = e.get("kind"), e["target"]
+            if not isinstance(kind, str) or not isinstance(e.get("title"), str):
+                continue
+            sent_as = kind
+            if kind == pm.RELAUNCH_KIND:  # scope it as the send it relaunched: sent key relaunch:<kind>:<target>
+                sent_as = next((p[1] for k in st["sent"] if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
+            product, project = pm._agent_scope(sent_as, target)
+            did.append({"kind": kind, "target": target, "title": e["title"], "why": str(e.get("why") or ""),
+                        "at": e.get("at") or run.get("at") or "", "thread": e.get("thread"), "undone": e.get("undone"),
+                        "product": product, "project": project})
+    return {"pm": {k: auto[k] for k in ("cap", "busy", "usedToday")}, "did": did, "pmError": None}
 
 
 def view(product=None, project=None):
@@ -453,6 +494,7 @@ def data(warnings=None):
                 "products": {pid: at(product=pid) for pid in sorted(products)},
                 "projects": {p["id"]: at(product=p.get("product"), project=p["id"]) for p in projects},
             },
+            **_pm_summary(),
             "error": None,
         }
     except Exception as e:
@@ -466,6 +508,9 @@ def data(warnings=None):
             "global": {a: "ask" for a in ACTION_IDS},  # an unreadable policy never shows as allowed
             "overrides": {"products": {}, "projects": {}},
             "resolved": {"global": {}, "products": {}, "projects": {}},
+            "pm": None,
+            "did": [],
+            "pmError": None,
             "error": msg,
         }
 
