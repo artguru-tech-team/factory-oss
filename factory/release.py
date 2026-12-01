@@ -375,6 +375,10 @@ def product_set(a):
         if getattr(a, "repo", None) is not None:
             if not intake.REPO_RE.fullmatch(a.repo):
                 raise FactoryError("--repo must be owner/name")
+            if a.repo != cur["repo"]:
+                # PR numbers restart in the new repo: old shipped numbers and stall asks would hide its PRs
+                data["shipped_prs"].pop(a.name, None)
+                data["stale_asked"] = {k: v for k, v in data["stale_asked"].items() if not k.startswith(f"{a.name}#")}
             cur["repo"] = a.repo
         if getattr(a, "thread", None) is not None:
             cur["thread"] = a.thread

@@ -93,8 +93,17 @@ class ReleaseTest(unittest.TestCase):
             "--flow", "release-branch",
             "--project", "c2e",
         )
+        st = release.release()
+        st["shipped_prs"] = {"app": [1, 2], "other": [1]}
+        st["stale_asked"] = {"app#2": "2026-01-01", "other#2": "2026-01-01"}
+        release.save_release(st)
+        self.ok("release", "product", "set", "app", "--repo", "acme/app")  # same repo: history kept
+        self.assertEqual(release.release()["shipped_prs"]["app"], [1, 2])
         self.ok("release", "product", "set", "app", "--repo", "acme/new-app")
-        self.assertEqual(release.release()["products"]["app"]["repo"], "acme/new-app")
+        st = release.release()
+        self.assertEqual(st["products"]["app"]["repo"], "acme/new-app")
+        self.assertEqual(st["shipped_prs"], {"other": [1]})  # new repo numbers restart
+        self.assertEqual(st["stale_asked"], {"other#2": "2026-01-01"})
 
         code, _, err = run("release", "product", "set", "app", "--repo", "no-slash")
         self.assertNotEqual(code, 0)
