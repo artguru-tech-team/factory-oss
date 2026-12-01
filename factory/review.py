@@ -44,8 +44,11 @@ MAINLINE_BASES = ("main", "master", "develop")
 _CLOSING_ISSUE_RE = re.compile(
     r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)"
     r"(?:(?:https://github\.com/)?([\w.-]+/[\w.-]+)(?:#|/issues/)|#)([1-9][0-9]*)\b")
-_FIELD_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(Kind|Area|Level)[ \t]*:[ \t]*(.+?)\s*$",
+# the value is stripped in code: a lazy `(.+?)\s*$` backtracks quadratically on a long run of spaces
+_FIELD_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(Kind|Area|Level)[ \t]*:(.*)$",
                             re.IGNORECASE | re.MULTILINE)
+MAX_FIELD_TEXT = 20000  # chars of one body or comment read for brief fields
+MAX_CLOSING_ISSUES = 20  # distinct closing issues read per PR, each one a gh call
 _LINKED_QUERY = (
     "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
     "closingIssuesReferences(first:100){totalCount nodes{number repository{nameWithOwner}}}}}}"
@@ -461,10 +464,14 @@ def _brief_signals(text):
     """(tier, reason) for the Kind, Area and Level fields of a BRIEF.md. Every line counts, so a
     repeated field can only raise the risk."""
     fields = {"kind": [], "area": [], "level": []}
-    for key, val in _FIELD_LINE_RE.findall(text or ""):
-        if not (val.startswith("<") and val.endswith(">")):
+    text = text or ""
+    for key, val in _FIELD_LINE_RE.findall(text[:MAX_FIELD_TEXT]):
+        val = val.strip()
+        if val and not (val.startswith("<") and val.endswith(">")):
             fields[key.lower()].append(val.lower())
     out = []
+    if len(text) > MAX_FIELD_TEXT:  # what is left unread could hold a risk field
+        out.append(("high", f"text over {MAX_FIELD_TEXT} chars, rest not read"))
     for key, name, table in (("area", "Area", AREA_RISK), ("kind", "Kind", KIND_RISK)):
         for val in fields[key]:
             out += [(table[w], f"triage {name}: {w}") for w in re.split(r"[^a-z]+", val) if w in table]
@@ -586,7 +593,9 @@ def plan(target, pr_data=None, gh_json=None):
             refs.setdefault((other.lower(), number), (other, own and other.lower() == repo.lower()))
         for other, number in linked:  # not named in the body: can only raise
             refs.setdefault((other.lower(), number), (other, False))
-        for (_, number), (other, trusted) in refs.items():
+        if len(refs) > MAX_CLOSING_ISSUES:
+            locks.append(f"{len(refs)} closing issues, first {MAX_CLOSING_ISSUES} read: full loop")
+        for (_, number), (other, trusted) in list(refs.items())[:MAX_CLOSING_ISSUES]:
             items.append((_gh_view(gh, "issue", other, number, "body,labels,comments"), trusted))
     except Exception as e:
         gh_error = board._err(e)
@@ -640,6 +649,8 @@ def plan(target, pr_data=None, gh_json=None):
     why += [f"money path: {f}" for f in paths["money"]]
     why += [f"migration: {f}" for f in paths["migration"]]
     why += [f"auth: {f}" for f in paths["auth"]]
+    if (paths["migration"] or paths["auth"]) and not money_locked:
+        why.append("migration or auth path: security lens on")
     floor = "migration or auth path" if paths["migration"] or paths["auth"] else f"base branch {base}"
     if sensitive and not money_locked and TIER_RANK[wanted] < TIER_RANK["high"]:
         why.append(f"{floor}: raised to high")
@@ -652,6 +663,10 @@ def plan(target, pr_data=None, gh_json=None):
         why.append(f"override: {ovr['tier']} ({ovr.get('why', '')})")
 
     tier_cfg = routing_table()[eff_tier]  # the table already holds the money floor
+    if paths["migration"] or paths["auth"]:
+        # a plan is a floor: these paths never lose the security lens, whatever the tier's table says
+        lenses = {**tier_cfg["lenses"], "security": {**tier_cfg["lenses"]["security"], "on": True}}
+        tier_cfg = {**tier_cfg, "lenses": lenses}
     routes = {}
     steps, skipped = [], []
     for lens in PLAN_LENSES:
@@ -730,7 +745,7 @@ def plan_summary_for_brief(target, gh_json=None):
     ]
     why = "; ".join(p["why"]) if p["why"] else p["effective_tier"]
     lock_note = " [MONEY LOCKED]" if p["money_locked"] else ""
-    confirm = "" if p["gh_error"] else f" Confirm with `factory review plan {target}`."
+    confirm = f" Confirm with `factory review plan {target}`" + (" once gh answers." if p["gh_error"] else ".")
     return (
         f"\nReview plan ({p['effective_tier']}{lock_note}, max {p['rounds']} rounds, {why}): "
         + ", ".join(lens_parts) + "." + confirm

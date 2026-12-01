@@ -3,6 +3,7 @@ import io
 import json
 import os
 import tempfile
+import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
@@ -366,7 +367,7 @@ class ReviewRoutingTest(unittest.TestCase):
             brief = feature._review_brief(rec)
         self.assertIn("MONEY LOCKED", brief)
         self.assertIn("gh unreachable: gh down", brief)
-        self.assertNotIn("factory review plan", brief)
+        self.assertIn("factory review plan acme/app#4` once gh answers", brief)
 
         # the PR reads but its closing issue does not: same lock
         pr = _pr(4, body="Closes #2", labels=["risk:low"], files=["a.py"])
@@ -448,6 +449,41 @@ class ReviewRoutingTest(unittest.TestCase):
         # a Risk: line is not a brief field
         p = review.plan("acme/app#9", pr_data=_pr(9, body="Risk: low"))
         self.assertEqual(p["triage_risk"], "unknown")
+
+    def test_migration_or_auth_path_keeps_the_security_lens(self):
+        for path in ("db/migrations/1.sql", "src/auth/login.py"):
+            p = review.plan("acme/app#7", pr_data=_pr(7, labels=["risk:low"], files=[path]))
+            self.assertIn("security", [s["lens"] for s in p["lenses"]], path)
+        p = review.plan("acme/app#7", pr_data=_pr(7, labels=["risk:low"], files=["docs/a.md"]))
+        self.assertNotIn("security", [s["lens"] for s in p["lenses"]])
+
+    def test_closing_issue_reads_are_capped(self):
+        body = " ".join(f"fixes #{n}" for n in range(1, 5001))
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            if args[:2] == ("api", "graphql"):
+                return _linked()
+            if args[0] == "api":
+                return []
+            if args[0] == "pr":
+                return dict(_pr(3, body=body))
+            return {"labels": [], "body": "", "comments": []}
+
+        with mock.patch.object(sources, "gh_json", side_effect=gh):
+            p = review.plan("acme/app#3")
+        self.assertEqual(sum(1 for c in calls if c[0] == "issue"), 20)
+        self.assertIn("5000 closing issues, first 20 read: full loop", p["why"])
+        self.assert_full_loop(p)
+
+    def test_field_regex_is_linear_and_long_text_raises(self):
+        start = time.monotonic()
+        signals = review._brief_signals("Kind: a" + " " * 65000 + "b")
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual(signals[0][0], "high")  # over the cap: the rest is unread
+        self.assertEqual(review._brief_signals("Area: docs  \r\nKind: docs"),
+                         [("low", "triage Area: docs"), ("low", "triage Kind: docs")])
 
     def test_free_text_only_raises_the_risk(self):
         def tier(pr, *issues):
