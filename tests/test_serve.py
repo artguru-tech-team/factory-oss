@@ -527,7 +527,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, body["status"], body["configuredLive"], body["findings"]), (200, "dead", False, []))
 
         # Input validation: 400
-        for bad in ("not a dict", {}, {"action": "other", "live": True}, {"live": "true"}, {"live": 1}, {"live": None}):
+        for bad in ("not a dict", {}, {"live": "true"}, {"live": 1}, {"live": None}):
             self.assertEqual(self.req("/api/supervisor" + k, bad)[0], 400, bad)
 
         # Seed a supervisor run in dry-run mode, then toggle live on and off via POST /api/supervisor
@@ -541,7 +541,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(config.get("supervisor.live"), True)
         self.assertEqual(json.loads(self.req("/api/supervisor" + k)[1])["configuredLive"], True)
 
-        code, out = self.req("/api/supervisor" + k, {"action": "live", "live": False})
+        code, out = self.req("/api/supervisor" + k, {"live": False})
         body = json.loads(out)
         self.assertEqual((code, body["configuredLive"], supervisor.is_live()), (200, False, False))
         self.assertEqual(config.get("supervisor.live"), False)

@@ -41,11 +41,12 @@ def main():
             "runs": [{"name": "build", "every": 10, "window": 20, "ended": iso(now - timedelta(minutes=3)), "exit": 0, "fails": 0, "runs": 412, "late": False, "failing": False},
                      {"name": "release", "every": 1440, "window": 4440, "ended": iso(now - timedelta(hours=80)), "exit": 0, "fails": 0, "runs": 12, "late": True, "failing": False},
                      {"name": "fixlane-collect", "every": 15, "window": 30, "ended": iso(now - timedelta(minutes=4)), "exit": 2, "fails": 3, "runs": 96, "late": False, "failing": True},
-                     {"name": "suggest-digest", "every": 1440, "window": 1500, "ended": iso(now - timedelta(hours=30)), "exit": 1, "fails": 3, "runs": 10, "late": True, "failing": True, "silenced": True, "silenced_why": "moving to trigger.dev, not yet armed"},
+                     {"name": "suggest-digest", "every": 1440, "window": 1500, "ended": iso(now - timedelta(hours=30)), "exit": 1, "fails": 3, "runs": 10, "late": True, "failing": True, "silenced": True, "silenced_why": "moving to trigger.dev, not yet armed", "silenced_at": iso(now - timedelta(days=2))},
                      {"name": "public-boot", "every": None, "window": None, "ended": None, "exit": None, "fails": 0, "runs": 0, "late": False, "failing": False}],
             "health": [{"project": "acme", "reported": "onTrack", "computed": "atRisk", "why": "no update since 2026-11-01"},
                        {"project": "web", "reported": "onTrack", "computed": "onTrack", "why": "on schedule with a recent update"}],
             "vps": {"disk_pct": 92.1, "mem_pct": 55.0, "thresholds": {"disk_warn": 80, "disk_crit": 90, "mem_warn": 90}}}
+    store.write("jobs.json", {"suggest-digest": {"every": 1440, "grace": 60, "ended": iso(now - timedelta(hours=30)), "exit": 1, "fails": 3, "runs": 10, "silenced": True, "silenced_why": "moving to trigger.dev, not yet armed", "silenced_at": iso(now - timedelta(days=2))}})
     store.write("supervisor.json", {"last_run": iso(now - timedelta(minutes=5)), "findings": {r["signature"]: r for r in recs}, "snapshot": snap})
     subprocess.check_call([info["bin"], "build"], env=info["env"], stdout=subprocess.DEVNULL)
 

@@ -1290,20 +1290,56 @@ class SilenceAndLiveTest(Base):
         self.assertEqual({r["signature"] for r in out2["findings"]}, {"jobrun:build:missed"})
         self.assertEqual(set(out2["resolved"]), {"job:digest.log:stale", "jobrun:digest:missed", "jobrun:digest:failing"})
 
-        # Snapshot and build.supervisor_data expose silenced + reason on both job rows
+        # Snapshot and build.supervisor_data expose silenced + reason + silenced_at on both job rows
         snap = supervisor.state()["snapshot"]
         d_hb = next(j for j in snap["jobs"] if j["name"] == "digest.log")
         d_run = next(r for r in snap["runs"] if r["name"] == "digest")
-        self.assertEqual((d_hb["silenced"], d_hb["silenced_why"]), (True, "moving to trigger.dev, not yet armed"))
-        self.assertEqual((d_run["silenced"], d_run["silenced_why"]), (True, "moving to trigger.dev, not yet armed"))
+        self.assertEqual((d_hb["silenced"], d_hb["silenced_why"], d_hb["silenced_at"]),
+                         (True, "moving to trigger.dev, not yet armed", store.iso(NOW)))
+        self.assertEqual((d_run["silenced"], d_run["silenced_why"], d_run["silenced_at"]),
+                         (True, "moving to trigger.dev, not yet armed", store.iso(NOW)))
 
         # Unsilencing via --off brings the findings back and clears snapshot immediately via build.supervisor_data
         jobs.silence("digest", off=True)
         d = build.supervisor_data(self.at(35), [])
+        d_hb2 = next(j for j in d["snapshot"]["jobs"] if j["name"] == "digest.log")
         d_run2 = next(r for r in d["snapshot"]["runs"] if r["name"] == "digest")
-        self.assertFalse(d_run2["silenced"])
+        self.assertEqual((d_hb2["silenced"], d_hb2["silenced_why"], d_hb2["silenced_at"]), (False, None, None))
+        self.assertEqual((d_run2["silenced"], d_run2["silenced_why"], d_run2["silenced_at"]), (False, None, None))
         out3 = supervisor.run(live=False, now=self.at(60), ctx={**ctx, "now": self.at(60), "job_runs": jobs.load()})
         self.assertIn("jobrun:digest:missed", {r["signature"] for r in out3["findings"]})
+
+    def test_silence_never_ran_stays_until_off_and_clears_snapshot_on_off(self):
+        config.set_value("supervisor.project", "fac-x")
+        jobs.silence("future-job", why="not armed yet", now=NOW)
+        jobs.silence("other-job", why="paused", now=NOW)
+        ctx = {**vps_ctx(10), "jobs": {"future-job.log": 60}, "mtimes": {}, "job_runs": jobs.load()}
+        out = supervisor.run(live=False, now=self.at(120), ctx=ctx)
+        self.assertEqual(out["findings"], [])
+        # Both silenced jobs stay visible with silenced_at even long after silencing
+        snap_runs = {r["name"]: r for r in jobs.snapshot(self.at(10000))}
+        self.assertEqual(sum(1 for r in snap_runs.values() if r["silenced"]), 2)
+        self.assertEqual(snap_runs["future-job"]["silenced_at"], store.iso(NOW))
+        d1 = build.supervisor_data(self.at(10000), [])
+        self.assertEqual(sum(1 for r in d1["snapshot"]["runs"] if r["silenced"]), 2)
+
+        # Unsilencing a never-ran job removes its empty jobs.json entry; _sv_snapshot drops the synthetic row
+        # and clears the matching heartbeat row without waiting for the next cron.
+        jobs.silence("future-job", off=True)
+        d2 = build.supervisor_data(self.at(10005), [])
+        self.assertFalse(any(r["name"] == "future-job" for r in d2["snapshot"]["runs"]))
+        hb = next(j for j in d2["snapshot"]["jobs"] if j["name"] == "future-job.log")
+        self.assertEqual((hb["silenced"], hb["silenced_why"], hb["silenced_at"]), (False, None, None))
+        self.assertEqual(sum(1 for r in d2["snapshot"]["runs"] if r["silenced"]), 1)
+
+        # If a ran job's record disappears from jobs.json while snapshot still carries silenced=True, clear it
+        st = supervisor.state()
+        st["snapshot"]["runs"].append({"name": "ghost", "every": 60, "window": 120, "ended": store.iso(NOW),
+                                       "exit": 0, "fails": 0, "runs": 3, "silenced": True, "silenced_why": "stale"})
+        store.write(supervisor.REL, st)
+        d3 = build.supervisor_data(self.at(10010), [])
+        ghost = next(r for r in d3["snapshot"]["runs"] if r["name"] == "ghost")
+        self.assertEqual((ghost["silenced"], ghost["silenced_why"], ghost["silenced_at"]), (False, None, None))
 
     def test_cli_supervisor_silence_and_validation(self):
         # Validation errors

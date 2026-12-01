@@ -478,6 +478,13 @@ def roadmap_data(projects, agents, today, warnings):
         "error": None,
     }
 
+def _with_silence(row, silenced, why=None, at=None):
+    """Overlay live silence state on a snapshot row, or clear stale silence flags."""
+    if silenced or "silenced" in row:
+        return {**row, "silenced": bool(silenced), "silenced_why": why if silenced else None, "silenced_at": at if silenced else None}
+    return row
+
+
 def _sv_snapshot(sn, now=None):
     """The facts snapshot if it has the shape the page reads, else None (a bad file must not break the tab)."""
     if not isinstance(sn, dict):
@@ -496,9 +503,8 @@ def _sv_snapshot(sn, now=None):
     out = dict(sn)
     if sn.get("jobs"):
         out["jobs"] = [
-            {**r, "silenced": s, "silenced_why": w} if (s or "silenced" in r) else r
+            _with_silence(r, *supervisor._job_silence(r.get("name"), job_runs))
             for r in sn["jobs"]
-            for s, w in (supervisor._job_silence(r.get("name"), job_runs),)
         ]
     if isinstance(sn.get("runs"), list):
         seen = set()
@@ -509,10 +515,11 @@ def _sv_snapshot(sn, now=None):
                 seen.add(name)
             rec = job_runs.get(name)
             if rec is not None:
-                s, w = jobs.is_silenced(rec), jobs.silenced_why(rec)
-                new_runs.append({**r, "silenced": s, "silenced_why": w} if (s or "silenced" in r) else r)
+                new_runs.append(_with_silence(r, jobs.is_silenced(rec), jobs.silenced_why(rec), jobs.silenced_at(rec)))
+            elif r.get("silenced") and not r.get("runs") and r.get("ended") is None and r.get("every") is None:
+                continue  # synthetic never-run row existed only while silenced; --off removed its empty record
             else:
-                new_runs.append(r)
+                new_runs.append(_with_silence(r, False))
         extra = {k: v for k, v in job_runs.items() if k not in seen and jobs.is_silenced(v)}
         if extra:
             new_runs.extend(jobs.snapshot(release._now_utc(now), recs=extra))
@@ -520,10 +527,11 @@ def _sv_snapshot(sn, now=None):
     return out
 
 
-def supervisor_data(now, warnings):
+def supervisor_data(now=None, warnings=None):
     """The supervisor's last run for the Automation tab: heartbeat, the findings worth showing
     (open first, crit first, then newest; closed ones only for 24 h) and the facts snapshot."""
     now = release._now_utc(now)
+    warnings = [] if warnings is None else warnings
     try:
         st = supervisor.state()
     except FactoryError as e:

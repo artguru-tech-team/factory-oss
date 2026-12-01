@@ -910,18 +910,10 @@ def save_release(patch):
     return 200, release_data()
 
 
-def supervisor_data():
-    """GET /api/supervisor: the Supervisor tab snapshot, mode, and findings."""
-    return build.supervisor_data(release._now_utc(None), [])
-
-
 def save_supervisor(patch):
     """POST /api/supervisor: {live: bool} sets supervisor.live under the store lock. Returns (status, body)."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
-    action = patch.get("action", "live")
-    if action != "live":
-        return 400, {"error": "action must be live"}
     live = patch.get("live")
     if not isinstance(live, bool):
         return 400, {"error": "live (boolean) is required"}
@@ -929,7 +921,7 @@ def save_supervisor(patch):
         supervisor.set_live(live)
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    return 200, supervisor_data()
+    return 200, build.supervisor_data()
 
 
 def comms_data():
@@ -1728,7 +1720,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/release":
             return self._json(200, release_data())
         if p == "/api/supervisor":
-            return self._json(200, supervisor_data())
+            return self._json(200, build.supervisor_data())
         if p == "/api/comms":
             return self._json(200, comms_data())
         if p == "/api/office":

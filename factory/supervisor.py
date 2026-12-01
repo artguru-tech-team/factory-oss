@@ -117,14 +117,14 @@ def check_vps(ctx):
 
 
 def _job_silence(name, job_runs):
-    """(silenced, why) for a job name or log filename against jobs.json records."""
+    """(silenced, why, at) for a job name or log filename against jobs.json records."""
     if not isinstance(job_runs, dict):
-        return False, None
+        return False, None, None
     for key in (name, name[:-4] if isinstance(name, str) and name.endswith(".log") else None):
         rec = job_runs.get(key)
         if jobs.is_silenced(rec):
-            return True, jobs.silenced_why(rec)
-    return False, None
+            return True, jobs.silenced_why(rec), jobs.silenced_at(rec)
+    return False, None, None
 
 
 def check_jobs(ctx):
@@ -408,10 +408,10 @@ def snapshot(ctx):
     logs = []
     for name, max_min in sorted((ctx.get("jobs") or {}).items()):
         mt = (ctx.get("mtimes") or {}).get(name)
-        silenced, why = _job_silence(name, job_runs)
+        silenced, why, at = _job_silence(name, job_runs)
         logs.append({"name": name, "max_min": max_min, "last": store.iso(mt) if mt else None,
                      "stale": mt is None or now - mt > timedelta(minutes=max_min),
-                     "silenced": silenced, "silenced_why": why})
+                     "silenced": silenced, "silenced_why": why, "silenced_at": at})
     health = []
     today = now.astimezone(release.TUNIS).date()
     for p, updates in ctx.get("projects") or []:

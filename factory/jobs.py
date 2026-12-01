@@ -44,11 +44,16 @@ def silenced_why(rec):
     """Reason string when a job record is silenced, else None."""
     if not is_silenced(rec):
         return None
-    if isinstance(rec.get("silenced"), dict):
-        why = rec["silenced"].get("why")
-    else:
-        why = rec.get("silenced_why")
+    why = rec.get("silenced_why")
     return why.strip() if isinstance(why, str) and why.strip() else None
+
+
+def silenced_at(rec):
+    """ISO timestamp when a job record was silenced, else None."""
+    if not is_silenced(rec):
+        return None
+    at = rec.get("silenced_at")
+    return at.strip() if isinstance(at, str) and at.strip() else None
 
 
 def silence(name, why=None, off=False, now=None):
@@ -206,5 +211,6 @@ def snapshot(now, recs=None):
                     "late": win is not None and (ended is None or now - ended > timedelta(minutes=win)),
                     "failing": isinstance(fails, int) and fails >= FAILS_MAX,
                     "silenced": is_silenced(rec),
-                    "silenced_why": silenced_why(rec)})
+                    "silenced_why": silenced_why(rec),
+                    "silenced_at": silenced_at(rec)})
     return out
