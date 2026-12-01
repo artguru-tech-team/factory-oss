@@ -14,7 +14,9 @@ import contextlib
 import glob
 import json
 import os
+import re
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
 from . import store
@@ -1127,3 +1129,483 @@ def compute_project_costs(projects, products=None, events=None, session_to_threa
         "projects": project_rows,
     }
 
+
+PR_COST_WINDOWS = {
+    "24h": timedelta(hours=24),
+    "7d": timedelta(days=7),
+    "30d": timedelta(days=30),
+}
+TELEMETRY_WINDOW = timedelta(days=30)  # how far back session telemetry is loaded
+PR_COST_LIMIT = 200  # rows in data.json; totals always cover every row
+PR_FETCH_LIMIT = 1000  # GitHub search never returns more
+PR_HISTORY_REL = "pr-history.json"
+PR_HISTORY_TTL = timedelta(minutes=60)
+_GENERIC_BRANCHES = frozenset({"main", "master", "develop", "head"})  # and every release/ branch
+_ROLES = ("builder", "reviewer", "triage")
+_ROLE_BUCKETS = {"reviewer": "reviewer", "triage-session": "triage"}  # every other session role builds
+_TOKEN_FIELDS = (("in", "input"), ("out", "output"), ("cache", "cache_read"),
+                 ("cache_write", "cache_write"), ("total", "total"))
+_LINK_PRIORITY = {"t3": 0, "branch": 1, "closes": 2}
+_STALE_CACHE = "usage cache older than this session"
+_CLOSES_RE = re.compile(
+    # "does not fix #9" closes nothing; a negation never reaches across a line, and "not only" is none
+    r"((?:\b(?:not(?![ \t]+only\b)|never|cannot)|n['\u2019]t)[ \t*]+(?:\w+[ \t*]+){0,2})?"
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*([\w.-]+/[\w.-]+)?#([0-9]+)\b",
+    re.IGNORECASE,
+)
+
+_PR_SEARCH_QUERY = (
+    "query($q:String!,$c:String){"
+    "search(query:$q,type:ISSUE,first:100,after:$c){"
+    "nodes{... on PullRequest{number title url mergedAt headRefName body "
+    "closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}}}"
+    "pageInfo{hasNextPage endCursor}}}"
+)
+_ISSUE_SEARCH_QUERY = (
+    "query($q:String!,$c:String){"
+    "search(query:$q,type:ISSUE,first:100,after:$c){"
+    "nodes{... on Issue{number title url closedAt stateReason}}"
+    "pageInfo{hasNextPage endCursor}}}"
+)
+
+
+def _pr_item(repo, node):
+    closes = [((c.get("repository") or {}).get("nameWithOwner") or repo, c["number"])
+              for c in (node.get("closingIssuesReferences") or {}).get("nodes") or [] if c and c.get("number")]
+    return {"repo": repo, "number": node["number"], "title": node.get("title") or "",
+            "url": node.get("url"), "mergedAt": node.get("mergedAt") or "",
+            "branch": node.get("headRefName") or "", "body": node.get("body") or "", "closes": closes}
+
+
+def _issue_item(repo, node):
+    return {"repo": repo, "number": node["number"], "title": node.get("title") or "",
+            "url": node.get("url"), "closedAt": node.get("closedAt") or "",
+            "stateReason": node.get("stateReason") or ""}
+
+
+_SEARCHES = {
+    "prs": (_PR_SEARCH_QUERY, "is:pr is:merged merged", _pr_item),
+    "issues": (_ISSUE_SEARCH_QUERY, "is:issue is:closed closed", _issue_item),
+}
+
+
+def _search_nodes(query_doc, q_str, limit):
+    """(nodes, capped) of one GitHub search, newest update first."""
+    from . import sources
+    nodes, cursor = [], None
+    while True:
+        args = ["api", "graphql", "-f", f"query={query_doc}", "-f", f"q={q_str}"]
+        if cursor:
+            args += ["-f", f"c={cursor}"]
+        data = sources.gh_json(*args)
+        if data.get("errors"):
+            raise FactoryError("gh graphql: " + "; ".join(e.get("message", "") for e in data["errors"]))
+        search = (data.get("data") or {}).get("search") or {}
+        batch = search.get("nodes") or []
+        nodes.extend(batch)
+        page = search.get("pageInfo") or {}
+        more = bool(page.get("hasNextPage") and page.get("endCursor") and batch)
+        if not more or len(nodes) >= limit:
+            return nodes[:limit], more or len(nodes) > limit
+        cursor = page["endCursor"]
+
+
+def _pr_history():
+    try:
+        return store.read(PR_HISTORY_REL, {})
+    except FactoryError:  # only a cache: a bad file means reading GitHub again
+        return {}
+
+
+def fetch_pr_issue_history(repos, now=None, warnings=None, limit=PR_FETCH_LIMIT):
+    """Merged PRs and closed issues of the last 30 days in each repo, read from GitHub at most
+    once an hour (pr-history.json). A failed read serves the last good one, with a warning."""
+    from . import t3
+    now = now or datetime.now(timezone.utc)
+    warnings = [] if warnings is None else warnings
+    since = (now - TELEMETRY_WINDOW).date().isoformat()
+    cache, fresh = _pr_history(), {}
+    out = {kind: [] for kind in _SEARCHES}
+    for repo in {r.lower(): r for r in repos if r}.values():
+        for kind, (query, qualifier, item) in _SEARCHES.items():
+            key = f"{repo.lower()} {kind}"
+            hit = cache.get(key)
+            if not hit or now - t3.ts(hit["fetchedAt"]) >= PR_HISTORY_TTL:
+                try:
+                    nodes, capped = _search_nodes(query, f"repo:{repo} {qualifier}:>={since} sort:updated-desc", limit)
+                    hit = fresh[key] = {"fetchedAt": iso(now), "capped": capped,
+                                        "items": [item(repo, n) for n in nodes if n and n.get("number")]}
+                except Exception as e:
+                    stale = f"; showing the read of {hit['fetchedAt']}" if hit else ""
+                    warnings.append(f"PR/issue cost history: {kind} of {repo} not read: {e}{stale}")
+            if not hit:
+                continue
+            if hit["capped"]:
+                warnings.append(f"PR/issue cost history: {kind} of {repo} cut at {len(hit['items'])}, "
+                                "the least recently updated are missing")
+            out[kind] += hit["items"]
+    if fresh:
+        try:
+            with store.lock("pr-history.lock"):
+                store.write(PR_HISTORY_REL, {**_pr_history(), **fresh})
+        except (OSError, FactoryError) as e:
+            warnings.append(f"{PR_HISTORY_REL} not saved: {e}")
+    return out["prs"], out["issues"]
+
+
+def _closed_refs(pr):
+    """The issues a merged PR closes: GitHub's list plus the body's "Closes #N", minus the
+    ones the body only negates."""
+    from . import t3
+    said, negated = [], set()
+    for neg, repo, num in _CLOSES_RE.findall(pr.get("body") or ""):
+        ref = ((repo or pr["repo"]).lower(), int(num))
+        if neg:
+            negated.add(ref)
+        else:
+            said.append(ref)
+    negated -= set(said)
+    return [r for r in dict.fromkeys(t3.refs(pr.get("closes")) + said) if r not in negated]
+
+
+def _item_key(item):
+    return item["repo"].lower(), int(item["number"])
+
+
+def _session_targets(session_to_thread, prs_by_key, issue_closed_by, repo_to_product):
+    """{session id: {item key: basis}}: every item a session's cost is split over, merged or
+    closed in the window or not. T3's own PR and issue links come first (an issue a PR closed
+    counts as that PR); the branch is used only for a session with no T3 link."""
+    from . import t3
+    by_thread = {i["thread"]: i for i in session_to_thread.values() if i.get("thread")}
+    by_branch = {}
+    for key, pr in prs_by_key.items():
+        by_branch.setdefault(pr.get("branch") or "", []).append(key)
+
+    out = {}
+    for sid, info in session_to_thread.items():
+        branch = str(info.get("branch") or "").strip()
+        direct = t3.refs(info.get("pullRequests")) + t3.refs(info.get("linkedIssues"))
+        if not direct and not branch and info.get("parentThread") in by_thread:
+            parent_prs = t3.refs(by_thread[info["parentThread"]].get("pullRequests"))
+            if len(parent_prs) == 1:  # a child with nothing of its own works on its parent's only PR
+                direct = parent_prs
+        targets = {}
+        for ref in direct:
+            target = issue_closed_by.get(ref, ref)
+            if target == ref:
+                targets[target] = "t3"
+            else:
+                targets.setdefault(target, "closes")
+        low = branch.lower()
+        if not direct and low not in _GENERIC_BRANCHES and not low.startswith("release/"):
+            named = [k for k in by_branch.get(branch, ()) if branch
+                     and (not info.get("product") or repo_to_product.get(k[0]) in (None, info["product"]))]
+            for ref in t3.refs(info.get("branchPullRequests")) + named:
+                targets[ref] = "branch"
+        if targets:
+            out[sid] = targets
+    return out
+
+
+def _usage_cache_written():
+    """When T3 last wrote the Claude usage cache; with no cache, no Claude session is covered."""
+    try:
+        return datetime.fromtimestamp(os.path.getmtime(cache_path()), timezone.utc)
+    except OSError:
+        return datetime.min.replace(tzinfo=timezone.utc)
+
+
+def _session_cost(sid, info, events, split, cutoff, thread_priced, cache_written):
+    """One session's whole spend over the loaded telemetry, split over `split` items.
+    `thread_priced`: the session's thread has telemetry under one of its session ids, so this id
+    having none is not missing spend."""
+    from . import org, t3
+    models = {}
+    for e in events:
+        if e.get("cost"):
+            m = normalize_model(e.get("model") or "") or "unknown"
+            models[m] = models.get(m, 0.0) + e["cost"]
+    main = max(models, key=models.get) if models else (events[-1].get("model") if events else None)
+    created, seen = info.get("created"), info.get("sessionSeen")
+    provider = info.get("provider") or (events[0].get("provider") if events else "unknown")
+    # only Claude is read from a cache file: a session active after its last write is understated, even with events
+    stale = provider == "Claude" and bool(seen) and t3.ts(seen) > cache_written
+    silent = not events and not thread_priced
+    # tokens without a price (unknown model, a $0 OpenCode route) are spend nobody counted
+    no_price = any(not e.get("cost") and (e.get("total") or e.get("cache_read")) for e in events)
+    predates = bool(created) and t3.ts(created) < cutoff
+    why = [text for text, hit in ((_STALE_CACHE, stale), ("no telemetry", silent and not stale),
+                                  ("no price for its model", no_price),
+                                  ("older than the 30 days of telemetry", predates)) if hit]
+    return {
+        "id": sid,
+        "hc": info.get("hc") or sid[:8].upper(),
+        "thread": info.get("thread"),
+        "parentThread": info.get("parentThread"),
+        "who": info.get("who") or "Thread",
+        "provider": provider,
+        "role": _ROLE_BUCKETS.get(org.session_role(info), "builder"),
+        "model": main or info.get("model") or "",
+        "splitOver": split,
+        "noTelemetry": not events,
+        "unpriced": silent or no_price,
+        "cacheStale": stale,
+        "predatesTelemetry": predates,
+        "reason": "; ".join(why) or None,
+        "_usd": sum(models.values()) / split,
+        "_models": {m: v / split for m, v in models.items()},
+        "_tokens": {k: sum(e.get(f) or 0 for e in events) / split for k, f in _TOKEN_FIELDS},
+    }
+
+
+def _row(kind, item, links, costs, project, product, closed_by=None, rolled_up=False):
+    """One PR or issue row from its linked sessions' shares ({session id: basis})."""
+    repo, num = item["repo"], int(item["number"])
+    closed_at = item.get("mergedAt" if kind == "pr" else "closedAt") or ""
+    sessions, models = [], {}
+    roles = dict.fromkeys(_ROLES, 0.0)
+    tok = dict.fromkeys((k for k, _ in _TOKEN_FIELDS), 0.0)
+    for sid, basis in sorted(links.items(), key=lambda kv: (_LINK_PRIORITY[kv[1]], kv[0])):
+        c = costs[sid]
+        roles[c["role"]] += c["_usd"]
+        for m, v in c["_models"].items():
+            models[m] = models.get(m, 0.0) + v
+        for k, v in c["_tokens"].items():
+            tok[k] += v
+        sessions.append({**{k: v for k, v in c.items() if not k.startswith("_")}, "linkedBy": basis,
+                         "tokens": {k: round(v) for k, v in c["_tokens"].items()},
+                         "usd": round(c["_usd"], 4) if c["_usd"] else None})
+    usd = sum(roles.values())
+    unknown = not any(s["usd"] for s in sessions)
+    why = dict.fromkeys(w for s in sessions if s["reason"] for w in s["reason"].split("; "))
+    if kind == "pr":
+        state = "Merged"
+    else:
+        state = "Closed (not planned)" if item.get("stateReason") == "NOT_PLANNED" else "Closed"
+    return {
+        "id": f"{kind}-{repo}-{num}",
+        "repo": repo,
+        "number": num,
+        "kind": kind,
+        "title": item.get("title") or "",
+        "url": item.get("url") or f"https://github.com/{repo}/{'pull' if kind == 'pr' else 'issues'}/{num}",
+        "branch": item.get("branch") or "",
+        "state": state,
+        "project": project,
+        "product": product,
+        "closedAt": closed_at,
+        "mergedAt": closed_at if kind == "pr" else None,
+        "closesIssues": [],
+        "closedByPr": closed_by,
+        "inclPr": closed_by if rolled_up else None,
+        "rolledUp": rolled_up,
+        "sessions": sessions,
+        "roleUsd": {k: round(v, 2) for k, v in roles.items()},
+        "modelUsd": {k: round(v, 2) for k, v in sorted(models.items(), key=lambda kv: -kv[1])},
+        "totalUsd": None if unknown else round(usd, 2),
+        "totalEur": None if unknown else round(usd * EUR_USD_RATE, 2),
+        "tokens": {k: round(v) for k, v in tok.items()},
+        "linkedBy": None if unknown else sessions[0]["linkedBy"],
+        "unknown": unknown,
+        "shared": any(s["splitOver"] > 1 for s in sessions),
+        "unpricedSessions": sum(s["unpriced"] for s in sessions),
+        "partial": not unknown and bool(why),
+        "reason": "; ".join(why) or (("no price for its sessions" if sessions else "no linked session")
+                                     if unknown else None),
+        "_usd": usd,
+        "_roles": roles,
+        "_tokens": tok,
+    }
+
+
+def _totals(rows):
+    """Totals of a set of rows. A rolled-up issue's cost is its PR's, so it is not added again;
+    the average is over fully costed PRs only."""
+    spent = [r for r in rows if not r["rolledUp"]]
+    prs = [r for r in rows if r["kind"] == "pr"]
+    issues = [r for r in rows if r["kind"] == "issue"]
+    full = [r for r in prs if not r["unknown"] and not r["partial"]]
+    usd = sum(r["_usd"] for r in spent)
+    return {
+        "totalUsd": round(usd, 2),
+        "totalEur": round(usd * EUR_USD_RATE, 2),
+        "prUsd": round(sum(r["_usd"] for r in prs), 2),
+        **{f"{role}Usd": round(sum(r["_roles"][role] for r in spent), 2) for role in _ROLES},
+        "tokens": {k: round(sum(r["_tokens"][k] for r in spent)) for k, _ in _TOKEN_FIELDS},
+        "count": len(rows),
+        "prCount": len(prs),
+        "costedPrCount": len(full),
+        "partialPrCount": sum(r["partial"] for r in prs),
+        "unknownPrCount": sum(r["unknown"] for r in prs),
+        "issueCount": len(issues),
+        "rolledUpIssueCount": sum(r["rolledUp"] for r in issues),
+        "avgUsd": round(sum(r["_usd"] for r in full) / len(full), 2) if full else None,
+    }
+
+
+def compute_pr_costs(projects=None, products=None, window="30d", project=None, events=None,
+                     session_to_thread=None, prs=None, issues=None, now=None, warnings=None, limit=None):
+    """Cost per merged PR and closed issue in `window` (24h / 7d / 30d), linked to T3 sessions.
+
+    The window picks items by merge or close date; an item's cost is its sessions' shares over the
+    whole loaded telemetry, each session split equally over every item it links to. An issue
+    closed by a PR rolls into that PR. `allUsd` is all spend dated in the window, `linkedUsd` the
+    part of it that lands on a merged PR or closed issue of the window, and `unattributedUsd` the
+    rest (both over every project, whatever `project` is). On the rows' own whole-telemetry basis,
+    `linkedSessionsUsd` counts each session on the rows once, and `outsideListUsd` is the part of
+    it split to links that are not rows (open PRs, other windows or projects), so
+    `totalUsd + outsideListUsd == linkedSessionsUsd`. `limit` cuts the returned rows only.
+    """
+    from . import t3
+    now = now or datetime.now(timezone.utc)
+    w = str(window or "30d").replace(" ", "").lower()
+    if w not in PR_COST_WINDOWS:
+        raise FactoryError(f"bad window {window!r}: use 24h, 7d, or 30d")
+    cutoff = now - PR_COST_WINDOWS[w]
+    products = store.products() if products is None else products
+    projects = store.projects() if projects is None else projects
+    if events is None:
+        events, _ = load_events((now - TELEMETRY_WINDOW).timestamp(), warnings=warnings, now=now)
+    if session_to_thread is None:
+        try:
+            with closing(t3.connect()) as con:
+                session_to_thread, _ = t3.thread_attribution_map(con, products, projects)
+        except (sqlite3.Error, OSError, FactoryError) as e:
+            session_to_thread = {}
+            if warnings is not None:
+                warnings.append(f"PR/issue cost: no session links, T3 unreadable: {e}")
+    if prs is None or issues is None:
+        repos = [r for prod in products.values() for r in (prod.get("repos") or [])]
+        fetched_prs, fetched_issues = fetch_pr_issue_history(repos, now, warnings)
+        prs = fetched_prs if prs is None else prs
+        issues = fetched_issues if issues is None else issues
+
+    repo_to_product = {r.lower(): pk for pk, prod in products.items() for r in (prod.get("repos") or [])}
+    prs_by_key = {_item_key(pr): pr for pr in prs}
+    closes, issue_closed_by = {}, {}
+    for key, pr in sorted(prs_by_key.items(), key=lambda kv: kv[1].get("mergedAt") or "", reverse=True):
+        closes[key] = _closed_refs(pr)
+        for ref in closes[key]:
+            if ref in prs_by_key:
+                continue
+            # the latest closing PR wins, but one in the issue's own repo beats another repo's
+            if ref not in issue_closed_by or (ref[0] == key[0] != issue_closed_by[ref][0]):
+                issue_closed_by[ref] = key
+
+    def _in_window(item, field):
+        return bool(item.get(field)) and t3.ts(item[field]) >= cutoff
+
+    window_prs = {k: pr for k, pr in prs_by_key.items() if _in_window(pr, "mergedAt")}
+    window_issues = {_item_key(i): i for i in issues if _in_window(i, "closedAt")}
+
+    events_by_sid = {}
+    for ev in events:
+        events_by_sid.setdefault(ev.get("session_id"), []).append(ev)
+
+    targets = _session_targets(session_to_thread, prs_by_key, issue_closed_by, repo_to_product)
+    priced_threads = {i["thread"] for sid, i in session_to_thread.items()
+                      if i.get("thread") and sid in events_by_sid}
+    cache_written = _usage_cache_written()
+    links, costs = {}, {}
+    for sid, items in targets.items():
+        info = session_to_thread[sid]
+        if info.get("who") == "Subagent" and sid not in events_by_sid:
+            continue  # a native subagent is billed inside its parent's session
+        costs[sid] = _session_cost(sid, info, events_by_sid.get(sid, []), len(items), now - TELEMETRY_WINDOW,
+                                   info.get("thread") in priced_threads, cache_written)
+        for key, basis in items.items():
+            links.setdefault(key, {})[sid] = basis
+
+    ids = {p["id"] for p in projects}
+    explicit = {}
+    for p in projects:
+        for k in p.get("prs", []):
+            explicit[str(k).lower()] = p["id"]
+        for ph in p.get("phases", []):
+            for item in ph.get("prs", []) if isinstance(ph, dict) else []:
+                explicit[str(item[0] if isinstance(item, (list, tuple)) else item).lower()] = p["id"]
+
+    def _project(key, item, sids):
+        repo, num = key
+        if f"{repo}#{num}" in explicit:
+            return explicit[f"{repo}#{num}"]
+        for sid in sorted(sids, key=lambda s: (_LINK_PRIORITY[sids[s]], s)):
+            if session_to_thread[sid].get("project") in ids:
+                return session_to_thread[sid]["project"]
+        prod = repo_to_product.get(repo)
+        if not prod:
+            return None
+        matched = t3.project_of([item.get("title"), item.get("branch"), f"{item['repo']}/"], prod, projects)
+        if matched:
+            return matched
+        pids = [p["id"] for p in projects if p.get("product") == prod]
+        named = next((i for i in pids if i.lower() == repo.split("/")[-1]), None)
+        return named or (pids[0] if len(pids) == 1 else None)
+
+    def _label(key):
+        return f"{prs_by_key[key]['repo']}#{key[1]}"
+
+    by_key = {}
+    for key, pr in window_prs.items():
+        sids = links.get(key, {})
+        by_key[key] = _row("pr", pr, sids, costs, _project(key, pr, sids), repo_to_product.get(key[0]))
+        by_key[key]["closesIssues"] = [n for repo, n in closes[key] if repo == key[0]]
+    for key, iss in window_issues.items():
+        closer = issue_closed_by.get(key)
+        pr_row = by_key.get(closer)
+        sids = links.get(closer if pr_row else key, {})
+        proj = pr_row["project"] if pr_row else _project(key, iss, sids)
+        by_key[key] = _row("issue", iss, sids, costs, proj, repo_to_product.get(key[0]),
+                           closed_by=_label(closer) if closer else None, rolled_up=pr_row is not None)
+
+    # All spend dated in the window, per project, and the part of it that lands on a row.
+    spend, linked = {}, 0.0
+    for sid, evs in events_by_sid.items():
+        usd = sum(e.get("cost") or 0.0 for e in evs if e["time"] >= cutoff.timestamp())
+        pid = (session_to_thread.get(sid) or {}).get("project")
+        pid = pid if pid in ids else None
+        spend[pid] = spend.get(pid, 0.0) + usd
+        if sid in costs:
+            on_rows = sum(1 for k in targets[sid] if k in by_key and not by_key[k]["rolledUp"])
+            linked += usd * on_rows / len(targets[sid])
+    all_usd = sum(spend.values())
+
+    all_rows = [r for r in by_key.values() if not project or r["project"] == project]
+    all_rows.sort(key=lambda r: (r["closedAt"], r["repo"], r["number"]), reverse=True)
+
+    buckets = [(p["id"], p.get("name") or p["id"], p.get("product")) for p in projects
+               if not project or p["id"] == project]
+    if not project and (spend.get(None) or any(r["project"] is None for r in all_rows)):
+        buckets.append((None, "Unassigned", None))
+    per_project = [{"id": pid or "unassigned", "name": name, "product": prod,
+                    "projectSpendUsd": round(spend.get(pid, 0.0), 2),
+                    **_totals([r for r in all_rows if r["project"] == pid])}
+                   for pid, name, prod in buckets]
+    per_project.sort(key=lambda x: (x["totalUsd"], x["prCount"]), reverse=True)
+
+    rows = all_rows if limit is None else all_rows[:limit]
+    shown = {r["id"] for r in rows if r["kind"] == "pr"}
+    # a rolled-up issue never stays in the cut without the PR that carries its cost
+    rows = [r for r in rows if not r["rolledUp"] or "pr-" + r["inclPr"].replace("#", "-") in shown]
+    totals = _totals(all_rows)
+    on_rows = {sid for k, r in by_key.items() if not r["rolledUp"] and (not project or r["project"] == project)
+               for sid in links.get(k, {})}
+    linked_sessions = round(sum(costs[s]["_usd"] * costs[s]["splitOver"] for s in on_rows), 2)
+    summary = {
+        "window": w,
+        **totals,
+        "linkedSessionsUsd": linked_sessions,
+        "outsideListUsd": round(linked_sessions - totals["totalUsd"], 2),
+        "allUsd": round(all_usd, 2),
+        "linkedUsd": round(linked, 2),
+        # from the rounded figures, so the three always add up to the cent
+        "unattributedUsd": round(round(all_usd, 2) - round(linked, 2), 2),
+        "eurUsdRate": EUR_USD_RATE,
+        "truncated": len(rows) < len(all_rows),
+    }
+    for r in all_rows:
+        for k in ("_usd", "_roles", "_tokens"):
+            del r[k]
+
+    return {"summary": summary, "projects": per_project, "rows": rows}

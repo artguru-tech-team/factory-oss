@@ -59,7 +59,8 @@ class CollectTest(unittest.TestCase):
                    mock.patch.object(sources, "prs_for", return_value={"o/r#7": ["T", "pass", "Open"]}),
                    mock.patch.object(skills, "collect", return_value=([], [], 0.001)),
                    mock.patch.object(sources, "run_lane", return_value=([[1, 0]] * 14, [])),
-                   mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None})]
+                   mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}),
+                   mock.patch.object(tokens, "fetch_pr_issue_history", return_value=([], []))]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)
@@ -83,6 +84,11 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(d["agents"][0]["tokens"], 500)
         self.assertEqual(d["prs"], {"o/r#7": ["T", "pass", "Open"]})
         self.assertIn("projectCosts", d)
+        self.assertIn("prCosts", d)
+        self.assertIn("summary", d["prCosts"])
+        self.assertEqual(d["prCosts"]["summary"]["window"], "30d")
+        self.assertIn("projects", d["prCosts"])
+        self.assertIn("rows", d["prCosts"])
         self.assertIn("effort", d)
         self.assertEqual(d["effort"]["pool"], 12)
         self.assertIn("summary", d["projectCosts"])
@@ -130,10 +136,12 @@ class CollectTest(unittest.TestCase):
 
             pub_in = build.public_view(d)
             self.assertNotIn("t3", pub_in)
+            self.assertNotIn("prCosts", pub_in)
 
             build.render(d)
             pub_out = store.read(os.path.join("site-public", "office-public.json"), {})
             self.assertNotIn("t3", pub_out)
+            self.assertNotIn("prCosts", pub_out)
             self.assertNotIn("t3.example.com", json.dumps(pub_out))
             self.assertNotIn("env-1234", json.dumps(pub_out))
 
@@ -290,7 +298,8 @@ class ThreadCollisionTest(unittest.TestCase):
                 mock.patch.object(sources, "prs_for", return_value={}), \
                 mock.patch.object(sources, "run_lane", return_value=([[0, 0]] * 14, [])), \
                 mock.patch.object(skills, "collect", return_value=([], [], 0.0)), \
-                mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}):  # never gh or real transcripts
+                mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}), \
+                mock.patch.object(tokens, "fetch_pr_issue_history", return_value=([], [])):  # never gh or real transcripts
             d = build.collect(now)
             # Agents tab has t78 with 17CF
             self.assertEqual([(a["thread"], a["hc"]) for a in d["agents"]], [("t78", "17CF")])
@@ -375,6 +384,7 @@ class SubagentBuildAndClosedMsgTest(unittest.TestCase):
             mock.patch.object(skills, "collect", return_value=([], [], 0.001)),
             mock.patch.object(sources, "run_lane", return_value=([], [])),
             mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}),
+            mock.patch.object(tokens, "fetch_pr_issue_history", return_value=([], [])),
         ]
         for p in patches:
             p.start()
@@ -710,6 +720,46 @@ class FeaturesDataTest(unittest.TestCase):
         self.assertEqual(len(warnings), 3)
         for fid in ("f2", "f3", "f4"):
             self.assertTrue(any(fid in w for w in warnings), warnings)
+
+
+class PrCostsBoundTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        with mock.patch("sys.stdout"):
+            run("product", "set", "bk", "--name", "Acme", "--repo", "acme/app")
+            run("project", "add", "b", "--product", "bk", "--kind", "build", "--name", "Build")
+
+    def test_collect_pr_costs_bounded_30d_200_and_excluded_from_public_view(self):
+        from datetime import timedelta
+        many_prs = [
+            {
+                "repo": "acme/app",
+                "number": i,
+                "title": f"PR {i}",
+                "branch": f"b-{i}",
+                "mergedAt": (NOW - timedelta(hours=i % 48)).isoformat().replace("+00:00", "Z"),
+                "body": "",
+                "closes": [],
+            }
+            for i in range(1, 230)
+        ]
+        nowhere = os.path.join(self.tmp.name, "nowhere")
+        with mock.patch.dict(os.environ, datasource_env(nowhere)), \
+             mock.patch.object(t3, "connect", side_effect=OSError("no t3")), \
+             mock.patch.object(sources, "prs_for", return_value={}), \
+             mock.patch.object(skills, "collect", return_value=([], [], 0.0)), \
+             mock.patch.object(sources, "run_lane", return_value=([], [])), \
+             mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}), \
+             mock.patch.object(tokens, "fetch_pr_issue_history", return_value=(many_prs, [])):
+            d = build.collect(NOW)
+
+        self.assertEqual(len(d["prCosts"]["rows"]), 200)
+        self.assertTrue(d["prCosts"]["summary"]["truncated"])
+        self.assertEqual(d["prCosts"]["summary"]["window"], "30d")
+        self.assertNotIn("prCosts", build.public_view(d))
 
 
 if __name__ == "__main__":

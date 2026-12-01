@@ -661,6 +661,14 @@ def collect(now=None):
             warnings.append(w)
         if w not in token_warnings:
             token_warnings.append(w)
+    try:
+        pr_costs = tokens.compute_pr_costs(
+            raw, products=products, window="30d", events=events_30d, session_to_thread=session_to_thread,
+            now=now, warnings=warnings, limit=tokens.PR_COST_LIMIT,
+        )
+    except Exception as e:
+        warnings.append(f"PR cost accounting: {e}")
+        pr_costs = {"summary": {}, "projects": [], "rows": []}
     for a in agents:
         if a["project"] not in ids:
             a["project"] = None
@@ -727,6 +735,7 @@ def collect(now=None):
         "projectCosts": project_costs,
         "productBudgets": product_budgets,
         "productBudgetUnattributedUsd": budget_meta.get("unattributedUsd", 0.0),
+        "prCosts": pr_costs,
         "skills": skills_data(now, warnings),
         "protos": protos, "protoError": proto_error,
         "features": features_data(now, warnings),
@@ -775,7 +784,7 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    out = {k: v for k, v in data.items() if k not in ("t3", "productBudgets", "productBudgetUnattributedUsd")}
+    out = {k: v for k, v in data.items() if k not in ("t3", "productBudgets", "productBudgetUnattributedUsd", "prCosts")}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     return out
 

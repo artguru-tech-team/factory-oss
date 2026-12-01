@@ -601,6 +601,113 @@ class TokensCostCliTest(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn("project 'nonexistent' not found", err.getvalue())
 
+    def test_cost_prs_table_and_json_and_filters(self):
+        with tempfile.TemporaryDirectory() as d:
+            mock_projects = [
+                {"id": "acme-web", "product": "acme", "name": "Acme Web", "kind": "build", "prs": [], "phases": []},
+            ]
+            mock_pr_data = {
+                "summary": {
+                    "window": "7d",
+                    "totalUsd": 12.5,
+                    "totalEur": 11.5,
+                    "prUsd": 12.5,
+                    "builderUsd": 9.0,
+                    "reviewerUsd": 3.5,
+                    "triageUsd": 0.0,
+                    "count": 3,
+                    "prCount": 2,
+                    "costedPrCount": 1,
+                    "partialPrCount": 0,
+                    "unknownPrCount": 1,
+                    "linkedSessionsUsd": 14.0,
+                    "outsideListUsd": 1.5,
+                    "allUsd": 20.0,
+                    "linkedUsd": 12.5,
+                    "unattributedUsd": 7.5,
+                    "issueCount": 1,
+                    "rolledUpIssueCount": 1,
+                    "avgUsd": 12.5,
+                    "tokens": {"in": 1000, "out": 500, "cache": 0, "cache_write": 0, "total": 1500},
+                    "eurUsdRate": 0.92,
+                    "truncated": False,
+                },
+                "projects": [
+                    {
+                        "id": "acme-web", "name": "Acme Web", "product": "acme",
+                        "totalUsd": 12.5, "totalEur": 11.5, "prUsd": 12.5, "projectSpendUsd": 20.0, "partialPrCount": 0,
+                        "builderUsd": 9.0, "reviewerUsd": 3.5, "triageUsd": 0.0,
+                        "count": 3, "prCount": 2, "costedPrCount": 1, "unknownPrCount": 1,
+                        "issueCount": 1, "rolledUpIssueCount": 1, "avgUsd": 12.5,
+                    }
+                ],
+                "rows": [
+                    {
+                        "id": "pr-acme/acme-web-142", "repo": "acme/acme-web", "number": 142,
+                        "kind": "pr", "title": "feat: PKCE rotation", "project": "acme-web",
+                        "product": "acme", "closedAt": "2026-12-01T10:00:00Z", "mergedAt": "2026-12-01T10:00:00Z",
+                        "sessions": [], "roleUsd": {"builder": 9.0, "reviewer": 3.5, "triage": 0.0},
+                        "modelUsd": {"claude-sonnet-4-6": 12.5}, "totalUsd": 12.5, "totalEur": 11.5,
+                        "tokens": {"in": 1000, "out": 500, "cache": 0, "cache_write": 0, "total": 1500},
+                        "linkedBy": "t3", "unknown": False, "inclPr": None, "rolledUp": False,
+                        "partial": True, "unpricedSessions": 2, "shared": True,
+                        "reason": "no telemetry",
+                    },
+                    {
+                        "id": "issue-acme/acme-web-88", "repo": "acme/acme-web", "number": 88,
+                        "kind": "issue", "title": "Session logout bug", "project": "acme-web",
+                        "product": "acme", "closedAt": "2026-12-01T10:00:00Z", "mergedAt": None,
+                        "sessions": [], "roleUsd": {"builder": 9.0, "reviewer": 3.5, "triage": 0.0},
+                        "modelUsd": {"claude-sonnet-4-6": 12.5}, "totalUsd": 12.5, "totalEur": 11.5,
+                        "tokens": {"in": 1000, "out": 500, "cache": 0, "cache_write": 0, "total": 1500},
+                        "linkedBy": "t3", "unknown": False, "inclPr": "acme/acme-web#142", "rolledUp": True,
+                        "partial": False, "unpricedSessions": 0, "shared": False, "reason": None,
+                    },
+                    {
+                        "id": "pr-acme/acme-web-143", "repo": "acme/acme-web", "number": 143,
+                        "kind": "pr", "title": "docs: typo", "project": "acme-web",
+                        "product": "acme", "closedAt": "2026-11-30T10:00:00Z", "mergedAt": "2026-11-30T10:00:00Z",
+                        "sessions": [], "roleUsd": {"builder": 0.0, "reviewer": 0.0, "triage": 0.0},
+                        "modelUsd": {}, "totalUsd": None, "totalEur": None,
+                        "tokens": {"in": 0, "out": 0, "cache": 0, "cache_write": 0, "total": 0},
+                        "linkedBy": None, "unknown": True, "inclPr": None, "rolledUp": False,
+                        "reason": "no linked session",
+                    },
+                ],
+            }
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": d}), \
+                 mock.patch("factory.store.projects", return_value=mock_projects), \
+                 mock.patch("factory.store.products", return_value={"acme": {"name": "Acme", "repos": ["acme/acme-web"]}}), \
+                 mock.patch("factory.tokens.compute_pr_costs", return_value=mock_pr_data) as cp:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = cli.main(["cost", "prs", "--window", "7d", "--project", "acme-web"])
+                self.assertEqual(code, 0)
+                out = buf.getvalue()
+                self.assertIn("Cost per PR & issue (7d)", out)
+                self.assertIn("incl. acme/acme-web#142", out)
+                self.assertIn("partial (no telemetry) shared", out)
+                self.assertIn("unattributed $7.50", out)
+                self.assertIn("cost unknown (no linked session)", out)
+                self.assertIn("outside the list $1.50", out)
+                self.assertIn("Spend in window, all projects", out)
+                self.assertEqual(cp.call_args.kwargs["window"], "7d")
+                self.assertEqual(cp.call_args.kwargs["project"], "acme-web")
+
+                buf_json = io.StringIO()
+                with contextlib.redirect_stdout(buf_json):
+                    code = cli.main(["cost", "prs", "--window", "7d", "--json"])
+                self.assertEqual(code, 0)
+                parsed = json.loads(buf_json.getvalue())
+                self.assertEqual(parsed["summary"]["costedPrCount"], 1)
+                self.assertEqual(len(parsed["rows"]), 3)
+
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    code = cli.main(["cost", "prs", "--project", "nonexistent"])
+                self.assertEqual(code, 1)
+                self.assertIn("project 'nonexistent' not found", err.getvalue())
+
 
 class EffortCliTest(unittest.TestCase):
     def test_effort_pool_get_default(self):
