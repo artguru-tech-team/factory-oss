@@ -720,7 +720,8 @@ try {
   await t6.locator("[data-pm-talk] .pm-chip").nth(1).click();
   await t6.waitForSelector(".pm-msg.me");
   const mine = await t6.locator(".pm-msg.me").first().innerText();
-  expect(mine.startsWith("What is stuck and why?") && mine.includes("sent, waiting for the PM"), `sent message: ${mine}`);
+  expect(mine.startsWith("What is stuck and why?") && mine.includes("sent · waiting for the PM"), `sent message: ${mine}`);
+  expect((await t6.locator("[data-pm-typing] .pm-typing span").count()) === 3, "waiting dots while PM is answering");
   const talked = (await talkApi(t6)).items;
   expect(talked.length === 1 && talked[0].kind === "pm-talk" && talked[0].text === "What is stuck and why?", `talk history: ${JSON.stringify(talked)}`);
   expect(outbox().some(x => x.kind === "pm-talk" && x.thread === "t-pm-1" && x.label === "PM"), "the message is not queued for the PM thread");
@@ -793,6 +794,101 @@ try {
   await t6.unroute("**/api/pm/talk*");
   await t6.evaluate(() => pmTalkLoad());
   await t6.waitForSelector(".pm-msg.pm:has-text('Another one')");
+
+  // point 4a: 520 px height + fullscreen expand toggle + Escape exit
+  const chatH = await t6.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
+  expect(Math.abs(chatH - 520) <= 1, `talk box height: ${chatH}px (expected 520)`);
+  await t6.locator("[data-pm-big]").click();
+  await t6.waitForSelector("[data-pm-talk].big");
+  expect(await t6.locator("#pmTalkVeil.on").isVisible(), "fullscreen veil visible");
+  const bigH = await t6.locator("[data-pm-talk].big").evaluate(e => e.getBoundingClientRect().height);
+  expect(bigH > 600, `fullscreen height: ${bigH}`);
+  await t6.keyboard.press("Escape");
+  await t6.waitForFunction(() => !document.querySelector("[data-pm-talk].big"));
+
+  // point 1 & 2: thin morning ping row, safe formatting (bold, lists, XSS escaped), and clickable inbox/project/PR links
+  const nowIso = new Date().toISOString().replace(/\.\d+Z/, "Z");
+  const pingId = "ping-test-1";
+  const relayFile = path.join(home, "relay.json");
+  const curRelay = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+  curRelay.push({
+    id: pingId, thread: "t-pm-1", kind: "pm-ping", state: "sent", tries: 1, at: nowIso,
+    raw: "Morning run done: 2 gates, 2 actions, 0 ready, 0 held. Report what you did.",
+    text: "Morning run done: 2 gates, 2 actions, 0 ready, 0 held. Report what you did."
+  });
+  fs.writeFileSync(relayFile, JSON.stringify(curRelay));
+  cli("pm", "reply", "**Shipped:** #1490 and #1725 on kyc-lock.\n1. **Inbox:** check a1633 and d1.\n- **Untrusted:** <img src=x onerror=alert(1)> <script>bad()</script>");
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForSelector(".pm-ev:has-text('Morning run')");
+  const evH = await t6.locator(".pm-ev").first().evaluate(e => e.getBoundingClientRect().height);
+  expect(evH <= 48, `morning ping row should be thin, got ${evH}px`);
+  expect((await t6.locator(".pm-ev").first().innerText()).includes("2 gates · 2 actions") && (await t6.locator(".pm-ev [data-pm-see-today]").count()) === 1, "morning ping thin row text and see Today link");
+  const richBubble = t6.locator(".pm-msg.pm").last();
+  expect((await richBubble.locator("strong").count()) === 3, "bold formatting rendered");
+  expect((await richBubble.locator("ol li").count()) === 1 && (await richBubble.locator("ul li").count()) === 1, "ordered and unordered lists rendered");
+  expect((await richBubble.locator("img, script").count()) === 0, "untrusted HTML must be escaped, not parsed");
+  expect((await richBubble.innerText()).includes("<img src=x onerror=alert(1)>"), "escaped raw text preserved");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox a1633 link route");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox d1 link route");
+  expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/projects/cards/kyc-lock"), "project link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/ship/prs/list"), "known PR link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/ship/prs/list"), "unknown PR link route");
+  // clicking project link opens the project drawer, and back returns to PM
+  await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').click();
+  await t6.waitForSelector("#drawer[open]");
+  expect((await t6.locator("#drawer").innerText()).includes("Lock SSO"), "project link opens project drawer");
+  await t6.goto(pmUrl);
+  await t6.waitForSelector("[data-pm-talk] .pm-ev");
+
+  // point 3: reply action buttons wired to POST /api/pm and routes
+  const twoStuck = (await apiPm(t6)).lifecycle.filter(x => x.stuck && (!x.agent || x.agent.sent == null)).slice(0, 2).map(x => x.id);
+  expect(twoStuck.length === 2, `expected at least 2 unsent stuck rows, got ${JSON.stringify(twoStuck)}`);
+  cli("pm", "reply", `Reviews over limit: ${twoStuck.join(", ")} are stuck.`);
+  await t6.evaluate(() => pmTalkLoad());
+  const unstickBtn = t6.locator(".pm-talk .pm-act", { hasText: "Unstick those 2 now" });
+  await unstickBtn.waitFor();
+  await unstickBtn.click();
+  await t6.waitForSelector(".pm-talk .pm-act.done:has-text('Unstick those 2 now')");
+  expect(twoStuck.every(id => outbox().some(x => x.raw && x.raw.includes(`Unstick ${id}`))), "Unstick reply action dispatched both agents");
+
+  cli("pm", "reply", "**Done:** kept shop:5e1f00d. Undo is in What I did.\n**store roadmap draft is ready:** approve it in the Roadmaps tab. d1 is still open.");
+  await t6.evaluate(() => pmTalkLoad());
+  const undoReplyBtn = t6.locator(".pm-talk .pm-act", { hasText: "Undo" });
+  await undoReplyBtn.waitFor();
+  await undoReplyBtn.click();
+  await t6.waitForSelector(".pm-talk .pm-act.done:has-text('Undo')");
+  expect((await apiPm(t6)).today.did.find(e => e.target === "shop:5e1f00d").undone, "Undo reply action posted undo to /api/pm");
+  const openRmBtn = t6.locator(".pm-talk .pm-act", { hasText: "Open store roadmap" });
+  expect((await openRmBtn.count()) === 1 && (await t6.locator(".pm-talk .pm-act", { hasText: "Open d1" }).count()) === 1, "Open roadmap and Open inbox buttons rendered");
+  await openRmBtn.click();
+  await t6.waitForSelector('[data-gsub="drafts"][aria-current="true"]');
+  await t6.goto(pmUrl);
+  await t6.waitForSelector("[data-pm-talk]");
+
+  // point 4b: failed send shows Retry (both HTTP POST failure and relay failed state) and recovers on click
+  await t6.route("**/api/pm/talk*", r => r.request().method() === "POST"
+    ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "dispatcher offline" }) })
+    : r.continue());
+  await t6.fill("#pm-askq", "retry this question");
+  await t6.press("#pm-askq", "Enter");
+  await t6.waitForSelector(".pm-msg.me .fail button[data-pm-retry]");
+  expect((await t6.locator(".pm-typing").count()) === 0, "no waiting dots on failed send");
+  await t6.unroute("**/api/pm/talk*");
+  await t6.locator(".pm-msg.me .fail button[data-pm-retry]").click();
+  await t6.waitForSelector(".pm-msg.me:has-text('retry this question') [data-pm-retry]", { state: "detached" });
+  expect(outbox().some(x => x.kind === "pm-talk" && x.raw === "retry this question"), "Retry resent the failed message");
+
+  // relay-failed item also renders Retry and calls POST /api/messages
+  const r2 = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+  const lastTalk = [...r2].reverse().find(x => x.kind === "pm-talk");
+  lastTalk.state = "failed";
+  lastTalk.lastError = "relay timeout";
+  fs.writeFileSync(relayFile, JSON.stringify(r2));
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForSelector(".pm-msg.me .fail button[data-pm-retry]");
+  await t6.locator(".pm-msg.me .fail button[data-pm-retry]").click();
+  await t6.waitForSelector(".pm-msg.me:has-text('retry this question') [data-pm-retry]", { state: "detached" });
+  expect((await talkApi(t6)).items.slice(-1)[0].state === "queued", "relay Retry reset message to queued");
 
   // item 2: with a PM thread, an answer is sent to it and the card then says the PM takes it from here
   await t6.locator(".pm-gate").nth(1).locator("button", { hasText: "Keep the order" }).click();
