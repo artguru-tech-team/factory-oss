@@ -72,6 +72,7 @@ A guard protects against development checkouts writing live state: when running 
 | `products/<product>/projects/<id>.json` | one project: kind, plan, loop results, next steps, PRs, T3 match rules |
 | `updates/<project>.jsonl` | project updates, one JSON line each |
 | `reviews.jsonl` | PR review verdicts recorded by `factory review record`, one JSON line each (`{at, repo, pr, sha, lens, model, review}`) |
+| `retro.jsonl` | weekly retro runs (`{type: "run", id, date, last, run_count, ask_id, candidates}`), applied batches, and 30-day rejection records (`{type: "rejection", run_id, fingerprint, date, kind, title}`) written under `store.lock()` |
 | `events.jsonl`, `events.1.jsonl` | the event log and its previous file (see Events); `events.lock` serializes writers and readers |
 | `events-agents.json` | `{at, agents}`: each agent's state at the last build and when that build collected it, the baseline for `agent.status` events; an older build that finishes after a newer one logs nothing (safe to delete: the next build starts a new one) |
 | `inbox.json` | open inbox items and resolved ones (the decision log) |
@@ -340,6 +341,10 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 **Reviews** (validated PR review verdicts stored for retro)
 - `factory review record <owner/repo>#<pr> <sha> --lens <name> --model <name> --file <review.json> [--json]` — validates `<sha>` (40-char lowercase hex), `<pr>` (positive integer), `--lens` (`adversarial`, `coupling`, `spec`, `security`, `money`, `privacy`, `hygiene`), and the review JSON: `verdict` (`clean` or `not-clean`), `findings` (each: `axis` `standards`|`spec`, `severity` `blocker`|`important`|`nit`, `path` or null, `line` (integer from 1, or null), `title` (at most 120 characters), `body`, `evidence`), `rules_wanted` (strings); unknown or repeated keys are refused, text fields are at most 4000 characters, a `clean` verdict cannot carry a blocker or important finding, and a `not-clean` one needs at least one finding, then appends one record to `reviews.jsonl` under `store.lock()` and prints `ok: review recorded (<lens>, <verdict>, N findings)` (or the stored object with `--json`). Invalid input prints a one-line error naming the first bad field and writes nothing.
 - `factory review list [--repo R] [--pr N] [--json]` — lists recorded reviews, newest last, optionally filtered by repo and/or PR number.
+
+**Retro** (weekly agent retro: group repeated mistakes and review findings into proposed fixes)
+- `factory retro run [--last N] [--dry-run] [--json]` — reads the last N rows (default 20) from `retro.runs_log` (excluding `infra` verdicts) plus `reviews.jsonl` records in the same date window, scrubs all text with `digest.scrub`, omits `project`/`task`/`date` for `private: true` rows, asks the LLM once (1 retry on invalid JSON), drops fingerprints rejected in the last 30 days, keeps the top 5 by distinct `seen` count, and files one `applied` inbox item (or prints the candidates on `--dry-run` without writing state).
+- `factory retro apply <run-id> [--accept 1,3] [--reject 2,4,5] [--json]` — opens `intake` GitHub issues in `retro.issue_repo` for accepted candidates via `sweep.create_issue`, records rejections with fingerprint and date in `retro.jsonl`, and refuses re-applying the same run.
 
 **CI review**
 - Opt in per repository via `review.ci_creators` in config (for example `factory config set review.ci_creators --as-json '{"acme/shop": ["github-actions[bot]"]}'`); unlisted repos keep the default behavior across `queue`, `merges`, and `feature`.
@@ -653,6 +658,38 @@ The model call follows the support sweep's cost rules: it refuses without `llm.u
 - **`roadmap`**: not built here because the product manager's `factory pm signals` already maps support asks to roadmap rows.
 - **`regress`**: not built yet; its release source, comparison windows and thresholds are decided when it is built, and it needs chat dates.
 - **Publishing**: nothing is published anywhere; approved and edited items are stored in `~/.factory/support-outputs.json`. The dashboard's **Support outputs** view (`#/<product>/support-outputs`, API-only via `GET/POST /api/support-outputs`) lists the items by kind tab with counts (defaulting to the kind with the most drafts) and a state filter (defaulting to open = draft + edited), and lets the owner approve, edit or discard each item.
+
+## Weekly retro
+
+Once a week, `factory retro run` turns repeated agent mistakes and PR review findings into up to 5 proposed fixes for the owner's inbox, and `factory retro apply` turns accepted fixes into `intake` GitHub issues while suppressing rejected ones for 30 days.
+
+### Setup
+
+1. Configure the delegated-runs log path, target issue repo, and (optionally) the inbox project (`factory-run` by default):
+```sh
+factory config set retro.runs_log /path/to/runs.jsonl
+factory config set retro.issue_repo acme/app-a
+factory config set retro.project factory-run
+```
+2. Ensure the LLM gateway is configured (in `digest.json` via `factory digest config set llm.base_url ...` / `llm.model ...`, or via `retro.llm` in `config.json`) and `llm-key` is stored (`factory secret set llm-key`).
+3. Test with a dry run:
+```sh
+factory retro run --last 20 --dry-run
+```
+
+### How it works
+
+- **Collection & privacy**: reads the last `--last N` (default 20) JSON lines from `retro.runs_log` (`date`, `project`, `task`, `model`, `private`, `verdict`, `note`) and `reviews.jsonl` records in the same date window. Rows with verdict `infra` are excluded. Every text field is scrubbed with `digest.scrub` before building the prompt, and rows with `private: true` never send `project`, `task`, or `date` verbatim (only `verdict`, `model`, and the scrubbed `note`). Missing log files exit 1.
+- **Model call & validation**: calls `digest.call_model` once with `no-log: true` and `job: "factory-retro"` to group findings into at most 10 candidates (`kind` in `check | standard | pointer | delete-rule | tool-economy | info-access`, `title`, `change`, `evidence`, `recommend`, `why`). Mechanical issues (lint, hooks, CI, schema checks) are prompted to use kind `check`. Invalid JSON or schema errors trigger one retry with the validation error before failing with exit 1.
+- **Ranking, suppression & inbox**: computes `seen` (distinct evidence rows), drops candidates whose normalised `kind:title` fingerprint was rejected within the last 30 days, and keeps the top 5 by `seen`. A live run saves the run to `retro.jsonl` under `store.lock()` and files one `applied` inbox item (`Weekly retro: 5 proposed fixes from the last N agent runs`) with options `a` (`Accept the recommended ones`, recommended), `b` (`Accept all 5`), and `c` (`Reject all 5`).
+- **Apply**: `factory retro apply <run-id> --accept 1,3 --reject 2,4,5` creates one `intake` issue (plus `source:retro`) per accepted item in `retro.issue_repo` via `sweep.create_issue`, records rejected fingerprints and dates in `retro.jsonl`, and refuses re-applying the same run id.
+
+### Weekly schedule
+
+Add this line to `deploy/crontab.txt` and sync it with `factory cron sync` (for example, Mondays at 08:30):
+```cron
+30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run >> $HOME/.factory/retro.log 2>&1 # factory-retro
+```
 
 ## Events
 
