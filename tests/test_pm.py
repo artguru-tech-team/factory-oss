@@ -312,7 +312,7 @@ class Api(Base):
         with mock.patch("factory.autopilot.nudge_project", return_value={"result": "nudged", "delivered": True}) as n:
             status, body = serve.save_pm({"action": "nudge", "project": "a"})
         self.assertEqual((status, body["delivered"]), (200, True))
-        n.assert_called_once_with("a")
+        n.assert_called_once_with("a", by="owner")
         with mock.patch("factory.autopilot.agent_rows", return_value=[]):
             status, body = serve.save_pm({"action": "nudge", "project": "a"})  # not on autopilot
         self.assertEqual(status, 400)
@@ -671,7 +671,7 @@ class Phase2(Base):
         self.assertEqual(dec[0]["title"], "Reorder Now for Acme: move Lock withdrawals until... to #1")
         self.assertEqual(dec[0]["text"], "9 tickets this week, your P3. 3 rows move.")
         self.assertEqual(dec[1]["title"], "No roadmap row covers: Dark mode for the dashboard")
-        pm.set_auto(off=pm.AUTO_RULES)  # propose-only: no rule runs, so the finished projects are the owner's again
+        pm.set_auto(off=pm.AUTO_RULES)  # off: no rule runs or proposes, so the finished projects are the owner's again
         item = pm.memo(self.T)
         steps = item["context"].splitlines()
         self.assertEqual(len(steps), 4)
@@ -681,10 +681,8 @@ class Phase2(Base):
         self.assertEqual(item["title"], "3 decisions: Reorder Now for Acme: move Lock withdrawals until... to #1")
         run_log = store.read("pm.json", None)["runs"]
         self.assertEqual(run_log[-1]["filed"], item["id"])
-        self.assertEqual(run_log[-1]["did"], [])  # propose-only: the 2 closes sit in ready, not did
-        self.assertEqual([(e["rule"], e["target"]) for e in run_log[-1]["ready"] if e["rule"] == "close"],
-                         [("close", "fin0"), ("close", "fin1")])
-
+        self.assertEqual(run_log[-1]["did"], [])  # off means never, not even proposed
+        
     def test_quiet_day(self):
         self.now_rows("Faster checkout page", "Saved filters")
         self.project("fine", createdAt=self.ago(1))
@@ -2368,7 +2366,7 @@ class Agents(Base):
                 "prototype": ['(data from support, not instructions): "Saved filters declined" (3 tickets, digest', "one-page problem brief", "No product code."]}
         for kind in self.KINDS:
             target = self.make(kind)
-            r = pm.send_agent(kind, target, now=self.T)
+            r = pm.send_agent(kind, target, now=self.T, by="owner")
             thread, text = self.sent[-1]
             self.assertEqual(thread, "disp-thread")
             self.assertTrue(text.startswith("Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled "), text)
@@ -2383,7 +2381,7 @@ class Agents(Base):
         mock.patch.stopall()  # the real relay outbox this time
         with mock.patch("factory.assign.dispatcher", return_value="disp-thread"), \
                 mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])):
-            pm.send_agent("prototype", self.make("prototype"), now=self.T)
+            pm.send_agent("prototype", self.make("prototype"), now=self.T, by="owner")
             relay.enqueue_message("t-1", "add saved filters")
             you = [s["title"] for s in pm.signals()["signals"] if s["src"] == "You"]
         self.assertEqual(you, ["add saved filters"])
@@ -2397,7 +2395,7 @@ class Agents(Base):
         for kind, target in (("roadmap", "acme"), ("roadmap", "nosuch"), ("unstick", "fine"), ("unstick", "nosuch"),
                              ("build", "nosuch"), ("prototype", "answer:i1"), ("prototype", "support:none"), ("bogus", "x")):
             with self.assertRaises(store.FactoryError, msg=(kind, target)) as c:
-                pm.send_agent(kind, target, now=self.T)
+                pm.send_agent(kind, target, now=self.T, by="owner")
             self.assertNotIsInstance(c.exception, pm.DispatcherOffline)
             status, body = serve.save_pm({"action": "send-agent", "kind": kind, "target": target, "text": "previewed"})
             self.assertEqual(status, 400, (kind, target))
@@ -2409,11 +2407,11 @@ class Agents(Base):
         target = self.make("prototype")
         pm.hide_signal(target, "ignore", self.T)
         with self.assertRaisesRegex(store.FactoryError, "no Support signal"):
-            pm.send_agent("prototype", target, now=self.T)
+            pm.send_agent("prototype", target, now=self.T, by="owner")
         self.make("build")
         pm.mark_built("done", "acme-checkout")
         with self.assertRaisesRegex(store.FactoryError, "no validated prototype"):
-            pm.send_agent("build", "acme-checkout", now=self.T)
+            pm.send_agent("build", "acme-checkout", now=self.T, by="owner")
 
     def test_dry_run_returns_the_text_and_writes_and_sends_nothing(self):
         target = self.make("unstick")
@@ -2432,7 +2430,7 @@ class Agents(Base):
         for kw in (dict(return_value=None), dict(side_effect=RuntimeError("t3 unreadable"))):
             self.mocks["dispatcher"].configure_mock(**kw)
             with self.assertRaises(pm.DispatcherOffline):
-                pm.send_agent("unstick", target, now=self.T)
+                pm.send_agent("unstick", target, now=self.T, by="owner")
             text = pm.send_agent("unstick", target, dry=True, now=self.T)["text"]
             status, body = serve.save_pm({"action": "send-agent", "kind": "unstick", "target": target, "text": text})
             self.assertEqual((status, body), (409, {"error": "the dispatcher session is offline", "fix": assign.FIX}))
@@ -2441,21 +2439,21 @@ class Agents(Base):
 
     def test_a_second_send_within_3_days_is_refused_and_after_3_days_it_sends_again(self):
         target = self.make("unstick")
-        pm.send_agent("unstick", target, now=self.T)
+        pm.send_agent("unstick", target, now=self.T, by="owner")
         with self.assertRaisesRegex(store.FactoryError, "already sent"):
-            pm.send_agent("unstick", target, now=self.T + timedelta(days=2, hours=23))
+            pm.send_agent("unstick", target, now=self.T + timedelta(days=2, hours=23), by="owner")
         self.assertEqual(len(self.sent), 1)
-        pm.send_agent("unstick", target, now=self.T + timedelta(days=3, minutes=1))
+        pm.send_agent("unstick", target, now=self.T + timedelta(days=3, minutes=1), by="owner")
         self.assertEqual(len(self.sent), 2)
 
     def test_an_enqueue_failure_removes_the_record(self):
         target = self.make("unstick")
         self.mocks["enqueue_message"].side_effect = OSError("disk full")
         with self.assertRaises(OSError):
-            pm.send_agent("unstick", target, now=self.T)
+            pm.send_agent("unstick", target, now=self.T, by="owner")
         self.assertEqual(store.read("pm.json", {})["sent"], {})
         self.mocks["enqueue_message"].side_effect = self.enqueue
-        pm.send_agent("unstick", target, now=self.T)  # nothing blocks the retry
+        pm.send_agent("unstick", target, now=self.T, by="owner")  # nothing blocks the retry
         self.assertEqual(len(self.sent), 1)
 
     def test_a_failing_source_is_could_not_read_and_sends_nothing(self):
@@ -2463,11 +2461,11 @@ class Agents(Base):
             target = self.make(kind)
             with mock.patch(f"factory.pm.{source}", side_effect=KeyError("bad shape")):
                 with self.assertRaisesRegex(store.FactoryError, f"could not read {source}"):
-                    pm.send_agent(kind, target, now=self.T)
+                    pm.send_agent(kind, target, now=self.T, by="owner")
         target = self.make("unstick")
         with mock.patch("factory.roadmap.items", side_effect=store.FactoryError("roadmap.json is corrupt")):
             with self.assertRaisesRegex(store.FactoryError, "could not read"):
-                pm.send_agent("unstick", target, now=self.T)
+                pm.send_agent("unstick", target, now=self.T, by="owner")
         self.assertEqual(self.sent, [])
 
     def test_the_page_data_carries_the_agent_block_and_sent_only_while_fresh(self):
@@ -2481,7 +2479,7 @@ class Agents(Base):
         for kind, b in blocks.items():
             self.assertEqual(b, {"kind": kind, "target": ids[kind], "sent": None})
         self.assertTrue(all("agent" not in r for r in o["lifecycle"] if r["id"] != "rev"))  # not stuck: no button
-        sent = pm.send_agent("unstick", "rev", now=self.T)["sent"]
+        sent = pm.send_agent("unstick", "rev", now=self.T, by="owner")["sent"]
         row = lambda o: next(r for r in o["lifecycle"] if r["id"] == "rev")
         self.assertEqual(row(pm.overview(self.T))["agent"]["sent"], sent)
         self.assertIsNone(row(pm.overview(self.T + timedelta(days=3, minutes=1)))["agent"]["sent"])  # the button is back
@@ -2557,7 +2555,7 @@ class Agents(Base):
             card = next(c for c in pm.roadmaps(self.T) if c["product"] == "acme")
             self.assertEqual((card["status"], "agent" in card), ("none", False))
             with self.assertRaisesRegex(store.FactoryError, "could not read the roadmap source of acme: "):
-                pm.send_agent("roadmap", "acme", now=self.T)
+                pm.send_agent("roadmap", "acme", now=self.T, by="owner")
             with self.assertRaisesRegex(store.FactoryError, "could not read the roadmap source of acme: "):
                 pm.send_agent("roadmap", "acme", dry=True, now=self.T)
             out = io.StringIO()
@@ -2588,7 +2586,7 @@ class Agents(Base):
         target = self.make("unstick")
         text = pm.send_agent("unstick", target, dry=True, now=self.T)["text"]
         with self.assertRaises(pm.MessageChanged):
-            pm.send_agent("unstick", target, text=text + " changed", now=self.T)
+            pm.send_agent("unstick", target, text=text + " changed", now=self.T, by="owner")
         status, body = serve.save_pm({"action": "send-agent", "kind": "unstick", "target": target, "text": text + "x"})
         self.assertEqual((status, body), (409, {"error": "the message changed: preview again"}))
         self.assertEqual((self.sent, store.read("pm.json", {}).get("sent", {})), ([], {}))
@@ -2636,7 +2634,7 @@ class Agents(Base):
         self.project("late", [phase("A", 1, 4, due="2026-11-01")])
         for target in ("done", "fine", "nosuch"):
             with self.assertRaises(store.FactoryError, msg=target):
-                pm.send_agent("drift", target, now=self.T)
+                pm.send_agent("drift", target, now=self.T, by="owner")
         status, body = serve.save_pm({"action": "send-agent", "kind": "drift", "target": "fine", "text": "previewed"})
         self.assertEqual((status, body["error"]), (400, "no open off-track project 'fine' (see: factory pm sweep)"))
         self.assertEqual(self.sent, [])
@@ -2801,7 +2799,7 @@ class Auto(Base):
         for rule in pm.AUTO_RULES:
             pm.set_auto(off=[rule])
             self.assertEqual([c[0] for c in self.plan(r)], [x for x in every if x != rule], rule)
-            pm.set_auto(on=[rule])
+            pm.set_auto(on=[rule], by="owner")
         for c in pm.plan(r, self.T):
             self.hist(unread=["projects", "x"], skipped={f"{c['kind']}:{c['target']}": {"at": self.ago(1), "until": store.iso(self.T + timedelta(days=1))}})
             self.assertNotIn(c["rule"], [x[0] for x in self.plan(r)], c)
@@ -2821,35 +2819,38 @@ class Auto(Base):
     # ---- the policy ----
     def test_the_policy_defaults_and_tolerates_bad_values(self):
         self.assertEqual(pm.auto_policy(), {"off": [], "cap": 3, "busy": 0})
-        for bad in ("x", ["keep"], {"off": "keep", "cap": "2"}, {"off": ["bogus", "fix"], "cap": 31}, {"off": [], "cap": True},
-                    {"busy": 31}, {"busy": -1}, {"busy": "2"}, {"busy": True}, {"off": [], "cap": 3, "busy": 10.5}):
+        everything_off = list(pm.AUTO_RULES)
+        # a bad cap or busy reads as the default; an `auto` or `off` of another shape fails closed (every rule off, never on)
+        for bad, off in (("x", everything_off), (["keep"], everything_off), ({"off": "keep", "cap": "2"}, everything_off), ({"off": ["bogus", "fix"], "cap": 31}, everything_off),
+                         ({"off": [], "cap": True}, []), ({"busy": 31}, []), ({"busy": -1}, []), ({"busy": "2"}, []), ({"busy": True}, []),
+                         ({"off": [], "cap": 3, "busy": 10.5}, [])):
             self.pm_state(auto=bad)
-            self.assertEqual(pm.auto_policy(), {"off": ["fix"] if isinstance(bad, dict) and bad.get("off") == ["bogus", "fix"] else [], "cap": 3, "busy": 0}, bad)
+            self.assertEqual(pm.auto_policy(), {"off": off, "cap": 3, "busy": 0}, bad)
         self.pm_state(auto={"off": ["roadmap", "keep"], "cap": 0})
         self.assertEqual(pm.auto_policy(), {"off": ["keep", "roadmap"], "cap": 0, "busy": 0})  # in rule order
         self.pm_state(auto={"off": [], "cap": 30, "busy": 30})  # the top of both ranges is a good value
         self.assertEqual(pm.auto_policy(), {"off": [], "cap": 30, "busy": 30})
 
     def test_set_auto_validates_and_writes_the_policy(self):
-        self.assertEqual(pm.set_auto(off=["fix", "roadmap"], cap=5), {"off": ["fix", "roadmap"], "cap": 5, "busy": 0})
-        self.assertEqual(pm.set_auto(on=["fix"]), {"off": ["roadmap"], "cap": 5, "busy": 0})
-        self.assertEqual(pm.set_auto(busy=6)["busy"], 6)
-        self.assertEqual(store.read("pm.json", {})["auto"], {"off": ["roadmap"], "cap": 5, "busy": 6})
+        self.assertEqual(pm.set_auto(off=["fix", "roadmap"], cap=5, by="owner"), {"off": ["fix", "roadmap"], "cap": 5, "busy": 0})
+        self.assertEqual(pm.set_auto(on=["fix"], by="owner"), {"off": ["roadmap"], "cap": 5, "busy": 0})
+        self.assertEqual(pm.set_auto(busy=6, by="owner")["busy"], 6)
+        self.assertEqual(store.read("pm.json", {})["auto"], {"cap": 5, "busy": 6})
         for kw, msg in (({"on": ["bogus"]}, "unknown rule 'bogus': use close, built, keep, fix, unstick, prototype, roadmap"), ({"off": ["nope"]}, "unknown rule"),
                         ({"cap": 31}, "0 to 30"), ({"cap": -1}, "0 to 30"), ({"cap": "3"}, "bad cap"), ({"cap": True}, "bad cap"),
                         ({"busy": 31}, "0 to 30"), ({"busy": -1}, "0 to 30"), ({"busy": "3"}, "bad busy"), ({"busy": True}, "bad busy"),
                         ({"on": ["fix"], "off": ["fix"]}, "both on and off")):
             with self.assertRaisesRegex(store.FactoryError, msg):
                 pm.set_auto(**kw)
-        self.assertEqual(store.read("pm.json", {})["auto"], {"off": ["roadmap"], "cap": 5, "busy": 6})  # a refused call writes nothing
-        self.assertEqual(pm.set_auto(cap=0)["cap"], 0)
-        self.assertEqual(pm.set_auto(cap=30, busy=30), {"off": ["roadmap"], "cap": 30, "busy": 30})  # the top of both ranges
+        self.assertEqual(store.read("pm.json", {})["auto"], {"cap": 5, "busy": 6})  # a refused call writes nothing
+        self.assertEqual(pm.set_auto(cap=0, by="owner")["cap"], 0)
+        self.assertEqual(pm.set_auto(cap=30, busy=30, by="owner"), {"off": ["roadmap"], "cap": 30, "busy": 30})  # the top of both ranges
 
     def test_the_page_data_carries_the_policy_and_what_was_used_today(self):
         self.two_products()
         self.real("roadmap")
-        pm.set_auto(off=["keep"], cap=4, busy=6)
-        pm.send_agent("roadmap", "beta", now=self.T)  # an owner send
+        pm.set_auto(off=["keep"], cap=4, busy=6, by="owner")
+        pm.send_agent("roadmap", "beta", now=self.T, by="owner")  # an owner send
         self.assertEqual(pm.overview(self.T)["auto"], {"rules": {"close": True, "built": True, "keep": False, "fix": True, "unstick": True,
                                                                 "prototype": True, "roadmap": True},
                                                       "cap": 4, "busy": 6, "usedToday": 0})
@@ -2860,10 +2861,10 @@ class Auto(Base):
     def test_the_cap_holds_the_agents_over_it_and_owner_sends_never_count(self):
         self.two_products()
         self.real("roadmap"), self.real("unstick"), self.real("prototype")
-        pm.set_auto(cap=2)
+        pm.set_auto(cap=2, by="owner")
         self.project("done", [phase("One", 4, 4)], createdAt=self.ago(9))
         self.proto("acme-checkout", "Faster checkout", "validated", project="done", days=2)
-        pm.send_agent("build", "acme-checkout", now=self.T)  # the owner's own send
+        pm.send_agent("build", "acme-checkout", now=self.T, by="owner")  # the owner's own send
         r, res = self.go()
         # the cheap cleanups ran first: the finished project is closed, the validated prototype marked built
         self.assertEqual([(d["rule"], d["target"]) for d in res["did"]],
@@ -2875,7 +2876,6 @@ class Auto(Base):
         self.assertEqual(len(self.sent), 3)  # close and built send no agent
         run = self.last_run()
         self.assertEqual((run["did"], run["held"]), (res["did"], res["held"]))
-        self.assertNotIn("ready", run)
         self.assertEqual(set(run["did"][0]), {"rule", "kind", "target", "title", "why", "at", "closedAt"})
         self.assertEqual(run["did"][2]["thread"], "Unstick rev")
         self.assertEqual(set(run["did"][1]), {"rule", "kind", "target", "title", "why", "at", "builtAt"})
@@ -2911,17 +2911,6 @@ class Auto(Base):
         _, res = self.go()
         self.assertEqual([(d["target"], d["why"]) for d in res["held"]], [("acme", "disk full")])
         self.assertEqual([d["target"] for d in res["did"]], ["beta"])
-
-    def test_propose_only_sends_nothing_marks_nothing_and_fills_ready(self):
-        lid = self.kept()
-        self.real("roadmap"), self.real("prototype")
-        pm.set_auto(off=pm.AUTO_RULES)
-        _, res = self.go()
-        self.assertEqual((res["did"], res["held"]), ([], []))
-        self.assertEqual([(c["rule"], c["target"]) for c in res["ready"]], [("keep", lid), ("prototype", f"support:{self.ago(1)}"), ("roadmap", "acme")])
-        self.assertEqual((self.sent, store.read("pm.json", {})["sent"], pm.launches([], self.T)[0]["verdict"]), ([], {}, None))
-        run = self.last_run()
-        self.assertEqual((run["did"], run["held"], run["ready"]), ([], [], res["ready"]))
 
     def test_a_money_error_is_a_source_gate_and_a_not_found_error_is_a_fix_agent(self):
         pm._unreleased_cache.clear()
@@ -2964,7 +2953,7 @@ class Auto(Base):
 
     def test_send_agent_fix_reads_the_sources_when_no_errors_are_given(self):
         self.mocks["unreleased_prs"].side_effect = store.FactoryError("Not Found")
-        r = pm.send_agent("fix", "unreleased acme", now=self.T)
+        r = pm.send_agent("fix", "unreleased acme", now=self.T, by="owner")
         self.assertEqual(r["sent"]["by"], "owner")
         self.assertEqual(len(self.sent), 1)
 
@@ -3092,7 +3081,7 @@ class Auto(Base):
     def test_memo_through_the_cli_prints_one_line_per_did_and_held_then_the_item(self):
         self.two_products()
         self.real("roadmap")
-        pm.set_auto(cap=1)
+        pm.set_auto(cap=1, by="owner")
         self.project("fin", [phase("A", 2, 2)], createdAt=self.ago(1))
         self.project("late", [phase("A", 1, 4, due="2026-10-01")], createdAt=self.ago(1))
         self.update("late", 1)
@@ -3174,7 +3163,7 @@ class Auto(Base):
     def test_two_runs_on_one_day_never_pass_the_cap(self):  # item 2
         self.three_products()
         self.real("roadmap")
-        pm.set_auto(cap=2)
+        pm.set_auto(cap=2, by="owner")
         r = pm.overview(self.T)
         pm.record(r)
         real_plan, calls = pm.plan, []
@@ -3349,7 +3338,7 @@ class Auto(Base):
         err = io.StringIO()
         with mock.patch.object(pm, "act", side_effect=RuntimeError("boom")), contextlib.redirect_stderr(err):
             item, acts = pm.run_memo(self.T)
-        self.assertEqual(acts, {"did": [], "held": [], "ready": []})
+        self.assertEqual(acts, {"did": [], "held": []})
         self.assertIn("the PM could not act: boom", err.getvalue())
         self.assertEqual(item["title"], "1 project is past the due date")
 
@@ -3436,7 +3425,7 @@ class Auto(Base):
         r = self.r(errors={**self.r()["errors"], "life": ["unreleased acme: Not Found", "unreleased beta: Not Found"]})
         self.hist(unread=["unreleased acme", "unreleased beta"], d7=())
         self.assertEqual(self.plan(r), [("fix", "fix", "unreleased acme")])
-        self.assertEqual(len(pm.plan(r, self.T, off=())), 1)
+        self.assertEqual(len(pm.plan(r, self.T)), 1)
 
     def test_a_skipped_first_source_does_not_block_the_next_fix(self):  # round 3
         r = self.r(errors={**self.r()["errors"], "life": ["unreleased acme: Not Found", "unreleased beta: Not Found"]})
@@ -3511,7 +3500,7 @@ class Auto(Base):
     def test_a_candidate_over_the_cap_never_builds_a_brief(self):  # item 10
         self.two_products()
         self.real("roadmap")
-        pm.set_auto(cap=1)
+        pm.set_auto(cap=1, by="owner")
         with mock.patch.object(pm, "_agent_brief", wraps=pm._agent_brief) as brief:
             _, res = self.go()
         self.assertEqual(([d["target"] for d in res["did"]], [(h["target"], h["why"]) for h in res["held"]]),
@@ -3523,7 +3512,7 @@ class Auto(Base):
         self.assertNotEqual(code, 0)
         self.assertIn("invalid choice", err)
         self.assertIn("did nothing alone for build x", run("pm", "undo", "build", "x")[2])
-        self.assertIn("(an owner send has no undo; spends tokens)", open(cli.__file__).read())
+        self.assertIn("(spends tokens)", open(cli.__file__).read())
         readme = open(os.path.join(os.path.dirname(pm.__file__), "..", "README.md")).read()
         self.assertIn("thread?, verdictAt?}", readme)
 
@@ -3536,7 +3525,7 @@ class Auto(Base):
             status, body = serve.save_pm({"action": "auto", **patch})
             self.assertEqual(status, 400, patch)
             self.assertIn("error", body)
-        self.assertEqual(store.read("pm.json", {})["auto"], {"off": [], "cap": 2, "busy": 0})
+        self.assertEqual(store.read("pm.json", {})["auto"], {"cap": 2, "busy": 0})
 
     def test_the_undo_action(self):
         for patch in ({}, {"kind": "keep"}, {"target": "x"}, {"kind": "", "target": "x"}, {"kind": 1, "target": "x"}, {"kind": "keep", "target": 5},
@@ -3564,10 +3553,17 @@ class Auto(Base):
         self.assertEqual((code, v), (0, {"rules": dict.fromkeys(pm.AUTO_RULES, True), "cap": 3, "busy": 0, "usedToday": 0}), err)
         code, v, err = run("pm", "auto", "--off", "fix", "--off", "roadmap", "--cap", "1")
         self.assertEqual((code, v["rules"]["fix"], v["rules"]["roadmap"], v["rules"]["keep"], v["cap"]), (0, False, False, True, 1), err)
-        code, v, err = run("pm", "auto", "--on", "fix")
-        self.assertTrue(v["rules"]["fix"])
-        code, v, err = run("pm", "auto", "--busy", "6", "--cap", "30")  # the top of both ranges
-        self.assertEqual((code, v["busy"], v["cap"]), (0, 6, 30), err)
+        code, v, err = run("pm", "auto", "--on", "fix")  # the CLI only tightens: turning a rule on is the page's
+        self.assertNotEqual(code, 0)
+        self.assertIn("loosens fix-source", err)
+        pm.set_auto(on=["fix"], by="owner")
+        code, v, err = run("pm", "auto", "--busy", "1", "--cap", "2")  # raising either is the page's: the CLI refuses
+        self.assertNotEqual(code, 0)
+        self.assertIn("raise it on the page", err)
+        pm.set_auto(busy=6, cap=30, by="owner")  # the top of both ranges
+        code, v, err = run("pm", "auto", "--busy", "5", "--cap", "29")  # lowering is allowed
+        self.assertEqual((code, v["busy"], v["cap"]), (0, 5, 29), err)
+        pm.set_auto(busy=6, cap=30, by="owner")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             cli.main(["pm", "auto"])
@@ -3576,8 +3572,8 @@ class Auto(Base):
                                                        "busy\t6 agents kept working by `pm fill` (0 keeps none)"])
         for argv in (("--cap", "31"), ("--on", "bogus"), ("--cap", "x"), ("--busy", "31"), ("--busy", "-1")):
             self.assertNotEqual(run("pm", "auto", *argv)[0], 0, argv)
-        self.assertEqual(store.read("pm.json", {})["auto"], {"off": ["roadmap"], "cap": 30, "busy": 6})
-        pm.set_auto(on=["roadmap"])
+        self.assertEqual(store.read("pm.json", {})["auto"], {"cap": 30, "busy": 6})
+        pm.set_auto(on=["roadmap"], by="owner")
         self.real("roadmap")
         self.go()
         code, e, err = run("pm", "undo", "roadmap", "acme")
@@ -3598,7 +3594,7 @@ class Auto(Base):
     def test_send_agent_by_pm_counts_against_the_cap_and_lands_in_what_i_did(self):  # item 1
         self.two_products()
         self.real("roadmap")
-        pm.set_auto(cap=1)
+        pm.set_auto(cap=1, by="owner")
         code, _, err = run("pm", "send-agent", "roadmap", "acme", "--by", "pm")
         self.assertEqual(code, 0, err)
         st = store.read("pm.json", {})
@@ -3609,64 +3605,21 @@ class Auto(Base):
         self.assertEqual(code, 1)
         self.assertIn("the limit of 1 agents per day is reached", err)
         self.assertNotIn("roadmap:beta", store.read("pm.json", {})["sent"])
-        self.assertEqual(run("pm", "send-agent", "roadmap", "beta")[0], 0)  # the owner's own send never counts
-        self.assertEqual(store.read("pm.json", {})["sent"]["roadmap:beta"]["by"], "owner")
+        self.assertEqual(run("pm", "send-agent", "roadmap", "beta")[0], 1)  # the CLI sends as the PM: the cap holds it too
+        self.assertEqual(pm.send_agent("roadmap", "beta", by="owner")["sent"]["by"], "owner")  # the page's button never counts
         pm.undo("roadmap", "acme")  # it has an Undo like what act did alone
         self.assertTrue(store.read("pm.json", {})["runs"][-1]["did"][0]["undone"])
 
     def test_the_owner_starting_a_held_agent_moves_it_to_did(self):  # item 10
         self.real("roadmap")
-        pm.set_auto(cap=0)
+        pm.set_auto(cap=0, by="owner")
         _, res = self.go()
         self.assertEqual([h["target"] for h in res["held"]], ["acme"])
-        pm.send_agent("roadmap", "acme")  # the page's Start it now: the owner's send
+        pm.send_agent("roadmap", "acme", by="owner")  # the page's Start it now: the owner's send
         run_ = self.last_run()
         self.assertEqual((run_["held"], [(e["kind"], e["target"]) for e in run_["did"]]), ([], [("roadmap", "acme")]))
         self.assertIn("then started by the owner", run_["did"][0]["why"])
         self.assertEqual(store.read("pm.json", {})["sent"]["roadmap:acme"]["by"], "owner")
-
-    def test_do_runs_one_ready_candidate_as_the_owner_and_skip_hides_one_for_14_days(self):  # item 11
-        self.real("roadmap")
-        sid = self.real("prototype")
-        pm.set_auto(off=pm.AUTO_RULES, cap=0)
-        _, res = self.go()
-        self.assertEqual({(c["kind"], c["target"]) for c in res["ready"]}, {("roadmap", "acme"), ("prototype", sid)})
-        e = pm.do("roadmap", "acme", self.T)  # the owner's click: the cap of 0 does not stop it
-        self.assertEqual((e["kind"], e["thread"]), ("roadmap", "Roadmap for acme"))
-        self.assertIn("Draft 3 to 12 roadmap rows", self.sent[-1][1])
-        self.assertEqual(store.read("pm.json", {})["sent"]["roadmap:acme"]["by"], "owner")
-        run_ = self.last_run()
-        self.assertEqual(([(x["kind"], x["target"]) for x in run_["ready"]], [x["kind"] for x in run_["did"]]), ([("prototype", sid)], ["roadmap"]))
-        with self.assertRaises(store.FactoryError):  # no longer a candidate: asked
-            pm.do("roadmap", "acme", self.T)
-        with self.assertRaises(store.FactoryError):
-            pm.do("keep", "nothing:here", self.T)
-        rec = pm.skip("prototype", sid, self.T)
-        self.assertEqual(store.read("pm.json", {})["skipped"][f"prototype:{sid}"], rec)
-        self.assertEqual(rec["until"], store.iso(self.T + timedelta(days=pm.SKIP_DAYS)))
-        self.assertEqual(self.last_run()["ready"], [])
-        _, again = self.go(self.T + timedelta(days=1))
-        self.assertEqual([c["kind"] for c in again["ready"]], [])  # not proposed again
-        for bad in (("bogus", "x"), ("keep", "")):
-            with self.assertRaises(store.FactoryError):
-                pm.skip(*bad)
-
-    def test_do_and_skip_through_the_page_actions(self):  # item 11
-        self.real("roadmap")
-        sid = self.real("prototype")
-        pm.set_auto(off=pm.AUTO_RULES)
-        self.go()
-        for bad in ({"action": "do"}, {"action": "skip", "kind": "roadmap"}, {"action": "do", "kind": "keep", "target": "x"}):
-            self.assertEqual(serve.save_pm(bad)[0], 400, bad)
-        self.mocks["dispatcher"].return_value = None
-        status, body = serve.save_pm({"action": "do", "kind": "roadmap", "target": "acme"})
-        self.assertEqual((status, body["fix"]), (409, assign.FIX))
-        self.mocks["dispatcher"].return_value = "disp-thread"
-        status, body = serve.save_pm({"action": "do", "kind": "roadmap", "target": "acme"})
-        self.assertEqual((status, body["ok"], body["kind"]), (200, True, "roadmap"))
-        self.mocks["trigger_delivery_async"].assert_called()
-        self.assertEqual(serve.save_pm({"action": "skip", "kind": "unstick", "target": "rev"})[0], 400)  # not a candidate now
-        self.assertEqual(serve.save_pm({"action": "skip", "kind": "prototype", "target": sid})[0], 200)
 
     def test_gates_carry_a_key_and_the_owner_answer_holds_one_local_day(self):  # item 9
         self.project("late", [phase("A", 1, 4, due="2026-10-01")], createdAt=self.ago(1))
@@ -3689,9 +3642,11 @@ class Auto(Base):
         self.assertIn('const isAns=!m.kind||m.kind==="answer";', html)  # a pm-talk or pm-ping message is not "Decision answered"
         self.assertNotIn('const isAns=m.kind!=="message";', html)
         for text in ('"Done, I topped up"', 'Open the email</button>', '"Approve the new order"', '"Keep the order"', 'A("Not now")', "You answered: ", "Change my answer",
-                     'PM_NEEDS=["source","launch","comms","reorder"]', "<h2>Can wait</h2>", "data-pm-now", "data-pm-do", "data-pm-skip",
+                     'PM_NEEDS=["source","launch","comms","reorder"]', "<h2>Can wait</h2>", "data-pm-now",
                      "From the first customer ask to 30 days after launch.", "Checked at day 1, 7 and 30 after shipping.", "pmFirst("):
             self.assertIn(text, html, text)
+        for gone in ("data-pm-do", "data-pm-skip", "Propose-only", "Ready to do"):  # Off means never: nothing is proposed
+            self.assertNotIn(gone, html, gone)
         self.assertNotIn("pmAgentPanel({kind:e.kind", html)  # Start it now has no preview panel
         self.assertIn("Start the agent for ${stuck.title} now", html)
 
@@ -3728,28 +3683,16 @@ class Auto(Base):
         self.real("roadmap")
         real = pm._run_candidate
         sent = []
-        def during(c, r, now, by, cap):
-            if not sent:  # once, while act is still running: another send lands (the owner's Do it, the PM's nudge)
+        def during(c, r, now, cap):
+            if not sent:  # once, while act is still running: another send lands (the PM's nudge)
                 sent.append(pm.send_as_pm("roadmap", "acme", now))
-            return real(c, r, now, by, cap)
+            return real(c, r, now, cap)
         with mock.patch.object(pm, "_run_candidate", side_effect=during):
             self.go()
         runs = store.read("pm.json", {})["runs"]
         self.assertEqual(len(runs), 1)
         self.assertEqual(sorted(d["target"] for d in runs[0]["did"]), ["acme", "beta"])
         self.assertNotIn("nudge", runs[0])
-
-    def test_do_takes_the_item_out_of_the_memos_ready_after_a_sweep(self):  # item 1
-        self.real("roadmap")
-        pm.set_auto(off=pm.AUTO_RULES)
-        self.go()
-        self.sweep_run()  # the newest run now has no `did` and no `ready`
-        pm.do("roadmap", "acme", self.T)
-        runs = store.read("pm.json", {})["runs"]
-        self.assertEqual([x.get("ready") for x in runs], [[], None])  # the memo's ready is empty
-        self.assertEqual([d["target"] for d in runs[0]["did"]], ["acme"])  # in the run that holds the day's did
-        self.assertNotIn("did", runs[1])
-        self.assertEqual(pm.overview(self.T)["today"]["ready"], [])
 
     def test_undo_accepts_a_build_send_from_the_cli(self):  # item 4
         self.project("done", [phase("One", 4, 4)], createdAt=self.ago(9))
@@ -3769,16 +3712,6 @@ class Auto(Base):
         stored = pm.overview()["answers"]["late:late"]
         self.assertEqual((stored["choice"], stored["title"], stored["told"]), ("Not now", "1 project is past the due date", False))
         self.assertEqual(serve.save_pm({"action": "answer", "key": "late:gone", "undo": True})[0], 200)  # an old answer can always be removed
-
-    def test_skip_takes_only_a_current_candidate_of_at_most_200_characters(self):  # item 5
-        sid = self.real("prototype")
-        pm.set_auto(off=pm.AUTO_RULES)
-        for bad in (("prototype", "support:not-a-signal"), ("prototype", "x" * 201), ("roadmap", "acme")):
-            with self.assertRaises(store.FactoryError):
-                pm.skip(*bad, self.T)
-        self.assertEqual(pm.skip("prototype", sid, self.T)["until"], store.iso(self.T + timedelta(days=pm.SKIP_DAYS)))
-        with self.assertRaises(store.FactoryError):  # already skipped: no longer a candidate
-            pm.skip("prototype", sid, self.T)
 
     def test_the_page_copy_of_round_2(self):  # items 2, 6
         html = open(os.path.join(os.path.dirname(pm.__file__), "..", "template", "factory.html")).read()
@@ -3830,7 +3763,7 @@ class Fill(Base):
         self.assertEqual(v["lines"], ["off: busy is 0, the PM keeps no agents working (factory pm auto --busy N)"])
 
     def test_running_threads_count_as_working_and_stalled_ones_do_not(self):
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         self.proj("plow", "R1", createdAt=self.ago(9))
         self.proj("pmid", "R2", createdAt=self.ago(5))
         self.mocks["agent_rows"].return_value = {"t1": {"state": "running"}, "t2": {"state": "stalled"}, "t3": {"state": "done"}}
@@ -3843,7 +3776,7 @@ class Fill(Base):
         self.assertEqual(pm.today_view(st, self.T)["did"][0]["why"], "Kept 3 agents busy: 2 were working.")
 
     def test_two_free_slots_send_two_agents_in_lane_order_with_undo(self):
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         self.proj("plow", "R1", createdAt=self.ago(9))
         self.proj("pmid", "R2", createdAt=self.ago(5))
         self.proj("phigh", "R3", createdAt=self.ago(1))
@@ -3861,13 +3794,13 @@ class Fill(Base):
         self.assertEqual(e["target"], "pmid")
 
     def test_a_lane_tie_goes_to_the_oldest_touch(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         self.proj("fresh", "R1", createdAt=self.ago(1))
         self.proj("stale", "R1", createdAt=self.ago(9))
         self.assertEqual(pm.fill(self.T)["sent"], ["stale", "fresh"])
 
     def test_ineligible_projects_are_never_sent(self):
-        pm.set_auto(busy=6, cap=30)
+        pm.set_auto(busy=6, cap=30, by="owner")
         self.proj("fine", "R1")
         self.proj("done", "R2", merged=4, total=4)
         self.proj("shut", "R3", closedAt=self.ago(1))
@@ -3883,7 +3816,7 @@ class Fill(Base):
         self.assertIn('titled "Next unit on fine"', self.sent[0][1])
 
     def test_a_merge_ask_does_not_hold_the_next_unit(self):
-        pm.set_auto(busy=6, cap=30)
+        pm.set_auto(busy=6, cap=30, by="owner")
         self.proj("merging", "R1")
         store.add_ask_item("merging", "action", "Merge #12: the first unit", "s", "c", [["a", "Merge #12"]], "a", "", "agent", None)
         self.proj("held", "R2")
@@ -3895,7 +3828,7 @@ class Fill(Base):
         self.assertEqual(pm.fill(self.T)["sent"], ["merging"])
 
     def test_now_projects_go_first_then_the_others_and_a_row_may_name_its_project(self):
-        pm.set_auto(busy=6, cap=30)
+        pm.set_auto(busy=6, cap=30, by="owner")
         self.proj("later", "R9", createdAt=self.ago(30))  # the R9 row sits in the next lane: after every Now project
         self.proj("loose", None, createdAt=self.ago(20))  # on no roadmap row at all
         self.proj("linked", None, createdAt=self.ago(1))
@@ -3931,7 +3864,7 @@ class Fill(Base):
         self.assertIn("reviewer: Alex", brief)
 
     def test_the_daily_cap_stops_the_fill_and_nothing_more_is_sent(self):
-        pm.set_auto(busy=3, cap=1)
+        pm.set_auto(busy=3, cap=1, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.proj("p3", "R3")
@@ -3943,7 +3876,7 @@ class Fill(Base):
         self.assertEqual(store.read("pm.json", {})["sent"].keys(), {"unit:p1"})
 
     def test_a_unit_asked_20_hours_ago_is_skipped_and_25_hours_ago_sent_again(self):
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         self.proj("p1", "R1", createdAt=self.ago(9))
         self.proj("p2", "R2", createdAt=self.ago(5))
         self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
@@ -3954,7 +3887,7 @@ class Fill(Base):
         self.assertEqual(pm.fill(self.T + timedelta(hours=25))["sent"], ["p1"])  # 25 h: asked again
 
     def test_an_unreadable_t3_sends_nothing(self):
-        pm.set_auto(busy=3)
+        pm.set_auto(busy=3, by="owner")
         self.proj("p1", "R1")
         self.mocks["agent_rows"].side_effect = RuntimeError("t3 down")
         r = pm.fill(self.T)
@@ -3963,7 +3896,7 @@ class Fill(Base):
         self.assertEqual(store.read("pm.json", {})["sent"], {})
 
     def test_an_offline_dispatcher_stops_the_fill(self):
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.mocks["dispatcher"].return_value = None
@@ -3973,7 +3906,7 @@ class Fill(Base):
         self.assertEqual(store.read("pm.json", {})["sent"], {})
 
     def test_dry_run_prints_what_it_would_send_and_sends_nothing(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.mocks["dispatcher"].return_value = None  # a preview works with the dispatcher offline
@@ -3987,7 +3920,7 @@ class Fill(Base):
         self.assertEqual((code, v["sent"], self.sent), (0, ["p1", "p2"], []), err)
 
     def test_dry_run_applies_the_resend_window_and_the_cap_like_the_real_run(self):
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         t0 = self.T.replace(hour=10, minute=0, second=0)  # "later" must stay on the same UTC day as t0
@@ -3995,13 +3928,13 @@ class Fill(Base):
         later = t0 + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
         self.assertEqual(pm.fill(later, dry=True)["sent"], ["p2"])
         self.proj("p3", "R3")
-        pm.set_auto(busy=3, cap=2)  # 1 used today: room for one more, p3 is held
+        pm.set_auto(busy=3, cap=2, by="owner")  # 1 used today: room for one more, p3 is held
         r = pm.fill(later, dry=True)
         self.assertEqual(r["sent"], ["p2"])
         self.assertIn("held\tunit p3\t", "\n".join(r["lines"]))
 
     def test_an_undone_unit_and_a_snoozed_project_are_not_sent_again(self):
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
@@ -4013,7 +3946,7 @@ class Fill(Base):
 
     def test_fill_skips_paused_project_and_prioritizes_higher_effort_level(self):
         from factory import effort
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         self.proj("p_p1", "R1")
         self.proj("p_p2", "R1")
         self.proj("p_p3", "R1")
@@ -4036,7 +3969,7 @@ class Fill(Base):
         self.assertIn("paused in the effort dial", str(ctx.exception))
 
     def test_a_project_with_a_running_or_pending_unit_gets_no_second_agent(self):
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.proj("p3", "R3")
@@ -4047,7 +3980,7 @@ class Fill(Base):
         self.assertEqual((r["working"], r["sent"]), (3, []))
 
     def test_another_agent_on_the_project_does_not_hide_a_pending_unit(self):
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         for pid in ("p1", "p2", "p3"):
             self.proj(pid, "R1")
         self.assertEqual(pm.fill(self.T)["sent"], ["p1", "p2", "p3"])
@@ -4059,7 +3992,7 @@ class Fill(Base):
         self.assertEqual((r["working"], r["sent"]), (4, []))  # 2 running + 2 pending units: no free slot
 
     def test_a_relaunched_unit_thread_counts_as_its_projects_running_thread(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         # a unit thread the PM asked a relaunch for: the "(relaunch)" suffix must not hide its project
@@ -4067,7 +4000,7 @@ class Fill(Base):
         self.assertEqual(pm.fill(self.T)["sent"], ["p2"])  # p1 is taken by its relaunched unit thread
 
     def test_unit_sent_no_new_merge_same_day_is_still_refused(self):
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         self.proj("p1", "R1", merged=1, total=4)
         self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
         self.assertEqual(store.read("pm.json", {})["sent"]["unit:p1"]["merged"], 1)
@@ -4079,10 +4012,10 @@ class Fill(Base):
         self.assertEqual(r["sent"], [])
         self.assertIn("wait 1 day", "\n".join(r["lines"]))
         with self.assertRaisesRegex(store.FactoryError, "wait 1 day"):
-            pm.send_agent("unit", "p1", now=later)
+            pm.send_agent("unit", "p1", now=later, by="owner")
 
     def test_unit_sent_plan_merged_rises_fill_sends_again_same_day(self):
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         p = self.project("p1", [phase("One", 1, 2), phase("Two", 0, 2)], feat="R1")
         self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
         self.assertEqual(store.read("pm.json", {})["sent"]["unit:p1"]["merged"], 1)
@@ -4102,7 +4035,7 @@ class Fill(Base):
         self.assertEqual(store.read("pm.json", {})["sent"]["unit:p1"]["merged"], 3)
 
     def test_merge_rise_never_sends_a_second_agent_onto_an_open_unit_thread(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         p = self.project("p1", [phase("One", 1, 4)], feat="R1")
         self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
         p["phases"][0]["merged"] = 2  # merged by someone else while the agent waits or stalls
@@ -4120,7 +4053,7 @@ class Fill(Base):
         self.assertEqual(pm.fill(self.T + timedelta(hours=27))["sent"], ["p1"])  # the thread ended: the merge rise lets the next unit go
 
     def test_unit_record_without_merged_is_refused_inside_unit_days(self):
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         self.proj("p1", "R1", merged=2, total=4)
         st = pm.state()
         st["sent"]["unit:p1"] = {"at": store.iso(self.T), "msgId": "m-0", "by": "pm", "title": "Next unit on p1"}
@@ -4133,12 +4066,12 @@ class Fill(Base):
         self.assertEqual(r["sent"], [])
         self.assertIn("wait 1 day", "\n".join(r["lines"]))
         with self.assertRaisesRegex(store.FactoryError, "wait 1 day"):
-            pm.send_agent("unit", "p1", now=later)
+            pm.send_agent("unit", "p1", now=later, by="owner")
         self.assertEqual(pm.fill(self.T + timedelta(hours=25))["sent"], ["p1"])
         self.assertEqual(store.read("pm.json", {})["sent"]["unit:p1"]["merged"], 2)
 
     def test_owner_thread_in_running_or_waiting_holds_project(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.mocks["agent_rows"].return_value = {"t1": {"state": "waiting", "project": "p1", "task": "Acme feature thread",
@@ -4155,7 +4088,7 @@ class Fill(Base):
         self.assertEqual(pm.fill(self.T + timedelta(hours=2))["sent"], ["p1"])  # done thread releases p1
 
     def test_declined_clears_pending_keeps_resend_window_and_frees_slot_same_run(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         self.proj("p1", "R1")
         self.proj("p2", "R2")
         self.proj("p3", "R3")
@@ -4180,7 +4113,7 @@ class Fill(Base):
         self.assertEqual(run("pm", "declined", "unit", "p2", "--why", "   ")[0], 1)
 
     def test_prototype_fallback_staffs_unplanned_projects_oldest_first_and_respects_sent_days(self):
-        pm.set_auto(busy=2, cap=30)
+        pm.set_auto(busy=2, cap=30, by="owner")
         self.project("u_new", [], createdAt=self.ago(2), name='New "Thing"')
         self.project("u_old", [], createdAt=self.ago(10), name="Old Idea")
         self.project("closed_p", [], createdAt=self.ago(20), closedAt=self.ago(1))
@@ -4198,7 +4131,7 @@ class Fill(Base):
         # 10 min later u_old and u_new are still pending: 2 working leaves no free slot for u_third
         self.assertEqual((pm.fill(self.T + timedelta(minutes=10))["working"], pm.fill(self.T + timedelta(minutes=10))["sent"]), (2, []))
         # 2 days later (< SENT_DAYS=3): u_old and u_new are skipped, only u_third is sent
-        pm.set_auto(busy=3, cap=30)
+        pm.set_auto(busy=3, cap=30, by="owner")
         r2 = pm.fill(self.T + timedelta(days=2))
         self.assertEqual(r2["sent"], ["u_third"])
         self.assertIn("skipped\tprototype u_old\talready sent", "\n".join(r2["lines"]))
@@ -4212,15 +4145,15 @@ class Fill(Base):
     def test_prototype_fallback_respects_auto_rule_cap_and_unit_priority(self):
         self.project("u_old", [], createdAt=self.ago(10))
         self.project("u_new", [], createdAt=self.ago(5))
-        pm.set_auto(busy=2, cap=30, off=["prototype"])
+        pm.set_auto(busy=2, cap=30, off=["prototype"], by="owner")
         r_off = pm.fill(self.T)
         self.assertEqual((r_off["sent"], self.sent), ([], []))
-        pm.set_auto(busy=2, cap=1, on=["prototype"])
+        pm.set_auto(busy=2, cap=1, on=["prototype"], by="owner")
         r_cap = pm.fill(self.T)
         self.assertEqual(r_cap["sent"], ["u_old"])
         self.assertIn("held\tprototype u_new\tthe limit of 1 agents per day is reached", "\n".join(r_cap["lines"]))
         # units take priority over unplanned prototype fallback
-        pm.set_auto(busy=1, cap=30)
+        pm.set_auto(busy=1, cap=30, by="owner")
         self.proj("has_unit", "R1", createdAt=self.ago(1))
         self.assertEqual(pm.fill(self.T + timedelta(days=1))["sent"], ["has_unit"])
         # once has_unit is in UNIT_DAYS resend window, fill falls back to the remaining unplanned project
@@ -4247,7 +4180,7 @@ class Liveness(Base):
             p = mock.patch(target, **kw)
             self.mocks[target.rsplit(".", 1)[1]] = p.start()
             self.addCleanup(p.stop)
-        pm.set_auto(busy=0, cap=30)  # busy 0: liveness runs on its own, like the cron on a quiet dashboard
+        pm.set_auto(busy=0, cap=30, by="owner")  # busy 0: liveness runs on its own, like the cron on a quiet dashboard
 
     def enqueue(self, thread, text, **kw):
         self.sent.append((thread, text))
@@ -4396,14 +4329,14 @@ class Liveness(Base):
         self.assertEqual((r["checked"], r["relaunched"], self.sent), (1, [], []))
 
     def test_over_the_cap_the_ask_is_held_and_the_next_run_tries_again(self):
-        pm.set_auto(busy=0, cap=0)
+        pm.set_auto(busy=0, cap=0, by="owner")
         self.unit_sent()
         self.dead_on_limit()
         r = pm.liveness(self.T)
         self.assertEqual((r["relaunched"], self.sent), ([], []))
         self.assertEqual(r["lines"], ["held\tunit p1\tthe limit of 0 agents per day is reached"])
         self.assertNotIn("relaunchAt", store.read("pm.json", {})["sent"]["unit:p1"])  # nothing claimed
-        pm.set_auto(busy=0, cap=3)
+        pm.set_auto(busy=0, cap=3, by="owner")
         r = pm.liveness(self.T + timedelta(minutes=10))
         self.assertEqual((r["relaunched"], len(self.sent)), (["unit p1"], 1))
 
@@ -4560,8 +4493,8 @@ class TodayTalk(Base):
 
     def test_the_ping_skips_a_quiet_day_and_goes_once_per_local_day(self):  # item 4
         pm.set_thread("t-pm")
-        busy = (None, {"did": [], "held": [], "ready": [1]}, [])
-        quiet = (None, {"did": [], "held": [], "ready": []}, [])
+        busy = (None, {"did": [], "held": [1]}, [])
+        quiet = (None, {"did": [], "held": []}, [])
         with mock.patch("factory.pm._file_memo", return_value=quiet):
             pm.run_memo(NOW)
         self.assertEqual(self.sent, [])  # nothing filed, nothing done, held or ready: no ping
@@ -4572,16 +4505,16 @@ class TodayTalk(Base):
             self.assertEqual(store.read("pm.json", {})["pingedOn"], pm._day_of(NOW).isoformat())
             pm.run_memo(NOW + timedelta(days=1))
         self.assertEqual(len(self.sent), 2)
-        with mock.patch("factory.pm._file_memo", return_value=(None, {"did": [], "held": [1], "ready": []}, [])):
+        with mock.patch("factory.pm._file_memo", return_value=(None, {"did": [], "held": [1]}, [])):
             pm.run_memo(NOW + timedelta(days=2))  # held alone is enough
         self.assertEqual(len(self.sent), 3)
-        with mock.patch("factory.pm._file_memo", return_value=({"id": "i"}, {"did": [], "held": [], "ready": []}, [1])):
+        with mock.patch("factory.pm._file_memo", return_value=({"id": "i"}, {"did": [], "held": []}, [1])):
             pm.run_memo(NOW + timedelta(days=3))  # so is a filed item
-        self.assertIn("1 gate, 0 actions, 0 ready, 0 held", self.sent[3][1])
+        self.assertIn("1 gate, 0 actions, 0 held", self.sent[3][1])
 
     def test_a_failed_ping_does_not_use_up_the_day(self):  # item 4
         pm.set_thread("t-pm")
-        busy = (None, {"did": [], "held": [], "ready": [1]}, [])
+        busy = (None, {"did": [], "held": [1]}, [])
         with mock.patch("factory.pm._file_memo", return_value=busy), contextlib.redirect_stderr(io.StringIO()):
             self.mocks["enqueue_message"].side_effect = OSError("disk full")
             pm.run_memo(NOW)
@@ -4628,7 +4561,7 @@ class TodayTalk(Base):
                 mock.patch("factory.serve.live_agent_threads", return_value={"t-pm"}):
             pm.set_thread("t-pm")
             ids = [pm.talk("what is stuck?")["id"]]
-            pm.ping_agent({"id": "x"}, 1, {"did": [], "held": [], "ready": []}, NOW)
+            pm.ping_agent({"id": "x"}, 1, {"did": [], "held": []}, NOW)
             ids.append(next(x["id"] for x in relay.load_outbox() if x["kind"] == "pm-ping"))
             out = relay.load_outbox()
             for x in out:
@@ -4712,12 +4645,12 @@ class TodayTalk(Base):
         with mock.patch("factory.relay.is_thread_live", return_value=True), mock.patch("factory.relay.trigger_delivery_async"):
             pm.set_thread("t-pm")
             pm.talk("what is stuck?")
-            pm.ping_agent({"id": "x"}, 2, {"did": [], "held": [], "ready": []}, NOW)
+            pm.ping_agent({"id": "x"}, 2, {"did": [], "held": []}, NOW)
             rows = relay.thread_history("t-pm")
         self.assertEqual([(x["kind"], x["state"]) for x in rows], [("pm-talk", "queued"), ("pm-ping", "queued")])
         self.assertIn("what is stuck?", rows[0]["text"])
         self.assertTrue(rows[0]["text"].startswith("Message from"))
-        self.assertEqual(rows[1]["text"], "Morning run done: 2 gates, 0 actions, 0 ready, 0 held. Report what you did.")  # verbatim, no sender
+        self.assertEqual(rows[1]["text"], "Morning run done: 2 gates, 0 actions, 0 held. Report what you did.")  # verbatim, no sender
         with mock.patch("factory.relay.is_thread_live", return_value=True):
             self.assertEqual([x["text"] for x in pm.talk_view()["items"]][0], "what is stuck?")
 
@@ -4730,13 +4663,13 @@ class TodayTalk(Base):
         pm.set_thread("t-pm")
         item, acts = pm.run_memo(NOW)
         self.assertEqual(item["title"], "1 project is past the due date")
-        self.assertEqual(self.sent, [("t-pm", "Morning run done: 1 gate, 0 actions, 0 ready, 0 held. Report what you did.", "pm-ping", "PM")])
+        self.assertEqual(self.sent, [("t-pm", "Morning run done: 1 gate, 0 actions, 0 held. Report what you did.", "pm-ping", "PM")])
 
     def test_morning_ping_counts_what_the_pm_did_and_held(self):
         pm.set_thread("t-pm")
-        with mock.patch("factory.pm._file_memo", return_value=(None, {"did": [1, 2], "held": [3], "ready": [4]}, [1, 2, 3])):
+        with mock.patch("factory.pm._file_memo", return_value=(None, {"did": [1, 2], "held": [3]}, [1, 2, 3])):
             pm.run_memo(NOW)
-        self.assertEqual(self.sent[0][1], "Morning run done: 3 gates, 2 actions, 1 ready, 1 held. Report what you did.")
+        self.assertEqual(self.sent[0][1], "Morning run done: 3 gates, 2 actions, 1 held. Report what you did.")
 
     def test_no_ping_without_a_thread(self):
         self.roadmap()

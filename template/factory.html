@@ -7445,19 +7445,6 @@ function pmPatchLocal(body,r){
       d.answers[body.key]={choice:body.choice,told:!!(r&&r.told),on:new Date().toISOString().slice(0,10),title:dec?dec.title:""};
     }
   }
-  if(a==="do"){
-    if(d.today&&d.today.ready){
-      const idx=d.today.ready.findIndex(x=>x.kind===body.kind&&x.target===body.target);
-      if(idx!==-1){
-        const item=d.today.ready.splice(idx,1)[0];
-        d.today.did=d.today.did||[];
-        d.today.did.push(r&&r.title?r:{...item,at:new Date().toISOString()});
-      }
-    }
-  }
-  if(a==="skip"){
-    if(d.today&&d.today.ready)d.today.ready=d.today.ready.filter(x=>!(x.kind===body.kind&&x.target===body.target));
-  }
   if(a==="undo"){
     if(d.today&&d.today.did){
       const e=d.today.did.find(x=>x.kind===body.kind&&(!body.target||x.target===body.target)&&!x.undone);
@@ -7638,12 +7625,12 @@ function pmGate(x,d){
     <dl class="pm-dl"><dt>What happened</dt><dd ${Tf("Measured condition triggering this gate.")}>${esc(x.what)}</dd><dt>Why it matters</dt><dd ${Tf("Impact of waiting on this decision.")}>${esc(x.why)}</dd><dt>I recommend</dt><dd class="pm-reco" ${Tf("Suggested action and estimated time/impact.")}>${pmFirst(x.reco)}</dd></dl>
     <div class="pm-acts">${pmDecActs(x)}</div></li>`;
 }
-function pmDidRow(e,mode){
+function pmDidRow(e){
   const ic=PM_IC[e.kind]||["agent","A"],busy=pmBusy.has("did:"+e.kind+":"+e.target),tab=PM_DID_TAB[e.kind],u=!!e.undone;
   const see=tab?`<button class="btn" type="button" data-pm-tab="${tab}">See ${{after:"launch",life:"lifecycle",sig:"signals",rm:"roadmaps"}[tab]}</button>`:"";
-  const state=mode==="ready"?"":u?"Undone.":e.kind==="keep"?"Now: the launch is marked Keep.":`Now: the agent was sent${e.thread?`. Thread: ${esc(e.thread)}`:""}.`;
-  const acts=mode==="ready"?`<button class="btn primary" type="button" data-pm-do="${esc(e.kind)}" data-t="${esc(e.target)}" ${pmBusy.has("do:"+e.kind+":"+e.target)||pmBusy.has("skip:"+e.kind+":"+e.target)?"disabled":""}>Do it</button><button class="btn" type="button" data-pm-skip="${esc(e.kind)}" data-t="${esc(e.target)}" ${pmBusy.has("do:"+e.kind+":"+e.target)||pmBusy.has("skip:"+e.kind+":"+e.target)?"disabled":""}>Skip</button>`+see:u?"":see+`<button class="btn" type="button" data-pm-did-undo="${esc(e.kind)}" data-t="${esc(e.target)}" ${busy?"disabled":""}>Undo</button>`;
-  return `<div class="pm-li${u?" undone":""}" data-pm-did="${esc(e.kind)}"><div class="pm-ic ${ic[0]}" ${Tf("Autonomous PM action category.")}>${ic[1]}</div><div class="m"><div class="t">${esc(mode==="ready"?e.title:pmPast(e))}</div><div class="w" ${Tf("Reason the PM chose this action.")}>Why: ${esc(e.why)}</div>${state?`<div class="st">${state}</div>`:""}</div><div class="pm-acts">${acts}</div></div>`;
+  const state=u?"Undone.":e.kind==="keep"?"Now: the launch is marked Keep.":`Now: the agent was sent${e.thread?`. Thread: ${esc(e.thread)}`:""}.`;
+  const acts=u?"":see+`<button class="btn" type="button" data-pm-did-undo="${esc(e.kind)}" data-t="${esc(e.target)}" ${busy?"disabled":""}>Undo</button>`;
+  return `<div class="pm-li${u?" undone":""}" data-pm-did="${esc(e.kind)}"><div class="pm-ic ${ic[0]}" ${Tf("Autonomous PM action category.")}>${ic[1]}</div><div class="m"><div class="t">${esc(pmPast(e))}</div><div class="w" ${Tf("Reason the PM chose this action.")}>Why: ${esc(e.why)}</div>${state?`<div class="st">${state}</div>`:""}</div><div class="pm-acts">${acts}</div></div>`;
 }
 function pmHeldRow(e){
   const agent=e.kind!=="keep",off=DATA.pm.dispatcher==="offline",busy=pmBusy.has("now:"+e.kind+":"+e.target);
@@ -7694,8 +7681,8 @@ function pmStageGrid(d){
 }
 function viewPmToday(d){
   const st=d.stats,dec=d.decisions,td=d.today||{},run=td.run||null,next=`${pmDay(d.nextRun)} ${hm(d.nextRun)} UTC`,s=n=>n===1?"":"s";
-  const a=d.auto||{rules:{},cap:3,usedToday:0},propose=PM_RULES.every(([k])=>a.rules[k]===false);
-  const did=pmEntries(td,"did"),held=pmEntries(td,"held"),ready=pmEntries(td,"ready");  // every run of today, so a pm sweep run never empties it
+  const a=d.auto||{rules:{},cap:3,usedToday:0},allOff=PM_RULES.every(([k])=>a.rules[k]===false);
+  const did=pmEntries(td,"did"),held=pmEntries(td,"held");  // every run of today, so a pm sweep run never empties it
   const gates=dec.filter(x=>PM_NEEDS.includes(x.kind)),later=dec.filter(x=>!PM_NEEDS.includes(x.kind)),ffGates=feats("all").filter(gateOn),open=pmOpenNeeds(d)+ffGates.length;
   const ck=run&&run.checked||{},read=ck.projects||ck.prototypes?` · read ${pmN(ck.projects,"project")}, ${pmN(ck.prototypes,"prototype")}, ${pmN(st.signals,"signal")}`:"";
   const lead=run?`${pmDay(run.at)} ${hm(run.at)} UTC run${read}.${run.filed?` Inbox item ${esc(run.filed)}.`:""}`:`No run yet today. Next run ${next}.`;
@@ -7710,14 +7697,13 @@ function viewPmToday(d){
   const gateItems=ffGates.map(pmGateLi).join("")+gates.map(x=>pmGate(x,d)).join("");
   const needs=gateItems?`<div class="pm-memo flat"><ol class="pm-gates">${gateItems}</ol></div>`
     :`<div class="pm-empty" style="padding:28px 16px;border:1px dashed var(--line);border-radius:12px" ${Tf("Summary of tracked features, signals this week, and next scheduled PM sweep (UTC).")}><div class="big">Nothing needs you today.</div>${st.followed} feature${s(st.followed)} moving. ${st.signals?`${st.signals} signal${s(st.signals)}, all on the roadmap.`:"No new customer signal."} Next run ${next}. No inbox item filed.</div>`;
-  const doneList=propose?ready:did;
   return `<p class="pm-lead" style="margin-top:14px">${lead}</p>
-   <div class="pm-mode"><span class="pm-ldot${propose?" off":""}"></span>${propose?"Proposes only, nothing runs alone":"Acts alone on undoable steps"} · <a href="#" data-pm-rules style="color:inherit">what may it do?</a></div>
+   <div class="pm-mode"><span class="pm-ldot${allOff?" off":""}"></span>${allOff?"Every rule is off: nothing runs alone and nothing is proposed":"Acts alone on undoable steps"} · <a href="#" data-pm-rules style="color:inherit">what may it do?</a></div>
    <div class="pm-h2"><h2>Needs you</h2><span class="n" ${Tf("Decision gates awaiting your answer.")}>${open}</span></div><p class="pm-lead">Only decisions the PM may not make alone: production, money, merges, priority, customer emails.</p>${needs}
-   <div class="pm-h2"><h2>${propose?"Ready to do":"What I did this morning"}</h2><span class="n" ${Tf(propose?"Proposed actions ready to trigger manually.":"Autonomous PM actions already applied today.")}>${doneList.length}</span>${propose?"":`<span class="cap" ${Tf("PM agent starts used out of daily cap.")}>agents today: ${a.usedToday} / ${a.cap}</span>`}</div>
-   <p class="pm-lead">${propose?"Propose-only mode: nothing runs until you click Do it or turn a rule on below.":"All of these can be undone. Undo stops the agent or reverts the mark."}</p>
-   ${doneList.length?`<div class="pm-did">${doneList.map(e=>pmDidRow(e,propose?"ready":"did")).join("")}</div>`:`<div class="pm-none">${propose?"Nothing to do today.":"The PM did nothing alone in the last run."}</div>`}
-   ${held.length&&!propose?`<div class="pm-h2"><h2>Held back</h2><span class="n" ${Tf("Actions skipped because the daily agent cap or another limit was reached.")}>${held.length}</span></div><p class="pm-lead">The PM wanted to do these, but something stopped it.</p><div class="pm-did">${held.map(pmHeldRow).join("")}</div>`:""}
+   <div class="pm-h2"><h2>What I did this morning</h2><span class="n" ${Tf("Autonomous PM actions already applied today.")}>${did.length}</span><span class="cap" ${Tf("PM agent starts used out of daily cap.")}>agents today: ${a.usedToday} / ${a.cap}</span></div>
+   <p class="pm-lead">All of these can be undone. Undo stops the agent or reverts the mark.</p>
+   ${did.length?`<div class="pm-did">${did.map(pmDidRow).join("")}</div>`:`<div class="pm-none">The PM did nothing alone in the last run.</div>`}
+   ${held.length?`<div class="pm-h2"><h2>Held back</h2><span class="n" ${Tf("Actions skipped because the daily agent cap or another limit was reached.")}>${held.length}</span></div><p class="pm-lead">The PM wanted to do these, but something stopped it.</p><div class="pm-did">${held.map(pmHeldRow).join("")}</div>`:""}
    ${later.length?`<div class="pm-h2"><h2>Can wait</h2><span class="n" ${Tf("Non-urgent findings for your awareness.")}>${later.length}</span></div><p class="pm-lead">Worth a look, but nothing breaks if they wait.</p><div class="pm-memo flat"><ol class="pm-gates">${later.map(x=>pmGate(x,d)).join("")}</ol></div>`:""}
    <div class="pm-h2"><h2>Product stages</h2></div>
    ${pmStageGrid(d)}
@@ -8325,8 +8311,6 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-pm-redate]")){pmClick("redate",{action:"redate"},r=>`Re-dated ${r.dated.length} late phase${r.dated.length===1?"":"s"}`);return}
   if(e.target.closest("[data-pm-comms]")){location.hash=hrefOf(route.product,"ship","comms","timeline");return}
   if(x=e.target.closest("[data-pm-now]")){pmAgentNow(x.dataset.pmNow,x.dataset.t,x.dataset.why);return}
-  if(x=e.target.closest("[data-pm-do]")){pmClick("do:"+x.dataset.pmDo+":"+x.dataset.t,{action:"do",kind:x.dataset.pmDo,target:x.dataset.t},"Started. It moves to What I did.");return}
-  if(x=e.target.closest("[data-pm-skip]")){pmClick("skip:"+x.dataset.pmSkip+":"+x.dataset.t,{action:"skip",kind:x.dataset.pmSkip,target:x.dataset.t},"Skipped. The PM does not propose it again for 14 days.");return}
   if(x=e.target.closest("[data-pm-did-undo]")){pmDidUndo(x.dataset.pmDidUndo,x.dataset.t);return}
   if(x=e.target.closest("[data-pm-talk-q]")){const q=x.dataset.pmTalkQ;if(/^(Unstick|Start)\b/.test(q)){pmTalkDraft=q;const ta=$("#pm-askq");if(ta){ta.value=q;pmTalkGrow(ta);ta.focus();const b=ta.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=false;}else pmTalkRender();}else pmTalkSend(q);return}
   if(e.target.closest("[data-pm-big],[data-pm-big-close]")){pmTalkToggleBig(!pmTalkBig);return}

@@ -345,6 +345,21 @@ class UptimeEscalateTest(unittest.TestCase):
         self.disp.assert_not_called()
         self.assertEqual(self._sent(), [])
 
+    def test_the_send_agent_level_gates_the_diagnostic_agent(self):
+        from factory import levels
+        levels.set_level("send-agent", "ask")
+        iid = self._file_down(self.NOW - timedelta(minutes=12))
+        [row] = uptime.escalate(now=self.NOW)
+        self.assertFalse(row["sent"])
+        self.assertIn("requires approval", row["error"])
+        self.assertEqual(self._sent(), [])
+        [ask] = [i for i in store.inbox()["items"] if i.get("level_key")]
+        self.assertEqual(ask["level_key"], f"send-agent:uptime:dispatch:{iid}")
+        store.write("answers.json", {ask["id"]: {"choice": "approve", "note": "", "at": store.iso(self.NOW)}})
+        [row] = uptime.escalate(now=self.NOW + timedelta(minutes=5))
+        self.assertTrue(row["sent"])
+        self.assertEqual(len(self._sent()), 1)
+
     def test_due_item_is_sent_once_read_only_and_logged(self):
         down_at = self.NOW - timedelta(minutes=12)
         iid = self._file_down(down_at)

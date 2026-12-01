@@ -689,33 +689,6 @@ try {
   await t6.unroute("**/api/pm*");
   await t6.goto(pmUrl);
   await t6.waitForSelector(".pm-memo");
-  // item 11: propose-only mode lists what the PM would do, with Do it and Skip on each row
-  const pmFile = path.join(home, "pm.json");
-  const edit = fn => { const j = JSON.parse(fs.readFileSync(pmFile, "utf8")); fn(j); fs.writeFileSync(pmFile, JSON.stringify(j)); };
-  // a real prototype candidate: the Support ask no roadmap row covers (the Signals tab test ignored it earlier: show it again)
-  const ask = (await apiPm(t6)).signals.find(x => x.src === "Support" && x.tickets >= 3 && !x.maps.length);
-  cli("pm", "signal", "unhide", ask.id);
-  const cand = (await apiPm(t6)).signals.find(x => x.id === ask.id && x.agent && !x.agent.sent);
-  expect(!!cand, "the seed has no Support signal the PM would prototype");
-  edit(j => { j.auto = { off: ["keep", "fix", "unstick", "prototype", "roadmap"], cap: 3 };
-    j.runs[j.runs.length - 1].ready = [{ rule: "roadmap", kind: "roadmap", target: "tools", title: "Draft a roadmap for Tools", why: "Tools has no roadmap rows." },
-                                      { rule: "prototype", kind: "prototype", target: cand.id, title: "Prototype for: a Support ask", why: "3 tickets ask for it." }]; });  // on the newest run, the pm sweep one: Today merges the runs of the day
-  await t6.reload();
-  await t6.waitForSelector('[data-pm-do="roadmap"]');
-  expect((await t6.locator(".pm-h2 h2").nth(1).innerText()) === "Ready to do" && (await t6.locator("[data-pm-do]").count()) === 2 && (await t6.locator("[data-pm-skip]").count()) === 2, "Ready to do has Do it and Skip on each row");
-  await shot(t6, "today-1280-propose.png");
-  await t6.locator('[data-pm-skip="prototype"]').click();
-  await t6.waitForFunction(() => !document.querySelector('[data-pm-skip="prototype"]'));
-  expect(posts.some(x => x.action === "skip" && x.kind === "prototype" && x.target === cand.id), "Skip posts the skip action");
-  expect(!!JSON.parse(fs.readFileSync(pmFile, "utf8")).skipped[`prototype:${cand.id}`], "Skip is not stored for 14 days");
-  await t6.locator('[data-pm-do="roadmap"]').click();
-  await t6.waitForFunction(() => !document.querySelector("[data-pm-do]"));
-  const doneRun = (await apiPm(t6)).today;
-  expect(posts.some(x => x.action === "do" && x.kind === "roadmap" && x.target === "tools") && doneRun.did.some(e => e.kind === "roadmap" && e.target === "tools") && doneRun.ready.length === 0, "Do it did not move the row to did");
-  edit(j => { j.auto = { off: [], cap: 3 }; });  // back to acting alone
-  await t6.reload();
-  await t6.waitForSelector(".pm-memo");
-
   // the talk box: a PM thread is set, a chip posts at once (no confirmation), the box says it is waiting for the PM
   cli("pm", "thread", "t-pm-1");
   await t6.reload();

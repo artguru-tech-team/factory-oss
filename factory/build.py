@@ -12,7 +12,7 @@ import sys
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, jobs, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, jobs, levels, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -744,6 +744,7 @@ def collect(now=None):
         "supervisor": supervisor_data(now, warnings),
         "uptime": uptime_data(warnings),
         "effort": effort_block,
+        "levels": levels.data(warnings),
         "org": org.org_data(now, warnings, agents=agents, agents_down=agents_down),
         "roadmap": roadmap_block,
         "pm": {"total": pm_total},
@@ -784,7 +785,7 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    out = {k: v for k, v in data.items() if k not in ("t3", "productBudgets", "productBudgetUnattributedUsd", "prCosts")}
+    out = {k: v for k, v in data.items() if k not in ("t3", "levels", "productBudgets", "productBudgetUnattributedUsd", "prCosts")}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     return out
 

@@ -127,10 +127,13 @@ def _prune_empty(cfg, parts):
             break
 
 
-def _apply_change(key, parts, val, hist, cfg=None, by="set"):
-    """Apply one config write and append a bounded history entry; caller holds store.lock() and passes validated hist."""
+def _apply_change(key, parts, val, hist, cfg=None, by="set", loosen=False):
+    """Apply one config write and append a bounded history entry; caller holds store.lock() and passes validated hist.
+    A write under `levels` that makes any action level looser is refused unless loosen (the owner's page): the CLI,
+    which agents run too, and an undo only tighten."""
     if cfg is None:
         cfg = load()
+    before = copy.deepcopy(cfg) if parts[0] == "levels" and not loosen else None
     old_raw = _get_in(cfg, parts, _MISSING)
     old_set = old_raw is not _MISSING
     old = copy.deepcopy(old_raw) if old_set else None
@@ -160,6 +163,9 @@ def _apply_change(key, parts, val, hist, cfg=None, by="set"):
         new_val = copy.deepcopy(val)
         cur[parts[-1]] = new_val
 
+    if before is not None:
+        from . import levels  # late: levels imports this module
+        levels.refuse_loosening(levels.load(before), levels.load(cfg), "pm")
     store.write(CONFIG_REL, cfg)
     entry = {
         "key": key,

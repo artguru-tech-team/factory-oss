@@ -10,7 +10,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, fixlane, jobs, pm, queue, relay, release, sources, store, t3
+from . import assign, autopilot, budget, comms, config, fixlane, jobs, levels, pm, queue, relay, release, sources, store, t3
 from .store import FactoryError
 
 REL = "supervisor.json"
@@ -850,16 +850,34 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
             item_id = _escalate(project, f"Dispatcher offline for {title}", f'The agent thread "{title}" ({tid}) died: {reason}.')
             return f"inbox {item_id}", True
         try:
-            prod = _relaunch_product(action, tid, title)
-            if prod:
-                st_b = budget.check_product(prod, now=now)
-                for w in st_b.get("warnings") or []:
-                    sys.stderr.write(f"warning: {w}\n")
-                if st_b["over"]:
-                    return f"deferred: {budget.cap_message(prod)}", False
-        except Exception as e:
-            sys.stderr.write(f"warning: budget check failed for relaunch {tid}: {e or type(e).__name__}\n")
-        relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")
+            try:
+                prod = _relaunch_product(action, tid, title)
+            except Exception as e:
+                prod = None
+                sys.stderr.write(f"warning: product lookup failed for relaunch {tid}: {e or type(e).__name__}\n")
+            # one key per thread, shared with pm liveness: one ask, one approval, one relaunch
+            with levels.gate("relaunch-agent", tid or title, project=project, product=prod, now=now,
+                             title=f"Relaunch dead agent: {title}",
+                             context=f'The agent thread "{title}" ({tid}) died: {reason}.') as who:
+                # the level gate ran first (off or ask never get here); then the budget: an approved ask runs as the owner
+                try:
+                    if prod:
+                        st_b = budget.check_product(prod, now=now)
+                        for w in st_b.get("warnings") or []:
+                            sys.stderr.write(f"warning: {w}\n")
+                        if st_b["over"]:
+                            if who != "owner":
+                                return f"deferred: {budget.cap_message(prod)}", False
+                            sys.stderr.write(f"warning: {budget.cap_message(prod)} (allowed: the owner approved it)\n")
+                except Exception as e:
+                    sys.stderr.write(f"warning: budget check failed for relaunch {tid}: {e or type(e).__name__}\n")
+                relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")
+        except levels.ActionBlocked as e:
+            if e.level == "ask":
+                return f"ask {e.ask_id}", False
+            # never relaunched: the owner still hears of the death, once
+            item_id = _escalate(project, f"An agent died: {title}. Reason: {reason}.", f"Not relaunched: {e}.")
+            return f"inbox {item_id}", True
         return f"relaunched to {disp}", True
     if kind == "fixlane-retry":
         task_id = action.get("task")
@@ -870,13 +888,26 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         repo = t.get("github") or t.get("repo")
         number = t.get("number")
         target = f"{repo}#{number}"
-        fixlane.retry(target)
+        project = action.get("project")
+        try:
+            with levels.gate("relaunch-agent", f"fixlane:{task_id}", project=project, product=fixlane.product_of(repo),
+                             now=now, title=f"Retry fix lane task {task_id}", context=f.get("evidence") or target):
+                fixlane.retry(target)
+        except levels.ActionBlocked as e:
+            if e.level == "ask":
+                return f"ask {e.ask_id}", False
+            item_id = _escalate(project or config.get("supervisor.project"), f"Fixlane: task {task_id} is stuck",
+                                f"Not retried: {e}.")
+            return f"inbox {item_id}", True
         return f"retried fixlane task {task_id} for {target}", True
     if kind == "agent":
+        proj = action.get("project")
         try:  # a PM send: the cap, the 3-day rule and the offline dispatcher all apply inside
-            title = pm.send_as_pm(action["agent"], action["project"], now=now,
+            title = pm.send_as_pm(action["agent"], proj, now=now,
                                   why=f"The supervisor asked for it: {f['title']}.")["title"]
-        except (pm.CapReached, pm.BudgetReached) as e:  # the PM is out of agent sends for today or over product budget: retry the next run, do not escalate
+        except levels.ActionBlocked as e:
+            return (f"ask {e.ask_id}" if e.level == "ask" else f"skipped: {e}"), False
+        except (pm.CapReached, pm.BudgetReached) as e:  # the PM is out of agent sends for today or the product is over budget: retry the next run, do not escalate
             return f"deferred: {e}", False
         return "agent asked: " + title, True
     if kind == "escalate":

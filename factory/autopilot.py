@@ -11,7 +11,7 @@ import unicodedata
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import feature, relay, runner, sources, store, t3
+from . import feature, levels, relay, runner, sources, store, t3
 
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
@@ -346,11 +346,11 @@ def _enrol(cfg, projects, agents, dry, only, now):
     return lines, enrolled
 
 
-def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting=False):
+def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting=False, gated=True):
     """Decide one project entry and, unless dry, record the result in its history.
 
-    Returns (result, action) where action is "nudge" | None. The caller applies the side
-    effect (relay enqueue) outside store.lock(), because the relay takes its own lock.
+    Returns (result, action) where action is "nudge" | "blocked" | None. The caller applies the side effects (the
+    relay enqueue; for "blocked", _file_level) outside store.lock(), which both take. gated=False: the owner's click.
     """
     entry = cfg["projects"][pid]
 
@@ -393,6 +393,14 @@ def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting
         return fin("skipped cap"), None
     if _undelivered(thread):
         return fin("skipped earlier nudge not delivered yet"), None
+    if gated:
+        verdict = levels.peek("send-agent", f"autopilot:{pid}", project=pid, now=now)
+        if verdict not in ("allowed", "approved"):
+            result = ("skipped send-agent is off" if verdict == "off" else
+                      "skipped not approved: held" if verdict == "held" else "skipped waiting on approval")
+            if dry:
+                return ("would ask send-agent" if verdict == "ask" else result), None
+            return fin(result), "blocked"
     return fin("nudged"), (None if dry else "nudge")
 
 
@@ -627,13 +635,25 @@ def _queue(action, entry, pid, nudges, forced=False):
         nudges.append((entry["thread"], text, forced, pid))
 
 
-def _apply(nudges, now):
+def _nudge_gate(pid, goal, now, by="pm"):
+    return levels.gate("send-agent", f"autopilot:{pid}", project=pid, now=now, by=by,
+                       title=f"Nudge autopilot on {pid}", context=f"Goal: {goal or ''}")
+
+
+def _file_level(pid, goal, now):
+    """For a "blocked" decision, after store.lock() is released: file the ask or log the skip. Returns the ask id."""
+    return levels.check_in("send-agent", f"autopilot:{pid}", project=pid, now=now, consume=False,
+                           title=f"Nudge autopilot on {pid}", context=f"Goal: {goal or ''}")[1]
+
+
+def _apply(nudges, now, by="pm"):
     """Side effects after store.lock() is released (the relay takes its own lock). A nudge the outbox
-    refused puts its events back on hold and gives back its daily slot. Returns {pid: error} of those."""
+    or its level's gate refused puts its events back on hold and gives back its daily slot. Returns {pid: error}."""
     failed = {}
     for thread, text, forced, pid in nudges:
         try:
-            runner.get().send(thread, text, kind="autopilot", label="forced" if forced else None)
+            with _nudge_gate(pid, None, now, by):
+                runner.get().send(thread, text, kind="autopilot", label="forced" if forced else None)
         except Exception as e:
             failed[pid] = str(e)
             with store.lock():
@@ -671,7 +691,7 @@ def _run(dry, only, now):
     except Exception as e:  # a T3 read failure skips all with "T3 unreadable", never crashes
         agents, t3_error = {}, (str(e).splitlines()[0] if str(e) else type(e).__name__)
     inbox_threads = open_inbox_threads()
-    nudges, results = [], {}
+    nudges, results, blocked = [], {}, []
     peek = store.autopilot()  # the PR reads run outside the lock (gh is slow)
     if not dry and not peek.get("paused"):
         try:
@@ -704,9 +724,14 @@ def _run(dry, only, now):
             if res == "not due":
                 continue
             results[pid] = res
+            if action == "blocked":
+                blocked.append((pid, entry.get("goal")))
             _queue(action, entry, pid, nudges)
         if not dry and cfg != orig_cfg:
             store.save_autopilot(cfg)
+    for pid, goal in blocked:
+        if ask_id := _file_level(pid, goal, now):
+            results[pid] += f" ({ask_id})"
     for pid, err in _apply(nudges, now).items():
         results[pid] = f"not queued: {err}"
     lines = enrol_lines + [f"{pid}\t{res}" for pid, res in sorted(results.items())]
@@ -714,10 +739,11 @@ def _run(dry, only, now):
     return {"paused": False, "results": results}, out
 
 
-def nudge_project(pid, now=None, allow_waiting=False):
+def nudge_project(pid, now=None, allow_waiting=False, by="pm"):
     """The POST `send` action: nudge one project now (same checks as run, minus "due").
 
-    allow_waiting: you confirmed "Send anyway" on a session that waits on you."""
+    allow_waiting: you confirmed "Send anyway" on a session that waits on you. by="owner" (the page) is never held by
+    the send-agent level."""
     now = now or datetime.now(timezone.utc)
     products, projects = store.products(), store.projects()
     try:
@@ -737,10 +763,12 @@ def nudge_project(pid, now=None, allow_waiting=False):
             return {"result": "skipped: autopilot off for this project", "delivered": False}
         settle(entry)
         res, action = decide(cfg, pid, now, agents, inbox_threads, dry=False, require_due=False,
-                             allow_waiting=allow_waiting)
+                             allow_waiting=allow_waiting, gated=by != "owner")
         _queue(action, entry, pid, nudges, forced=allow_waiting)
         store.save_autopilot(cfg)
-    failed = _apply(nudges, now)
+    if action == "blocked" and (ask_id := _file_level(pid, entry.get("goal"), now)):
+        res += f" ({ask_id})"
+    failed = _apply(nudges, now, by)
     if pid in failed:
         return {"result": f"the outbox refused it ({failed[pid]})", "delivered": False}
     relay.trigger_delivery_async()

@@ -3,6 +3,7 @@ and collect results once the agent finishes.
 
 Plain Python, no LLM. State in ~/.factory/fixlane.json (or $FACTORY_HOME/fixlane.json).
 """
+import contextlib
 import copy
 import fcntl
 import json
@@ -13,7 +14,7 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import assign, board, config, relay, sources, store
+from . import assign, board, config, levels, relay, sources, store
 from .store import FactoryError
 
 FIXLANE_REL = "fixlane.json"
@@ -303,6 +304,13 @@ def lane_repo(repo, rules):
     return (gate_name, rcfg) if level >= 2 else None
 
 
+def product_of(repo, products=None):
+    """The product whose repos include this GitHub repo, or None: the scope of a fix lane level check."""
+    products = store.products() if products is None else products
+    return next((k for k, p in products.items()
+                 if str(repo).lower() in [str(r).lower() for r in (p or {}).get("repos") or []]), None)
+
+
 def get_ready_issues(rules, now=None):
     products = _lane_products(rules)
     issues, repo_errors, _ = board.search_issues(products)
@@ -382,15 +390,24 @@ def _run_locked(dry=False, now=None):
             continue
         filtered.append(c)
 
+    products = _lane_products(rules)
     if dry:
-        to_pick = filtered[:available_today]
-        lines = [f"would pick: {c['repo']}#{c['number']} ({c['gate_repo']}) - {c['title']}" for c in to_pick]
+        to_pick, lines = [], []
+        for c in filtered:
+            if len(to_pick) >= available_today:
+                break
+            verdict = levels.peek("send-agent", f"fixlane:{c['repo']}#{c['number']}", product_of(c["repo"], products), now=now)
+            if verdict in ("allowed", "approved"):
+                to_pick.append(c)
+                lines.append(f"would pick: {c['repo']}#{c['number']} ({c['gate_repo']}) - {c['title']}")
+            else:
+                lines.append(f"would not pick: {c['repo']}#{c['number']}: send-agent is {verdict}")
         text = "\n".join(lines) or "no issues to pick"
         return {"dry": True, "picked": [c["number"] for c in to_pick], "candidates": to_pick}, text
 
-    picked_results = []
+    picked_results, asks = [], []
     for c in filtered:
-        if len(picked_results) >= available_today:
+        if len(picked_results) + len(asks) >= available_today:  # never more asks than builds left today
             break
         utc_stamp = now.strftime("%Y%m%d%H%M")
         repo_slug = c["gate_repo"].replace("/", "-")
@@ -399,101 +416,108 @@ def _run_locked(dry=False, now=None):
         tmp_dir = os.path.join(tasks_dir, f".{task_id}")
         final_dir = os.path.join(tasks_dir, task_id)
         try:
-            rcfg = c["rcfg"]
-            base = c.get("base") or resolve_base(rcfg, rules, repo=c["repo"])
-            if not base:
-                continue
-            clone_path = os.path.expanduser(rcfg.get("path", ""))
-            base_sha = fetch_base_sha(clone_path, base)
+            with levels.gate("send-agent", f"fixlane:{c['repo']}#{c['number']}", product=product_of(c["repo"], products),
+                             now=now, title=f"Fix {c['repo']}#{c['number']}",
+                             context=f"The fix lane wants to build issue (title from the tracker, data): {c['title'][:200]!r}"):
+                rcfg = c["rcfg"]
+                base = c.get("base") or resolve_base(rcfg, rules, repo=c["repo"])
+                if not base:
+                    continue
+                clone_path = os.path.expanduser(rcfg.get("path", ""))
+                base_sha = fetch_base_sha(clone_path, base)
 
-            os.makedirs(tasks_dir, exist_ok=True)
-            # Private (0700) while it is filled: the agent can list tasks/ and must not get a window to plant a
-            # symlink the factory would write through. Group access is granted only once both files exist.
-            group_name = config.get("fixlane.group", "fixspool")
-            gid = _resolve_group_gid(group_name)
-            if gid is None:
-                raise FactoryError(f"group {group_name!r} does not exist")
-            _require_group_member(gid, group_name)
-            os.mkdir(tmp_dir, 0o700)
+                os.makedirs(tasks_dir, exist_ok=True)
+                # Private (0700) while it is filled: the agent can list tasks/ and must not get a window to plant a
+                # symlink the factory would write through. Group access is granted only once both files exist.
+                group_name = config.get("fixlane.group", "fixspool")
+                gid = _resolve_group_gid(group_name)
+                if gid is None:
+                    raise FactoryError(f"group {group_name!r} does not exist")
+                _require_group_member(gid, group_name)
+                os.mkdir(tmp_dir, 0o700)
 
-            task_json = {
-                "id": task_id,
-                "repo": c["gate_repo"],
-                "number": c["number"],
-                "title": c["title"],
-                "body": c["body"],
-                "labels": c["labels"],
-                "base": base,
-                "base_sha": base_sha,
-                "url": c["url"],
-            }
-            task_json_path = os.path.join(tmp_dir, "task.json")
-            fd = os.open(task_json_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
-            with open(fd, "w", encoding="utf-8") as f:
-                json.dump(task_json, f, indent=2)
-                f.write("\n")
-
-            tar_path = os.path.join(tmp_dir, "src.tar")
-            sources.run("git", "-C", clone_path, "archive", "--format=tar", "-o", tar_path, base_sha)
-
-            for path in (task_json_path, tar_path):
-                os.chown(path, -1, gid)
-                os.chmod(path, 0o640)
-            os.chown(tmp_dir, -1, gid)
-            os.chmod(tmp_dir, 0o3770)  # sticky: the agent may add failed.txt, never replace the two files
-            os.replace(tmp_dir, final_dir)
-
-            with store.lock():
-                st = load_state()
-                st.setdefault("tasks", {})[task_id] = {
+                task_json = {
                     "id": task_id,
                     "repo": c["gate_repo"],
-                    "github": c["repo"],
                     "number": c["number"],
                     "title": c["title"],
-                    "state": "running",
-                    "labelled": False,
-                    "commented": False,
+                    "body": c["body"],
+                    "labels": c["labels"],
                     "base": base,
                     "base_sha": base_sha,
-                    "startedAt": store.iso(now),
                     "url": c["url"],
                 }
-                save_state(st)
+                task_json_path = os.path.join(tmp_dir, "task.json")
+                fd = os.open(task_json_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+                with open(fd, "w", encoding="utf-8") as f:
+                    json.dump(task_json, f, indent=2)
+                    f.write("\n")
 
-            picked_results.append({"id": task_id, "repo": c["repo"], "number": c["number"]})
+                tar_path = os.path.join(tmp_dir, "src.tar")
+                sources.run("git", "-C", clone_path, "archive", "--format=tar", "-o", tar_path, base_sha)
 
-            labelled, commented = False, False
-            try:
-                _ensure_lane_labels(c["repo"])
-                sources.run("gh", "issue", "edit", str(c["number"]), "--repo", c["repo"], "--add-label", "building")
-                labelled = True
-            except Exception as e:
-                sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
+                for path in (task_json_path, tar_path):
+                    os.chown(path, -1, gid)
+                    os.chmod(path, 0o640)
+                os.chown(tmp_dir, -1, gid)
+                os.chmod(tmp_dir, 0o3770)  # sticky: the agent may add failed.txt, never replace the two files
+                os.replace(tmp_dir, final_dir)
 
-            try:
-                sources.run("gh", "issue", "comment", str(c["number"]), "--repo", c["repo"], "--body", f"Fix lane started: {task_id}")
-                commented = True
-            except Exception as e:
-                sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
-
-            if labelled or commented:
                 with store.lock():
                     st = load_state()
-                    if task_id in st.get("tasks", {}):
-                        if labelled:
-                            st["tasks"][task_id]["labelled"] = True
-                        if commented:
-                            st["tasks"][task_id]["commented"] = True
-                        save_state(st)
+                    st.setdefault("tasks", {})[task_id] = {
+                        "id": task_id,
+                        "repo": c["gate_repo"],
+                        "github": c["repo"],
+                        "number": c["number"],
+                        "title": c["title"],
+                        "state": "running",
+                        "labelled": False,
+                        "commented": False,
+                        "base": base,
+                        "base_sha": base_sha,
+                        "startedAt": store.iso(now),
+                        "url": c["url"],
+                    }
+                    save_state(st)
 
+                picked_results.append({"id": task_id, "repo": c["repo"], "number": c["number"]})
+
+                labelled, commented = False, False
+                try:
+                    _ensure_lane_labels(c["repo"])
+                    sources.run("gh", "issue", "edit", str(c["number"]), "--repo", c["repo"], "--add-label", "building")
+                    labelled = True
+                except Exception as e:
+                    sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
+
+                try:
+                    sources.run("gh", "issue", "comment", str(c["number"]), "--repo", c["repo"], "--body", f"Fix lane started: {task_id}")
+                    commented = True
+                except Exception as e:
+                    sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
+
+                if labelled or commented:
+                    with store.lock():
+                        st = load_state()
+                        if task_id in st.get("tasks", {}):
+                            if labelled:
+                                st["tasks"][task_id]["labelled"] = True
+                            if commented:
+                                st["tasks"][task_id]["commented"] = True
+                            save_state(st)
+
+        except levels.ActionBlocked as e:
+            if e.level == "ask":
+                asks.append(f"{c['repo']}#{c['number']}: waiting on ask {e.ask_id}")
+            continue
         except Exception as e:
             if os.path.exists(tmp_dir):
                 shutil.rmtree(tmp_dir, ignore_errors=True)
             sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
             continue
 
-    lines = [f"Fix lane started: {p['id']}" for p in picked_results]
+    lines = [f"Fix lane started: {p['id']}" for p in picked_results] + asks
     text = "\n".join(lines) or "no issues to pick"
     return {"dry": False, "picked": picked_results}, text
 
@@ -583,6 +607,32 @@ def read_failed_txt(failed_file):
             pass
 
 
+def _ask_review(thread, repo, number, pr, pr_url, now):
+    """Ask the review thread to run the review loop on the gate's PR, through the send-agent gate. True while it
+    still has to be asked (its ask is open or held): the next collect tries again."""
+    msg_text = (
+        f"factory fixlane: gate PR {pr_url} for {repo}#{number} is open; "
+        "run the review loop on it (post factory/review success on the head, then stop; "
+        "no merge ask for a PR in a product the develop queue merges (live, not the "
+        "factory flow, a PR into develop) or one the daily merge batch lists (factory flow, shadow products, "
+        "merges.repos, a PR into that product's base branch), elsewhere still ask with factory ask); add the money-path lens when "
+        "the PR is labelled needs-human:* or its diff touches payments, payouts, withdrawals, "
+        "fees, wallet, billing, auth or the database."
+    )
+    try:
+        with levels.gate("send-agent", f"fixlane-review:{pr_url}", product=product_of(repo), now=now,
+                         title=f"Review fix PR for {repo}#{number}", context=pr_url):
+            from . import review  # here, not at the top: review imports fixlane
+            pr_num = pr if pr is not None else pr_url.rstrip("/").rsplit("/", 1)[-1]
+            msg_text += review.plan_summary_for_brief(f"{repo}#{pr_num}")
+            # "release" is delivered verbatim to any open session; "autopilot" only reaches
+            # sessions of an opted-in, idle autopilot project, so the review request was dropped.
+            relay.enqueue_message(thread, msg_text, kind="release")
+    except levels.ActionBlocked as e:
+        return e.level != "off"
+    return False
+
+
 def collect(now=None):
     try:
         with fixlane_flock():
@@ -607,6 +657,9 @@ def _collect_locked(now=None):
         github_repo = task.get("github") or task.get("repo")
         number = task.get("number")
         try:
+            if task.get("state") == "pushed" and task.get("reviewPending") and review_thread:
+                _record(task_id, now, reviewPending=_ask_review(review_thread, github_repo, number, task.get("pr"), task["pr_url"], now))
+                continue
             st_state = task.get("state")
             is_running = (st_state == "running")
             is_stuck_timeout = False
@@ -678,22 +731,8 @@ def _collect_locked(now=None):
                     sources.run("gh", "issue", "comment", str(number), "--repo", github_repo, "--body", pr_url)
                     if is_stuck_timeout:
                         sources.run("gh", "issue", "edit", str(number), "--repo", github_repo, "--remove-label", "stuck")
-                    if review_thread:
-                        msg_text = (
-                            f"factory fixlane: gate PR {pr_url} for {github_repo}#{number} is open; "
-                            "run the review loop on it (post factory/review success on the head, then stop; "
-                            "no merge ask for a PR in a product the develop queue merges (live, not the "
-                            "factory flow, a PR into develop) or one the daily merge batch lists (factory flow, shadow products, "
-                            "merges.repos, a PR into that product's base branch), elsewhere still ask with factory ask); add the money-path lens when "
-                            "the PR is labelled needs-human:* or its diff touches payments, payouts, withdrawals, "
-                            "fees, wallet, billing, auth or the database."
-                        )
-                        from . import review  # here, not at the top: review imports fixlane
-                        msg_text += review.plan_summary_for_brief(f"{github_repo}#{pr}")
-                        # "release" is delivered verbatim to any open session; "autopilot" only reaches
-                        # sessions of an opted-in, idle autopilot project, so the review request was dropped.
-                        relay.enqueue_message(review_thread, msg_text, kind="release")
-                    _record(task_id, now, state="pushed", pr=pr, pr_url=pr_url)
+                    pending = bool(review_thread) and _ask_review(review_thread, github_repo, number, pr, pr_url, now)
+                    _record(task_id, now, state="pushed", pr=pr, pr_url=pr_url, reviewPending=pending)
                     collected.append({"id": task_id, "outcome": "pushed", "pr_url": pr_url})
                     continue
                 else:
@@ -855,7 +894,25 @@ def triage():
         return {"sent": False, "errors": repo_errors}, (f"no intake issues read (GitHub errors: {errs})"
                                                          if errs else "no intake issues in lane repos")
     intake.sort(key=lambda x: x["created_at"])
-    relay.enqueue_message(disp, triage_text(intake), kind="release")
+    products = _lane_products(rules)
+    scopes = {i["repo"]: product_of(i["repo"], products) for i in intake}
+    blocked = []
+    with contextlib.ExitStack() as permits:  # one gate per product; a failed send hands every approval back
+        allowed = set()
+        for product in sorted(set(scopes.values()), key=str):
+            try:
+                permits.enter_context(levels.gate(
+                    "send-agent", f"fixlane-triage:{product}", product=product,
+                    title=f"Triage intake issues of {product or 'the fix lane'}", context="The daily intake triage agent."))
+            except levels.ActionBlocked as e:
+                blocked.append(str(e))
+                continue
+            allowed.add(product)
+        intake = [i for i in intake if scopes[i["repo"]] in allowed]
+        if intake:
+            relay.enqueue_message(disp, triage_text(intake), kind="release")
+    if not intake:
+        return {"sent": False, "blocked": blocked}, "; ".join(blocked)
     return {"sent": True, "count": len(intake)}, f"triage asked for {len(intake)} intake issue(s)"
 
 
