@@ -594,6 +594,93 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
   .chart-panel{padding:12px}
 }
 
+/* --- Cost per PR & issue (Usage > Tokens > By PR & issue / Usage > Cost per PR) --- */
+.tok-kpi .lbl{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.badge.pr{color:#c9b4fb;background:rgba(139,92,246,.16)}
+.badge.issue{color:#6fe0ee;background:rgba(2,184,204,.14)}
+.badge.merged{color:var(--lav);background:rgba(139,92,246,.12)}
+.badge.closed{color:var(--green);background:rgba(39,166,68,.12)}
+.badge.builder{color:#a5b4fc;background:rgba(99,102,241,.16)}
+.badge.reviewer{color:#67e8f9;background:rgba(2,184,204,.14)}
+.badge.triage{color:var(--fog);background:var(--wash)}
+.controls-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:16px 0 12px}
+.controls-row .time-pills{margin-left:auto}
+.srch-wrap{position:relative;flex:1 1 200px;max-width:300px;min-width:160px}
+.srch-wrap svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--fog);pointer-events:none}
+.srch-wrap input{width:100%;height:30px;padding:0 28px 0 30px;border-radius:6px;border:1px solid var(--graphite);background:var(--wash2);color:var(--paper);font-size:12.5px;outline:none;font-family:var(--sans)}
+.srch-wrap input:focus{border-color:var(--ash);background:var(--carbon)}
+.srch-wrap input::placeholder{color:var(--ash)}
+.srch-clr{position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--ash);cursor:pointer;padding:2px;display:flex;align-items:center}
+.srch-clr:hover{color:var(--paper)}
+.chk-inline{display:inline-flex;gap:6px;align-items:center;font-size:12px;color:var(--fog);cursor:pointer;user-select:none}
+.chk-inline input{accent-color:var(--lime);width:14px;height:14px;margin:0}
+.proj-strip{display:grid;grid-template-columns:1fr;gap:10px;margin-bottom:16px}
+@media (min-width:850px){.proj-strip{grid-template-columns:repeat(3,1fr)}}
+.proj-card{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:12px 14px;cursor:pointer;text-align:left;border:0;width:100%;transition:box-shadow .12s,background .12s;display:flex;flex-direction:column;gap:8px;min-width:0}
+.proj-card:hover{box-shadow:inset 0 0 0 1px var(--smoke);background:var(--wash2)}
+.proj-card[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--lime);background:rgba(228,242,34,.04)}
+.proj-hd{display:flex;align-items:center;gap:8px;width:100%;flex-wrap:wrap}
+.proj-nm{font:510 13px var(--sans);color:var(--paper);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.proj-cost{margin-left:auto;font:510 15px var(--mono);color:var(--paper)}
+.proj-meta{display:flex;flex-wrap:wrap;gap:6px 12px;font:11.5px var(--mono);color:var(--fog)}
+.proj-split{display:flex;height:5px;border-radius:3px;overflow:hidden;background:var(--graphite);width:100%}
+.proj-split i{display:block;height:100%}
+.proj-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:11.5px;color:var(--ash);width:100%}
+.role-bar{display:flex;height:5px;width:88px;border-radius:3px;overflow:hidden;background:var(--graphite);margin-top:4px}
+.role-bar .b{background:var(--iris)}.role-bar .r{background:var(--teal)}.role-bar .t{background:var(--ash)}
+.mod-list{display:flex;flex-wrap:wrap;gap:4px;align-items:center}
+.mod-chip{display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 6px;border-radius:4px;background:var(--wash2);border:.5px solid var(--graphite);font:11px var(--mono);color:var(--mist);white-space:nowrap}
+.mod-chip i{width:6px;height:6px;border-radius:50%;flex:none}
+.tbl-wrap{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden;margin-bottom:16px}
+.tbl-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:12px 14px 8px;border-bottom:.5px solid var(--graphite)}
+.tbl-head h2{margin:0}
+.tbl-sort-m{display:none;margin-left:auto;gap:6px;align-items:center;font-size:12px;color:var(--fog)}
+.tbl-sort-m select{background:var(--obsidian);color:var(--paper);border:1px solid var(--graphite);border-radius:6px;height:28px;padding:0 8px;font:12px var(--sans)}
+.tbl th.sort-th{padding:0}
+.sort-btn{width:100%;display:inline-flex;align-items:center;gap:4px;padding:8px 10px;background:none;border:0;color:var(--fog);font-size:12px;cursor:pointer;text-align:left;white-space:nowrap}
+.sort-btn.num{justify-content:flex-end}
+.sort-btn:hover{color:var(--paper)}
+.sort-btn[aria-sort]{color:var(--paper);font-weight:510}
+.tbl.pc-tbl tbody tr{cursor:pointer;transition:background .1s}
+.tbl.pc-tbl tbody tr:hover td{background:var(--wash2)}
+.tbl.pc-tbl tbody tr:focus-visible{outline:1.5px solid var(--lime);outline-offset:-2px}
+.tbl.pc-tbl tbody tr.selected td{background:rgba(99,102,241,.08)}
+.tbl.pc-tbl tfoot td{padding:10px;background:var(--obsidian);border-top:1px solid var(--graphite);font-weight:510;color:var(--paper)}
+.item-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.item-title{color:var(--paper);font-weight:510;line-height:1.35;margin-top:3px;overflow-wrap:anywhere}
+.item-sub{font-size:11.5px;color:var(--fog);margin-top:3px;display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.item-sub .branch{font-family:var(--mono);color:var(--ash);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cost-main{font:510 13px var(--mono);color:var(--paper)}
+.cost-eur{font:11px var(--mono);color:var(--ash);margin-top:2px}
+.split-line{font:11.5px var(--mono);color:var(--mist);display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.split-dot{display:inline-block;width:6px;height:6px;border-radius:50%;margin-right:4px}
+.empty-box{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:32px 20px;text-align:center;margin-top:16px}
+.empty-box h3{font-size:15px;color:var(--paper);margin-bottom:6px}
+.empty-box p{font-size:13px;color:var(--fog);max-width:48ch;margin:0 auto 14px}
+.dw-title{font-size:18px;font-weight:510;color:var(--paper);line-height:1.3;margin:8px 0 6px}
+.dw-meta{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:12px;color:var(--fog);align-items:center;margin-bottom:16px}
+.sess-card{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:12px 14px;margin-bottom:8px}
+.sess-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sess-hd .cost{margin-left:auto;font:510 13px var(--mono);color:var(--paper)}
+.sess-sub{font-size:12px;color:var(--fog);margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center}
+.sess-toks{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;padding-top:8px;border-top:.5px solid var(--graphite);font:11.5px var(--mono)}
+.sess-toks .k{color:var(--ash);font-size:10.5px;display:block;font-family:var(--sans)}
+@media (max-width:720px){
+  .controls-row .time-pills{margin-left:0}
+  .srch-wrap{max-width:none;flex:1 1 100%}
+  .tbl-sort-m{display:flex}
+  .tbl.stack.pc-tbl tbody tr{display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:12px 14px;border-bottom:.5px solid var(--graphite)}
+  .tbl.stack.pc-tbl tbody td{border:0;padding:0;min-width:0}
+  .tbl.stack.pc-tbl tbody td.c-item{grid-column:1/2;grid-row:1}
+  .tbl.stack.pc-tbl tbody td.c-cost{grid-column:2/3;grid-row:1;text-align:right}
+  .tbl.stack.pc-tbl tbody td.c-role,.tbl.stack.pc-tbl tbody td.c-models,.tbl.stack.pc-tbl tbody td.c-tok{grid-column:1/-1;text-align:left}
+  .tbl.stack.pc-tbl tfoot tr{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:10px 14px}
+  .tbl.stack.pc-tbl tfoot td{border:0;padding:0}
+  .tbl.stack.pc-tbl tfoot td.hide-m{display:none}
+  .role-bar{width:100%;max-width:220px}
+  .sess-toks{grid-template-columns:repeat(2,1fr)}
+}
+
 /* --- Skills View --- */
 .skills-controls{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0 14px}
 .skills-search{position:relative;flex:1;min-width:180px;max-width:320px}
@@ -2014,6 +2101,16 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
   </div>
   <div class="dw-body" tabindex="-1"><div class="dw-slide" id="boardDwSlide"></div></div>
 </dialog>
+<dialog class="drawer" id="costDrawer" aria-labelledby="costDwTitle">
+  <div class="dw-bar" id="costDwBar"><span class="handle" aria-hidden="true"></span>
+    <button class="icon-btn" type="button" id="costDwPrev" aria-label="Previous item"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2L3.5 6l4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    <button class="icon-btn" type="button" id="costDwNext" aria-label="Next item"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    <span class="crumb" id="costDwTitle"></span>
+    <span class="pos" data-tip="Position in the current PR &amp; issue list." tabindex="0"><span id="costDwPos"></span> <span class="kbd">←</span> <span class="kbd">→</span></span>
+    <button class="icon-btn" type="button" id="costDwClose" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+  </div>
+  <div class="dw-body" id="costDwBody" tabindex="-1"><div class="dw-slide" id="costDwSlide"></div></div>
+</dialog>
 <dialog class="ff-dlg" id="ffDlg" aria-labelledby="ffNewT"></dialog>
 <div class="scrim" id="scrim"></div>
 <aside class="dq-panel" id="panel" inert aria-label="PR details"></aside>
@@ -3195,6 +3292,7 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#ogDrawer")?.cla
 /* ---------- Tokens View ---------- */
 let tokPeriod="7d",showAllTokens=false;
 function viewTokens(prod,sec="by-day"){
+  if(sec==="by-pr")return viewPrCosts();
   const tokWarnings = DATA.tokenWarnings || [];
   const sourcesLoaded = DATA.tokenSourcesLoaded ?? (DATA.tokenHistory?.sourcesLoaded ?? ((DATA.tokenHistory?.["24h"]?.bars || []).some(b => b.total > 0) || (DATA.tokenHistory?.["30d"]?.tot || 0) > 0));
   const h=DATA.tokenHistory?.[tokPeriod]||DATA.tokenHistory?.["7d"]||DATA.tokenHistory?.["24h"]||{tot:0,input:0,output:0,cache:0,cache_write:0,cost:null,byProvider:{},bars:[]};
@@ -3457,6 +3555,617 @@ function viewTokens(prod,sec="by-day"){
       }).join("")}
     </div>
   </div>`;
+}
+
+/* ---------- Cost per PR & issue View ---------- */
+const prCostState = {
+  period: "7d",
+  kindFilter: "all",
+  projectFilter: "all",
+  search: "",
+  dedupeClosedByPr: true,
+  sortKey: "cost",
+  sortDir: "desc",
+  selectedId: null,
+  loading: false,
+  error: null,
+  ignoreTelemetryErr: false
+};
+const PR_MODEL_META = {
+  "claude-opus-4-7":   { label: "Opus 4.7",   color: "var(--iris)" },
+  "claude-opus-4-6":   { label: "Opus 4.6",   color: "var(--lav)" },
+  "claude-opus-4-8":   { label: "Opus 4.8",   color: "var(--iris)" },
+  "claude-opus-5":     { label: "Opus 5",     color: "var(--iris)" },
+  "claude-opus-5-5":   { label: "Opus 5.5",   color: "var(--iris)" },
+  "claude-sonnet-4-6": { label: "Sonnet 4.6", color: "var(--teal)" },
+  "claude-sonnet-5":   { label: "Sonnet 5",   color: "var(--orange)" },
+  "claude-sonnet-5-5": { label: "Sonnet 5.5", color: "var(--teal)" },
+  "claude-haiku-4-5":  { label: "Haiku 4.5",  color: "var(--green)" },
+  "claude-haiku-5-5":  { label: "Haiku 5.5",  color: "var(--green)" },
+  "claude-fable-5":    { label: "Fable 5",    color: "var(--lav)" },
+  "claude-fable-5-1":  { label: "Fable 5.1",  color: "var(--lav)" },
+  "claude-fable-5-2":  { label: "Fable 5.2",  color: "var(--lav)" }
+};
+const prModelMeta = m => PR_MODEL_META[m] || { label: String(m || "unknown").replace(/^(claude|anthropic|opencode|antigravity)\//i, ""), color: "var(--fog)" };
+const prEurRate = () => DATA.prCosts?.summary?.eurUsdRate || DATA.eurUsdRate || 0.92;
+const fmtEur = c => c == null ? "—" : (c * prEurRate()).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " €";
+const prAgeLabel = iso => {
+  if (!iso) return "—";
+  const m = Math.max(0, Math.round(((DATA.builtAt ? new Date(DATA.builtAt) : NOW) - new Date(iso)) / 6e4));
+  return m < 60 ? m + "m ago" : m < 1440 ? Math.floor(m / 60) + "h ago" : Math.floor(m / 1440) + "d ago";
+};
+const prProjKey = r => r.project || "unassigned";
+function prWindowItems(period = prCostState.period) {
+  const rows = DATA.prCosts?.rows;
+  if (!Array.isArray(rows)) return [];
+  const refMs = (DATA.builtAt ? new Date(DATA.builtAt) : NOW).getTime();
+  const winMs = period === "24h" ? 24 * 36e5 : period === "7d" ? 7 * 864e5 : 30 * 864e5;
+  const cutoff = refMs - winMs;
+  return rows.filter(r => r.closedAt && new Date(r.closedAt).getTime() >= cutoff);
+}
+function prCostCount() {
+  if (prCostState.loading || prCostState.error || DATA.prCosts?.error || !Array.isArray(DATA.prCosts?.rows)) return 0;
+  return prWindowItems(prCostState.period).length;
+}
+function prFilteredItems(windowItems) {
+  const q = prCostState.search.trim().toLowerCase();
+  return windowItems.filter(it => {
+    if (prCostState.kindFilter !== "all" && it.kind !== prCostState.kindFilter) return false;
+    if (prCostState.projectFilter !== "all" && prProjKey(it) !== prCostState.projectFilter) return false;
+    if (q) {
+      const models = Object.keys(it.modelUsd || {}).concat((it.sessions || []).map(s => s.model || ""));
+      const hcs = (it.sessions || []).map(s => s.hc || "");
+      const hay = `${it.kind} #${it.number} ${it.repo} ${it.title} ${it.branch || ""} ${models.join(" ")} ${hcs.join(" ")}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+}
+function prSortItems(list) {
+  const dir = prCostState.sortDir === "asc" ? 1 : -1;
+  return list.slice().sort((a, b) => {
+    if (prCostState.sortKey === "cost") {
+      if (Boolean(a.unknown) !== Boolean(b.unknown)) return a.unknown ? 1 : -1;
+      return ((a.totalUsd || 0) - (b.totalUsd || 0)) * dir;
+    }
+    if (prCostState.sortKey === "tokens") {
+      if (Boolean(a.unknown) !== Boolean(b.unknown)) return a.unknown ? 1 : -1;
+      return ((a.tokens?.total || 0) - (b.tokens?.total || 0)) * dir;
+    }
+    if (prCostState.sortKey === "builder") {
+      if (Boolean(a.unknown) !== Boolean(b.unknown)) return a.unknown ? 1 : -1;
+      return ((a.roleUsd?.builder || 0) - (b.roleUsd?.builder || 0)) * dir;
+    }
+    if (prCostState.sortKey === "reviewer") {
+      if (Boolean(a.unknown) !== Boolean(b.unknown)) return a.unknown ? 1 : -1;
+      return ((a.roleUsd?.reviewer || 0) - (b.roleUsd?.reviewer || 0)) * dir;
+    }
+    if (prCostState.sortKey === "item") {
+      return (a.number - b.number) * dir;
+    }
+    return (new Date(a.closedAt || 0) - new Date(b.closedAt || 0)) * dir;
+  });
+}
+function prComputeTotals(list, windowItems) {
+  let cost = 0, tokens = 0, builderCost = 0, reviewerCost = 0, triageCost = 0;
+  let input = 0, output = 0, cacheWrite = 0, cacheRead = 0;
+  let prs = 0, costedPrs = 0, partialPrs = 0, unknownPrs = 0, issues = 0, dedupedIssues = 0, fullPrUsd = 0;
+  const visiblePrKeys = new Set((windowItems || list).filter(x => x.kind === "pr").map(x => `${String(x.repo || "").toLowerCase()}#${x.number}`));
+
+  for (const it of list) {
+    if (it.kind === "pr") {
+      prs += 1;
+      if (it.unknown) unknownPrs += 1;
+      else if (it.partial) partialPrs += 1;
+      else { costedPrs += 1; fullPrUsd += (it.totalUsd || 0); }
+    } else {
+      issues += 1;
+    }
+    const isRedundant = prCostState.dedupeClosedByPr && it.kind === "issue" && it.inclPr && visiblePrKeys.has(String(it.inclPr).toLowerCase());
+    if (isRedundant) {
+      dedupedIssues += 1;
+      continue;
+    }
+    if (!it.unknown) {
+      cost += it.totalUsd || 0;
+      const tk = it.tokens || {};
+      tokens += tk.total || 0;
+      input += tk.in || 0;
+      output += tk.out || 0;
+      cacheWrite += tk.cache_write || 0;
+      cacheRead += tk.cache || 0;
+      const ru = it.roleUsd || {};
+      builderCost += ru.builder || 0;
+      reviewerCost += ru.reviewer || 0;
+      triageCost += ru.triage || 0;
+    }
+  }
+  const avgPr = costedPrs > 0 ? fullPrUsd / costedPrs : null;
+  const promptDenom = input + cacheRead + cacheWrite;
+  const cachePct = promptDenom > 0 ? Math.round((100 * cacheRead) / promptDenom) : 0;
+  return { cost, tokens, builderCost, reviewerCost, triageCost, input, output, cacheWrite, cacheRead, cachePct, prs, costedPrs, partialPrs, unknownPrs, issues, dedupedIssues, avgPr };
+}
+function prProjectCardsData(windowItems) {
+  const pc = DATA.prCosts;
+  const list = Array.isArray(pc?.projects) && pc.projects.length
+    ? pc.projects
+    : [...(DATA.projects || []).map(p => ({ id: p.id, name: p.name || p.id })), ...(windowItems.some(r => !r.project) ? [{ id: "unassigned", name: "Unassigned" }] : [])];
+  const useSummary = prCostState.period === "30d" && prCostState.dedupeClosedByPr && pc?.summary?.truncated;
+  return list.map(p => {
+    const pItems = windowItems.filter(it => prProjKey(it) === p.id);
+    if (useSummary && typeof p.totalUsd === "number") {
+      return {
+        id: p.id,
+        name: p.name || p.id,
+        cost: p.totalUsd || 0,
+        builderCost: p.builderUsd || 0,
+        reviewerCost: p.reviewerUsd || 0,
+        triageCost: p.triageUsd || 0,
+        tokens: p.tokens?.total || 0,
+        prs: p.prCount || 0,
+        issues: p.issueCount || 0,
+        costedPrs: p.costedPrCount || 0,
+        partialPrs: p.partialPrCount || 0,
+        unknownPrs: p.unknownPrCount || 0,
+        avgPr: p.avgUsd ?? null
+      };
+    }
+    const t = prComputeTotals(pItems, windowItems);
+    return { id: p.id, name: p.name || p.id, ...t };
+  }).filter(c => c.id !== "unassigned" || c.prs > 0 || c.issues > 0 || prCostState.projectFilter === "unassigned");
+}
+function renderPrControls(windowItems) {
+  const prCount = windowItems.filter(x => x.kind === "pr" && (prCostState.projectFilter === "all" || prProjKey(x) === prCostState.projectFilter)).length;
+  const issueCount = windowItems.filter(x => x.kind === "issue" && (prCostState.projectFilter === "all" || prProjKey(x) === prCostState.projectFilter)).length;
+  const allCount = prCount + issueCount;
+  return `<div class="controls-row">
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <button type="button" class="pill" data-pc-kind="all" aria-current="${prCostState.kindFilter === "all"}" ${T("Show both merged PRs and closed issues.")}>All <span class="ct">${allCount}</span></button>
+      <button type="button" class="pill" data-pc-kind="pr" aria-current="${prCostState.kindFilter === "pr"}" ${T("Show only merged pull requests.")}>Merged PRs <span class="ct">${prCount}</span></button>
+      <button type="button" class="pill" data-pc-kind="issue" aria-current="${prCostState.kindFilter === "issue"}" ${T("Show only closed issues.")}>Closed issues <span class="ct">${issueCount}</span></button>
+    </div>
+    <div class="srch-wrap">
+      ${ic("search")}
+      <input type="search" id="prCostSearch" placeholder="Filter #PR, title, branch, model…" value="${esc(prCostState.search)}" aria-label="Filter PRs and issues">
+      ${prCostState.search ? `<button type="button" class="srch-clr" id="prCostSearchClr" aria-label="Clear search">${ic("close")}</button>` : ""}
+    </div>
+    <label class="chk-inline" ${T("When a closed issue was fixed by a merged PR in the same list, avoid double-counting its shared sessions in totals.")}>
+      <input type="checkbox" id="prCostDedupe" ${prCostState.dedupeClosedByPr ? "checked" : ""}>
+      <span>Avoid PR/issue double-count</span>
+    </label>
+    <div class="time-pills" role="group" aria-label="Time window">
+      ${["24h", "7d", "30d"].map(p => `<button type="button" class="time-pill" data-pc-period="${p}" aria-current="${prCostState.period === p}" ${T(`Show PRs merged and issues closed in the last ${p.replace("h", " hours").replace("d", " days")}.`)}>${p.replace("h", " h").replace("d", " d")}</button>`).join("")}
+    </div>
+  </div>`;
+}
+function renderPrKpis(items, windowItems) {
+  const pc = DATA.prCosts;
+  const full30 = prCostState.period === "30d" && prCostState.dedupeClosedByPr && prCostState.kindFilter === "all" && prCostState.projectFilter === "all" && !prCostState.search.trim() && pc?.summary?.truncated;
+  const s = pc?.summary || {};
+  const t = full30 ? {
+    cost: s.totalUsd || 0,
+    tokens: s.tokens?.total || 0,
+    builderCost: s.builderUsd || 0,
+    reviewerCost: s.reviewerUsd || 0,
+    triageCost: s.triageUsd || 0,
+    input: s.tokens?.in || 0,
+    output: s.tokens?.out || 0,
+    cacheWrite: s.tokens?.cache_write || 0,
+    cacheRead: s.tokens?.cache || 0,
+    cachePct: ((s.tokens?.in || 0) + (s.tokens?.cache || 0) + (s.tokens?.cache_write || 0)) > 0
+      ? Math.round((100 * (s.tokens?.cache || 0)) / ((s.tokens?.in || 0) + (s.tokens?.cache || 0) + (s.tokens?.cache_write || 0))) : 0,
+    prs: s.prCount || 0,
+    costedPrs: s.costedPrCount || 0,
+    partialPrs: s.partialPrCount || 0,
+    unknownPrs: s.unknownPrCount || 0,
+    issues: s.issueCount || 0,
+    dedupedIssues: s.rolledUpIssueCount || 0,
+    avgPr: s.avgUsd ?? null
+  } : prComputeTotals(items, windowItems);
+  const roleDenom = t.builderCost + t.reviewerCost + t.triageCost;
+  const bPct = roleDenom > 0 ? Math.round((100 * t.builderCost) / roleDenom) : 0;
+  const rPct = roleDenom > 0 ? Math.round((100 * t.reviewerCost) / roleDenom) : 0;
+  const rate = prEurRate();
+  const linkedPrs = t.costedPrs + t.partialPrs;
+  return `<div class="tok-kpis">
+    <div class="tok-kpi">
+      <div class="lbl"><span ${Tf(`Window filter: PRs merged and issues closed in the last ${prCostState.period}.`)}>Shipped work cost (${esc(prCostState.period)})</span> ${estimatedLbl("linked session tokens × documented model price table")}</div>
+      <div class="val" ${Tf("Total estimated USD spend across linked sessions for shipped items in this view.")}>${fmtCost(t.cost)}</div>
+      <div class="sub"><span ${Tf(`Approximate EUR conversion at fixed ${rate} EUR/USD rate.`)}>~ ${fmtEur(t.cost)} at ${rate} FX</span> · <span ${Tf("Merged PRs and closed issues matching the active filter.")}>${t.prs} PRs · ${t.issues} issues${t.dedupedIssues ? ` (${t.dedupedIssues} rolled up)` : ""}</span></div>
+    </div>
+    <div class="tok-kpi">
+      <div class="lbl">Builder vs reviewer split</div>
+      <div class="val"><span ${Tf("Estimated USD cost of builder sessions.")}>${fmtCost(t.builderCost)}</span> <span style="font-size:14px;color:var(--fog)" ${Tf("Estimated USD cost of reviewer sessions.")}>/ ${fmtCost(t.reviewerCost)}</span></div>
+      <div class="sub"><span ${Tf("Share of shipped work cost from builder sessions.")}>${bPct}% builder</span> · <span ${Tf("Share of shipped work cost from reviewer sessions.")}>${rPct}% reviewer</span>${t.triageCost > 0 ? ` · <span ${Tf("Estimated USD cost of standalone triage sessions.")}>${fmtCost(t.triageCost)} triage</span>` : ""}</div>
+    </div>
+    <div class="tok-kpi">
+      <div class="lbl">Avg cost per costed PR</div>
+      <div class="val" ${Tf("Mean USD cost across fully costed merged PRs (excludes partial and cost-unknown PRs).")}>${t.avgPr != null ? fmtCost(t.avgPr) : "—"}</div>
+      <div class="sub"><span ${Tf("Fully costed PRs included in the average out of all merged PRs.")}>${t.costedPrs} of ${t.prs} merged PRs costed</span>${t.partialPrs ? ` · <span ${Tf("PRs with some unpriced or stale-cache sessions (excluded from average).")}>${t.partialPrs} partial</span>` : ""}${t.unknownPrs ? ` · <span ${Tf("PRs with no priced session telemetry.")}>${t.unknownPrs} cost unknown</span>` : (linkedPrs === t.prs && t.prs > 0 && !t.partialPrs ? " · all linked" : "")}</div>
+    </div>
+    <div class="tok-kpi">
+      <div class="lbl" ${Tf("Recorded input, cache write, and output tokens for linked sessions (cache reads excluded from total).")}>Recorded tokens (${esc(prCostState.period)})</div>
+      <div class="val" ${Tf("Total input + cache write + output tokens across linked sessions.")}>${fmtTok(t.tokens)}</div>
+      <div class="sub"><span ${Tf("Uncached input tokens.")}>${fmtTok(t.input)} in</span> · <span ${Tf("Prompt cache write tokens.")}>${fmtTok(t.cacheWrite)} cw</span> · <span ${Tf("Generated output tokens.")}>${fmtTok(t.output)} out</span> · <span ${Tf("Cache read share of prompt tokens.")}>${t.cachePct}% cache hit</span></div>
+    </div>
+  </div>`;
+}
+function renderPrProjectTotals(windowItems) {
+  const cardsData = prProjectCardsData(windowItems);
+  if (!cardsData.length) return "";
+  const cards = cardsData.map(t => {
+    const denom = Math.max(0.0001, t.builderCost + t.reviewerCost + t.triageCost);
+    const bw = (100 * t.builderCost) / denom;
+    const rw = (100 * t.reviewerCost) / denom;
+    const tw = (100 * t.triageCost) / denom;
+    const active = prCostState.projectFilter === t.id;
+    const linkedCount = t.costedPrs + t.partialPrs;
+    const cardTip = `${t.name}: ${fmtCost(t.cost)} across ${t.prs} PR(s) and ${t.issues} issue(s) in ${prCostState.period}. Click to ${active ? "clear filter" : "filter table to this project"}.`;
+    return `<button type="button" class="proj-card" data-pc-proj="${esc(t.id)}" aria-pressed="${active}" ${T(cardTip)}>
+      <div class="proj-hd">
+        <span class="proj-nm">${esc(t.name)}</span>
+        <span class="badge">${t.prs} PR${t.prs === 1 ? "" : "s"} · ${t.issues} iss</span>
+        <span class="proj-cost">${fmtCost(t.cost)}</span>
+      </div>
+      <div class="proj-split" aria-hidden="true">
+        <i style="width:${bw.toFixed(1)}%;background:var(--iris)"></i>
+        <i style="width:${rw.toFixed(1)}%;background:var(--teal)"></i>
+        <i style="width:${tw.toFixed(1)}%;background:var(--ash)"></i>
+      </div>
+      <div class="proj-meta">
+        <span>Build ${fmtCost(t.builderCost)}</span>
+        <span>Review ${fmtCost(t.reviewerCost)}</span>
+        <span>${fmtTok(t.tokens)} tok</span>
+      </div>
+      <div class="proj-foot">
+        <span>${t.avgPr != null ? `Avg ${fmtCost(t.avgPr)} / PR` : "No costed PRs"}</span>
+        <span>${t.unknownPrs ? `<span style="color:var(--orange)">${t.unknownPrs} unknown</span>` : `${linkedCount}/${t.prs} linked`}</span>
+      </div>
+    </button>`;
+  }).join("");
+  return `<div style="display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin-bottom:8px">
+    <h2 style="margin:0"><span ${Tf(`Per-project totals over the last ${prCostState.period}.`)}>Per-project totals (${esc(prCostState.period)})</span> <span class="ct">click to filter</span></h2>
+    ${prCostState.projectFilter !== "all" ? `<button type="button" class="linkbtn" data-pc-proj-clear style="margin-left:auto" ${T("Show items from all projects.")}>Clear project filter (${esc(prCostState.projectFilter)})</button>` : ""}
+  </div>
+  <div class="proj-strip">${cards}</div>`;
+}
+function prSortArrow(key) {
+  if (prCostState.sortKey !== key) return "";
+  return prCostState.sortDir === "desc" ? " ↓" : " ↑";
+}
+function renderPrRoleCell(it) {
+  if (it.unknown) return `<span class="fog" style="font-size:12px" ${Tf("No priced session telemetry linked.")}>—</span>`;
+  const ru = it.roleUsd || {};
+  const b = ru.builder || 0, r = ru.reviewer || 0, tr = ru.triage || 0;
+  const tot = Math.max(0.0001, b + r + tr);
+  const bw = (100 * b) / tot, rw = (100 * r) / tot, tw = (100 * tr) / tot;
+  return `<div class="split-line">
+    <span ${Tf("Builder session spend for this item.")}><i class="split-dot" style="background:var(--iris)"></i>B ${fmtCost(b)}</span>
+    <span ${Tf("Reviewer session spend for this item.")}><i class="split-dot" style="background:var(--teal)"></i>R ${fmtCost(r)}</span>
+    ${tr > 0 ? `<span ${Tf("Triage session spend for this item.")}><i class="split-dot" style="background:var(--ash)"></i>T ${fmtCost(tr)}</span>` : ""}
+  </div>
+  <div class="role-bar" aria-hidden="true">
+    <span class="b" style="width:${bw.toFixed(1)}%"></span>
+    <span class="r" style="width:${rw.toFixed(1)}%"></span>
+    <span class="t" style="width:${tw.toFixed(1)}%"></span>
+  </div>`;
+}
+function renderPrModelsCell(it) {
+  if (it.unknown) return `<span class="badge-unmetered" ${Tf(it.reason || "No linked T3 session.")}>no linked sessions</span>`;
+  const entries = Object.entries(it.modelUsd || {});
+  if (!entries.length) return `<span class="badge-unmetered" ${Tf(it.reason || "No priced model usage.")}>unpriced</span>`;
+  return `<div class="mod-list">
+    ${entries.map(([m, cost]) => {
+      const meta = prModelMeta(m);
+      return `<span class="mod-chip" ${Tf(`${m}: ${fmtCost(cost)} estimated spend.`)}><i style="background:${meta.color}"></i>${esc(meta.label)} <span class="fog">${fmtCost(cost)}</span></span>`;
+    }).join("")}
+  </div>`;
+}
+function renderPrTable(list, windowItems) {
+  const sorted = prSortItems(list);
+  const visiblePrKeys = new Set(windowItems.filter(x => x.kind === "pr").map(x => `${String(x.repo || "").toLowerCase()}#${x.number}`));
+  const t = prComputeTotals(sorted, windowItems);
+  const trunc = DATA.prCosts?.summary?.truncated && prCostState.period === "30d";
+  if (!sorted.length) {
+    return `<div class="box"><p class="fog" style="margin:0;font-size:13px">No items match the current filter. <button type="button" class="linkbtn" id="prCostResetFilters">Reset filters</button></p></div>`;
+  }
+  const rowsHtml = sorted.map(it => {
+    const isSel = prCostState.selectedId === it.id;
+    const kindBadge = it.kind === "pr"
+      ? `<span class="badge pr" ${T(`Merged PR #${it.number} in ${it.repo}.`)}>PR #${it.number}</span>`
+      : `<span class="badge issue" ${T(`Closed issue #${it.number} in ${it.repo}.`)}>Issue #${it.number}</span>`;
+    const stateBadge = it.kind === "pr"
+      ? `<span class="badge merged">${esc(it.state || "Merged")}</span>`
+      : `<span class="badge closed">${esc(it.state || "Closed")}</span>`;
+    const isRolledUp = prCostState.dedupeClosedByPr && it.kind === "issue" && it.inclPr && visiblePrKeys.has(String(it.inclPr).toLowerCase());
+    const closesList = Array.isArray(it.closesIssues) && it.closesIssues.length ? it.closesIssues : [];
+    const linkBadge = closesList.length
+      ? `<span class="fog" ${T(`PR #${it.number} closes issue${closesList.length > 1 ? "s" : ""} ${closesList.map(n => "#" + n).join(", ")}.`)}>closes ${closesList.map(n => "#" + n).join(", ")}</span>`
+      : (it.closedByPr ? `<span class="fog" ${T(`Closed by ${it.closedByPr}${isRolledUp ? "; cost counted in that PR." : "."}`)}>closed by ${esc(it.closedByPr)}${isRolledUp ? " · rolled up" : ""}</span>` : "");
+    const sessCount = (it.sessions || []).length;
+    const costCell = it.unknown
+      ? `<span class="badge-unmetered" ${Tf(it.reason || "No linked T3 session.")}>cost unknown</span>`
+      : `<div class="cost-main" ${Tf(`Total estimated USD cost for this item${it.partial ? " (partial: " + (it.reason || "incomplete telemetry") + ")" : ""}.`)}>${fmtCost(it.totalUsd)}</div><div class="cost-eur" ${Tf(`Approximate EUR cost at ${prEurRate()} FX${isRolledUp ? `; included in ${it.inclPr}` : ""}.`)}>${isRolledUp ? `incl. ${esc(it.inclPr.split("/").pop())} · ` : "~ "}${fmtEur(it.totalUsd)}</div>`;
+    const tok = it.tokens || {};
+    const partialBadge = it.partial ? `<span class="badge-unmetered" ${Tf(`Partial cost: ${it.reason || "incomplete telemetry"}. Excluded from Avg/PR.`)}>partial</span>` : "";
+    const sharedBadge = it.shared ? `<span class="badge" ${Tf("At least one linked session is split across multiple PRs or issues.")}>shared</span>` : "";
+    return `<tr data-pc-id="${esc(it.id)}" tabindex="0" class="${isSel ? "selected" : ""}">
+      <td class="c-item">
+        <div class="item-top">
+          ${kindBadge}
+          ${stateBadge}
+          ${partialBadge}
+          ${sharedBadge}
+          <span class="mono fog" style="font-size:11.5px" ${T(`Repository: ${it.repo}`)}>${esc(it.repo)}</span>
+          <span class="ash mono" style="font-size:11px" ${T(`${it.kind === "pr" ? "Merged" : "Closed"} at ${it.closedAt || "unknown time"}`)}>${esc(prAgeLabel(it.closedAt))}</span>
+        </div>
+        <div class="item-title" ${T("Click to inspect session telemetry and model breakdown.")}>${esc(it.title)}</div>
+        <div class="item-sub">
+          ${it.branch && it.branch !== "—" ? `<span class="branch" ${T(`Head branch: ${it.branch}`)}>${esc(it.branch)}</span>` : ""}
+          ${linkBadge}
+          <span ${T(`${sessCount} linked T3 session${sessCount === 1 ? "" : "s"}.`)}>${sessCount ? `${sessCount} session${sessCount === 1 ? "" : "s"}` : "0 sessions"}</span>
+        </div>
+      </td>
+      <td class="c-role">${renderPrRoleCell(it)}</td>
+      <td class="c-models">${renderPrModelsCell(it)}</td>
+      <td class="c-tok num mono">${it.unknown ? `<span class="fog" ${Tf("No token telemetry recorded.")}>—</span>` : `<span ${Tf("Total input + cache write + output tokens.")}>${fmtTok(tok.total || 0)}</span><div class="cost-eur" ${Tf("Uncached input and generated output tokens.")}>${fmtTok(tok.in || 0)} in · ${fmtTok(tok.out || 0)} out</div>`}</td>
+      <td class="c-cost num">${costCell}</td>
+    </tr>`;
+  }).join("");
+  return `<div class="tbl-wrap">
+    <div class="tbl-head">
+      <h2>Shipped PRs &amp; closed issues <span class="ct" ${Tf("Items matching current window and filters.")}>${sorted.length} item${sorted.length === 1 ? "" : "s"}</span>${trunc ? ` <span class="fog" style="font-size:12px;font-weight:400" ${Tf("List is capped at the 200 newest items; KPI totals cover all items in 30 d.")}>(newest 200 shown)</span>` : ""}</h2>
+      <div class="tbl-sort-m">
+        <label for="prMobileSort">Sort</label>
+        <select id="prMobileSort" ${T("Sort rows by cost, tokens, role spend, or merge/close date.")}>
+          <option value="cost" ${prCostState.sortKey === "cost" ? "selected" : ""}>Cost ($)</option>
+          <option value="tokens" ${prCostState.sortKey === "tokens" ? "selected" : ""}>Tokens</option>
+          <option value="builder" ${prCostState.sortKey === "builder" ? "selected" : ""}>Builder $</option>
+          <option value="reviewer" ${prCostState.sortKey === "reviewer" ? "selected" : ""}>Reviewer $</option>
+          <option value="date" ${prCostState.sortKey === "date" ? "selected" : ""}>Merged / Closed</option>
+        </select>
+      </div>
+    </div>
+    <table class="tbl stack pc-tbl" aria-label="Cost per merged PR and closed issue">
+      <thead>
+        <tr>
+          <th class="sort-th"><button type="button" class="sort-btn" data-pc-sort="item" ${prCostState.sortKey === "item" ? `aria-sort="${prCostState.sortDir === "asc" ? "ascending" : "descending"}"` : ""} ${T("Sort by PR or issue number.")}>PR / Issue${prSortArrow("item")}</button></th>
+          <th class="sort-th"><button type="button" class="sort-btn" data-pc-sort="builder" ${prCostState.sortKey === "builder" ? `aria-sort="${prCostState.sortDir === "asc" ? "ascending" : "descending"}"` : ""} ${T("Sort by builder session cost.")}>Builder / Reviewer${prSortArrow("builder")}</button></th>
+          <th>Models</th>
+          <th class="sort-th"><button type="button" class="sort-btn num" data-pc-sort="tokens" ${prCostState.sortKey === "tokens" ? `aria-sort="${prCostState.sortDir === "asc" ? "ascending" : "descending"}"` : ""} ${T("Sort by total tokens.")}>Tokens${prSortArrow("tokens")}</button></th>
+          <th class="sort-th"><button type="button" class="sort-btn num" data-pc-sort="cost" ${prCostState.sortKey === "cost" ? `aria-sort="${prCostState.sortDir === "asc" ? "ascending" : "descending"}"` : ""} ${T("Sort by total estimated USD cost.")}>Total cost${prSortArrow("cost")}</button></th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+      <tfoot>
+        <tr>
+          <td ${Tf("Visible items and rolled-up issues avoided in totals.")}>Total (${sorted.length} shown${t.dedupedIssues ? ` · ${t.dedupedIssues} PR-linked issue${t.dedupedIssues === 1 ? "" : "s"} rolled up` : ""})</td>
+          <td class="hide-m"><span class="mono" style="font-size:12px" ${Tf("Total builder and reviewer spend for shown rows.")}>B ${fmtCost(t.builderCost)} · R ${fmtCost(t.reviewerCost)}</span></td>
+          <td class="hide-m"><span class="fog" style="font-size:12px" ${Tf("Count of shown PRs with unknown cost.")}>${t.unknownPrs ? `${t.unknownPrs} cost unknown excluded` : "All items linked"}</span></td>
+          <td class="num mono hide-m" ${Tf("Total input + cache write + output tokens for shown rows.")}>${fmtTok(t.tokens)}</td>
+          <td class="num mono" ${Tf("Total estimated USD cost for shown rows.")}>${fmtCost(t.cost)}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>`;
+}
+function renderPrEmptyState() {
+  return `<div class="empty-box">
+    <h3 ${Tf("Active time window has no merged PRs or closed issues.")}>No merged PRs or closed issues in ${esc(prCostState.period)}</h3>
+    <p ${Tf("Selected window and project filter returned zero items.")}>No pull requests were merged and no issues were closed in the selected <span class="mono">${esc(prCostState.period)}</span> window${prCostState.projectFilter !== "all" ? ` for <span class="mono">${esc(prCostState.projectFilter)}</span>` : ""}.</p>
+    <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+      ${prCostState.period !== "30d" ? `<button type="button" class="btn primary" id="prCostExpand30d" ${T("Expand the window to 30 days.")}>Switch to 30 d window</button>` : ""}
+      ${prCostState.projectFilter !== "all" ? `<button type="button" class="btn" data-pc-proj-clear ${T("Clear the project filter.")}>Show all projects</button>` : ""}
+    </div>
+  </div>`;
+}
+function viewPrCosts() {
+  if (prCostState.loading) {
+    return `<div role="status" aria-label="Loading PR and issue costs" style="margin-top:16px">
+      <div class="tok-kpis">${[0, 1, 2, 3].map(() => `<div class="tok-kpi" style="display:grid;place-items:center;min-height:84px">${cellLoader("sm")}</div>`).join("")}</div>
+      ${skelBox("Loading PR and issue costs")}
+    </div>`;
+  }
+  const pc = DATA.prCosts;
+  const tokWarnings = DATA.tokenWarnings || [];
+  const prWarnings = (DATA.warnings || []).filter(w => /^PR(\/issue)? cost/i.test(w));
+  const sourcesLoaded = DATA.tokenSourcesLoaded ?? (DATA.tokenHistory?.sourcesLoaded ?? ((DATA.tokenHistory?.["24h"]?.bars || []).some(b => b.total > 0) || (DATA.tokenHistory?.["30d"]?.tot || 0) > 0));
+  const dataMissing = !pc || !pc.summary || typeof pc.summary.totalUsd !== "number" || !Array.isArray(pc.rows);
+  const hardErr = prCostState.error || pc?.error || dataMissing || (!sourcesLoaded && tokWarnings.length && !prCostState.ignoreTelemetryErr);
+  if (hardErr) {
+    const errTitle = (prCostState.error || pc?.error || dataMissing) ? "PR and issue cost data unavailable" : "token telemetry source unreadable";
+    const errLines = [
+      prCostState.error,
+      pc?.error,
+      ...prWarnings,
+      ...(!sourcesLoaded ? tokWarnings : [])
+    ].filter(Boolean);
+    const desc = errLines.length
+      ? errLines.map(w => esc(w)).join(" · ")
+      : "GitHub merged PRs and closed issues cannot be costed until telemetry or PR cost sources recover.";
+    const canShowCached = !prCostState.error && !pc?.error && !dataMissing && pc.rows.length > 0;
+    return `<div class="err-box" style="margin-top:16px">
+      <div class="err-title">${ic("info")} By PR &amp; issue: ${errTitle}</div>
+      <p class="err-desc" ${Tf("Error details from telemetry or PR history source.")}>${desc}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button type="button" class="btn primary" id="prCostRetry">Retry telemetry scan</button>
+        ${canShowCached ? `<button type="button" class="btn" id="prCostViewCached">View last cached snapshot</button>` : ""}
+      </div>
+    </div>`;
+  }
+  const allWarns = [...new Set([...tokWarnings, ...prWarnings])];
+  const warnBanner = allWarns.length ? `<div class="unmetered-banner" style="border-left-color:var(--orange);margin-top:16px">
+    <div class="unmetered-title">${ic("info")} PR &amp; issue cost warning${allWarns.length > 1 ? "s" : ""}</div>
+    ${allWarns.map(w => `<p class="unmetered-desc" ${Tf("Non-fatal source warning recorded during snapshot build.")}>${esc(w)}</p>`).join("")}
+  </div>` : "";
+  const windowItems = prWindowItems();
+  const projectEmpty = prCostState.projectFilter !== "all" && !windowItems.some(it => prProjKey(it) === prCostState.projectFilter);
+  if (!windowItems.length || projectEmpty) {
+    return `${warnBanner}${renderPrControls(windowItems)}${renderPrEmptyState()}`;
+  }
+  const items = prFilteredItems(windowItems);
+  return `${warnBanner}${renderPrControls(windowItems)}${renderPrKpis(items, windowItems)}${renderPrProjectTotals(windowItems)}${renderPrTable(items, windowItems)}`;
+}
+function prCurrentSortedList() {
+  return prSortItems(prFilteredItems(prWindowItems()));
+}
+function openCostDrawer(id) {
+  const sorted = prCurrentSortedList();
+  const idx = sorted.findIndex(x => x.id === id);
+  const it = idx >= 0 ? sorted[idx] : (DATA.prCosts?.rows || []).find(x => x.id === id);
+  if (!it) return;
+  prCostState.selectedId = it.id;
+  paintCostDrawer(it, idx, sorted.length);
+  const dlg = $("#costDrawer");
+  if (dlg && !dlg.open) dlg.showModal();
+  render();
+}
+function paintCostDrawer(it, idx, totalLen) {
+  const titleEl = $("#costDwTitle");
+  const posEl = $("#costDwPos");
+  const prevEl = $("#costDwPrev");
+  const nextEl = $("#costDwNext");
+  const slideEl = $("#costDwSlide");
+  if (!titleEl || !slideEl) return;
+  titleEl.innerHTML = `<b>${it.kind === "pr" ? "PR" : "Issue"} #${it.number}</b> · ${esc(it.repo)}`;
+  if (posEl) posEl.textContent = idx >= 0 ? `${idx + 1} / ${totalLen}` : "1 / 1";
+  if (prevEl) prevEl.disabled = idx <= 0;
+  if (nextEl) nextEl.disabled = idx < 0 || idx >= totalLen - 1;
+
+  const sessions = it.sessions || [];
+  const byRoleCount = { builder: 0, reviewer: 0, triage: 0 };
+  const byRoleTok = { builder: 0, reviewer: 0, triage: 0 };
+  const byModelTok = {};
+  for (const s of sessions) {
+    const r = byRoleCount[s.role] !== undefined ? s.role : "builder";
+    byRoleCount[r] += 1;
+    byRoleTok[r] += s.tokens?.total || 0;
+    if (s.model) byModelTok[s.model] = (byModelTok[s.model] || 0) + (s.tokens?.total || 0);
+  }
+  const ru = it.roleUsd || {};
+  const roleSummary = it.unknown
+    ? `<p class="fog" style="font-size:12.5px;margin:0">No session telemetry linked.</p>`
+    : ["builder", "reviewer", "triage"]
+        .filter(r => byRoleCount[r] > 0 || (ru[r] || 0) > 0)
+        .map(r => {
+          const cost = ru[r] || 0;
+          const pct = (it.totalUsd || 0) > 0 ? Math.round((100 * cost) / it.totalUsd) : 0;
+          return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:.5px solid var(--graphite);font-size:12.5px">
+            <span class="badge ${r}">${r[0].toUpperCase() + r.slice(1)}</span>
+            <span class="fog" ${Tf(`Linked ${r} sessions.`)}>${byRoleCount[r]} session${byRoleCount[r] === 1 ? "" : "s"}</span>
+            <span class="mono fog" style="margin-left:auto" ${Tf(`Tokens and share of cost for ${r} sessions.`)}>${fmtTok(byRoleTok[r])} tok · ${pct}%</span>
+            <span class="mono" style="color:var(--paper);font-weight:510;min-width:60px;text-align:right" ${Tf(`Total ${r} USD spend.`)}>${fmtCost(cost)}</span>
+          </div>`;
+        }).join("");
+
+  const modelEntries = Object.entries(it.modelUsd || {});
+  const modelSummary = it.unknown || !modelEntries.length
+    ? `<p class="fog" style="font-size:12.5px;margin:0">No priced model usage.</p>`
+    : modelEntries.map(([m, cost]) => {
+        const meta = prModelMeta(m);
+        return `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:.5px solid var(--graphite);font-size:12.5px">
+          <span class="mod-chip" ${Tf(`Model ${m}`)}><i style="background:${meta.color}"></i>${esc(m)}</span>
+          <span class="mono fog" style="margin-left:auto" ${Tf(`Tokens recorded on ${m}.`)}>${fmtTok(byModelTok[m] || 0)}</span>
+          <span class="mono" style="color:var(--paper);font-weight:510;min-width:60px;text-align:right" ${Tf(`USD cost attributed to ${m}.`)}>${fmtCost(cost)}</span>
+        </div>`;
+      }).join("");
+
+  const sessionsHtml = !sessions.length
+    ? `<div class="unmetered-banner" style="margin-top:8px">
+        <div class="unmetered-title">Cost unknown — no linked sessions</div>
+        <p class="unmetered-desc" ${Tf("Reason no session telemetry was linked.")}>${esc(it.reason || "No linked T3 session.")}</p>
+      </div>`
+    : sessions.map(s => {
+        const tk = s.tokens || {};
+        const promptDenom = (tk.in || 0) + (tk.cache || 0) + (tk.cache_write || 0);
+        const cachePct = promptDenom > 0 ? Math.round((100 * (tk.cache || 0)) / promptDenom) : 0;
+        const t3Action = t3Btn(s.thread || s.parentThread, "btn", "Open in T3", s.hc);
+        const costBadge = s.usd != null
+          ? `<span class="cost" ${Tf("Row share of this session's estimated USD spend.")}>${fmtCost(s.usd)}</span>`
+          : `<span class="cost"><span class="badge-unmetered" ${Tf(s.reason || "Unpriced session.")}>${s.noTelemetry ? "no telemetry" : "unpriced"}</span></span>`;
+        return `<div class="sess-card">
+          <div class="sess-hd">
+            <span class="badge mono" style="color:var(--paper)" ${Tf("T3 session handle.")}>${esc(s.hc)}</span>
+            <span class="badge ${esc(s.role || "builder")}">${esc(s.role || "builder")}</span>
+            <span style="color:var(--paper);font-weight:510;font-size:13px">${esc(s.who || "Thread")}</span>
+            <span class="fog" style="font-size:12px" ${T("Provider and primary model.")}>${esc(s.provider || "")}${s.model ? ` · <span class="mono">${esc(s.model)}</span>` : ""}</span>
+            ${costBadge}
+          </div>
+          <div class="sess-sub">
+            <span>Link: <span class="mono" style="color:var(--mist)">${esc(s.linkedBy || "—")}</span></span>
+            ${s.splitOver > 1 ? `<span class="badge" ${Tf(`Session cost split equally across ${s.splitOver} linked items.`)}>1/${s.splitOver} share</span>` : ""}
+            ${s.reason ? `<span style="color:var(--orange)" ${Tf("Partial telemetry or pricing note.")}>${esc(s.reason)}</span>` : ""}
+            ${t3Action ? `<span style="margin-left:auto">${t3Action}</span>` : ""}
+          </div>
+          <div class="sess-toks">
+            <div ${Tf("Uncached input tokens (row share).")}><span class="k">Input</span>${fmtTok(tk.in || 0)}</div>
+            <div ${Tf("Generated output tokens (row share).")}><span class="k">Output</span>${fmtTok(tk.out || 0)}</div>
+            <div ${Tf("Prompt cache write tokens (row share).")}><span class="k">Cache write</span>${fmtTok(tk.cache_write || 0)}</div>
+            <div ${Tf("Prompt cache read tokens and cache hit share.")}><span class="k">Cache read</span>${fmtTok(tk.cache || 0)} <span class="ash">(${cachePct}%)</span></div>
+          </div>
+        </div>`;
+      }).join("");
+
+  const basisTxt = it.unknown
+    ? (it.reason || "No linked T3 session")
+    : `${it.linkedBy ? `Linked via ${it.linkedBy}` : "Linked session telemetry"}${it.shared ? " · includes shared sessions split equally across linked items" : ""}${it.partial && it.reason ? ` · partial (${it.reason})` : ""}`;
+  const closesList = Array.isArray(it.closesIssues) && it.closesIssues.length ? it.closesIssues : [];
+  slideEl.innerHTML = `
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <span class="badge ${it.kind === "pr" ? "pr" : "issue"}">${it.kind === "pr" ? "Merged PR" : "Closed Issue"}</span>
+      <span class="badge ${it.kind === "pr" ? "merged" : "closed"}">${esc(it.state || (it.kind === "pr" ? "Merged" : "Closed"))}</span>
+      ${it.url ? `<a class="mono fog" href="${esc(it.url)}" target="_blank" rel="noopener noreferrer" style="font-size:12px;text-decoration:underline;text-underline-offset:2px" ${T("Open on GitHub.")}>${esc(it.repo)}#${it.number} ↗</a>` : `<span class="mono fog" style="font-size:12px" ${T("Repository and item number.")}>${esc(it.repo)}#${it.number}</span>`}
+      ${it.unknown ? `<span class="badge-unmetered" style="margin-left:auto" ${Tf(it.reason || "No linked sessions.")}>cost unknown</span>` : `<span class="mono" style="margin-left:auto;font-size:16px;font-weight:510;color:var(--paper)" ${Tf("Total estimated USD and EUR cost.")}>${fmtCost(it.totalUsd)} <span class="ash" style="font-size:12px">(~ ${fmtEur(it.totalUsd)})</span></span>`}
+    </div>
+    <h2 class="dw-title" ${T("PR or issue title.")}>${esc(it.title)}</h2>
+    <div class="dw-meta">
+      ${it.branch && it.branch !== "—" ? `<span ${Tf("Head branch name.")}>Branch <span class="mono" style="color:var(--mist)">${esc(it.branch)}</span></span>` : ""}
+      <span ${Tf("Merge or close timestamp (UTC).")}>${it.kind === "pr" ? "Merged" : "Closed"} <span class="mono">${esc((it.closedAt || "").slice(0, 16).replace("T", " "))} UTC</span></span>
+      ${closesList.length ? `<span ${Tf("Issues closed by this PR.")}>Closes <span class="mono" style="color:var(--mist)">${closesList.map(n => "#" + n).join(", ")}</span></span>` : ""}
+      ${it.closedByPr ? `<span ${Tf("Closing PR that rolls up this issue.")}>Closed by <span class="mono" style="color:var(--mist)">${esc(it.closedByPr)}</span></span>` : ""}
+    </div>
+    <div class="banner" style="margin:0 0 14px;font-size:12px;color:var(--fog)" ${T("How sessions were attributed to this item.")}>
+      <b style="color:var(--mist);font-weight:510">Attribution:</b> ${esc(basisTxt)}
+    </div>
+    <div class="bd-two">
+      <div class="box" style="margin:0"><h2>Split by role</h2>${roleSummary}</div>
+      <div class="box" style="margin:0"><h2>Split by model</h2>${modelSummary}</div>
+    </div>
+    <h2 style="margin:4px 0 10px">Sessions behind this ${it.kind === "pr" ? "PR" : "issue"} <span class="ct" ${Tf("Linked sessions attributed to this item.")}>${sessions.length}</span></h2>
+    ${sessionsHtml}
+  `;
+}
+function closeCostDrawer() {
+  const dlg = $("#costDrawer");
+  if (dlg && dlg.open) dlg.close();
+  if (prCostState.selectedId) {
+    prCostState.selectedId = null;
+    render();
+  }
+}
+function syncCostDrawer() {
+  const dlg = $("#costDrawer");
+  if (!dlg) return;
+  const inCostView = route.view === "tokens" && (route.tab === "cost" || route.sec === "by-pr");
+  if (!inCostView || !prCostState.selectedId) {
+    if (dlg.open) dlg.close();
+    prCostState.selectedId = null;
+    return;
+  }
+  const sorted = prCurrentSortedList();
+  const idx = sorted.findIndex(x => x.id === prCostState.selectedId);
+  const it = idx >= 0 ? sorted[idx] : (DATA.prCosts?.rows || []).find(x => x.id === prCostState.selectedId);
+  if (!it) {
+    if (dlg.open) dlg.close();
+    prCostState.selectedId = null;
+    return;
+  }
+  paintCostDrawer(it, idx, sorted.length);
+}
+function stepCostDrawer(delta) {
+  const sorted = prCurrentSortedList();
+  const idx = sorted.findIndex(x => x.id === prCostState.selectedId);
+  if (idx >= 0 && sorted[idx + delta]) openCostDrawer(sorted[idx + delta].id);
 }
 
 /* --- Skills View --- */
@@ -7921,7 +8630,7 @@ const GROUPS={
  projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
  ship:{label:"Ship",icon:"ship",prod:true,tabs:[["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
- usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR","planned"],["metrics","Metrics","prototype"]]},
+ usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
  health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
  settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies","planned",[["levels","Action levels","planned"],["review","Review routing","planned"]]],["coverage","Coverage"]]}
 };
@@ -7980,7 +8689,7 @@ function navView(r){
     case "agents/pm":return "pm";
     case "agents/growth":return "growth";
     case "agents/support":return "support-outputs";
-    case "usage/tokens":case "usage/spend":return "tokens";
+    case "usage/tokens":case "usage/spend":case "usage/cost":return "tokens";
     case "usage/quota":return "quota";
     case "health/jobs":return "jobs";
     case "health/uptime":return "uptime";
@@ -8047,7 +8756,6 @@ function viewWaiting(){
 const STUB_WHAT={
  "projects/sprint/effort":"Dials agent effort per feature, from the per-project split the dispatcher already reads.",
  "projects/suggestions":"What users asked for in the public office, with votes; agents take items from here.",
- "usage/cost":"Cost per merged pull request, by product, from token and quota data.",
  "usage/metrics":"Factory metrics over time: time to green, merge rate, cost per merged pull request, interventions.",
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
@@ -8060,7 +8768,6 @@ const STUB_WHAT={
 const STUB_INFO={
  "projects/sprint/effort":{terms:["effort dial","sprint board","sprint"],protoTerms:["effort dial"],why:"Adjust agents per project against your daily review capacity."},
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
- "usage/cost":{terms:["cost per pr","cost accounting"],protoTerms:["cost per pr"],why:"See which work costs the most before it ships."},
  "usage/metrics":{terms:["metrics","factory metrics"],protoTerms:["factory metrics","metrics"],why:"Know whether the factory is getting faster or just busier."},
  "health/infra":{terms:["infra"],protoTerms:["infra"],why:"Automate routine server checks, restarts, and disk or TLS alerts."},
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
@@ -8345,10 +9052,12 @@ const HOW_TO_READ={
  "agents/support":"Weekly drafts from support chats: content ideas, sales FAQs, battle cards, and help gaps. Filter by status and approve, edit, or discard before anything leaves the factory.",
  "usage/tokens/by-day":"Token totals, input/output/cache split, estimated cost (priced models only), and daily stacked bars by provider. Switch between 24 h, 7 d, and 30 d windows at the top right of the chart.",
  "usage/tokens/by-agent":"Per-session token breakdown (input, output, cache write, cache read with hit %, and estimated cost) for the selected window, sorted by total tokens.",
+ "usage/tokens/by-pr":"Merged PRs and closed issues joined with linked T3 builder and reviewer sessions. Click any row to inspect session telemetry and model pricing. PRs without a linked T3 session show cost unknown.",
  "usage/tokens/sources":"Where token counts are read from (Claude cache, Antigravity protobufs, OpenCode SQLite) and any telemetry warnings or unattributed sessions.",
  "usage/quota/accounts":"Remaining quota per account and model family, plus recent quota errors caught from runs. Green has quota, amber is low, red is out, and grey is unknown; click any cell to override by hand.",
  "usage/quota/dispatcher":"Live simulation of which account and model family the dispatcher would pick next, and why other routes are skipped. Toggle the checkboxes to test Claude-only or private-code constraints.",
  "usage/spend":"Estimated USD and EUR spend for the selected window across projects or agents, plus month-to-date spend against per-product monthly budgets (orange warning at 80%, red dispatch cap at 100%).",
+ "usage/cost":"Merged PRs and closed issues joined with linked T3 builder and reviewer sessions. Click any row to inspect session telemetry and model pricing. PRs without a linked T3 session show cost unknown.",
  "health/jobs":"Scheduled cron jobs, their max age or expected window, last run time, and support digest daily spend vs cap. Amber means late and red means failing.",
  "health/uptime":"Uptime monitors per product from Uptime Kuma, plus recent down and recovery alerts filed to the Inbox. Green is up, red is down, amber is pending, and grey is maintenance.",
  "settings/general/office":"Link to the pixel-art office view served from this factory, when installed.",
@@ -8424,7 +9133,7 @@ function render(){
   const G=GROUPS[route.group],keys=[...Object.keys(DATA.products),"all"];
   const cur=k=>route.product===k?'aria-current="page"':"",waitAll=waitingOnYou("all");
   const badge=waitAll?`<span class="cnt" ${T(waitAll+" item"+(waitAll===1?"":"s")+" waiting on you across all products.")}>${waitAll}</span>`:"";
-  const gtip={inbox:"Everything that waits on you, in one list.",projects:"Projects, board lanes, lifecycle, prototypes, sprint.",ship:"Intake, PRs, release, comms and day 7/30 checks.",agents:"Sessions, roles, skills and the agent lanes.",usage:"Tokens, quota, spend and metrics.",health:"Jobs, uptime, servers and incidents.",settings:"Team, policies, access, office and the Coverage table."};
+  const gtip={inbox:"Everything that waits on you, in one list.",projects:"Projects, board lanes, lifecycle, prototypes, sprint.",ship:"Intake, PRs, release, comms and day 7/30 checks.",agents:"Sessions, roles, skills and the agent lanes.",usage:"Tokens, quota, spend, cost per PR and metrics.",health:"Jobs, uptime, servers and incidents.",settings:"Team, policies, access, office and the Coverage table."};
   $("#side").innerHTML=`<div class="brand"><svg width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>Factory</div>
    ${navGroups().map(k=>`<button class="nav" data-group="${k}" aria-current="${route.group===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="inbox"?badge:""}</button>`).join("")}
    <div class="sp"></div>
@@ -8438,7 +9147,7 @@ function render(){
   $("#subtitle").textContent=td[1]+(sd?` · ${sd[1]}`:"");
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${route.tab===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[2]?" "+MK_TIP[t[2]]:""))}>${t[1]}${t[2]?mkBadge(t[2],true):""}</button>`).join("")}</div></div>`;
   const ss=secsOf(route.group,route.tab);
-  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:""}${s[2]?mkBadge(s[2],true):""}</button>`).join("")}</div>`:"";
+  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:s[0]==="by-pr"&&route.group==="usage"&&route.tab==="tokens"?`<span class="ct">${prCostCount()}</span>`:""}${s[2]?mkBadge(s[2],true):""}</button>`).join("")}</div>`:"";
   const hKey=howKey(route),hOff=hKey?isHowOff(hKey):true,isSp=hKey==="projects/sprint/board";
   const howBanner=(hKey&&!hOff)?`<div class="banner how-banner${isSp?" sprint-how":""}" data-how-key="${esc(hKey)}"><span><b style="color:var(--paper)">How to read this page.</b> ${esc(HOW_TO_READ[hKey])}</span><button class="btn sm" type="button" data-how-off="${esc(hKey)}"${isSp?' data-sprint-how="off"':""} style="margin-left:auto" ${T("Hide this help. You can bring it back from the header link.")}>Got it</button></div>`:"";
   const hBtn=$("#howRestoreBtn");
@@ -8454,7 +9163,7 @@ function render(){
     :route.view==="jobs"?viewJobs()
     :route.view==="uptime"?viewUptime()
     :route.view==="settings"?viewSettingsGeneral(route)
-    :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":(route.sec||"by-day"))
+    :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="prototypes"?viewProtos(effProd)
@@ -8490,7 +9199,7 @@ function render(){
       ob.style.cursor="not-allowed";
     }
   }
-  tick();syncDrawer();syncProtoDrawer();syncApDrawer();syncBoardDrawer();
+  tick();syncDrawer();syncProtoDrawer();syncApDrawer();syncBoardDrawer();syncCostDrawer();
   if(route.view==="automation"&&autoTab==="board"&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
   if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
@@ -8707,10 +9416,17 @@ $("#apConfirmSend").onclick=()=>{const pid=apPendingSend;apPendingSend=null;$("#
 $("#boardDrawer").addEventListener("cancel",e=>{e.preventDefault();closeBoardDrawer()});
 $("#boardDrawer").addEventListener("click",e=>{if(e.target.id==="boardDrawer")closeBoardDrawer()});
 $("#boardDwClose").onclick=closeBoardDrawer;
+$("#costDrawer").addEventListener("cancel",e=>{e.preventDefault();closeCostDrawer()});
+$("#costDrawer").addEventListener("click",e=>{if(e.target.id==="costDrawer")closeCostDrawer()});
+$("#costDwClose").onclick=closeCostDrawer;$("#costDwPrev").onclick=()=>stepCostDrawer(-1);$("#costDwNext").onclick=()=>stepCostDrawer(1);
+document.addEventListener("input",e=>{if(e.target&&e.target.id==="prCostSearch"){const pos=e.target.selectionStart;prCostState.search=e.target.value;render();const el=document.getElementById("prCostSearch");if(el){el.focus();if(pos!=null)try{el.setSelectionRange(pos,pos)}catch{}}}});
+document.addEventListener("change",e=>{if(!e.target)return;if(e.target.id==="prCostDedupe"){prCostState.dedupeClosedByPr=!!e.target.checked;render()}else if(e.target.id==="prMobileSort"){prCostState.sortKey=e.target.value||"cost";prCostState.sortDir="desc";render()}});
 document.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.target.matches?.(".card[data-open]")){location.hash=cardHref(route.product,e.target.dataset.open);return}
   if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("[data-sv-card]")){e.preventDefault();e.target.click();return}
   if(e.key==="Enter"&&e.target.matches?.("[data-popen]")){openProtoDrawer(e.target.dataset.popen,e.target.dataset.pver);return}
+  if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("tr[data-pc-id]")){e.preventDefault();openCostDrawer(e.target.dataset.pcId);return}
+  if($("#costDrawer")?.open&&!/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)){if(e.key==="ArrowRight"){e.preventDefault();stepCostDrawer(1);return}if(e.key==="ArrowLeft"){e.preventDefault();stepCostDrawer(-1);return}}
   if((route.view!=="project"&&!(route.view==="sprint"&&route.id))||/TEXTAREA|INPUT/.test(document.activeElement.tagName))return;if(e.key==="ArrowRight")step(1);if(e.key==="ArrowLeft")step(-1)});
 // inbox keyboard: j/k move, Enter open, 1-4 pick an option, Cmd/Ctrl+Enter save
 let kIdx=-1;
@@ -8732,7 +9448,7 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -8761,6 +9477,17 @@ document.addEventListener("click",e=>{
   const gs=e.target.closest("[data-gsub]");if(gs){if(!navOk())return;showAllTokens=false;location.hash=hrefOf(route.product,route.group,route.tab,gs.dataset.gsub);return}
   if(e.target.closest("#settingsBtn")){location.hash=hrefOf(route.product,"settings","coverage");return}
   const tp=e.target.closest("[data-period]");if(tp){showAllTokens=false;tokPeriod=tp.dataset.period;render();return}
+  const pcKind=e.target.closest("[data-pc-kind]");if(pcKind){prCostState.kindFilter=pcKind.dataset.pcKind;render();return}
+  const pcPeriod=e.target.closest("[data-pc-period]");if(pcPeriod){prCostState.period=pcPeriod.dataset.pcPeriod;render();return}
+  const pcProj=e.target.closest("[data-pc-proj]");if(pcProj){const pid=pcProj.dataset.pcProj;prCostState.projectFilter=prCostState.projectFilter===pid?"all":pid;render();return}
+  if(e.target.closest("[data-pc-proj-clear]")){prCostState.projectFilter="all";render();return}
+  const pcSort=e.target.closest("[data-pc-sort]");if(pcSort){const k=pcSort.dataset.pcSort;if(prCostState.sortKey===k)prCostState.sortDir=prCostState.sortDir==="desc"?"asc":"desc";else{prCostState.sortKey=k;prCostState.sortDir=k==="item"?"asc":"desc";}render();return}
+  if(e.target.closest("#prCostSearchClr")){prCostState.search="";render();$("#prCostSearch")?.focus();return}
+  if(e.target.closest("#prCostResetFilters")){prCostState.kindFilter="all";prCostState.projectFilter="all";prCostState.search="";render();return}
+  if(e.target.closest("#prCostExpand30d")){prCostState.period="30d";render();return}
+  if(e.target.closest("#prCostRetry")){prCostState.error=null;prCostState.ignoreTelemetryErr=false;if(DATA.prCosts&&!DATA.prCosts.error&&DATA.prCosts.summary?.window)render();else location.reload();return}
+  if(e.target.closest("#prCostViewCached")){prCostState.ignoreTelemetryErr=true;render();return}
+  const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
   const tt=e.target.closest("[data-tok-toggle]");if(tt){showAllTokens=!showAllTokens;render();return}
   const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever&&!confirm("Discard your unsaved answer?"))return;openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
