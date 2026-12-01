@@ -2787,6 +2787,31 @@ def explore_apply(a):
     return obj, text
 
 
+# ---------- uptime ----------
+
+def uptime_escalate(a):
+    from . import uptime as uptime_mod
+    rows = uptime_mod.escalate(dry=a.dry_run)
+    if not a.dry_run and any(r.get("sent") for r in rows):
+        try:
+            relay.send_queued()
+        except Exception as e:
+            sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    threshold = uptime_mod.dispatch_after()
+    lines = []
+    for r in rows:
+        if r.get("error"):
+            state = r["error"]
+        elif r.get("sent"):
+            state = "sent"
+        elif a.dry_run and r["minutes"] >= threshold:
+            state = "would send"
+        else:
+            state = f"waiting {r['minutes']} min"
+        lines.append(f"{r['item']}\t{r['monitor']}\t{r['name']}\t{state}")
+    return rows, "\n".join(lines) or "no open uptime items"
+
+
 # ---------- merges (the daily merge batch) ----------
 
 def merges_ask(a):
@@ -3810,6 +3835,10 @@ def parser():
     p = cmd(g, "list", review_list, "list recorded PR reviews, newest last")
     p.add_argument("--repo", help="filter by owner/repo")
     p.add_argument("--pr", type=int, help="filter by PR number")
+
+    g = group("uptime", "Uptime Kuma alerts and escalation")
+    p = cmd(g, "escalate", uptime_escalate, "ask the dispatcher for a read-only diagnostic agent on unanswered down alerts", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print what would be sent; send and write nothing")
 
     cmd(sub, "build", build, "render ~/.factory/site/factory.html")
     cmd(sub, "doctor", doctor, "check every source")

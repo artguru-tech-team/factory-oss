@@ -7749,9 +7749,12 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
   }
   const alerts=Array.isArray(up.alerts)?up.alerts:[];
   const openIds=new Set((DATA.levers||[]).map(l=>l.id));
+  const dispMin=typeof up.dispatchAfter==="number"&&isFinite(up.dispatchAfter)?up.dispatchAfter:10;
   const alertsBody=alerts.length?`<div class="box" style="padding:0;overflow:auto"><table class="tbl stack"><thead><tr><th>Time</th><th>Monitor</th><th>Event</th><th>Inbox</th></tr></thead><tbody>${alerts.map(a=>{
     const [ev,evCss,evTip0]=a.status===0?["Down","color:var(--red);background:rgba(235,87,87,.14)","Uptime Kuma reported the monitor down."]
       :a.status===1?["Recovered","color:var(--green);background:rgba(39,166,68,.12)","Uptime Kuma reported the monitor recovered."]
+      :a.status==="dispatch"?["Agent sent","color:var(--orange);background:rgba(242,153,74,.14)","Diagnostic agent dispatched for an unanswered down item."]
+      :a.status==="report"?["Report asked","color:var(--fog);background:var(--wash)","Asked the diagnostic thread to write and publish the incident report."]
       :["Notice","color:var(--fog);background:var(--wash)","A Kuma message without a heartbeat: its Test button or a certificate warning."];
     const stBadge=`<span class="badge" style="${evCss}" ${Tf(evTip0+(a.msg?" "+a.msg:""))}>${ev}</span>`;
     const when=a.at?`<span class="mono fog" ${Tf("UTC timestamp when the alert webhook arrived.")}>${esc(svWhen(a.at))} (${ago(a.at)} ago)</span>`:"—";
@@ -7759,7 +7762,7 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
     const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="#/all/inbox/waiting" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Inbox > Waiting.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="#/all/inbox/history" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Inbox > History.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
     return `<tr><td>${when}</td><td>${mName}</td><td>${stBadge}</td><td>${itemCell}</td></tr>`;
   }).join("")}</tbody></table></div>`:`<div class="box"><p class="fog" style="font-size:13px;margin:0">No alerts yet.</p></div>`;
-  return top+`<h2>Inbox alerts ${measuredLbl("uptime.jsonl webhook log")}</h2>`+alertsBody;
+  return top+`<h2>Inbox alerts ${measuredLbl("uptime.jsonl webhook log")}</h2><p class="fog" style="font-size:13px;margin:4px 0 10px" ${Tf("Threshold from config uptime.dispatch_after (default 10 min).")}>An agent is dispatched when a down item stays unanswered for ${esc(dispMin)} min</p>`+alertsBody;
 }
 const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V9.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M2.5 9.5l2-4.5h7l2 4.5h-3l-1 1.5H6.5l-1-1.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/>',
  projects:'<rect x="2.5" y="2.5" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="8.9" y="2.5" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="8.9" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="8.9" y="8.9" width="4.6" height="4.6" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/>',

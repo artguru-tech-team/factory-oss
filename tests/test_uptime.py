@@ -3,9 +3,10 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import config, store, uptime
+from factory import assign, config, relay, store, uptime
 
 
 def _kuma_payload(status=0, monitor_id=42, name="Acme Web", msg="502 Bad Gateway",
@@ -306,3 +307,176 @@ class UptimeStatusTest(unittest.TestCase):
         self.assertTrue(st["configured"])
         self.assertIsNotNone(st["error"])
         self.assertEqual(st["groups"], [])
+
+
+class UptimeEscalateTest(unittest.TestCase):
+    NOW = datetime(2026, 11, 30, 12, 20, 0, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        config.set_value("uptime.project", "acme-run")
+        store.save_project({"id": "acme-run", "product": "acme", "name": "Acme run", "kind": "build",
+                            "phases": [{"name": "Run", "total": 1, "merged": 0}]})
+
+    def _file_down(self, at, monitor_id=7, name="Acme API"):
+        with mock.patch.object(store, "now_iso", return_value=store.iso(at)):
+            code, body = uptime.handle_alert(_kuma_payload(status=0, monitor_id=monitor_id, name=name))
+        self.assertEqual(code, 200)
+        return body["item"]
+
+    def test_younger_than_threshold_is_not_sent(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=5))
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp") as m_disp, \
+                mock.patch.object(relay, "enqueue_message") as m_enq:
+            rows = uptime.escalate(now=self.NOW)
+        self.assertEqual(rows, [{"item": iid, "monitor": 7, "name": "Acme API", "minutes": 5, "sent": False, "error": None}])
+        m_disp.assert_not_called()
+        m_enq.assert_not_called()
+        self.assertNotIn("dispatchedAt", store.inbox()["items"][0])
+
+    def test_older_is_sent_once_and_second_escalate_sends_nothing(self):
+        down_at = self.NOW - timedelta(minutes=12)
+        iid = self._file_down(down_at)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "m-1"}) as m_enq:
+            rows1 = uptime.escalate(now=self.NOW)
+            rows2 = uptime.escalate(now=self.NOW + timedelta(minutes=5))
+        self.assertEqual(rows1, [{"item": iid, "monitor": 7, "name": "Acme API", "minutes": 12, "sent": True, "error": None}])
+        self.assertEqual(rows2, [])
+        self.assertEqual(m_enq.call_count, 1)
+        disp, text = m_enq.call_args.args[:2]
+        self.assertEqual(disp, "t-disp")
+        self.assertTrue(text.startswith(
+            'Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled "Outage: Acme API", give it this brief:'
+        ))
+        self.assertIn("Kuma monitor 7", text)
+        self.assertIn(store.iso(down_at), text)
+        self.assertIn(iid, text)
+        self.assertIn("12 minutes", text)
+        self.assertIn("acme-run", text)
+        self.assertIn("read-only", text)
+        self.assertIn("Do NOT restart, roll back, deploy", text)
+        self.assertIn("factory update acme-run", text)
+        self.assertIn("30 minutes", text)
+        self.assertEqual(relay.requested_launches(text), ["Outage: Acme API"])
+        self.assertEqual(store.inbox()["items"][0]["dispatchedAt"], store.iso(self.NOW))
+        dispatch_rows = [r for r in uptime.recent_alerts() if r.get("status") == "dispatch"]
+        self.assertEqual(len(dispatch_rows), 1)
+        self.assertEqual((dispatch_rows[0]["monitor"], dispatch_rows[0]["name"], dispatch_rows[0]["item"]),
+                         (7, "Acme API", iid))
+
+    def test_answered_item_is_not_sent(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=20))
+        store.write("answers.json", {iid: {"choice": "a", "at": store.iso(self.NOW - timedelta(minutes=1))}})
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message") as m_enq:
+            rows = uptime.escalate(now=self.NOW)
+        self.assertEqual(rows, [])
+        m_enq.assert_not_called()
+
+    def test_dispatcher_offline_sends_nothing_and_leaves_no_dispatched_at(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=15))
+        with mock.patch.object(assign, "dispatcher", return_value=None), \
+                mock.patch.object(relay, "enqueue_message") as m_enq:
+            rows = uptime.escalate(now=self.NOW)
+        self.assertEqual(rows, [{"item": iid, "monitor": 7, "name": "Acme API", "minutes": 15,
+                                 "sent": False, "error": "dispatcher offline"}])
+        m_enq.assert_not_called()
+        self.assertNotIn("dispatchedAt", store.inbox()["items"][0])
+
+    def test_enqueue_raising_removes_dispatched_at(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=15))
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", side_effect=RuntimeError("relay down")):
+            rows = uptime.escalate(now=self.NOW)
+        self.assertEqual(rows, [{"item": iid, "monitor": 7, "name": "Acme API", "minutes": 15,
+                                 "sent": False, "error": "relay down"}])
+        self.assertNotIn("dispatchedAt", store.inbox()["items"][0])
+        self.assertFalse(any(r.get("status") == "dispatch" for r in uptime.recent_alerts()))
+
+    def test_dry_run_writes_nothing(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=15))
+        with mock.patch.object(assign, "dispatcher") as m_disp, \
+                mock.patch.object(relay, "enqueue_message") as m_enq:
+            rows = uptime.escalate(now=self.NOW, dry=True)
+        self.assertEqual(rows, [{"item": iid, "monitor": 7, "name": "Acme API", "minutes": 15, "sent": False, "error": None}])
+        m_disp.assert_not_called()
+        m_enq.assert_not_called()
+        self.assertNotIn("dispatchedAt", store.inbox()["items"][0])
+        self.assertFalse(any(r.get("status") == "dispatch" for r in uptime.recent_alerts()))
+
+    def test_config_dispatch_after_honoured_and_invalid_falls_back(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=4))
+        config.set_value("uptime.dispatch_after", "x")
+        self.assertEqual(uptime.dispatch_after(), 10)
+        config.set_value("uptime.dispatch_after", "0", as_json=True)
+        self.assertEqual(uptime.dispatch_after(), 10)
+        config.set_value("uptime.dispatch_after", "true", as_json=True)
+        self.assertEqual(uptime.dispatch_after(), 10)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message") as m_enq:
+            rows = uptime.escalate(now=self.NOW)
+        self.assertEqual(rows[0]["sent"], False)
+        m_enq.assert_not_called()
+
+        config.set_value("uptime.dispatch_after", "3", as_json=True)
+        self.assertEqual(uptime.dispatch_after(), 3)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "m-1"}) as m_enq:
+            rows2 = uptime.escalate(now=self.NOW)
+        self.assertEqual(rows2, [{"item": iid, "monitor": 7, "name": "Acme API", "minutes": 4, "sent": True, "error": None}])
+        self.assertEqual(m_enq.call_count, 1)
+
+    def test_up_on_dispatched_item_enqueues_report_and_logs_row(self):
+        down_at = self.NOW - timedelta(minutes=18)
+        iid = self._file_down(down_at)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "m-1"}):
+            uptime.escalate(now=self.NOW)
+
+        up_at = self.NOW + timedelta(minutes=2)  # total down = 20 min
+        with mock.patch.object(store, "now_iso", return_value=store.iso(up_at)), \
+                mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "m-2"}) as m_enq:
+            code, body = uptime.handle_alert(_kuma_payload(status=1, monitor_id=7, name="Acme API", msg="200 OK"))
+        self.assertEqual((code, body), (200, {"ok": True, "item": iid}))
+        self.assertEqual(m_enq.call_count, 1)
+        disp, text = m_enq.call_args.args[:2]
+        self.assertEqual(disp, "t-disp")
+        self.assertIn(f"Monitor Acme API recovered at {store.iso(up_at)}, down 20 min (inbox item {iid}).", text)
+        self.assertIn('Send the thread titled "Outage: Acme API" this:', text)
+        self.assertIn("incident report", text)
+        self.assertIn("engineering wiki", text)
+        self.assertIn("factory update on acme-run", text)
+        report_rows = [r for r in uptime.recent_alerts() if r.get("status") == "report"]
+        self.assertEqual(len(report_rows), 1)
+        self.assertEqual((report_rows[0]["monitor"], report_rows[0]["name"], report_rows[0]["item"]),
+                         (7, "Acme API", iid))
+
+    def test_up_on_dispatched_item_still_returns_200_when_enqueue_raises(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=15))
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", return_value={"id": "m-1"}):
+            uptime.escalate(now=self.NOW)
+
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err), \
+                mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                mock.patch.object(relay, "enqueue_message", side_effect=RuntimeError("boom")):
+            code, body = uptime.handle_alert(_kuma_payload(status=1, monitor_id=7, name="Acme API", msg="200 OK"))
+        self.assertEqual((code, body), (200, {"ok": True, "item": iid}))
+        self.assertEqual(len(err.getvalue().strip().splitlines()), 1)
+        self.assertFalse(any(r.get("status") == "report" for r in uptime.recent_alerts()))
+
+    def test_up_on_non_dispatched_item_enqueues_nothing(self):
+        iid = self._file_down(self.NOW - timedelta(minutes=2))
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp") as m_disp, \
+                mock.patch.object(relay, "enqueue_message") as m_enq:
+            code, body = uptime.handle_alert(_kuma_payload(status=1, monitor_id=7, name="Acme API", msg="200 OK"))
+        self.assertEqual((code, body), (200, {"ok": True, "item": iid}))
+        m_disp.assert_not_called()
+        m_enq.assert_not_called()
+        self.assertFalse(any(r.get("status") == "report" for r in uptime.recent_alerts()))

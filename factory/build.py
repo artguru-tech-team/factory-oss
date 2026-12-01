@@ -566,7 +566,7 @@ def uptime_data(warnings):
     except Exception as e:
         warnings.append(f"uptime.jsonl: {e}")
         alerts = []
-    return {**st, "alerts": alerts}
+    return {**st, "alerts": alerts, "dispatchAfter": uptime.dispatch_after()}
 
 
 def collect(now=None):
