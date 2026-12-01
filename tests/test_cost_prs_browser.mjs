@@ -218,6 +218,170 @@ async function run() {
       render();
     });
 
+    // 8b. Finding 2: v17 usage cache fixture loads cleanly without warnings
+    const v17Clean = await page.evaluate(() => Boolean(DATA.tokenSourcesLoaded) && !(DATA.tokenWarnings || []).length);
+    ok(v17Clean, "v17 usage cache fixture loads cleanly without warnings");
+
+    // 8c. Finding 3: visiblePrKeys comes from filtered list, so closed issue is not rolled up when its PR is hidden
+    await page.click('[data-pc-kind="issue"]');
+    const iss88Cost = await page.locator('tr[data-pc-id="issue-acme/acme-web-88"] .cost-main').innerText();
+    const iss88Text = await page.locator('tr[data-pc-id="issue-acme/acme-web-88"]').innerText();
+    ok(!iss88Text.includes("rolled up"), "Closed issues filter does not mark Issue #88 as rolled up when PR #142 is hidden");
+    const kpiIssueOnly = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const footIssueOnly = await page.locator("table.pc-tbl tfoot td").last().innerText();
+    ok(kpiIssueOnly !== "$0.00" && kpiIssueOnly === footIssueOnly, `Closed issues filter counts issue cost in KPI & footer (${kpiIssueOnly})`);
+    await page.click('[data-pc-kind="all"]');
+
+    await page.fill("#prCostSearch", "88");
+    ok((await page.locator("tr[data-pc-id]").count()) === 1, "Search '88' filters to Issue #88 only");
+    const search88RowText = await page.locator('tr[data-pc-id="issue-acme/acme-web-88"]').innerText();
+    ok(!search88RowText.includes("rolled up"), "Search '88' does not mark Issue #88 as rolled up when PR #142 is hidden");
+    const kpiSearch88 = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const footSearch88 = await page.locator("table.pc-tbl tfoot td").last().innerText();
+    ok(kpiSearch88 === iss88Cost && footSearch88 === iss88Cost, `Search '88' KPI/footer match Issue #88 row cost (${iss88Cost})`);
+    await page.click("#prCostSearchClr");
+
+    // 8d. Finding 4: footer counts unlinked unknown closed issues as unknown too
+    await page.evaluate(() => {
+      window.__origPrCosts = structuredClone(DATA.prCosts);
+      const refIso = DATA.builtAt || new Date().toISOString();
+      DATA.prCosts.rows.push({
+        id: "issue-acme/acme-web-999",
+        repo: "acme/acme-web",
+        number: 999,
+        kind: "issue",
+        title: "Unlinked closed issue with no telemetry",
+        url: "https://github.com/acme/acme-web/issues/999",
+        branch: "",
+        state: "Closed",
+        project: "acme-web",
+        product: "acme",
+        closedAt: refIso,
+        mergedAt: null,
+        closesIssues: [],
+        closedByPr: null,
+        inclPr: null,
+        rolledUp: false,
+        sessions: [],
+        roleUsd: { builder: 0, reviewer: 0, triage: 0 },
+        modelUsd: {},
+        totalUsd: null,
+        totalEur: null,
+        tokens: { in: 0, out: 0, cache_write: 0, cache: 0, total: 0 },
+        linkedBy: null,
+        unknown: true,
+        shared: false,
+        unpricedSessions: 0,
+        partial: false,
+        reason: "no linked session"
+      });
+      render();
+    });
+    await page.click('[data-pc-kind="issue"]');
+    const footWithUnknownIssue = await page.locator("table.pc-tbl tfoot").innerText();
+    ok(footWithUnknownIssue.includes("1 cost unknown excluded") && !footWithUnknownIssue.includes("All items linked"),
+      `Footer counts unknown closed issue (${footWithUnknownIssue.trim()})`);
+    await page.click('[data-pc-kind="all"]');
+    await page.evaluate(() => {
+      DATA.prCosts = window.__origPrCosts;
+      delete window.__origPrCosts;
+      render();
+    });
+
+    // 8e. Finding 1: shared backend totals condition on truncated 30d data + filter note + outside-slice project
+    await page.evaluate(() => {
+      window.__origPrCosts = structuredClone(DATA.prCosts);
+      DATA.prCosts.summary = {
+        ...DATA.prCosts.summary,
+        truncated: true,
+        totalUsd: 999.99,
+        builderUsd: 700.0,
+        reviewerUsd: 250.0,
+        triageUsd: 49.99,
+        prCount: 250,
+        costedPrCount: 240,
+        partialPrCount: 5,
+        unknownPrCount: 5,
+        issueCount: 30,
+        rolledUpIssueCount: 10,
+        avgUsd: 4.0,
+        tokens: { in: 1000000, out: 500000, cache_write: 200000, cache: 800000, total: 1700000 }
+      };
+      DATA.prCosts.projects = DATA.prCosts.projects.map(p => {
+        if (p.id === "acme-web") return { ...p, totalUsd: 600.0, builderUsd: 450.0, reviewerUsd: 150.0, triageUsd: 0, prCount: 150, issueCount: 20, costedPrCount: 145, partialPrCount: 5, unknownPrCount: 0, avgUsd: 4.14 };
+        if (p.id === "acme-api") return { ...p, totalUsd: 357.49, builderUsd: 220.0, reviewerUsd: 100.0, triageUsd: 37.49, prCount: 95, issueCount: 9, costedPrCount: 90, partialPrCount: 0, unknownPrCount: 5, avgUsd: 3.97 };
+        return { ...p, totalUsd: 42.5, builderUsd: 30.0, reviewerUsd: 0, triageUsd: 12.5, prCount: 5, issueCount: 1, costedPrCount: 5, partialPrCount: 0, unknownPrCount: 0, avgUsd: 8.5 };
+      });
+      DATA.prCosts.rows = DATA.prCosts.rows.filter(r => r.project !== "beta-cli");
+      render();
+    });
+    await page.click('[data-pc-period="30d"]');
+    const kpiTruncUnfiltered = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const footTruncUnfiltered = await page.locator("table.pc-tbl tfoot td").last().innerText();
+    ok(kpiTruncUnfiltered === "$999.99" && footTruncUnfiltered === "$999.99",
+      `Unfiltered truncated 30d uses backend totals in KPI & footer (${kpiTruncUnfiltered} / ${footTruncUnfiltered})`);
+    ok((await page.locator("#prCostTruncNote").count()) === 0, "No filter-slice warning shown when unfiltered 30d uses backend totals");
+
+    await page.click('[data-pc-proj="acme-web"]');
+    ok((await page.locator("#prCostTruncNote").isVisible()), "Filtered truncated 30d shows #prCostTruncNote");
+    const truncNoteText = await page.locator("#prCostTruncNote").innerText();
+    ok(truncNoteText.includes("newest 200 shown, totals cover those only"), `Trunc note text accurate (${truncNoteText})`);
+    const kpiTruncFiltered = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const cardTruncFiltered = await page.locator('[data-pc-proj="acme-web"] .proj-cost').innerText();
+    const footTruncFiltered = await page.locator("table.pc-tbl tfoot td").last().innerText();
+    ok(kpiTruncFiltered !== "$600.00" && kpiTruncFiltered === cardTruncFiltered && kpiTruncFiltered === footTruncFiltered,
+      `Filtered truncated 30d matches KPI, card, and footer from rows (${kpiTruncFiltered} / ${cardTruncFiltered} / ${footTruncFiltered})`);
+
+    await page.click('[data-pc-proj="beta-cli"]');
+    ok((await page.locator(".empty-box").count()) === 0, "Project with backend items outside newest 200 rows does not show empty-window box");
+    const outsideSliceBody = await page.locator("#main").innerText();
+    ok(outsideSliceBody.includes("newest 200 shown, totals cover those only") && !outsideSliceBody.includes("No merged PRs or closed issues in 30d"),
+      "Outside-slice project shows truncation note instead of empty state");
+    await page.click('[data-pc-proj-clear]');
+    await page.evaluate(() => {
+      DATA.prCosts = window.__origPrCosts;
+      delete window.__origPrCosts;
+      render();
+    });
+    await page.click('[data-pc-period="7d"]');
+
+    // 8f. Finding 5: drawer safe URL check, .dw-title overflow-wrap:anywhere, and Split by model token column
+    await page.evaluate(() => {
+      window.__origPrCosts = structuredClone(DATA.prCosts);
+      const pr = DATA.prCosts.rows.find(r => r.id === "pr-acme/acme-web-142");
+      if (pr) {
+        pr.url = "javascript:alert(1)";
+        pr.title = "LongUnbreakableWord_" + "x".repeat(120);
+      }
+      render();
+    });
+    await page.click('tr[data-pc-id="pr-acme/acme-web-142"] td.c-cost');
+    await page.waitForSelector("#costDrawer[open]");
+    ok((await page.locator('#costDrawer a[href^="javascript:"]').count()) === 0, "Drawer blocks unsafe javascript: URL via isSafeHttpUrl");
+    const dwWrapInfo = await page.locator("#costDrawer .dw-title").evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { overflowWrap: cs.overflowWrap, fits: el.scrollWidth <= el.clientWidth + 1 };
+    });
+    ok(dwWrapInfo.overflowWrap === "anywhere" && dwWrapInfo.fits, `.dw-title wraps anywhere (${JSON.stringify(dwWrapInfo)})`);
+    const dwPrimaryText = await page.locator("#costDrawer").innerText();
+    ok(dwPrimaryText.includes("Primary-model tokens"), "Drawer labels model token column as Primary-model tokens without per-model breakdown");
+    await page.evaluate(() => {
+      const pr = DATA.prCosts.rows.find(r => r.id === "pr-acme/acme-web-142");
+      if (pr && pr.sessions && pr.sessions[0]) {
+        pr.sessions = [{ ...pr.sessions[0], modelTokens: { "claude-opus-4-6": 4321, "claude-sonnet-4-6": 987 } }];
+      }
+      syncCostDrawer();
+    });
+    const dwPerModelText = await page.locator("#costDrawer").innerText();
+    ok(!dwPerModelText.includes("Primary-model tokens") && dwPerModelText.includes("4k") && dwPerModelText.includes("987"),
+      "Drawer uses per-model token data when session.modelTokens is present");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => {
+      DATA.prCosts = window.__origPrCosts;
+      delete window.__origPrCosts;
+      render();
+    });
+
     // 9. Mobile 390x844 stacked layout, mobile sort dropdown, zero horizontal overflow
     await page.setViewportSize({ width: 390, height: 844 });
     await page.waitForTimeout(100);

@@ -128,28 +128,31 @@ def seed_usage_cache(cache_path):
     def ms(hours_ago):
         return int((NOW - timedelta(hours=hours_ago)).timestamp() * 1000)
 
+    # v17 row layout: [ms, model, session, input, cache read, cache write, output, reasoning, dedupe key, ..., 1h cache write]
     rows = [
         # s-build-142 (opus)
-        [ms(5), 0, 0, 120000, 18000, 45000, 320000, 0, "m-142b"],
+        [ms(5), 0, 0, 120000, 18000, 45000, 320000, 0, "m-142b", None, 0, None, None, 0],
         # s-rev-142 (sonnet)
-        [ms(4), 1, 1, 60000, 9000, 12000, 110000, 0, "m-142r"],
+        [ms(4), 1, 1, 60000, 9000, 12000, 110000, 0, "m-142r", None, 0, None, None, 0],
         # s-tri-88 (sonnet)
-        [ms(6), 1, 2, 24000, 3200, 4000, 28000, 0, "m-88t"],
+        [ms(6), 1, 2, 24000, 3200, 4000, 28000, 0, "m-88t", None, 0, None, None, 0],
         # s-branch-138 (sonnet)
-        [ms(48), 1, 3, 95000, 14000, 18000, 140000, 0, "m-138b"],
+        [ms(48), 1, 3, 95000, 14000, 18000, 140000, 0, "m-138b", None, 0, None, None, 0],
         # s-tri-91 (sonnet)
-        [ms(72), 1, 4, 18000, 2500, 2000, 15000, 0, "m-91t"],
+        [ms(72), 1, 4, 18000, 2500, 2000, 15000, 0, "m-91t", None, 0, None, None, 0],
         # s-part-131a (opus) — 131b intentionally has no telemetry
-        [ms(96), 0, 5, 85000, 11000, 20000, 180000, 0, "m-131a"],
+        [ms(96), 0, 5, 85000, 11000, 20000, 180000, 0, "m-131a", None, 0, None, None, 0],
         # s-shared-118 (sonnet, 12 days ago — 30d window only)
-        [ms(280), 1, 6, 70000, 10000, 8000, 90000, 0, "m-118s"],
+        [ms(280), 1, 6, 70000, 10000, 8000, 90000, 0, "m-118s", None, 0, None, None, 0],
     ]
     data = {
-        "version": 9,
+        "version": 17,
         "scannedAt": ago(minutes=1),
+        "sources": {},
+        "coveredSince": {},
         "sessions": sessions,
         "models": models,
-        "files": {"claude-sess-1": {"p": "claude", "r": rows}},
+        "files": {"claude-sess-1": {"s": 100, "m": 1.5, "p": "claude", "r": rows, "t": [], "mr": 0, "o": 100, "gl": 64, "gh": 1, "cs": None}},
     }
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(data, f)
