@@ -217,13 +217,14 @@ def load_projections(con, include_gone=False, with_runs=True):
         session = _json_dict(payload)
         ref = session.get("nativeThreadRef")
         nid = ref.get("nativeId") if isinstance(ref, dict) else None
-        if nid:
+        if isinstance(nid, str) and nid:
             native_driver.setdefault(nid, driver)
             seen = session.get("updatedAt") or session.get("createdAt") or ""
             if isinstance(seen, str):
                 native_seen[nid] = max(native_seen.get(nid, ""), seen)
-            native_by_tid.setdefault(tid, []).append(nid)
-            tid_by_native.setdefault(nid, tid)
+            if nid not in native_by_tid.get(tid, ()):  # a duplicate row must not double-count
+                native_by_tid.setdefault(tid, []).append(nid)
+                tid_by_native.setdefault(nid, tid)
 
     session_model, ps_driver = {}, {}
     for tid, model, driver, _ in con.execute(
