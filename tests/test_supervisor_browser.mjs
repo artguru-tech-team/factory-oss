@@ -174,8 +174,8 @@ try {
       await route.continue();
     });
     await page.evaluate(() => { DATA.supervisor = null; loadSupervisorFromServer(); });
-    await page.waitForSelector("#main .skel-box[aria-label='Loading supervisor']");
-    check(await page.locator("#main .skel-box[aria-label='Loading supervisor']").isVisible(), `${w}: loading skeleton shown while first GET is in flight`);
+    await page.waitForSelector("#main [role=status][aria-label='Loading supervisor']");
+    check(await page.locator("#main [role=status][aria-label='Loading supervisor']").isVisible(), `${w}: loading skeleton shown while first GET is in flight`);
     releaseGet();
     await page.waitForSelector("[data-sv-live]");
 

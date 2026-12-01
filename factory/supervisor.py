@@ -559,6 +559,7 @@ def check_stuck_sessions(ctx):
             f"silent {mins} min while running; recommendation: relaunch on another account",
             action,
         ))
+    return out
 
 
 def check_budgets(ctx):
