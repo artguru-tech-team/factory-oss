@@ -27,10 +27,38 @@ def _pr(number=42, title="Test PR", body="", labels=None, files=None, comments=N
         "body": body,
         "headRefOid": sha,
         "headRefName": f"feat/pr-{number}",
+        "baseRefName": "main",
+        "isCrossRepository": False,
         "labels": [{"name": l} for l in (labels or [])],
         "files": [{"path": f} for f in (files or [])],
         "comments": [{"body": c} for c in (comments or [])],
     }
+
+
+def _brief(text, author="MEMBER"):
+    return {"body": f"### BRIEF.md\n{text}", "authorAssociation": author}
+
+
+def _linked(*numbers):
+    nodes = [{"number": n, "repository": {"nameWithOwner": "acme/app"}} for n in numbers]
+    refs = {"totalCount": len(nodes), "nodes": nodes}
+    return {"data": {"repository": {"pullRequest": {"closingIssuesReferences": refs}}}}
+
+
+def _gh(pr, *issues, linked=()):
+    """A gh_json stand-in: the PR view, its REST file list in pages of 100, its linked issues, then
+    the issue views in call order."""
+    queue = list(issues)
+
+    def call(*args):
+        if args[:2] == ("api", "graphql"):
+            return _linked(*linked)
+        if args[0] == "api":
+            page = int(args[1].rsplit("=", 1)[1])
+            return [{"filename": f["path"]} for f in pr["files"]][(page - 1) * 100:page * 100]
+        return dict(pr) if args[0] == "pr" else queue.pop(0)
+
+    return call
 
 
 class ReviewRoutingTest(unittest.TestCase):
@@ -170,7 +198,7 @@ class ReviewRoutingTest(unittest.TestCase):
             "labels": [],
             "comments": [],
         }
-        with mock.patch.object(sources, "gh_json", side_effect=[pr_with_mig, issue]):
+        with mock.patch.object(sources, "gh_json", side_effect=_gh(pr_with_mig, issue)):
             p = review.plan("acme/auth#209")
         self.assertEqual(p["triage_risk"], "high")
         self.assertEqual(p["effective_tier"], "high")
@@ -179,8 +207,9 @@ class ReviewRoutingTest(unittest.TestCase):
         self.assertTrue(any("auth: tokens/jwks.ts" in w for w in p["why"]))
         self.assertTrue(any("triage Area: auth" in w for w in p["why"]))
 
-        # Docs brief maps to low
-        docs_pr = _pr(12, body="Kind: docs\nArea: none\nLevel: L2\n", files=["docs/README.md"])
+        # a team member's docs brief maps to low
+        docs_pr = _pr(12, files=["docs/README.md"])
+        docs_pr["comments"] = [_brief("Kind: docs\nArea: none\nLevel: L2\n")]
         p_docs = review.plan("example/docs#12", pr_data=docs_pr)
         self.assertEqual(p_docs["triage_risk"], "low")
 
@@ -256,7 +285,8 @@ class ReviewRoutingTest(unittest.TestCase):
         review.routing_set("low", lenses="simplify,spec", rounds=1)
         pr_low = _pr(77, labels=["risk:low"], files=["docs/guide.md"])
         rec = {"id": "f1", "idea": "Add routing", "repo": "acme/docs", "project": "p1", "product": "prod", "pr": 77}
-        with mock.patch.object(feature, "_gh", return_value=json.dumps(pr_low)):
+        gh = _gh(pr_low)
+        with mock.patch.object(feature, "_gh", side_effect=lambda *a: json.dumps(gh(*a))):
             brief = feature._review_brief(rec)
         self.assertIn("Review plan (low, max 1 rounds", brief)
         self.assertIn("spec (opus)", brief)
@@ -340,7 +370,7 @@ class ReviewRoutingTest(unittest.TestCase):
 
         # the PR reads but its closing issue does not: same lock
         pr = _pr(4, body="Closes #2", labels=["risk:low"], files=["a.py"])
-        with mock.patch.object(sources, "gh_json", side_effect=[pr, down]):
+        with mock.patch.object(sources, "gh_json", side_effect=[pr, [{"filename": "a.py"}], _linked(), down]):
             p = review.plan("acme/app#4")
         self.assert_full_loop(p)
         self.assertEqual(p["sha"], VALID_SHA)
@@ -419,6 +449,57 @@ class ReviewRoutingTest(unittest.TestCase):
         p = review.plan("acme/app#9", pr_data=_pr(9, body="Risk: low"))
         self.assertEqual(p["triage_risk"], "unknown")
 
+    def test_free_text_only_raises_the_risk(self):
+        def tier(pr, *issues):
+            with mock.patch.object(sources, "gh_json", side_effect=_gh(pr, *issues)):
+                return review.plan("acme/app#3")["effective_tier"]
+
+        docs = "Kind: docs\nArea: docs"
+        self.assertEqual(tier(_pr(3, body=docs, comments=[docs])), "high")
+        outsider = dict(_pr(3), comments=[_brief(docs, author="NONE")])
+        self.assertEqual(tier(outsider), "high")
+        self.assertEqual(tier(_pr(3, labels=["risk:low"], comments=["Area: money"])), "money")
+        self.assertEqual(tier(_pr(3, labels=["risk:low"], comments=["Area: auth"])), "high")
+        self.assertEqual(tier(_pr(3, labels=["risk:low"], comments=[docs])), "low")
+
+        # a linked issue lowers only from this repo, on a PR that is not from a fork
+        low = {"labels": [{"name": "risk:low"}], "body": "", "comments": [_brief(docs)]}
+        self.assertEqual(tier(_pr(3, body="Closes #1"), low), "low")
+        self.assertEqual(tier(_pr(3, body="Closes other/repo#1"), low), "high")
+        self.assertEqual(tier(dict(_pr(3, body="Closes #1"), isCrossRepository=True), low), "high")
+        # an issue body is anyone's text
+        self.assertEqual(tier(_pr(3, body="Closes #1"), {"labels": [], "body": docs, "comments": []}), "high")
+
+    def test_sidebar_linked_issue_is_read_and_only_raises(self):
+        for label, tier in (("needs-human:money", "money"), ("risk:low", "high")):
+            issue = {"labels": [{"name": label}], "body": "", "comments": []}
+            with mock.patch.object(sources, "gh_json", side_effect=_gh(_pr(3), issue, linked=[7])):
+                self.assertEqual(review.plan("acme/app#3")["effective_tier"], tier)
+
+    def test_renamed_file_is_checked_by_its_old_path(self):
+        pr = dict(_pr(3, labels=["risk:low"]), changedFiles=1,
+                  files=[{"filename": "lib/util.py", "previous_filename": "payouts/send.py"}])
+        view = {k: v for k, v in pr.items() if k != "files"}
+        with mock.patch.object(sources, "gh_json", side_effect=[view, pr["files"], _linked()]):
+            p = review.plan("acme/app#3")
+        self.assert_full_loop(p)
+        self.assertIn("money path: payouts/send.py", p["why"])
+        self.assertFalse(any("incomplete" in w for w in p["why"]))
+
+    def test_file_list_is_read_past_100(self):
+        paths = [f"docs/{i}.md" for i in range(150)] + ["payouts/send.py"]
+        pr = dict(_pr(3, labels=["risk:low"], files=paths), changedFiles=151)
+        with mock.patch.object(sources, "gh_json", side_effect=_gh(pr)):
+            p = review.plan("acme/app#3")
+        self.assertIn("money path: payouts/send.py", p["why"])
+        self.assertFalse(any("incomplete" in w for w in p["why"]))
+
+    def test_non_mainline_base_needs_at_least_high(self):
+        pr = dict(_pr(3, labels=["risk:low"]), baseRefName="feat/stack")
+        p = review.plan("acme/app#3", pr_data=pr)
+        self.assertEqual(p["effective_tier"], "high")
+        self.assertIn("base branch feat/stack: raised to high", p["why"])
+
     def test_cli_routing_plan_and_override(self):
         # routing list
         code, out, err = cli_run("review", "routing", "--json")
@@ -451,7 +532,7 @@ class ReviewRoutingTest(unittest.TestCase):
 
         # plan CLI (unknown risk -> high plan)
         untriaged = _pr(51, files=["exports/tenants.ts"])
-        with mock.patch.object(sources, "gh_json", return_value=untriaged):
+        with mock.patch.object(sources, "gh_json", side_effect=_gh(untriaged)):
             code, out, err = cli_run("review", "plan", "example/admin#51")
         self.assertEqual(code, 0, err)
         self.assertIn("unknown risk: high plan", out)
@@ -462,7 +543,7 @@ class ReviewRoutingTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("-> low (copy only)", out)
 
-        with mock.patch.object(sources, "gh_json", return_value=untriaged):
+        with mock.patch.object(sources, "gh_json", side_effect=_gh(untriaged)):
             code, out, err = cli_run("review", "plan", "example/admin#51", "--json")
         self.assertEqual(code, 0, err)
         p_json = json.loads(out)
@@ -493,7 +574,7 @@ class FixlaneDispatchTest(FixLaneTestBase):
             "commented": True, "startedAt": "2026-11-04T10:00:00Z"}}})
         with open(os.path.join(self.spool_dir, "out", "push", "t1.json.result.json"), "w", encoding="utf-8") as f:
             json.dump({"pushed": True, "pr": 99, "head_sha": "sha_head_123"}, f)
-        with mock.patch.object(sources, "gh_json", return_value=_pr(99, files=["payouts/a.py"])):
+        with mock.patch.object(sources, "gh_json", side_effect=_gh(_pr(99, files=["payouts/a.py"]))):
             fixlane.collect(now=NOW)
         text = relay.load_outbox()[0]["text"]
         self.assertIn("Review plan (money [MONEY LOCKED]", text)

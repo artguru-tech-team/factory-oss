@@ -33,12 +33,23 @@ AREA_RISK = {"money": "money", "auth": "high", "database": "high", "db": "high",
 KIND_RISK = {"fix": "medium", "refactor": "medium", "deps": "medium", "feature": "medium",
              "docs": "low", "copy": "low"}
 
+# Authors whose BRIEF.md comment may lower the risk; any other text can only raise it.
+TEAM_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+_BRIEF_HEADING_RE = re.compile(r"^### BRIEF\.md\s*$", re.MULTILINE)
+# ponytail: fixed names; a PR into any other base gets at least high. Make it config if a repo's
+# mainline is called something else.
+MAINLINE_BASES = ("main", "master", "develop")
+
 # GitHub's closing keywords before #N, owner/repo#N or an issue URL
 _CLOSING_ISSUE_RE = re.compile(
     r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)"
     r"(?:(?:https://github\.com/)?([\w.-]+/[\w.-]+)(?:#|/issues/)|#)([1-9][0-9]*)\b")
 _FIELD_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(Kind|Area|Level)[ \t]*:[ \t]*(.+?)\s*$",
                             re.IGNORECASE | re.MULTILINE)
+_LINKED_QUERY = (
+    "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
+    "closingIssuesReferences(first:100){totalCount nodes{number repository{nameWithOwner}}}}}}"
+)
 VERDICTS = ("clean", "not-clean")
 AXES = ("standards", "spec")
 SEVERITIES = ("blocker", "important", "nit")
@@ -500,6 +511,44 @@ def _gh_view(gh, kind, repo, number, fields):
     return data
 
 
+def _pr_files(gh, repo, pr):
+    """The PR's files from the REST list, which alone names a renamed file's old path. GitHub stops at
+    3000; plan() locks a PR whose changedFiles is higher than what came back."""
+    out = []
+    for page in range(1, 31):
+        batch = gh("api", f"repos/{repo}/pulls/{pr}/files?per_page=100&page={page}")
+        if not isinstance(batch, list):
+            raise FactoryError(f"gh file list of {repo}#{pr} returned no list")
+        out += batch
+        if len(batch) < 100:
+            break
+    return out
+
+
+def _linked_issues(gh, repo, pr):
+    """(repo, number) of every issue GitHub will close with the PR, sidebar links included."""
+    owner, _, name = repo.partition("/")
+    data = gh("api", "graphql", "-f", f"query={_LINKED_QUERY}", "-f", f"o={owner}", "-f", f"n={name}",
+              "-F", f"p={pr}")
+    refs = data["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
+    if refs["totalCount"] > len(refs["nodes"]):
+        raise FactoryError(f"{repo}#{pr} links more issues than one page holds")
+    return [(n["repository"]["nameWithOwner"], str(n["number"])) for n in refs["nodes"]]
+
+
+def _item_signals(item, trusted):
+    """(tier, reason, may_lower) for a PR or issue. Only labels and a team member's BRIEF.md comment
+    may lower the risk, and only on a trusted item; bodies and other comments can only raise it."""
+    out = [(*s, trusted) for s in _label_signals(board._labels(item))]
+    out += [(*s, False) for s in _brief_signals(item.get("body"))]
+    for comment in item.get("comments") or []:
+        text = comment.get("body") or ""
+        brief = (trusted and comment.get("authorAssociation") in TEAM_ASSOCIATIONS
+                 and bool(_BRIEF_HEADING_RE.search(text)))
+        out += [(*s, brief) for s in _brief_signals(text)]
+    return out
+
+
 def _route_for_model(model):
     """The first open route for model per `factory quota route`, or None. Review code is private, so
     never a free model."""
@@ -515,25 +564,42 @@ def _route_for_model(model):
 
 def plan(target, pr_data=None, gh_json=None):
     """Compute the risk-routed review plan for '<owner/repo>#<pr>'. Whatever cannot be checked
-    (gh, the closing issues, the full file list, fixlane.rules) locks the PR to the money plan."""
+    (gh, the closing issues, the full file list, fixlane.rules) locks the PR to the money plan.
+    A closed issue can lower the risk only when the PR body names it, it is in this repo and the PR
+    is not from a fork: otherwise whoever wrote the PR body picks the issue."""
     repo, pr = parse_repo_pr(target)
     gh = gh_json or sources.gh_json
-    locks, items, gh_error = [], [], None
+    locks, items, linked, gh_error = [], [], [], None
     try:
         if pr_data is None:
-            pr_data = _gh_view(gh, "pr", repo, pr, "body,headRefOid,labels,files,changedFiles,comments")
-        items.append(pr_data)
-        for other, number in dict.fromkeys(_CLOSING_ISSUE_RE.findall(pr_data.get("body") or "")):
-            items.append(_gh_view(gh, "issue", other or repo, number, "body,labels,comments"))
+            pr_data = _gh_view(gh, "pr", repo, pr, "body,headRefOid,baseRefName,isCrossRepository,"
+                                                   "labels,changedFiles,comments")
+            items.append((pr_data, True))
+            pr_data["files"] = _pr_files(gh, repo, pr)
+            linked = _linked_issues(gh, repo, pr)
+        else:
+            items.append((pr_data, True))
+        own = pr_data.get("isCrossRepository") is False
+        refs = {}
+        for other, number in _CLOSING_ISSUE_RE.findall(pr_data.get("body") or ""):
+            other = other or repo
+            refs.setdefault((other.lower(), number), (other, own and other.lower() == repo.lower()))
+        for other, number in linked:  # not named in the body: can only raise
+            refs.setdefault((other.lower(), number), (other, False))
+        for (_, number), (other, trusted) in refs.items():
+            items.append((_gh_view(gh, "issue", other, number, "body,labels,comments"), trusted))
     except Exception as e:
         gh_error = board._err(e)
         locks.append(f"gh unreachable: {gh_error}")
         pr_data = pr_data or {}
 
-    files = [f["path"] for f in pr_data.get("files") or [] if f.get("path")]
+    entries = pr_data.get("files") or []
+    # both ends of a rename: moving a money file to a neutral name still touches it
+    files = [path for f in entries
+             for path in (f.get("filename") or f.get("path"), f.get("previous_filename")) if path]
     changed = pr_data.get("changedFiles")
-    if isinstance(changed, int) and changed > len(files):  # gh lists at most 100 files
-        locks.append(f"file list incomplete ({len(files)} of {changed}): full loop")
+    if isinstance(changed, int) and changed > len(entries):
+        locks.append(f"file list incomplete ({len(entries)} of {changed}): full loop")
     try:
         human = _human_globs(repo)
     except Exception:
@@ -541,17 +607,19 @@ def plan(target, pr_data=None, gh_json=None):
         locks.append("fixlane.rules unreadable: full loop")
     paths = _inspect_files(files, human)
 
-    signals = []
-    for item in items:
-        signals += _label_signals(board._labels(item))
-        for text in [item.get("body"), *(c.get("body") for c in item.get("comments") or [])]:
-            signals += _brief_signals(text)
-    triage_risk = max((tier for tier, _ in signals), key=TIER_RANK.get, default="unknown")
+    signals = [s for item, trusted in items for s in _item_signals(item, trusted)]
+    triage_risk = max((tier for tier, _, _ in signals), key=TIER_RANK.get, default="unknown")
+    if (not any(may_lower for _, _, may_lower in signals)
+            and TIER_RANK.get(triage_risk, 0) < TIER_RANK["high"]):
+        triage_risk = "unknown"  # free text alone never goes under the untriaged plan
 
     ovr = get_override(repo, pr)
     wanted = ovr["tier"] if ovr else ("high" if triage_risk == "unknown" else triage_risk)
     money_locked = bool(locks) or triage_risk == "money" or bool(paths["money"])
-    sensitive = bool(paths["migration"] or paths["auth"])
+    base = pr_data.get("baseRefName")
+    # a stacked PR's file list hides what its base branch carries, and a retarget keeps the head SHA
+    odd_base = base not in MAINLINE_BASES
+    sensitive = bool(paths["migration"] or paths["auth"] or odd_base)
     if money_locked:
         eff_tier = "money"
     elif sensitive:
@@ -568,16 +636,17 @@ def plan(target, pr_data=None, gh_json=None):
     elif triage_risk == "unknown":
         why.append("unknown risk")
     why += locks
-    why += [reason for _, reason in signals]
+    why += [reason if may_lower else f"{reason} (can only raise)" for _, reason, may_lower in signals]
     why += [f"money path: {f}" for f in paths["money"]]
     why += [f"migration: {f}" for f in paths["migration"]]
     why += [f"auth: {f}" for f in paths["auth"]]
+    floor = "migration or auth path" if paths["migration"] or paths["auth"] else f"base branch {base}"
     if sensitive and not money_locked and TIER_RANK[wanted] < TIER_RANK["high"]:
-        why.append("migration or auth path: raised to high")
+        why.append(f"{floor}: raised to high")
     if money_locked:
         why.append(f"money lock: all lenses, min {MONEY_MIN_ROUNDS} rounds")
     if override_blocked:
-        blocker = "money lock" if money_locked else "migration or auth path"
+        blocker = "money lock" if money_locked else floor
         why.append(f"override to {ovr['tier']} blocked by {blocker} ({ovr.get('why', '')})")
     elif overridden:
         why.append(f"override: {ovr['tier']} ({ovr.get('why', '')})")
