@@ -333,6 +333,12 @@ def validate_verdict(raw_text, issues, repo=None):
     return data, []
 
 
+def human_globs(repo, rules):
+    """The ``human`` entry (area -> path globs) of repo's fixlane rule, or None."""
+    _, rcfg = fixlane.match_repo_rule(repo, rules or {})
+    return rcfg.get("human") if isinstance(rcfg, dict) else None
+
+
 def _human_override_reasons(repo, item, issue_meta, rules):
     """Return list of reasons why ``item`` must be routed to ``needs-a-human``."""
     reasons = []
@@ -340,8 +346,7 @@ def _human_override_reasons(repo, item, issue_meta, rules):
     if labels & SUPPORT_LABELS:
         reasons.append("support label")
 
-    _, rcfg = fixlane.match_repo_rule(repo, rules or {})
-    human = rcfg.get("human") if isinstance(rcfg, dict) else None
+    human = human_globs(repo, rules)
     if isinstance(human, dict):
         for area in HUMAN_AREAS:
             patterns = human.get(area)

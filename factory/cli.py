@@ -2988,6 +2988,40 @@ def review_list(a):
     return rows, "\n".join(lines)
 
 
+def review_plan(a):
+    from . import review as review_mod
+    p = review_mod.plan(a.target)
+    return p, review_mod.format_plan(p)
+
+
+def review_override(a):
+    from . import review as review_mod
+    if not a.off and a.tier is None:
+        raise FactoryError("pass --tier <tier> --why TEXT or --off")
+    res = review_mod.override(a.target, tier=a.tier, why=a.why, off=a.off)
+    if a.off:
+        msg = (
+            f"ok: review override cleared for {res['repo']}#{res['pr']}"
+            if res["removed"]
+            else f"ok: no review override set for {res['repo']}#{res['pr']}"
+        )
+        return res, msg
+    return res, f"ok: review override set for {res['repo']}#{res['pr']} -> {res['tier']} ({res['why']})"
+
+
+def review_routing_list(a):
+    from . import review as review_mod
+    table = review_mod.routing_table()
+    return table, review_mod.format_routing_table(table)
+
+
+def review_routing_set(a):
+    from . import review as review_mod
+    res = review_mod.routing_set(a.tier, lenses=a.lenses, rounds=a.rounds, models=a.model)
+    on = [l for l in review_mod.PLAN_LENSES if res["lenses"][l]["on"]]
+    return res, f"ok: review routing {a.tier} updated (rounds={res['rounds']}, lenses={','.join(on)})"
+
+
 # ---------- retro ----------
 
 def retro_run(a):
@@ -3926,7 +3960,7 @@ def parser():
     p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
 
     from . import review as review_mod
-    g = group("review", "PR review verdicts")
+    g = group("review", "PR review verdicts and risk routing")
     p = cmd(g, "record", review_record, "validate and append a PR review JSON verdict", write=True)
     p.add_argument("target", help="owner/repo#number")
     p.add_argument("sha", help="full 40-char lowercase hex commit SHA")
@@ -3936,6 +3970,20 @@ def parser():
     p = cmd(g, "list", review_list, "list recorded PR reviews, newest last")
     p.add_argument("--repo", help="filter by owner/repo")
     p.add_argument("--pr", type=int, help="filter by PR number")
+    p = cmd(g, "plan", review_plan, "print the risk-routed review plan for a PR")
+    p.add_argument("target", help="owner/repo#number")
+    p = cmd(g, "override", review_override, "override or clear a PR's review routing tier", write=True)
+    p.add_argument("target", help="owner/repo#number")
+    p.add_argument("--tier", choices=review_mod.TIERS, help="override risk tier (low, medium, high, money)")
+    p.add_argument("--why", help="reason for the override")
+    p.add_argument("--off", action="store_true", help="clear the per-PR override")
+    gr_p = cmd(g, "routing", review_routing_list, "list or update the review risk routing table")
+    gr = gr_p.add_subparsers(dest="sub2", required=False, parser_class=Parser)
+    p = cmd(gr, "set", review_routing_set, "update a tier in the review routing table", write=True)
+    p.add_argument("tier", choices=review_mod.TIERS, help="risk tier (low, medium, high, money)")
+    p.add_argument("--lenses", help=f"comma-separated enabled lenses ({', '.join(review_mod.PLAN_LENSES)})")
+    p.add_argument("--rounds", type=int, help="max review rounds (1-4; money needs at least 2)")
+    p.add_argument("--model", action="append", default=[], help="lens=model (repeatable)")
 
     g = group("uptime", "Uptime Kuma alerts and escalation")
     p = cmd(g, "escalate", uptime_escalate, "ask the dispatcher for a read-only diagnostic agent on unanswered down alerts", write=True)

@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from . import budget, config, review_trust, runner, sources, store
+from . import budget, config, review, review_trust, runner, sources, store
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -338,7 +338,8 @@ def _build_brief(rec):
 
 
 def _review_brief(rec, builder_note=""):
-    return REVIEW_BRIEF.format(**_brief_vars(rec), builder_note=builder_note)
+    plan_note = review.plan_summary_for_brief(f"{rec['repo']}#{rec['pr']}", gh_json=_gh_json)
+    return REVIEW_BRIEF.format(**_brief_vars(rec), builder_note=f"{plan_note}{builder_note}")
 
 
 def _file_validate_ask(rec):

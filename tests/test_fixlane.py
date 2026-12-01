@@ -419,7 +419,9 @@ class FixLaneCollectTest(FixLaneTestBase):
         self.assertIsNotNone(msg)
         self.assertEqual(msg.get("kind"), "release")
         expected_relay = "factory fixlane: gate PR https://github.com/o/r/pull/99 for o/r#139 is open; run the review loop on it (post factory/review success on the head, then stop; no merge ask for a PR in a product the develop queue merges (live, not the factory flow, a PR into develop) or one the daily merge batch lists (factory flow, shadow products, merges.repos, a PR into that product's base branch), elsewhere still ask with factory ask); add the money-path lens when the PR is labelled needs-human:* or its diff touches payments, payouts, withdrawals, fees, wallet, billing, auth or the database."
-        self.assertEqual(msg["text"], expected_relay)
+        request, _, plan_note = msg["text"].partition("\n")
+        self.assertEqual(request, expected_relay)
+        self.assertIn("Review plan", plan_note)
 
         # State updated
         st = fixlane.load_state()

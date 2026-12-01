@@ -194,6 +194,16 @@ def set_value(key, val_str, as_json=False, by="set"):
     return entry["new"]
 
 
+def update(key, fn, by="update"):
+    """Read-modify-write one dotted key under a single store.lock() and record it in the config history:
+    fn(current value, or None when unset) returns the new one. fn runs inside the lock, which is not reentrant."""
+    parts = _validate_key(key)
+    with store.lock():
+        hist = _load_history()
+        new = fn(_get_in(load(), parts, None))
+        return _apply_change(key, parts, new, hist, by=by)["new"]
+
+
 def history(key=None):
     """Return recorded config changes (last 200), optionally filtered to one dotted key."""
     if key is not None:
