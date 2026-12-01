@@ -945,7 +945,7 @@ class EffortCliTest(unittest.TestCase):
                 with contextlib.redirect_stdout(out3), contextlib.redirect_stderr(err3), \
                         mock.patch.object(assign, "dispatcher", return_value=None):
                     exit_code3 = cli.main(["uptime", "escalate"])
-                self.assertEqual(exit_code3, 0, err3.getvalue())
+                self.assertEqual(exit_code3, 1, err3.getvalue())
                 self.assertIn("dispatcher offline", out3.getvalue())
 
                 # a real send: queued, delivered by send_queued, a warning when no relay webhook is set

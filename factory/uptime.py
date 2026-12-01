@@ -191,8 +191,16 @@ def _send(disp, text, ref):
         except Exception as e:  # the entry may be written before the step that raised
             entry = _queued(ref)
             if entry is None:
-                return None, (str(e).splitlines() or [type(e).__name__])[0]
+                return None, (str(e).strip().splitlines() or [type(e).__name__])[0]
     return entry["id"], None
+
+
+def _still_due(item_id):
+    """The item is still open and unanswered (read under the store lock)."""
+    with store.lock():
+        answers = store.read("answers.json", {})
+        return item_id not in (answers if isinstance(answers, dict) else {}) and any(
+            isinstance(it, dict) and it.get("id") == item_id for it in store.inbox().get("items", []))
 
 
 def _mark(item_id, fields):
@@ -223,11 +231,17 @@ def _escalate(now, dry):
     answers = answers if isinstance(answers, dict) else {}
     states = {e.get("id"): e.get("state") for e in relay.load_outbox() if isinstance(e, dict)}
     box = store.inbox()
-    if not dry:  # a dispatch whose message never reached the dispatcher is sent again
-        for it in box.get("items", []):
-            if isinstance(it, dict) and it.get("dispatchedAt") and states.get(it.get("dispatchMsg")) in ("stale", "failed"):
+    lost = ("stale", "failed")
+    for it in box.get("items", []):  # a dispatch whose message never reached the dispatcher is sent again
+        if isinstance(it, dict) and it.get("dispatchedAt") and states.get(it.get("dispatchMsg")) in lost:
+            it["dispatchedAt"] = None
+            if not dry:
                 _mark(it["id"], {"dispatchedAt": None, "dispatchMsg": None})
-                it["dispatchedAt"] = None
+    for it in box.get("resolved", []):  # so is a lost report
+        if isinstance(it, dict) and it.get("reportAskedAt") and states.get(it.get("reportMsg")) in lost:
+            it["reportAskedAt"] = None
+            if not dry:
+                _mark(it["id"], {"reportAskedAt": None, "reportMsg": None})
 
     todo = []
     for it in box.get("items", []):
@@ -248,7 +262,8 @@ def _escalate(now, dry):
     for it in box.get("resolved", []):
         end = _parse_ts(it.get("resolvedAt")) if isinstance(it, dict) else None
         if not end or it.get("uptime") is None or not it.get("dispatchedAt") or it.get("reportAskedAt") \
-                or now - end > REPORT_WINDOW:
+                or not it.get("recoveredAt") or now - end > REPORT_WINDOW \
+                or states.get(it.get("dispatchMsg")) in lost:  # no thread was launched to ask
             continue
         row = {"item": it["id"], "monitor": it["uptime"], "name": _item_monitor_name(it), "minutes": 0,
                "kind": "report", "sent": False, "error": None}
@@ -265,6 +280,9 @@ def _escalate(now, dry):
             continue
         if dry:
             row["would"] = True
+            continue
+        if kind == "dispatch" and not _still_due(row["item"]):
+            row["error"] = "resolved or answered while escalating"
             continue
         msg_id, row["error"] = _send(disp, text, ref)
         if row["error"]:
@@ -297,6 +315,12 @@ def handle_alert(payload):
         with store.lock():
             existing = _open_item(mid)
             closed = store.close_item(existing["id"]) if existing else None
+            if closed:  # a report is asked only for a real recovery, never for an item the owner resolved
+                box = store.inbox()
+                for it in box["resolved"]:
+                    if it.get("id") == closed["id"]:
+                        it["recoveredAt"] = closed["resolvedAt"]
+                store.write("inbox.json", box)
         closed_id = closed["id"] if closed else None
         _log(mid, mname, 1, fields["msg"], closed_id)
         return 200, {"ok": True, "item": closed_id}

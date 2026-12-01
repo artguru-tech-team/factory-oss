@@ -2799,6 +2799,8 @@ def uptime_escalate(a):
                 sys.stderr.write("queued, but no relay webhook is set: the dispatcher gets it once one is\n")
         except Exception as e:
             sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    if not a.dry_run and any(r["error"] and "not escalated" not in r["error"] for r in rows):
+        a.exit_code = 1  # a failing streak reaches the supervisor through `factory job run`
     lines = []
     for r in rows:
         state = (r["error"] or ("queued" if r["sent"] else "would queue" if r.get("would")
