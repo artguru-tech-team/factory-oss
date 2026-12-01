@@ -3440,6 +3440,7 @@ def parser():
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
+    p.add_argument("--repo", help="GitHub repo owner/name")
     p.add_argument("--thread", help="release T3 thread id")
     p.add_argument("--mode", choices=release.ALLOWED_MODES, help="release mode (shadow or live)")
     p.add_argument("--red-path", action="extend", nargs="+", help="glob for red risk score (repeat)")

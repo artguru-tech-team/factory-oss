@@ -309,6 +309,7 @@ def save_release(data):
 
 
 _HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+_REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 
 def _apply_meta(cur, a):
@@ -372,6 +373,10 @@ def product_set(a):
         if a.name not in data["products"]:
             raise FactoryError(f"unknown product {a.name!r}")
         cur = data["products"][a.name]
+        if getattr(a, "repo", None) is not None:
+            if not _REPO.fullmatch(a.repo):
+                raise FactoryError("--repo must be owner/name")
+            cur["repo"] = a.repo
         if getattr(a, "thread", None) is not None:
             cur["thread"] = a.thread
         if getattr(a, "mode", None) is not None:
