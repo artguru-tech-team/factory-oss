@@ -256,8 +256,7 @@ def _extra_agents(warnings):
 
 _BRANCH_NAME = re.compile(r"^[\w.-]+/(?:feat|fix|refactor|chore|docs|perf|test|run)/(?P<name>\S+)$")
 _PROTO_WORD = re.compile(r"(?<![a-z])proto(?:type)?(?![a-z])")
-# "fix" names builder work, except "fix PR 12" (a PR being named, as in "Review of fix PR 12")
-_FIX_WORD = re.compile(r"(?<![a-z])fix(?:es|ing)?(?![a-z])(?!\s*(?:pr|pull request)(?![a-z]))")
+_FIX_WORD = re.compile(r"(?<![a-z])fix(?:es|ing)?(?![a-z])")
 _REVIEW_WORDS = re.compile(
     r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[-_ ])(?<!deploy[-_ ])verif(?:y|ies|iers?|ication)|audit"
     r"|coupling|spec compliance)(?![a-z])|adversarial|prd-verify"
@@ -287,8 +286,8 @@ def session_role(session):
     """The session role id (one of SESSION_ROLES) for one agent session row.
 
     The role is a guess from names; the page says so. The title decides first:
-    a branch-shaped title (`proj/feat/x`) goes by its branch rule; a title naming a fix
-    without starting with a review word ("live-swipe review fixes r2") is a builder;
+    a branch-shaped title (`proj/feat/x`) goes by its branch rule; a fix word before any
+    review word, or "review fixes" ("live-swipe review fixes r2"), is a builder;
     then `simplif` -> simplifier, a review word (review/reviewer/reviews, lens,
     verify/verification, audit, coupling, spec compliance, adversarial, prd-verify) ->
     reviewer, `proto`/`prototype` -> prototyper, `triage` (unless the title starts
@@ -300,11 +299,14 @@ def session_role(session):
     title = (str(session.get("task") or "").strip() or str(session.get("title") or "").strip()).lower()
     if (r := _role_of_branch(title)) is not None:
         return r
-    if _FIX_WORD.search(title):
+    fix, rev = _FIX_WORD.search(title), _REVIEW_WORDS.search(title)
+    # the first word wins ("Fix PR review comments" builds, "Review of fix PR 12" reviews);
+    # "review fixes" is fixing what a review found
+    if fix and (not rev or fix.start() < rev.start() or re.search(r"review\s+fix", title)):
         return "builder"
     if "simplif" in title:
         return "simplifier"
-    if _REVIEW_WORDS.search(title):
+    if rev:
         return "reviewer"
     if _PROTO_WORD.search(title):
         return "prototyper"
