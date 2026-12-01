@@ -256,12 +256,16 @@ def _extra_agents(warnings):
 
 _BRANCH_NAME = re.compile(r"^[\w.-]+/(?:feat|fix|refactor|chore|docs|perf|test|run)/(?P<name>\S+)$")
 _PROTO_WORD = re.compile(r"(?<![a-z])proto(?:type)?(?![a-z])")
-_FIX_WORD = re.compile(r"(?<![a-z])fix(?:es|ing)?(?![a-z])")
+# "fix" names builder work, except "fix PR 12" (a PR being named, as in "Review of fix PR 12")
+_FIX_WORD = re.compile(r"(?<![a-z])fix(?:es|ing)?(?![a-z])(?!\s*(?:pr|pull request)(?![a-z]))")
 _REVIEW_WORDS = re.compile(
-    r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[- ])(?<!deploy[- ])verif(?:y|ication)|audit|coupling|spec compliance)(?![a-z])"
-    r"|adversarial|prd-verify"
+    r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[-_ ])(?<!deploy[-_ ])verif(?:y|ies|iers?|ication)|audit"
+    r"|coupling|spec compliance)(?![a-z])|adversarial|prd-verify"
 )
-_BUILD_START = re.compile(r"(?:build|implement|add|create|wire|refactor)(?![a-z])")
+# a title that starts (after an optional "C3:" label) with a build verb is a builder, whatever it names
+_BUILD_START = re.compile(
+    r"(?:[\w.-]+:\s*)?(?:build(?:s|ing)?|built|implement(?:s|ed|ing)?|add(?:s|ed|ing)?|creat(?:e|es|ed|ing)"
+    r"|wir(?:e|es|ed|ing)|refactor(?:s|ed|ing)?)(?![a-z-])")
 
 
 def _role_of_branch(name):
@@ -293,10 +297,10 @@ def session_role(session):
     """
     if not isinstance(session, dict):
         return "builder"
-    title = str(session.get("task") or session.get("title") or "").strip().lower()
+    title = (str(session.get("task") or "").strip() or str(session.get("title") or "").strip()).lower()
     if (r := _role_of_branch(title)) is not None:
         return r
-    if not _REVIEW_WORDS.match(title) and _FIX_WORD.search(title):
+    if _FIX_WORD.search(title):
         return "builder"
     if "simplif" in title:
         return "simplifier"
@@ -311,9 +315,9 @@ def session_role(session):
 
 def _session_stats(sessions, now, agents_down=None):
     """{role_id: ({"live", "last24h"}, failRate)} from already-loaded agent session rows."""
-    if agents_down:  # T3 was not read: claim no counts
-        return {r: (None, None) for r in SESSION_ROLES}
     rows = [s for s in sessions or [] if isinstance(s, dict)]
+    if agents_down or (rows and all(s.get("state") == "unknown" for s in rows)):  # T3 was not read: claim no counts
+        return {r: (None, None) for r in SESSION_ROLES}
     counts = {r: [0, 0, 0] for r in SESSION_ROLES}  # [live, finished in 24 h, failed in 24 h]
     for s in rows:
         st = s.get("state")

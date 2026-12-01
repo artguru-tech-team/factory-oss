@@ -232,6 +232,15 @@ class OrgDataTest(unittest.TestCase):
             ({"task": "acme/feat/cards-proto"}, "prototyper"),
             ({"task": "Triage intake #19"}, "triage-session"),
             ({"task": "Factory triage of issue 12"}, "triage-session"),
+            ({"task": "PR review of fix PR 12"}, "reviewer"),
+            ({"task": "Security audit of fix PR 12"}, "reviewer"),
+            ({"task": "Review fixes r2"}, "builder"),
+            ({"task": "C3: build triage module"}, "builder"),
+            ({"task": "Added triage support"}, "builder"),
+            ({"task": "Add-on triage"}, "triage-session"),
+            ({"task": "PR verifier pass"}, "reviewer"),
+            ({"task": "release_verify"}, "builder"),
+            ({"task": "   ", "title": "Review PR 12"}, "reviewer"),
             ({"task": "acme/chore/intake-triage-0101"}, "triage-session"),
             # false positives that stay builder
             ({"task": "acme/feat/live-swipe review fixes r2"}, "builder"),
@@ -309,6 +318,12 @@ class OrgDataTest(unittest.TestCase):
         self.assertIsNone(b2["builder"]["failRate"])
         self.assertIn(("reviewer", "2R01"), act_agents)
         self.assertIn(("builder", "9ZZZ"), act_agents)
+
+
+class SessionStatsTest(unittest.TestCase):
+    def test_all_unknown_rows_claim_no_counts_without_agents_down(self):
+        rows = [{"hc": "2B01", "task": "acme/feat/x", "state": "unknown", "since": "2026-11-25T11:00:00Z"}]
+        self.assertEqual(org._session_stats(rows, NOW)["builder"], (None, None))
 
 
 class CollectOrgTest(unittest.TestCase):
