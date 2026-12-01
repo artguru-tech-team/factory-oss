@@ -55,6 +55,7 @@ const expect = (ok, msg) => { if (!ok) problems.push(msg); };
 
 async function open(viewport) {
   const page = await browser.newPage({ viewport });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]).catch(() => {});
   page.on("console", m => {
     if (m.type() === "error" && !m.text().includes("Content Security Policy") && !m.text().includes("status of 500") && !m.text().includes("status of 400") && !m.text().includes("status of 409")) {  // a faked 400 shows in the agent panel
       problems.push(`console error: ${m.text()}`);
@@ -224,6 +225,12 @@ try {
   await panel.waitFor();
   await panel.scrollIntoViewIfNeeded();
   await shot(page, "asked-panel.png");
+  // fix 1: .pm-ask Copy button works (not shadowed by chat copy)
+  await panel.locator("[data-pm-copy]").click();
+  await page.waitForFunction(() => {
+    const t = document.getElementById("toast");
+    return t && t.style.display !== "none" && t.textContent.includes("Copied");
+  });
   await panel.locator("button", { hasText: "Mark as told" }).click();
   await acmeCard.locator("text=✓ told").waitFor();
   expect(/told \w{3} \d+ \w{3}: 3 conversations/.test(await acmeCard.innerText()) && !(await acmeCard.locator("[data-pm-ask]").count()), `card after Mark as told: ${await acmeCard.innerText()}`);
@@ -720,7 +727,8 @@ try {
   await t6.locator("[data-pm-talk] .pm-chip").nth(1).click();
   await t6.waitForSelector(".pm-msg.me");
   const mine = await t6.locator(".pm-msg.me").first().innerText();
-  expect(mine.startsWith("What is stuck and why?") && mine.includes("sent, waiting for the PM"), `sent message: ${mine}`);
+  expect(mine.startsWith("What is stuck and why?") && mine.includes("sent · waiting for the PM"), `sent message: ${mine}`);
+  expect((await t6.locator("[data-pm-typing] .pm-typing span").count()) === 3, "waiting dots while PM is answering");
   const talked = (await talkApi(t6)).items;
   expect(talked.length === 1 && talked[0].kind === "pm-talk" && talked[0].text === "What is stuck and why?", `talk history: ${JSON.stringify(talked)}`);
   expect(outbox().some(x => x.kind === "pm-talk" && x.thread === "t-pm-1" && x.label === "PM"), "the message is not queued for the PM thread");
@@ -794,6 +802,209 @@ try {
   await t6.evaluate(() => pmTalkLoad());
   await t6.waitForSelector(".pm-msg.pm:has-text('Another one')");
 
+  // point 4a & fix 5: 520 px height + fullscreen role=dialog aria-modal=true, focus management, Tab trap, Escape exit, and reset on leaving brief tab
+  const chatH = await t6.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
+  expect(Math.abs(chatH - 520) <= 1, `talk box height: ${chatH}px (expected 520)`);
+  await t6.locator("[data-pm-big]").click();
+  await t6.waitForSelector("[data-pm-talk].big");
+  expect(await t6.locator("#pmTalkVeil.on").isVisible(), "fullscreen veil visible");
+  expect(await t6.locator("[data-pm-talk].big").getAttribute("role") === "dialog" && await t6.locator("[data-pm-talk].big").getAttribute("aria-modal") === "true", "fullscreen dialog role/aria-modal");
+  expect((await t6.evaluate(() => document.activeElement && document.activeElement.id)) === "pm-askq", "focus moves to composer on fullscreen open");
+  expect(await t6.evaluate(() => document.getElementById("side")?.hasAttribute("inert") && document.querySelector(".topbar")?.hasAttribute("inert")), "background is inert in fullscreen");
+  // Tab stays trapped inside the fullscreen dialog
+  for (let i = 0; i < 10; i++) await t6.keyboard.press("Tab");
+  expect(await t6.evaluate(() => !!document.activeElement?.closest("[data-pm-talk].big")), "Tab escaped fullscreen dialog");
+  const bigH = await t6.locator("[data-pm-talk].big").evaluate(e => e.getBoundingClientRect().height);
+  expect(bigH > 600, `fullscreen height: ${bigH}`);
+  if (await t6.evaluate(() => !document.getElementById("tip").hidden)) await t6.keyboard.press("Escape");
+  await t6.keyboard.press("Escape");
+  await t6.waitForFunction(() => !document.querySelector("[data-pm-talk].big"));
+  expect(await t6.evaluate(() => document.activeElement?.hasAttribute("data-pm-big") && !document.getElementById("side")?.hasAttribute("inert")), "focus returns to expand button and inert clears on close");
+  // leaving PM brief tab resets pmTalkBig
+  await t6.locator("[data-pm-big]").click();
+  await t6.waitForSelector("[data-pm-talk].big");
+  await tab(t6, "life");
+  expect(await t6.evaluate(() => !pmTalkBig && !document.getElementById("side")?.hasAttribute("inert")), "leaving brief tab resets pmTalkBig and clears inert");
+  await tab(t6, "brief");
+  await t6.waitForSelector("[data-pm-talk]");
+
+  // point 1 & 2 & fix 6 & 7: thin morning ping row, safe formatting (bold, lists, code spans, fenced code, XSS escaped), cardHref escaped, data-pm-talk-copy, and clickable links
+  const nowIso = new Date().toISOString().replace(/\.\d+Z/, "Z");
+  const pingId = "ping-test-1";
+  const relayFile = path.join(home, "relay.json");
+  const curRelay = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+  curRelay.push({
+    id: pingId, thread: "t-pm-1", kind: "pm-ping", state: "sent", tries: 1, at: nowIso,
+    raw: "Morning run done: 2 gates, 2 actions, 0 ready, 0 held. Report what you did.",
+    text: "Morning run done: 2 gates, 2 actions, 0 ready, 0 held. Report what you did."
+  });
+  fs.writeFileSync(relayFile, JSON.stringify(curRelay));
+  cli("pm", "reply", "**Shipped:** #1490 and #1725 on kyc-lock.\n1. **Inbox:** check a1633 and d1.\n- **Untrusted:** <img src=x onerror=alert(1)> <script>bad()</script>\nInline `#1490 kyc-lock <b id=x>`\n```\n#1490 kyc-lock <img src=x>\n```");
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForSelector(".pm-ev:has-text('Morning run')");
+  const evH = await t6.locator(".pm-ev").first().evaluate(e => e.getBoundingClientRect().height);
+  expect(evH <= 48, `morning ping row should be thin, got ${evH}px`);
+  expect((await t6.locator(".pm-ev").first().innerText()).includes("2 gates · 2 actions") && (await t6.locator(".pm-ev [data-pm-see-today]").count()) === 1, "morning ping thin row text and see Today link");
+  const richBubble = t6.locator(".pm-msg.pm").last();
+  expect((await richBubble.locator("strong").count()) === 3, "bold formatting rendered");
+  expect((await richBubble.locator("ol li").count()) === 1 && (await richBubble.locator("ul li").count()) === 1, "ordered and unordered lists rendered");
+  expect((await richBubble.locator("img, script, b#x").count()) === 0, "untrusted HTML must be escaped, not parsed");
+  expect((await richBubble.innerText()).includes("<img src=x onerror=alert(1)>"), "escaped raw text preserved");
+  // fix 6: code span and fenced code escaped with no linkification
+  expect((await richBubble.locator("code").count()) === 2 && (await richBubble.locator("pre code").count()) === 1, "inline and fenced code elements rendered");
+  expect((await richBubble.locator("code a.pm-ref").count()) === 0, "no linkification inside code spans or fenced code");
+  expect((await richBubble.locator("code").first().innerText()).includes("<b id=x>"), "inline code escaped");
+  expect((await richBubble.locator("pre code").innerText()).includes("<img src=x>"), "fenced code escaped");
+  // fix 6 & 7: esc escapes single quotes and cardHref wrapped in esc
+  expect(await t6.evaluate(() => typeof pmTalkEsc === "undefined" && esc("a'b") === "a&#39;b"), "pmTalkEsc removed and esc escapes apostrophes");
+  expect(await t6.evaluate(() => pmTalkFmt("see q'id", { openLevers: new Map(), logItems: new Set(), projMap: new Map([["q'id", { id: 'q"id', product: "acme" }]]), prProd: new Map() })).then(h => !h.includes('href="#/acme/projects/cards/q"id"')), "cardHref output escaped in HTML");
+  // fix 1: chat copy uses data-pm-talk-copy
+  const chatCopyBtn = richBubble.locator("[data-pm-talk-copy]");
+  await chatCopyBtn.click();
+  await t6.waitForFunction(() => [...document.querySelectorAll("[data-pm-talk-copy]")].some(b => b.textContent === "copied"));
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox a1633 link route");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox d1 link route");
+  expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/projects/cards/kyc-lock"), "project link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/ship/prs/list"), "known PR link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/ship/prs/list"), "unknown PR link route");
+  // clicking project link opens the project drawer, and back returns to PM
+  await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').click();
+  await t6.waitForSelector("#drawer[open]");
+  expect((await t6.locator("#drawer").innerText()).includes("Lock SSO"), "project link opens project drawer");
+  await t6.goto(pmUrl);
+  await t6.waitForSelector("[data-pm-talk] .pm-ev");
+
+  // point 3 & fix 2 & fix 4: reply action buttons only for exact named targets (no fallback, regex-escaped, negated suppressed), confirm before POST, per-target batch retry, open inbox max 3
+  const twoStuck = (await apiPm(t6)).lifecycle.filter(x => x.stuck && (!x.agent || x.agent.sent == null)).slice(0, 2).map(x => x.id);
+  expect(twoStuck.length === 2, `expected at least 2 unsent stuck rows, got ${JSON.stringify(twoStuck)}`);
+  // fallback removed: generic "stuck" / "Undo" without named targets produces no buttons
+  cli("pm", "reply", "Something is stuck and over limit. Undo is in What I did. d9999 is still open.");
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForSelector(".pm-msg.pm:has-text('Something is stuck')");
+  expect((await t6.locator(".pm-msg.pm").last().locator(".pm-act").count()) === 0, "no fallback reply buttons when no known target is named");
+  // negated mention produces no button
+  cli("pm", "reply", `Do not unstick ${twoStuck[0]}. Do not undo shop:5e1f00d.`);
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForSelector(".pm-msg.pm:has-text('Do not unstick')");
+  expect((await t6.locator(".pm-msg.pm").last().locator(".pm-act").count()) === 0, "negated mention produced a button");
+  // fix 4: regex metacharacters in ids are escaped (foo.bar must not match fooxbar)
+  expect(await t6.evaluate(() => {
+    const acts = pmTalkActs({ kind: "pm-reply", text: "fooxbar is stuck and a_b roadmap draft is ready" }, {
+      lifecycle: [{ id: "foo.bar", stuck: true }],
+      roadmaps: [{ product: "a+b" }],
+      today: { did: [] },
+    });
+    return acts.length === 0;
+  }), "regex metacharacters in ids were not escaped");
+  // open inbox max 3 buttons
+  expect(await t6.evaluate(() => {
+    const saved = DATA.levers;
+    DATA.levers = ["d1", "d2", "d3", "d4"].map(id => ({ id }));
+    const acts = pmTalkActs({ kind: "pm-reply", text: "d1, d2, d3 and d4 are still open." }, { lifecycle: [], today: { did: [] } });
+    DATA.levers = saved;
+    return acts.filter(a => a.type === "open-inbox").map(a => a.id).join(",") === "d1,d2,d3";
+  }), "open-inbox buttons did not cap at 3 known open ids");
+
+  // unstick-batch: named label, confirm pattern (Cancel aborts, Send posts), partial failure retry does not resend done target
+  const outboxBefore = outbox().length;
+  cli("pm", "reply", `Reviews over limit: ${twoStuck.join(", ")} are stuck.`);
+  await t6.evaluate(() => pmTalkLoad());
+  const expectedUnstickLbl = `Unstick ${twoStuck[0]} and ${twoStuck[1]}`;
+  const unstickBtn = t6.locator(".pm-talk .pm-act", { hasText: expectedUnstickLbl });
+  await unstickBtn.waitFor();
+  await unstickBtn.click();
+  await t6.waitForSelector("[data-pm-talk-confirm-panel]");
+  expect(!outbox().slice(outboxBefore).some(x => x.raw && x.raw.includes(`Unstick ${twoStuck[0]}`)), "Unstick posted before confirm");
+  await t6.locator("[data-pm-talk-cancel]").click();
+  await t6.waitForSelector("[data-pm-talk-confirm-panel]", { state: "detached" });
+  await unstickBtn.click();
+  await t6.waitForSelector("[data-pm-talk-confirm]");
+  // Fail the 2nd non-dry send-agent POST once to test per-target batch completion tracking
+  let failSecond = true;
+  await t6.route("**/api/pm*", async r => {
+    if (r.request().method() !== "POST") return r.continue();
+    const b = r.request().postDataJSON();
+    if (b && b.action === "send-agent" && !b.dry && b.target === twoStuck[1] && failSecond) {
+      failSecond = false;
+      return r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "transient send failure" }) });
+    }
+    return r.continue();
+  });
+  await t6.locator("[data-pm-talk-confirm]").click();
+  await t6.waitForSelector("[data-pm-talk-confirm-panel] .pm-rm-err");
+  await t6.unroute("**/api/pm*");
+  const sentBeforeRetry = outbox().slice(outboxBefore).filter(x => x.raw && x.raw.includes(`Unstick ${twoStuck[0]}`)).length;
+  expect(sentBeforeRetry === 1, `first target should be sent once before retry, got ${sentBeforeRetry}`);
+  await t6.locator("[data-pm-talk-confirm]").click();
+  await t6.waitForSelector(`.pm-talk .pm-act.done:has-text('${expectedUnstickLbl}')`);
+  const sentAfterRetry0 = outbox().slice(outboxBefore).filter(x => x.raw && x.raw.includes(`Unstick ${twoStuck[0]}`)).length;
+  const sentAfterRetry1 = outbox().slice(outboxBefore).filter(x => x.raw && x.raw.includes(`Unstick ${twoStuck[1]}`)).length;
+  expect(sentAfterRetry0 === 1 && sentAfterRetry1 === 1, `retry resent done target: ${sentAfterRetry0}, ${sentAfterRetry1}`);
+
+  // Undo and Unstick can both appear; Undo names target and requires confirm before POST
+  const thirdStuck = (await apiPm(t6)).lifecycle.find(x => x.stuck && (!x.agent || x.agent.sent == null));
+  expect(!!thirdStuck, "expected an unsent stuck row for combined Undo + Unstick check");
+  cli("pm", "reply", `**Done:** kept shop:5e1f00d. Undo is in What I did. ${thirdStuck.id} is stuck.\n**store roadmap draft is ready:** approve it in the Roadmaps tab. d1 is still open.`);
+  await t6.evaluate(() => pmTalkLoad());
+  const undoReplyBtn = t6.locator(".pm-talk .pm-act", { hasText: "Undo keep shop:5e1f00d" });
+  await undoReplyBtn.waitFor();
+  expect((await t6.locator(".pm-talk .pm-act", { hasText: `Unstick ${thirdStuck.id}` }).count()) === 1, "Undo and Unstick did not both appear");
+  await undoReplyBtn.click();
+  await t6.waitForSelector("[data-pm-talk-confirm-panel]");
+  expect(!(await apiPm(t6)).today.did.find(e => e.target === "shop:5e1f00d").undone, "Undo posted before confirm");
+  await t6.locator("[data-pm-talk-confirm]").click();
+  await t6.waitForSelector(".pm-talk .pm-act.done:has-text('Undo keep shop:5e1f00d')");
+  expect((await apiPm(t6)).today.did.find(e => e.target === "shop:5e1f00d").undone, "Undo reply action posted undo to /api/pm");
+  const openRmBtn = t6.locator(".pm-talk .pm-act", { hasText: "Open store roadmap" });
+  expect((await openRmBtn.count()) === 1 && (await t6.locator(".pm-talk .pm-act", { hasText: "Open d1" }).count()) === 1, "Open roadmap and Open inbox buttons rendered");
+  await openRmBtn.click();
+  await t6.waitForSelector('[data-gsub="drafts"][aria-current="true"]');
+  await t6.goto(pmUrl);
+  await t6.waitForSelector("[data-pm-talk]");
+
+  // point 4b & fix 3: failed send shows Retry; pmTalkPending stays across failed reload until fresh items; relayRetry updates local state before reload
+  let failGet = true;
+  await t6.route("**/api/pm/talk*", r => r.request().method() === "GET" && failGet
+    ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "poll failed" }) })
+    : r.continue());
+  await t6.fill("#pm-askq", "keep pending across failed reload");
+  await t6.press("#pm-askq", "Enter");
+  await t6.waitForSelector(".pm-msg.me:has-text('keep pending across failed reload')");
+  await t6.waitForTimeout(300);
+  expect((await t6.locator(".pm-msg.me:has-text('keep pending across failed reload')").count()) === 1, "pmTalkPending vanished on failed pmTalkLoad");
+  failGet = false;
+  await t6.unroute("**/api/pm/talk*");
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForFunction(() => !pmTalkPending);
+
+  await t6.route("**/api/pm/talk*", r => r.request().method() === "POST"
+    ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "dispatcher offline" }) })
+    : r.continue());
+  await t6.fill("#pm-askq", "retry this question");
+  await t6.press("#pm-askq", "Enter");
+  await t6.waitForSelector(".pm-msg.me .fail button[data-pm-retry]");
+  expect((await t6.locator(".pm-typing").count()) === 0, "no waiting dots on failed send");
+  await t6.unroute("**/api/pm/talk*");
+  await t6.locator(".pm-msg.me .fail button[data-pm-retry]").click();
+  await t6.waitForSelector(".pm-msg.me:has-text('retry this question') [data-pm-retry]", { state: "detached" });
+  expect(outbox().some(x => x.kind === "pm-talk" && x.raw === "retry this question"), "Retry resent the failed message");
+
+  // relay-failed item also renders Retry, calls POST /api/messages via relayRetry, and clears Retry locally even if pmTalkLoad fails
+  const r2 = JSON.parse(fs.readFileSync(relayFile, "utf8"));
+  const lastTalk = [...r2].reverse().find(x => x.kind === "pm-talk");
+  lastTalk.state = "failed";
+  lastTalk.lastError = "relay timeout";
+  fs.writeFileSync(relayFile, JSON.stringify(r2));
+  await t6.evaluate(() => pmTalkLoad());
+  await t6.waitForSelector(".pm-msg.me .fail button[data-pm-retry]");
+  await t6.route("**/api/pm/talk*", r => r.request().method() === "GET"
+    ? r.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "reload down" }) })
+    : r.continue());
+  await t6.locator(".pm-msg.me .fail button[data-pm-retry]").click();
+  await t6.waitForSelector(".pm-msg.me:has-text('retry this question') [data-pm-retry]", { state: "detached" });
+  await t6.unroute("**/api/pm/talk*");
+  expect((await talkApi(t6)).items.slice(-1)[0].state === "queued", "relay Retry reset message to queued");
+
   // item 2: with a PM thread, an answer is sent to it and the card then says the PM takes it from here
   await t6.locator(".pm-gate").nth(1).locator("button", { hasText: "Keep the order" }).click();
   await t6.waitForSelector(".pm-gate.answered");
@@ -830,6 +1041,8 @@ try {
   fs.unlinkSync(path.join(home, "pm-agent-off"));
   await t6p.reload();
   await t6p.waitForSelector("[data-pm-talk] .pm-chip");
+  const mobH = await t6p.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
+  expect(Math.abs(mobH - 560) <= 1, `mobile talk box height: ${mobH}px (expected 560)`);
   expect((await t6p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the talk box");
   await shot(t6p, "today-390.png");
   await t6p.close();

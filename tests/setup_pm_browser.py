@@ -160,9 +160,7 @@ def setup_temp_factory():
 def main():
     info = setup_temp_factory()
     os.environ["FACTORY_HOME"] = info["factoryHome"]
-    for k, v in info["env"].items():
-        if k not in os.environ or k in ("FACTORY_HOME", "PATH"):
-            os.environ[k] = v
+    os.environ.update(info["env"])
     seed_release()  # after the build, which never reads it: the server process gets the faked GitHub read
     # Send agent: the dispatcher is online unless the test drops <home>/dispatcher-off; nothing is delivered to T3
     off = os.path.join(info["factoryHome"], "dispatcher-off")

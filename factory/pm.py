@@ -2362,7 +2362,7 @@ def talk_view():
     rows += [{"id": f"r-{x['at']}", "kind": "pm-reply", "text": x["text"], "state": None, "at": x["at"], "error": None}
              for x in (talk if isinstance(talk, list) else []) if isinstance(x, dict) and isinstance(x.get("at"), str) and isinstance(x.get("text"), str)]
     rows.sort(key=lambda x: x["at"] or "")  # stable: a message and a reply in the same second keep the message first
-    return {"set": True, "live": relay.is_thread_live(thread), "items": rows[-TALK_SHOWN:]}
+    return {"set": True, "live": relay.is_thread_live(thread), "thread": thread, "items": rows[-TALK_SHOWN:]}
 
 
 class RestartRefused(FactoryError):
