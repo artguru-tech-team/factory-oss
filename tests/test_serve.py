@@ -116,6 +116,39 @@ class ServerTest(unittest.TestCase):
             code, out = self.req("/api/machines/laptop/agents", {"agents": []}, tunnel)
             self.assertEqual((code, json.loads(out)["error"]), (403, "unknown machine or bad token"))
 
+    def test_alerts_with_key_and_service_token(self):
+        config.set_value("uptime.project", "ds")
+        store.save_project({"id": "ds", "product": "acme", "name": "DS", "kind": "build",
+                            "phases": [{"name": "Run", "total": 1, "merged": 0}]})
+        payload = {
+            "heartbeat": {"status": 0, "msg": "502 Bad Gateway", "time": "2026-11-30 12:00:00", "ping": None},
+            "monitor": {"id": 5, "name": "Acme Web", "url": "https://acme.example.com"},
+            "msg": "[Acme Web] 502 Bad Gateway",
+        }
+        # Local request requires ?k=
+        self.assertEqual(self.req("/api/alerts", payload)[0], 403)
+        code, out = self.req("/api/alerts?k=" + self.key, payload)
+        self.assertEqual(code, 200)
+        res = json.loads(out)
+        self.assertTrue(res["ok"])
+        item_id = res["item"]
+        self.assertTrue(any(it["id"] == item_id and it.get("uptime") == 5 for it in store.inbox()["items"]))
+
+        # Service token through tunnel is allowed on POST /api/alerts, refused on other POST routes
+        tunnel = {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": "jwt", "Content-Type": "application/json"}
+        up_payload = {
+            "heartbeat": {"status": 1, "msg": "200 OK", "time": "2026-11-30 12:05:00", "ping": 40},
+            "monitor": {"id": 5, "name": "Acme Web", "url": "https://acme.example.com"},
+            "msg": "[Acme Web] 200 OK",
+        }
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=False):
+            self.assertEqual(self.req("/api/answers", {"d1": {"choice": "a"}}, tunnel)[0], 403)
+            code2, out2 = self.req("/api/alerts", up_payload, tunnel)
+            self.assertEqual(code2, 200)
+            self.assertEqual(json.loads(out2)["item"], item_id)
+        self.assertFalse(any(it["id"] == item_id for it in store.inbox()["items"]))
+
     def test_is_person_needs_an_email_claim(self):
         config.set_value("access.aud", "aud-1")
         with mock.patch.object(access_jwt, "claims", return_value={"email": "owner@example.com", "aud": ["aud-1"]}):

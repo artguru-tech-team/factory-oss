@@ -12,7 +12,7 @@ import sys
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens
+from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -556,6 +556,19 @@ def digest_data(now, warnings):
     }
 
 
+def uptime_data(warnings):
+    """Uptime Kuma status-page snapshot and recent webhook alerts. Errors become warnings."""
+    st = uptime.status()
+    if st.get("error"):
+        warnings.append(f"uptime: {st['error']}")
+    try:
+        alerts = uptime.recent_alerts()
+    except Exception as e:
+        warnings.append(f"uptime.jsonl: {e}")
+        alerts = []
+    return {**st, "alerts": alerts}
+
+
 def collect(now=None):
     now = now or datetime.now(timezone.utc)
     today = now.date()
@@ -647,6 +660,7 @@ def collect(now=None):
         "autopilot": autopilot_rows,
         "board": board_rows,
         "supervisor": supervisor_data(now, warnings),
+        "uptime": uptime_data(warnings),
         "effort": effort_block,
         "org": org.org_data(now, warnings, agents=agents),
         "roadmap": roadmap_block,
