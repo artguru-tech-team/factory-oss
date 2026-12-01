@@ -64,6 +64,7 @@ STATE_MAPS = ("signals", "rejected", "launches", "stages", "nudged", "roadmaps",
 SENT_DAYS = 3  # a sent agent message shows "agent asked <date>" and no button this long
 UNIT_DAYS = 1  # a unit takes hours, not days: wait this long before asking the same project again unless a unit merged since the last send
 UNIT_TITLE = "Next unit on "  # the unit agent's thread title prefix: fill reads it back to see which project is taken
+PROTO_TITLE = "Prototype for "  # the project-prototype thread title prefix: fill reads it back to see which project is taken
 UNIT_PENDING = timedelta(hours=1)  # a unit sent this recently counts as working while its thread starts
 LIVE_GRACE = timedelta(minutes=1)  # the dispatcher reads a new thread about a minute after it launches it: a younger send may just not be up yet
 RELAUNCH_HOLD = timedelta(hours=24)  # a relaunch ask holds the supervisor off that dead thread for a day
@@ -2004,6 +2005,22 @@ def _agent_brief(kind, target, now, errors=None):
             f"Build the UI of prototype {target} ({_data(feature)} v{v['v']}, validated {str(v.get('date') or '')[:10]}) "
             f"for project {f['project']}. Follow the validated prototype (`factory proto` shows it). Open a PR. Run the review loop. "
             "Mark it built with `factory proto built` only after the merge.")
+    if not target.startswith("support:") and (p := next((p for p in store.projects() if p["id"] == target), None)):
+        from . import effort
+        if p.get("closedAt"):
+            raise FactoryError(f"project {target!r} is closed")
+        if p.get("parked"):
+            raise FactoryError(f"project {target!r} is parked")
+        if p.get("kind") != "build":
+            raise FactoryError(f"project {target!r} is a {p.get('kind')!r} project, not build")
+        if p.get("phases"):
+            raise FactoryError(f"project {target!r} already has phases")
+        if effort.is_paused(target):
+            raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
+        return f"{PROTO_TITLE}{target}", (
+            f"Project {target} ({_data(p.get('name'))}) has no plan: write a one-page problem brief, "
+            "build a functional prototype as one self-contained HTML file, register it with `factory proto add`, "
+            "and stop for the owner's validation. No product code.")
     sig = _read("signals", lambda: signals(now))
     s = next((s for s in sig["signals"] if s["id"] == target and s["src"] == "Support" and not s.get("hidden")), None)
     if not s:
@@ -2436,6 +2453,30 @@ def skip(kind, target, now=None):
     return rec
 
 
+def declined(kind, target, why, now=None):
+    """Mark a sent agent record as declined by the dispatcher (keeps `at` for the resend window, adds `declined`
+    and `why`), so fill no longer counts it as pending."""
+    now = now or datetime.now(timezone.utc)
+    if kind not in AGENT_KINDS:
+        raise FactoryError(f"kind must be one of {', '.join(AGENT_KINDS)}")
+    target = target.strip() if isinstance(target, str) else ""
+    why = why.strip() if isinstance(why, str) else ""
+    if not target:
+        raise FactoryError("target is required")
+    if not why:
+        raise FactoryError("--why must be non-empty")
+    key = f"{kind}:{target}"
+    with store.lock():
+        st = state()
+        rec = st["sent"].get(key)
+        if not isinstance(rec, dict) or not rec.get("at"):
+            raise FactoryError(f"no sent {kind} {target!r}")
+        rec["declined"] = store.iso(now)
+        rec["why"] = why
+        store.write(PM_REL, st)
+    return {"kind": kind, "target": target, "sent": dict(rec)}
+
+
 def send_as_pm(kind, target, now=None, why=None):
     """The PM agent's own send (a nudge from the talk box, or the supervisor handing a finding over): it counts against
     the daily cap (CapReached at the limit) and lands in the day's `did` with Undo, like what act did alone. why: what
@@ -2464,7 +2505,7 @@ def _watched(st, now):
     title (from before liveness) and relaunched threads are left out."""
     out = []
     for key, v in st["sent"].items():
-        if not isinstance(v, dict) or v.get("relaunchAt"):
+        if not isinstance(v, dict) or v.get("relaunchAt") or v.get("declined"):
             continue
         kind, _, target = key.partition(":")
         title = v.get("title") if isinstance(v.get("title"), str) else ""
@@ -2493,7 +2534,7 @@ def death_claims(now=None):
         return set()
     out = set()
     for key, v in st["sent"].items():
-        if not isinstance(v, dict) or key.partition(":")[0] not in AGENT_KINDS:
+        if not isinstance(v, dict) or key.partition(":")[0] not in AGENT_KINDS or v.get("declined"):
             continue
         title = v.get("title") if isinstance(v.get("title"), str) else ""
         if not title:
@@ -2627,14 +2668,22 @@ def liveness(now=None, dry=False):
     return out
 
 
+def _fill_excluded(now, st, kind, busy):
+    """Project ids excluded from fill for `kind`: busy projects, snoozed projects, and undone (skipped) ones."""
+    live = lambda until: (_ts(until) or now) > now
+    prefix = f"{kind}:"
+    return (set(busy)
+            | {pid for pid, until in st["snoozed"].items() if live(until)}
+            | {k[len(prefix):] for k, v in st["skipped"].items()
+               if k.startswith(prefix) and isinstance(v, dict) and live(v.get("until"))})
+
+
 def _unit_targets(now, st, busy=()):
     """The eligible `unit` targets, in fill order: Now lane position, then effort level (higher first), then oldest last_touch first. Left out: the
     projects in busy (an agent is on them), snoozed projects, paused projects (effort level 0), and a unit the owner undid (skipped, like plan())."""
     from . import effort
     out, now_items, open_items = [], _now_items(), store.inbox()["items"]
-    live = lambda until: (_ts(until) or now) > now
-    left = set(busy) | {pid for pid, until in st["snoozed"].items() if live(until)}
-    left |= {k[5:] for k, v in st["skipped"].items() if k.startswith("unit:") and isinstance(v, dict) and live(v.get("until"))}
+    left = _fill_excluded(now, st, "unit", busy)
     for p in store.projects():
         pid = p["id"]
         if pid in left:
@@ -2650,15 +2699,32 @@ def _unit_targets(now, st, busy=()):
     return [pid for _, _, _, pid in sorted(out)]
 
 
+def _prototype_targets(now, st, busy=()):
+    """Eligible open build projects with no phases, oldest last_touch first (fallback when no unit can be sent)."""
+    from . import effort
+    out = []
+    left = _fill_excluded(now, st, "prototype", busy)
+    for p in store.projects():
+        pid = p["id"]
+        if pid in left or p.get("closedAt") or p.get("parked") or p.get("kind") != "build" or p.get("phases"):
+            continue
+        if effort.is_paused(pid):
+            continue
+        out.append(((last_touch(p) or now).timestamp(), pid))
+    return [pid for _, pid in sorted(out)]
+
+
 def fill(now=None, dry=False):
     """Keep `auto.busy` agents working and check the ones it started are really running (liveness): for each free
     slot send one `unit` agent on the next eligible project (Now projects first in lane order, then the others;
     oldest touched first), through the PM's own path (send_as_pm: the daily cap it shares with the memo and the
-    supervisor, the day's `did` with Undo). Working = the T3 threads running (stalled ones, silent 2 h+, are
-    left out: after a restart they stay open for hours) plus the units sent in the last UNIT_PENDING whose thread
-    is not running yet. A project with a running unit thread, or a pending one, gets no second agent. Off (busy 0)
-    still runs liveness. A T3 that cannot be read sends nothing (never send blind). dry: say what it would send and
-    relaunch, with the same re-send window and cap checks, and send nothing."""
+    supervisor, the day's `did` with Undo). When free slots remain and no build project has a unit to send, send
+    a `prototype` agent for an open build project with no phases (oldest first), respecting the `prototype` auto
+    rule, SENT_DAYS and the cap. Working = the T3 threads running (stalled ones, silent 2 h+, are left out:
+    after a restart they stay open for hours) plus the non-declined agents sent in the last UNIT_PENDING whose
+    thread is not running yet. A project with an open thread (running or waiting) or a pending send gets no
+    second agent. Off (busy 0) still runs liveness. A T3 that cannot be read sends nothing (never send blind).
+    dry: say what it would send and relaunch, with the same re-send window and cap checks, and send nothing."""
     now = now or datetime.now(timezone.utc)
     watch = liveness(now, dry=dry)
     st = state()
@@ -2676,6 +2742,8 @@ def fill(now=None, dry=False):
     running = [r for r in rows.values() if r.get("state") == "running"]
     started = {t[len(UNIT_TITLE):].removesuffix(RELAUNCH_SUFFIX) for r in running
                if (t := str(r.get("task") or "")).startswith(UNIT_TITLE)}
+    started_proto = {t[len(PROTO_TITLE):].removesuffix(RELAUNCH_SUFFIX) for r in running
+                     if (t := str(r.get("task") or "")).startswith(PROTO_TITLE) and not t.startswith("Prototype for support ask ")}
     # a unit thread still open (waiting on an ask, or stalled) keeps its project taken: a merge-count rise must not
     # send a second agent onto it. It does not count as working, and it holds only while its send is under UNIT_DAYS
     # old: a thread left open for good (a dead run after a restart) must not block the project forever.
@@ -2683,45 +2751,60 @@ def fill(now=None, dry=False):
             and (t := str(r.get("task") or "")).startswith(UNIT_TITLE)
             and (at := _ts((st["sent"].get(f"unit:{(pid := t[len(UNIT_TITLE):].removesuffix(RELAUNCH_SUFFIX))}") or {}).get("at")))
             and now - at < timedelta(days=UNIT_DAYS)}
-    on = started | held | {r["project"] for r in running if r.get("project")}
-    # a unit sent lately whose own thread is not running yet (another agent on its project does not count as it)
-    pending = {k[5:] for k, v in st["sent"].items() if k.startswith("unit:") and isinstance(v, dict)
-               and (at := _ts(v.get("at"))) and now - at < UNIT_PENDING} - started
+    on = started | started_proto | held | {r["project"] for r in rows.values()
+                                          if r.get("project") and r.get("state") in ("running", "waiting")}
+    # a unit (or fill prototype) sent lately whose own thread is not running yet (declined sends leave the slot free)
+    def pending_for(kind, started_set):
+        prefix = f"{kind}:"
+        return {t for k, v in st["sent"].items()
+                if k.startswith(prefix) and isinstance(v, dict) and not v.get("declined")
+                and not (t := k[len(prefix):]).startswith("support:")
+                and (at := _ts(v.get("at"))) and now - at < UNIT_PENDING} - started_set
+
+    pending = pending_for("unit", started) | pending_for("prototype", started_proto)
     working = len(running) + len(pending)
     free = max(0, pol["busy"] - working)
     why = f"Kept {pol['busy']} agents busy: {working} were working."
     sent, lines = [], []
-    for target in _unit_targets(now, st, on | pending):
-        if len(sent) >= free:
-            break
-        if dry:  # the checks send_agent makes under its lock, read without it
-            if (at := _already_sent(st, "unit", target, now, _unit_merged(target))):
-                lines.append(f"skipped\tunit {target}\talready sent {store.iso(at)[:10]}")
+
+    def send_kind(kind, targets):
+        for target in targets:
+            if len(sent) >= free:
+                return False
+            if dry:  # the checks send_agent makes under its lock, read without it
+                merged = _unit_merged(target) if kind == "unit" else None
+                if (at := _already_sent(st, kind, target, now, merged)):
+                    lines.append(f"skipped\t{kind} {target}\talready sent {store.iso(at)[:10]}")
+                    continue
+                if _used_today(st, now) + len(sent) >= pol["cap"]:
+                    lines.append(f"held\t{kind} {target}\t{_limit(pol['cap'])}")
+                    return True
+                try:
+                    title = _agent_brief(kind, target, now)[0]
+                except FactoryError as e:
+                    lines.append(f"skipped\t{kind} {target}\t{e}")
+                    continue
+                sent.append(target)
+                lines.append(f"would send\t{kind} {target}\t{title}")
                 continue
-            if _used_today(st, now) + len(sent) >= pol["cap"]:
-                lines.append(f"held\tunit {target}\t{_limit(pol['cap'])}")
-                break
             try:
-                title = _agent_brief("unit", target, now)[0]
+                r = send_as_pm(kind, target, now=now, why=why)
+            except CapReached as e:
+                lines.append(f"held\t{kind} {target}\t{e}")
+                return True
+            except DispatcherOffline as e:
+                lines.append(f"held\t{kind} {target}\t{e}: {assign.FIX}")
+                return True
             except FactoryError as e:
-                lines.append(f"skipped\tunit {target}\t{e}")
+                lines.append(f"skipped\t{kind} {target}\t{e}")
                 continue
             sent.append(target)
-            lines.append(f"would send\tunit {target}\t{title}")
-            continue
-        try:
-            r = send_as_pm("unit", target, now=now, why=why)
-        except CapReached as e:
-            lines.append(f"held\tunit {target}\t{e}")
-            break
-        except DispatcherOffline as e:
-            lines.append(f"held\tunit {target}\t{e}: {assign.FIX}")
-            break
-        except FactoryError as e:
-            lines.append(f"skipped\tunit {target}\t{e}")
-            continue
-        sent.append(target)
-        lines.append(f"sent\tunit {target}\t{r['title']}")
+            lines.append(f"sent\t{kind} {target}\t{r['title']}")
+        return False
+
+    stopped = send_kind("unit", _unit_targets(now, st, on | pending))
+    if not stopped and len(sent) < free and "prototype" not in pol["off"]:
+        send_kind("prototype", _prototype_targets(now, st, on | pending))
     used = _used_today(state(), now)
     lines = [*watch["lines"], *lines]
     lines.append(f"working {working}, busy target {pol['busy']}, sent {len(sent)}, cap used {used}/{pol['cap']}")

@@ -383,6 +383,11 @@ def pm_fill(a):
     return r, "\n".join(r["lines"])
 
 
+def pm_declined(a):
+    r = pm.declined(a.kind, a.target, a.why)
+    return r, f"ok: {a.kind} {a.target} declined"
+
+
 def pm_undo(a):
     try:
         r = pm.undo(a.kind, a.target)
@@ -3066,6 +3071,10 @@ def parser():
     cmd(g, "memo", pm_memo, "sweep, let the PM act alone (see auto), then file one inbox item with the gates that need you (nothing on a quiet day) and store the page's precomputed read (pm-snapshot.json: the page opens from it)", write=True)
     p = cmd(g, "fill", pm_fill, "keep the busy target (see auto --busy) agents working: send one unit agent per free slot on the next open build project with units left, Now projects first (the cron line runs it every 30 min)", write=True)
     p.add_argument("--dry-run", action="store_true", help="print what it would send; send nothing (works with the dispatcher offline)")
+    p = cmd(g, "declined", pm_declined, "mark a sent agent launch as declined by the dispatcher so `pm fill` frees its pending slot", write=True)
+    p.add_argument("kind", choices=list(pm.AGENT_KINDS))
+    p.add_argument("target")
+    p.add_argument("--why", required=True, help="one-sentence reason the launch was declined")
     p = cmd(g, "auto", pm_auto, "show or change what the PM may do alone: rules on or off, the daily cap of agents it sends and how many it keeps working (see fill)", write=True)
     p.add_argument("--on", action="append", choices=list(pm.AUTO_RULES), help="turn a rule on (repeat)")
     p.add_argument("--off", action="append", choices=list(pm.AUTO_RULES), help="turn a rule off (repeat)")
