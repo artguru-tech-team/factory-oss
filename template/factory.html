@@ -920,12 +920,10 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-talk{background:var(--carbon);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;height:520px;position:relative;margin:14px 0 4px}
 .pm-talk.no-thread{height:auto;padding:12px 14px}.pm-talk.no-thread .hd{padding:0;border-bottom:0;margin-bottom:8px}
 .pm-talk.big{position:fixed;inset:16px;height:auto;z-index:45;max-width:900px;margin:0 auto}
-.pm-veil{display:none;position:fixed;inset:0;background:rgba(0,0,0,.6);z-index:44}.pm-veil.on{display:block}
 .pm-talk .hd{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
 .pm-av{width:28px;height:28px;border-radius:8px;background:var(--graphite);display:grid;place-items:center;font:600 11px var(--mono);color:var(--lime);position:relative;flex:none}
 .pm-av i{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:50%;background:var(--green);border:2px solid var(--carbon)}.pm-av i.off{background:#555}
 .pm-talk .hd .nm{font-weight:600;color:var(--paper);font-size:14px;line-height:1.25}.pm-talk .hd .st{color:var(--fog);font-size:12px;line-height:1.3}
-.pm-talk .hd .sp{flex:1;min-width:0}
 .pm-ib{background:transparent;border:1px solid var(--line);color:var(--mist);border-radius:8px;padding:5px 9px;font:12px var(--sans);cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:4px}.pm-ib:hover{color:var(--paper);border-color:var(--smoke)}
 .pm-ib.warn{border-color:var(--orange);color:var(--orange)}.pm-ib:disabled{opacity:.45;cursor:default}
 .pm-msgs{flex:1;min-height:0;overflow-y:auto;padding:14px 14px 6px;display:flex;flex-direction:column;gap:6px}
@@ -938,7 +936,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-b{padding:9px 12px;border-radius:12px;font-size:13.5px;overflow-wrap:anywhere;position:relative;color:var(--bone)}
 .pm-msg.pm .pm-b,.pm-typing-row .pm-b{background:var(--obsidian);border:1px solid var(--line);border-bottom-left-radius:4px}
 .pm-msg.me .pm-b{background:#2a2d1a;border:1px solid #3b4020;color:var(--paper);border-bottom-right-radius:4px}
-.pm-b p{margin:0 0 6px}.pm-b p:last-child{margin:0}.pm-b ol,.pm-b ul{margin:4px 0 6px;padding-left:20px}.pm-b li{margin:2px 0}.pm-b strong{color:var(--paper);font-weight:600}
+.pm-b p{margin:0 0 6px}.pm-b p:last-child{margin:0}.pm-b ol,.pm-b ul{margin:4px 0 6px;padding-left:20px}.pm-b li{margin:2px 0}.pm-b strong{color:var(--paper);font-weight:600}.pm-b code{font:12px var(--mono);background:var(--graphite);padding:1px 5px;border-radius:4px}.pm-b pre{margin:4px 0 6px;padding:8px 10px;border-radius:8px;background:var(--graphite);overflow-x:auto}.pm-b pre code{background:none;padding:0}
 .pm-msg .meta{font:11px var(--mono);color:var(--fog);margin-top:5px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pm-msg.me .meta{justify-content:flex-end}
 .pm-copy{opacity:0;cursor:pointer;color:var(--fog);background:none;border:0;font:inherit;padding:0}.pm-msg:hover .pm-copy,.pm-copy:focus-visible{opacity:1}
@@ -959,7 +957,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-askf textarea{flex:1;min-width:0;resize:none;min-height:40px;max-height:140px;background:var(--obsidian);border:1px solid var(--line);color:var(--paper);border-radius:10px;padding:9px 12px;font:13.5px/1.4 var(--sans);outline:none}.pm-askf textarea:focus{border-color:#4a4e20}
 .pm-askf .pm-send{background:var(--lime);color:#111;border:0;border-radius:10px;height:40px;padding:0 16px;font:600 13px var(--sans);cursor:pointer;flex:none}.pm-askf .pm-send:disabled{opacity:.4;cursor:default}
 .pm-hint{font:11px var(--mono);color:var(--fog);padding:0 14px 10px;margin-top:-4px}
-@media(max-width:600px){.pm-msg,.pm-typing-row{max-width:94%}.pm-talk.big{inset:0;border-radius:0;height:auto}.pm-talk .hd .st{font-size:11px}.pm-ib.pm-thread-link{display:none}.pm-askf textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media(max-width:600px){.pm-talk{height:560px}.pm-talk.no-thread,.pm-talk.big{height:auto}.pm-msg,.pm-typing-row{max-width:94%}.pm-talk.big{inset:0;border-radius:0}.pm-talk .hd .st{font-size:11px}.pm-ib.pm-thread-link{display:none}.pm-askf textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 @media(max-width:560px){.pm-dl{grid-template-columns:1fr}.pm-dl dt{margin-top:4px}}
 .pm-lc{overflow-x:auto;background:var(--carbon);border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin-bottom:8px}
 .pm-prio{border-collapse:collapse;width:100%;min-width:720px;font-size:12px}
@@ -1826,7 +1824,7 @@ body.open aside.dq-panel#panel{transform:none}
 .og-center h3{color:var(--paper);font-size:15px;margin:0 0 6px}
 .og-center.err h3{color:var(--red)}
 /* drawer */
-.og-veil{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:19}.og-veil.on{display:block}
+.og-veil,.pm-veil{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:19}.og-veil.on,.pm-veil.on{display:block}.pm-veil{background:rgba(0,0,0,.6);z-index:44}
 .og-drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--carbon);border-left:1px solid var(--line);z-index:20;transform:translateX(100%);transition:transform .2s;overflow-y:auto;padding:16px}
 .og-drawer.on{transform:none}
 .og-drawer h2{font-size:16px;margin:0}.og-drawer .x{margin-left:auto}
@@ -2013,7 +2011,15 @@ const K=new URLSearchParams(location.search).get("k"),Q=K?"?k="+encodeURICompone
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
-const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc=s=>String(s??"").replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c]));
+function copyText(text,onOk,onErr){
+  (navigator.clipboard&&navigator.clipboard.writeText?navigator.clipboard.writeText(text):Promise.reject(new Error("no clipboard")))
+    .then(()=>onOk&&onOk(),()=>onErr&&onErr());
+}
+function relayRetry(id){
+  return fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({retry:id})})
+    .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{body:b,itemThread:b.itemThread});return b}));
+}
 const T=t=>t?`data-tip="${esc(t)}"`:"";
 const Tf=t=>t?`data-tip="${esc(t)}" tabindex="0"`:"";
 const num=(n,t)=>`<span class="num" ${Tf(t)}>${n}</span>`;
@@ -2452,7 +2458,7 @@ function viewFit(prod){
       :p.source==="both"
       ?`<div class="e why" ${Tf("Files changed by both features' open pull requests.")}>${esc(p.why)}</div><div class="e why" ${Tf("Behaviour clash flagged by the PM agent from reading open plans.")}><span class="pm-tag">from plan reading</span>${esc(p.reason||"")}</div>`
       :`<div class="e why" ${Tf("Files changed by both features' open pull requests.")}>${esc(p.why)}</div>`;
-    return `<div class="pm-row fit-row" data-fit-pair="${esc(p.id)}"><div class="main"><div class="t"><a href="${cardHref(p.product,p.a)}" ${T("Open feature "+nameA)}>${esc(nameA)}</a> <span class="fog" aria-hidden="true">✕</span> <a href="${cardHref(p.product,p.b)}" ${T("Open feature "+nameB)}>${esc(nameB)}</a>${prodB}</div>${whyHtml}</div><div class="pm-acts">${acts}</div></div>`;
+    return `<div class="pm-row fit-row" data-fit-pair="${esc(p.id)}"><div class="main"><div class="t"><a href="${esc(cardHref(p.product,p.a))}" ${T("Open feature "+nameA)}>${esc(nameA)}</a> <span class="fog" aria-hidden="true">✕</span> <a href="${esc(cardHref(p.product,p.b))}" ${T("Open feature "+nameB)}>${esc(nameB)}</a>${prodB}</div>${whyHtml}</div><div class="pm-acts">${acts}</div></div>`;
   }).join("");
   const footer=dismissed.size?`<div style="margin-top:10px;display:flex;justify-content:flex-end"><button class="btn sm" type="button" data-fit-restore ${fitBusy.has("restore")?"disabled":""} ${T("Restore dismissed conflict pairs so they appear again.")}>Restore dismissed</button></div>`:"";
   return lede+warn+`<div class="fit-list" style="margin-top:12px">${rows}</div>${footer}`;
@@ -2559,16 +2565,15 @@ function lmRetarget(l,t){if(t&&t!==l.thread){l.thread=t;l.target=(lmSessions().f
 function lmSend(lid,retryId){
   const l=DATA.levers.find(x=>x.id===lid),m=lmState(lid);if(!l||m.busy)return;
   const thread=l.thread||m.pick,link=!l.thread&&m.link;
-  const body=retryId?{retry:retryId}:{thread,text:m.text,item:lid,link};
   m.err="";m.busy=true;lmRedraw();
-  fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
-    .then(r=>r.json().catch(()=>({})).then(b=>{
-      if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{itemThread:b.itemThread});
+  (retryId?relayRetry(retryId):fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({thread,text:m.text,item:lid,link})})
+    .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{itemThread:b.itemThread});return b})))
+    .then(b=>{
       let e=b;
       if(retryId){e=m.sent.find(x=>x.id===retryId)||b;Object.assign(e,{state:"queued",lastError:null,failedAt:null})}
       else{m.sent.unshift(e);m.text="";lmRetarget(l,b.itemThread)}
       lmPoll(e,0);
-    }))
+    })
     .catch(err=>{m.err="Not sent: "+err.message+". Your message is kept.";
       // retarget only to a session that can take the message: leverMsg hides the compose box (and this error) otherwise
       if(!retryId&&lmSessions().some(s=>s.thread===err.itemThread))lmRetarget(l,err.itemThread)})
@@ -3247,7 +3252,7 @@ function viewTokens(prod,sec="by-day"){
       <div class="tok-kpi" ${Tf(`Estimated USD cost across priced tokens in ${tokPeriod}, plus approximate EUR at fixed ${eurRate} rate.`)}><div class="lbl">Estimated cost (${tokPeriod})</div><div class="val">${costStr}</div><div class="sub">${costEurStr}</div></div>
       <div class="tok-kpi" ${Tf("Recorded tokens belonging to models with known per-token pricing.")}><div class="lbl">Priced tokens</div><div class="val">${fmtTok(pricedTok)}</div><div class="sub">${h.unpriced?`${fmtTok(h.unpriced)} unpriced tokens`:"All recorded tokens priced"}</div></div>
     </div>
-    ${projCosts.length?`<div class="box" style="padding:6px 6px"><h2 style="padding:8px 8px 4px">Cost by project ${estimatedLbl("recorded tokens × documented model price table")}</h2><table class="tbl stack"><thead><tr><th>Project</th><th class="num">Tokens</th><th class="num">Merged PRs</th><th class="num">Est. cost</th></tr></thead><tbody>${projCosts.map(pc=>`<tr><td><a href="${cardHref(pc.product,pc.id)}" style="color:var(--paper);text-decoration:underline;text-underline-offset:2px">${esc(pc.name||pc.id)}</a></td><td class="num mono" ${Tf("Total tokens attributed to sessions on this project.")}>${fmtTok(pc.tokens||0)}</td><td class="num mono" ${Tf("Merged PRs linked to this project.")}>${pc.merged_prs||0}</td><td class="num mono" ${Tf("Estimated USD cost for priced tokens on this project.")}>${pc.cost_usd!=null?fmtCost(pc.cost_usd):"—"}</td></tr>`).join("")}</tbody></table></div>`:`<div class="box" style="padding:6px 6px"><h2 style="padding:8px 8px 4px">Cost by agent (${esc(tokPeriod)}) ${estimatedLbl("recorded tokens × documented model price table")}</h2><table class="tbl stack"><thead><tr><th>Agent</th><th>Provider</th><th>Model</th><th class="num">Est. cost</th></tr></thead><tbody>${pricedAgents.length?pricedAgents.slice(0,15).map(a=>{const w=(a.windows&&a.windows[tokPeriod])?a.windows[tokPeriod]:a;return `<tr><td><span class="badge" style="font-family:var(--mono)">${esc(a.hc)}</span> ${esc(a.who)}</td><td>${esc(a.provider)}</td><td class="mono fog">${esc(a.model||"—")}</td><td class="num mono" ${Tf("Estimated USD cost for priced tokens in this session.")}>${fmtCost(w.cost)}</td></tr>`;}).join(""):`<tr><td colspan="4" class="fog" style="text-align:center;padding:16px">No priced cost telemetry in this window.</td></tr>`}</tbody></table></div>`}
+    ${projCosts.length?`<div class="box" style="padding:6px 6px"><h2 style="padding:8px 8px 4px">Cost by project ${estimatedLbl("recorded tokens × documented model price table")}</h2><table class="tbl stack"><thead><tr><th>Project</th><th class="num">Tokens</th><th class="num">Merged PRs</th><th class="num">Est. cost</th></tr></thead><tbody>${projCosts.map(pc=>`<tr><td><a href="${esc(cardHref(pc.product,pc.id))}" style="color:var(--paper);text-decoration:underline;text-underline-offset:2px">${esc(pc.name||pc.id)}</a></td><td class="num mono" ${Tf("Total tokens attributed to sessions on this project.")}>${fmtTok(pc.tokens||0)}</td><td class="num mono" ${Tf("Merged PRs linked to this project.")}>${pc.merged_prs||0}</td><td class="num mono" ${Tf("Estimated USD cost for priced tokens on this project.")}>${pc.cost_usd!=null?fmtCost(pc.cost_usd):"—"}</td></tr>`).join("")}</tbody></table></div>`:`<div class="box" style="padding:6px 6px"><h2 style="padding:8px 8px 4px">Cost by agent (${esc(tokPeriod)}) ${estimatedLbl("recorded tokens × documented model price table")}</h2><table class="tbl stack"><thead><tr><th>Agent</th><th>Provider</th><th>Model</th><th class="num">Est. cost</th></tr></thead><tbody>${pricedAgents.length?pricedAgents.slice(0,15).map(a=>{const w=(a.windows&&a.windows[tokPeriod])?a.windows[tokPeriod]:a;return `<tr><td><span class="badge" style="font-family:var(--mono)">${esc(a.hc)}</span> ${esc(a.who)}</td><td>${esc(a.provider)}</td><td class="mono fog">${esc(a.model||"—")}</td><td class="num mono" ${Tf("Estimated USD cost for priced tokens in this session.")}>${fmtCost(w.cost)}</td></tr>`;}).join(""):`<tr><td colspan="4" class="fog" style="text-align:center;padding:16px">No priced cost telemetry in this window.</td></tr>`}</tbody></table></div>`}
     <p class="fog" style="font-size:12px;margin-top:10px">${mkBadge("planned")} Per-product monthly budgets, 80% warnings and 100% dispatch caps are planned.</p>`;
   }
 
@@ -6938,8 +6943,8 @@ function pmRule(body,key,msg){
   pmPost({action:"auto",...body}).then(r=>{pmPatchLocal({action:"auto",...body},r);toast(msg)}).catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete("rule:"+key);render()});
 }
 /* the talk box: messages go to the PM agent's own thread (config pm.thread). The relay keeps what was sent and how it was delivered. */
-let pmTalk={set:null,live:null,thread:null,items:[],sending:false,restarted:false},pmTalkDraft="",pmTalkTimer=null,pmTalkSeq=0,pmTalkScroll=null,pmTalkBig=false,pmTalkJump=0,pmTalkPending=null,pmTalkFail=null;
-const pmTalkActDone={},pmTalkActSnap={};
+let pmTalk={set:null,live:null,thread:null,items:[],sending:false,restarted:false},pmTalkDraft="",pmTalkTimer=null,pmTalkSeq=0,pmTalkScroll=null,pmTalkBig=false,pmTalkJump=0,pmTalkPending=null,pmTalkFail=null,pmTalkConfirm=null;
+const pmTalkActDone={},pmTalkActSnap={},pmTalkActDoneTargets={};
 const PM_TALK_POLL=20e3,PM_TALK_GIVE_UP=600e3;  // refetch every 20 s while waiting, for at most 10 min
 const pmTalkItems=()=>{
   const list=[...(pmTalk.items||[])];
@@ -6956,7 +6961,6 @@ const pmTalkWait=()=>{const m=pmTalkLast();return (pmTalkWaiting()&&!pmTalkLate(
 function pmTalkKeep(){const m=document.querySelector(".pm-msgs");pmTalkScroll=m?{top:m.scrollTop,end:m.scrollHeight-m.clientHeight-m.scrollTop<8}:null}
 function pmTalkScrolled(){const m=document.querySelector(".pm-msgs");if(m)m.scrollTop=!pmTalkScroll||pmTalkScroll.end?m.scrollHeight:pmTalkScroll.top}
 function pmTalkGrow(el){if(!el)return;el.style.height="auto";el.style.height=Math.min(el.scrollHeight,140)+"px"}
-const pmTalkEsc=s=>esc(s).replace(/'/g,"&#39;");
 function pmTalkTime(iso){
   if(!iso)return "";
   const d=new Date(iso);
@@ -6980,88 +6984,111 @@ function pmTalkContext(){
   return {openLevers,logItems,projMap,prProd};
 }
 function pmTalkLinkText(plain,ctx){
-  return pmTalkEsc(plain).replace(/(^|[\s(])(#\d{1,6}|[ad]\d{1,5}|[a-z][a-z0-9-]{1,60})\b/g,(full,pre,tok)=>{
+  return esc(plain).replace(/(^|[\s(])(#\d{1,6}|[ad]\d{1,5}|[a-z][a-z0-9-]{1,60})\b/g,(full,pre,tok)=>{
     if(tok[0]==="#"){
       const n=tok.slice(1),prod=ctx.prProd.get(n)||"all";
-      return `${pre}<a class="pm-ref pr" href="${hrefOf(prod,"ship","prs","list")}" ${T("Open PR #"+n)}>${tok}</a>`;
+      return `${pre}<a class="pm-ref pr" href="${esc(hrefOf(prod,"ship","prs","list"))}" ${T("Open PR #"+n)}>${tok}</a>`;
     }
     if(/^[ad]\d+$/.test(tok)&&(tok.length>=4||ctx.openLevers.has(tok)||ctx.logItems.has(tok))){
       const resolved=!ctx.openLevers.has(tok)&&ctx.logItems.has(tok);
-      return resolved?`${pre}<a class="pm-ref" href="${hrefOf("all","inbox","history")}" ${T("View in Inbox history")}>${tok}</a>`
-        :`${pre}<a class="pm-ref" href="${hrefOf("all","inbox","waiting")}" data-sprint-inbox="${tok}" data-sprint-prod="all" ${T("Open in the inbox")}>${tok}</a>`;
+      return resolved?`${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox","history"))}" ${T("View in Inbox history")}>${tok}</a>`
+        :`${pre}<a class="pm-ref" href="${esc(hrefOf("all","inbox","waiting"))}" data-sprint-inbox="${tok}" data-sprint-prod="all" ${T("Open in the inbox")}>${tok}</a>`;
     }
     const p=ctx.projMap.get(tok);
-    if(p)return `${pre}<a class="pm-ref proj" href="${cardHref(p.product,p.id)}" ${T("Open the project")}>${tok}</a>`;
+    if(p)return `${pre}<a class="pm-ref proj" href="${esc(cardHref(p.product,p.id))}" ${T("Open the project")}>${tok}</a>`;
     return full;
   });
 }
-function pmTalkInline(raw,ctx){
-  let out="",last=0,m;const re=/\*\*(.+?)\*\*/g,s=String(raw??"");
+function pmTalkInline(raw,ctx,inBold){
+  let out="",last=0,m;const re=inBold?/`([^`]+)`/g:/`([^`]+)`|\*\*(.+?)\*\*/g,s=String(raw??"");
   while((m=re.exec(s))!==null){
     if(m.index>last)out+=pmTalkLinkText(s.slice(last,m.index),ctx);
-    out+=`<strong>${pmTalkLinkText(m[1],ctx)}</strong>`;
+    out+=m[1]!=null?`<code>${esc(m[1])}</code>`:`<strong>${pmTalkInline(m[2],ctx,true)}</strong>`;
     last=re.lastIndex;
   }
   if(last<s.length)out+=pmTalkLinkText(s.slice(last),ctx);
   return out;
 }
 function pmTalkFmt(text,ctx=pmTalkContext()){
-  const lines=String(text??"").split(/\r?\n/);let h="",list=null;
+  const lines=String(text??"").split(/\r?\n/);let h="",list=null,code=null;
   const close=()=>{if(list){h+=`</${list}>`;list=null}};
   for(const l of lines){
+    if(code!==null){
+      if(/^\s*```/.test(l)){h+=`<pre><code>${esc(code.join("\n"))}</code></pre>`;code=null}
+      else code.push(l);
+      continue;
+    }
+    if(/^\s*```/.test(l)){close();code=[];continue}
     const om=l.match(/^\s*(\d+)\.\s+(.*)/),um=!om&&l.match(/^\s*[-*]\s+(.*)/);
     if(om){if(list!=="ol"){close();h+="<ol>";list="ol"}h+=`<li>${pmTalkInline(om[2],ctx)}</li>`;continue}
     if(um){if(list!=="ul"){close();h+="<ul>";list="ul"}h+=`<li>${pmTalkInline(um[1],ctx)}</li>`;continue}
     close();if(l.trim())h+=`<p>${pmTalkInline(l,ctx)}</p>`;
   }
+  if(code!==null)h+=`<pre><code>${esc(code.join("\n"))}</code></pre>`;
   close();return h||`<p>${pmTalkInline(text,ctx)}</p>`;
+}
+const pmTalkReEsc=s=>String(s).replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
+const pmTalkHasId=(txt,id)=>!!id&&new RegExp("(?:^|[^A-Za-z0-9_:-])"+pmTalkReEsc(id)+"(?=$|[^A-Za-z0-9_:-])","i").test(txt);
+function pmTalkNegated(txt,verb,id){
+  const verbRe=verb==="undo"
+    ?/\b(?:do\s+not|don't|dont|did\s+not|didn't|will\s+not|won't|would\s+not|wouldn't|should\s+not|shouldn't|could\s+not|couldn't|can\s*not|can't|must\s+not|mustn't|never|not|avoid|skip|no\s+need\s+to)\s+(?:to\s+)?undo(?:ing)?\b/i
+    :/\b(?:do\s+not|don't|dont|did\s+not|didn't|will\s+not|won't|would\s+not|wouldn't|should\s+not|shouldn't|could\s+not|couldn't|can\s*not|can't|must\s+not|mustn't|never|not|avoid|skip|no\s+need\s+to)\s+(?:to\s+)?unstick(?:ing)?\b/i;
+  const sents=String(txt||"").split(/(?:[.!?\n;]+|,?\s+\b(?:but|however)\b)/i);
+  let prevHit=false;
+  for(const s of sents){
+    const hasId=pmTalkHasId(s,id);
+    if(verbRe.test(s)&&(hasId||(prevHit&&/\b(?:it|them|this|that|those)\b/i.test(s))))return true;
+    for(const c of s.split(",")){
+      if(!pmTalkHasId(c,id))continue;
+      if(new RegExp("(?:^|[^A-Za-z0-9_:-])(?:not|no|never|avoid|skip|without)\\s+"+pmTalkReEsc(id)+"(?=$|[^A-Za-z0-9_:-])","i").test(c))return true;
+      if(verb==="unstick"&&/\bnot\s+(?:stuck|over\s+limit)\b/i.test(c))return true;
+    }
+    prevHit=hasId;
+  }
+  return false;
 }
 function pmTalkActs(m,d){
   if(m.kind!=="pm-reply")return [];
   const txt=String(m.text||""),life=(d&&d.lifecycle)||[],did=((d&&d.today)&&d.today.did)||[];
-  const findUndo=()=>{
-    const match=did.find(e=>!e.undone&&e.target&&(txt.includes(e.target)||(life.find(l=>l.id===e.target&&l.project&&txt.includes(l.project)))))
-      ||did.slice().reverse().find(e=>!e.undone);
-    return match?{type:"undo",kind:match.kind,target:match.target,label:"Undo"}:null;
-  };
-  const findStuck=()=>{
-    const stuck=life.filter(x=>x.stuck&&(!x.agent||x.agent.sent==null));
-    const hits=stuck.filter(x=>txt.includes(x.id)||(x.project&&txt.includes(x.project)));
-    return hits.length?hits:stuck;
-  };
-  if(Array.isArray(m.acts)&&m.acts.length){
-    const out=[];
-    for(const a of m.acts){
-      if(a&&typeof a==="object"&&a.label){out.push(a);continue}
-      const s=String(a||"");
-      if(/^Undo$/i.test(s)){const u=findUndo();if(u)out.push(u);else out.push({type:"undo-none",label:"Undo"});continue}
-      const om=s.match(/^Open\s+([ad]\d{1,5})$/i);
-      if(om){out.push({type:"open-inbox",id:om[1],label:s});continue}
-      const rm=s.match(/^Open\s+(.+?)\s+roadmap$/i);
-      if(rm){out.push({type:"open-roadmap",product:rm[1],label:s});continue}
-      if(/^Unstick\b/i.test(s)){const ts=findStuck();if(ts.length)out.push({type:"unstick-batch",targets:ts.map(x=>x.id),label:s});continue}
-    }
-    return out;
-  }
   const out=[];
   if(/\bUndo\b/i.test(txt)){
-    const u=findUndo();if(u)out.push(u);
-  }else if(/\b(stuck|over limit)\b/i.test(txt)&&!/\b(sent an unstick|yesterday's)\b/i.test(txt)){
-    const stuck=life.filter(x=>x.stuck&&(!x.agent||x.agent.sent==null)&&((x.id&&txt.includes(x.id))||(x.project&&txt.includes(x.project))));
-    if(stuck.length)out.push({type:"unstick-batch",targets:stuck.map(x=>x.id),label:stuck.length===1?`Unstick ${stuck[0].project||stuck[0].id} now`:`Unstick those ${stuck.length} now`});
+    const seen=new Set();
+    for(const e of did){
+      if(e.undone||!e.target)continue;
+      const uk=`${e.kind||""}:${e.target}`;
+      if(seen.has(uk))continue;
+      if(pmTalkHasId(txt,e.target)&&!pmTalkNegated(txt,"undo",e.target)){
+        seen.add(uk);
+        out.push({type:"undo",kind:e.kind,target:e.target,label:`Undo ${e.kind?e.kind+" ":""}${e.target}`});
+      }
+    }
+  }
+  if(/\b(stuck|over limit|unstick)\b/i.test(txt)&&!/\b(sent an unstick|yesterday's)\b/i.test(txt)){
+    const stuck=life.filter(x=>x.stuck&&(!x.agent||x.agent.sent==null)&&x.id&&pmTalkHasId(txt,x.id)&&!pmTalkNegated(txt,"unstick",x.id));
+    if(stuck.length){
+      const ts=stuck.map(x=>x.id);
+      const lbl=ts.length===1?ts[0]:`${ts.slice(0,-1).join(", ")} and ${ts[ts.length-1]}`;
+      out.push({type:"unstick-batch",targets:ts,label:`Unstick ${lbl}`});
+    }
   }
   if(/\broadmap draft\b|\bRoadmaps tab\b/i.test(txt)){
     const rmProds=(d&&Array.isArray(d.roadmaps)?d.roadmaps.map(r=>r&&r.product).filter(Boolean):Object.keys((d&&d.roadmaps)||{})).filter(p=>p!=="0");
     const allProds=[...new Set([...rmProds,...Object.keys(DATA.products||{})])];
-    const rmProd=allProds.find(p=>new RegExp("\\b"+p+"\\s+roadmap","i").test(txt))
-      ||rmProds.find(p=>new RegExp("\\b"+p+"\\b").test(txt))
-      ||Object.keys(DATA.products||{}).find(p=>new RegExp("\\b"+p+"\\b").test(txt))
-      ||((DATA.projects||[]).find(p=>new RegExp("\\b"+p.id+"\\b").test(txt))||{}).product;
+    const rmProd=allProds.find(p=>new RegExp("(?:^|[^A-Za-z0-9_:-])"+pmTalkReEsc(p)+"\\s+roadmap(?=$|[^A-Za-z0-9_:-])","i").test(txt))
+      ||allProds.find(p=>pmTalkHasId(txt,p));
     if(rmProd)out.push({type:"open-roadmap",product:rmProd,label:`Open ${rmProd} roadmap`});
   }
-  const ib=txt.match(/\b([ad]\d{3,5})\b/)||(DATA.levers||[]).map(l=>l.id).find(id=>new RegExp("\\b"+id+"\\b").test(txt));
-  const ibId=Array.isArray(ib)?ib[1]:ib;
-  if(ibId&&/(?:filed|still open|\bopen\b)/i.test(txt))out.push({type:"open-inbox",id:ibId,label:`Open ${ibId}`});
+  if(/(?:filed|still open|\bopen\b)/i.test(txt)){
+    const seen=new Set();
+    for(const l of (DATA.levers||[])){
+      if(!l||!l.id||answers[l.id]||seen.has(l.id))continue;
+      if(pmTalkHasId(txt,l.id)){
+        seen.add(l.id);
+        out.push({type:"open-inbox",id:l.id,label:`Open ${l.id}`});
+        if(seen.size>=3)break;
+      }
+    }
+  }
   return out;
 }
 const pmTalkKey=m=>(m.id||"")+":"+String(m.text||"");
@@ -7072,26 +7099,101 @@ function pmTalkActionRun(msgKey,idx){
   if(pmTalkActDone[key]||pmBusy.has(key))return;
   if(act.type==="open-inbox"){pmTalkBig=false;pendingOpenLever=act.id;location.hash=hrefOf("all","inbox","waiting");return}
   if(act.type==="open-roadmap"){pmTalkBig=false;location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
-  if(act.type==="undo-none"){toast("Nothing left to undo in What I did");return}
+  pmTalkActSnap[msgKey]=acts;
+  if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm=null;pmTalkRender();return}
   if(act.type==="undo"){
-    pmTalkActSnap[msgKey]=acts;pmBusy.add(key);pmTalkRender();
+    pmTalkConfirm={key,msgKey,idx,act,loading:false,error:null,fix:null};
+    pmTalkRender();return;
+  }
+  if(act.type==="unstick-batch"){
+    const doneSet=pmTalkActDoneTargets[key]||(pmTalkActDoneTargets[key]=new Set());
+    const rem=act.targets.filter(t=>!doneSet.has(t));
+    if(!rem.length){pmTalkActDone[key]=true;pmTalkConfirm=null;pmTalkRender();return}
+    pmTalkConfirm={key,msgKey,idx,act,loading:true,previews:[],error:null,fix:null};
+    pmBusy.add(key);pmTalkRender();
+    const previews=[];
+    rem.reduce((p,target)=>p.then(()=>
+      pmPost({action:"send-agent",kind:"unstick",target,dry:true}).then(r=>{previews.push({target,text:r.text})})
+    ),Promise.resolve())
+      .then(()=>{if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm.loading=false;pmTalkConfirm.previews=previews}})
+      .catch(e=>{if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm.loading=false;pmTalkConfirm.error=e.message;pmTalkConfirm.fix=e.body&&e.body.fix}else pmFail(e)})
+      .finally(()=>{pmBusy.delete(key);pmTalkRender()});
+  }
+}
+function pmTalkConfirmRun(){
+  const c=pmTalkConfirm;if(!c||pmBusy.has(c.key))return;
+  const {key,act}=c;
+  if(act.type==="undo"){
+    pmBusy.add(key);c.error=null;c.fix=null;pmTalkRender();
     pmPost({action:"undo",kind:act.kind,target:act.target}).then(r=>{
       pmPatchLocal({action:"undo",kind:act.kind,target:act.target},r);
       pmTalkActDone[key]=true;
+      if(pmTalkConfirm&&pmTalkConfirm.key===key)pmTalkConfirm=null;
       toast(act.kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):"Undone: the dispatcher is asked to stop the agent");
-    }).catch(pmFail).finally(()=>{pmBusy.delete(key);pmTalkRender()});
+    }).catch(e=>{
+      if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm.error=e.message;pmTalkConfirm.fix=e.body&&e.body.fix}
+      pmFail(e);
+    }).finally(()=>{pmBusy.delete(key);pmTalkRender()});
     return;
   }
   if(act.type==="unstick-batch"){
-    pmTalkActSnap[msgKey]=acts;pmBusy.add(key);pmTalkRender();
-    act.targets.reduce((p,target)=>p.then(()=>
-      pmPost({action:"send-agent",kind:"unstick",target,dry:true})
-        .then(r=>pmPost({action:"send-agent",kind:"unstick",target,text:r.text}))
-        .then(r=>pmPatchLocal({action:"send-agent",kind:"unstick",target},r))
-    ),Promise.resolve())
-      .then(()=>{pmTalkActDone[key]=true;toast(`Sent ${act.targets.length} unstick agent${act.targets.length===1?"":"s"}`)})
-      .catch(pmFail).finally(()=>{pmBusy.delete(key);pmTalkRender()});
+    const doneSet=pmTalkActDoneTargets[key]||(pmTalkActDoneTargets[key]=new Set());
+    const rem=act.targets.filter(t=>!doneSet.has(t));
+    if(!rem.length){pmTalkActDone[key]=true;pmTalkConfirm=null;pmTalkRender();return}
+    pmBusy.add(key);c.error=null;c.fix=null;pmTalkRender();
+    const byTarget=new Map((c.previews||[]).map(p=>[p.target,p.text]));
+    rem.reduce((p,target)=>p.then(()=>{
+      const getTxt=byTarget.has(target)?Promise.resolve(byTarget.get(target)):pmPost({action:"send-agent",kind:"unstick",target,dry:true}).then(r=>r.text);
+      return getTxt.then(text=>pmPost({action:"send-agent",kind:"unstick",target,text}))
+        .then(r=>{doneSet.add(target);pmPatchLocal({action:"send-agent",kind:"unstick",target},r)});
+    }),Promise.resolve())
+      .then(()=>{
+        pmTalkActDone[key]=true;
+        if(pmTalkConfirm&&pmTalkConfirm.key===key)pmTalkConfirm=null;
+        toast(`Sent ${act.targets.length} unstick agent${act.targets.length===1?"":"s"}`);
+      })
+      .catch(e=>{
+        if(pmTalkConfirm&&pmTalkConfirm.key===key){
+          pmTalkConfirm.error=e.message;pmTalkConfirm.fix=e.body&&e.body.fix;
+          pmTalkConfirm.previews=(pmTalkConfirm.previews||[]).filter(p=>!doneSet.has(p.target));
+        }
+        pmFail(e);
+      })
+      .finally(()=>{pmBusy.delete(key);pmTalkRender()});
   }
+}
+function pmTalkConfirmPanel(mk){
+  const c=pmTalkConfirm;if(!c||c.msgKey!==mk)return "";
+  const busy=pmBusy.has(c.key),act=c.act;
+  if(act.type==="undo"){
+    const detail=act.kind==="keep"?"This removes the verdict.":"This asks the dispatcher to stop the agent.";
+    return `<div class="pm-ask pm-agent" data-pm-talk-confirm-panel>${c.error?`<div class="pm-rm-err">${esc(c.error)}</div>`:""}<div class="e">${esc(act.label)}? ${detail}</div><div class="pm-acts"><button class="btn primary" type="button" data-pm-talk-confirm ${busy?"disabled":""}>Confirm</button><button class="btn" type="button" data-pm-talk-cancel ${busy?"disabled":""}>Cancel</button></div></div>`;
+  }
+  const doneSet=pmTalkActDoneTargets[c.key],rem=act.targets.filter(t=>!doneSet||!doneSet.has(t));
+  const prevText=(c.previews||[]).map(p=>p.text).join("\n\n");
+  const note=rem.length===1?"This starts an agent and spends its tokens.":`This starts ${rem.length} agents and spends their tokens.`;
+  return `<div class="pm-ask pm-agent" data-pm-talk-confirm-panel>${c.error?`<div class="pm-rm-err">${esc(c.error)}${c.fix?` Fix: <span class="mono">${esc(c.fix)}</span>`:""}</div>`:""}${
+    c.loading?`<div class="e">Loading the message…</div>`:prevText?`<pre>${esc(prevText)}</pre><div class="e">${esc(note)}</div>`:""
+  }<div class="pm-acts">${prevText||(!c.loading&&!c.error)?`<button class="btn primary" type="button" data-pm-talk-confirm ${busy||c.loading?"disabled":""}>Send</button>`:""}<button class="btn" type="button" data-pm-talk-cancel ${busy?"disabled":""}>Cancel</button></div></div>`;
+}
+function pmTalkSyncModal(){
+  const on=pmTalkBig&&route.view==="pm"&&pmTab==="brief"&&!!document.querySelector("[data-pm-talk]");
+  if(!on&&pmTalkBig)pmTalkBig=false;
+  for(const s of ["#side",".topbar","#bottombar"]){
+    const el=$(s);if(el){if(on)el.setAttribute("inert","");else el.removeAttribute("inert")}
+  }
+  const main=$("#main");
+  if(main)for(const el of main.children){
+    if(el.matches("[data-pm-talk],#pmTalkVeil")){el.removeAttribute("inert");continue}
+    if(on)el.setAttribute("inert","");else el.removeAttribute("inert");
+  }
+}
+function pmTalkToggleBig(open){
+  pmTalkBig=!!open;
+  if(typeof hideTip==="function")hideTip();
+  pmTalkRender();
+  if(pmTalkBig)($("#pm-askq")||document.querySelector("[data-pm-talk] [data-pm-big]"))?.focus();
+  else document.querySelector("[data-pm-talk] [data-pm-big]")?.focus();
 }
 // only the talk box is redrawn: a poll or a send never rebuilds the page under a draft or a focus elsewhere
 function pmTalkRender(){
@@ -7102,6 +7204,7 @@ function pmTalkRender(){
   const h=pmTalkBox(DATA.pm||{});
   if(h)box.outerHTML=h;else box.remove();
   const veil=$("#pmTalkVeil");if(veil)veil.classList.toggle("on",pmTalkBig&&route.view==="pm"&&pmTab==="brief");
+  pmTalkSyncModal();
   pmTalkScrolled();
   const ta=$("#pm-askq");if(ta)pmTalkGrow(ta);
   if(pos&&ta){ta.focus();ta.setSelectionRange(pos[0],pos[1])}
@@ -7112,6 +7215,7 @@ function pmTalkLoad(){
     if(n!==pmTalkSeq)return;
     const had=pmTalk.set!==null,prev=new Set((pmTalk.items||[]).map(pmTalkKey));
     const added=had?(b.items||[]).filter(x=>!prev.has(pmTalkKey(x))&&x.kind==="pm-reply").length:0;
+    pmTalkPending=null;
     pmTalk={...pmTalk,...b,restarted:pmTalk.restarted&&b.live===false};
     if(added>0){const m=document.querySelector(".pm-msgs");if(m&&m.scrollHeight-m.clientHeight-m.scrollTop>=8)pmTalkJump+=added;else pmTalkJump=0;}
     if(route.view==="pm")pmTalkRender();
@@ -7120,10 +7224,11 @@ function pmTalkLoad(){
 function pmTalkSend(text){
   text=(text||"").trim();if(!text||pmTalk.sending)return;
   const mine=text===pmTalkDraft.trim();  // a chip must not wipe what the owner is typing
+  ++pmTalkSeq;
   pmTalkFail=null;
   pmTalkPending={id:"pending-"+Date.now(),kind:"pm-talk",text,state:"queued",at:new Date().toISOString(),error:null};
   pmTalk.sending=true;if(mine)pmTalkDraft="";pmTalkRender();
-  pmPostTo("api/pm/talk",{text}).then(()=>{pmTalkPending=null;return pmTalkLoad()})
+  pmPostTo("api/pm/talk",{text}).then(()=>{pmTalkLoad()})
     .catch(e=>{pmTalkPending=null;pmTalkFail={id:"fail-"+Date.now(),kind:"pm-talk",text,state:"fail-post",at:new Date().toISOString(),error:e.message||"send failed"};toast(e.message,false,true)})
     .finally(()=>{pmTalk.sending=false;pmTalkRender()});
 }
@@ -7131,13 +7236,16 @@ function pmTalkRetry(id){
   if(pmTalkFail&&pmTalkFail.id===id){const txt=pmTalkFail.text;pmTalkFail=null;pmTalkSend(txt);return}
   const key="retry:"+id;if(pmBusy.has(key))return;
   pmBusy.add(key);pmTalkRender();
-  pmPostTo("api/messages",{retry:id}).then(()=>pmTalkLoad()).catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete(key);pmTalkRender()});
+  relayRetry(id).then(()=>{
+    const m=(pmTalk.items||[]).find(x=>x.id===id);
+    if(m){m.state="queued";m.error=null}
+    pmTalkRender();
+    pmTalkLoad();
+  }).catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete(key);pmTalkRender()});
 }
 function pmTalkCopy(key,btn){
   const m=pmTalkItems().find(x=>pmTalkKey(x)===key);if(!m)return;
-  const done=()=>{btn.textContent="copied";setTimeout(()=>{if(document.contains(btn))btn.textContent="copy"},1200)};
-  if(navigator.clipboard)navigator.clipboard.writeText(m.text).then(done).catch(()=>toast("Could not copy",false,true));
-  else done();
+  copyText(m.text,()=>{btn.textContent="copied";setTimeout(()=>{if(document.contains(btn))btn.textContent="copy"},1200)},()=>toast("Could not copy",false,true));
 }
 function pmTalkRestart(){
   if(pmBusy.has("restart"))return;
@@ -7148,7 +7256,7 @@ function pmTalkRunRow(m,ctx){
   const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?)?$/i);
   const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · ")):pmTalkInline(txt,ctx);
   const fail=(m.state==="failed"||m.state==="stale")?` · <span class="fail">not sent · <button type="button" data-pm-retry="${esc(m.id)}">Retry</button></span>`:"";
-  return `<div class="pm-ev" ${Tf("Morning PM run notice.")}><span class="t">${esc(pmTalkTime(m.at))}</span><b>Morning run</b><span>${body}</span> · <a class="pm-ref pr" href="${hrefOf(route.product,"agents","pm","run")}" data-pm-see-today ${T("Scroll to Today's PM memo")}>see Today</a>${fail}</div>`;
+  return `<div class="pm-ev" ${Tf("Morning PM run notice.")}><span class="t">${esc(pmTalkTime(m.at))}</span><b>Morning run</b><span>${body}</span> · <a class="pm-ref pr" href="${esc(hrefOf(route.product,"agents","pm","run"))}" data-pm-see-today ${T("Scroll to Today's PM memo")}>see Today</a>${fail}</div>`;
 }
 function pmTalkBox(d){
   const t=pmTalk;if(t.set===null)return "";
@@ -7159,7 +7267,8 @@ function pmTalkBox(d){
   const tUrl=t3ThreadUrl(t.thread);
   const rightBtns=!t.set?"":`${off?`<button class="pm-ib warn" type="button" data-pm-restart ${pmBusy.has("restart")||restarting?"disabled":""}>Restart</button>`:""}${tUrl?`<a class="pm-ib pm-thread-link" href="${esc(tUrl)}" target="_blank" rel="noopener noreferrer" title="Open the agent's T3 thread">Thread ↗</a>`:""}<button class="pm-ib" type="button" data-pm-big title="${pmTalkBig?"Exit full screen":"Expand"}" aria-label="${pmTalkBig?"Exit full screen":"Expand"}" aria-pressed="${pmTalkBig}">${pmTalkBig?"✕":"⤢"}</button>`;
   const head=`<div class="hd"><div class="pm-av">PM<i class="${!t.set||off?"off":""}"></i></div><div style="flex:1;min-width:0"><div class="nm">Product manager agent</div><div class="st" ${Tf("PM agent status, typical reply time, and daily autonomous agent launches used.")}>${esc(stText)}</div></div>${rightBtns}</div>`;
-  if(!t.set)return `<div class="pm-talk no-thread" data-pm-talk>${head}<div class="pm-lead" style="margin:0">No PM agent yet: run <span class="mono">factory pm thread &lt;id&gt;</span></div></div>`;
+  const dlgAttr=pmTalkBig?' role="dialog" aria-modal="true" aria-label="Product manager agent"':"";
+  if(!t.set)return `<div class="pm-talk no-thread${pmTalkBig?" big":""}" data-pm-talk${dlgAttr}>${head}<div class="pm-lead" style="margin:0">No PM agent yet: run <span class="mono">factory pm thread &lt;id&gt;</span></div></div>`;
   const items=pmTalkItems(),last=pmTalkLast(),ctx=pmTalkContext();
   let day="",prev=null,msgsHtml="";
   for(const m of items){
@@ -7171,9 +7280,8 @@ function pmTalkBox(d){
     let meta="";
     if(isMe){
       if(failed){
-        const rAttr=m.state==="fail-post"?`data-pm-retry="${esc(m.id)}"`:`data-pm-retry="${esc(m.id)}"`;
         const why=m.error?esc(m.error):"dispatcher offline";
-        meta=`<span class="fail">not sent: ${why} · <button type="button" ${rAttr} ${pmBusy.has("retry:"+m.id)?"disabled":""}>Retry</button></span>`;
+        meta=`<span class="fail">not sent: ${why} · <button type="button" data-pm-retry="${esc(m.id)}" ${pmBusy.has("retry:"+m.id)?"disabled":""}>Retry</button></span>`;
       }else if(wait){
         meta=pmTalkLate(m)?'<span class="late">no answer yet: the PM may be busy</span>':"sent · waiting for the PM";
       }else{
@@ -7183,10 +7291,11 @@ function pmTalkBox(d){
       meta="PM";
     }
     const mk=pmTalkKey(m),acts=pmTalkActSnap[mk]||pmTalkActs(m,d),actsHtml=acts.length?`<div class="pm-acts">${acts.map((a,i)=>{const done=pmTalkActDone[`talkact:${mk}:${i}`],busy=pmBusy.has(`talkact:${mk}:${i}`);return `<button class="pm-act${done?" done":""}" type="button" data-pm-talk-act="${esc(mk)}" data-idx="${i}" ${done||busy?"disabled":""}>${done?"✓ ":""}${esc(a.label)}</button>`}).join("")}</div>`:"";
-    const tStr=pmTalkTime(m.at),metaLine=isMe?`${tStr?`<span title="${esc(m.at||"")}">${esc(tStr)}</span>`:""}<span>${meta}</span><button class="pm-copy" type="button" data-pm-copy="${esc(mk)}">copy</button>`
-      :`<span title="${esc(m.at||"")}">PM${tStr?" · "+esc(tStr):""}</span><button class="pm-copy" type="button" data-pm-copy="${esc(mk)}">copy</button>`;
+    const confirmHtml=pmTalkConfirmPanel(mk);
+    const tStr=pmTalkTime(m.at),metaLine=isMe?`${tStr?`<span title="${esc(m.at||"")}">${esc(tStr)}</span>`:""}<span>${meta}</span><button class="pm-copy" type="button" data-pm-talk-copy="${esc(mk)}">copy</button>`
+      :`<span title="${esc(m.at||"")}">PM${tStr?" · "+esc(tStr):""}</span><button class="pm-copy" type="button" data-pm-talk-copy="${esc(mk)}">copy</button>`;
     const tipAttr=/\d/.test(m.text||"")?T("PM chat message."):"";
-    msgsHtml+=`<div class="pm-msg ${isMe?"me":"pm"}"${cont?' data-cont="1"':""}>${isMe?"":'<div class="pm-av">PM</div>'}<div><div class="pm-b" ${tipAttr}>${pmTalkFmt(m.text,ctx)}${actsHtml}</div><div class="meta" ${Tf("Message sender, local time, and delivery state.")}>${metaLine}</div></div></div>`;
+    msgsHtml+=`<div class="pm-msg ${isMe?"me":"pm"}"${cont?' data-cont="1"':""}>${isMe?"":'<div class="pm-av">PM</div>'}<div><div class="pm-b" ${tipAttr}>${pmTalkFmt(m.text,ctx)}${actsHtml}${confirmHtml}</div><div class="meta" ${Tf("Message sender, local time, and delivery state.")}>${metaLine}</div></div></div>`;
     prev=m;
   }
   const prod=((d.roadmaps||[])[0]||{}).name,stuck=(d.lifecycle||[]).find(x=>x.stuck);
@@ -7206,7 +7315,7 @@ function pmTalkBox(d){
       <div class="pm-chips2">${qs.map(q=>`<button class="pm-chip" type="button" data-pm-talk-q="${esc(q)}" ${t.sending?"disabled":""}>${esc(q)}</button>`).join("")}</div>
       <form class="pm-askf" data-pm-askf><textarea id="pm-askq" rows="1" maxlength="2000" placeholder="Ask about a product, or nudge: unstick ${esc(exProj)}">${esc(pmTalkDraft)}</textarea><button class="pm-send" ${t.sending||!pmTalkDraft.trim()?"disabled":""}>Send</button></form>
       <div class="pm-hint">Enter sends · Shift+Enter new line · times in your time zone</div>`;
-  return `<div class="pm-talk${pmTalkBig?" big":""}" data-pm-talk>${head}<div class="pm-msgs">${msgsHtml}</div>${footer}</div>`;
+  return `<div class="pm-talk${pmTalkBig?" big":""}" data-pm-talk${dlgAttr}>${head}<div class="pm-msgs">${msgsHtml}</div>${footer}</div>`;
 }
 const PM_TICKETS_TIP="Support tickets this week mapped to this row. Zero means no ticket, not that nobody worked on it.";
 function pmPrioRow(p,r){
@@ -7375,7 +7484,19 @@ document.addEventListener("input",e=>{const t=e.target.closest("[data-pm-draft]"
 document.addEventListener("input",e=>{if(e.target.id==="pm-askq"){pmTalkDraft=e.target.value;pmTalkGrow(e.target);const b=e.target.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=pmTalk.sending||!pmTalkDraft.trim()}});
 document.addEventListener("keydown",e=>{
   if(e.target&&e.target.id==="pm-askq"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();pmTalkSend(pmTalkDraft);return}
-  if(e.key==="Escape"&&pmTalkBig&&!tipTargetEl){pmTalkBig=false;pmTalkRender()}
+  if(e.key==="Escape"&&pmTalkBig&&!tipTargetEl){pmTalkToggleBig(false);return}
+  if(e.key==="Tab"&&pmTalkBig){
+    const box=document.querySelector("[data-pm-talk].big");
+    if(box){
+      const f=[...box.querySelectorAll('a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>el.offsetParent!==null);
+      if(f.length){
+        const first=f[0],last=f[f.length-1];
+        if(e.shiftKey?(document.activeElement===first||!box.contains(document.activeElement)):(document.activeElement===last||!box.contains(document.activeElement))){
+          e.preventDefault();(e.shiftKey?last:first).focus();
+        }
+      }else e.preventDefault();
+    }
+  }
 });
 document.addEventListener("scroll",e=>{const m=e.target;if(m&&m.classList&&m.classList.contains("pm-msgs")&&m.scrollHeight-m.clientHeight-m.scrollTop<8&&pmTalkJump>0){pmTalkJump=0;$(".pm-jump")?.classList.remove("on")}},true);
 document.addEventListener("submit",e=>{if(e.target.closest("[data-pm-askf]")){e.preventDefault();pmTalkSend(pmTalkDraft)}});
@@ -7387,7 +7508,7 @@ document.addEventListener("change",e=>{
 document.addEventListener("click",e=>{
   let x;
   if(x=e.target.closest("[data-pm-cell]")){const k=x.dataset.pmCell;pmGridCell=pmGridCell===k?null:k;render();return}
-  if(x=e.target.closest("[data-pm-tab]")){const k=x.dataset.pmTab,r=PM_ROUTE[k];if(r)location.hash=hrefOf(route.product,...r);else{pmTab=k;render()}return}
+  if(x=e.target.closest("[data-pm-tab]")){const k=x.dataset.pmTab,r=PM_ROUTE[k];if(r)location.hash=hrefOf(route.product,...r);else{pmTab=k;if(pmTab!=="brief")pmTalkBig=false;render()}return}
   if(x=e.target.closest("[data-pm-answer]")){const c=x.dataset.c;pmClick("ans:"+x.dataset.pmAnswer,{action:"answer",key:x.dataset.pmAnswer,choice:c},r=>c==="Not now"?"Hidden until tomorrow":r.told?"Sent to the PM":"Noted for today");return}
   if(x=e.target.closest("[data-pm-unanswer]")){pmClick("ans:"+x.dataset.pmUnanswer,{action:"answer",key:x.dataset.pmUnanswer,undo:true},"Answer removed");return}
   if(e.target.closest("[data-pm-redate]")){pmClick("redate",{action:"redate"},r=>`Re-dated ${r.dated.length} late phase${r.dated.length===1?"":"s"}`);return}
@@ -7397,12 +7518,14 @@ document.addEventListener("click",e=>{
   if(x=e.target.closest("[data-pm-skip]")){pmClick("skip:"+x.dataset.pmSkip+":"+x.dataset.t,{action:"skip",kind:x.dataset.pmSkip,target:x.dataset.t},"Skipped. The PM does not propose it again for 14 days.");return}
   if(x=e.target.closest("[data-pm-did-undo]")){pmDidUndo(x.dataset.pmDidUndo,x.dataset.t);return}
   if(x=e.target.closest("[data-pm-talk-q]")){const q=x.dataset.pmTalkQ;if(/^(Unstick|Start)\b/.test(q)){pmTalkDraft=q;const ta=$("#pm-askq");if(ta){ta.value=q;pmTalkGrow(ta);ta.focus();const b=ta.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=false;}else pmTalkRender();}else pmTalkSend(q);return}
-  if(e.target.closest("[data-pm-big],[data-pm-big-close]")){pmTalkBig=!pmTalkBig;pmTalkRender();return}
+  if(e.target.closest("[data-pm-big],[data-pm-big-close]")){pmTalkToggleBig(!pmTalkBig);return}
   if(e.target.closest("[data-pm-jump]")){const m=document.querySelector(".pm-msgs");if(m)m.scrollTop=m.scrollHeight;pmTalkJump=0;$(".pm-jump")?.classList.remove("on");return}
-  if(x=e.target.closest("[data-pm-copy]")){pmTalkCopy(x.dataset.pmCopy,x);return}
+  if(x=e.target.closest("[data-pm-talk-copy]")){pmTalkCopy(x.dataset.pmTalkCopy,x);return}
   if(x=e.target.closest("[data-pm-retry]")){pmTalkRetry(x.dataset.pmRetry);return}
   if(x=e.target.closest("[data-pm-talk-act]")){pmTalkActionRun(x.dataset.pmTalkAct,+x.dataset.idx);return}
-  if(e.target.closest("[data-pm-see-today]")){e.preventDefault();if(pmTalkBig){pmTalkBig=false;pmTalkRender()}document.querySelector(".pm-memo,.pm-h2")?.scrollIntoView({behavior:"smooth"});return}
+  if(e.target.closest("[data-pm-talk-confirm]")){pmTalkConfirmRun();return}
+  if(e.target.closest("[data-pm-talk-cancel]")){pmTalkConfirm=null;pmTalkRender();return}
+  if(e.target.closest("[data-pm-see-today]")){e.preventDefault();if(pmTalkBig)pmTalkToggleBig(false);document.querySelector(".pm-memo,.pm-h2")?.scrollIntoView({behavior:"smooth"});return}
   if(e.target.closest("[data-pm-restart]")){pmTalkRestart();return}
   if(e.target.closest("[data-pm-rules]")){e.preventDefault();const el=$("#pm-rules");if(el)el.scrollIntoView({behavior:"smooth"});return}
   if(x=e.target.closest("[data-pm-prio]")){const p=x.dataset.p,r=x.dataset.r;
@@ -7418,7 +7541,7 @@ document.addEventListener("click",e=>{
   if(x=e.target.closest("[data-pm-unstick-undo]")){pmUnstick(x.dataset.pmUnstickUndo,true);return}
   if(x=e.target.closest("[data-pm-ask]")){const i=x.dataset.pmAsk;const opening=!pmAskOpen.has(i);opening?pmAskOpen.add(i):pmAskOpen.delete(i);render();if(opening)toast("Reply ready: copy it into each conversation");return}
   if(x=e.target.closest("[data-pm-copy]")){const t=x.closest(".pm-ask").querySelector("textarea");
-    (navigator.clipboard?navigator.clipboard.writeText(t.value):Promise.reject(new Error("no clipboard"))).then(()=>toast("Copied")).catch(()=>{t.select();toast("Press Ctrl+C to copy",false,true)});return}
+    copyText(t.value,()=>toast("Copied"),()=>{t.select();toast("Press Ctrl+C to copy",false,true)});return}
   if(x=e.target.closest("[data-pm-told]")){pmTold(x.dataset.pmTold,false);return}
   if(x=e.target.closest("[data-pm-told-undo]")){pmTold(x.dataset.pmToldUndo,true);return}
   if(x=e.target.closest("[data-pm-kit]")){pmKit(x.dataset.pmKit,false);return}
@@ -7763,6 +7886,7 @@ function navSyncState(r){
   else if(key==="ship/comms"){autoTab="release-comms";rcScreen=(!r.sec||r.sec==="timeline")?"home":r.sec;}
   else if(key==="agents/autopilot")autoTab="autopilot";
   else if(key==="agents/supervisor")autoTab="supervisor";
+  if(navView(r)!=="pm"||pmTab!=="brief")pmTalkBig=false;
   return r;
 }
 /* the mark of the tab, or of the sub-tab inside it; "" = built */
@@ -8305,7 +8429,9 @@ function render(){
   if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(route.view==="pm"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
+  if(route.view!=="pm"||pmTab!=="brief")pmTalkBig=false;
   if(route.view==="pm")pmTalkScrolled();
+  pmTalkSyncModal();
   if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
@@ -8324,7 +8450,7 @@ const apGoalDirty=()=>{
 // a failed message holds the reload for 5 minutes after it failed, long enough to retry; a picked session alone never holds it
 const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>e.state==="failed"&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft();  // an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft();  // an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -8392,17 +8518,17 @@ function assignPoll(entry,n){
 function assignSend(){
   const retryId=AS.phase==="failed"&&AS.entry?AS.entry.id:null;
   AS.phase="sending";AS.err="";paintAssign();
-  const url=retryId?"api/messages":"api/assign",
-    body=retryId?{retry:retryId}:AS.tab==="new"?{project:AS.pid,mode:"new",provider:AS.provider,brief:AS.brief,force:AS.force}:{project:AS.pid,mode:"existing",thread:AS.thread,brief:AS.brief};
-  fetch(url+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
+  const body=AS.tab==="new"?{project:AS.pid,mode:"new",provider:AS.provider,brief:AS.brief,force:AS.force}:{project:AS.pid,mode:"existing",thread:AS.thread,brief:AS.brief};
+  (retryId?relayRetry(retryId):fetch("api/assign"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(!r.ok){
-        if(r.status===409&&b.pending){AS.phase="edit";AS.force=true;AS.err=b.error+". Start another agent only if you want two.";paintAssign();return}
-        if(r.status===409&&b.fix){DATA.assign.dispatcher="offline";DATA.assign.fix=b.fix;AS.phase="edit";AS.err=b.error+". "+b.fix;paintAssign();return}
+        if(r.status===409&&b.pending){AS.phase="edit";AS.force=true;AS.err=b.error+". Start another agent only if you want two.";paintAssign();return null}
+        if(r.status===409&&b.fix){DATA.assign.dispatcher="offline";DATA.assign.fix=b.fix;AS.phase="edit";AS.err=b.error+". "+b.fix;paintAssign();return null}
         throw new Error(b.error||("HTTP "+r.status));
       }
-      assignApply(retryId?AS.entry:b);
-    }))
+      return b;
+    })))
+    .then(b=>{if(b!==null)assignApply(retryId?Object.assign(AS.entry,{state:"queued",lastError:null}):b)})
     .catch(err=>{AS.err=err.message+".";AS.phase="failed";AS.entry=retryId?AS.entry:null;paintAssign()});
 }
 document.addEventListener("click",e=>{
@@ -8592,12 +8718,7 @@ document.addEventListener("click",e=>{
     const m=(agentMessages[ahc]||[]).find(x=>x.id===mid);
     if(a&&m){
       retryBtn.disabled=true;
-      fetch("api/messages"+Q,{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({retry:mid})
-      })
-        .then(r=>r.ok?r.json():r.json().catch(()=>({})).then(b=>Promise.reject(new Error(b.error||("HTTP "+r.status)))))
+      relayRetry(mid)
         .then(()=>{
           m.state="queued";
           delete m.lastError;
@@ -9016,7 +9137,7 @@ function track(f,withProj){
  const bad=f.cur==="fail",need=gateOn(f),g=need?gateTexts(f):null,ifS=f.at>=7,busy=ffBusy.has(f.id);
  return`<div class="ff-f${need?" need":""}${bad?" bad":""}${ifS?" fin":""}" data-ff="${esc(f.id)}">
   <div class="ff-fh"><div style="min-width:0"><div class="tt">${esc(f.title)} <span class="mono ash" style="font-size:12px;font-weight:400" ${Tf("Feature ID.")}>${esc(f.id)}</span></div>
-   <div class="sb" ${Tf("Prototype version, current stage, and elapsed time.")}>${withProj?`<a href="${cardHref(ffPprod(f),f.project)}" style="text-decoration:underline;text-underline-offset:3px">${esc(ffPname(f.project))}</a> · `:""}${f.rev?`prototype v${f.rev+1} · `:""}${esc(ffLabel(f)[0])}</div></div>
+   <div class="sb" ${Tf("Prototype version, current stage, and elapsed time.")}>${withProj?`<a href="${esc(cardHref(ffPprod(f),f.project))}" style="text-decoration:underline;text-underline-offset:3px">${esc(ffPname(f.project))}</a> · `:""}${f.rev?`prototype v${f.rev+1} · `:""}${esc(ffLabel(f)[0])}</div></div>
    <div class="ff-eta" ${Tf(ifS?"Release date (UTC) and total time from idea to release.":"Estimated release date (UTC) assuming standard stage durations.")}>${ffEtaHtml(f)}</div></div>
   <div class="ff-wait" ${Tf("Time spent waiting on you across gates.")}>${ffWaitHtml(f)}</div>
   <ol class="ff-track" aria-label="Stages of ${esc(f.title)}">${STG.map((_,i)=>ffCell(f,i)).join("")}</ol>
@@ -9035,7 +9156,7 @@ function featBox(pid){
 function homeBanner(prod){
  const L=feats(prod);if(!L.length)return"";
  const g=L.filter(gateOn),b=L.filter(f=>f.cur==="fail"),r=L.filter(f=>f.at<7&&f.cur!=="fail"&&!gateOn(f));
- const chip=(f,c,t)=>`<a class="ff-chip ${c}" href="${cardHref(ffPprod(f),f.project)}" ${T(c?"Failed feature: click to open project.":"Waiting on you: click to open project.")}><b>${t}</b><span>${esc(f.title)}</span><span class="fog">${esc(ffPname(f.project))}${c?"":" · "+ffFmt(ffElapsed(f))}</span></a>`;
+ const chip=(f,c,t)=>`<a class="ff-chip ${c}" href="${esc(cardHref(ffPprod(f),f.project))}" ${T(c?"Failed feature: click to open project.":"Waiting on you: click to open project.")}><b>${t}</b><span>${esc(f.title)}</span><span class="fog">${esc(ffPname(f.project))}${c?"":" · "+ffFmt(ffElapsed(f))}</span></a>`;
  return`<div class="ff-sum"><div class="hd"><b>Features</b> ${num(L.length+" followed","Features the factory follows for this scope.")} · <span style="color:${g.length?"var(--lime)":"var(--fog)"}">${num(g.length+" wait on you","Features stopped at a step you own: validate the prototype or merge.")}</span> · ${num(r.length+" moving","Features with an agent step in progress, not waiting on you and not failed.")}${b.length?` · <span style="color:var(--red)">${num(b.length+" failed","Features whose current step failed.")}</span>`:""}<a href="${hrefOf(prod,"projects","lifecycle","flow")}" data-ff-tab>All features</a></div>
   ${g.length||b.length?`<div class="ff-chips">${g.map(f=>chip(f,"",f.at===2?"Validate":"Merge")).join("")}${b.map(f=>chip(f,"bad","Retry")).join("")}</div>`:""}</div>`;
 }
