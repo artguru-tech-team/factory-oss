@@ -4137,6 +4137,95 @@ class Fill(Base):
         self.assertEqual(pm.fill(self.T + timedelta(hours=25))["sent"], ["p1"])
         self.assertEqual(store.read("pm.json", {})["sent"]["unit:p1"]["merged"], 2)
 
+    def test_owner_thread_in_running_or_waiting_holds_project(self):
+        pm.set_auto(busy=2, cap=30)
+        self.proj("p1", "R1")
+        self.proj("p2", "R2")
+        self.mocks["agent_rows"].return_value = {"t1": {"state": "waiting", "project": "p1", "task": "Acme feature thread",
+                                                        "since": store.iso(self.T - timedelta(days=3))}}
+        self.assertEqual(pm.fill(self.T, dry=True)["sent"], ["p1", "p2"])  # waiting for days: the hold expired
+        self.mocks["agent_rows"].return_value = {"t1": {"state": "waiting", "project": "p1", "task": "Acme feature thread",
+                                                        "since": store.iso(self.T - timedelta(hours=1))}}
+        r = pm.fill(self.T)
+        self.assertEqual((r["working"], r["sent"]), (0, ["p2"]))  # waiting owner thread does not count as working, still holds p1
+        self.mocks["agent_rows"].return_value = {"t1": {"state": "running", "project": "p1", "task": "Acme feature thread"}}
+        r = pm.fill(self.T + timedelta(hours=2))
+        self.assertEqual((r["working"], r["sent"]), (1, []))  # p2 still in UNIT_DAYS, p1 held by running owner thread
+        self.mocks["agent_rows"].return_value = {"t1": {"state": "done", "project": "p1", "task": "Acme feature thread"}}
+        self.assertEqual(pm.fill(self.T + timedelta(hours=2))["sent"], ["p1"])  # done thread releases p1
+
+    def test_declined_clears_pending_keeps_resend_window_and_frees_slot_same_run(self):
+        pm.set_auto(busy=2, cap=30)
+        self.proj("p1", "R1")
+        self.proj("p2", "R2")
+        self.proj("p3", "R3")
+        self.assertEqual(pm.fill(self.T)["sent"], ["p1", "p2"])
+        t1 = self.T + timedelta(minutes=10)
+        res = pm.declined("unit", "p1", "Project already has an open thread.", now=t1)
+        self.assertEqual(res["sent"]["at"], store.iso(self.T))
+        self.assertEqual(res["sent"]["declined"], store.iso(t1))
+        self.assertEqual(res["sent"]["why"], "Project already has an open thread.")
+        # fill no longer counts p1 as pending, keeps the UNIT_DAYS resend window, and fills the freed slot with p3
+        r = pm.fill(t1)
+        self.assertEqual((r["working"], r["sent"]), (1, ["p3"]))
+        self.assertIn("skipped\tunit p1\talready sent", "\n".join(r["lines"]))
+        # CLI `factory pm declined unit <project> --why TEXT`
+        code, v, err = run("pm", "declined", "unit", "p2", "--why", "Waiting on owner gate.")
+        self.assertEqual((code, v["kind"], v["target"]), (0, "unit", "p2"), err)
+        self.assertEqual(v["sent"]["at"], store.iso(self.T))
+        self.assertEqual(v["sent"]["why"], "Waiting on owner gate.")
+        self.assertTrue(v["sent"]["declined"])
+        self.assertEqual(pm.fill(t1 + timedelta(minutes=5))["working"], 1)  # only p3 remains pending
+        self.assertEqual(run("pm", "declined", "unit", "nosuch", "--why", "Missing")[0], 1)
+        self.assertEqual(run("pm", "declined", "unit", "p2", "--why", "   ")[0], 1)
+
+    def test_prototype_fallback_staffs_unplanned_projects_oldest_first_and_respects_sent_days(self):
+        pm.set_auto(busy=2, cap=30)
+        self.project("u_new", [], createdAt=self.ago(2), name='New "Thing"')
+        self.project("u_old", [], createdAt=self.ago(10), name="Old Idea")
+        self.project("closed_p", [], createdAt=self.ago(20), closedAt=self.ago(1))
+        self.project("parked_p", [], createdAt=self.ago(20), parked={"reason": "later", "at": self.ago(1)})
+        self.project("ops_p", [], createdAt=self.ago(20), kind="ops")
+        r = pm.fill(self.T)
+        self.assertEqual(r["sent"], ["u_old", "u_new"])
+        self.assertEqual(r["lines"][:2], ["sent\tprototype u_old\tPrototype for u_old",
+                                          "sent\tprototype u_new\tPrototype for u_new"])
+        self.assertIn('Project u_old ("Old Idea") has no plan: write a one-page problem brief, '
+                      "build a functional prototype as one self-contained HTML file, register it with "
+                      "`factory proto add`, and stop for the owner's validation. No product code.", self.sent[0][1])
+        self.assertIn('Project u_new ("New \\"Thing\\"") has no plan:', self.sent[1][1])
+        self.project("u_third", [], createdAt=self.ago(1))
+        # 10 min later u_old and u_new are still pending: 2 working leaves no free slot for u_third
+        self.assertEqual((pm.fill(self.T + timedelta(minutes=10))["working"], pm.fill(self.T + timedelta(minutes=10))["sent"]), (2, []))
+        # 2 days later (< SENT_DAYS=3): u_old and u_new are skipped, only u_third is sent
+        pm.set_auto(busy=3, cap=30)
+        r2 = pm.fill(self.T + timedelta(days=2))
+        self.assertEqual(r2["sent"], ["u_third"])
+        self.assertIn("skipped\tprototype u_old\talready sent", "\n".join(r2["lines"]))
+        # 4 days later (> SENT_DAYS): u_old is eligible again
+        self.assertEqual(pm.fill(self.T + timedelta(days=4))["sent"], ["u_old", "u_new"])
+        # send_agent("prototype", pid) resolves unplanned projects directly and refuses planned ones
+        self.project("planned", [phase("One", 1, 4)])
+        with self.assertRaisesRegex(store.FactoryError, "already has phases"):
+            pm.send_agent("prototype", "planned", dry=True, now=self.T)
+
+    def test_prototype_fallback_respects_auto_rule_cap_and_unit_priority(self):
+        self.project("u_old", [], createdAt=self.ago(10))
+        self.project("u_new", [], createdAt=self.ago(5))
+        pm.set_auto(busy=2, cap=30, off=["prototype"])
+        r_off = pm.fill(self.T)
+        self.assertEqual((r_off["sent"], self.sent), ([], []))
+        pm.set_auto(busy=2, cap=1, on=["prototype"])
+        r_cap = pm.fill(self.T)
+        self.assertEqual(r_cap["sent"], ["u_old"])
+        self.assertIn("held\tprototype u_new\tthe limit of 1 agents per day is reached", "\n".join(r_cap["lines"]))
+        # units take priority over unplanned prototype fallback
+        pm.set_auto(busy=1, cap=30)
+        self.proj("has_unit", "R1", createdAt=self.ago(1))
+        self.assertEqual(pm.fill(self.T + timedelta(days=1))["sent"], ["has_unit"])
+        # once has_unit is in UNIT_DAYS resend window, fill falls back to the remaining unplanned project
+        self.assertEqual(pm.fill(self.T + timedelta(days=1, hours=2))["sent"], ["u_new"])
+
 
 class Liveness(Base):
     """`pm liveness` (each `pm fill` run): the PM reads back every agent it launched; a thread that
