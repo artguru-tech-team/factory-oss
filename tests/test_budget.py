@@ -56,13 +56,17 @@ def write_usage_cache(cache_path, entries):
         if sid not in sessions:
             sessions.append(sid)
         sidx = sessions.index(sid)
-        rows.append([int(dt.timestamp() * 1000), 0, sidx, inp, 0, 0, out, 0, f"m{i}"])  # [ms, model, session, in, cache read, cache write, out, reasoning, key]
+        # v17: [ms, model, session, in, cache read, cache write, out, reasoning, key, cost, speed, rate model, turn id, 1h cache write]
+        rows.append([int(dt.timestamp() * 1000), 0, sidx, inp, 0, 0, out, 0, f"m{i}", None, 0, None, None, 0])
+    entry = {"s": 100, "m": 1.5, "p": "claude", "r": rows, "t": [], "mr": 0, "o": 100, "gl": 64, "gh": 1, "cs": None}
     data = {
-        "version": 9,
+        "version": 17,
         "scannedAt": store.iso(NOW),
+        "sources": {},
+        "coveredSince": {},
         "sessions": sessions,
         "models": ["claude-opus-4-6"],
-        "files": {"s1": {"p": "claude", "r": rows}},
+        "files": {"/x/a.jsonl": entry},
     }
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(data, f)

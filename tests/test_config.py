@@ -219,7 +219,8 @@ class ConfigTest(unittest.TestCase):
         nowhere = os.path.join(self.tmp.name, "nowhere")
         usage = os.path.join(self.tmp.name, "usage-scan-cache.json")
         with open(usage, "w") as f:
-            json.dump({"version": 9, "sessions": [], "models": [], "files": {}}, f)
+            json.dump({"version": 17, "sources": {}, "coveredSince": {}, "sessions": [], "models": [], "files": {}}, f)
+        os.utime(usage, (NOW.timestamp(), NOW.timestamp()))
 
         with mock.patch.dict(os.environ, datasource_env(nowhere, FACTORY_USAGE_CACHE=usage)), \
              mock.patch.object(t3, "connect", return_value=mock.MagicMock()), \
