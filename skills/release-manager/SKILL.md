@@ -30,8 +30,8 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
    - `... rolled-back --note "<issue url>"` on rollback;
    - `... rollback-failed --note "<details>"` if rollback fails;
    - `... held --pr N ... --note "<reason>"` when holding PRs.
-5. **Review status.** Every merge needs a `factory/review` status on the exact head commit:
-   `gh api repos/<owner>/<repo>/statuses/<head-sha> -f state=success -f context=factory/review -f description="Release review clean, 1 round"`.
+5. **Review status.** Every merge needs a `factory/review` status on the exact head commit, recording the base branch:
+   `gh api repos/<owner>/<repo>/statuses/<head-sha> -f state=success -f context=factory/review -f description="base:<base-branch>; Release review clean, 1 round"`.
 6. **Pushes.** Never push directly to `main`, `staging` or `develop`, and never force-push. Allowed
    non-force pushes: the release branch, a revert branch, the merge of `main` back into `develop`
    (Step 6 and Rollback step 3), and extra pushes the product's `RELEASE.md` lists, which may only
@@ -143,7 +143,7 @@ always gives the current list.
    - `factory --json release queue-recheck <owner/repo#n>`; exit 3 means skip it and note the reason.
      Keep its `head_sha`: the only commit the gate checked.
    - Dependency bump (reason says "bot"): post the review status yourself on that sha, then merge:
-     `gh api repos/<owner>/<repo>/statuses/<head_sha> -f state=success -f context=factory/review -f description="Dependency batch: green CI, patch or minor"`.
+     `gh api repos/<owner>/<repo>/statuses/<head_sha> -f state=success -f context=factory/review -f description="base:<base-branch>; Dependency batch: green CI, patch or minor"`.
    - `gh pr merge <n> -R <owner/repo> --merge --match-head-commit <head_sha>`. Never `--admin`.
    - `factory release queue-done <owner/repo#n> merged`.
    - Wait for develop's CI on the new commit before the next merge; red means stop for the day.

@@ -26,12 +26,12 @@ Every PR goes through the full loop before it can be merged. The PreToolUse merg
 1. **Resolve the PR's risk-routed review plan:** run `factory review plan <owner/repo>#<pr>` first to get the enabled lenses, model per lens, quota-routed account, and max rounds. Untriaged PRs use the `high` plan; a migration or auth path needs at least `high`. The `money` tier, any PR touching a money path and any PR whose signals cannot be read are locked to every lens and at least 2 rounds (overrides cannot lower a money lock).
 2. **Simplification pass:** when `simplify` is in the plan, run the `factory-simplifier` agent on the PR diff (reuse, simplification, efficiency, altitude) with its planned model. Apply behaviour-preserving fixes and push them first so reviewers inspect the simplified head.
 3. **Review rounds:** run `factory-reviewer` agents in parallel for every reviewer lens in the plan (with each lens's planned model, falling back to the next healthy account per `factory quota route` if quota is hit) at the exact head SHA, and record verdicts with `factory review record <owner/repo>#<pr> <sha> --lens <lens> --model <model> --file <json>`. Fix actionable findings, push, and repeat on the new head SHA until a round finds nothing actionable. After the plan's max rounds with remaining blockers or unresolved disagreements, stop and escalate to the owner with `factory ask`. The plan is a floor: a reviewer still adds the security or money lens when the diff calls for it.
-4. **Post the review status:** once a round is clean, post the commit status on the exact head SHA:
+4. **Post the review status:** once a round is clean, post the commit status on the exact head SHA, recording the base branch the review ran against:
    ```sh
    gh api repos/<owner>/<repo>/statuses/<full-head-sha> \
      -f state=success \
      -f context=factory/review \
-     -f description="review loop clean after K round(s)"
+     -f description="base:<base-branch>; review loop clean after K round(s)"
    ```
-   A new push changes the head SHA and invalidates the status, requiring a new review round.
+   A new push changes the head SHA and invalidates the status, requiring a new review round. Retargeting the PR to a different base branch also invalidates the status and requires re-running the review against the new base.
 5. **Never merge yourself:** once the status is posted, file one `factory ask --project <id> --kind action` for the owner to merge (or hand back for the owner/merge flow), and wait.

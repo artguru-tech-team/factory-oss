@@ -18,7 +18,7 @@ def run(*argv):
 
 def pr_node(number, title="fix: something", head=None, review="SUCCESS", rollup="SUCCESS",
             labels=None, is_draft=False, state="OPEN", base="develop", head_ref=None,
-            review_creator=..., review_target_url=...):
+            review_creator=..., review_target_url=..., review_description=...):
     head = head if head is not None else f"head00{number}"
     head_ref = head_ref if head_ref is not None else f"branch{number}"
     contexts = []
@@ -28,6 +28,8 @@ def pr_node(number, title="fix: something", head=None, review="SUCCESS", rollup=
             ctx["creator"] = {"login": review_creator} if review_creator is not None else None
         if review_target_url is not ...:
             ctx["targetUrl"] = review_target_url
+        if review_description is not ...:
+            ctx["description"] = review_description
         contexts.append(ctx)
     contexts.append({"__typename": "CheckRun", "name": "ci", "conclusion": "SUCCESS"})
     return {
@@ -724,6 +726,28 @@ class MergesTest(unittest.TestCase):
             "not merged: factory/review is not from the CI review run for this head",
         )
         self.assertEqual(results[("acme/other", 3)], "merged")
+
+    def test_retargeted_pr_refused_in_ask_and_apply(self):
+        self._setup(products=[("app", "acme/app", {})])
+        code, obj, err = self.ask(FakeGH(listings={
+            "acme/app": [
+                pr_node(1, "fix: retargeted", "aaaaaa1", base="develop",
+                        review_description="base:feat/stack; clean: 0 nits"),
+                pr_node(2, "fix: same base", "bbbbbb2", base="develop",
+                        review_description="base:develop; clean: 0 nits"),
+            ],
+        }))
+        self.assertEqual(code, 0, err)
+        self.assertEqual([p["number"] for p in obj["prs"]], [2])
+        self.answer(obj["filed"], "a")
+        code, _, err, mock_run = self.apply(FakeGH(prs={
+            ("acme/app", 2): pr_node(2, head="bbbbbb2", base="develop",
+                                     review_description="base:feat/stack; clean: 0 nits"),
+        }))
+        self.assertEqual(code, 1, err)
+        mock_run.assert_not_called()
+        res = store.read("merges.json", {})[obj["filed"]]["results"][0]["result"]
+        self.assertIn("re-run the review", res.lower())
 
 
 if __name__ == "__main__":

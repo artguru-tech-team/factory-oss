@@ -296,6 +296,17 @@ class ReviewTrustTest(unittest.TestCase):
             self.assertNotRegex(script, r"pr/[A-Za-z0-9_./-]+")
             self.assertNotIn("${{ github.event.", script)
 
+    def test_reviewed_base_and_mismatch_reason(self):
+        self.assertIsNone(review_trust.reviewed_base(None))
+        self.assertIsNone(review_trust.reviewed_base("rebase: done"))
+        self.assertEqual(review_trust.reviewed_base("base:feat/stack; clean: 0 nits"), "feat/stack")
+        self.assertEqual(review_trust.reviewed_base("clean (base=main)"), "main")
+        self.assertIsNone(review_trust.base_mismatch_reason("base:main; clean: 0 nits", "main"))
+        self.assertIn(
+            "re-run the review",
+            review_trust.base_mismatch_reason("base:feat/stack; clean: 0 nits", "main"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

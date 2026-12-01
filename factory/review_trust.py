@@ -8,6 +8,25 @@ REFUSAL_REASON = "factory/review is not from the CI review run for this head"
 _RUN_URL_RE = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([1-9][0-9]*)"
 )
+_BASE_DESC_RE = re.compile(r"(?:^|[\s(\[,;|])base[:=]\s*([^\s)\],;|]+)")
+
+
+def reviewed_base(description):
+    """Return the base branch recorded in a factory/review status description, or None."""
+    if not isinstance(description, str) or not description:
+        return None
+    m = _BASE_DESC_RE.search(description)
+    return m.group(1) if m else None
+
+
+def base_mismatch_reason(description, current_base):
+    """Return a refusal message if description records a base differing from current_base, else None."""
+    rev_base = reviewed_base(description)
+    if not rev_base:
+        return None
+    if not current_base or rev_base != current_base:
+        return f"factory/review ran against base {rev_base!r}, not {current_base or 'unknown'!r}; re-run the review"
+    return None
 
 
 def _parse_run_url(repo, target_url):

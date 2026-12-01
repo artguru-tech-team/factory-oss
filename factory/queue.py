@@ -55,6 +55,7 @@ OPEN_PRS_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
                     ... on StatusContext {
                       context
                       state
+                      description
                       targetUrl
                       creator {
                         login
@@ -191,7 +192,11 @@ def open_prs(product: dict) -> list[dict]:
                     c_name = ctx.get("context", "")
                     if c_name == "factory/review":
                         creator_login = ((ctx.get("creator") or {}).get("login") or "").strip()
-                        if trusted_creators is not None and st == "SUCCESS":
+                        if st == "SUCCESS" and review_trust.base_mismatch_reason(
+                            ctx.get("description"), node.get("baseRefName", "")
+                        ):
+                            review_state = "STALE_BASE"
+                        elif trusted_creators is not None and st == "SUCCESS":
                             if review_trust.ci_review_ok(
                                 repo, node.get("number"), head_sha, creator_login, ctx.get("targetUrl")
                             ):
@@ -908,6 +913,7 @@ RECHECK_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
                   ... on StatusContext {
                     context
                     state
+                    description
                     targetUrl
                     creator {
                       login
@@ -1239,14 +1245,18 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
         review_state = None
         review_creator = None
         review_target_url = None
+        review_desc = ""
         for ctx in contexts_nodes:
             if ctx.get("__typename") == "StatusContext" and ctx.get("context") == "factory/review":
                 review_state = (ctx.get("state") or "").upper()
                 review_creator = ((ctx.get("creator") or {}).get("login") or "").strip() or None
                 review_target_url = ctx.get("targetUrl")
+                review_desc = ctx.get("description") or ""
                 break
         if review_state != "SUCCESS":
             return False, f"factory/review is {review_state or 'missing'}, needs SUCCESS", head_sha
+        if why := review_trust.base_mismatch_reason(review_desc, base_ref):
+            return False, why, head_sha
         if config.review_creators(canonical_repo) is not None:
             if not review_trust.ci_review_ok(
                 canonical_repo, number, head_sha, review_creator, review_target_url

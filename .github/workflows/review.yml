@@ -35,6 +35,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
       PR_NUMBER: ${{ github.event.pull_request.number }}
       REPO: ${{ github.repository }}
@@ -248,12 +249,14 @@ jobs:
           with open(os.environ["COMMENT_FILE"], "w", encoding="utf-8") as out:
               out.write("\n".join(lines) + "\n")
 
+          base_ref = " ".join(os.environ.get("BASE_REF", "").split())
+          base_prefix = f"base:{base_ref}; " if base_ref else ""
           if verdict == "clean":
               state = "success"
-              desc = f"clean: {nits} nits"
+              desc = f"{base_prefix}clean: {nits} nits"
           else:
               state = "failure"
-              desc = f"not clean: {blockers} blockers, {important} important"
+              desc = f"{base_prefix}not clean: {blockers} blockers, {important} important"
           desc = desc[:140]
 
           with open(os.environ["STATUS_FILE"], "w", encoding="utf-8") as out:

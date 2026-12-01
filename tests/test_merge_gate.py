@@ -196,6 +196,28 @@ class MergeGateTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
         self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_retargeted_base_denies_with_rerun_message(self):
+        sha = "ab" * 20
+        pr_view = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({"headRefOid": sha, "url": "https://github.com/acme/app/pull/12", "baseRefName": "main"}),
+            stderr="",
+        )
+        stale = mock.Mock(
+            returncode=0,
+            stdout=json.dumps([
+                {"context": "factory/review", "state": "success", "creator": {"login": "alice"},
+                 "description": "base:feat/stack; clean: 0 nits"},
+            ]),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view, stale]):
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}})
+        hook_out = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook_out["permissionDecision"], "deny")
+        self.assertIn("re-run the review", hook_out["permissionDecisionReason"].lower())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -255,7 +255,7 @@ def _trusted_reviewers():
     return {login}
 
 
-def _review_clean(repo, sha, pr_num=None):
+def _review_clean(repo, sha, pr_num=None, base=None):
     """Return True iff the newest factory/review commit status on sha is success from a trusted creator."""
     statuses = _gh_json("api", f"repos/{repo}/commits/{sha}/statuses")
     if not isinstance(statuses, list):
@@ -265,6 +265,8 @@ def _review_clean(repo, sha, pr_num=None):
         return False
     newest = max(matching, key=lambda s: s.get("updated_at") or s.get("created_at") or "")
     if (newest.get("state") or "").lower() != "success":
+        return False
+    if base and review_trust.base_mismatch_reason(newest.get("description"), base):
         return False
     creator = newest.get("creator")
     login = creator.get("login") if isinstance(creator, dict) else None
@@ -831,7 +833,7 @@ def _advance_released(rec, now_dt, now_iso):
         if not default_branch or base_ref != default_branch:
             return fail_merge(f"PR #{pr_num} base {base_ref!r} is not default branch {default_branch!r}")
 
-        if not _review_clean(repo, review_sha, pr_num=pr_num):
+        if not _review_clean(repo, review_sha, pr_num=pr_num, base=base_ref):
             return fail_merge(f"PR #{pr_num} head missing trusted factory/review=success status")
 
         checks = [c for c in (pr_info.get("statusCheckRollup") or []) if isinstance(c, dict)]

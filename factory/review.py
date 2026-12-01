@@ -1,6 +1,7 @@
 """PR code review validation, risk-routed review plans, and storage in reviews.jsonl."""
 import json
 import re
+from urllib.parse import quote
 
 from . import board, config, explore, fixlane, quota, release, sources, store
 from .store import FactoryError
@@ -49,9 +50,12 @@ _FIELD_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(Kind|Area|Level)[ \t]*:(.*)
                             re.IGNORECASE | re.MULTILINE)
 MAX_FIELD_TEXT = 20000  # chars of one body or comment read for brief fields
 MAX_CLOSING_ISSUES = 20  # distinct closing issues read per PR, each one a gh call
+MAX_COMPARE_FILES = 300  # GitHub's compare API caps files[] at 300
 _LINKED_QUERY = (
-    "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){pullRequest(number:$p){"
-    "closingIssuesReferences(first:100){totalCount nodes{number repository{nameWithOwner}}}}}}"
+    "query($o:String!,$n:String!,$p:Int!){repository(owner:$o,name:$n){"
+    "defaultBranchRef{name} pullRequest(number:$p){"
+    "closingIssuesReferences(first:100){totalCount nodes{number repository{nameWithOwner}}}"
+    "commits(first:100){totalCount nodes{commit{message}}}}}}"
 )
 VERDICTS = ("clean", "not-clean")
 AXES = ("standards", "spec")
@@ -532,15 +536,65 @@ def _pr_files(gh, repo, pr):
     return out
 
 
-def _linked_issues(gh, repo, pr):
-    """(repo, number) of every issue GitHub will close with the PR, sidebar links included."""
+def _pr_context(gh, repo, pr):
+    """Return (linked_issues, default_branch, commit_messages, commits_lock) in one GraphQL call."""
     owner, _, name = repo.partition("/")
     data = gh("api", "graphql", "-f", f"query={_LINKED_QUERY}", "-f", f"o={owner}", "-f", f"n={name}",
               "-F", f"p={pr}")
-    refs = data["data"]["repository"]["pullRequest"]["closingIssuesReferences"]
+    repo_data = data["data"]["repository"]
+    default_branch = (repo_data.get("defaultBranchRef") or {}).get("name") or None
+    pr_node = repo_data["pullRequest"]
+    refs = pr_node["closingIssuesReferences"]
     if refs["totalCount"] > len(refs["nodes"]):
         raise FactoryError(f"{repo}#{pr} links more issues than one page holds")
-    return [(n["repository"]["nameWithOwner"], str(n["number"])) for n in refs["nodes"]]
+    linked = [(n["repository"]["nameWithOwner"], str(n["number"])) for n in refs["nodes"]]
+    commits_conn = pr_node.get("commits") or {}
+    nodes = commits_conn.get("nodes") or []
+    total_commits = commits_conn.get("totalCount")
+    commits_lock = None
+    if isinstance(total_commits, int) and total_commits > len(nodes):
+        commits_lock = f"commit list incomplete ({len(nodes)} of {total_commits}): full loop"
+    messages = [((n.get("commit") or {}).get("message") or "") for n in nodes if isinstance(n, dict)]
+    return linked, default_branch, messages, commits_lock
+
+
+def _commit_messages(commits):
+    """Extract commit messages from GraphQL, REST, or gh-pr-view commit objects."""
+    out = []
+    nodes = commits.get("nodes") if isinstance(commits, dict) else commits
+    for item in nodes or []:
+        if isinstance(item, str):
+            out.append(item)
+        elif isinstance(item, dict):
+            if "message" in item:
+                out.append(item.get("message") or "")
+            elif isinstance(item.get("commit"), dict):
+                out.append(item["commit"].get("message") or "")
+            else:
+                head = item.get("messageHeadline") or ""
+                body = item.get("messageBody") or ""
+                if head.endswith("…") and body.startswith("…"):
+                    out.append(head[:-1] + body[1:])
+                else:
+                    out.append(f"{head}\n{body}" if body else head)
+    return out
+
+
+def _is_mainline(base, default_branch):
+    return bool((default_branch and base == default_branch) or (base in MAINLINE_BASES))
+
+
+def _stack_files(gh, repo, default_branch, head_ref):
+    """Return (files, lock_reason) for the whole stack diff default_branch...head_ref in one gh call."""
+    if not head_ref:
+        return [], "head commit unknown for stacked PR: full loop"
+    base = default_branch or "main"
+    data = gh("api", f"repos/{repo}/compare/{quote(base, safe='')}...{quote(head_ref, safe='')}")
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        raise FactoryError(f"gh compare {repo} {base}...{head_ref} returned no file list")
+    files = data["files"]
+    lock = f"stack file list truncated at {MAX_COMPARE_FILES}: full loop" if len(files) >= MAX_COMPARE_FILES else None
+    return files, lock
 
 
 def _item_signals(item, trusted):
@@ -572,26 +626,39 @@ def _route_for_model(model):
 def plan(target, pr_data=None, gh_json=None):
     """Compute the risk-routed review plan for '<owner/repo>#<pr>'. Whatever cannot be checked
     (gh, the closing issues, the full file list, fixlane.rules) locks the PR to the money plan.
-    A closed issue can lower the risk only when the PR body names it, it is in this repo and the PR
-    is not from a fork: otherwise whoever wrote the PR body picks the issue."""
+    A closed issue can lower the risk only when the PR body or commits name it, it is in this repo
+    and the PR is not from a fork: otherwise whoever wrote the PR picks the issue."""
     repo, pr = parse_repo_pr(target)
     gh = gh_json or sources.gh_json
-    locks, items, linked, gh_error = [], [], [], None
+    locks, items, linked, commit_msgs, gh_error = [], [], [], [], None
+    default_branch, stack_entries = None, []
     try:
         if pr_data is None:
             pr_data = _gh_view(gh, "pr", repo, pr, "body,headRefOid,baseRefName,isCrossRepository,"
                                                    "labels,changedFiles,comments")
             items.append((pr_data, True))
             pr_data["files"] = _pr_files(gh, repo, pr)
-            linked = _linked_issues(gh, repo, pr)
+            linked, default_branch, commit_msgs, commits_lock = _pr_context(gh, repo, pr)
+            if commits_lock:
+                locks.append(commits_lock)
+            if not _is_mainline(pr_data.get("baseRefName"), default_branch):
+                stack_entries, stack_lock = _stack_files(
+                    gh, repo, default_branch, pr_data.get("headRefOid") or pr_data.get("headRefName")
+                )
+                if stack_lock:
+                    locks.append(stack_lock)
         else:
             items.append((pr_data, True))
+            default_branch = pr_data.get("defaultBranchName")
+            stack_entries = pr_data.get("stack_files") or []
+        commit_msgs = commit_msgs + _commit_messages(pr_data.get("commits"))
         own = pr_data.get("isCrossRepository") is False
         refs = {}
-        for other, number in _CLOSING_ISSUE_RE.findall(pr_data.get("body") or ""):
-            other = other or repo
-            refs.setdefault((other.lower(), number), (other, own and other.lower() == repo.lower()))
-        for other, number in linked:  # not named in the body: can only raise
+        for text in [pr_data.get("body") or "", *commit_msgs]:
+            for other, number in _CLOSING_ISSUE_RE.findall(text):
+                other = other or repo
+                refs.setdefault((other.lower(), number), (other, own and other.lower() == repo.lower()))
+        for other, number in linked:  # not named in the body or commits: can only raise
             refs.setdefault((other.lower(), number), (other, False))
         if len(refs) > MAX_CLOSING_ISSUES:
             locks.append(f"{len(refs)} closing issues, first {MAX_CLOSING_ISSUES} read: full loop")
@@ -604,8 +671,10 @@ def plan(target, pr_data=None, gh_json=None):
 
     entries = pr_data.get("files") or []
     # both ends of a rename: moving a money file to a neutral name still touches it
-    files = [path for f in entries
-             for path in (f.get("filename") or f.get("path"), f.get("previous_filename")) if path]
+    files = list(dict.fromkeys(
+        path for f in (*entries, *stack_entries)
+        for path in (f.get("filename") or f.get("path"), f.get("previous_filename")) if path
+    ))
     changed = pr_data.get("changedFiles")
     if isinstance(changed, int) and changed > len(entries):
         locks.append(f"file list incomplete ({len(entries)} of {changed}): full loop")
@@ -627,7 +696,7 @@ def plan(target, pr_data=None, gh_json=None):
     money_locked = bool(locks) or triage_risk == "money" or bool(paths["money"])
     base = pr_data.get("baseRefName")
     # a stacked PR's file list hides what its base branch carries, and a retarget keeps the head SHA
-    odd_base = base not in MAINLINE_BASES
+    odd_base = not _is_mainline(base, default_branch)
     sensitive = bool(paths["migration"] or paths["auth"] or odd_base)
     if money_locked:
         eff_tier = "money"
@@ -690,6 +759,7 @@ def plan(target, pr_data=None, gh_json=None):
         "repo": repo,
         "pr": pr,
         "sha": pr_data.get("headRefOid") or None,
+        "base": base,
         "triage_risk": triage_risk,
         "effective_tier": eff_tier,
         "unknown_fallback": unknown_fallback,
