@@ -257,7 +257,12 @@ def _extra_agents(warnings):
 _BRANCH_NAME = re.compile(r"^[\w.-]+/(?:feat|fix|refactor|chore|docs|perf|test|run)/(?P<name>\S+)$")
 _PROTO_WORD = re.compile(r"(?<![a-z])proto(?:type)?(?![a-z])")
 _FIX_WORD = re.compile(r"(?<![a-z])fix(?:es|ing)?(?![a-z])")
-_REVIEW_WORDS = re.compile(r"(?<![a-z])(?:review|lens|verify|audit|coupling|spec compliance)(?![a-z])|adversarial|prd-verify")
+_REVIEW_WORDS = re.compile(
+    r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[- ])(?<!deploy[- ])verif(?:y|ication)|audit|coupling|spec compliance)(?![a-z])"
+    r"|adversarial|prd-verify"
+)
+_TRIAGE_TITLE = re.compile(r"(?:^|(?<![a-z])intake[- ])triage(?![a-z])")
+_BUILD_START = re.compile(r"(?:build|implement|add|create|wire|refactor)(?![a-z])")
 
 
 def _role_of_branch(name):
@@ -280,17 +285,19 @@ def session_role(session):
 
     The role is a guess from names; the page says so. The title decides first:
     a branch-shaped title (`proj/feat/x`) goes by its branch rule; a title naming a fix
-    ("review fixes r2") is a builder; then `simplif` -> simplifier, a review word
-    (review, lens, verify, audit, coupling, spec compliance, adversarial) -> reviewer,
-    `proto`/`prototype` -> prototyper, `triage` -> triage session. A title that names
-    no role falls back to the session's branch, then to builder.
+    without starting with a review word ("live-swipe review fixes r2") is a builder;
+    then `simplif` -> simplifier, a review word (review/reviewer/reviews, lens,
+    verify/verification, audit, coupling, spec compliance, adversarial, prd-verify) ->
+    reviewer, `proto`/`prototype` -> prototyper, `triage` at the start or as
+    `intake triage` (when not starting with a build verb) -> triage session. A title
+    that names no role falls back to the session's branch, then to builder.
     """
     if not isinstance(session, dict):
         return "builder"
-    title = str(session.get("task") or session.get("title") or "").lower()
+    title = str(session.get("task") or session.get("title") or "").strip().lower()
     if (r := _role_of_branch(title)) is not None:
         return r
-    if _FIX_WORD.search(title):
+    if not _REVIEW_WORDS.match(title) and _FIX_WORD.search(title):
         return "builder"
     if "simplif" in title:
         return "simplifier"
@@ -298,16 +305,16 @@ def session_role(session):
         return "reviewer"
     if _PROTO_WORD.search(title):
         return "prototyper"
-    if re.search(r"(?<![a-z])triage(?![a-z])", title):
+    if not _BUILD_START.match(title) and _TRIAGE_TITLE.search(title):
         return "triage-session"
     return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
 
 
-def _session_stats(sessions, now):
+def _session_stats(sessions, now, agents_down=None):
     """{role_id: ({"live", "last24h"}, failRate)} from already-loaded agent session rows."""
-    rows = [s for s in sessions or [] if isinstance(s, dict)]
-    if rows and all(s.get("state") == "unknown" for s in rows):  # T3 was not read: claim no counts
+    if agents_down:  # T3 was not read: claim no counts
         return {r: (None, None) for r in SESSION_ROLES}
+    rows = [s for s in sessions or [] if isinstance(s, dict)]
     counts = {r: [0, 0, 0] for r in SESSION_ROLES}  # [live, finished in 24 h, failed in 24 h]
     for s in rows:
         st = s.get("state")
@@ -492,7 +499,7 @@ def _status(a, acts, now, beats):
 
 # ---------- data ----------
 
-def org_data(now, warnings, agents=None):
+def org_data(now, warnings, agents=None, agents_down=None):
     """{"agents", "actions", "error"} for the Org chart view. Never raises: an unreadable
     source adds a warning and shows in `error`, with the registry still in `agents`."""
     now = release._now_utc(now)
@@ -549,7 +556,7 @@ def org_data(now, warnings, agents=None):
     for x in actions:
         by_agent.setdefault(x["agent"], []).append(x)
     beats = _beats(roles, now)
-    sess_stats = _session_stats(agents, now)
+    sess_stats = _session_stats(agents, now, agents_down=agents_down)
     for a in roles:
         st, problem = _status(a, by_agent.get(a["id"], []), now, beats)
         a["status"], a["problem"] = st, problem
