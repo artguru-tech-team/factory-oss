@@ -111,7 +111,7 @@ class ReleaseTest(unittest.TestCase):
         code, _, err = run("release", "product", "set", "app", "--repo", "no-slash")
         self.assertNotEqual(code, 0)
         self.assertIn("owner/name", err)
-        self.assertEqual(release.release()["products"]["app"]["repo"], "acme/new-app")
+        self.assertEqual(release.release()["products"]["app"]["repo"], "Acme/App")
 
     def test_product_set_unknown_refused(self):
         code, _, err = run(
