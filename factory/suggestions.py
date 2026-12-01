@@ -35,24 +35,36 @@ _URL_RE = re.compile(
 _EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")
 
 
-def suggest_salt() -> bytes:
-    """Read or create ~/.factory/.suggest-salt (mode 0o600, 64 hex chars).
-
-    Vote uniqueness depends on this value: a new salt gives every account a new hash, so each could
-    vote again. So a corrupt file is an error, never silently replaced. `suggest_serve.serve` calls
-    this once at start, before any request thread runs, so two threads never create it at once.
-    """
-    p = store.path(".suggest-salt")
+def _read_salt(p: str) -> bytes | None:
+    """Read and validate .suggest-salt; return None when absent."""
     try:
         with open(p, "r", encoding="utf-8") as f:
             raw = f.read().strip()
     except FileNotFoundError:
-        token = stdlib_secrets.token_hex(32)
-        store.write_text(".suggest-salt", token + "\n")
-        return token.encode("utf-8")
+        return None
     if not re.fullmatch(r"[0-9a-f]{64}", raw):
         raise FactoryError(f"{p} is not 64 hex chars; restore it from a backup (a new salt would allow double votes)")
     return raw.encode("utf-8")
+
+
+def suggest_salt() -> bytes:
+    """Read or create ~/.factory/.suggest-salt (mode 0o600, 64 hex chars).
+
+    Vote uniqueness depends on this value: a new salt gives every account a new hash, so each could
+    vote again. So a corrupt file is an error, never silently replaced. Creation is serialized under
+    store.lock(".suggest-salt.lock") so concurrent callers always share one salt.
+    """
+    p = store.path(".suggest-salt")
+    salt = _read_salt(p)
+    if salt is not None:
+        return salt
+    with store.lock(".suggest-salt.lock"):
+        salt = _read_salt(p)
+        if salt is not None:
+            return salt
+        token = stdlib_secrets.token_hex(32)
+        store.write_text(".suggest-salt", token + "\n")
+        return token.encode("utf-8")
 
 
 def _init_db(conn: sqlite3.Connection) -> None:
