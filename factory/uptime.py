@@ -179,7 +179,7 @@ def _report_text(item):
 def _queued(ref):
     """The outbox entry already carrying ref, unless it went stale or failed."""
     return next((e for e in relay.load_outbox() if isinstance(e, dict) and e.get("label") == "uptime"
-                 and ref in str(e.get("raw") or "") and e.get("state") not in ("stale", "failed")), None)
+                 and str(e.get("raw") or "").rstrip().splitlines()[-1:] == [ref] and e.get("state") not in ("stale", "failed")), None)
 
 
 def _send(disp, text, ref):
