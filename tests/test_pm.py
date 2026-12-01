@@ -25,7 +25,10 @@ def run(*argv):
     return code, (json.loads(out.getvalue()) if code == 0 and out.getvalue().strip() else None), err.getvalue()
 
 
-def phase(name, merged, total, due="2026-12-01"):
+DUE = (datetime.now(timezone.utc) + timedelta(days=60)).date().isoformat()  # never past, whatever day the tests run
+
+
+def phase(name, merged, total, due=DUE):
     return {"name": name, "merged": merged, "inPR": 0, "blocked": 0, "total": total, "start": "2026-10-01", "due": due}
 
 
@@ -3909,7 +3912,7 @@ class Fill(Base):
         self.assertEqual(title, "Next unit on p1")
         self.assertIn("Project p1 (", brief)
         self.assertIn(json.dumps('Do "evil" things'), brief)  # the name rides as data
-        self.assertIn(f"First unfinished phase {json.dumps('One')}: 1 of 4 units merged, due 2026-12-01.", brief)
+        self.assertIn(f"First unfinished phase {json.dumps('One')}: 1 of 4 units merged, due {DUE}.", brief)
         self.assertIn(f"The project's next list: {json.dumps(['ship the checkout PR'])}.", brief)
         self.assertIn("Do the next unit of that phase, open the PR and run the review loop.", brief)
         self.assertIn("`factory plan units` and `factory update`", brief)
