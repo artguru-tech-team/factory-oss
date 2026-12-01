@@ -9,6 +9,7 @@
 */10 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run build --every 10 -- /usr/bin/python3 $HOME/factory-live/bin/factory build >> $HOME/.factory/build.log 2>&1 # factory-build
 */30 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run autopilot --every 30 -- /usr/bin/python3 $HOME/factory-live/bin/factory autopilot run >> $HOME/.factory/autopilot.log 2>&1 # factory-autopilot
 */15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run chatscan --every 15 -- /usr/bin/python3 $HOME/factory-live/bin/factory chatscan >> $HOME/.factory/chatscan.log 2>&1 # factory-chatscan
+*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run uptime-escalate --every 5 -- /usr/bin/python3 $HOME/factory-live/bin/factory uptime escalate >> $HOME/.factory/uptime.log 2>&1 # factory-uptime-escalate
 0 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run sweep --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory sweep run >> $HOME/.factory/sweep.log 2>&1 # factory-sweep
 #off 30 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run support --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory support sweep >> $HOME/.factory/support.log 2>&1 # factory-support
 #off 0 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run support-weekly --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory support weekly >> $HOME/.factory/support-weekly.log 2>&1 # factory-support-weekly

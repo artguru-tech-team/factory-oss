@@ -2683,7 +2683,7 @@ function renderThread(a){
     </div>`;
   } else {
     threadHtml=`<div class="msg-thread-list">${[...msgs].reverse().map(m=>{
-      const isAns=!m.kind||m.kind==="answer";  // an answer from older code has no kind; pm-talk, pm-ping, autopilot and release are messages
+      const isAns=!m.kind||m.kind==="answer";  // an answer from older code has no kind; pm-talk, pm-ping, autopilot, release and uptime are messages
       const isDelivered=m.state==="delivered";
       const isSent=m.state==="sent";
       const isStale=m.state==="stale";
@@ -2695,7 +2695,7 @@ function renderThread(a){
         `<span class="msg-badge queued" ${Tf("Waiting in relay queue.")}><svg class="spin" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg>Queued</span>`;
       return `<div class="msg-item ${isAns?'decision':''} ${isFailed||isStale?'failed':''}" data-msg-id="${esc(m.id)}">
         <div class="msg-item-top">
-          ${isAns?`<span class="msg-badge decision-tag"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5.4 8.2l1.7 1.7 3.5-3.6" stroke-linecap="round"/></svg>Decision answered</span>${m.itemId?`<span class="mono" style="font-size:11px;color:var(--mist);font-weight:510">${esc(m.itemId)}</span>`:''}`:`<span class="msg-sender"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.8-2.6 2.7-3.8 5-3.8s4.2 1.2 5 3.8"/></svg>Owner</span>`}
+          ${isAns?`<span class="msg-badge decision-tag"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5.4 8.2l1.7 1.7 3.5-3.6" stroke-linecap="round"/></svg>Decision answered</span>${m.itemId?`<span class="mono" style="font-size:11px;color:var(--mist);font-weight:510">${esc(m.itemId)}</span>`:''}`:`<span class="msg-sender"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.8-2.6 2.7-3.8 5-3.8s4.2 1.2 5 3.8"/></svg>${m.kind==="uptime"?"Factory · uptime":"Owner"}</span>`}
           ${badge}
           <span class="msg-time">${hm(m.at)} UTC (${ago(m.at)} ago)</span>
         </div>

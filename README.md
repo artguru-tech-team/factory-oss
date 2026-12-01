@@ -420,13 +420,8 @@ factory config set uptime.thread <thread-id>   # optional
 ```
 2. In Uptime Kuma, add a **Webhook** notification with **Post URL** `https://<dashboard host>/api/alerts`, **Request Body** set to `application/json`, and extra headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` from a Cloudflare Access service token allowed on that path.
 
-Escalation runs via `factory uptime escalate`: when a down inbox item stays unanswered past `uptime.dispatch_after` minutes (10 by default), it asks the dispatcher to launch a read-only diagnostic agent (`Outage: <monitor name>`).
-The agent inspects logs, deploys, host health, and Kuma messages, posts its findings and recommended option as a project update, and never restarts, rolls back, deploys, or touches production or secrets without the owner's answer on the inbox item.
-When a dispatched monitor recovers (`status: 1`), `POST /api/alerts` asks the dispatcher to tell that `Outage` thread to write the incident report, publish it to the engineering wiki, and post a project update.
-Run escalation every 5 minutes from cron:
-```sh
-factory job run uptime-escalate --every 5 -- factory uptime escalate
-```
+Escalation runs every 5 minutes as `factory uptime escalate` (the `uptime-escalate` line in `deploy/crontab.txt`). A down inbox item unanswered for `uptime.dispatch_after` minutes (10 by default) makes it ask the dispatcher for a read-only diagnostic agent, a thread titled `Outage: <monitor name> (<item id>)`. The agent's only write is a `factory update` with its findings and the recommended option; restart and rollback stay the owner's answer on the item. A down item older than 6 hours is not escalated.
+After a dispatched monitor recovers, the next run asks that `Outage` thread for the incident report (wiki page and project update), within 24 hours of the recovery. The webhook itself never waits on T3. Each message is queued once; a dispatch whose message went stale is sent again. `--dry-run` writes and sends nothing.
 
 
 ## Office

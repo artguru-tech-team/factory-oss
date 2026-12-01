@@ -929,15 +929,16 @@ class EffortCliTest(unittest.TestCase):
                 self.assertLess(rows[1]["minutes"], 10)
                 self.assertNotIn("dispatchedAt", store.inbox()["items"][0])
 
-                # --dry-run text output shows "would send" and "waiting N min"
+                # --dry-run text output shows "would queue" and "waiting"
                 out2, err2 = io.StringIO(), io.StringIO()
-                with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2):
+                with contextlib.redirect_stdout(out2), contextlib.redirect_stderr(err2), \
+                        mock.patch.object(assign, "dispatcher", return_value="t-disp"):
                     exit_code2 = cli.main(["uptime", "escalate", "--dry-run"])
                 self.assertEqual(exit_code2, 0, err2.getvalue())
                 lines = out2.getvalue().strip().splitlines()
                 self.assertEqual(len(lines), 2)
-                self.assertIn("would send", lines[0])
-                self.assertIn("waiting ", lines[1])
+                self.assertIn("would queue", lines[0])
+                self.assertIn("waiting", lines[1])
 
                 # dispatcher offline still exits 0
                 out3, err3 = io.StringIO(), io.StringIO()
@@ -946,6 +947,18 @@ class EffortCliTest(unittest.TestCase):
                     exit_code3 = cli.main(["uptime", "escalate"])
                 self.assertEqual(exit_code3, 0, err3.getvalue())
                 self.assertIn("dispatcher offline", out3.getvalue())
+
+                # a real send: queued, delivered by send_queued, a warning when no relay webhook is set
+                out4, err4 = io.StringIO(), io.StringIO()
+                with contextlib.redirect_stdout(out4), contextlib.redirect_stderr(err4), \
+                        mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+                        mock.patch.object(relay, "send_queued", return_value={"sent": 0, "webhook": False}) as m_send:
+                    exit_code4 = cli.main(["uptime", "escalate"])
+                self.assertEqual(exit_code4, 0, err4.getvalue())
+                m_send.assert_called_once()
+                self.assertIn("queued", out4.getvalue().splitlines()[0])
+                self.assertIn("no relay webhook", err4.getvalue())
+                self.assertEqual(len([e for e in relay.load_outbox() if e.get("label") == "uptime"]), 1)
 
 
 

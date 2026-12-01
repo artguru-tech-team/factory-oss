@@ -2792,24 +2792,19 @@ def explore_apply(a):
 def uptime_escalate(a):
     from . import uptime as uptime_mod
     rows = uptime_mod.escalate(dry=a.dry_run)
-    if not a.dry_run and any(r.get("sent") for r in rows):
+    if any(r["sent"] for r in rows):
         try:
-            relay.send_queued()
+            res = relay.send_queued()
+            if not res.get("webhook", True):
+                sys.stderr.write("queued, but no relay webhook is set: the dispatcher gets it once one is\n")
         except Exception as e:
             sys.stderr.write(f"queued; delivery will retry: {e}\n")
-    threshold = uptime_mod.dispatch_after()
     lines = []
     for r in rows:
-        if r.get("error"):
-            state = r["error"]
-        elif r.get("sent"):
-            state = "sent"
-        elif a.dry_run and r["minutes"] >= threshold:
-            state = "would send"
-        else:
-            state = f"waiting {r['minutes']} min"
-        lines.append(f"{r['item']}\t{r['monitor']}\t{r['name']}\t{state}")
-    return rows, "\n".join(lines) or "no open uptime items"
+        state = (r["error"] or ("queued" if r["sent"] else "would queue" if r.get("would")
+                 else f"waiting, down {r['minutes']} min"))
+        lines.append(f"{r['item']}\t{r['kind']}\t{r['name']}\t{state}")
+    return rows, "\n".join(lines) or "nothing to escalate"
 
 
 # ---------- merges (the daily merge batch) ----------
