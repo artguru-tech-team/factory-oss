@@ -171,9 +171,28 @@ class CatalogueAndPolicyTest(LevelsBase):
         self.assertEqual({a["id"] for a in levels.ACTIONS if not a["enforced"]},
                          {"read-repo", "read-t3", "open-pr", "design-default", "rollback-release", "merge-pr", "change-now",
                           "deploy-prod", "email-customer", "spend-money"})
-        rows = {r["id"]: r for r in levels.view()["actions"]}
-        self.assertEqual(rows["merge-pr"]["note"], "not enforced yet")
-        self.assertIsNone(rows["send-agent"]["note"])
+        expected_notes = {
+            "read-repo": "not enforced yet",
+            "read-t3": "not enforced yet",
+            "open-pr": "not enforced yet",
+            "design-default": "not enforced yet",
+            "spend-money": "not enforced yet",
+            "rollback-release": "governed by the release plan",
+            "merge-pr": "governed by the release plan",
+            "deploy-prod": "governed by the release plan",
+            "email-customer": "governed by the comms rules",
+            "change-now": "governed by pm approve (owner)",
+        }
+        for source_name, items in (("view", levels.view()["actions"]), ("data", levels.data()["actions"])):
+            rows = {r["id"]: r for r in items}
+            for act in levels.ACTIONS:
+                note = rows[act["id"]]["note"]
+                if act["enforced"]:
+                    self.assertIsNone(note, f"{source_name} {act['id']}: enforced action should have note=None")
+                else:
+                    self.assertTrue(note == levels.NOT_ENFORCED or (note and note.startswith("governed by ")),
+                                    f"{source_name} {act['id']}: bad status note {note!r}")
+                    self.assertEqual(note, expected_notes[act["id"]], f"{source_name} {act['id']}")
 
     def test_an_unrecognised_policy_reads_as_ask_never_allowed(self):
         def level_after(raw):
@@ -624,6 +643,17 @@ class CliAndBuildLevelsTest(LevelsBase):
         self.assertEqual(code, 0, err)
         self.assertEqual(len(data["actions"]), 18)
 
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["levels", "list"]), 0)
+        text = out.getvalue()
+        self.assertIn("merge-pr\task\tlocked\tMerge a PR (governed by the release plan)", text)
+        self.assertIn("deploy-prod\task\tlocked\tDeploy to production (governed by the release plan)", text)
+        self.assertIn("rollback-release\task\tdefault\tRoll back a release (governed by the release plan)", text)
+        self.assertIn("email-customer\task\tlocked\tEmail a customer (governed by the comms rules)", text)
+        self.assertIn("change-now\task\tlocked\tChange the Now priority (governed by pm approve (owner))", text)
+        self.assertIn("spend-money\task\tlocked\tSpend money (credits, plans) (not enforced yet)", text)
+
         code, data, err = run_cli("levels", "set", "open-pr", "ask", "--product", "acme-web")
         self.assertEqual(code, 0, err)
         self.assertEqual((data["level"], data["source"]), ("ask", "product"))
@@ -667,6 +697,14 @@ class CliAndBuildLevelsTest(LevelsBase):
 
         self.assertIn("levels", data)
         self.assertEqual(len(data["levels"]["actions"]), 18)
+        notes = {a["id"]: a["note"] for a in data["levels"]["actions"]}
+        self.assertEqual(notes["merge-pr"], "governed by the release plan")
+        self.assertEqual(notes["deploy-prod"], "governed by the release plan")
+        self.assertEqual(notes["rollback-release"], "governed by the release plan")
+        self.assertEqual(notes["email-customer"], "governed by the comms rules")
+        self.assertEqual(notes["change-now"], "governed by pm approve (owner)")
+        self.assertEqual(notes["spend-money"], "not enforced yet")
+        self.assertIsNone(notes["send-agent"])
         self.assertEqual(data["levels"]["resolved"]["products"]["acme-web"]["open-pr"]["level"], "ask")
         self.assertEqual(data["levels"]["resolved"]["projects"]["p1"]["open-pr"]["level"], "ask")
         self.assertEqual(data["levels"]["resolved"]["projects"]["p2"]["open-pr"]["level"], "allowed")

@@ -64,22 +64,27 @@ ACTIONS = (
      "hook": "pm.auto:built", "default": "allowed", "locked": False},
     {"id": "rollback-release", "enforced": False, "group": "external", "name": "Roll back a release",
      "desc": "Revert a live deployment back to the previous known-good release tag.",
-     "hook": "release.rollback", "default": "ask", "locked": False},
+     "hook": "release.rollback", "default": "ask", "locked": False,
+     "note": "governed by the release plan"},
     {"id": "merge-pr", "enforced": False, "group": "irreversible", "name": "Merge a PR",
      "desc": "Merge an approved pull request into the default branch after green checks.",
      "hook": "ship.merge", "default": "ask", "locked": True,
+     "note": "governed by the release plan",
      "lockWhy": "Locked: PR merges always wait for the owner."},
     {"id": "change-now", "enforced": False, "group": "irreversible", "name": "Change the Now priority",
      "desc": "Reorder or replace items in a product's Now lane.",
      "hook": "pm.reorder", "default": "ask", "locked": True,
+     "note": "governed by pm approve (owner)",
      "lockWhy": "Locked: Now priority changes always wait for the owner."},
     {"id": "deploy-prod", "enforced": False, "group": "irreversible", "name": "Deploy to production",
      "desc": "Push a release live to users on production hosts.",
      "hook": "release.deploy", "default": "ask", "locked": True,
+     "note": "governed by the release plan",
      "lockWhy": "Locked: production deploys always wait for the owner."},
     {"id": "email-customer", "enforced": False, "group": "irreversible", "name": "Email a customer",
      "desc": "Send release notes, replies, or lifecycle emails to external recipients.",
      "hook": "comms.email", "default": "ask", "locked": True,
+     "note": "governed by the comms rules",
      "lockWhy": "Locked: customer emails always wait for the owner."},
     {"id": "spend-money", "enforced": False, "group": "irreversible", "name": "Spend money (credits, plans)",
      "desc": "Top up API credits, upgrade billing plans, or resolve 402 billing failures.",
@@ -96,8 +101,13 @@ INTERNAL = (
 )
 
 for _a in (*ACTIONS, *INTERNAL):
-    _a.setdefault("enforced", True)  # False: no call site checks it yet, and every view says so
+    _a.setdefault("enforced", True)  # False: no levels.gate() call site checks it (not enforced yet or governed by another flow)
 NOT_ENFORCED = "not enforced yet"
+
+
+def _note(act):
+    """Status note for an action row: explicit governed-by flow, 'not enforced yet', or None when enforced."""
+    return act.get("note") or (None if act["enforced"] else NOT_ENFORCED)
 
 ACTION_BY_ID = {a["id"]: a for a in (*ACTIONS, *INTERNAL)}
 ACTION_IDS = tuple(a["id"] for a in ACTIONS)
@@ -332,7 +342,7 @@ def view(product=None, project=None):
         counts["locked"] += act["locked"]
         row = {**{k: act[k] for k in ("id", "group", "name", "desc", "hook", "default", "locked", "enforced")},
                **{k: res[k] for k in ("level", "source", "override")},
-               "note": None if act["enforced"] else NOT_ENFORCED}
+               "note": _note(act)}
         row["sub"] = [{"id": c["id"], "name": c["name"], "level": resolve(c["id"], product, project, pol)["level"],
                        "note": f"{c['desc']} Never looser than {act['name']}."} for c in INTERNAL if c["parent"] == act["id"]]
         rows.append(row)
@@ -347,7 +357,7 @@ def view(product=None, project=None):
 
 def data(warnings=None):
     """Build-time data block for the owner dashboard (never included in public_view)."""
-    catalogue = [{**a, "note": a.get("note") or (None if a["enforced"] else NOT_ENFORCED)} for a in ACTIONS]
+    catalogue = [{**a, "note": _note(a)} for a in ACTIONS]
     try:
         pol = load()
         products = store.products()

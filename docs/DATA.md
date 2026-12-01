@@ -256,7 +256,7 @@ Risk-routed review planning lives in `factory/review.py` and reads `config.json`
 
 ## Action level decisions
 
-- `merge-pr` and `change-now` stay locked at `ask` at every scope: the owner validated this with the prototype. `deploy-prod`, `email-customer` and `spend-money` are locked too, and no code path checks any of the five yet: the catalogue says `not enforced yet`, and a test fails when the catalogue and the call sites disagree.
+- `d2149`: release, comms and Now flows keep their own gates; the locks say so. `merge-pr`, `deploy-prod` and `rollback-release` carry status `"governed by the release plan"` (the release manager merges and deploys the queue the owner approved in the release plan), `email-customer` carries `"governed by the comms rules"`, and `change-now` carries `"governed by pm approve (owner)"`. `merge-pr`, `change-now`, `deploy-prod`, `email-customer` and `spend-money` stay locked at `ask` at every scope. Actions without a gate (`read-repo`, `read-t3`, `open-pr`, `design-default`, `spend-money`) keep `"not enforced yet"`, and a test fails when the catalogue and the call sites disagree.
 - `relaunch-agent` defaults to `allowed`: day one keeps what main did (the supervisor and `pm fill` relaunch a dead agent without asking).
 - An ask filed by a level (`level_key`, `level_action` on the inbox item) is answered `approve` or `notnow`. `approve` runs the action once, as the owner, within 7 days; `notnow`, or an ask closed with no answer, holds it for 14 days. An ask is spent when its approval is used (`level_used`).
 - `levels-skips.json`: `{"<action>:<target>": "<day>"}`, so one `levels.skipped` event is logged per target per day.
