@@ -645,9 +645,10 @@ def cached_plans():
 def plan_for(repo, number):
     """routing_pr of one PR from the cache when it holds it, else live (a PR outside the listed 30)."""
     want = f"{repo}#{number}".lower()
-    e = next((v for k, v in (store.read(ROUTING_CACHE, {}) or {}).items() if k.lower() == want), None)
-    if e:
-        return routing_pr(_replay_plan(repo, number, e["calls"]), e.get("stale", False))
+    hit = next(((k, v) for k, v in (store.read(ROUTING_CACHE, {}) or {}).items() if k.lower() == want), None)
+    if hit:  # replay with the cached key's casing: the recorded gh calls are keyed by it
+        key, e = hit
+        return routing_pr(_replay_plan(key.rpartition("#")[0], number, e["calls"]), e.get("stale", False))
     return routing_pr(review.plan(f"{repo}#{number}"))
 
 

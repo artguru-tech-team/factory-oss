@@ -167,7 +167,9 @@ class CacheTest(RoutingBase):
         with mock.patch.object(sources, "gh_json", side_effect=AssertionError("gh must not run")):
             plans = build.cached_plans()
             one = build.plan_for("acme/app", 1)
+            upper = build.plan_for("Acme/App", 1)  # another casing replays the cached calls, not a gh miss
         self.assertEqual(plans["acme/app#2"]["rounds"], 2)
+        self.assertEqual((upper["tier"], upper.get("ghError")), ("high", None))
         self.assertEqual((plans["acme/app#1"]["tier"], plans["acme/app#1"]["overridden"]), ("high", True))
         self.assertEqual(one["tier"], "high")
 
