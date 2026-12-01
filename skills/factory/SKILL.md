@@ -1,6 +1,6 @@
 ---
 name: factory
-description: "Use in every agent session that works on a planned project (a roadmap row, a build with phases, a metric loop, the bug lane), and whenever you need a decision from the owner. Keeps the factory dashboard true through the `factory` CLI: plan and progress, project updates, questions for the owner and their answers. Triggers: starting work on a roadmap row, a PR opened or merged, an experiment finished, 'ask the owner', 'I need a decision', 'update the dashboard', 'post an update', a blocker."
+description: "Use in every agent session that works on a planned project (a roadmap row, a build with phases, a metric loop, the bug lane), and whenever you need a decision from the owner. Keeps the factory dashboard true through the `factory` CLI: plan and progress, project updates, questions for the owner and their answers. Triggers: starting work on a roadmap row, a PR opened or merged, an experiment finished, 'ask the owner', 'I need a decision', 'update the dashboard', 'post an update', a blocker, 'delegate a task', 'which account or model runs this'."
 ---
 
 # factory: keep the owner's dashboard true
@@ -73,6 +73,15 @@ factory flow, a PR into `develop`) or one the daily merge batch lists (factory f
 **Updates (every project, at least every 3 days of work, and at every PR open or merge):**
 `factory update <project> --health on-track|at-risk|off-track --agent <handle> "<one or two sentences: what changed, what is next>"`
 A loop with no update for 3 days folds away as "No update" on the page.
+
+## Who runs a task (the workhorse policy)
+
+The orchestrating agent writes the brief, decides and reviews; workers only execute work a brief fully describes.
+
+1. Get the launch order with `factory quota route`: pass `--private` when the brief carries private code or data (skips free models) and `--needs-claude` when it needs a Claude model. Routes that are out, whose reading is stale, or that are under 15% left are skipped (free models have no reading and stay in); exit 1 with `nothing can run` means every route is skipped (do the work yourself).
+2. Try the returned `<account> <family>` routes in order (Antigravity Gemini first, then Antigravity Claude and GPT, free models, paid OpenCode, Claude).
+3. When a run dies on a limit message, record it with `factory quota mark <account> <family> --error "<message>"` (marks only that family out; the account's other families keep their own state) and take the next route.
+4. Review every worker result against its brief and run its check before building on it. Workers never merge.
 
 ## Asking the owner (the only channel for decisions)
 

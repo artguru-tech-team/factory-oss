@@ -9,7 +9,7 @@ The owner's control page for the AI software factory: what waits on the owner, w
 
 ## Install
 
-Python 3.10+ with the standard library; PyJWT for the Cloudflare Access check (`pip install pyjwt`). `gh` logged in, and `git`.
+Python 3.10+ with the standard library; PyJWT for the Cloudflare Access check (`pip install pyjwt`). `gh` logged in, and `git`. Optional: the `factory-triage`, `factory-simplifier` and `factory-reviewer` agents are allowed to run the `graft` CLI for code graph search (`npm i -g @nanonets/graft`, then index each product repo per graft's docs); without it they use grep.
 
 ```sh
 ln -s "$PWD/bin/factory" ~/.local/bin/factory   # or run bin/factory, or python3 -m factory
@@ -36,6 +36,10 @@ Agents work with the factory through four skills, five sub-agents, and a merge-g
 Plugin `1.1.0` adds the `factory-policies` skill, the five factory sub-agents in `agents/` (`factory-triage`, `factory-prototyper`, `factory-builder`, `factory-simplifier`, `factory-reviewer`), and a `PreToolUse` `Bash` hook in `hooks/` (`merge_gate.py`) that blocks `gh pr merge` / `gh api .../pulls/<n>/merge` unless the exact head SHA carries a `factory/review=success` commit status from a trusted GitHub login. Trusted logins come from `FACTORY_REVIEW_TRUSTED` (comma-separated), else `factory config get review.trusted` (comma-separated), else `gh api user -q .login`.
 
 The Skills view on the dashboard lists every skill installed on the machine (`~/.claude/skills`, `~/.agents/skills`, plugins) and how often Claude Code sessions call it. `factory/skills_groups.json` only sorts them into groups for that view; it installs nothing.
+
+#### Other agent harnesses
+
+The plugin installs into Claude Code only. Harnesses that load `SKILL.md` folders get the skills by symlinking each folder under `skills/` (`factory`, `factory-policies`, `intake`, `release-manager`) from the clone into that harness's skill folder, for example `ln -s "$PWD/skills/factory" ~/.agents/skills/factory` (the shared `~/.agents/skills` folder several harnesses read) or into `~/.gemini/skills/` for Gemini-based harnesses; check your harness's docs for its folder. The five sub-agents in `agents/` and the merge-gate hook are Claude Code features: other harnesses do not get them, so nothing stops a `gh pr merge` they run. The factory's own merge paths still require `factory/review=success` on the exact head: `factory feature` from a trusted login (`review.trusted`, else the gh user); the merge batch (`factory merges`) and the develop-queue recheck (`factory release queue-recheck`, which the release-manager agent runs before its own `gh pr merge`) from any login, unless the repo is listed in `review.ci_creators`, which then also requires the CI review run. For anything else, make `factory/review` a required status check in the repo's branch protection; GitHub then checks that the status exists, not who posted it.
 
 ## Where state lives
 
@@ -368,6 +372,40 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 
 **Collector**
 - `factory collect push --url https://<host> --machine <id> [--key <key>]` reads local T3 agent rows and pushes them to the VPS endpoint `POST /api/machines/<id>/agents` with `X-Factory-Machine-Token` and Cloudflare Access service tokens.
+
+**Effort** (agent pool and per-project effort allocation, stored in `effort.json`)
+- `factory effort pool [count] [--json]`: print or set the whole-factory parallel agent pool (`2` to `30` agents, default `12`; warns above `18`).
+- `factory effort level <project> [level] [--json]`: print or set a project's effort level (`0` to `5`; `0` pauses the project).
+- `factory effort levels [--json]`: list effort levels and assigned reviewers across projects.
+- `factory effort assign <project> [reviewer] [--json]`: show or set the reviewer id assigned to a project.
+- `factory effort reviewer [list|add|remove|rate|workload] [target] [--rate RATE] [--id ID] [--json]`: manage reviewers and daily review capacity (`--rate` `1` to `20`, `--id` optional reviewer id when adding; default action `list`).
+- `factory effort allocation [project] [--json]`: show parallel agent and reviewer allocation across all projects or one project.
+- `factory effort split [project] [--json]`: show the dispatch split from the pool and effort levels (allocated agents, parallel workers, reviewer, limit, and ETA) for one project or all projects.
+- `factory effort dates [project] [--apply] [--json]`: show recalculated delivery dates from 7-day history pace and allocated effort; `--apply` writes recalculated phase due dates to `<project>` (requires `<project>`).
+
+**Infra** (server fleet topology, health checks, and runbooks, stored in `infra.json`). A preview lane: disk and memory are read on the local machine; services, TLS, backups and crons report fixed sample values; runbooks print their commands and run nothing; escalations are printed, not filed to the inbox.
+- `factory infra status [--json]`: show fleet topology, node vitals and remediation count (`--json` adds the last check results).
+- `factory infra check [--json]`: run the 6 check categories (disk, memory, services, TLS certs, backups, crons) and store the results in `infra.json`.
+- `factory infra remediate [--dry-run] [--json]`: run the checks; a disk finding gets the safe `safe-disk-purge` runbook (simulated), and every other finding is printed as an escalation for the owner (`--dry-run` skips the runbook).
+- `factory infra runbook <name> [--node NODE] [--dry-run] [--json]`: run a named runbook on `--node` (default `node-1.example.com`; simulated, see above) and log it. It reports whether the runbook is safe but does not refuse a risky one (`--dry-run` prints the commands). `service-restart` fails, even with `--dry-run`, until the CLI can pass its service parameter (issue #39).
+- `factory infra log [--limit LIMIT] [--json]`: show recent runbook execution logs (`--limit`, default `20`).
+
+**Tokens** (token telemetry and cost accounting)
+- `factory tokens cost [--project PROJECT] [--json]`: compute 30-day token volume, estimated USD and EUR cost, completed plan units, merged PRs, and cost per PR, unit, and goal (`--project` filters by project id).
+
+**Release comms** (changelog, what's-new emails, and brag video jobs, stored in `comms.json`)
+- `factory comms changelog <product> [--at AT] [--titles] [--refresh] [--json]`: generate or print the stored changelog for the latest shipped release (or `--at` ISO timestamp); `--titles` shows PR titles instead of plain-words copy, and `--refresh` re-fetches PR facts from GitHub while keeping stored copy.
+- `factory comms copy <product_at> --file FILE [--json]`: store plain-words copy from a JSON file (`{pr: {lang: text}}`) for non-internal PRs in changelog `<product>@<at>`.
+- `factory comms due [product] [--all] [--json]`: list due comms jobs (feature emails, open digests, and Friday digests) for one product or `--all` configured comms products.
+- `factory comms draft <job_id> --file FILE [--json]`: validate a draft JSON file against the job's PRs, languages, and audiences, save it, and file an approval inbox ask when needed (feature job, first send, or big PR in a digest).
+- `factory comms decide <job_id> <send|edit|skip> [--ask ASK] [--json]`: record the owner's decision on an approval ask (`--ask` inbox item id, required for `send` and `edit`), moving the job to `ready`, `needs-edit`, or `skipped`.
+- `factory comms bundle <job_id> --with WITH_JOBS [WITH_JOBS ...] [--revoke] [--json]`: fold other due feature jobs for the same product into `<job_id>` so one email announces all their PRs (`--revoke` allows folding already-approved `ready` jobs and clears their approval).
+- `factory comms check <job_id> [--json]`: pre-send gate checking that `<job_id>` is `ready`, every cited PR is still in production, and a digest repeats no already-announced PR (exits `3` if it must not send).
+- `factory comms sent <job_id> --count COUNT [--json]`: mark a `ready` job as `sent` with its recipient `--count`.
+- `factory comms failed <job_id> --reason REASON [--json]`: mark a `ready` job as `failed` with `--reason` so it remains due for re-drafting.
+- `factory comms video-failed <job_id> [--json]`: record a brag video render failure and file an urgent inbox ask (after 2 hours the job falls back to a static card).
+- `factory comms list [--product PRODUCT] [--json]`: list comms jobs, optionally filtered by `--product`.
+- `factory comms relay [--json]`: relay due comms jobs to product release threads for live, configured, unpaused products (each job at most once per day in the release time zone).
 
 **Imports, build, checks, server**
 - `factory import ds-notes [--project ds] [--notes PATH] [--answered PATH]` seeds the inbox with the open decisions and actions of the notes file (`--notes`, default `kit.notes`; ids `ds-<id>`; idempotent; items already answered in `--answered`, default `kit.answered`, are skipped).
