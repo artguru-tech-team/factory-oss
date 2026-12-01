@@ -2927,6 +2927,18 @@ def review_list(a):
     return rows, "\n".join(lines)
 
 
+# ---------- retro ----------
+
+def retro_run(a):
+    from . import retro as retro_mod
+    return retro_mod.run(last=a.last, dry=a.dry_run)
+
+
+def retro_apply(a):
+    from . import retro as retro_mod
+    return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
+
+
 # ---------- argparse ----------
 
 class Parser(argparse.ArgumentParser):
@@ -3857,6 +3869,15 @@ def parser():
     g = group("uptime", "Uptime Kuma alerts and escalation")
     p = cmd(g, "escalate", uptime_escalate, "ask the dispatcher for a read-only diagnostic agent on unanswered down alerts", write=True)
     p.add_argument("--dry-run", action="store_true", help="print what would be sent; send and write nothing")
+
+    g = group("retro", "weekly retro: turn repeated agent mistakes into proposed fixes")
+    p = cmd(g, "run", retro_run, "analyze recent agent runs and PR reviews and file one retro inbox item", write=True)
+    p.add_argument("--last", type=int, default=20, help="number of recent runs to inspect (default 20)")
+    p.add_argument("--dry-run", action="store_true", help="print proposed candidates without saving state or filing an inbox item")
+    p = cmd(g, "apply", retro_apply, "open intake issues for accepted candidates and record rejections", write=True)
+    p.add_argument("run_id", help="retro run id from retro.jsonl")
+    p.add_argument("--accept", default="", help="comma-separated 1-based candidate numbers to accept (e.g. 1,3)")
+    p.add_argument("--reject", default="", help="comma-separated 1-based candidate numbers to reject (e.g. 2,4,5)")
 
     cmd(sub, "build", build, "render ~/.factory/site/factory.html")
     cmd(sub, "doctor", doctor, "check every source")

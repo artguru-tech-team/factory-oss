@@ -25,8 +25,10 @@ INTAKE_LABEL = "intake"
 INTAKE_LABEL_DESC = "Filed by an automated error sweep"
 INTAKE_LABEL_COLOR = "7057ff"
 SOURCE_LABEL_DESC = {"sentry": "Filed by the Sentry sweep", "signoz": "Filed by the SigNoz sweep",
-                     "team-chat": "Filed from the team chat", "support": "Filed by the support chat sweep"}
-SOURCE_LABEL_COLOR = {"sentry": "3626e3", "signoz": "e16537", "team-chat": "1d76db", "support": "1d76db"}
+                     "team-chat": "Filed from the team chat", "support": "Filed by the support chat sweep",
+                     "retro": "Filed by the weekly retro"}
+SOURCE_LABEL_COLOR = {"sentry": "3626e3", "signoz": "e16537", "team-chat": "1d76db", "support": "1d76db",
+                      "retro": "1d76db"}
 NEEDS_LABEL_DESC = "Needs a human check"
 NEEDS_LABEL_COLOR = "d93f0b"
 

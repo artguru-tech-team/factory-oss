@@ -19,7 +19,7 @@ BOARD_LABELS = ("intake", "factory", "needs-decision", "building")
 
 # source:* labels -> the source key shown on the card (anything else is "manual").
 SOURCE_LABELS = {"source:sentry": "sentry", "source:signoz": "signoz", "source:bug": "bug", "source:support": "support",
-                "source:team-chat": "team-chat"}
+                "source:team-chat": "team-chat", "source:retro": "retro"}
 
 MERGE_WINDOW = timedelta(hours=24)   # "merged today"
 STUCK_WINDOW = timedelta(hours=48)   # no update in triage/building -> stuck
