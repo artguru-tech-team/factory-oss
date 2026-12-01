@@ -4,7 +4,6 @@ Prototype `factory-linear.html` validated by the owner on 2026-10-28 ("it's good
 
 ## Product
 - One dashboard for every product (Acme, Widget, Gizmo, …), switchable; used on desktop and phone.
-- T3 Code stays the control panel and is the agent registry (threads, subagents, provider sessions, runtime requests in `~/.t3/userdata/statev2.sqlite`, read-only). No Mission Control fork for now.
 - Projects = Notion Product Roadmap rows (FEAT-N). Three kinds:
   - build: phases with merged / in PR / blocked / to do, due dates, project graph (scope vs merged, velocity, predicted finish), optional scopes (e.g. "Before the flip");
   - loop: metric vs baseline and target, experiments kept or discarded, running experiment;
@@ -20,9 +19,6 @@ Prototype `factory-linear.html` validated by the owner on 2026-10-28 ("it's good
 - Keyboard: j/k, Enter, 1–4, Ctrl/⌘+Enter.
 - Gamified view: Habblaud, fed from the same registry.
 
-## Access
-- Cloudflare Access login in front of dash / app-dash (owner only), Access JWT checked at origin. Through the tunnel the Access login alone opens factory.example.com (2026-10-29: no key in the owner's links); requests from this machine still need `?k=`.
-
 ## Still open
 - Project-management skill that makes agents keep plans, updates and Notion journals current (to build with the `factory` CLI).
 
@@ -33,7 +29,6 @@ Prototype: `~/factory-pages/proto-messages/factory-messages.html` (screenshots a
 - The agent's history under the box mixes the owner's messages and the **answers delivered to it** (one list per agent), each clearly tagged.
 - Agents outside T3 show Message disabled: "not in T3: no way to deliver".
 - Relay not configured: Send disabled with the real fix ("copy the Webhook URL from T3 Settings → Scheduled tasks → factory relay, then `factory relay set --webhook '<URL>'`"), not the prototype's T3 Connect wording.
-- Transport: the same relay as answer push (factory outbox → T3 webhook task → `t3_thread_send`).
 
 ## Skills and Tokens views (validated 2026-10-29)
 Prototype: `~/factory-pages/proto-skills-tokens/factory-skills-tokens.html` (screenshots alongside). The owner: "proto ok". The build follows it; defaults below settle the prototyper's open questions.
@@ -45,8 +40,6 @@ Prototype: `~/factory-pages/proto-skills-tokens/factory-skills-tokens.html` (scr
 ## Assign an agent (validated 2026-11-07)
 Prototype: `~/.factory/protos/factory-assign-an-agent-from-a-project-s-agents-box/v1.html`. The page follows it, with the template's lime primary button instead of the prototype's purple.
 - On a project's page the Agents box has **Assign an agent** (empty box) or a small **+ Assign** in its header (non-empty). A sheet (the page's drawer pattern, a bottom sheet at 390 px) has two tabs: **New agent** (provider, brief) and **Existing session** (a live session with no project, plus a message). The brief is pre-filled from the project's latest update and Next items.
-- **The page never launches threads.** A new agent is requested from a **dispatcher session**: a live T3 thread named in config `assign.dispatcher`. The page messages it the project, provider and brief, and the dispatcher launches a worktree thread (an account with quota, per the workhorse policy) and runs `factory agent assign <project> --thread <id>`. Dispatcher unset, a subagent, or not open in T3 (an idle dispatcher, quiet for days, still counts): "offline", and the API answers 409 with `factory config set assign.dispatcher <thread>`.
-- **Explicit thread-to-project link**, in one place: `thread-projects.json` `{thread: project}`, written by `factory agent assign` (and by the page for an existing session). `t3.thread_project()` checks the thread's own link, then its own title, then an ancestor's link (so a delegate inherits it), then the root's title: a delegate whose title names a project keeps it, and a linked root's title never outvotes its link. With no link it is the plain title match, unchanged; a link to a project that no longer exists is ignored. Every caller passes the thread id and the links loaded once per loop, so a link can never be missed.
 - Providers are a fixed list: `claude`, `antigravity`, `opencode`. `factory quota` gives the dispatcher the per-account quota, and the dispatch message names the accounts free for the default worker family, so one family at 100% never reads as the whole account being out. The page shows the same numbers on the Quota board (below).
 - A new-agent ask is recorded in `assign-pending.json`. The Agents box shows it as a **"starting"** row (provider, "asked N min ago"). After **30 min** it turns red: "Not started: check the dispatcher session". It is dropped at **24 h**. It ends when the dispatcher runs `factory agent assign` for that project. Another agent already on the project taking a turn does not end it.
 - A second new-agent ask while one is "starting" (under 30 min) is 409; the sheet then offers "Start another agent", which sends `force`.
@@ -80,7 +73,6 @@ Prototype: `~/.factory/protos/factory-quota-board-remaining-quota-per-worker-acc
 - **Dispatcher read** comes first: one sentence ("N of M routes are open. The next launch goes to X, then Y, Z"), or "Nothing can run" when every route is closed (the route command exits 1 and the dispatcher files one `factory ask`). A computed banner above it appears when one family is out on most accounts and names the accounts still open.
 - **Try a task** has two checkboxes, *Needs a Claude model* and *Has private code*, and a "Why not the others" list with one reason per skipped route.
 - **Route order**: Antigravity Gemini, Antigravity Claude and GPT, OpenCode free, OpenCode paid plan, Claude. Within a rank the most left first. A route is skipped when the task needs a Claude model and the route has none, when the task has private code and the route is a free model, when it is out, when its quota is unknown (never assumed open), or when it has under 15% left (kept for small tasks).
-- **Sources, in order**: (1) the per-account readings the host app already writes (no probe, no quota spent); (2) a run that dies with a limit message marks that one family Out until the reset it names, which also covers plans with no reading; (3) a hand entry, set from a cell. A newer reading replaces a mark that is older than it, except a run mark that names its reset, which stands until then.
 - **One error marks one family**, never the whole account. An unreadable source shows Unknown, never a stale number as fine.
 - **Accounts** are a list with one cell per family (meter, percent, window, back-on date, source and age). The source line is shown once per section and only on a cell that comes from a run error or a hand entry. A cell opens an inline editor under its row (no modal), Esc closes it, and focus returns to the cell.
 - **Run errors the board caught** lists the last 24 hours: who, the error text, what the board did.
@@ -92,7 +84,6 @@ Prototype: `~/.factory/protos/factory-quota-board-remaining-quota-per-worker-acc
 Prototype: `~/factory-pages/proto-wakeups/factory-wakeups.html` (screenshots `wakeups-*.png` beside it). The owner validated v1 from the Prototypes tab.
 - Besides the timer, an autopilot project can wake on three events on its **linked PR** (the newest open PR in the project's `prs`; after a merge, the PR that merged): **CI finished** (green or red, naming the failing checks), **PR merged**, **Changes requested** (a new review in that state, naming the comment count). All three are **off by default**.
 - The timer can be **Off**. Saving a project with the timer off and no event on is refused: "Turn on the timer or at least one event."
-- Events are found by `factory autopilot run` (cron, every 30 min): it reads the linked PR's state and compares it with the last state it saved for that project. Only a change makes an event, so the same CI result or review never wakes twice.
 - A session that is working or waiting on the owner does not get the event at once: the event is **held**. When the session is idle, the project gets **one nudge** that lists every held event, oldest first. A failed session keeps them held (same rule as the timer: "check the session").
 - Event wakes **share the timer caps** (4 per project per day, 12 per day overall). At the cap the events stay held until the next day.
 - The sensitive-goal gate applies to event nudges as to timer nudges.
@@ -122,15 +113,10 @@ Prototype: `~/factory-pages/proto-fail-reason/factory-fail-reason.html` (screens
 The plan's phase 6c: after the PM starts an agent, it reads the thread back and, when the death was a quota one, relaunches it — the dispatcher's own rule (read each new thread about a minute after launch; on a limit failure mark the account, then take the next route pick), driven by the engine instead of trusted to the dispatcher noticing.
 - `factory pm fill` (cron, every 30 min, busy 0 included) reads back the thread of every agent the PM launched within the hour (`pm.json` `sent` carries the thread title; a send younger than a minute may just not be up yet). Nothing sent, no T3 read. An agent the owner undid or skipped, and a send on a snoozed project, are left alone.
 - A thread that failed on a limit message with no reset time gets **one** relaunch ask, claimed per agent under the lock and counted against the daily cap; it shows in What I did as kind `relaunch`, with Undo. A limit with a reset time is left to T3's own resume; every other death stays the supervisor's relaunch; a send with no thread is still starting.
-- The ask tells the dispatcher to run `factory quota mark <account id> <family> --error "<the limit message>"` for the account **it** picked, then relaunch on the next pick of `factory quota route`, titled `<title> (relaunch)`. The engine cannot name the account itself: T3 records no account ids, so the mark goes through the dispatcher, the one party that knows it — the same rule the dispatch brief already gives it.
-- The supervisor yields what the PM claims (`pm.death_claims`): a dead thread the PM sent in the last hour, or one whose relaunch was asked in the last day, is the PM's; every other death stays the supervisor's. Without the hand-off both would relaunch the same thread in the same cron minute.
 - A relaunched unit thread (`Next unit on X (relaunch)`) counts as its project's running unit, and the PM never asks twice for one death: the second death of a "(relaunch)" title is the supervisor's died-twice escalation.
 
 ## Infra lane: VPS and servers run by an agent (validated 2026-11-25)
 Prototype: `prototype/infra.html` (v4). The owner validated Approach B ("B") on ask `a1746`.
 - **Layout (Approach B - Server Fleet Topology)**: Host-centric operational matrix (`db-01.example.com`, `node-1.example.com`, `worker-01.example.com`) showing machine vitals (RAM, disk, CPU progress meters with safety thresholds), active runbooks, and inline action levers.
-- **Auto-Remediation Policy (d1127)**:
-  - **Safe fixes run unattended**: Restarts of non-stateful services, purging journal logs older than 7 days (`journalctl --vacuum-time=7d`), and unlinking idle worktrees (`factory sweep worktrees --idle 7d`) run automatically without waking the owner.
-  - **Risky fixes require owner approval**: Package installation, firewall changes, config file edits (e.g. `/etc/keydb/keydb.conf`), and production stateful database actions wait for owner approval via inbox action items with visual diffs and expected impact analysis.
 - **Runbook Execution**: Automatic runbook restarts use exponential backoff (`[1.5, 3.0, 6.0, 12.0, 30.0, 60.0]` seconds) per d1229 and never rerun a task that changes state. Terminal logs of unattended runs are preserved and inspectable.
 - **Health Checks Matrix**: 6 check categories polled every 30 minutes across all nodes: Disk, Memory, Services, TLS certificates, Backups, and Crons.
