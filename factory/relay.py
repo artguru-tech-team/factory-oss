@@ -30,7 +30,7 @@ _worker_lock = threading.Lock()
 
 
 # outbox kinds addressed to a thread (not an inbox answer): expiry and liveness apply, no inbox item
-MESSAGE_KINDS = ("message", "autopilot", "release", "pm-talk", "pm-ping")
+MESSAGE_KINDS = ("message", "autopilot", "release", "pm-talk", "pm-ping", "uptime")
 
 def mask_url(url):
     """Mask a webhook URL: show scheme and host[:port], path masked as /…"""
@@ -204,10 +204,10 @@ def enqueue_message(thread, text, kind="message", label=None):
     """Append a relay outbox entry for a message to an agent (under store.lock()).
 
     kind="message" (the default) and "pm-talk" wrap the text as a message from the dashboard. kind in ("autopilot",
-    "release", "pm-ping") stores the text verbatim (it already names its source) and never says who sent it."""
+    "release", "pm-ping", "uptime") stores the text verbatim (it already names its source) and never says who sent it."""
     at = now_iso()
     base_id = f"m-{at}"
-    if kind in ("autopilot", "release", "pm-ping"):
+    if kind in ("autopilot", "release", "pm-ping", "uptime"):
         msg = text
     else:
         msg = f"Message from {config.owner()} via the factory dashboard: {json.dumps(text, ensure_ascii=False)}"

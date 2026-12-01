@@ -174,7 +174,7 @@ def _ask_recovery_report(mid, name, item):
         if not disp:
             print(f"factory: uptime: recovery report for {closed_id} skipped: dispatcher offline", file=sys.stderr)
             return
-        relay.enqueue_message(disp, text, kind="release", label="uptime")
+        relay.enqueue_message(disp, text, kind="uptime", label="uptime")
         _log(mid, name, "report", f"asked incident report after {down_min} min", closed_id)
     except Exception as e:
         why = str(e).splitlines()[0] if str(e) else type(e).__name__
@@ -234,7 +234,7 @@ def escalate(now=None, dry=False):
         if not claimed:
             continue
         try:
-            relay.enqueue_message(disp, text, kind="release", label="uptime")
+            relay.enqueue_message(disp, text, kind="uptime", label="uptime")
         except Exception as e:
             with store.lock():
                 cur_box = store.inbox()
