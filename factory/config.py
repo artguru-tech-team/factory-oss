@@ -1,4 +1,5 @@
 """Configuration in ~/.factory/config.json (or $FACTORY_HOME/config.json)."""
+import copy
 import json
 import os
 import re
@@ -7,6 +8,9 @@ from . import store
 from .store import FactoryError
 
 CONFIG_REL = "config.json"
+CONFIG_HISTORY_REL = "config-history.json"
+HISTORY_LIMIT = 200
+_MISSING = object()
 
 
 def load():
@@ -74,10 +78,108 @@ def t3_url():
     return url
 
 
-def set_value(key, val_str, as_json=False):
-    """Set a config value by dotted key. Stored as a string unless as_json (then parsed as JSON)."""
+def _validate_key(key):
     if not key or not all(k for k in key.split(".")):
         raise FactoryError(f"bad config key {key!r}")
+    return key.split(".")
+
+
+def _load_history():
+    hist = store.read(CONFIG_HISTORY_REL, [])
+    if not isinstance(hist, list):
+        raise FactoryError(f"{CONFIG_HISTORY_REL} is not a JSON list")
+    for e in hist:
+        if not (isinstance(e, dict) and isinstance(e.get("key"), str) and isinstance(e.get("at"), str)):
+            raise FactoryError("config-history.json has an invalid entry")
+    return hist
+
+
+def entry_has(entry, side):
+    """True when `side` ('old' or 'new') in a history entry was set (distinguishing JSON null from unset)."""
+    flag = f"{side}Set"
+    if flag in entry:
+        return bool(entry[flag])
+    return side in entry and entry[side] is not None
+
+
+def _get_in(cfg, parts, default=_MISSING):
+    cur = cfg
+    for part in parts:
+        if not isinstance(cur, dict) or part not in cur:
+            return default
+        cur = cur[part]
+    return cur
+
+
+def _prune_empty(cfg, parts):
+    """Remove empty intermediate dicts left after deleting a nested key."""
+    parents = [cfg]
+    cur = cfg
+    for part in parts[:-1]:
+        cur = cur.get(part)
+        if not isinstance(cur, dict):
+            return
+        parents.append(cur)
+    for parent, part in zip(reversed(parents[:-1]), reversed(parts[:-1])):
+        if isinstance(parent.get(part), dict) and not parent[part]:
+            del parent[part]
+        else:
+            break
+
+
+def _apply_change(key, parts, val, hist, cfg=None, by="set"):
+    """Apply one config write and append a bounded history entry; caller holds store.lock() and passes validated hist."""
+    if cfg is None:
+        cfg = load()
+    old_raw = _get_in(cfg, parts, _MISSING)
+    old_set = old_raw is not _MISSING
+    old = copy.deepcopy(old_raw) if old_set else None
+    new_set = val is not _MISSING
+
+    if not new_set:
+        cur = cfg
+        for i, part in enumerate(parts[:-1]):
+            if part not in cur:
+                cur = None
+                break
+            cur = cur[part]
+            if not isinstance(cur, dict):
+                raise FactoryError(f"{'.'.join(parts[:i + 1])} is a value, not a group")
+        if cur is not None and parts[-1] in cur:
+            del cur[parts[-1]]
+            _prune_empty(cfg, parts)
+        new_val = None
+    else:
+        cur = cfg
+        for i, part in enumerate(parts[:-1]):
+            cur = cur.setdefault(part, {})
+            if not isinstance(cur, dict):
+                raise FactoryError(f"{'.'.join(parts[:i + 1])} is a value, not a group")
+        if isinstance(cur.get(parts[-1]), dict) and not isinstance(val, dict):
+            raise FactoryError(f"{key} is a group of keys; set its keys one by one")
+        new_val = copy.deepcopy(val)
+        cur[parts[-1]] = new_val
+
+    store.write(CONFIG_REL, cfg)
+    entry = {
+        "key": key,
+        "old": old,
+        "oldSet": old_set,
+        "new": copy.deepcopy(new_val),
+        "newSet": new_set,
+        "at": store.now_iso(),
+        "by": by,
+    }
+    hist.append(entry)
+    if len(hist) > HISTORY_LIMIT:
+        hist = hist[-HISTORY_LIMIT:]
+    store.write(CONFIG_HISTORY_REL, hist)
+    return entry
+
+
+def set_value(key, val_str, as_json=False, by="set"):
+    """Set a config value by dotted key. Stored as a string unless as_json (then parsed as JSON)."""
+    parts = _validate_key(key)
     if as_json:
         try:
             val = json.loads(val_str)
@@ -87,18 +189,44 @@ def set_value(key, val_str, as_json=False):
         val = val_str
 
     with store.lock():
+        hist = _load_history()
+        entry = _apply_change(key, parts, val, hist, by=by)
+    return entry["new"]
+
+
+def history(key=None):
+    """Return recorded config changes (last 200), optionally filtered to one dotted key."""
+    if key is not None:
+        _validate_key(key)
+    hist = _load_history()
+    if key is None:
+        return hist
+    return [e for e in hist if e["key"] == key]
+
+
+def undo(key=None, by="undo"):
+    """Restore the previous value of the last config change (or of `key`) if unchanged since, and record the undo."""
+    if key is not None:
+        _validate_key(key)
+    with store.lock():
+        hist = _load_history()
+        if key is None:
+            target = hist[-1] if hist else None
+        else:
+            target = next((e for e in reversed(hist) if e["key"] == key), None)
+        if target is None:
+            raise FactoryError(f"no config history for {key!r}" if key else "no config history to undo")
+        tkey = target["key"]
+        parts = _validate_key(tkey)
         cfg = load()
-        cur = cfg
-        parts = key.split(".")
-        for i, part in enumerate(parts[:-1]):
-            cur = cur.setdefault(part, {})
-            if not isinstance(cur, dict):
-                raise FactoryError(f"{'.'.join(parts[:i + 1])} is a value, not a group")
-        if isinstance(cur.get(parts[-1]), dict) and not isinstance(val, dict):
-            raise FactoryError(f"{key} is a group of keys; set its keys one by one")
-        cur[parts[-1]] = val
-        store.write(CONFIG_REL, cfg)
-    return val
+        cur = _get_in(cfg, parts, _MISSING)
+        if entry_has(target, "new"):
+            if cur is _MISSING or json.dumps(cur, sort_keys=True) != json.dumps(target.get("new"), sort_keys=True):
+                raise FactoryError(f"{tkey} changed since: run factory config set instead")
+        elif cur is not _MISSING:
+            raise FactoryError(f"{tkey} changed since: run factory config set instead")
+        val = copy.deepcopy(target.get("old")) if entry_has(target, "old") else _MISSING
+        return _apply_change(tkey, parts, val, hist, cfg=cfg, by=by)
 
 
 def flatten(d, prefix=""):

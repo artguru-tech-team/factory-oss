@@ -242,8 +242,8 @@ def _run_once(dry: bool, now: datetime) -> tuple[dict, str]:
         thread=None,
         at=store.iso(now),
     )
-    config.set_value(f"{CFG_PREFIX}.lastId", str(max_id), as_json=True)
-    config.set_value(f"{CFG_PREFIX}.lastRunAt", store.iso(now))
+    config.set_value(f"{CFG_PREFIX}.lastId", str(max_id), as_json=True, by=SENDER)
+    config.set_value(f"{CFG_PREFIX}.lastRunAt", store.iso(now), by=SENDER)
     return {**base, "posted": True, "item": item["id"], "result": title}, f"ok: {item['id']} {title}"
 
 

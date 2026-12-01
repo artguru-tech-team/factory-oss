@@ -50,6 +50,7 @@ A guard protects against development checkouts writing live state: when running 
 | Path | What |
 |---|---|
 | `config.json` | configuration settings, JSON file in the state dir |
+| `config-history.json` | bounded history (last 200) of `config.set_value` and `config undo` writes: `[{key, old, oldSet, new, newSet, at, by}]` |
 | `secrets/<name>` | one secret value per file, mode 600 in a 0700 dir, set from stdin with `factory secret set <name>` (printed by name only, never by value) |
 | `sweep.json` | the error sweep config (Sentry/SigNoz base urls, project/service→repo maps, min_events, max_per_repo, include_performance, run history) |
 | `digest.json` | support digest config (Chatwoot base URL, account id, inboxes, LLM base URL and model, question, days, caps, run history) |
@@ -105,7 +106,7 @@ Read-only sources: `~/.t3/userdata/statev2.sqlite` (opened with `mode=ro`, schem
 
 Configuration is stored in a single JSON file `config.json` in the state dir (`~/.factory/config.json` or `$FACTORY_HOME/config.json`). Keys use dot notation mapping to nested objects.
 
-Values are read via `factory config get <key>`, updated via `factory config set <key> <value> [--as-json]` (stored as a string unless `--as-json`), and inspected with `factory config list [--json]`.
+Values are read via `factory config get <key>`, updated via `factory config set <key> <value> [--as-json]` (stored as a string unless `--as-json`), inspected with `factory config list [--json]`, audited with `factory config history [key] [--json]`, and reverted with `factory config undo [key]` (every change and undo is appended to `config-history.json`, keeping the last 200 entries).
 
 ### Keys, meanings and defaults
 
@@ -176,6 +177,7 @@ Every command prints JSON with `--json` and exits non-zero with a one-line error
 - `factory project set <id> [--name] [--feat] [--prio] [--next TEXT]... [--pr N|owner/repo#N]... [--match TEXT]... [--source ds-kit|manual] [--park REASON] [--unpark]`. `--next`, `--pr` and `--match` replace the list; `--add-pr N` (repeat) adds PRs and keeps the others. `--match` claims T3 threads whose title, or whose root thread's title, contains the text. `--park REASON` sets a project aside on purpose (left out of the Sprint board, counts, forecast, autopilot, and PM fill) until `--unpark`.
 - `factory project list [--all]` hides closed projects unless `--all`
 - `factory project close <id> [--note TEXT]` / `factory project reopen <id>` record `closedAt` (and `closeNote`) on the project. Closed projects leave the page's Projects lists (a "Show closed (N)" toggle brings them back) and the sweep; nothing else changes.
+- `factory brief <project> [--unit N] [--json]` prints the goal chain an agent needs: product, roadmap row (lane and rank), project name and next list, current phase and unit counts, open PRs, open owner items, and recorded decisions.
 
 **Build plans**
 - `factory plan phase <project> <name> --total N --start YYYY-MM-DD --due YYYY-MM-DD [--pr REF[:UNITS]]... [--keep-merged]`. `--pr` links a PR that delivers UNITS of the phase (default 1; REF is a number or owner/repo#N; repeat; replaces the phase's list; `--pr ''` unlinks). A linked phase is counted by the build from GitHub: a merged PR's units are merged, an open PR's are in PR, a PR closed without merging counts as neither and warns, and units no PR carries stay to do. `--keep-merged`, on a phase's first link, keeps the units already merged by hand as merged and adds the PRs to them (for a phase whose earlier work has no PR to link). The PRs' units plus kept merged plus blocked must fit in the total. The build saves changed counts with a snapshot, so the graph follows.
@@ -266,6 +268,8 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 - `factory config get <key>`
 - `factory config set <key> <value> [--as-json]` (a string unless `--as-json`; dotted keys map to nested objects; refuses to replace a group of keys with a value)
 - `factory config list [--json]`
+- `factory config history [key] [--json]` lists recorded config writes (last 200 entries `{key, old, oldSet, new, newSet, at, by}`), optionally filtered to one key
+- `factory config undo [key] [--json]` reverts the last change (or of `key`) only while the value is unchanged since, and records the undo itself in `config-history.json`
 
 **Secrets** (one value per file, mode 600 in a 0700 dir; printed by name only, never by value)
 - `factory secret set <name>` — set a secret value, read from stdin (`printf '%s\n' '<value>' | factory secret set sentry-token`). Names used: `sentry-token` (a read-only Sentry auth token), `signoz-key` (a SigNoz Viewer-role API key), `chatwoot-reader` (a read-only Chatwoot agent user token), `llm-key` (an OpenAI-compatible gateway API key), `typesafe-key` (a TypeSafe API key for the suggestions first look), `suggest-vote-key-<product>` (the vote-token signing key shared with that product; the value moves out of band, never through a repo or the inbox).
@@ -908,7 +912,7 @@ It reads the sources, applies the rules and each product's autonomy, and files a
 
 ## How an agent uses the CLI
 
-1. Read `factory --json project list` and find your project; add one with `project add` if the owner asked for it.
+1. Read `factory --json project list` and find your project (or run `factory brief <project>` for the full goal chain); add one with `project add` if the owner asked for it.
 2. Keep the plan current: link each phase's PRs (`plan phase ... --pr N:UNITS`) so merges count themselves, else `plan units` when a unit merges or opens a PR, `loop record` after each experiment.
 3. Post `factory update <project> --health ... --agent <your hc> "..."` at least every 3 days; a loop with no update for 3 days folds away as "No update".
 4. Questions for the owner go through `factory ask`, never only in chat. Low-risk, reversible choices: apply the recommended option and ask with `--kind applied`. Prod, infra, money, secrets, force-push and merges outside the daily merge batch: `--kind urgent`, then wait. A PR whose review loop is clean: post the `factory/review` success on the head, then stop. Don't file a merge ask when the PR is in a product the develop queue merges (live, not the factory flow, a PR into `develop`) or one the daily merge batch lists (factory flow, shadow products, `merges.repos`, a PR into that product's base branch); elsewhere, still ask with `factory ask` — the morning merge batch (`factory merges ask`, cron weekdays 08:30) asks for every review-clean PR it covers at once.
