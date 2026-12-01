@@ -12,7 +12,7 @@ import sys
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, jobs, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -478,7 +478,7 @@ def roadmap_data(projects, agents, today, warnings):
         "error": None,
     }
 
-def _sv_snapshot(sn):
+def _sv_snapshot(sn, now=None):
     """The facts snapshot if it has the shape the page reads, else None (a bad file must not break the tab)."""
     if not isinstance(sn, dict):
         return None
@@ -489,7 +489,35 @@ def _sv_snapshot(sn):
             and num(vps.get("disk_pct")) and num(vps.get("mem_pct"))
             and isinstance(vps.get("thresholds", {}), dict) and all(num(v) for v in vps.get("thresholds", {}).values())):
         return None
-    return sn
+    job_runs = jobs.load()
+    has_silenced = any(jobs.is_silenced(r) for r in job_runs.values())
+    if not has_silenced and not any(r.get("silenced") for r in sn.get("jobs") or ()) and not any(r.get("silenced") for r in sn.get("runs") or ()):
+        return sn
+    out = dict(sn)
+    if sn.get("jobs"):
+        out["jobs"] = [
+            {**r, "silenced": s, "silenced_why": w} if (s or "silenced" in r) else r
+            for r in sn["jobs"]
+            for s, w in (supervisor._job_silence(r.get("name"), job_runs),)
+        ]
+    if isinstance(sn.get("runs"), list):
+        seen = set()
+        new_runs = []
+        for r in sn["runs"]:
+            name = r.get("name")
+            if isinstance(name, str):
+                seen.add(name)
+            rec = job_runs.get(name)
+            if rec is not None:
+                s, w = jobs.is_silenced(rec), jobs.silenced_why(rec)
+                new_runs.append({**r, "silenced": s, "silenced_why": w} if (s or "silenced" in r) else r)
+            else:
+                new_runs.append(r)
+        extra = {k: v for k, v in job_runs.items() if k not in seen and jobs.is_silenced(v)}
+        if extra:
+            new_runs.extend(jobs.snapshot(release._now_utc(now), recs=extra))
+        out["runs"] = new_runs
+    return out
 
 
 def supervisor_data(now, warnings):
@@ -500,11 +528,12 @@ def supervisor_data(now, warnings):
         st = supervisor.state()
     except FactoryError as e:
         warnings.append(f"supervisor.json: {e}")
-        return {"status": "dead", "minutes": None, "lastRun": None, "live": False, "findings": [], "snapshot": None, "error": str(e)}
+        return {"status": "dead", "minutes": None, "lastRun": None, "live": False, "configuredLive": False, "findings": [], "snapshot": None, "error": str(e)}
     status, minutes = supervisor.heartbeat(now)
     parsed = supervisor._parse(st.get("last_run"))
     last_run = store.iso(parsed) if parsed else None  # normalised: the page parses it with Date
-    live = st["live"] if isinstance(st.get("live"), bool) else supervisor.is_live()  # the mode of the run the cards show
+    configured_live = supervisor.is_live()
+    live = st["live"] if isinstance(st.get("live"), bool) else configured_live  # the mode of the run the cards show
     rows = []
     for rec in st["findings"].values():
         seen = supervisor._parse(rec.get("last_seen"))
@@ -523,8 +552,8 @@ def supervisor_data(now, warnings):
                      "first_seen": rec.get("first_seen"), "last_seen": rec.get("last_seen")})
     rows.sort(key=lambda r: str(r["last_seen"] or ""), reverse=True)
     rows.sort(key=lambda r: (r["status"] not in ("open", "escalated"), r["severity"] != "crit"))
-    return {"status": status, "minutes": minutes, "lastRun": last_run, "live": live, "findings": rows,
-            "snapshot": _sv_snapshot(st.get("snapshot")), "error": None}
+    return {"status": status, "minutes": minutes, "lastRun": last_run, "live": live, "configuredLive": configured_live, "findings": rows,
+            "snapshot": _sv_snapshot(st.get("snapshot"), now=now), "error": None}
 
 
 def digest_data(now, warnings):

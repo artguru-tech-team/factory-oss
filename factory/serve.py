@@ -24,7 +24,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, comms, config, effort, feature, fit, fixlane, growth, office, pm, quota, queue, relay, release, roadmap, store, support_outputs, t3, uptime
+from . import access_jwt, assign, autopilot, board, build, comms, config, effort, feature, fit, fixlane, growth, office, pm, quota, queue, relay, release, roadmap, store, supervisor, support_outputs, t3, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -910,6 +910,28 @@ def save_release(patch):
     return 200, release_data()
 
 
+def supervisor_data():
+    """GET /api/supervisor: the Supervisor tab snapshot, mode, and findings."""
+    return build.supervisor_data(release._now_utc(None), [])
+
+
+def save_supervisor(patch):
+    """POST /api/supervisor: {live: bool} sets supervisor.live under the store lock. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action = patch.get("action", "live")
+    if action != "live":
+        return 400, {"error": "action must be live"}
+    live = patch.get("live")
+    if not isinstance(live, bool):
+        return 400, {"error": "live (boolean) is required"}
+    try:
+        supervisor.set_live(live)
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, supervisor_data()
+
+
 def comms_data():
     """GET /api/comms: changelogs, jobs, due, and rules summary per comms product in the release config."""
     rel = release.release()
@@ -1705,6 +1727,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/release":
             return self._json(200, release_data())
+        if p == "/api/supervisor":
+            return self._json(200, supervisor_data())
         if p == "/api/comms":
             return self._json(200, comms_data())
         if p == "/api/office":
@@ -1781,7 +1805,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/alerts") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/alerts") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -1832,6 +1856,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_effort(patch))
         elif p == "/api/release":
             self._json(*save_release(patch))
+        elif p == "/api/supervisor":
+            self._json(*save_supervisor(patch))
         elif p == "/api/features":
             self._json(*save_features(patch))
         else:

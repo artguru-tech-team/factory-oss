@@ -1262,5 +1262,89 @@ class WatchAgentsTest(Base):
             self.assertEqual(fl3, [])
 
 
+class SilenceAndLiveTest(Base):
+    def test_silence_skips_job_runs_and_heartbeats_and_resolves_open_findings(self):
+        config.set_value("supervisor.project", "fac-x")
+        late = {
+            "digest": {"every": 1440, "grace": 60, "ended": store.iso(NOW - timedelta(hours=30)), "exit": 1, "fails": 3},
+            "build": {"every": 10, "grace": 10, "ended": store.iso(NOW - timedelta(minutes=40)), "exit": 0, "fails": 0},
+        }
+        store.write(jobs.REL, late)
+        ctx = {**vps_ctx(10), "jobs": {"digest.log": 60, "build.log": 30},
+               "mtimes": {"digest.log": NOW - timedelta(hours=2), "build.log": NOW - timedelta(minutes=5)},
+               "job_runs": jobs.load()}
+        out1 = supervisor.run(live=False, now=NOW, ctx=ctx)
+        sigs1 = {r["signature"] for r in out1["findings"]}
+        self.assertEqual(sigs1, {"job:digest.log:stale", "jobrun:digest:missed", "jobrun:digest:failing", "jobrun:build:missed"})
+
+        # Silencing digest removes its findings and resolves them on the next run; build stays flagged
+        rec = jobs.silence("digest", why="moving to trigger.dev, not yet armed", now=NOW)
+        self.assertTrue(rec["silenced"])
+        self.assertEqual(rec["silenced_why"], "moving to trigger.dev, not yet armed")
+        # Subsequent jobs.record keeps the silence flag intact
+        jobs.record("digest", every=1440, grace=60, now=self.at(5))
+        self.assertTrue(jobs.is_silenced(jobs.load()["digest"]))
+
+        ctx2 = {**ctx, "now": self.at(30), "mtimes": {"digest.log": NOW - timedelta(hours=2), "build.log": self.at(25)}, "job_runs": jobs.load()}
+        out2 = supervisor.run(live=False, now=self.at(30), ctx=ctx2)
+        self.assertEqual({r["signature"] for r in out2["findings"]}, {"jobrun:build:missed"})
+        self.assertEqual(set(out2["resolved"]), {"job:digest.log:stale", "jobrun:digest:missed", "jobrun:digest:failing"})
+
+        # Snapshot and build.supervisor_data expose silenced + reason on both job rows
+        snap = supervisor.state()["snapshot"]
+        d_hb = next(j for j in snap["jobs"] if j["name"] == "digest.log")
+        d_run = next(r for r in snap["runs"] if r["name"] == "digest")
+        self.assertEqual((d_hb["silenced"], d_hb["silenced_why"]), (True, "moving to trigger.dev, not yet armed"))
+        self.assertEqual((d_run["silenced"], d_run["silenced_why"]), (True, "moving to trigger.dev, not yet armed"))
+
+        # Unsilencing via --off brings the findings back and clears snapshot immediately via build.supervisor_data
+        jobs.silence("digest", off=True)
+        d = build.supervisor_data(self.at(35), [])
+        d_run2 = next(r for r in d["snapshot"]["runs"] if r["name"] == "digest")
+        self.assertFalse(d_run2["silenced"])
+        out3 = supervisor.run(live=False, now=self.at(60), ctx={**ctx, "now": self.at(60), "job_runs": jobs.load()})
+        self.assertIn("jobrun:digest:missed", {r["signature"] for r in out3["findings"]})
+
+    def test_cli_supervisor_silence_and_validation(self):
+        # Validation errors
+        self.assertEqual(cli_run("supervisor", "silence", "digest")[0], 1)
+        self.assertEqual(cli_run("supervisor", "silence", "digest", "--why", "   ")[0], 1)
+        self.assertEqual(cli_run("supervisor", "silence", "digest", "--why", "x", "--off")[0], 1)
+        self.assertEqual(cli_run("supervisor", "silence", "BAD_ID", "--why", "x")[0], 1)
+
+        # Silence a job that has not run yet via `factory supervisor silence` (human output and --json)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["supervisor", "silence", "digest", "--why", "moving to trigger.dev, not yet armed"])
+        self.assertEqual(code, 0)
+        self.assertIn("silenced (moving to trigger.dev, not yet armed)", out.getvalue())
+
+        # `factory job list` shows silenced
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = cli.main(["job", "list"])
+        self.assertEqual(code, 0)
+        self.assertIn("silenced (moving to trigger.dev, not yet armed)", out.getvalue())
+
+        # Also works via `factory supervise silence --off`
+        code, obj, _ = cli_run("supervise", "silence", "digest", "--off")
+        self.assertEqual(code, 0)
+        self.assertEqual(obj, {"job": "digest", "silenced": False})
+        self.assertEqual(jobs.load(), {})
+
+    def test_set_live_and_configured_live(self):
+        self.assertFalse(supervisor.is_live())
+        self.assertTrue(supervisor.set_live(True))
+        self.assertTrue(supervisor.is_live())
+        self.run_at(0, live=False)
+        d = build.supervisor_data(NOW, [])
+        self.assertFalse(d["live"])
+        self.assertTrue(d["configuredLive"])
+        self.assertFalse(supervisor.set_live(False))
+        self.assertFalse(supervisor.is_live())
+        with self.assertRaises(store.FactoryError):
+            supervisor.set_live("yes")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -116,11 +116,24 @@ def check_vps(ctx):
     return out
 
 
+def _job_silence(name, job_runs):
+    """(silenced, why) for a job name or log filename against jobs.json records."""
+    if not isinstance(job_runs, dict):
+        return False, None
+    for key in (name, name[:-4] if isinstance(name, str) and name.endswith(".log") else None):
+        rec = job_runs.get(key)
+        if jobs.is_silenced(rec):
+            return True, jobs.silenced_why(rec)
+    return False, None
+
+
 def check_jobs(ctx):
     """Job heartbeats: a log in the state dir older than its max age in minutes (ctx: jobs, mtimes, now)."""
     now = ctx["now"]
     out = []
     for name, max_min in sorted((ctx.get("jobs") or {}).items()):
+        if _job_silence(name, ctx.get("job_runs"))[0]:
+            continue
         mt = (ctx.get("mtimes") or {}).get(name)
         if mt is None:
             ev = f"{name} has no log yet"
@@ -138,7 +151,7 @@ def check_job_runs(ctx):
     now = ctx["now"]
     out = []
     for name, rec in sorted((ctx.get("job_runs") or {}).items()):
-        if not isinstance(rec, dict):
+        if not isinstance(rec, dict) or jobs.is_silenced(rec):
             continue
         win = jobs.window(rec)
         if win is not None:
@@ -391,11 +404,14 @@ def snapshot(ctx):
     """The facts a run saw, for the dashboard: job ages, wrapped-job run records, reported versus
     computed health, VPS usage."""
     now = ctx["now"]
+    job_runs = ctx.get("job_runs")
     logs = []
     for name, max_min in sorted((ctx.get("jobs") or {}).items()):
         mt = (ctx.get("mtimes") or {}).get(name)
+        silenced, why = _job_silence(name, job_runs)
         logs.append({"name": name, "max_min": max_min, "last": store.iso(mt) if mt else None,
-                     "stale": mt is None or now - mt > timedelta(minutes=max_min)})
+                     "stale": mt is None or now - mt > timedelta(minutes=max_min),
+                     "silenced": silenced, "silenced_why": why})
     health = []
     today = now.astimezone(release.TUNIS).date()
     for p, updates in ctx.get("projects") or []:
@@ -405,7 +421,8 @@ def snapshot(ctx):
         computed, why = computed_health(p, ups, today, now)
         health.append({"project": p["id"], "reported": ups[-1].get("health"), "computed": computed, "why": why})
     pct = lambda v: None if v is None else round(v, 1)
-    return {"at": store.iso(now), "jobs": logs, "runs": jobs.snapshot(now), "health": health,
+    runs = jobs.snapshot(now, recs=job_runs) if "job_runs" in ctx else jobs.snapshot(now)
+    return {"at": store.iso(now), "jobs": logs, "runs": runs, "health": health,
             "vps": {"disk_pct": pct(ctx.get("disk_pct")), "mem_pct": pct(ctx.get("mem_pct")),
                     "thresholds": {**DEFAULTS, **(ctx.get("thresholds") or {})}}}
 
@@ -425,6 +442,13 @@ def state():
 def is_live():
     v = config.get("supervisor.live", False)
     return v is True or str(v).lower() in ("true", "1", "yes", "on")
+
+
+def set_live(live):
+    """Set config supervisor.live (True = live, False = dry run) via config.set_value under the store lock."""
+    if not isinstance(live, bool):
+        raise FactoryError("live must be a boolean")
+    return bool(config.set_value("supervisor.live", "true" if live else "false", as_json=True))
 
 
 def heartbeat(now=None):

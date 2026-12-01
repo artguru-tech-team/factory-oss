@@ -49,7 +49,7 @@ try {
     await page.evaluate(() => { DATA.supervisor._lr = DATA.supervisor.lastRun; DATA.supervisor.lastRun = new Date(Date.now() - 32 * 6e4).toISOString(); render(); });
     check(/next due now/.test(await text()), `${w}: alive past the 30-min mark says due now, not a past time`);
     await page.evaluate(() => { DATA.supervisor.lastRun = DATA.supervisor._lr; render(); });
-    check(t.includes("Dry run: nothing is sent") && t.includes("factory config set supervisor.live true"), `${w}: dry-run badge`);
+    check(t.includes("Dry run: nothing is sent") && !(await page.locator("[data-sv-live]").isChecked()), `${w}: dry-run toggle and badge`);
     check(t.includes("4 open") && t.includes("6 total"), `${w}: counts`);
     check(!t.includes("factory supervise mute"), `${w}: cards start collapsed`);
 
@@ -101,6 +101,8 @@ try {
     check(t.includes("Job runs") && t.includes("factory job run"), `${w}: job runs table with its note`);
     const jrow = await page.locator("tr", { hasText: "fixlane-collect" }).innerText();
     check(jrow.includes("failing") && jrow.includes("3"), `${w}: a 3-fail streak row reads failing: ${jrow}`);
+    const srow = await page.locator("tr", { hasText: "suggest-digest" }).innerText();
+    check(srow.includes("silenced") && srow.includes("moving to trigger.dev, not yet armed") && !srow.includes("failing") && !srow.includes("late"), `${w}: silenced job row shows status and reason: ${srow}`);
     const orow = await page.locator("tr", { hasText: "release" }).innerText();
     check(orow.includes("late") && orow.includes("4440 min"), `${w}: a missed-window row reads late with its window: ${orow}`);
     check(t.includes("never ended") && t.includes("public-boot"), `${w}: a boot job that never ended shows it`);
@@ -110,6 +112,35 @@ try {
     check(t.includes("92.1%") && t.includes("55%") && t.includes("arrive with the infra agent"), `${w}: VPS block`);
     const wide = await page.evaluate(() => [...document.querySelectorAll("#main *")].filter(e => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 3).map(e => e.tagName + "." + e.className + " " + Math.round(e.getBoundingClientRect().right) + " " + e.textContent.slice(0, 40)));
     check(!(await page.evaluate(() => document.scrollingElement.scrollWidth > document.scrollingElement.clientWidth + 1)), `${w}: horizontal scroll ${JSON.stringify(wide)}`);
+
+    // Dry-run / Live toggle: confirm before switching to live, persist across reload, toggle back cleanly
+    page.once("dialog", d => d.dismiss());
+    await page.locator("[data-sv-live]").click();
+    await page.waitForTimeout(100);
+    check(!(await page.locator("[data-sv-live]").isChecked()) && (await text()).includes("Dry run: nothing is sent"), `${w}: cancelling confirm keeps dry run`);
+
+    page.once("dialog", d => d.accept());
+    const postLive = page.waitForResponse(r => r.url().includes("/api/supervisor") && r.request().method() === "POST");
+    await page.locator("[data-sv-live]").click();
+    check((await postLive).status() === 200, `${w}: POST /api/supervisor live=true returns 200`);
+    await page.waitForFunction(() => document.querySelector("[data-sv-live]")?.checked === true);
+    check((await text()).includes("Live: actions are sent"), `${w}: live badge after toggle`);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector("[data-sv-live]");
+    check((await page.locator("[data-sv-live]").isChecked()) && (await text()).includes("Live: actions are sent"), `${w}: live mode persists across reload`);
+
+    let sawDialog = false;
+    const onDlg = d => { sawDialog = true; d.dismiss(); };
+    page.on("dialog", onDlg);
+    const postDry = page.waitForResponse(r => r.url().includes("/api/supervisor") && r.request().method() === "POST");
+    await page.locator("[data-sv-live]").click();
+    check((await postDry).status() === 200 && !sawDialog, `${w}: switching back to dry run sends POST without confirm`);
+    page.off("dialog", onDlg);
+    await page.waitForFunction(() => document.querySelector("[data-sv-live]")?.checked === false);
+    check((await text()).includes("Dry run: nothing is sent"), `${w}: dry-run badge restored`);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForSelector("[data-sv-live]");
+    check(!(await page.locator("[data-sv-live]").isChecked()), `${w}: dry-run mode persists across reload`);
 
     await page.evaluate(() => { DATA.supervisor.status = "dead"; DATA.supervisor.minutes = 400; render(); });
     check((await text()).includes("Supervisor is dead") && (await text()).includes("400 min") && (await text()).includes("overdue"), `${w}: dead banner, next shown as overdue`);

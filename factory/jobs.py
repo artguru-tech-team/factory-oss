@@ -35,16 +35,67 @@ def load():
     return data if isinstance(data, dict) and all(isinstance(k, str) for k in data) else {}
 
 
+def is_silenced(rec):
+    """True when a job record has silencing enabled."""
+    return isinstance(rec, dict) and bool(rec.get("silenced"))
+
+
+def silenced_why(rec):
+    """Reason string when a job record is silenced, else None."""
+    if not is_silenced(rec):
+        return None
+    if isinstance(rec.get("silenced"), dict):
+        why = rec["silenced"].get("why")
+    else:
+        why = rec.get("silenced_why")
+    return why.strip() if isinstance(why, str) and why.strip() else None
+
+
+def silence(name, why=None, off=False, now=None):
+    """Silence a job so the supervisor raises no finding for it, or clear silence with off=True."""
+    store.check_id(name, "job")
+    if off and why is not None:
+        raise store.FactoryError("use --why or --off, not both")
+    if not off and (not isinstance(why, str) or not why.strip()):
+        raise store.FactoryError("--why is required when silencing a job")
+    with store.lock():
+        recs = load()
+        if off:
+            rec = recs.get(name)
+            if rec is None:
+                return {"silenced": False}
+            rec.pop("silenced", None)
+            rec.pop("silenced_why", None)
+            rec.pop("silenced_at", None)
+            if not rec:
+                recs.pop(name, None)
+            store.write(REL, recs)
+            return {**rec, "silenced": False}
+        rec = recs.setdefault(name, {})
+        rec["silenced"] = True
+        rec["silenced_why"] = why.strip()
+        rec["silenced_at"] = store.now_iso() if now is None else store.iso(now)
+        store.write(REL, recs)
+        return dict(rec)
+
+
 def record(name, every=None, grace=None, now=None):
     """Write the start of one run: the window it is expected in, and when it began."""
     now = store.now_iso() if now is None else store.iso(now)
     with store.lock():
         recs = load()
         prev = recs.get(name, {})
-        recs[name] = {"every": every, "grace": grace if grace is not None else every, "started": now,
-                      "ended": prev.get("ended"), "exit": prev.get("exit"),
-                      "fails": prev.get("fails") if isinstance(prev.get("fails"), int) else 0,
-                      "runs": prev.get("runs") if isinstance(prev.get("runs"), int) else 0}
+        entry = {"every": every, "grace": grace if grace is not None else every, "started": now,
+                 "ended": prev.get("ended"), "exit": prev.get("exit"),
+                 "fails": prev.get("fails") if isinstance(prev.get("fails"), int) else 0,
+                 "runs": prev.get("runs") if isinstance(prev.get("runs"), int) else 0}
+        if is_silenced(prev):
+            entry["silenced"] = True
+            if silenced_why(prev):
+                entry["silenced_why"] = silenced_why(prev)
+            if prev.get("silenced_at"):
+                entry["silenced_at"] = prev["silenced_at"]
+        recs[name] = entry
         store.write(REL, recs)
 
 
@@ -132,7 +183,7 @@ def run(name, argv, every=None, grace=None, now=None):
     return code
 
 
-def snapshot(now):
+def snapshot(now, recs=None):
     """The runs the dashboard shows: one row per recorded job, `late` when it missed its window."""
     def push_on(name):  # "on" only when a ping would really go out; nothing here fails the snapshot
         try:
@@ -140,7 +191,10 @@ def snapshot(now):
         except (OSError, ValueError, store.FactoryError):  # ValueError: a secret that is not UTF-8
             return False
     out = []
-    for name, rec in sorted(load().items()):
+    source = load() if recs is None else recs
+    for name, rec in sorted((source or {}).items()):
+        if not isinstance(rec, dict):
+            continue
         ended = release._try_parse_utc(rec["ended"]) if isinstance(rec.get("ended"), str) else None
         win = window(rec)
         fails = rec.get("fails", 0)
@@ -150,5 +204,7 @@ def snapshot(now):
                     "fails": fails, "runs": rec.get("runs", 0),
                     "heartbeat": push_on(name),
                     "late": win is not None and (ended is None or now - ended > timedelta(minutes=win)),
-                    "failing": isinstance(fails, int) and fails >= FAILS_MAX})
+                    "failing": isinstance(fails, int) and fails >= FAILS_MAX,
+                    "silenced": is_silenced(rec),
+                    "silenced_why": silenced_why(rec)})
     return out
