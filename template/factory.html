@@ -504,8 +504,15 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .disabled-hint{font-size:10px;color:var(--ash);white-space:nowrap;line-height:1.2;font-family:var(--sans)}
 .msg-foot-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
 .finished-note{font-size:11px;color:var(--fog)}
-@keyframes spin{to{transform:rotate(360deg)}}
-.spin{animation:spin 1s linear infinite;display:inline-block}
+@keyframes cell-lit{to{background:var(--lime)}}
+.cell-loader{display:inline-grid;grid-template-columns:repeat(4,8px);gap:3px;flex:none}
+.cell-loader i{display:block;width:8px;height:8px;border-radius:2px;background:var(--graphite)}
+.cell-loader i.f{animation:cell-lit 1s infinite alternate}
+.cell-loader.sm{grid-template-columns:repeat(4,2px);gap:1px;vertical-align:middle}
+.cell-loader.sm i{width:2px;height:2px;border-radius:.5px}
+.cell-loader.sm i:not(.f){background:transparent}
+.btn>.cell-loader:only-child{margin:0 auto}
+@media (prefers-reduced-motion:reduce){.cell-loader i,.cell-loader i.f{animation:none}.cell-loader i.f{background:var(--lime)}}
 
 @media (max-width:720px){
   dialog.drawer{inset:auto 0 0 0;width:100vw;max-width:100vw;height:93dvh;border-radius:12px 12px 0 0;transform:translateY(100%)}
@@ -550,10 +557,8 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .unmetered-desc{font-size:12px;line-height:1.5;color:var(--fog);margin:0}
 .badge-unmetered{display:inline-flex;align-items:center;gap:4px;font:11px var(--mono);padding:1px 6px;border-radius:4px;background:rgba(255,255,255,.04);border:1px dashed var(--ash);color:var(--fog)}
 
-/* Shimmer Loading Skeleton */
-.skel-box{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:16px;margin-top:16px}
-.skel-bar{background:linear-gradient(90deg,rgba(255,255,255,.03) 25%,rgba(255,255,255,.08) 50%,rgba(255,255,255,.03) 75%);background-size:200% 100%;animation:skel-pulse 1.8s infinite;border-radius:4px}
-@keyframes skel-pulse{0%{background-position:200% 0}100%{background-position:-200% 0}}
+/* Loading Card Container (Agent-grid cell loader) */
+.skel-box{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:24px 16px;margin-top:16px;display:grid;place-items:center;min-height:110px}
 
 /* Error State */
 .err-box{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px rgba(235,87,87,.5);padding:20px;margin-top:16px}
@@ -648,8 +653,6 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .qb-acc>summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px;min-height:44px}
 .qb-acc>summary::-webkit-details-marker{display:none}
 .qb-acc>summary h2{margin:0}
-.qb-spin{display:inline-block;width:14px;height:14px;border:2px solid var(--graphite);border-top-color:var(--mist);border-radius:50%;animation:spin 1s linear infinite;vertical-align:-2px;margin-right:8px}
-@media(prefers-reduced-motion:reduce){.qb-spin{animation:none}}
 @media(max-width:700px){
   .qb-row{grid-template-columns:1fr;gap:4px}.qb-who{padding:0 8px}
   .qb-edit{grid-template-columns:1fr}
@@ -733,9 +736,10 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .rc .mv:hover{background:var(--wash);color:var(--paper)}
 .rc .meta{display:flex;gap:6px 8px;flex-wrap:wrap;align-items:center;font-size:11px;color:var(--fog)}
 .rc .meta .mono{font-size:11px}
-.bar{height:4px;border-radius:2px;background:var(--graphite);overflow:hidden}
-.bar i{display:block;height:100%;background:var(--iris)}
-.bar.full i{background:var(--green)}
+.bar{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;width:100%}
+.bar i{display:block;height:8px;border-radius:2px;background:var(--graphite)}
+.bar i.on{background:var(--bar-on,var(--lime))}
+.bar.full{--bar-on:var(--green)}
 .rc .prod{font-size:10px;text-transform:uppercase;letter-spacing:.04em;color:var(--ash)}
 .rc .badge{justify-self:start}
 .addrow{display:flex;gap:6px}
@@ -880,7 +884,6 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-done{color:var(--green);font-size:12px}
 .pm-ask{margin-top:6px;display:flex;flex-direction:column;gap:6px;min-width:0}.pm-ask textarea{width:100%;box-sizing:border-box;font:inherit;font-size:12px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--wash2);color:var(--mist)}
 .pm-empty{text-align:center;padding:60px 16px;color:var(--fog)}.pm-empty .big{font-size:16px;color:var(--bone);margin-bottom:6px}
-.pm-skel{height:44px;border-radius:9px;background:linear-gradient(90deg,var(--carbon),var(--obsidian),var(--carbon));background-size:200% 100%;animation:skel-pulse 1.8s infinite;margin-bottom:6px}
 .pm-err{background:#2a1214;border:1px solid #5a2328;color:#f3b0b0;border-radius:9px;padding:10px 12px;font-size:13px;margin:12px 0;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .card.closed{opacity:.6}.card .pm-closed{font:400 11px var(--mono);color:var(--fog);border:1px solid var(--line);border-radius:5px;padding:1px 5px}
 .pm-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 14px}
@@ -1623,16 +1626,14 @@ body.open aside.dq-panel#panel{transform:none}
 .rc .rc-warning-flag-icon { color: #f2994a; font-size: 16px; line-height: 1.2; }
 .rc .rc-warning-flag-text { font-size: 12px; color: #fde68a; line-height: 1.45; }
 
-/* Skeleton Shimmer */
+/* Loading Card */
 .rc .rc-skeleton-shimmer {
-  background: linear-gradient(90deg, #141517 25%, #23252a 50%, #141517 75%);
-  background-size: 200% 100%;
-  animation: rcShimmer 1.5s infinite;
-  border-radius: 6px;
-}
-@keyframes rcShimmer {
-  0% { background-position: 200% 0; }
-  100% { background-position: -200% 0; }
+  background: var(--carbon);
+  border: 1px solid var(--graphite);
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  min-height: 180px;
 }
 
 @media(max-width:768px){
@@ -2053,6 +2054,24 @@ function healthIcon(h,size=14){const c=HL[h][1];
   return `<svg width="${size}" height="${size}" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="${c}" stroke-width="1.5" stroke-dasharray="2.2 2"/></svg>`;
 }
 const health=(h,inLink=false)=>`<span class="health" ${(inLink?T:Tf)(HL_TIP[h]||"")}>${healthIcon(h)}${HL[h][0]}</span>`;
+const CELL_F={0:"0.00s",1:"0.12s",2:"0.24s",4:"0.36s",8:"0.48s",9:"0.60s",12:"0.72s",16:"0.84s"};
+function cellLoader(size="",label=""){
+  let cells="";
+  for(let idx=0;idx<20;idx++){
+    const d=CELL_F[idx];
+    cells+=d?`<i class="f" style="animation-delay:${d}"></i>`:`<i></i>`;
+  }
+  const cls=size?`cell-loader ${size}`:"cell-loader";
+  const aria=label?` role="status" aria-label="${esc(label)}"`:` aria-hidden="true"`;
+  return `<span class="${cls}"${aria}>${cells}</span>`;
+}
+function cellBar(pct,cls="",tip="",style=""){
+  const p=Math.max(0,Math.min(100,Number(pct)||0));
+  const lit=p<=0?0:p>=100?12:Math.max(1,Math.min(11,Math.round(p*12/100)));
+  let cells="";
+  for(let k=0;k<12;k++)cells+=k<lit?'<i class="on"></i>':"<i></i>";
+  return `<div class="bar${cls?" "+cls:""}"${style?` style="${style}"`:""}${tip?" "+tip:""}>${cells}</div>`;
+}
 function pie(pct,size=14){const r=4.5,c=2*Math.PI*r;return `<svg width="${size}" height="${size}" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="none" stroke="var(--smoke)" stroke-width="1.5"/><circle cx="7" cy="7" r="${r/2}" fill="none" stroke="var(--iris)" stroke-width="${r}" stroke-dasharray="${c/2*Math.min(1,pct/100)} ${c}" transform="rotate(-90 7 7)"/></svg>`}
 function kindIcon(k){
   if(k==="build")return `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="3.5" fill="none" stroke="var(--iris)" stroke-width="1.4"/><path d="M5 10.5l2-2 1.6 1.4L11 6" fill="none" stroke="var(--iris)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -2692,7 +2711,7 @@ function renderThread(a){
         isDelivered?`<span class="msg-badge delivered" ${Tf("Seen in the session")}><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1.5 8.5l3 3 5.5-6M6.5 11.5l3 3 5.5-6"/></svg>Delivered</span>`:
         isSent?`<span class="msg-badge sent" ${Tf("T3 accepted")}><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5l3.5 3.5 6.5-7"/></svg>Sent</span>`:
         isStale?`<span class="msg-badge failed" ${Tf("Thread stopped before delivery.")}>Stale</span>`:
-        `<span class="msg-badge queued" ${Tf("Waiting in relay queue.")}><svg class="spin" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg>Queued</span>`;
+        `<span class="msg-badge queued" ${Tf("Waiting in relay queue.")}>${cellLoader("sm")}Queued</span>`;
       return `<div class="msg-item ${isAns?'decision':''} ${isFailed||isStale?'failed':''}" data-msg-id="${esc(m.id)}">
         <div class="msg-item-top">
           ${isAns?`<span class="msg-badge decision-tag"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5.4 8.2l1.7 1.7 3.5-3.6" stroke-linecap="round"/></svg>Decision answered</span>${m.itemId?`<span class="mono" style="font-size:11px;color:var(--mist);font-weight:510">${esc(m.itemId)}</span>`:''}`:`<span class="msg-sender"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.8-2.6 2.7-3.8 5-3.8s4.2 1.2 5 3.8"/></svg>${m.kind==="uptime"?"Factory · uptime":"Owner"}</span>`}
@@ -3476,7 +3495,7 @@ function qbEditor(a,f){
 }
 function viewQuota(sec="accounts"){
   const d=QB.data,isDisp=sec==="dispatcher";
-  if(!d&&!QB.err)return`<div class="box qb-state" role="status"><span class="qb-spin" aria-hidden="true"></span>${isDisp?"Reading dispatcher routes from quota data":"Reading quota from each account"}</div>`;
+  if(!d&&!QB.err)return`<div class="box qb-state" role="status" style="display:flex;flex-direction:column;align-items:center;gap:12px">${cellLoader()}<span>${isDisp?"Reading dispatcher routes from quota data":"Reading quota from each account"}</span></div>`;
   if(!d)return`<div class="qb-note" role="alert"><span class="qb-dot out"></span><p><b>${isDisp?"Dispatcher read unavailable.":"Quota source unreachable."}</b> ${esc(QB.err)} The dispatcher treats unknown as closed.</p></div><button class="btn" type="button" id="qbRefresh">Try again</button>`;
   const accts=d.accounts.filter(a=>a.id!=="opencode-free"),rt=d.route;
   if(!accts.length)return isDisp
@@ -3775,7 +3794,7 @@ const SV_SEV={crit:"var(--red)",warn:"var(--orange)"};
 const SV_STATUS={escalated:"escalated",resolved:"resolved",muted:"muted",false_alarm:"false alarm"};
 const svOpen=new Set();
 let svLoaded=false, svLoading=false, svBusy=false, svSeq=0;
-const svBar=(pct,warn,crit,lbl="")=>{pct=Number(pct);const c=pct>=crit?"var(--red)":pct>=warn?"var(--orange)":"var(--green)";return `<div class="bar" style="min-width:90px;flex:0 0 120px" ${Tf(`${lbl||"Usage"}: ${pct}% (warn >=${warn}%, crit >=${crit}%).`)}><i style="width:${Math.min(100,pct)}%;background:${c}"></i></div><span style="color:${c}" class="mono" ${Tf(`Current usage vs thresholds (${warn}% warn / ${crit}% crit).`)}>${pct}%</span>`};
+const svBar=(pct,warn,crit,lbl="")=>{pct=Number(pct);const c=pct>=crit?"var(--red)":pct>=warn?"var(--orange)":"var(--green)";return `${cellBar(pct,"",Tf(`${lbl||"Usage"}: ${pct}% (warn >=${warn}%, crit >=${crit}%).`),`min-width:90px;flex:0 0 120px;--bar-on:${c}`)}<span style="color:${c}" class="mono" ${Tf(`Current usage vs thresholds (${warn}% warn / ${crit}% crit).`)}>${pct}%</span>`};
 const svWhen=t=>typeof t==="string"&&t?(t.slice(0,10)===new Date().toISOString().slice(0,10)?hm(t):t.slice(5,10)+" "+hm(t))+" UTC":"-";
 const svOnView=()=>(route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs";
 const svRender=()=>{if(svOnView())render();};
@@ -3938,7 +3957,7 @@ function apGoalHTML(p){
   const st=p.goal_status||(p.goal?"set":"waiting");
   if(st==="set")return `<div class="goal">${esc(p.goal)}</div>`;
   if(st==="waiting")return `<div class="goal"><span class="badge">Waiting for goal</span></div>`;
-  if(st==="asked")return `<div class="goal" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fog)"><svg class="spin" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg>Asked for a goal. Usually answers within next turn.</div>`;
+  if(st==="asked")return `<div class="goal" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fog)">${cellLoader("sm")}Asked for a goal. Usually answers within next turn.</div>`;
   if(st==="proposed"&&p.proposal){
     const sens=p.proposal_sensitive;
     return `<div class="goal" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="badge rec">Goal proposed</span>${sens?'<span class="badge" style="color:var(--orange)">Goes to your inbox: touches production</span>':""}</div>`;
@@ -3952,7 +3971,7 @@ function apGoalHTML(p){
 function apGoalZoneHTML(p){
   const st=p.goal_status||(p.goal?"set":"waiting");
   if(st==="asked"){
-    return `<div class="banner" style="display:flex;align-items:center;gap:10px"><svg class="spin" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg><span>Asked the session for a goal. Usually answers within its next turn.</span></div>`;
+    return `<div class="banner" style="display:flex;align-items:center;gap:10px">${cellLoader("sm")}<span>Asked the session for a goal. Usually answers within its next turn.</span></div>`;
   }
   if(st==="proposed"&&p.proposal){
     const sens=p.proposal_sensitive;
@@ -4289,7 +4308,7 @@ function apSendNow(pid){
 function apDoSend(pid,confirmed){
   const btn=document.querySelector(`[data-ap-send="${pid}"]`);
   const reenable=()=>{const b=document.querySelector(`[data-ap-send="${pid}"]`);if(b){b.disabled=false;b.innerHTML="Send now";}};
-  if(btn){btn.style.minWidth=btn.offsetWidth+"px";btn.disabled=true;btn.innerHTML='<svg class="spin" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg>';}
+  if(btn){btn.style.minWidth=btn.offsetWidth+"px";btn.disabled=true;btn.innerHTML=cellLoader("sm");}
   fetch("api/autopilot"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"send",project:pid,confirmed:!!confirmed})})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
@@ -4500,7 +4519,7 @@ function viewDevelopQueue(prod, sec="pipeline"){
     dqFilters.product = pill === "all" ? null : pill;
   }
   if (queueLoading) {
-    return `${isList ? '<h3 class="sec">Open PRs</h3>' : ''}<div class="train" style="padding:16px">${'<div class="sk"></div>'.repeat(5)}</div>${[70,90,60,80,50].map(w=>`<div class="sk" style="width:${w}%"></div>`).join("")}`;
+    return `${isList ? '<h3 class="sec">Open PRs</h3>' : ''}<div class="train sk" style="padding:32px 16px;display:grid;place-items:center">${cellLoader("","Loading queue")}</div>`;
   }
   if (queueError) {
     return `<div class="state" id="dq-error">${DQ_ICON.red.replace('width="14" height="14"', 'width="28" height="28"')}<h3>Failed to load ${isList ? "open PRs" : "develop queue"}</h3><p>${esc(queueError)}</p><button class="btn" type="button" id="dq-retry" data-dq-retry>Retry</button></div>`;
@@ -5020,9 +5039,7 @@ function renderRcJobTopBar(activeJob, allJobs){
 
 function viewReleaseComms(prod){
   if(commsLoading){
-    return `<div class="rc-card rc-skeleton-shimmer sk" style="height:120px;margin-bottom:16px"></div>
-      <div class="rc-card rc-skeleton-shimmer sk" style="height:260px;margin-bottom:16px"></div>
-      <div class="rc-card rc-skeleton-shimmer sk" style="height:180px"></div>`;
+    return `<div class="rc-card rc-skeleton-shimmer sk" style="min-height:180px">${cellLoader("","Loading release comms")}</div>`;
   }
   if(commsError){
     return `<div class="rc-card" id="rc-error">
@@ -5773,7 +5790,7 @@ function relCard(name,p,gp){
 function viewReleases(sec="products"){
   if(sec==="unreleased"){
     if(pmError)return `<div class="rl-state"><h3>Could not load unreleased PRs</h3><p>${esc(pmError)}</p><button class="btn" type="button" data-unrel-retry>Retry</button></div>`;
-    if(pmLoading||!DATA.pm)return `<div class="rl-grid">${[1,2].map(()=>`<div class="skel-box" style="margin:0"><div class="skel-bar" style="height:16px;width:40%"></div><div class="skel-bar" style="height:50px;margin-top:14px"></div></div>`).join("")}</div>`;
+    if(pmLoading||!DATA.pm)return `<div class="rl-grid">${[1,2].map(()=>`<div class="skel-box" style="margin:0">${cellLoader("","Loading unreleased PRs")}</div>`).join("")}</div>`;
     const unrel=pmUnrel();
     if(unrel.length){
       const total=unrel.reduce((a,u)=>a+(u.prs?u.prs.length:0),0);
@@ -5782,7 +5799,7 @@ function viewReleases(sec="products"){
     }
     return `<div class="rl-state"><h3>No unreleased PRs</h3><p>Merged PRs waiting for the next release show here.</p></div>`;
   }
-  if(releaseLoading)return `<div class="rl-grid">${[1,2,3].map(()=>`<div class="skel-box" style="margin:0"><div class="skel-bar" style="height:16px;width:40%"></div><div class="skel-bar" style="height:70px;margin-top:14px"></div></div>`).join("")}</div>`;
+  if(releaseLoading)return `<div class="rl-grid">${[1,2,3].map(()=>`<div class="skel-box" style="margin:0">${cellLoader("","Loading releases")}</div>`).join("")}</div>`;
   if(releaseError)return `<div class="rl-state" id="rl-error"><h3>Failed to load releases</h3><p>${esc(releaseError)}</p><button class="btn" type="button" data-rl-retry>Retry</button></div>`;
   const d=DATA.release||{},names=Object.keys(d.products||{}).sort();
   if(!names.length)return `<div class="rl-state"><h3>No products configured</h3><p>Add one with <code>factory release product add</code>.</p></div>`;
@@ -5996,7 +6013,7 @@ function boardToggleStuck(){boardFilters.stuck=!boardFilters.stuck;render();}
 function boardRetry(btn){
   if(!btn)return;
   btn.disabled=true;
-  btn.innerHTML='<svg class="spin" width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg>';
+  btn.innerHTML=cellLoader("sm");
   fetch("api/board"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"refresh"})})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
@@ -6063,7 +6080,7 @@ function roadCard(i){
    ${route.product==="all"?`<div class="prod">${esc(pName)}</div>`:""}
    <div class="top">${i.lane==="now"?`<span class="rank" ${Tf("Priority order inside Now (agents pick P1 first).")}>P${i.rank}</span>`:""}<span class="nm">${esc(t)}</span>
     ${ro?"":`<button class="mv" data-menu="${esc(i.id)}" aria-label="Move ${esc(t)}" ${T("Move card to another lane or reorder.")}>⋯</button>`}</div>
-   ${m&&i.lane!=="done"?`<div class="bar ${pct===100?"full":""}" ${Tf(`${m[0]} of ${m[1]} units merged (${pct}%).`)}><i style="width:${pct}%"></i></div>`:""}
+   ${m&&i.lane!=="done"?cellBar(pct,pct===100?"full":"",Tf(`${m[0]} of ${m[1]} units merged (${pct}%).`)):""}
    <div class="meta">${roadLabel(i)?`<span class="mono">${esc(i.id)}</span>`:""}
     ${i.lane==="done"?`<span ${Tf("Date shipped to production.")}>in prod ${fmt(i.done)}</span>`:""}
     ${m&&i.lane!=="done"?`<span class="mono" ${Tf("Merged / total units in linked project plan.")}>${m[0]}/${m[1]} units</span>`:""}
@@ -7082,7 +7099,7 @@ function viewPm(){
   if(pmTab==="feat")return viewPmFeat();
   const d=DATA.pm||{};
   if(pmError)return `<div class="pm-err"><span>Could not run the sweep: ${esc(pmError)}</span><button class="btn" type="button" data-pm-run>Retry</button></div>`;
-  if(pmLoading||!d.findings)return `<div class="pm-head"><div><div class="pm-lede">Sweeping…</div></div></div><div class="pm-sum">${'<div class="pm-skel"></div>'.repeat(4)}</div>${'<div class="pm-skel"></div>'.repeat(5)}`;
+  if(pmLoading||!d.findings)return `<div class="pm-head"><div><div class="pm-lede">Sweeping…</div></div></div><div class="skel-box">${cellLoader("","Sweeping")}</div>`;
   const tabs=`<div class="pm-head" style="align-items:center;justify-content:flex-end"><button class="btn" type="button" data-pm-run>Run now</button></div>`;
   const se=d.supportError?`<div class="pm-err"><span>Support did not answer (${esc(d.supportError.error)}). Support signals are from ${d.supportError.from?pmDay(d.supportError.from):"no earlier run"}; projects, roadmap and the inbox are fresh.</span></div>`:"";
   const errs=d.errors?(pmTab==="brief"?[].concat(...Object.values(d.errors)):d.errors[pmTab]||[]):[];
@@ -7256,7 +7273,7 @@ function grSrc(d){
 function viewGrowth(){
   const d=grD();
   if(grError)return `<div class="pm-err"><span>Could not load the growth agent: ${esc(grError)}</span><button class="btn" type="button" data-gr-reload>Retry</button></div>`;
-  if(grLoading||!d)return `<div class="pm-head"><div><div class="pm-lede">Loading…</div></div></div>${'<div class="pm-skel"></div>'.repeat(5)}`;
+  if(grLoading||!d)return `<div class="pm-head"><div><div class="pm-lede">Loading…</div></div></div><div class="skel-box">${cellLoader("","Loading growth")}</div>`;
   const n=grCount(),empty=!Object.keys(d.products).length;
   const head=`<div class="pm-head"><div><div class="pm-lede">Reads each product's metrics, proposes what to test and acts inside your limits. It asks you only at the gate.</div><div class="pm-meta" ${Tf("Open growth decisions waiting on you and any failing metric sources.")}>${n?`${d.decisions.length?d.decisions.length+" decision(s) for you":""}${grBad(d).length?`${d.decisions.length?". ":""}A source failed: ${grBad(d).map(esc).join(", ")}`:""}`:"quiet day, no ping"}</div></div><button class="btn" type="button" data-gr-reload>Refresh</button></div>`;
   const body=empty&&grTab!=="steer"&&grTab!=="runs"?`<div class="pm-empty"><div class="big">No growth idea yet</div>An agent files ideas with <span class="mono">factory growth propose</span>.</div>`
@@ -7367,7 +7384,7 @@ function soCard(i){
 function viewSupportOutputs(){
   const d=soD();
   if(soError)return `<div class="so-view"><div class="pm-err"><span>Could not load support outputs: ${esc(soError)}</span><button class="btn sm" type="button" data-so-reload>Retry</button></div></div>`;
-  if(soLoading||!d)return `<div class="so-view"><div class="pm-head"><div><div class="pm-lede">Loading…</div></div></div>${'<div class="pm-skel"></div>'.repeat(4)}</div>`;
+  if(soLoading||!d)return `<div class="so-view"><div class="pm-head"><div><div class="pm-lede">Loading…</div></div></div><div class="skel-box">${cellLoader("","Loading support outputs")}</div></div>`;
   const items=d.items||[];
   const openN=items.filter(soOpen).length;
   const head=`<div class="pm-head"><div><div class="pm-lede">Weekly items drafted from support chats. Nothing leaves the factory without your review. ${measuredLbl("weekly support conversations digest")}</div><div class="pm-meta">${items.length?`${num(openN,"Items still in draft or edited state.")} open · ${num(items.length,"Total support output items stored.")} total`:"no items stored"}</div></div><button class="btn sm" type="button" data-so-reload>Refresh</button></div>`;
@@ -8056,7 +8073,7 @@ function paintAssign(){
   const b=[],A=DATA.assign,body=$("#asSlide");
   if(!body)return;
   const foot=h=>`<div class="as-foot">${h}</div>`;
-  if(AS.phase==="sending"){body.innerHTML=`<div class="as-body"><div class="as-note" id="asSending" style="display:flex;gap:8px;align-items:center"><svg class="spin" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6" stroke-dasharray="10 16"/></svg>${AS.tab==="new"?"Asking the dispatcher session to start the agent…":"Sending the brief to the session…"}</div></div>`;return}
+  if(AS.phase==="sending"){body.innerHTML=`<div class="as-body"><div class="as-note" id="asSending" style="display:flex;gap:8px;align-items:center">${cellLoader("sm")}${AS.tab==="new"?"Asking the dispatcher session to start the agent…":"Sending the brief to the session…"}</div></div>`;return}
   if(AS.phase==="failed"){body.innerHTML=`<div class="as-body"><div class="as-note err" id="asErr">Not delivered: ${esc(AS.err)} ${!AS.entry?"Nothing was changed.":AS.tab==="existing"?"The session is linked to this project but has not got the brief.":"Nothing was started."} Your brief is kept.</div>${foot(`<button class="btn" type="button" data-as-edit>Edit brief</button><button class="btn primary" type="button" data-as-retry>Retry</button>`)}</div>`;return}
   if(AS.phase==="done"){
     const sent=asSent(AS.entry&&AS.entry.state);
