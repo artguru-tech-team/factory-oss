@@ -304,3 +304,117 @@ class ConfigTest(unittest.TestCase):
         config.set_value("t3.url", "123", as_json=True)
         with self.assertRaises(store.FactoryError):
             config.t3_url()
+
+    def test_config_history_and_undo_round_trip(self):
+        rows, text = run_json("config", "history")
+        self.assertEqual(rows, [])
+        self.assertEqual(text, "no config history")
+
+        with self.assertRaises(store.FactoryError):
+            run_json("config", "undo")
+
+        run_cli("config", "set", "owner.name", "alice")
+        run_cli("config", "set", "owner.name", "bob")
+        run_cli("config", "set", "settings.timeout", "--as-json", "30")
+
+        hist, hist_text = run_json("config", "history")
+        self.assertEqual(len(hist), 3)
+        for entry in hist:
+            self.assertEqual(set(entry.keys()), {"key", "old", "new", "at", "by"})
+        self.assertEqual(hist[0]["key"], "owner.name")
+        self.assertIsNone(hist[0]["old"])
+        self.assertEqual(hist[0]["new"], "alice")
+        self.assertEqual(hist[1]["old"], "alice")
+        self.assertEqual(hist[1]["new"], "bob")
+        self.assertEqual(hist[2]["key"], "settings.timeout")
+        self.assertEqual(hist[2]["new"], 30)
+        self.assertIn("owner.name\talice -> bob", hist_text)
+
+        # Filter history by key
+        owner_hist, _ = run_json("config", "history", "owner.name")
+        self.assertEqual([e["new"] for e in owner_hist], ["alice", "bob"])
+
+        # Undo last change (settings.timeout -> unset)
+        undone, undo_text = run_json("config", "undo")
+        self.assertEqual(undone["key"], "settings.timeout")
+        self.assertEqual(undone["old"], 30)
+        self.assertIsNone(undone["new"])
+        self.assertEqual(undone["by"], "undo")
+        self.assertEqual(undo_text, "ok: settings.timeout unset")
+        with self.assertRaises(store.FactoryError):
+            run_json("config", "get", "settings.timeout")
+        # Empty parent dict was cleaned up
+        self.assertNotIn("settings", config.load())
+
+        # Undo of an undo restores settings.timeout=30
+        re_undone, re_text = run_json("config", "undo")
+        self.assertEqual(re_undone["key"], "settings.timeout")
+        self.assertIsNone(re_undone["old"])
+        self.assertEqual(re_undone["new"], 30)
+        self.assertEqual(re_undone["by"], "undo")
+        self.assertEqual(re_text, "ok: settings.timeout=30")
+        self.assertEqual(config.get("settings.timeout"), 30)
+
+        # Undo a specific key (owner.name -> alice), leaving settings.timeout untouched
+        owner_undone, owner_text = run_json("config", "undo", "owner.name")
+        self.assertEqual(owner_undone["old"], "bob")
+        self.assertEqual(owner_undone["new"], "alice")
+        self.assertEqual(owner_text, "ok: owner.name=alice")
+        self.assertEqual(config.get("owner.name"), "alice")
+        self.assertEqual(config.get("settings.timeout"), 30)
+
+        # Undo of an undo for that specific key
+        owner_re, _ = run_json("config", "undo", "owner.name")
+        self.assertEqual(owner_re["new"], "bob")
+        self.assertEqual(config.get("owner.name"), "bob")
+
+    def test_config_undo_key_never_changed_and_failed_writes_skip_history(self):
+        config.set_value("access.team", "https://t.cloudflareaccess.com")
+        with self.assertRaises(store.FactoryError):
+            run_json("config", "undo", "never.changed")
+        code = run_cli("config", "undo", "never.changed")
+        self.assertNotEqual(code, 0)
+
+        # Failed set_value must not append to history
+        before = len(config.history())
+        with self.assertRaises(store.FactoryError):
+            config.set_value("access", "oops")
+        with self.assertRaises(store.FactoryError):
+            config.set_value("kit.bases", "{bad", as_json=True)
+        self.assertEqual(len(config.history()), before)
+
+        # Corrupt config-history.json raises FactoryError
+        store.write(config.CONFIG_HISTORY_REL, {"not": "a-list"})
+        with self.assertRaises(store.FactoryError):
+            config.history()
+
+    def test_config_history_bounded_to_200_and_single_lock(self):
+        from contextlib import contextmanager
+        depth = [0]
+        calls = [0]
+        orig_lock = store.lock
+
+        @contextmanager
+        def non_reentrant_lock(name=".lock", wait=True):
+            if depth[0] > 0:
+                raise AssertionError("store.lock entered reentrantly")
+            depth[0] += 1
+            calls[0] += 1
+            try:
+                with orig_lock(name=name, wait=wait) as acquired:
+                    yield acquired
+            finally:
+                depth[0] -= 1
+
+        with mock.patch.object(store, "lock", side_effect=non_reentrant_lock):
+            config.set_value("k.a", "v1")
+            self.assertEqual(calls[0], 1)
+            config.undo("k.a")
+            self.assertEqual(calls[0], 2)
+
+        for i in range(205):
+            config.set_value("counter.val", str(i))
+        hist = config.history()
+        self.assertEqual(len(hist), 200)
+        self.assertEqual(hist[0]["new"], "5")
+        self.assertEqual(hist[-1]["new"], "204")

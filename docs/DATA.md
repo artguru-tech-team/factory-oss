@@ -60,6 +60,7 @@
 | Value | Source |
 |---|---|
 | products | `~/.factory/products.json` |
+| config | `~/.factory/config.json` and `~/.factory/config-history.json` (`[{key, old, new, at, by}]`, last 200 writes from `config.set_value` and `config.undo`) |
 | projects, plans, loops, next, PRs | `~/.factory/products/<p>/projects/<id>.json` through the CLI |
 | DS migration phases, scopes, series, added, open PRs, next | `--source ds-kit`: `UNITS.md` on `origin/feat/ds-migration` (same parsing and status rules as the DS dashboard's `build_progress.py`), its git history for the scope, `gh pr list` for PR states and merge dates, `progress-notes.json` for `next` and status overrides. Phase dates: week *n* starts on 2026-09-28 + 7(n−1), except v2 W1–W4, which FAST-TRACK.md compresses into 2026-10-12 → 10-23 (that file wins for Phase 0); a phase runs from its earliest unit week's Monday to its latest unit week's Friday. "Before the flip" = phases −1, 0, 1, 2 and FLIP (as in `progress.tpl.html`). One deliberate difference from `build_progress.py`: a kit status such as `merged (PR #1081, …)` counts as merged (the DS dashboard reads the whole cell and shows it as to do). |
 | run lane `daily`, `items` | `gh issue list --label <run label>` on the product repos: came in = open at the window start plus created since; closed = closed since the window start |
@@ -236,4 +237,9 @@ Agent turn traces stream to SigNoz via standard OpenTelemetry Protocol over HTTP
   - `factory telemetry status` (or `factory metrics telemetry`): prints exporter endpoint, key configuration status, and enabled status.
   - `factory telemetry test [--dry-run] [--project <id>]` (or `factory metrics trace`): builds and exports a sample turn trace or prints the OTLP payload in dry-run mode.
   - `factory telemetry export <path.json>`: exports an OTLP trace payload from a JSON file.
+
+## Agent hygiene: goal briefs and config history
+
+- **`factory brief <project> [--unit N] [--json]`**: reads `products.json`, `roadmap.json`, the project's JSON file, open PRs (`sources.prs_for`), `inbox.json`, `answers.json`, and `build.log_rows` to print the project's full goal chain (product, roadmap lane and rank, project name and next list, current unfinished phase and unit counts, open PRs, open owner items, and recorded decisions). Unit agent briefs in `pm._agent_brief("unit", ...)` point agents at `factory brief <project>`.
+- **Config history and undo (`config-history.json`)**: every `config.set_value` and `config.undo` write appends `{"key", "old", "new", "at", "by"}` under a single `store.lock()` and bounds the list to the newest 200 entries. `factory config history [key] [--json]` lists entries; `factory config undo [key] [--json]` restores the previous value of the last change (or of `key`, removing the key when `old` was unset) and appends the undo itself to history.
 

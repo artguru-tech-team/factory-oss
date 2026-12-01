@@ -1232,9 +1232,19 @@ def serve(a):
     return None, ""
 
 
+def brief_cmd(a):
+    return pm.project_brief(a.project, unit=a.unit)
+
+
 # ---------- config ----------
 
 _MISSING = object()
+
+
+def _fmt_cfg_val(v):
+    if v is None:
+        return "<unset>"
+    return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
 
 
 def config_get(a):
@@ -1256,6 +1266,26 @@ def config_list(a):
     flat = config.flatten(cfg)
     text = "\n".join(f"{k}={v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in flat) or "no config"
     return cfg, text
+
+
+def config_history(a):
+    rows = config.history(a.key)
+    text = "\n".join(
+        f"{r['at']}\t{r['key']}\t{_fmt_cfg_val(r.get('old'))} -> {_fmt_cfg_val(r.get('new'))}\t{r.get('by', '')}"
+        for r in rows
+    ) or "no config history"
+    return rows, text
+
+
+def config_undo(a):
+    entry = config.undo(a.key)
+    val = entry["new"]
+    text = (
+        f"ok: {entry['key']} unset"
+        if val is None
+        else f"ok: {entry['key']}={val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)}"
+    )
+    return entry, text
 
 
 # ---------- key ----------
@@ -3267,6 +3297,10 @@ def parser():
     p.add_argument("value", help="stored as a string unless --as-json")
     p.add_argument("--as-json", action="store_true", help="parse the value as JSON (lists, numbers)")
     cmd(g, "list", config_list, "list all config settings")
+    p = cmd(g, "history", config_history, "list config change history")
+    p.add_argument("key", nargs="?", help="optional dotted key to filter")
+    p = cmd(g, "undo", config_undo, "restore the previous value of the last config change", write=True)
+    p.add_argument("key", nargs="?", help="optional dotted key to undo")
 
     g = group("key", "access keys")
     cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key", write=True)
@@ -3879,6 +3913,9 @@ def parser():
     p.add_argument("--accept", default="", help="comma-separated 1-based candidate numbers to accept (e.g. 1,3)")
     p.add_argument("--reject", default="", help="comma-separated 1-based candidate numbers to reject (e.g. 2,4,5)")
 
+    p = cmd(sub, "brief", brief_cmd, "print the goal chain for a project")
+    p.add_argument("project", help="project id")
+    p.add_argument("--unit", type=int, help="focus on unit N in the current phase")
     cmd(sub, "build", build, "render ~/.factory/site/factory.html")
     cmd(sub, "doctor", doctor, "check every source")
     p = cmd(sub, "serve", serve, "serve the page on 127.0.0.1")

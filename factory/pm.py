@@ -1876,6 +1876,30 @@ def _now_items():
 MERGE_ASK = re.compile(r"Merge (PR )?#\d+\b")
 
 
+def _first_unfinished_phase(p):
+    """First phase of build project `p` whose merged units are below total, or None."""
+    return next((ph for ph in p.get("phases") or [] if ph["merged"] < ph["total"]), None)
+
+
+def _project_roadmap_row(p, rows=None):
+    """(1-based index in `rows`, row) for the roadmap row linked to `p` (row.project or product+feat), or (None, None)."""
+    pid = p["id"]
+    rows = roadmap.items() if rows is None else rows
+    for k, i in enumerate(rows, 1):
+        if i.get("project") == pid or (
+            i.get("product") == p.get("product") and p.get("feat") and i.get("id") == p.get("feat")
+        ):
+            return k, i
+    return None, None
+
+
+def _phase_brief_line(ph):
+    """One-line summary of unfinished phase `ph` and its unit counts."""
+    in_pr = f", {ph['inPR']} in open PRs (pick a unit none of them carries)" if ph.get("inPR") else ""
+    return (f"First unfinished phase {_data(ph['name'])}: {ph['merged']} of {ph['total']} units merged"
+            f"{in_pr}, due {ph.get('due') or 'no date'}.")
+
+
 def _unit_phase(p, now_items, open_items):
     """(the first unfinished phase, the project's place: its Now row's rank, or after every Now row) of an eligible
     `unit` target, or a FactoryError naming why it is not: closed, parked, not a build project, no phase with units left,
@@ -1887,12 +1911,12 @@ def _unit_phase(p, now_items, open_items):
         raise FactoryError(f"project {pid!r} is parked")
     if p.get("kind") != "build":
         raise FactoryError(f"project {pid!r} is a {p.get('kind')!r} project, not build")
-    ph = next((ph for ph in p.get("phases") or [] if ph["merged"] < ph["total"]), None)
+    ph = _first_unfinished_phase(p)
     if ph is None:
         raise FactoryError(f"project {pid!r} has every unit merged" if done(p) else f"project {pid!r} has no phase with units left")
     # a Now row names its project (roadmap link_project), else its id is the project's feat; any other project comes after Now
-    pos = next((k for k, i in enumerate(now_items, 1) if i.get("project") == pid
-                or (i.get("product") == p.get("product") and p.get("feat") and i.get("id") == p.get("feat"))), len(now_items) + 1)
+    k, _ = _project_roadmap_row(p, now_items)
+    pos = k if k is not None else len(now_items) + 1
     # a plain merge ask ("Merge #12", "Merge PR #12") waits on the owner but not the next unit, while the phase
     # still has a unit no open PR carries: the agent builds that one off main meanwhile
     # ponytail: merge asks known by their title, like merges._own_merge_ask; a field of their own if titles drift
@@ -1967,8 +1991,9 @@ def _agent_brief(kind, target, now, errors=None):
         return f"{UNIT_TITLE}{target}", (
             f"Project {target} ({_data(p.get('name'))}) has work left. "
             f"{effort_text}"
-            f"First unfinished phase {_data(ph['name'])}: {ph['merged']} of {ph['total']} units merged{f", {ph['inPR']} in open PRs (pick a unit none of them carries)" if ph.get('inPR') else ""}, due {ph.get('due') or 'no date'}. "
+            f"{_phase_brief_line(ph)} "
             f"The project's next list: {_data(p.get('next') or [])}. "
+            f"Run `factory brief {target}` for the full goal chain, open PRs, owner items and decisions. "
             "Do the next unit of that phase, open the PR and run the review loop. Then record what changed with "
             "`factory plan units` and `factory update`.")
     if kind == "build":
@@ -2011,6 +2036,179 @@ def _agent_brief(kind, target, now, errors=None):
         "Write a one-page problem brief (who, how many, what success looks like, what is out of scope). "
         "Build a functional prototype as one self-contained HTML file, register it with `factory proto`, "
         "and stop for the owner's validation. No product code.")
+
+
+def project_brief(pid, unit=None):
+    """Build (obj, text) for `factory brief <project> [--unit N]`: the goal chain an agent needs."""
+    if unit is not None and (type(unit) is not int or unit < 1):
+        raise FactoryError("--unit must be 1 or more")
+    p = store.find_project(pid)
+    products = store.products()
+    prod_id = p.get("product")
+    prod = products.get(prod_id) or {}
+    prod_name = prod.get("name") or prod_id
+
+    all_rows = roadmap.items()
+    _, row = _project_roadmap_row(p, all_rows)
+    if row is not None:
+        lane = row.get("lane")
+        rank = row.get("rank")
+        if rank is None and lane is not None:
+            sibs = [i for i in all_rows if i.get("product") == row.get("product") and i.get("lane") == lane]
+            rank = next((idx for idx, i in enumerate(sibs, 1) if i is row), None)
+        rm_info = {"id": row["id"], "title": row.get("title"), "lane": lane, "rank": rank}
+    else:
+        rm_info = None
+
+    ph = _first_unfinished_phase(p)
+    if ph is not None:
+        total = ph.get("total", 0)
+        merged = ph.get("merged", 0)
+        in_pr = ph.get("inPR", 0)
+        blocked = ph.get("blocked", 0)
+        phase_info = {
+            "name": ph["name"],
+            "merged": merged,
+            "inPR": in_pr,
+            "blocked": blocked,
+            "total": total,
+            "todo": max(0, total - merged - in_pr - blocked),
+            "start": ph.get("start"),
+            "due": ph.get("due"),
+        }
+    else:
+        phase_info = None
+
+    default_repo = (prod.get("repos") or [None])[0]
+    pr_units = {}
+    for ref in p.get("prs") or []:
+        try:
+            k = sources.pr_key(ref, default_repo)
+        except FactoryError:
+            continue
+        pr_units.setdefault(k, None)
+    for item_ph in p.get("phases") or []:
+        for ref, u in item_ph.get("prs") or []:
+            try:
+                k = sources.pr_key(ref, default_repo)
+            except FactoryError:
+                continue
+            pr_units[k] = (pr_units.get(k) or 0) + u if pr_units.get(k) is not None else u
+
+    warnings = []
+    pr_rows = sources.prs_for(list(pr_units), warnings) if pr_units else {}
+    open_prs = []
+    for k, u in pr_units.items():
+        if k in pr_rows:
+            title, ci, status = pr_rows[k]
+            if status in ("Merged", "Closed"):
+                continue
+            item = {"key": k, "title": title, "ci": ci, "status": status}
+        else:
+            item = {"key": k, "title": None, "ci": "unknown", "status": "unknown"}
+        if u is not None:
+            item["units"] = u
+        open_prs.append(item)
+
+    box = store.inbox()
+    ans = store.read("answers.json", {})
+    open_items = []
+    for it in box.get("items", []):
+        if it.get("project") != pid:
+            continue
+        a = ans.get(it["id"])
+        rec = {
+            "id": it["id"],
+            "kind": it.get("kind"),
+            "title": it.get("title"),
+            "short": it.get("short"),
+            "at": it.get("at"),
+            "reco": it.get("reco"),
+            "answered": bool(a),
+        }
+        if a:
+            label = next((t for k, t in it.get("options", []) if k == a.get("choice")), a.get("choice"))
+            rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at")}
+        open_items.append(rec)
+
+    from . import build
+    decs = sorted(build.log_rows(box, [p], {pid}), key=lambda r: str(r.get("at") or ""), reverse=True)
+
+    obj = {
+        "product": {"id": prod_id, "name": prod_name},
+        "roadmap": rm_info,
+        "project": {
+            "id": pid,
+            "name": p.get("name"),
+            "kind": p.get("kind"),
+            "closed": bool(p.get("closedAt")),
+            "parked": p.get("parked"),
+            "next": list(p.get("next") or []),
+        },
+        "unit": unit,
+        "phase": phase_info,
+        "openPrs": open_prs,
+        "openItems": open_items,
+        "decisions": decs,
+        "warnings": warnings,
+    }
+
+    lines = [
+        f"Product: {prod_id} ({_data(prod_name)})",
+        (f"Roadmap: {rm_info['id']} (lane: {rm_info['lane']}, rank: {rm_info['rank']}) {_data(rm_info['title'])}"
+         if rm_info else "Roadmap: none"),
+        f"Project: {pid} ({_data(p.get('name'))}) [{p.get('kind')}]"
+        + (" [closed]" if p.get("closedAt") else "")
+        + (f" [parked: {_data(p['parked'].get('reason'))}]" if isinstance(p.get("parked"), dict) else ""),
+        f"Next: {_data(p.get('next') or [])}",
+    ]
+    if ph is not None:
+        lines.append(
+            f"Phase: {_phase_brief_line(ph)} "
+            f"(merged: {phase_info['merged']}, inPR: {phase_info['inPR']}, "
+            f"blocked: {phase_info['blocked']}, todo: {phase_info['todo']}, total: {phase_info['total']})"
+        )
+    elif p.get("kind") == "build" and done(p):
+        tot = sum(x.get("total", 0) for x in p.get("phases") or [])
+        lines.append(f"Phase: all {tot} units merged")
+    else:
+        lines.append(f"Phase: none ({p.get('kind')})")
+    if unit is not None:
+        if phase_info and unit <= phase_info["total"]:
+            lines.append(f"Unit: #{unit} of {phase_info['total']} in phase {_data(phase_info['name'])}")
+        else:
+            lines.append(f"Unit: #{unit}")
+
+    lines.append("Open PRs:")
+    if open_prs:
+        for pr in open_prs:
+            u_str = f", units: {pr['units']}" if "units" in pr else ""
+            title_str = f" {_data(pr['title'])}" if pr["title"] is not None else ""
+            lines.append(f"  - {pr['key']} [{pr['status']}, ci: {pr['ci']}{u_str}]{title_str}")
+    else:
+        lines.append("  (none)")
+
+    lines.append("Open owner items:")
+    if open_items:
+        for it in open_items:
+            ans_str = f" (answered: {_data(it['answer']['label'])})" if it.get("answer") else ""
+            lines.append(f"  - {it['id']} [{it['kind']}] {_data(it['title'])}{ans_str}")
+    else:
+        lines.append("  (none)")
+
+    lines.append("Decisions:")
+    if decs:
+        for d in decs:
+            lines.append(f"  - {str(d.get('at') or '')[:10]} [{d.get('by')}] {_data(d.get('text'))} -> {_data(d.get('choice'))}")
+    else:
+        lines.append("  (none)")
+
+    if warnings:
+        lines.append("Warnings:")
+        for w in warnings:
+            lines.append(f"  - {w}")
+
+    return obj, "\n".join(lines)
 
 
 def _unit_merged(target):
