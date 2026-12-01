@@ -123,6 +123,12 @@ def agent_rows(products, projects, now=None):
         roots, threads = t3.load_threads(con)
         last = {tid: st for tid, st in con.execute(
             "select thread_id, status from orchestration_v2_projection_runs order by requested_at")}
+        for tid, st in con.execute(
+                "select child_thread_id, status from orchestration_v2_projection_subagents order by started_at"):
+            if tid and tid not in last:
+                last[tid] = st
+        waiting = {tid for tid, st in con.execute(
+            "select thread_id, status from orchestration_v2_projection_runtime_requests") if st not in t3.CLOSED_REQUESTS}
         now = now or datetime.now(timezone.utc)
         hcs = t3.handles_for(threads)
         links, own = store.thread_links(), store.autopilot_links()
@@ -130,13 +136,17 @@ def agent_rows(products, projects, now=None):
             if tid in rows or tid not in last:
                 continue
             st = last[tid]
-            silent = now - (t["updated"] or now) > t3.SILENT
-            if st in t3.ACTIVE and not silent:
-                live.append(tid)
+            age = now - (t["updated"] or now)
+            silent = age > t3.SILENT
+            is_wait = tid in waiting or (st == "waiting" and age <= t3.DONE_WINDOW)
             # an active run silent SILENT+ is stalled, as in agents(): autopilot skips both alike, pm fill counts only running
-            state = ("waiting" if st == "waiting" else ("stalled" if silent else "running") if st in t3.ACTIVE
+            state = ("waiting" if is_wait else ("stalled" if silent else "running") if st in t3.ACTIVE
                      else "failed" if st in t3.FAILED else "done" if st in t3.DONE else "unknown")
-            rows[tid] = {"thread": tid, "state": state, "since": store.iso(t["updated"] or now),
+            if state == "running":
+                live.append(tid)
+            rows[tid] = {"thread": tid, "state": state, "t3Status": st,
+                         "since": store.iso(t["updated"] or now),
+                         "updated": store.iso(t["updated"]) if t["updated"] else None,
                          "hc": hcs.get(tid), "task": t["title"],
                          "product": t3.thread_product(t, threads, roots, products),
                          "project": t3.thread_project(tid, t, threads, roots, products, projects, links, own)}

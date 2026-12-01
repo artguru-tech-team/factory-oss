@@ -3825,13 +3825,13 @@ function svCard(f){
   const sig=esc(f.signature),shSig=esc(/^[\w:.@\/-]+$/.test(f.signature)?f.signature:"'"+String(f.signature).replace(/'/g,"'\\''")+"'");
   const detail=open?`<div class="sv-detail">
     <div class="fog">Status <b>${esc(SV_STATUS[f.status]||f.status)}</b> · action <span class="mono">${esc(f.action)}</span>${budget?" · budget "+esc(budget)+(f.used>=f.budget&&f.action==="dispatch"?" (used: the next miss escalates once)":""):""} · check <span class="mono">${esc(f.check)}</span> · first seen ${esc(svWhen(f.first_seen))}</div>
-    <div class="fog">Signature <span class="mono">${sig}</span></div>${f.message?`
+    <div class="fog">Signature <span class="mono">${sig}</span></div>${f.thread?`<div>${t3Btn(f.thread)}</div>`:""}${f.message?`
     <div><b>${{sent:"Sent",failed:"Not sent (the action failed)"}[f.messageState]||"Would send (dry run)"}</b><pre class="mono">${esc(f.message)}</pre></div>`:""}
     <pre class="mono">factory supervise mute ${shSig} --hours 24
 factory supervise false-alarm ${shSig}</pre></div>`:"";
   return `<div class="box sv-card${active?"":" done"}" data-sv-card="${sig}" role="button" tabindex="0" aria-expanded="${open}">
     <span class="mono fog" style="font-size:12px" ${T("Most recent run when this finding was seen (UTC).")}>${esc(svWhen(f.last_seen))}</span>
-    <div style="min-width:0"><div style="font-weight:510;color:${active?SV_SEV[f.severity]||"var(--mist)":"var(--mist)"}" ${T("Supervisor finding summary.")}>${esc(f.title)}</div><div class="fog" style="font-size:13px;margin-top:2px" ${T("Measured evidence behind this supervisor finding.")}>${esc(f.evidence)}</div></div>
+    <div style="min-width:0"><div style="font-weight:510;color:${active?SV_SEV[f.severity]||"var(--mist)":"var(--mist)"}" ${T("Supervisor finding summary.")}>${esc(f.title)}</div><div class="fog" style="font-size:13px;margin-top:2px;overflow-wrap:anywhere" ${T("Measured evidence behind this supervisor finding.")}>${esc(f.evidence)}</div></div>
     <div class="sv-side"><span class="badge" ${T("Finding state and action taken on last run.")}>${esc(badge)}</span>${budget?`<div class="fog" style="font-size:12px;margin-top:4px" ${T("Remediation dispatches used out of 24 h cap before escalating to Inbox.")}>${esc(budget)}</div>`:""}</div>${detail}</div>`;
 }
 

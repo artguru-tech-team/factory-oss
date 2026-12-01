@@ -1382,5 +1382,166 @@ class SilenceAndLiveTest(Base):
             supervisor.set_live("yes")
 
 
+class PaperclipChecksTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.db = os.path.join(self.tmp.name, "statev2.sqlite")
+        make_fake_t3_db(self.db)
+        p = mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db})
+        p.start()
+        self.addCleanup(p.stop)
+        store.write("products.json", {
+            "acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/app"], "run_labels": []},
+        })
+        store.save_project({
+            "id": "acme-feat", "product": "acme", "kind": "build", "name": "Acme feat",
+            "prs": ["acme/app#42"], "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "Core", "total": 4, "merged": 0, "inPR": 1, "blocked": 0,
+                        "start": "2026-11-01", "due": "2026-11-30", "prs": [["acme/app#42", 1]]}],
+        })
+
+    def _seed_thread(self, tid, title, updated, created=None, root=None, parent=None, pid="p1"):
+        created = created or updated
+        lineage = {}
+        if root:
+            lineage["rootThreadId"] = root
+        if parent:
+            lineage["parentThreadId"] = parent
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                (tid, pid, title, store.iso(created), store.iso(updated), None, None, json.dumps({"lineage": lineage})),
+            )
+
+    def _seed_run(self, tid, run_id, status, req, done=None):
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                (tid, run_id, status, store.iso(req), store.iso(done) if done else None,
+                 json.dumps({"modelSelection": {"model": "gemini-3.8-flash-high"}}), "antigravity"),
+            )
+
+    def test_done_claim_explicit_pr_open_raises_readonly_finding(self):
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW - timedelta(minutes=10)), "agent": "bd", "health": "onTrack",
+            "text": "unit 1 merged, PR #42",
+        })
+        with mock.patch.object(supervisor.sources, "gh_json", return_value={"state": "OPEN"}):
+            dry = supervisor.run(live=False, now=NOW)
+            live = supervisor.run(live=True, now=NOW)
+        f_dry = next(r for r in dry["findings"] if r["signature"] == "done-claim:update:acme-feat:42")
+        self.assertEqual(f_dry["did"], "would record")
+        f = next(r for r in live["findings"] if r["signature"] == "done-claim:update:acme-feat:42")
+        self.assertEqual((f["action"], f["did"]), ("record", "recorded"))
+        rec = supervisor.state()["findings"][f["signature"]]
+        self.assertIn("claims PR #42 merged, PR is open", rec["title"])
+        self.assertIn("acme/app#42 is open", rec["evidence"])
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(self.ask.call_count, 0)
+        dash = build.supervisor_data(NOW, [])
+        row = next(r for r in dash["findings"] if r["signature"] == f["signature"])
+        self.assertIn("claims PR #42 merged, PR is open", row["title"])
+
+    def test_done_claim_inside_backticks_or_quotes_is_ignored(self):
+        store.save_project({
+            "id": "acme-old", "product": "acme", "kind": "build", "name": "Acme old",
+            "createdAt": store.iso(NOW - timedelta(days=10)), "phases": [],
+        })
+        store.append_line("updates/acme-old.jsonl", {
+            "at": store.iso(NOW - timedelta(days=8)), "agent": "bd", "health": "onTrack",
+            "text": "PR #42 merged",
+        })
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW - timedelta(minutes=5)), "agent": "bd", "health": "onTrack",
+            "text": (
+                "Example `PR #42 merged` and fenced:\n```\nPR #43 shipped\n```\n"
+                'Also "PR #44 landed" and \'PR #45 merged\', plus 3 units merged without a PR ref.'
+            ),
+        })
+        with mock.patch.object(supervisor.sources, "gh_json") as mock_gh:
+            out = supervisor.run(live=True, now=NOW)
+        mock_gh.assert_not_called()
+        self.assertEqual([f for f in out["findings"] if f["signature"].startswith("done-claim:")], [])
+
+    def test_done_claim_merged_in_products_second_repo_has_no_finding(self):
+        store.write("products.json", {
+            "acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/app", "acme/api"], "run_labels": []},
+        })
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW - timedelta(minutes=5)), "agent": "bd", "health": "onTrack",
+            "text": "PR #42 merged",
+        })
+
+        def fake_gh(*args):
+            repo = args[args.index("--repo") + 1]
+            return {"state": "MERGED", "mergedAt": store.iso(NOW)} if repo == "acme/api" else {"state": "OPEN"}
+
+        with mock.patch.object(supervisor.sources, "gh_json", side_effect=fake_gh) as mock_gh:
+            out = supervisor.run(live=True, now=NOW)
+        self.assertEqual(mock_gh.call_count, 2)
+        self.assertEqual([f for f in out["findings"] if f["signature"].startswith("done-claim:")], [])
+
+    def test_done_claim_when_gh_is_unreadable_is_skipped(self):
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW - timedelta(minutes=5)), "agent": "bd", "health": "onTrack",
+            "text": "PR #42 merged",
+        })
+        with mock.patch.object(supervisor.sources, "gh_json", side_effect=FactoryError("gh failed")):
+            out = supervisor.run(live=True, now=NOW)
+        self.assertEqual([f for f in out["findings"] if f["signature"].startswith("done-claim:")], [])
+
+    def test_stuck_session_silent_45min_while_running_raises_finding(self):
+        self._seed_thread("t-stuck", "acme-feat builder", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-stuck", "r1", "running", NOW - timedelta(minutes=60))
+
+        # Distinct from t3.SILENT (2h): t3.agents still shows it as running at 50 min, while supervisor flags it stuck
+        with t3.connect(self.db) as con:
+            t3_rows, _ = t3.agents(store.products(), store.projects(), now=NOW, con=con)
+        self.assertEqual(t3_rows[0]["state"], "running")
+
+        dry = supervisor.run(live=False, now=NOW)
+        live = supervisor.run(live=True, now=NOW)
+        self.assertEqual(next(f for f in dry["findings"] if f["signature"] == "agent:t-stuck:stuck")["did"], "would record")
+        f = next(r for r in live["findings"] if r["signature"] == "agent:t-stuck:stuck")
+        self.assertEqual((f["action"], f["did"]), ("record", "recorded"))
+        rec = supervisor.state()["findings"]["agent:t-stuck:stuck"]
+        self.assertEqual(rec["title"], "acme-feat builder silent 45+ min while running")
+        self.assertEqual(rec["action"]["thread"], "t-stuck")
+        self.assertEqual(rec["action"]["recommendation"], "relaunch on another account")
+        self.assertIn("relaunch on another account", rec["evidence"])
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(self.ask.call_count, 0)
+        dash = build.supervisor_data(NOW, [])
+        row = next(r for r in dash["findings"] if r["signature"] == "agent:t-stuck:stuck")
+        self.assertEqual(row["thread"], "t-stuck")
+
+    def test_stuck_session_ignores_parent_with_active_child_worker(self):
+        self._seed_thread("t-parent", "acme-feat coordinator", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-parent", "r1", "running", NOW - timedelta(minutes=60))
+        self._seed_thread("t-child", "worker 1", NOW - timedelta(minutes=2), created=NOW - timedelta(minutes=10),
+                          root="t-parent", parent="t-parent")
+        self._seed_run("t-child", "r2", "running", NOW - timedelta(minutes=10))
+
+        out = supervisor.run(live=True, now=NOW)
+        self.assertEqual([f for f in out["findings"] if f["signature"].endswith(":stuck")], [])
+
+    def test_stuck_session_ignores_queued_waiting_stalled_and_active_turns(self):
+        self._seed_thread("t-queued", "queued task", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-queued", "r1", "queued", NOW - timedelta(minutes=60))
+        self._seed_thread("t-wait-status", "waiting task", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-wait-status", "r2", "waiting", NOW - timedelta(minutes=60))
+        self._seed_thread("t-wait-req", "asking user", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-wait-req", "r3", "running", NOW - timedelta(minutes=60))
+        self._seed_thread("t-stalled", "2h stalled", NOW - timedelta(minutes=130), created=NOW - timedelta(minutes=140))
+        self._seed_run("t-stalled", "r4", "running", NOW - timedelta(minutes=140))
+        self._seed_thread("t-active", "long active turn", NOW - timedelta(minutes=5), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-active", "r5", "running", NOW - timedelta(minutes=60))
+        with sqlite3.connect(self.db) as con:
+            con.execute("insert into orchestration_v2_projection_runtime_requests values (?,?)", ("t-wait-req", "pending"))
+
+        out = supervisor.run(live=True, now=NOW)
+        self.assertEqual([f for f in out["findings"] if f["signature"].endswith(":stuck")], [])
+
+
 if __name__ == "__main__":
     unittest.main()

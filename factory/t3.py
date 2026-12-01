@@ -481,6 +481,7 @@ def agents(products, projects, now=None, con=None):
                "project": project, "state": state,
                "t3Status": run["status"],
                "since": iso(since or now),
+               "updated": iso(t["updated"]) if t["updated"] else None,
                "tokens": None, "task": t["title"], "branch": (t.get("payload") or {}).get("branch") or "",
                "thread": tid,
                "parent": parent_hc}

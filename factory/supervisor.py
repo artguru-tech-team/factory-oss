@@ -10,7 +10,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import assign, comms, config, fixlane, jobs, pm, queue, relay, release, store, t3
+from . import assign, autopilot, comms, config, fixlane, jobs, pm, queue, relay, release, sources, store, t3
 from .store import FactoryError
 
 REL = "supervisor.json"
@@ -22,6 +22,9 @@ DEGRADED_FAILS = 3  # consecutive failed actions on one finding that make `statu
 WINDOW = timedelta(hours=24)
 LATE_MIN, DEAD_MIN = 35, 60  # late: 5 min of slack over the */30 cron, so a build in the run's minute does not flicker
 STALE_UPDATE_DAYS = 3
+STUCK_MIN = 45  # silent running turn before flagging stuck (distinct from t3.SILENT = 2 h)
+STUCK_MAX_AGE = timedelta(hours=48)
+CLAIM_AGE = timedelta(days=7)
 STATUSES = ("open", "resolved", "muted", "false_alarm", "escalated")
 DEFAULTS = {"disk_warn": 80, "disk_crit": 90, "mem_warn": 90}
 
@@ -341,8 +344,212 @@ def check_coverage(ctx):
     return out
 
 
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.S)
+_INLINE_CODE_RE = re.compile(r"`[^`]*`")
+_DQUOTE_RE = re.compile(r'"[^"\n]*"|“[^”\n]*”')
+_SQUOTE_RE = re.compile(r"(?<!\w)'[^'\n]*'(?!\w)|‘[^’\n]*’")
+_SENT_SPLIT = re.compile(r"(?:\r?\n|;|(?<=[.!?])\s+)")
+_NEG_CLAIM_RE = re.compile(
+    r"\b(?:not|never|no|isn't|aren't|wasn't|weren't|hasn't|haven't|didn't|cannot|can't|won't)\s+"
+    r"(?:yet\s+|been\s+|be\s+)?(?:merged|shipped|landed|done|completed|finished)\b|"
+    r"\bunmerged\b|\bnot\s+yet\s+(?:merged|shipped|landed|done)\b",
+    re.I,
+)
+_PENDING_CLAIM_RE = re.compile(
+    r"\b(?:will|would|should|could|can|may|might|must|need(?:s)?\s+to|waiting\s+(?:for|to|on)|"
+    r"ready\s+(?:to|for)|before|until|once|when|if|unless|please|to\s+be|needs?\s+merge|"
+    r"for\s+merge|for\s+review|in\s+review|still\s+open|is\s+open|are\s+open)\b",
+    re.I,
+)
+_OPENED_PR_RE = re.compile(r"\b(?:opened|created|submitted|filed|draft(?:ed)?)\b", re.I)
+_MERGED_VERB_RE = re.compile(r"\b(merged|shipped|landed)\b", re.I)
+_PR_URL_RE = re.compile(r"https?://github\.com/([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)/pull/(\d+)")
+_PR_REPO_RE = re.compile(r"\b([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)#(\d+)\b")
+_PR_WORD_RE = re.compile(r"(?<![A-Za-z0-9_/.-])(?:PR|pull\s+request)\s*#?(\d+)\b", re.I)
+_CLAIM_GAP = 40
+
+
+def _strip_quoted_and_code(text):
+    """Remove fenced code, inline code, and quoted strings before scanning for done claims."""
+    s = _FENCED_CODE_RE.sub(" ", text or "")
+    s = _INLINE_CODE_RE.sub(" ", s)
+    s = _DQUOTE_RE.sub(" ", s)
+    return _SQUOTE_RE.sub(" ", s)
+
+
+def _extract_pr_refs(seg):
+    """Return [(repo_or_none, num, start, end)] for explicit PR references in seg."""
+    spans, out = [], []
+
+    def overlaps(a, b):
+        return any(not (b <= s or a >= e) for s, e in spans)
+
+    for rx, has_repo in ((_PR_URL_RE, True), (_PR_REPO_RE, True), (_PR_WORD_RE, False)):
+        for m in rx.finditer(seg):
+            if overlaps(m.start(), m.end()):
+                continue
+            spans.append((m.start(), m.end()))
+            out.append((m.group(1) if has_repo else None, int(m.group(2 if has_repo else 1)), m.start(), m.end()))
+    return out
+
+
+def _parse_done_claims(text):
+    """Extract claims with an explicit PR reference next to merged|landed|shipped."""
+    claims = []
+    for raw_seg in _SENT_SPLIT.split(_strip_quoted_and_code(text)):
+        seg = raw_seg.strip()
+        if not seg or seg.endswith("?") or _NEG_CLAIM_RE.search(seg) or _PENDING_CLAIM_RE.search(seg):
+            continue
+        verbs = list(_MERGED_VERB_RE.finditer(seg))
+        if not verbs:
+            continue
+        for repo, num, start, end in _extract_pr_refs(seg):
+            ctx_slice = seg[max(0, start - 20):min(len(seg), end + 12)]
+            near = [v for v in verbs if (v.start() - end if v.start() >= end else start - v.end()) <= _CLAIM_GAP]
+            if not near:
+                continue
+            if _OPENED_PR_RE.search(ctx_slice) and not any(0 <= v.start() - end <= 15 for v in near):
+                continue
+            best = min(near, key=lambda v: v.start() - end if v.start() >= end else start - v.end())
+            claims.append({"repo": repo, "num": num, "verb": best.group(1).lower()})
+    return claims
+
+
+def _claim_pr_keys(repo, num, project, products):
+    """Candidate owner/repo#N keys for a claim: explicit repo, else every repo of the product."""
+    if repo:
+        try:
+            return [sources.pr_key(f"{repo}#{num}", None)]
+        except FactoryError:
+            return []
+    repos = (products.get(project.get("product")) or {}).get("repos") or []
+    keys = []
+    for r in repos:
+        try:
+            k = sources.pr_key(num, r)
+        except FactoryError:
+            continue
+        if k not in keys:
+            keys.append(k)
+    for ref in project.get("prs") or []:
+        if isinstance(ref, str) and ref.endswith(f"#{num}"):
+            try:
+                k = sources.pr_key(ref, None)
+                if k not in keys:
+                    keys.append(k)
+            except FactoryError:
+                pass
+    return keys
+
+
+def _ctx_pr_state(val):
+    if isinstance(val, (list, tuple)) and len(val) >= 3:
+        return {"Merged": "merged", "Closed": "closed", "Open": "open"}.get(val[2], str(val[2]).lower())
+    if isinstance(val, dict) and val.get("state"):
+        return str(val["state"]).lower()
+    return None
+
+
+def check_done_claims(ctx):
+    """Newest `factory update` per project (<= 7 d) with an explicit PR merged/landed/shipped claim must match PR state."""
+    now = ctx["now"]
+    products = ctx.get("products") if "products" in ctx else store.products()
+    merged_prs = ctx.get("merged_prs") if "merged_prs" in ctx else sources._merged_prs()
+    prs_ctx = ctx.get("prs") or {}
+    pr_cache = {}
+    out = []
+
+    for p, updates in ctx.get("projects") or []:
+        if not isinstance(p, dict) or pm.done(p) or not updates:
+            continue
+        ups = [u for u in updates if isinstance(u, dict)]
+        if not ups:
+            continue
+        u = max(ups, key=lambda x: str(x.get("at") or ""))
+        at = _parse(u.get("at"))
+        if not at or now - at > CLAIM_AGE:
+            continue
+        pid = p["id"]
+        seen_nums = set()
+        for cl in _parse_done_claims(u.get("text") or ""):
+            num = cl["num"]
+            if (cl["repo"], num) in seen_nums:
+                continue
+            seen_nums.add((cl["repo"], num))
+            keys = _claim_pr_keys(cl["repo"], num, p, products)
+            if not keys:
+                continue
+            keys.sort(key=lambda k: k not in merged_prs and k not in prs_ctx)
+            states = []
+            for k in keys:
+                if k in prs_ctx:
+                    st = _ctx_pr_state(prs_ctx[k])
+                else:
+                    repo_k, _, n_str = k.partition("#")
+                    st, _ = sources.pr_state(repo_k, int(n_str), cache=pr_cache, merged=merged_prs, persist=False)
+                states.append((k, st))
+                if st == "merged":
+                    break
+            if any(st == "merged" for _, st in states):
+                continue
+            hit = next(((k, st) for k, st in states if st in ("open", "closed")), None)
+            if hit is None:
+                continue
+            k, st = hit
+            agent = str(u.get("agent") or "agent")
+            at_str = u.get("at") or "unknown"
+            out.append(finding(
+                f"done-claim:update:{pid}:{num}", "warn",
+                f"{pid}: claims PR #{num} {cl['verb']}, PR is {st}",
+                f"update by {agent} at {at_str} claims PR #{num} {cl['verb']}, but {k} is {st}",
+                {"kind": "record", "project": pid},
+            ))
+    return out
+
+
+def check_stuck_sessions(ctx):
+    """Running threads with no new activity for 45+ min while in a turn (distinct from t3.SILENT = 2 h)."""
+    now = ctx["now"]
+    rows = ctx.get("agent_rows")
+    if rows is None:
+        if "agent_rows" in ctx or not os.path.exists(t3.db_path()):
+            return []
+        products = ctx.get("products") if "products" in ctx else store.products()
+        projects = store.projects() or [p for p, _ in ctx.get("projects") or [] if isinstance(p, dict)]
+        rows = autopilot.agent_rows(products, projects, now)
+
+    out = []
+    items = rows.items() if isinstance(rows, dict) else ((r.get("thread"), r) for r in rows)
+    for tid, r in sorted(items, key=lambda kv: str(kv[0] or "")):
+        if not tid or not isinstance(r, dict):
+            continue
+        if r.get("state") != "running" or r.get("t3Status") not in (None, "running"):
+            continue
+        if r.get("workers_running"):
+            continue
+        last_at = _parse(r["updated"] if "updated" in r else r.get("since"))
+        if last_at is None:
+            continue
+        silent = now - last_at
+        if silent < timedelta(minutes=STUCK_MIN) or silent > STUCK_MAX_AGE:
+            continue
+        task = (r.get("task") or "").strip() or tid
+        mins = int(silent.total_seconds() // 60)
+        proj = r.get("project")
+        action = {"kind": "record", "thread": tid, "recommendation": "relaunch on another account",
+                  **({"project": proj} if proj else {})}
+        out.append(finding(
+            f"agent:{tid}:stuck", "warn",
+            f"{task} silent 45+ min while running",
+            f"silent {mins} min while running; recommendation: relaunch on another account",
+            action,
+        ))
+    return out
+
+
 CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
-          ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage))
+          ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage),
+          ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions))
 
 
 # ---------- loading the facts the checks read ----------
@@ -391,6 +598,8 @@ def load_ctx(now):
     return {
         "release": rel, "queue_today": queue_today, "now": now, "jobs": logs, "mtimes": mtimes,
         "job_runs": jobs.load(),
+        "products": store.products(),
+        "merged_prs": sources._merged_prs(),
         "projects": [(p, store.read_lines(f"updates/{p['id']}.jsonl")) for p in store.projects() if not pm.done(p) and not p.get("parked")],  # parked: no drift agent, no coverage flag
         "disk_pct": 100 * du.used / du.total, "mem_pct": _mem_pct(),
         "thresholds": {k: _num(f"supervisor.{k}", v) for k, v in DEFAULTS.items()},
