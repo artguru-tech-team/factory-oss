@@ -55,9 +55,8 @@ class FeaturesApiTest(unittest.TestCase):
             "scopes": [], "added": 0, "history": {},
         })
         store.save_project({
-            "id": "proj-hidden", "product": "acme", "kind": "build", "name": "Hidden Proj",
-            "feat": "", "prio": None, "next": [], "prs": [], "match": [],
-            "phases": [], "scopes": [], "added": 0, "history": {},
+            "id": "proj-hidden", "product": "acme", "kind": "loop", "name": "Hidden Proj",
+            "feat": "", "prio": None, "next": [], "prs": [], "match": [], "exps": [],
         })
 
         self.fake_runner = _FakeRunner()

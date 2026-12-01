@@ -348,9 +348,9 @@ class ChatscanTest(ChatscanBase):
         self.assertEqual(store.inbox()["items"][0]["project"], "ds")
 
     def test_hidden_project_falls_back_to_chatscan_project(self):
-        # "ds" resolves from the title but has no phases: the page would hide its items
+        # "dz" resolves from the title but is a loop with no target: the page would hide its items
         with mock_stdout():
-            cli.main(["project", "add", "dz", "--product", "bk", "--kind", "build", "--name", "DZ"])
+            cli.main(["project", "add", "dz", "--product", "bk", "--kind", "loop", "--name", "DZ"])
             cli.main(["project", "set", "dz", "--match", "acme-dz"])
         self.add_thread("sess-h", title="acme-dz/feat")
         self.add_run("sess-h", status="completed")

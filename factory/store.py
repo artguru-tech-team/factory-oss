@@ -395,12 +395,9 @@ def find_project(pid):
 
 
 def why_hidden(p):
-    """Why a project cannot be drawn yet, or None. The build skips such projects; ask refuses them."""
-    if p["kind"] == "build" and p.get("source") != "ds-kit":
-        if not p.get("phases"):
-            return f"no phases yet (factory plan phase {p['id']} ...)"
-        if not sum(ph["total"] for ph in p["phases"]):
-            return f"its phases hold 0 units (factory plan phase {p['id']} <name> --total N ...)"
+    """Why a project cannot be drawn yet, or None. The build skips such projects; ask refuses them.
+    A build project with no plan yet is drawn empty: hiding it left a new project with no page,
+    no + New feature and no Assign."""
     if p["kind"] == "loop" and (not p.get("exps") or p.get("target") is None):
         return f"no baseline or target yet (factory loop meta {p['id']} ...)"
     return None

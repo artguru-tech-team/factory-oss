@@ -289,6 +289,9 @@ try {
   // 6. New feature (empty state + form)
   await page.goto(`${base.origin}/${base.search}#/acme/projects/cards/empty-proj`);
   await page.waitForSelector('#drawer[open] .ff-empty');
+  // a new project with no plan yet: shown, with Assign and + New feature
+  expect((await page.locator("#drawer").innerText()).includes("no plan yet"), "No-plan text missing on a project with no phases");
+  await shot(page, "project-no-plan.png");
   expect((await page.locator("#drawer .ff-empty").innerText()).includes("No features in this project yet"), "Empty state text missing");
   await page.locator('#drawer .ff-empty [data-ff-new="empty-proj"]').click();
   await page.waitForSelector("#ffDlg[open] #ffIdea");

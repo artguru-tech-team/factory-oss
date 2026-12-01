@@ -38,9 +38,9 @@ class Base(unittest.TestCase):
     def get(self, iid):
         return next(i for i in growth.state()["ideas"] if i["id"] == iid)
 
-    def project(self, pid="p1", phases_ok=True):
+    def project(self, pid="p1", phases_ok=True):  # phases_ok=False: a loop with no target, hidden from the page
         phases = [{"name": "One", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-11-01", "due": "2026-12-01"}]
-        store.save_project({"id": pid, "product": "acme", "kind": "build", "name": pid, "feat": "", "prio": None, "next": [],
+        store.save_project({"id": pid, "product": "acme", "kind": "build" if phases_ok else "loop", "name": pid, "feat": "", "prio": None, "next": [],
                             "prs": [], "match": [], "createdAt": store.iso(NOW), "phases": phases if phases_ok else [], "scopes": [],
                             "added": 0, "history": {}})
 
@@ -162,7 +162,7 @@ class Hardening(Base):
                 growth.autonomy(bad, "act")
 
     def test_a_memo_goes_to_a_project_the_page_draws(self):
-        self.project("p1", phases_ok=False)  # the page hides it: no phases
+        self.project("p1", phases_ok=False)  # the page hides it
         self.project("p2")
         self.add("acme", idea("a"))
         self.assertEqual(growth.memo(NOW)["project"], "p2")

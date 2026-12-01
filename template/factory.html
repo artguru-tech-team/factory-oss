@@ -2078,6 +2078,8 @@ function stats(p){
   const last=p.updates?.[0];
   if(p.kind==="build"){
     const d=p.phases.reduce((s,x)=>s+x[1],0),t=p.phases.reduce((s,x)=>s+x[2],0);
+    // a new project with no units planned yet: shown at 0% and at risk, dated today, never hidden
+    if(!t){const today=new Date(Date.UTC(NOW.getUTCFullYear(),NOW.getUTCMonth(),NOW.getUTCDate()));return {pct:0,d:0,t:0,health:"atRisk",behind:0,slip:0,start:today,end:new Date(today.getTime()+DAY),lastDue:today,series:p.series,vel:0,fin:false,early:false,noFc:true,noPlan:true,predicted:null,last,scopes:[{name:"Whole project",merged:0,inPR:0,blocked:0,todo:0,total:0,pct:0}]}}
     // the project runs from its earliest phase start to its latest phase due date, whatever the list order
     const start=new Date(Math.min(...p.phases.map(x=>D(x[3])))),lastDue=new Date(Math.max(...p.phases.map(x=>D(x[4])))),end=new Date(lastDue.getTime()+DAY);
     const due=p.phases.reduce((s,[,,tot,a,b])=>{const A=D(a),B=new Date(D(b).getTime()+DAY);return s+tot*Math.max(0,Math.min(1,(NOW-A)/(B-A)))},0);
@@ -2172,7 +2174,7 @@ function t3Btn(tid,kind="btn",label="Open in T3",hc=null){
 const agentChip=(a,down=false,inLink=false)=>`<span class="agent" ${(inLink?T:Tf)(`${a.hc} ${a.who} · ${a.provider} ${a.model}: ${down===true?"State unavailable":ST[a.state]}`)}><i class="dot d-${down===true?"unavail":a.state}"></i>${esc(a.hc)}</span>`;
 const chips=(p,inLink=false,withT3=false)=>agentsOf(p).filter(a=>a.state!=="done").map(a=>{const c=agentChip(a,false,inLink),b=withT3?t3Btn(a.thread,"chip","Open in T3",a.hc):"";return b?`<span class="chipw">${c}${b}</span>`:c}).join("");
 const leverCount=(p,inLink=false)=>{const n=openLevers("all").filter(l=>l.project===p.id).length;return n?`<span class="cnt" ${(inLink?T:Tf)(`${n} item${n===1?"":"s"} waiting on you for this project.`)}>${n}</span>`:""};
-const targetOf=(p,s)=>p.kind==="build"?"due "+md(s.lastDue):p.kind==="loop"?"target "+fmtV(p.target,p.unit):"oldest "+s.oldest+"d (limit "+RUN_MAX_AGE+"d)";
+const targetOf=(p,s)=>p.kind==="build"?(s.noPlan?"no plan yet":"due "+md(s.lastDue)):p.kind==="loop"?"target "+fmtV(p.target,p.unit):"oldest "+s.oldest+"d (limit "+RUN_MAX_AGE+"d)";
 function breakdown(b,big){
   const w=v=>b.total?100*v/b.total:0;
   const bar=`<div class="bd-bar" ${Tf(`${b.merged} merged, ${b.inPR} in PR, ${b.blocked} blocked, ${b.todo} to do of ${b.total} units.`)} role="img" aria-label="${b.merged} merged, ${b.inPR} in PR, ${b.blocked} blocked, ${b.todo} to do of ${b.total}"><i class="m" style="width:${w(b.merged)}%"></i><i class="r" style="width:${w(b.inPR)}%"></i><i class="x" style="width:${w(b.blocked)}%"></i></div>`;
@@ -2182,6 +2184,7 @@ function breakdown(b,big){
 
 /* ---------- charts ---------- */
 function projectGraph(p,s){
+  if(s.noPlan)return `<p class="fog" style="margin:8px 0 0;font-size:13px">No graph until the project has phases.</p>`;
   const W=narrow()?340:640,H=narrow()?170:200,L=narrow()?6:30,R=12,TP=18,B=26;
   const x0=new Date(Math.min(s.start,NOW)),end=new Date(Math.max(s.predicted||0,s.end,NOW)+3*DAY),span=(end-x0)/DAY;
   const X=d=>L+(W-L-R)*((d-x0)/DAY)/span,Y=v=>TP+(H-TP-B)*(1-v/(s.t*1.08));
@@ -2214,12 +2217,12 @@ function sparkline(p,s){
   g+=`<polygon points="${X(x0).toFixed(1)},${Y(0).toFixed(1)} ${cp} ${X(lastD).toFixed(1)},${Y(0).toFixed(1)}" fill="rgba(99,102,241,.14)"/><polyline points="${cp}" fill="none" stroke="var(--iris)" stroke-width="1.6"/>`;
   if(s.series.length===1)g+=`<circle cx="${X(x0).toFixed(1)}" cy="${Y(s.series[0][1]).toFixed(1)}" r="2" fill="var(--iris)"/>`;
   if(!s.noFc)g+=`<line x1="${X(NOW).toFixed(1)}" y1="${Y(s.d).toFixed(1)}" x2="${X(s.predicted).toFixed(1)}" y2="${Y(s.t).toFixed(1)}" stroke="var(--iris)" stroke-width="1.2" stroke-dasharray="2.5 2"/><circle class="fc-dot" cx="${X(s.predicted).toFixed(1)}" cy="${Y(s.t).toFixed(1)}" r="2.5" fill="var(--iris)"/>`;
-  const fc=s.fin?"all merged":s.early?"not started":s.noFc?"no forecast":"forecast "+md(s.predicted);
+  const fc=s.noPlan?"no plan":s.fin?"all merged":s.early?"not started":s.noFc?"no forecast":"forecast "+md(s.predicted);
   return `<svg class="spark" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" ${T(`Scope ${s.t} units, ${s.d} merged, ${fc}.`)} role="img" aria-label="Scope ${s.t} units, ${s.d} merged, ${fc}">${g}</svg>`;
 }
 function productStats(prod){
   // closed projects stay in: the PM sweep closes finished ones, and their merges are still history
-  const list=DATA.projects.filter(p=>p.product===prod&&p.kind==="build"&&p.phases?.length&&!p.parked);  // parked: out of the burn-up and forecast
+  const list=DATA.projects.filter(p=>p.product===prod&&p.kind==="build"&&p.phases?.some(x=>x[2])&&!p.parked);  // no units planned: out too; parked: out of the burn-up and forecast
   if(!list.length)return null;
   const items=list.map(p=>({p,s:stats(p)}));
   // a project closed before it finished was dropped: its merges stay, its unmerged units leave the scope,
@@ -2375,6 +2378,7 @@ function sprintParkedPanel(prod){
 function sprintDue(p,s,stage){
   if(stage==="Done")return ["ok","shipped "+md(new Date(p.closedAt)),"Closed with all units merged.","var(--fog)"];
   if(!s.lastDue)return ["ok","no date","No due date is set on this project.","var(--fog)"];
+  if(s.noPlan)return ["ok","no plan","No phases yet: the agent adds them with factory plan phase.","var(--orange)"];
   const daysLeft=Math.round((utcDay(s.lastDue)-utcDay(NOW))/DAY);
   if(daysLeft<0&&!s.fin)return ["late","late: "+md(s.lastDue),"Due date passed with units still open.","var(--red)"];
   if(daysLeft<=2)return ["soon","due "+md(s.lastDue),"Due date of the last phase.","var(--orange)"];
@@ -2383,6 +2387,7 @@ function sprintDue(p,s,stage){
 function sprintFcPill(p,s,stage){
   if(stage==="Done"||s.fin)return "";
   if(s.early)return `<span class="badge" ${Tf(`Not started: the first phase begins ${md(s.start)}.`)}>not started</span>`;
+  if(s.noPlan)return `<span class="badge" style="color:var(--orange)" ${Tf("No phases yet: the agent adds them with factory plan phase.")}>no plan</span>`;
   if(s.noFc)return `<span class="badge" style="color:var(--orange)" ${Tf("No unit merged in the last 7 days, so there is no forecast.")}>no forecast</span>`;
   if(s.slip>0)return `<span class="badge" style="color:var(--red);background:rgba(235,87,87,.12)" ${Tf(`Forecast: at ${s.vel.toFixed(1)} units merged per day (last 7 days), the ${s.t-s.d} open units finish around ${md(s.predicted)}, ${s.slip} day${s.slip===1?"":"s"} after the due date.`)}>${s.slip}d late</span>`;
   return `<span class="badge rec" ${Tf(`Forecast: at ${s.vel.toFixed(1)} units per day (last 7 days), the ${s.t-s.d} open units finish around ${md(s.predicted)}, on or before the due date.`)}>on pace</span>`;
@@ -2532,7 +2537,7 @@ function card(p){
   return `<article class="card${p.closedAt?" closed":""}" data-open="${p.id}" tabindex="0" aria-label="Open ${esc(p.name)}">
    <div class="card-h">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span>${p.closedAt?`<span class="pm-closed" ${Tf(p.closeNote||"Closed date (UTC).")}>closed ${md(new Date(p.closedAt))}</span>`:""}${leverCount(p)}<span class="right">${right}</span></div>
    ${body}
-   <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}</div>
+   <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early&&!s.noPlan?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}</div>
    ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${cardBlock(p.id)}</article>`;
 }
 // ---- session search: the assign sheet and Waiting on you share it ----
