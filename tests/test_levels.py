@@ -100,7 +100,10 @@ class CatalogueAndPolicyTest(LevelsBase):
                     levels.set_level(locked_id, bad, product="acme-web", by="owner")
                 with self.assertRaises(store.FactoryError):
                     levels.set_level(locked_id, bad, project="p1", by="owner")
-            res = levels.set_level(locked_id, "ask", by="owner")
+            for change in (lambda: levels.set_level(locked_id, "ask", by="owner"), lambda: levels.reset_level(locked_id)):
+                with self.assertRaises(store.FactoryError):  # no silent no-op: a lock refuses every change
+                    change()
+            res = levels.resolve(locked_id)
             self.assertEqual((res["level"], res["source"], res["locked"]), ("ask", "locked", True))
 
         # Hand-edited config.json cannot bypass locks
@@ -149,6 +152,16 @@ class CatalogueAndPolicyTest(LevelsBase):
             pm.set_auto(on=["fix"])
         pm.set_auto(on=["fix"], by="owner")
         self.assertEqual(levels.level("fix-source"), "allowed")
+
+    def test_tightening_send_agent_also_tightens_a_looser_unstick_override(self):
+        levels.set_level("send-agent", "ask", product="acme-web", by="owner")
+        levels.set_level("unstick-feature", "allowed", product="acme-web", by="owner")
+        res = levels.set_level("send-agent", "off", product="acme-web")
+        self.assertIn("product acme-web (unstick-feature)", res["tightened"])
+        self.assertEqual(levels.resolve("unstick-feature", product="acme-web")["level"], "off")
+        levels.set_level("unstick-feature", "allowed", project="p2", by="owner")
+        res = levels.set_level("send-agent", "off", project="p2")
+        self.assertEqual(res["tightened"], ["project p2 (unstick-feature)"])
 
     def test_the_unstick_gate_is_never_looser_than_send_agent(self):
         levels.set_level("send-agent", "ask", product="acme-web", by="owner")
@@ -906,6 +919,15 @@ class UnattendedSendsAreGated(LevelsBase):
         self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
         self.assertEqual(serve.save_pm({"action": "proto-built", "project": "p1", "proto": "acme-proto"}), (200, {"ok": True}))
         self.assertEqual(store.protos()[0]["versions"][0]["status"], "built")
+        # 4. factory proto built is gated the same way
+        store.write("protos.json", [{
+            "id": "acme-proto2", "product": "acme-web", "feature": "Feat", "project": "p1",
+            "versions": [{"v": 1, "status": "validated", "date": store.iso(NOW)}],
+        }])
+        code, _, err = run_cli("proto", "built", "acme-proto2", "--pr", "42")
+        self.assertNotEqual(code, 0)
+        self.assertIn("mark-built requires approval", err)
+        self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
 
     def test_fixlane_no_base_does_not_consume_owner_approval(self):
         levels.set_level("send-agent", "ask", product="acme-web")

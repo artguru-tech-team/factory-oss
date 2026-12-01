@@ -1903,7 +1903,12 @@ def proto_show(a):
 
 
 def proto_built(a):
-    target = store.mark_proto_built(a.id, count(a.pr))
+    proto = store.find_proto(store.protos(), a.id)
+    if proto is None:
+        raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+    with levels.gate("mark-built", f"built:{a.id}", product=proto.get("product"), project=proto.get("project"),
+                     title=f"Mark {a.id} built", context=f"Mark prototype {a.id} as built (PR #{a.pr})."):
+        target = store.mark_proto_built(a.id, count(a.pr))
     return target, f"ok: {a.id} v{target['v']} built (PR #{a.pr})"
 
 
