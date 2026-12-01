@@ -548,16 +548,20 @@ def supervisor_data(now=None, warnings=None):
         is_open = rec["status"] in ("open", "escalated")
         if not is_open and (not seen or now - seen > supervisor.WINDOW):
             continue
-        kind = (rec.get("action") or {}).get("kind")
+        act = rec.get("action") or {}
+        kind = act.get("kind")
         used = sum(1 for t in rec["actions_at"] if (supervisor._parse(t) or now) > now - supervisor.WINDOW)
-        rows.append({"signature": rec.get("signature"), "severity": rec.get("severity"), "status": rec["status"],
-                     "title": rec.get("title"), "evidence": rec.get("evidence"), "check": rec.get("check"),
-                     "action": kind, "did": rec.get("did") or (rec.get("last_result") if live else rec.get("would")),
-                     "lastResult": rec.get("last_result"), "message": rec.get("message"), "messageState": rec.get("message_state"),
-                     # only dispatch, escalate, relaunch and fixlane-retry spend the budget (supervisor.perform); escalate/relaunch/fixlane-retry file/send once
-                     "used": min(used, supervisor.BUDGET if kind == "dispatch" else 1) if kind in ("dispatch", "escalate", "relaunch", "fixlane-retry") else None,
-                     "budget": {"dispatch": supervisor.BUDGET, "escalate": 1, "relaunch": 1, "fixlane-retry": 1}.get(kind),
-                     "first_seen": rec.get("first_seen"), "last_seen": rec.get("last_seen")})
+        row = {"signature": rec.get("signature"), "severity": rec.get("severity"), "status": rec["status"],
+               "title": rec.get("title"), "evidence": rec.get("evidence"), "check": rec.get("check"),
+               "action": kind, "did": rec.get("did") or (rec.get("last_result") if live else rec.get("would")),
+               "lastResult": rec.get("last_result"), "message": rec.get("message"), "messageState": rec.get("message_state"),
+               # only dispatch, escalate, relaunch and fixlane-retry spend the budget (supervisor.perform); escalate/relaunch/fixlane-retry file/send once
+               "used": min(used, supervisor.BUDGET if kind == "dispatch" else 1) if kind in ("dispatch", "escalate", "relaunch", "fixlane-retry") else None,
+               "budget": {"dispatch": supervisor.BUDGET, "escalate": 1, "relaunch": 1, "fixlane-retry": 1}.get(kind),
+               "first_seen": rec.get("first_seen"), "last_seen": rec.get("last_seen")}
+        if isinstance(act.get("thread"), str) and act["thread"]:
+            row["thread"] = act["thread"]
+        rows.append(row)
     rows.sort(key=lambda r: str(r["last_seen"] or ""), reverse=True)
     rows.sort(key=lambda r: (r["status"] not in ("open", "escalated"), r["severity"] != "crit"))
     return {"status": status, "minutes": minutes, "lastRun": last_run, "live": live, "configuredLive": configured_live, "findings": rows,

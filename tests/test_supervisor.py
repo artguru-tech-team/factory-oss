@@ -1382,5 +1382,167 @@ class SilenceAndLiveTest(Base):
             supervisor.set_live("yes")
 
 
+class PaperclipChecksTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.db = os.path.join(self.tmp.name, "statev2.sqlite")
+        make_fake_t3_db(self.db)
+        p = mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db})
+        p.start()
+        self.addCleanup(p.stop)
+        store.write("products.json", {
+            "acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/app"], "run_labels": []},
+        })
+        store.save_project({
+            "id": "acme-feat", "product": "acme", "kind": "build", "name": "Acme feat",
+            "prs": ["acme/app#42"], "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "Core", "total": 4, "merged": 0, "inPR": 1, "blocked": 0,
+                        "start": "2026-11-01", "due": "2026-11-30", "prs": [["acme/app#42", 1]]}],
+        })
+
+    def _seed_thread(self, tid, title, updated, created=None):
+        created = created or updated
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                (tid, "p1", title, store.iso(created), store.iso(updated), None, None, json.dumps({"lineage": {}})),
+            )
+
+    def _seed_run(self, tid, run_id, status, req, done=None):
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                (tid, run_id, status, store.iso(req), store.iso(done) if done else None,
+                 json.dumps({"modelSelection": {"model": "gemini-3.8-flash-high"}}), "antigravity"),
+            )
+
+    def _seed_msg(self, tid, role, text, at=NOW):
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_messages values (?,?,?,?)",
+                (tid, role, store.iso(at), json.dumps({"text": text})),
+            )
+
+    def test_done_claim_update_with_open_pr_raises_readonly_finding(self):
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW - timedelta(minutes=10)), "agent": "bd", "health": "onTrack",
+            "text": "unit 1 merged, PR #42",
+        })
+        with mock.patch.object(supervisor.sources, "prs_for", return_value={"acme/app#42": ["feat", "pass", "Open"]}):
+            dry = supervisor.run(live=False, now=NOW)
+            live = supervisor.run(live=True, now=NOW)
+        self.assertEqual(dry["findings"][0]["did"], "would record")
+        f = next(r for r in live["findings"] if r["signature"] == "done-claim:update:acme-feat:bd:42")
+        self.assertEqual((f["action"], f["did"]), ("record", "recorded"))
+        rec = supervisor.state()["findings"][f["signature"]]
+        self.assertIn("claims unit 1 merged, PR #42 is open", rec["title"])
+        self.assertIn("PR acme/app#42 is open", rec["evidence"])
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(self.ask.call_count, 0)
+        dash = build.supervisor_data(NOW, [])
+        row = next(r for r in dash["findings"] if r["signature"] == f["signature"])
+        self.assertIn("claims unit 1 merged, PR #42 is open", row["title"])
+
+    def test_done_claim_session_last_message_and_plan_count_mismatch(self):
+        self._seed_thread("t-sess", "acme-feat build", NOW - timedelta(minutes=5))
+        self._seed_run("t-sess", "r1", "completed", NOW - timedelta(minutes=20), NOW - timedelta(minutes=5))
+        self._seed_msg("t-sess", "assistant", "Shipped unit auth in PR #42.")
+        with store.lock():
+            store.set_thread_link("t-sess", "acme-feat")
+        with mock.patch.object(supervisor.sources, "prs_for", return_value={"acme/app#42": ["feat", "pass", "Open"]}):
+            out = supervisor.run(live=True, now=NOW)
+        rec = supervisor.state()["findings"]["done-claim:session:t-sess:42"]
+        self.assertIn("claims unit auth shipped, PR #42 is open", rec["title"])
+        self.assertIn("t-sess", rec["evidence"])
+        self.assertEqual(relay.load_outbox(), [])
+
+        # PR is merged in cache, but update claims 3 units merged when plan only has 1 merged
+        store.write("prs-merged.json", {"acme/app#42": ["feat", "pass", "Merged"]})
+        store.save_project({
+            "id": "acme-feat", "product": "acme", "kind": "build", "name": "Acme feat",
+            "prs": ["acme/app#42"], "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "Core", "total": 4, "merged": 1, "inPR": 0, "blocked": 0,
+                        "start": "2026-11-01", "due": "2026-11-30", "prs": [["acme/app#42", 1]]}],
+        })
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW), "agent": "bd", "health": "onTrack", "text": "3 units merged",
+        })
+        out2 = supervisor.run(live=True, now=NOW)
+        sigs = {r["signature"] for r in out2["findings"]}
+        self.assertIn("done-claim:update:acme-feat:bd:plan", sigs)
+        self.assertIn("plan shows 1 merged", supervisor.state()["findings"]["done-claim:update:acme-feat:bd:plan"]["evidence"])
+
+    def test_done_claim_with_merged_pr_and_matching_plan_has_no_false_positive(self):
+        store.write("prs-merged.json", {"acme/app#42": ["feat", "pass", "Merged"]})
+        store.save_project({
+            "id": "acme-feat", "product": "acme", "kind": "build", "name": "Acme feat",
+            "prs": ["acme/app#42"], "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "Core", "total": 4, "merged": 1, "inPR": 0, "blocked": 0,
+                        "start": "2026-11-01", "due": "2026-11-30", "prs": [["acme/app#42", 1]]}],
+        })
+        store.append_line("updates/acme-feat.jsonl", {
+            "at": store.iso(NOW - timedelta(minutes=5)), "agent": "bd", "health": "onTrack",
+            "text": "unit 1 merged, PR #42",
+        })
+        self._seed_thread("t-ok", "acme-feat work", NOW - timedelta(minutes=5))
+        self._seed_run("t-ok", "r1", "completed", NOW - timedelta(minutes=20), NOW - timedelta(minutes=5))
+        self._seed_msg("t-ok", "assistant", "Done. Opened PR #42 for review; PR #42 is not merged yet.")
+        with mock.patch.object(supervisor.sources, "prs_for") as mock_prs:
+            out = supervisor.run(live=True, now=NOW)
+        mock_prs.assert_not_called()
+        self.assertEqual([f for f in out["findings"] if f["signature"].startswith("done-claim:")], [])
+
+    def test_stuck_session_silent_45min_in_turn_raises_finding_with_link_and_recommendation(self):
+        with open(os.path.join(self.tmp.name, "environment-id"), "w", encoding="utf-8") as f:
+            f.write("env-123\n")
+        self._seed_thread("t-stuck", "acme-feat builder", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-stuck", "r1", "running", NOW - timedelta(minutes=60))
+        self._seed_msg("t-stuck", "user", "Build unit 2", at=NOW - timedelta(minutes=60))
+
+        # Distinct from t3.SILENT (2h): t3.agents still shows it as running at 50 min, while supervisor flags it stuck
+        with t3.connect(self.db) as con:
+            t3_rows, _ = t3.agents(store.products(), store.projects(), now=NOW, con=con)
+        self.assertEqual(t3_rows[0]["state"], "running")
+
+        dry = supervisor.run(live=False, now=NOW)
+        live = supervisor.run(live=True, now=NOW)
+        self.assertEqual(next(f for f in dry["findings"] if f["signature"] == "agent:t-stuck:stuck")["did"], "would record")
+        f = next(r for r in live["findings"] if r["signature"] == "agent:t-stuck:stuck")
+        self.assertEqual((f["action"], f["did"]), ("record", "recorded"))
+        rec = supervisor.state()["findings"]["agent:t-stuck:stuck"]
+        self.assertIn("https://app.t3.codes/threads/env-123/t-stuck", rec["evidence"])
+        self.assertIn("relaunch on another account", rec["evidence"])
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(self.ask.call_count, 0)
+        dash = build.supervisor_data(NOW, [])
+        row = next(r for r in dash["findings"] if r["signature"] == "agent:t-stuck:stuck")
+        self.assertEqual(row["thread"], "t-stuck")
+        self.assertIn("relaunch on another account", row["evidence"])
+
+    def test_stuck_session_long_tool_call_still_writing_output_has_no_false_positive(self):
+        # Run started 60 min ago and thread.updated_at is 50 min ago, but tool call / provider session wrote output 5 min ago
+        self._seed_thread("t-tool", "long test run", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-tool", "r1", "running", NOW - timedelta(minutes=60))
+        self._seed_thread("t-prov", "long build", NOW - timedelta(minutes=50), created=NOW - timedelta(minutes=60))
+        self._seed_run("t-prov", "r2", "running", NOW - timedelta(minutes=60))
+        self._seed_thread("t-wait", "asking user", NOW - timedelta(minutes=60), created=NOW - timedelta(minutes=70))
+        self._seed_run("t-wait", "r3", "running", NOW - timedelta(minutes=70))
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                ("t-tool", "r1", 1, "tool_call", "running",
+                 json.dumps({"tool": "bash", "updatedAt": store.iso(NOW - timedelta(minutes=5))})),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
+                ("t-prov", "gemini-3.8-flash-high", "antigravity", store.iso(NOW - timedelta(minutes=4))),
+            )
+            con.execute("insert into orchestration_v2_projection_runtime_requests values (?,?)", ("t-wait", "pending"))
+
+        out = supervisor.run(live=True, now=NOW)
+        stuck = [f for f in out["findings"] if f["signature"].endswith(":stuck")]
+        self.assertEqual(stuck, [])
+
+
 if __name__ == "__main__":
     unittest.main()
