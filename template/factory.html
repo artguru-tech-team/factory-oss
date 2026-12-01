@@ -7176,9 +7176,12 @@ function pmTalkConfirmPanel(mk){
     c.loading?`<div class="e">Loading the message…</div>`:prevText?`<pre>${esc(prevText)}</pre><div class="e">${esc(note)}</div>`:""
   }<div class="pm-acts">${prevText||(!c.loading&&!c.error)?`<button class="btn primary" type="button" data-pm-talk-confirm ${busy||c.loading?"disabled":""}>Send</button>`:""}<button class="btn" type="button" data-pm-talk-cancel ${busy?"disabled":""}>Cancel</button></div></div>`;
 }
+let pmTalkModalOn=false;
 function pmTalkSyncModal(){
   const on=pmTalkBig&&route.view==="pm"&&pmTab==="brief"&&!!document.querySelector("[data-pm-talk]");
   if(!on&&pmTalkBig)pmTalkBig=false;
+  if(on===pmTalkModalOn&&!on)return;  // nothing to undo: leave the DOM alone
+  pmTalkModalOn=on;
   for(const s of ["#side",".topbar","#bottombar"]){
     const el=$(s);if(el){if(on)el.setAttribute("inert","");else el.removeAttribute("inert")}
   }
