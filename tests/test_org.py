@@ -231,6 +231,7 @@ class OrgDataTest(unittest.TestCase):
             ({"task": "Prototype checkout trust score"}, "prototyper"),
             ({"task": "acme/feat/cards-proto"}, "prototyper"),
             ({"task": "Triage intake #19"}, "triage-session"),
+            ({"task": "Factory triage of issue 12"}, "triage-session"),
             ({"task": "acme/chore/intake-triage-0101"}, "triage-session"),
             # false positives that stay builder
             ({"task": "acme/feat/live-swipe review fixes r2"}, "builder"),

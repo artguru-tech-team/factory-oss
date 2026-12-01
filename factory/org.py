@@ -261,7 +261,6 @@ _REVIEW_WORDS = re.compile(
     r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[- ])(?<!deploy[- ])verif(?:y|ication)|audit|coupling|spec compliance)(?![a-z])"
     r"|adversarial|prd-verify"
 )
-_TRIAGE_TITLE = re.compile(r"(?:^|(?<![a-z])intake[- ])triage(?![a-z])")
 _BUILD_START = re.compile(r"(?:build|implement|add|create|wire|refactor)(?![a-z])")
 
 
@@ -288,8 +287,8 @@ def session_role(session):
     without starting with a review word ("live-swipe review fixes r2") is a builder;
     then `simplif` -> simplifier, a review word (review/reviewer/reviews, lens,
     verify/verification, audit, coupling, spec compliance, adversarial, prd-verify) ->
-    reviewer, `proto`/`prototype` -> prototyper, `triage` at the start or as
-    `intake triage` (when not starting with a build verb) -> triage session. A title
+    reviewer, `proto`/`prototype` -> prototyper, `triage` (unless the title starts
+    with a build verb: "Build C3 triage module" is a builder) -> triage session. A title
     that names no role falls back to the session's branch, then to builder.
     """
     if not isinstance(session, dict):
@@ -305,7 +304,7 @@ def session_role(session):
         return "reviewer"
     if _PROTO_WORD.search(title):
         return "prototyper"
-    if not _BUILD_START.match(title) and _TRIAGE_TITLE.search(title):
+    if not _BUILD_START.match(title) and re.search(r"(?<![a-z])triage(?![a-z])", title):
         return "triage-session"
     return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
 
