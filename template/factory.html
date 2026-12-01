@@ -3774,8 +3774,48 @@ const SV_HEALTH={onTrack:["on track","var(--green)"],atRisk:["at risk","var(--or
 const SV_SEV={crit:"var(--red)",warn:"var(--orange)"};
 const SV_STATUS={escalated:"escalated",resolved:"resolved",muted:"muted",false_alarm:"false alarm"};
 const svOpen=new Set();
+let svLoaded=false, svLoading=false, svBusy=false, svSeq=0;
 const svBar=(pct,warn,crit,lbl="")=>{pct=Number(pct);const c=pct>=crit?"var(--red)":pct>=warn?"var(--orange)":"var(--green)";return `<div class="bar" style="min-width:90px;flex:0 0 120px" ${Tf(`${lbl||"Usage"}: ${pct}% (warn >=${warn}%, crit >=${crit}%).`)}><i style="width:${Math.min(100,pct)}%;background:${c}"></i></div><span style="color:${c}" class="mono" ${Tf(`Current usage vs thresholds (${warn}% warn / ${crit}% crit).`)}>${pct}%</span>`};
 const svWhen=t=>typeof t==="string"&&t?(t.slice(0,10)===new Date().toISOString().slice(0,10)?hm(t):t.slice(5,10)+" "+hm(t))+" UTC":"-";
+const svOnView=()=>(route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs";
+const svRender=()=>{if(svOnView())render();};
+const svSkeleton=()=>`<div class="skel-box" role="status" aria-label="Loading supervisor"><div class="skel-bar" style="height:18px;width:45%"></div><div class="skel-bar" style="height:64px;margin-top:14px"></div></div>`;
+const svSilencedCount=sv=>{const sn=sv&&sv.snapshot;if(!sn)return 0;const s=new Set();for(const j of sn.jobs||[])if(j.silenced)s.add(String(j.name||"").replace(/\.log$/,""));for(const r of sn.runs||[])if(r.silenced)s.add(String(r.name||""));return s.size;};
+const svSilencedBadge=(n,what)=>n?` <span class="badge" style="color:var(--fog)" ${Tf(`${n} ${what||("silenced job"+(n===1?"":"s"))} (checks paused via factory supervisor silence until --off).`)}>${n} silenced</span>`:"";
+
+function loadSupervisorFromServer(){
+  svLoaded=true;if(svBusy)return;
+  const seq=++svSeq;svLoading=!DATA.supervisor;svRender();
+  fetch("api/supervisor"+Q)
+    .then(r=>r.json().catch(()=>({})).then(b=>({ok:r.ok,b})))
+    .then(({ok,b})=>{
+      if(seq!==svSeq)return;
+      svLoading=false;
+      if(ok&&b&&typeof b==="object"&&("findings" in b))DATA.supervisor=b;
+      svRender();
+    })
+    .catch(()=>{if(seq!==svSeq)return;svLoading=false;svRender();});
+}
+
+function svToggleLive(el){
+  if(svBusy){el.checked=!el.checked;return;}
+  const on=el.checked;
+  if(on&&!confirm("Switch supervisor to Live? Actions will send real messages, relaunch agents, and file inbox items.")){
+    el.checked=false;
+    return;
+  }
+  svBusy=true;svSeq++;render();
+  fetch("api/supervisor"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({live:on}),signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined})
+    .then(r=>r.json().catch(()=>({})).then(b=>{
+      if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
+      DATA.supervisor=b;svBusy=false;render();
+      toast(on?"Supervisor live: actions are sent":"Supervisor dry run: nothing is sent");
+    }))
+    .catch(err=>{
+      svBusy=false;render();
+      toast("Not saved: "+(err.message||"error"));
+    });
+}
 
 function svCard(f){
   const open=svOpen.has(f.signature),active=["open","escalated"].includes(f.status);
@@ -3796,6 +3836,7 @@ factory supervise false-alarm ${shSig}</pre></div>`:"";
 }
 
 function viewSupervisorTab(){
+  if(svLoading)return svSkeleton();
   const sv=DATA.supervisor||{};
   const stop=(t,b)=>`<div class="banner stop" role="status" style="margin:16px 0"><div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>${t}</div><p class="fog" style="font-size:13px;margin:0">${b}</p></div>`;
   if(sv.error)return stop("Could not read the supervisor",`Fix or restore <span class="mono">supervisor.json</span> in the factory home. <span class="mono">${esc(sv.error)}</span>`);
@@ -3807,10 +3848,10 @@ function viewSupervisorTab(){
   const banner=sv.status==="dead"?stop("Supervisor is dead",`It has not run for ${sv.minutes!=null?sv.minutes+" min":"over an hour"}. Nothing is watching the factory and everything below is stale. Check the cron line and the supervise log.`)
     :sv.status==="late"?`<div class="banner warn" role="status" style="margin:16px 0">Supervisor is late: last run ${esc(sv.minutes)} min ago, expected every 30 min. It is declared dead at 60 min. Check the cron line.</div>`
     :sv.status==="degraded"?`<div class="banner warn" role="status" style="margin:16px 0">Supervisor is degraded: an action has failed 3 runs in a row, so a finding is not reaching anyone. See <span class="mono">factory supervise list</span>.</div>`:"";
+  const isLive=sv.configuredLive!=null?Boolean(sv.configuredLive):Boolean(sv.live);
   const head=`<div class="box" style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:16px 0 16px"><span style="display:flex;align-items:center;gap:6px;font-weight:510;color:var(--paper)" ${Tf("Supervisor cron health: alive <=35 min, late >35 min, dead >60 min.")}><i class="dot ${dot}"></i>${esc(String(sv.status).toUpperCase())}</span>
-    <span class="fog">last run <b style="color:var(--paper);font-weight:510" ${Tf("Time when the supervisor last finished running (UTC).")}>${hm(sv.lastRun)} UTC</b>${ago_}</span>${next} ${measuredLbl("supervisor.json")}
-    <span style="margin-left:auto" class="badge" ${Tf("Whether supervisor dispatches real notifications or only logs dry-run output.")}>${sv.live?"Live: actions are sent":"Dry run: nothing is sent, shows 'would do'"}</span>
-    ${sv.live?"":`<span class="fog" style="font-size:12px;flex-basis:100%">Turn it on with <span class="mono">factory config set supervisor.live true</span></span>`}</div>`;
+    <span class="fog">last run <b style="color:var(--paper);font-weight:510" ${Tf("Time when the supervisor last finished running (UTC).")}>${hm(sv.lastRun)} UTC</b>${ago_}</span>${next}${svSilencedBadge(svSilencedCount(sv))} ${measuredLbl("supervisor.json")}
+    <div style="margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap"><label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:var(--paper)" ${Tf("Switch supervisor between dry run and live mode.")}><input type="checkbox" class="toggle" ${isLive?"checked":""} ${svBusy?"disabled":""} data-sv-live aria-label="Live mode"><span>Live</span></label><span class="badge" style="color:${isLive?"var(--green)":"var(--orange)"}" ${Tf("Whether supervisor dispatches real notifications or only logs dry-run output.")}>${isLive?"Live: actions are sent":"Dry run: nothing is sent, shows 'would do'"}</span></div></div>`;
   const fs=sv.findings||[],nOpen=fs.filter(f=>["open","escalated"].includes(f.status)).length;
   const caught=`<h2>Caught today <span class="badge" ${Tf("Findings currently open or escalated.")}>${nOpen} open</span> <span class="badge" ${Tf("All findings logged by the supervisor today.")}>${fs.length} total</span></h2>`+(fs.length?fs.map(svCard).join(""):`<div class="box" style="text-align:center;padding:36px 16px"><b style="color:var(--green)">All clear.</b><div class="fog" style="margin-top:4px">Plans match facts, every job on time.</div></div>`);
   const sn=sv.snapshot;
@@ -7668,8 +7709,16 @@ function svJobsTables(sv){
   const sn=sv.snapshot;
   if(!sn)return "";
   const asOf=sn.at?` <span class="fog" style="font-size:12px;font-weight:400" ${Tf("Timestamp of supervisor facts snapshot (UTC).")}>as of ${esc(svWhen(sn.at))}</span>`:"";
-  const jobs=(sn.jobs||[]).length?`<h2>Job heartbeats${asOf} ${measuredLbl("supervisor.json heartbeats")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Max age</th><th>Last write</th><th>Status</th></tr></thead><tbody>${sn.jobs.map(j=>`<tr><td class="mono">${esc(j.name)}</td><td ${Tf("Maximum allowed age before job is marked late.")}>${esc(j.max_min)} min</td><td ${Tf("Timestamp of the job's last output file write (UTC).")}>${j.last?esc(svWhen(j.last))+" ("+ago(j.last)+" ago)":"never"}</td><td style="color:${j.stale?"var(--orange)":"var(--green)"}" ${Tf(j.stale?"Last heartbeat exceeded max age.":"Heartbeat within max age.")}><b>${j.stale?"late":"ok"}</b></td></tr>`).join("")}</tbody></table></div>`:"";
-  const runs=(sn.runs||[]).length?`<h2>Job runs${asOf} ${measuredLbl("jobs.json via factory job run")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Window</th><th>Last end</th><th>Exit</th><th>Fails in a row</th><th>Status</th><th>Heartbeat</th></tr></thead><tbody>${sn.runs.map(j=>{const st=j.failing?["failing","var(--red)"]:j.late?["late","var(--orange)"]:["ok","var(--green)"];return `<tr><td class="mono">${esc(j.name)}</td><td ${Tf("Expected interval window for cron completion.")}>${j.window?esc(j.window)+" min":"—"}</td><td ${Tf("Timestamp when the last wrapped run finished.")}>${j.ended?esc(svWhen(j.ended))+" ("+ago(j.ended)+" ago)":"never ended"}</td><td ${Tf("Process exit code of the last run (0 = success).")}>${j.exit==null?"—":esc(j.exit)}</td><td${j.failing?' style="color:var(--red)"':""} ${Tf("Consecutive non-zero exits; 3 triggers degraded/failing.")}>${esc(j.fails)}</td><td style="color:${st[1]}" ${Tf(j.failing?"Failed 3+ consecutive runs.":j.late?"Last finished run older than expected window.":"Completed within window with exit 0.")}><b>${st[0]}</b></td><td class="mono" ${Tf("Pings Uptime Kuma after each run. Turn on: factory secret set uptime-push-"+j.name+" and factory config set uptime.url <Kuma base URL>")}>${j.heartbeat?"on":"off"}</td></tr>`}).join("")}</tbody></table><div class="fog" style="font-size:12px;padding:8px 12px">From <span class="mono">jobs.json</span>: cron lines wrapped with <span class="mono">factory job run</span> record every start, end and exit code. The supervisor raises a finding when one is late or failed 3 times in a row.</div></div>`:"";
+  const statusCell=(j,label,col,defaultTip)=>{
+    const since=j.silenced_at?` since ${svWhen(j.silenced_at)}`:"";
+    const tip=j.silenced?("silenced"+since+(j.silenced_why?": "+j.silenced_why:since?"":": supervisor checks paused for this job.")):defaultTip;
+    const why=j.silenced&&j.silenced_why?` <span class="fog">${esc(j.silenced_why)}</span>`:"";
+    return `<td style="color:${j.silenced?"var(--fog)":col}" ${Tf(tip)}><b>${j.silenced?"silenced":label}</b>${why}</td>`;
+  };
+  const hbSil=(sn.jobs||[]).filter(j=>j.silenced).length;
+  const runSil=(sn.runs||[]).filter(j=>j.silenced).length;
+  const jobs=(sn.jobs||[]).length?`<h2>Job heartbeats${asOf}${svSilencedBadge(hbSil,"silenced job heartbeat"+(hbSil===1?"":"s"))} ${measuredLbl("supervisor.json heartbeats")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Max age</th><th>Last write</th><th>Status</th></tr></thead><tbody>${sn.jobs.map(j=>`<tr><td class="mono">${esc(j.name)}</td><td ${Tf("Maximum allowed age before job is marked late.")}>${esc(j.max_min)} min</td><td ${Tf("Timestamp of the job's last output file write (UTC).")}>${j.last?esc(svWhen(j.last))+" ("+ago(j.last)+" ago)":"never"}</td>${statusCell(j,j.stale?"late":"ok",j.stale?"var(--orange)":"var(--green)",j.stale?"Last heartbeat exceeded max age.":"Heartbeat within max age.")}</tr>`).join("")}</tbody></table></div>`:"";
+  const runs=(sn.runs||[]).length?`<h2>Job runs${asOf}${svSilencedBadge(runSil)} ${measuredLbl("jobs.json via factory job run")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Window</th><th>Last end</th><th>Exit</th><th>Fails in a row</th><th>Status</th><th>Heartbeat</th></tr></thead><tbody>${sn.runs.map(j=>`<tr><td class="mono">${esc(j.name)}</td><td ${Tf("Expected interval window for cron completion.")}>${j.window?esc(j.window)+" min":"—"}</td><td ${Tf("Timestamp when the last wrapped run finished.")}>${j.ended?esc(svWhen(j.ended))+" ("+ago(j.ended)+" ago)":"never ended"}</td><td ${Tf("Process exit code of the last run (0 = success).")}>${j.exit==null?"—":esc(j.exit)}</td><td${j.failing?' style="color:var(--red)"':""} ${Tf("Consecutive non-zero exits; 3 triggers degraded/failing.")}>${esc(j.fails)}</td>${statusCell(j,j.failing?"failing":j.late?"late":"ok",j.failing?"var(--red)":j.late?"var(--orange)":"var(--green)",j.failing?"Failed 3+ consecutive runs.":j.late?"Last finished run older than expected window.":"Completed within window with exit 0.")}<td class="mono" ${Tf("Pings Uptime Kuma after each run. Turn on: factory secret set uptime-push-"+j.name+" and factory config set uptime.url <Kuma base URL>")}>${j.heartbeat?"on":"off"}</td></tr>`).join("")}</tbody></table><div class="fog" style="font-size:12px;padding:8px 12px">From <span class="mono">jobs.json</span>: cron lines wrapped with <span class="mono">factory job run</span> record every start, end and exit code. The supervisor raises a finding when one is late or failed 3 times in a row.</div></div>`:"";
   return jobs+runs;
 }
 function viewJobs(){
@@ -7691,6 +7740,7 @@ function viewJobs(){
       </div>
     </div>`;
   }
+  if(svLoading)return digestRow+svSkeleton();
   const sv=DATA.supervisor||{};
   if(sv.error)return digestRow+`<div class="banner stop" role="status" style="margin:16px 0"><div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read the supervisor</div><p class="fog" style="font-size:13px;margin:0">Fix or restore <span class="mono">supervisor.json</span> in the factory home. <span class="mono">${esc(sv.error)}</span></p></div>`;
   if(!sv.lastRun)return digestRow+`<div class="banner warn" role="status" style="margin:16px 0">The supervisor has not run yet, so no job heartbeat is recorded. Install the cron line from <span class="mono">deploy/crontab.txt</span>, then check <a href="#/${route.product}/agents/supervisor" style="text-decoration:underline;text-underline-offset:3px">Agents > Supervisor</a>.</div>`;
@@ -7969,6 +8019,7 @@ function render(){
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
   if(route.view==="automation"&&autoTab==="develop-queue"&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
   if(route.view==="automation"&&autoTab==="release-comms"&&!commsLoaded){commsLoaded=true;loadCommsFromServer();}
+  if(((route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs")&&!svLoaded){svLoaded=true;loadSupervisorFromServer();}
 }
 const apGoalDirty=()=>{
   const dw=$("#apDrawer");if(!dw||!dw.open)return false;
@@ -8352,6 +8403,7 @@ document.addEventListener("change",e=>{
   if(e.target.matches("[data-ap-ev],#apEditEvery,#apEditWorkers"))apRefreshPreview();
   const bf=e.target.closest("[data-bfilter]");if(bf){boardFilters[bf.dataset.bfilter]=bf.value;render();return}
   if(e.target.closest("[data-bautopromote]")){boardToggleAutoPromote(e.target.checked);return}
+  const svl=e.target.closest("[data-sv-live]");if(svl){svToggleLive(svl);return}
 });
 document.addEventListener("input",e=>{
   if(e.target.id==="apAddGoal"||e.target.id==="apEditGoal"){

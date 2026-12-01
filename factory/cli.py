@@ -2142,6 +2142,13 @@ def supervise_false_alarm(a):
     return {"signature": a.signature}, f"ok: {a.signature} ignored until its evidence changes"
 
 
+def supervise_silence(a):
+    rec = jobs.silence(a.job, why=a.why, off=a.off)
+    if a.off:
+        return {"job": a.job, "silenced": False}, f"ok: {a.job} unsilenced"
+    return {"job": a.job, "silenced": True, "why": rec["silenced_why"]}, f"ok: {a.job} silenced ({rec['silenced_why']})"
+
+
 # ---------- jobs (scheduled-job run records) ----------
 
 def job_run(a):
@@ -2165,7 +2172,8 @@ def job_list(a):
     return {"runs": rows}, "\n".join(
         f"{r['name']}\t{str(r['window']) + ' min' if r['window'] else 'no window'}\t"
         f"{r['ended'] or 'never ran'}\texit {r['exit']}\t{r['fails']} fail(s)\t"
-        f"{'late' if r['late'] else 'failing' if r['fails'] >= jobs.FAILS_MAX else 'ok'}" for r in rows) or "no jobs recorded yet"
+        f"{'silenced' + (' (' + r['silenced_why'] + ')' if r.get('silenced_why') else '') if r.get('silenced') else 'late' if r['late'] else 'failing' if r['fails'] >= jobs.FAILS_MAX else 'ok'}"
+        for r in rows) or "no jobs recorded yet"
 
 
 # ---------- board ----------
@@ -3338,7 +3346,7 @@ def parser():
     p = cmd(g, "sync", roadmap_sync, "sync roadmap from Notion database", write=True)
     p.add_argument("product", nargs="?", help="product key (default: all with Notion configured)")
 
-    sv = sub.add_parser("supervise", parents=[common], help="compare plans and self-reports with the facts (every 30 min)")
+    sv = sub.add_parser("supervise", aliases=["supervisor"], parents=[common], help="compare plans and self-reports with the facts (every 30 min)")
     sv.set_defaults(fn=supervise_run, sub=None, cmdname="supervise")  # cron job: logs finding.* events itself
     sv.add_argument("--dry-run", action="store_true", help="store findings, send nothing (the default unless supervisor.live)")
     sv.add_argument("--live", action="store_true", help="act on findings even when supervisor.live is unset")
@@ -3350,6 +3358,10 @@ def parser():
     p.add_argument("--hours", type=int, default=24)
     p = cmd(g, "false-alarm", supervise_false_alarm, "ignore a finding until its evidence changes", write=True)
     p.add_argument("signature")
+    p = cmd(g, "silence", supervise_silence, "silence a job so the supervisor raises no finding for it", write=True)
+    p.add_argument("job", help="job id (a-z, 0-9, '-')")
+    p.add_argument("--why", help="reason for silencing (e.g. moving to trigger.dev, not yet armed)")
+    p.add_argument("--off", action="store_true", help="clear the silence on this job")
 
     g = group("job", "scheduled-job run records: the start, end and exit of each wrapped cron job")
     p = cmd(g, "run", job_run, "record a run around a command and pass its exit code through (the cron wrapper)")

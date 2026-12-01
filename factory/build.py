@@ -12,7 +12,7 @@ import sys
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, jobs, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -478,7 +478,14 @@ def roadmap_data(projects, agents, today, warnings):
         "error": None,
     }
 
-def _sv_snapshot(sn):
+def _with_silence(row, silenced, why=None, at=None):
+    """Overlay live silence state on a snapshot row, or clear stale silence flags."""
+    if silenced or "silenced" in row:
+        return {**row, "silenced": bool(silenced), "silenced_why": why if silenced else None, "silenced_at": at if silenced else None}
+    return row
+
+
+def _sv_snapshot(sn, now=None):
     """The facts snapshot if it has the shape the page reads, else None (a bad file must not break the tab)."""
     if not isinstance(sn, dict):
         return None
@@ -489,22 +496,52 @@ def _sv_snapshot(sn):
             and num(vps.get("disk_pct")) and num(vps.get("mem_pct"))
             and isinstance(vps.get("thresholds", {}), dict) and all(num(v) for v in vps.get("thresholds", {}).values())):
         return None
-    return sn
+    job_runs = jobs.load()
+    has_silenced = any(jobs.is_silenced(r) for r in job_runs.values())
+    if not has_silenced and not any(r.get("silenced") for r in sn.get("jobs") or ()) and not any(r.get("silenced") for r in sn.get("runs") or ()):
+        return sn
+    out = dict(sn)
+    if sn.get("jobs"):
+        out["jobs"] = [
+            _with_silence(r, *supervisor._job_silence(r.get("name"), job_runs))
+            for r in sn["jobs"]
+        ]
+    if isinstance(sn.get("runs"), list):
+        seen = set()
+        new_runs = []
+        for r in sn["runs"]:
+            name = r.get("name")
+            if isinstance(name, str):
+                seen.add(name)
+            rec = job_runs.get(name)
+            if rec is not None:
+                new_runs.append(_with_silence(r, jobs.is_silenced(rec), jobs.silenced_why(rec), jobs.silenced_at(rec)))
+            elif r.get("silenced") and not r.get("runs") and r.get("ended") is None and r.get("every") is None:
+                continue  # synthetic never-run row existed only while silenced; --off removed its empty record
+            else:
+                new_runs.append(_with_silence(r, False))
+        extra = {k: v for k, v in job_runs.items() if k not in seen and jobs.is_silenced(v)}
+        if extra:
+            new_runs.extend(jobs.snapshot(release._now_utc(now), recs=extra))
+        out["runs"] = new_runs
+    return out
 
 
-def supervisor_data(now, warnings):
+def supervisor_data(now=None, warnings=None):
     """The supervisor's last run for the Automation tab: heartbeat, the findings worth showing
     (open first, crit first, then newest; closed ones only for 24 h) and the facts snapshot."""
     now = release._now_utc(now)
+    warnings = [] if warnings is None else warnings
     try:
         st = supervisor.state()
     except FactoryError as e:
         warnings.append(f"supervisor.json: {e}")
-        return {"status": "dead", "minutes": None, "lastRun": None, "live": False, "findings": [], "snapshot": None, "error": str(e)}
+        return {"status": "dead", "minutes": None, "lastRun": None, "live": False, "configuredLive": False, "findings": [], "snapshot": None, "error": str(e)}
     status, minutes = supervisor.heartbeat(now)
     parsed = supervisor._parse(st.get("last_run"))
     last_run = store.iso(parsed) if parsed else None  # normalised: the page parses it with Date
-    live = st["live"] if isinstance(st.get("live"), bool) else supervisor.is_live()  # the mode of the run the cards show
+    configured_live = supervisor.is_live()
+    live = st["live"] if isinstance(st.get("live"), bool) else configured_live  # the mode of the run the cards show
     rows = []
     for rec in st["findings"].values():
         seen = supervisor._parse(rec.get("last_seen"))
@@ -523,8 +560,8 @@ def supervisor_data(now, warnings):
                      "first_seen": rec.get("first_seen"), "last_seen": rec.get("last_seen")})
     rows.sort(key=lambda r: str(r["last_seen"] or ""), reverse=True)
     rows.sort(key=lambda r: (r["status"] not in ("open", "escalated"), r["severity"] != "crit"))
-    return {"status": status, "minutes": minutes, "lastRun": last_run, "live": live, "findings": rows,
-            "snapshot": _sv_snapshot(st.get("snapshot")), "error": None}
+    return {"status": status, "minutes": minutes, "lastRun": last_run, "live": live, "configuredLive": configured_live, "findings": rows,
+            "snapshot": _sv_snapshot(st.get("snapshot"), now=now), "error": None}
 
 
 def digest_data(now, warnings):

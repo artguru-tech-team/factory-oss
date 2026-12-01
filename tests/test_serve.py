@@ -14,7 +14,7 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, release, serve, store
+from factory import access_jwt, build, cli, comms, config, release, serve, store, supervisor
 
 
 class ServerTest(unittest.TestCase):
@@ -512,6 +512,39 @@ class ServerTest(unittest.TestCase):
         rel["journal"] += [ev("started", 0.5), ev("held", 0.4)]
         release.save_release(rel)
         self.assertIsNotNone(json.loads(self.req("/api/release" + k)[1])["products"]["web"]["inFlightSince"], "held after started is still in flight")
+
+    def test_supervisor_api(self):
+        k = "?k=" + self.key
+        # Auth & CSRF / Content-Type gates
+        self.assertEqual(self.req("/api/supervisor")[0], 403)
+        self.assertEqual(self.req("/api/supervisor", {"live": True})[0], 403)
+        self.assertEqual(self.req("/api/supervisor" + k, {"live": True}, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.req("/api/supervisor" + k, raw=b'{"live":true}', headers={"Content-Type": "text/plain"})[0], 415)
+
+        # GET returns valid supervisor data (dead when never run, configuredLive False)
+        code, out = self.req("/api/supervisor" + k)
+        body = json.loads(out)
+        self.assertEqual((code, body["status"], body["configuredLive"], body["findings"]), (200, "dead", False, []))
+
+        # Input validation: 400
+        for bad in ("not a dict", {}, {"live": "true"}, {"live": 1}, {"live": None}):
+            self.assertEqual(self.req("/api/supervisor" + k, bad)[0], 400, bad)
+
+        # Seed a supervisor run in dry-run mode, then toggle live on and off via POST /api/supervisor
+        now = datetime.now(timezone.utc)
+        iso = lambda dt: dt.strftime("%Y-%m-%dT%H:%M:%SZ")
+        store.write(supervisor.REL, {"last_run": iso(now - timedelta(minutes=5)), "live": False, "findings": {}})
+
+        code, out = self.req("/api/supervisor" + k, {"live": True})
+        body = json.loads(out)
+        self.assertEqual((code, body["configuredLive"], supervisor.is_live()), (200, True, True))
+        self.assertEqual(config.get("supervisor.live"), True)
+        self.assertEqual(json.loads(self.req("/api/supervisor" + k)[1])["configuredLive"], True)
+
+        code, out = self.req("/api/supervisor" + k, {"live": False})
+        body = json.loads(out)
+        self.assertEqual((code, body["configuredLive"], supervisor.is_live()), (200, False, False))
+        self.assertEqual(config.get("supervisor.live"), False)
 
     def test_comms_api(self):
         k = "?k=" + self.key
