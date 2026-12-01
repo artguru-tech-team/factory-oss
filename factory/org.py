@@ -262,6 +262,7 @@ _REVIEW_WORDS = re.compile(
     r"|coupling|spec compliance)(?![a-z])|adversarial|prd-verify"
 )
 # the titles `factory pm send-agent` gives builder threads, whatever the project slug says
+_ROLE_LABEL = re.compile(r"(simplif\w*|review\w*|audit\w*|triage|proto\w*|verif\w*)\s*:")
 _FACTORY_BUILD = re.compile(r"next unit on |get .+ back on track|unstick ")
 # a title that starts (after an optional "C3:" label) with a build verb is a builder, whatever it names
 _BUILD_START = re.compile(
@@ -301,6 +302,10 @@ def session_role(session):
     title = (str(session.get("task") or "").strip() or str(session.get("title") or "").strip()).lower()
     if (r := _role_of_branch(title)) is not None:
         return r
+    if (m := _ROLE_LABEL.match(title)):  # "Simplify: fix x", "Triage: build failure": the label names the role
+        w = m.group(1)
+        return ("simplifier" if w.startswith("simplif") else "prototyper" if w.startswith("proto")
+                else "triage-session" if w == "triage" else "reviewer")
     if _FACTORY_BUILD.match(title):  # a project slug in the title is not a role: the branch decides
         return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
     if _BUILD_START.match(title):  # "Build prototype x", "Add audit log viewer", "Address review comments"
