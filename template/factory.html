@@ -2602,7 +2602,7 @@ function viewProject(id){
   } else if(p.kind==="loop"){
     main=`<div class="box"><h2 ${Tf("Tracked metric for this optimization loop.")}>${esc(p.metric)} <span class="ct">best kept per run</span>${measuredLbl("loop experiment log")}</h2>${loopChart(p,true)}</div>
      <div class="box" style="padding:6px 6px"><table class="tbl"><thead><tr><th ${Tf("Experiment index (0 = baseline).")}>#</th><th>Change</th><th class="num" ${Tf("Measured metric value after this experiment.")}>Result</th><th>Outcome</th></tr></thead><tbody>${
-      [...(p.running?[[p.exps.length,p.running,null,"run"]]:[]),...p.exps.map((e,i)=>[i,...e]).reverse()].map(([n,t,v,k])=>`<tr><td class="mono fog" ${Tf("Experiment index.")}>${n}</td><td>${esc(t)}</td><td class="num mono" ${Tf("Measured metric value for this run.")}>${v==null?"…":fmtV(v,p.unit)}</td><td>${k==="run"?`<span class="health"><i class="dot d-running"></i>Running</span>`:k?`<span class="badge rec" ${Tf("Improvement kept on main branch.")}>Kept</span>`:`<span class="badge" ${Tf("No improvement; change discarded.")}>Discarded</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+      [...(p.running?[[p.exps.length,p.running,null,"run"]]:[]),...p.exps.map((e,i)=>[i,...e]).reverse()].map(([n,t,v,k])=>`<tr><td class="mono fog" ${Tf("Experiment index.")}>${n}</td><td>${esc(t)}</td><td class="num mono" ${Tf("Measured metric value for this run.")}>${v==null?"…":fmtV(v,p.unit)}</td><td>${k==="run"?`<span class="health"><i class="dot d-running"></i>Running</span>`:k?`<span class="badge rec" ${Tf("Baseline or improvement kept in this loop.")}>Kept</span>`:`<span class="badge" ${Tf("No improvement; change discarded.")}>Discarded</span>`}</td></tr>`).join("")}</tbody></table></div>`;
   } else {
     main=`<div class="box"><h2>Intake vs closed, <span ${Tf("Lookback window for run-lane chart.")}>last 14 days</span> ${measuredLbl("run-lane issue tracker log")}</h2>${cycleGraph(p,true)}</div>
      <div class="box" style="padding:6px 6px"><table class="tbl"><thead><tr><th>Issue</th><th>Title</th><th>Status</th><th class="num" ${Tf("Days since the issue was opened.")}>Age</th></tr></thead><tbody>${p.items.map(i=>`<tr><td class="mono fog">${i[0]}</td><td>${esc(i[1])}</td><td><span class="badge">${esc(i[3])}</span></td><td class="num mono" ${Tf(`Opened ${i[2]}; days open until today.`)}>${Math.floor((NOW-D(i[2]))/DAY)}d</td></tr>`).join("")}</tbody></table></div>`;
@@ -4489,10 +4489,8 @@ function viewDevelopQueue(prod, sec="pipeline"){
 
   const warnHtml = failedProds.length ? `<div class="warn">${DQ_ICON.red}<div><b>GitHub error reading ${esc(failedProds.join(", "))}.</b> The other ${prods.length - failedProds.length} product${prods.length - failedProds.length === 1 ? "" : "s"} ${prods.length - failedProds.length === 1 ? "is" : "are"} planned as normal. ${esc(failedProds.join(", "))} waits today; the morning message says so.</div></div>` : "";
 
-  const mergeTodayTxt = (todayIdx !== null && mon.length)
-    ? `<b>${num(mon.length,"Products with PRs slated to merge into develop today.")} product${mon.length === 1 ? "" : "s"} merge into develop today</b> (${esc(mon.join(", "))}). `
-    : (todayIdx !== null)
-    ? `<b>${num(0,"Products with PRs slated to merge into develop today.")} products merge into develop today.</b> `
+  const mergeTodayTxt = todayIdx !== null
+    ? `<b>${num(mon.length,"Products with PRs slated to merge into develop today.")} product${mon.length === 1 ? "" : "s"} merge into develop today${mon.length ? `</b> (${esc(mon.join(", "))}). ` : ".</b> "}`
     : "";
 
   const ledeHtml = `<p class="lede" style="margin:4px 0 16px;color:var(--fog)">${mergeTodayTxt}<b>${num(nYou,"PRs classified under 'Waiting on you' or feature PRs slated for today.")} PR${nYou === 1 ? "" : "s"} wait on you.</b> ${num(nAgents,"PRs that already have an agent queued for today.")} agents go out today. ${num(vis.length,"Total open PRs matching current filter.")} open PRs, <span ${Tf("Age of the latest queue snapshot.")}>${ageTxt}</span>. ${measuredLbl("GitHub PR queue & release train plan")}</p>`;
@@ -4513,7 +4511,7 @@ function viewDevelopQueue(prod, sec="pipeline"){
 
   const trainHtml = `<h3 class="sec">This week <span>one release per product per day</span></h3>
   <section class="train" aria-label="This week's release train">
-    <div class="th"><div>Product</div>${DAYS.map((d, i) => `<div class="${i === todayIdx ? "today" : ""}" ${Tf("UTC date of this release train slot.")}>${d}</div>`).join("")}</div>
+    <div class="th"><div>Product</div>${DAYS.map((d, i) => `<div class="${i === todayIdx ? "today" : ""}" ${Tf("Date of this release train slot (Tunis time).")}>${d}</div>`).join("")}</div>
     ${visProds.map(prod => {
       const pInfo = q.products[prod] || {};
       const t = pInfo.train || {};
@@ -4638,7 +4636,7 @@ function openDqStage(prod, st){
   } else if(st === "rel"){
     const relPR = (P.rel || [])[0] || null;
     title = `${esc(prod)}: release in flight`;
-    body = relPR ? `<div class="dq-prop"><div class="k">#${relPR.number} · opened ${(relPR.createdAt||"").slice(0, 10)}</div><p>${esc(relPR.title||"")}</p></div><div class="dq-prop" style="background:none"><div class="k">State</div><p style="color:var(--mist)">${relPR.review_state === "SUCCESS" ? "CI green, review clean" : "in flight"}</p></div><dl><dt>Steps</dt><dd>review · merge · migrate · deploy · watch 15 min</dd><dt>Now at</dt><dd>review (waits for the plan)</dd></dl>` : `<p style="color:var(--fog)" ${Tf("Scheduled weekday release plan time (UTC).")}>Nothing in flight. The next plan runs at ${prod==="factory" ? "11:00" : "07:30"} on a weekday.</p>`;
+    body = relPR ? `<div class="dq-prop"><div class="k">#${relPR.number} · opened ${(relPR.createdAt||"").slice(0, 10)}</div><p>${esc(relPR.title||"")}</p></div><div class="dq-prop" style="background:none"><div class="k">State</div><p style="color:var(--mist)">${relPR.review_state === "SUCCESS" ? "CI green, review clean" : "in flight"}</p></div><dl><dt>Steps</dt><dd>review · merge · migrate · deploy · watch 15 min</dd><dt>Now at</dt><dd>review (waits for the plan)</dd></dl>` : `<p style="color:var(--fog)" ${Tf("Scheduled weekday release plan time (Tunis time).")}>Nothing in flight. The next plan runs at ${prod==="factory" ? "11:00" : "07:30"} on a weekday.</p>`;
   } else if(st === "prod"){
     const h = P.health;
     const pAt = P.prod ? P.prod.at : null;
@@ -5265,7 +5263,7 @@ function viewReleaseComms(prod){
             <div class="rc-timeline-card-header">
               <div class="rc-timeline-type"><span class="rc-mono">${esc(winInfo.label)}</span> • <strong>Weekly digest</strong></div>
             </div>
-            <div class="rc-paper" style="font-size:14px;font-weight:590;margin-bottom:4px">Next digest: ${count} ${prWord} so far, window closes ${esc(winInfo.label)}</div>
+            <div class="rc-paper" style="font-size:14px;font-weight:590;margin-bottom:4px" ${Tf("User-facing in-production PRs in this digest window (closes Friday 10:00 Tunis).")}>Next digest: ${count} ${prWord} so far, window closes ${esc(winInfo.label)}</div>
             <div class="rc-fog" style="font-size:12.5px">Weekly what's-new digest dispatches on Friday at 10:00 Tunis time.</div>
           </div>
         </div>`;
@@ -7642,13 +7640,13 @@ function viewCoverage(){
     rows+=`<tr><td colspan="3" style="color:var(--paper);font-weight:510">${GROUPS[g].label}</td></tr>`;
     for(const t of GROUPS[g].tabs){
       const ss=t[3]||[];
-      rows+=`<tr><td class="mono fog">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}</td><td>${t[1]}</td><td>${mkBadge(t[2]||"")||(ss.length?"":"built")}</td></tr>`;
-      for(const s of ss)rows+=`<tr><td class="mono fog" style="padding-left:24px">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}/${s[0]}</td><td style="padding-left:24px">${s[1]}</td><td>${mkBadge(s[2]||"")||"built"}</td></tr>`;
+      rows+=`<tr><td class="mono fog">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}</td><td class="cov-page">${t[1]}</td><td>${mkBadge(t[2]||"")||(ss.length?"":"built")}</td></tr>`;
+      for(const s of ss)rows+=`<tr><td class="mono fog" style="padding-left:24px">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}/${s[0]}</td><td class="cov-page" style="padding-left:24px">${s[1]}</td><td>${mkBadge(s[2]||"")||"built"}</td></tr>`;
     }
   }
   const old=OLD_WAY.map(([n,w,path])=>{
     const [g,t,s]=path.split("/");
-    return `<tr><td>${esc(n)}</td><td class="fog">${esc(w)}</td><td><a href="${hrefOf(route.product,g,t,s)}" style="text-decoration:underline;text-underline-offset:3px">${navLabel(g,t,s)}</a></td></tr>`;
+    return `<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td><a class="cov-page" href="${hrefOf(route.product,g,t,s)}" style="text-decoration:underline;text-underline-offset:3px">${navLabel(g,t,s)}</a></td></tr>`;
   }).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
@@ -7878,8 +7876,9 @@ document.addEventListener("click",e=>{
   else if(!t)hideTip();
 },true);
 document.addEventListener("scroll",()=>{const el=tipTargetEl,r=el&&el===document.activeElement&&el.getBoundingClientRect();if(r&&r.bottom>0&&r.top<innerHeight)showTip(el);else hideTip()},true);  // a focused target keeps its tip while on screen
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&(tipTargetEl||document.querySelector("dialog[open]")))suppressTip()});
-document.addEventListener("cancel",()=>{if(tipTargetEl||document.querySelector("dialog[open]"))suppressTip()},true);
+function onEscTip(){if(tipTargetEl||document.querySelector("dialog[open]"))suppressTip()}
+document.addEventListener("keydown",e=>{if(e.key==="Escape")onEscTip()});
+document.addEventListener("cancel",onEscTip,true);
 
 function render(){
   pmTalkKeep();
@@ -8642,7 +8641,7 @@ function ffCell(f,i){
  else if(st==="wait"){a=`Waiting on ${f.waitOn}`;b=f.msg||""}
  else if(st==="fail"){a=`Failed · ${who}`;b=`stopped ${ffFmt(el)} ago`}
  else{a=`Not started · ${s.own?(i===6?"you, then release manager":"you"):s.who}`;b=s.est}
- const bTip=st==="done"?"Measured time spent in this stage.":st==="run"?"Elapsed time vs typical agent duration.":st==="wait"?"Time waiting for your decision.":st==="fail"?"Time since this stage stopped.":"Typical duration for this stage.";
+ const bTip=st==="done"?"Measured time spent in this stage.":st==="run"?"Elapsed time vs typical agent duration.":st==="wait"?(f.waitOn?"Reason this stage is waiting.":"Time waiting for your decision."):st==="fail"?"Time since this stage stopped.":"Typical duration for this stage.";
  return`<li class="ff-st ${st}${s.own?" own":""}"><div class="ff-sn">${s.n}${s.own?'<span class="ff-you">YOU</span>':""}</div><div class="ff-ss">${a}</div><div class="ff-se"${b?" "+Tf(bTip):""}>${esc(b)}</div></li>`;
 }
 function gateTexts(f){

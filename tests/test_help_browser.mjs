@@ -366,11 +366,11 @@ try {
 
             const cls = [el.tagName, el.className || "", el.parentElement?.className || ""].join("|");
             const inBanner = Boolean(el.closest(".how-banner"));
-            const inStaticDoc = Boolean(el.closest(".stub-card, .unmetered-banner, #boardRules, .pm-why, .pm-grp > .why, .as-note, .cov-note, .rc-rules-list, .pm-lead, .pm-rule .w, .gr-card.n > .fog, .og-center, .asknote, .ev-note")) || lbl.endsWith("/settings/coverage") || (el.closest(".banner") && !el.closest(".banner.warn, .banner.stop")) || /^(No quota errors in the last 24 hours\.|Per-product monthly budgets,|From jobs\.json:|record every start)/.test(txt);
+            const inStaticDoc = Boolean(el.closest(".stub-what, .stub-card dd, .cov-desc, .unmetered-banner, #boardRules, .pm-why, .pm-grp > .why, .as-note, .cov-note, .rc-rules-list, .pm-lead, .pm-rule .w, .gr-card.n > .fog, .og-center, .asknote, .ev-note")) || (el.closest(".banner") && !el.closest(".banner.warn, .banner.stop")) || /^(No quota errors in the last 24 hours\.|Per-product monthly budgets,|From jobs\.json:|record every start)/.test(txt);
             const inSvgText = Boolean(el.closest("svg text"));
             const inStep = Boolean(el.closest(".rc-screen-btn > span:first-child"));
             const inKbd = Boolean(el.closest(".kbd"));
-            const inIdOrTitle = Boolean(el.closest(".pm-tag, .mdl, .via, .rc-timeline-card .rc-paper, .rc-changelog-item, .rc-email-body, .rc-storyboard-card, .ib-body .opt > span, .upd .txt, .update p, .card-h .nm, .bcard .t, .row .t, .tk .t, .rc .nm, .ib-row .t, .ib-row .s, .ib-msg .row > .fog, .ib-msg [data-lm-send], .ctx, .ib-body .why, .og-job, .og-it .tx, .skill-desc, .gr-trace, .gr-tbl .gr-log, .as-sess .agent, #boardDwTitle, label[for=\"apAddThread\"], .so-pre")) || (el.matches(".mono.fog") && /claude|gpt|opus|sonnet|gemini/i.test(txt));
+            const inIdOrTitle = Boolean(el.closest(".pm-tag, .mdl, .via, .cov-page, .rc-changelog-item, .rc-email-body, .rc-storyboard-card, .ib-body .opt > span, .upd .txt, .update p, .card-h .nm, .bcard .t, .row .t, .rc .nm, .ib-row .t, .ib-row .s, .ib-msg .row > .fog, .ib-msg [data-lm-send], .ctx, .ib-body .why, .og-job, .og-it .tx, .skill-desc, .gr-trace, .gr-tbl .gr-log, .as-sess .agent, #boardDwTitle, label[for=\"apAddThread\"], .so-pre")) || (el.matches(".mono.fog") && /claude|gpt|opus|sonnet|gemini/i.test(txt));
             res.push({ hash: lbl, txt: txt.slice(0, 80), cls: cls.slice(0, 70), inBanner, inStaticDoc, inSvgText, inStep, inKbd, inIdOrTitle });
           }
         }
@@ -444,95 +444,56 @@ try {
         record(await collectHits(page, `${tag} ${routeHash}[#drawer]`, ["#drawer"]));
       }
 
+      async function auditDrawer(trigger, waitSel, label, rootSel, closeSel) {
+        await page.locator(trigger).first().click();
+        await page.waitForSelector(waitSel, { timeout: 5000 });
+        await page.waitForTimeout(100);
+        record(await collectHits(page, `${tag} ${label}`, [rootSel]));
+        await page.locator(closeSel).first().click();
+      }
+
       await page.goto(url + "#/acme/projects/cards/acme-build", { waitUntil: "networkidle" });
       await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
-      await page.locator('#drawer [data-assign="acme-build"]').first().click();
-      await page.waitForSelector("#assignDrawer[open]", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #assignDrawer`, ["#assignDrawer"]));
-      await page.click("#asClose");
-
-      await page.locator('#drawer [data-ff-new="acme-build"]').first().click();
-      await page.waitForSelector("#ffDlg[open]", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #ffDlg`, ["#ffDlg"]));
-      await page.click("#ffDlg [data-ff-cancel]");
+      await auditDrawer('#drawer [data-assign="acme-build"]', "#assignDrawer[open]", "#assignDrawer", "#assignDrawer", "#asClose");
+      await auditDrawer('#drawer [data-ff-new="acme-build"]', "#ffDlg[open]", "#ffDlg", "#ffDlg", "#ffDlg [data-ff-cancel]");
 
       // Roadmap card drawer
       await page.goto(url + "#/acme/projects/board/lanes", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator("#main .rc").first().click();
-      await page.waitForSelector("#layer .rm-drawer", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} .rm-drawer`, ["#layer .rm-drawer"]));
-      await page.locator("#layer .rm-drawer [data-close]").first().click();
+      await auditDrawer("#main .rc", "#layer .rm-drawer", ".rm-drawer", "#layer .rm-drawer", "#layer .rm-drawer [data-close]");
 
       // Prototype drawer
       await page.goto(url + "#/acme/projects/prototypes", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator("#main [data-popen] .nm").first().click();
-      await page.waitForSelector("#protoDrawer[open]", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #protoDrawer`, ["#protoDrawer"]));
-      await page.click("#protoDwClose");
+      await auditDrawer("#main [data-popen] .nm", "#protoDrawer[open]", "#protoDrawer", "#protoDrawer", "#protoDwClose");
 
       // Intake board card drawer
       await page.goto(url + "#/acme/ship/intake/queue", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator("#main [data-bcard]").first().click();
-      await page.waitForSelector("#boardDrawer[open]", { timeout: 5000 });
-      await page.waitForTimeout(100);
-      record(await collectHits(page, `${tag} #boardDrawer`, ["#boardDrawer"]));
-      await page.click("#boardDwClose");
+      await auditDrawer("#main [data-bcard]", "#boardDrawer[open]", "#boardDrawer", "#boardDrawer", "#boardDwClose");
 
       // Ship PRs pipeline & list drawers (#panel)
       await page.goto(url + "#/acme/ship/prs/pipeline", { waitUntil: "networkidle" });
       await waitStable(page);
       for (const st of ["dev", "rel", "prod"]) {
-        await page.locator(`#main .st[data-st="${st}"]`).first().click();
-        await page.waitForSelector("body.open #panel", { timeout: 5000 });
-        await page.waitForTimeout(80);
-        record(await collectHits(page, `${tag} #panel[pipeline:${st}]`, ["#panel"]));
-        await page.click("#panel #x");
+        await auditDrawer(`#main .st[data-st="${st}"]`, "body.open #panel", `#panel[pipeline:${st}]`, "#panel", "#panel #x");
       }
 
       await page.goto(url + "#/acme/ship/prs/list", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator('#main [data-k]:not([data-k="bots"])').first().click();
-      await page.waitForSelector("body.open #panel", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #panel[pr]`, ["#panel"]));
-      await page.click("#panel #x");
+      await auditDrawer('#main [data-k]:not([data-k="bots"])', "body.open #panel", "#panel[pr]", "#panel", "#panel #x");
 
       // Agents > Roles org drawer (#ogDrawer)
       await page.goto(url + "#/all/agents/roles/chart", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator('#main [data-og-id="builder"]').first().click();
-      await page.waitForSelector("#ogDrawer.on", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #ogDrawer`, ["#ogDrawer"]));
-      await page.click("#ogClose");
+      await auditDrawer('#main [data-og-id="builder"]', "#ogDrawer.on", "#ogDrawer", "#ogDrawer", "#ogClose");
 
       // Autopilot drawers (edit, history, add)
       await page.goto(url + "#/all/agents/autopilot", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator("#main [data-ap-edit]").first().click();
-      await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #apDrawer[edit]`, ["#apDrawer"]));
-      await page.click("#apDwClose");
-
-      await page.locator("#main [data-ap-row] td").first().click();
-      await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #apDrawer[hist]`, ["#apDrawer"]));
-      await page.click("#apDwClose");
-
-      await page.locator("#main [data-ap-add]").first().click();
-      await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
-      await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #apDrawer[add]`, ["#apDrawer"]));
-      await page.click("#apDwClose");
+      await auditDrawer("#main [data-ap-edit]", "#apDrawer[open]", "#apDrawer[edit]", "#apDrawer", "#apDwClose");
+      await auditDrawer("#main [data-ap-row] td", "#apDrawer[open]", "#apDrawer[hist]", "#apDrawer", "#apDwClose");
+      await auditDrawer("#main [data-ap-add]", "#apDrawer[open]", "#apDrawer[add]", "#apDrawer", "#apDwClose");
 
       if (unexpected.length) {
         const byGroup = new Map();
