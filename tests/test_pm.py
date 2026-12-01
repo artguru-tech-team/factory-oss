@@ -2627,6 +2627,7 @@ class Agents(Base):
                      "For a date change or a scope cut, use kind `applied` with your recommendation as the default."):
             self.assertIn(part, r["text"])
         self.assertTrue(r["text"].endswith(pm.AGENT_END))
+        self.assertNotIn("at any decision", r["text"])  # reversible choices are the agent's
         code, obj, err = run("pm", "send-agent", "drift", "late", "--dry-run")  # the CLI reads AGENT_KINDS
         self.assertEqual((code, obj["kind"], obj["target"]), (0, "drift", "late"), err)
 

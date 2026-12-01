@@ -1868,7 +1868,10 @@ def _limit(cap):
     return f"the limit of {cap} agents per day is reached"
 
 
-AGENT_END = "Ask the owner with `factory ask` at any decision. Never merge, deploy or push to a public repo."
+AGENT_END = ("Decide reversible choices yourself: take the recommended option, record it with "
+             "`factory ask --kind applied --reco <option>` and keep working. Ask the owner with `factory ask` only at "
+             "a gate (production, money, a merge, the Now priority, a customer email). "
+             "Never merge, deploy or push to a public repo.")
 
 
 AGENT_LABEL = "pm-agent"  # a PM button's brief to the dispatcher: not a request from the owner, so no "You" signal
