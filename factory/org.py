@@ -264,7 +264,7 @@ _REVIEW_WORDS = re.compile(
 # a title that starts (after an optional "C3:" label) with a build verb is a builder, whatever it names
 _BUILD_START = re.compile(
     r"(?:[\w.-]+:\s*)?(?:build(?:s|ing)?|built|implement(?:s|ed|ing)?|add(?:s|ed|ing)?|creat(?:e|es|ed|ing)"
-    r"|wir(?:e|es|ed|ing)|refactor(?:s|ed|ing)?)(?![a-z-])")
+    r"|wir(?:e|es|ed|ing)|refactor(?:s|ed|ing)?|address(?:es|ed|ing)?)(?![a-z-])")
 
 
 def _role_of_branch(name):
@@ -286,12 +286,12 @@ def session_role(session):
     """The session role id (one of SESSION_ROLES) for one agent session row.
 
     The role is a guess from names; the page says so. The title decides first:
-    a branch-shaped title (`proj/feat/x`) goes by its branch rule; a fix word before any
-    review word, or "review fixes" ("live-swipe review fixes r2"), is a builder;
+    a branch-shaped title (`proj/feat/x`) goes by its branch rule; a title starting with a
+    build verb (build, implement, add, create, wire, refactor, address; after an optional "C3:" label)
+    is a builder; a fix word before any review word, or "review fixes", is a builder;
     then `simplif` -> simplifier, a review word (review/reviewer/reviews, lens,
     verify/verification, audit, coupling, spec compliance, adversarial, prd-verify) ->
-    reviewer, `proto`/`prototype` -> prototyper, `triage` (unless the title starts
-    with a build verb: "Build C3 triage module" is a builder) -> triage session. A title
+    reviewer, `proto`/`prototype` -> prototyper, `triage` -> triage session. A title
     that names no role falls back to the session's branch, then to builder.
     """
     if not isinstance(session, dict):
@@ -299,10 +299,12 @@ def session_role(session):
     title = (str(session.get("task") or "").strip() or str(session.get("title") or "").strip()).lower()
     if (r := _role_of_branch(title)) is not None:
         return r
+    if _BUILD_START.match(title):  # "Build prototype x", "Add audit log viewer", "Address review comments"
+        return "builder"
     fix, rev = _FIX_WORD.search(title), _REVIEW_WORDS.search(title)
     # the first word wins ("Fix PR review comments" builds, "Review of fix PR 12" reviews);
     # "review fixes" is fixing what a review found
-    if fix and (not rev or fix.start() < rev.start() or re.search(r"review\s+fix", title)):
+    if fix and (not rev or fix.start() < rev.start() or re.search(r"review[\s-]+fix", title)):
         return "builder"
     if "simplif" in title:
         return "simplifier"
@@ -310,7 +312,7 @@ def session_role(session):
         return "reviewer"
     if _PROTO_WORD.search(title):
         return "prototyper"
-    if not _BUILD_START.match(title) and re.search(r"(?<![a-z])triage(?![a-z])", title):
+    if re.search(r"(?<![a-z])triage(?![a-z])", title):
         return "triage-session"
     return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
 
