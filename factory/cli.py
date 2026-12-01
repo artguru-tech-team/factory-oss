@@ -3440,9 +3440,11 @@ def parser():
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
+    p.add_argument("--repo", help="product repo (OWNER/REPO)")
     p.add_argument("--thread", help="release T3 thread id")
     p.add_argument("--mode", choices=release.ALLOWED_MODES, help="release mode (shadow or live)")
     p.add_argument("--red-path", action="extend", nargs="+", help="glob for red risk score (repeat)")
+    p.add_argument("--yellow-path", action="extend", nargs="+", help="glob that yellows a built-in red risk (repeat)")
     p.add_argument("--display-name", help="name shown on the dashboard")
     p.add_argument("--color", help="hex colour, e.g. #4670CF")
     p.add_argument("--short", help="short id for queue rows")
