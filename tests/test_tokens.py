@@ -4,7 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from factory import tokens
@@ -59,9 +59,9 @@ class AntigravityDecoderTest(unittest.TestCase):
 
 class ModelCostTest(unittest.TestCase):
     def test_known_claude_model(self):
-        # Sonnet 5.5: input $2/M, output $10/M, cache_read $0.20/M, cache_write $2.50/M
+        # Sonnet 5.5: input $2/M, output $10/M, cache_read $0.10/M, cache_write $2.50/M
         cost = tokens.model_cost("claude-sonnet-5-5", 1_000_000, 1_000_000, 1_000_000, 1_000_000)
-        self.assertAlmostEqual(cost, 2.0 + 10.0 + 0.20 + 2.50)
+        self.assertAlmostEqual(cost, 2.0 + 10.0 + 0.10 + 2.50)
 
     def test_all_official_claude_prices(self):
         # claude-opus-5-5: 4/20, read 0.20, write 5.0
@@ -147,12 +147,12 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             json.dump(doc, f)
         return path
 
-    def load(self):
+    def load(self, cache_data=None, now=None):
         warnings = []
-        events, _ = tokens.load_claude_events(0, warnings)
+        events, _ = tokens.load_claude_events(0, warnings, now, cache_data)
         return events, warnings
 
-    def test_v9_and_v17_parse_to_the_same_cost(self):
+    def test_v9_and_v17_rows_parse_and_price(self):
         results = []
         for version, rows in ((9, [r[:9] for r in self.V17_ROWS]), (17, self.V17_ROWS)):
             path = self.write(version, rows)
@@ -160,18 +160,77 @@ class ClaudeUsageCacheTest(unittest.TestCase):
             self.assertEqual(warnings, [])
             results.append(events)
             os.unlink(path)
-        self.assertEqual(results[0], results[1])
+        counts = [[{k: v for k, v in e.items() if k not in ("cost", "cache_write_1h")} for e in r] for r in results]
+        self.assertEqual(counts[0], counts[1])
         self.assertEqual([e["session_id"] for e in results[1]], ["sess-b", "sess-a"])
         # sonnet 5.5: 2 in, 1174 out, 255555 read, 715 write; opus 5.5: 2 in, 568 out, 341825 read, 1332 write
-        self.assertAlmostEqual(sum(e["cost"] for e in results[1]),
-                               (2 * 2 + 1174 * 10 + 255555 * 0.2 + 715 * 2.5
-                                + 2 * 4 + 568 * 20 + 341825 * 0.2 + 1332 * 5) / 1e6)
+        # v17 says the sonnet write is a 1-hour one ($4.00/M); a v9 row has no such column ($2.50/M)
+        for events, sonnet_write in zip(results, (2.5, 4.0)):
+            self.assertAlmostEqual(sum(e["cost"] for e in events),
+                                   (2 * 2 + 1174 * 10 + 255555 * 0.1 + 715 * sonnet_write
+                                    + 2 * 4 + 568 * 20 + 341825 * 0.2 + 1332 * 5) / 1e6)
 
-    def test_newest_version_wins(self):
-        self.write(9, self.V17_ROWS[:1])
+    def test_one_hour_cache_writes_cost_twice_input(self):
+        # 1000 written, 400 of them for 1 hour; then a row claiming more 1-hour tokens than it wrote
+        rows = [[1793993871229, 0, 0, 0, 0, 1000, 0, 0, "a", None, 0, None, None, 400],
+                [1793993871230, 0, 0, 0, 0, 0, 0, 0, "b", None, 0, None, None, 99]]
+        self.write(17, rows)
+        saved = {}
+        for _ in ("parsed", "saved events"):
+            events, _warnings = self.load(saved)
+            self.assertAlmostEqual(sum(e["cost"] for e in events), (600 * 5.0 + 400 * 8.0) / 1e6)
+        # events saved before the column existed must be parsed again
+        with mock.patch.object(tokens.store, "path", return_value=os.path.join(self.dir, "tokens-cache.json")):
+            with open(tokens.store.path("tokens-cache.json"), "w") as f:
+                json.dump({"version": 2, "claude": saved["claude"], "antigravity": {}}, f)
+            self.assertEqual(tokens.load_tokens_cache()["claude"], {})
+
+    def test_cache_older_than_a_day_warns_on_both_paths(self):
+        path = self.write(17, self.V17_ROWS)
+        written = datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc)
+        os.utime(path, (written.timestamp(),) * 2)
+        saved = {}
+        for _ in ("parsed", "saved events"):
+            events, warnings = self.load(saved, written + timedelta(hours=25))
+            self.assertEqual(len(events), 2)
+            self.assertEqual(warnings, ["Claude usage cache last written 2026-11-18: "
+                                        "open T3's usage view to refresh it"])
+        self.assertEqual(self.load(saved, written + timedelta(hours=23))[1], [])
+
+    def test_every_claude_row_is_checked_and_newer_versions_warn(self):
+        good = self.V17_ROWS[1]
+        bad_entries = {
+            "inserted column": {"p": "claude", "r": [good, good[:3] + [0] + good[3:]]},
+            "text in a number": {"p": "claude", "r": [good + [None, "715"]]},
+            "float index": {"p": "claude", "r": [[good[0], 0.0] + good[2:]]},
+            "row not a list": {"p": "claude", "r": [{"ms": 1}]},
+            "r not a list": {"p": "claude", "r": 5},
+            "no p": {"r": [good]},
+        }
+        path = self.write(18, self.V17_ROWS)
+        with open(path) as f:
+            doc = json.load(f)
+        doc["files"].update(bad_entries)
+        with open(path, "w") as f:
+            json.dump(doc, f)
+        saved = {}
+        for _ in ("parsed", "saved events"):
+            events, warnings = self.load(saved, datetime.now(timezone.utc))
+            self.assertEqual(len(events), 2)  # the sound entry still counts
+            self.assertIn("6 of 7 file entries skipped", warnings[0])
+            self.assertIn("newer than v17", warnings[1])
+
+    def test_last_written_cache_wins(self):
+        stale = self.write(18, self.V17_ROWS[:1])  # left behind by a downgraded T3
+        older = self.write(9, self.V17_ROWS[:1])
         newest = self.write(17, self.V17_ROWS)
-        self.assertEqual(tokens.cache_path(), newest)  # by number: "v9" sorts after "v17" as text
+        for path, mtime in ((older, 1000), (stale, 2000), (newest, 3000)):
+            os.utime(path, (mtime, mtime))
+        self.assertEqual(tokens.cache_path(), newest)
         self.assertEqual(len(self.load()[0]), 2)
+        gone = os.path.join(self.dir, "usage-scan-cache-v99.json")  # listed by glob, deleted before stat
+        with mock.patch.object(tokens.glob, "glob", return_value=[gone, newest]):
+            self.assertEqual(tokens.cache_path(), newest)
 
     def test_missing_unreadable_or_reshaped_cache_warns(self):
         self.assertIn("not found", self.load()[1][0])

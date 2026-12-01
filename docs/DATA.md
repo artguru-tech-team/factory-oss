@@ -160,7 +160,7 @@ Cache read tokens are tracked and displayed separately, never added into the tot
 
 | Provider | Data Source | Details & Counting |
 |---|---|---|
-| **Claude** | T3 usage scan cache (`~/.t3/userdata/usage-scan-cache-v<N>.json`, highest N, read-only) | Per-session token records (`input_tokens`, `cache_write_tokens`, `cache_read_tokens`, `output_tokens`). Joined to T3 threads via `nativeThreadRef.nativeId`. |
+| **Claude** | T3 usage scan cache (`~/.t3/userdata/usage-scan-cache-v<N>.json`, last written one, read-only) | Per-session token records (`input_tokens`, `cache_write_tokens` and their 1-hour part, `cache_read_tokens`, `output_tokens`). Joined to T3 threads via `nativeThreadRef.nativeId`. |
 | **Antigravity** | Per-conversation SQLite databases (`~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations/<id>.db`, `mode=ro`) | Table `gen_metadata` (data protobuf BLOB decoded via stdlib varint wire parser). Tag 1 -> sub-message tag 4 (`UsageMetadata`): tag 2 is the uncached prompt (input), tag 3 `candidatesTokenCount` (output, tag 9 thoughts excluded), tag 5 `cachedContentTokenCount` (cache read). Tag 9 -> 4 -> 1 provides epoch seconds timestamp; tag 21 provides the model name. Joined to T3 threads via `nativeThreadRef.nativeId`. |
 | **OpenCode** | OpenCode SQLite database (`~/.local/share/opencode/opencode.db`, `mode=ro`) | Tables `session_message` and `message` (de-duplicated) with `time_created` (epoch ms) and `data` JSON containing `modelID` and `tokens` object: `input` (input tokens), `output` + `reasoning` (output tokens), `cache.write` (cache write tokens), `cache.read` (cache read tokens). Joined to T3 threads via `nativeThreadRef.nativeId` matching session id. |
 
