@@ -1,9 +1,9 @@
 """PR code review validation, risk-routed review plans, and storage in reviews.jsonl."""
 from contextlib import closing
-from datetime import timezone
+from datetime import datetime, timedelta, timezone
 import json
+import os
 import re
-import sqlite3
 import statistics
 from urllib.parse import quote
 
@@ -23,6 +23,10 @@ DEFAULT_SIMPLIFY_MODEL = "sonnet"
 DEFAULT_REVIEW_MODEL = "opus"
 DEFAULT_UNIFORM_ON = frozenset({SIMPLIFY_LENS, "adversarial", "coupling", "spec"})
 MIN_ESTIMATE_SESSIONS = 5
+ESTIMATE_LOOKBACK_DAYS = 30
+ESTIMATES_REL = "review-estimates.json"
+ESTIMATE_CACHE_VERSION = 1
+ESTIMATE_CACHE_TTL = 3600
 # Documented fallback per-session (usd, minutes) when fewer than MIN_ESTIMATE_SESSIONS exist for a model.
 DEFAULT_MODEL_ESTIMATES = {
     "haiku": (0.05, 0.9),
@@ -422,11 +426,6 @@ def routing_update(tier, enabled=None, rounds=None, picked=None):
     return {"tier": tier, **config.update(f"review.routing.{tier}", change)}
 
 
-def _norm_model(model):
-    m = tokens.normalize_model(model).removesuffix("-thinking")
-    return tokens.MODEL_ALIASES.get(m, m)
-
-
 def _model_family_alias(norm):
     for alias in ("opus", "sonnet", "haiku", "fable"):
         if norm == alias or norm.startswith(f"claude-{alias}"):
@@ -435,7 +434,7 @@ def _model_family_alias(norm):
 
 
 def _default_model_estimate(model):
-    norm = _norm_model(model)
+    norm = tokens.canonical_model(model)
     if alias := _model_family_alias(norm):
         return DEFAULT_MODEL_ESTIMATES[alias]
     if "gemini" in norm:
@@ -445,145 +444,196 @@ def _default_model_estimate(model):
     return DEFAULT_MODEL_ESTIMATES["sonnet"]
 
 
-def _utc_ts(val):
-    if not isinstance(val, str) or not val.strip():
+def _empty_stats():
+    return {
+        role: {"exact": {}, "alias": {}, "free": {}}
+        for role in ("simplifier", "reviewer")
+    }
+
+
+def _file_mtime(path, with_wal=False):
+    if not path or not os.path.exists(path):
         return None
     try:
-        dt = t3.ts(val)
-    except ValueError:
+        mtime = os.path.getmtime(path)
+        if with_wal and os.path.exists(path + "-wal"):
+            mtime = max(mtime, os.path.getmtime(path + "-wal"))
+        return mtime
+    except OSError:
         return None
-    if dt and dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
-def _load_review_session_stats():
-    """Collect per-model (usd, minutes) samples from recorded T3 review/simplify sessions.
+def _cache_is_valid(cached, t3_mtime, usage_mtime, now_ts):
+    if not isinstance(cached, dict) or cached.get("version") != ESTIMATE_CACHE_VERSION:
+        return False
+    stats = cached.get("stats")
+    if not isinstance(stats, dict) or not all(r in stats for r in ("simplifier", "reviewer")):
+        return False
+    if (cached.get("t3_mtime") is None and t3_mtime is not None) or (
+        cached.get("usage_mtime") is None and usage_mtime is not None
+    ):
+        return False
+    if cached.get("t3_mtime") == t3_mtime and cached.get("usage_mtime") == usage_mtime:
+        return True
+    computed_at = cached.get("computed_at")
+    return isinstance(computed_at, (int, float)) and 0 <= (now_ts - computed_at) < ESTIMATE_CACHE_TTL
 
-    Uses org.session_role to select reviewer/simplifier sessions, tokens.load_events for priced
-    events, and completed run/subagent durations. Never calls the network and returns empty stats
-    when T3 or token stores cannot be read.
+
+def _summarize_buckets(raw):
+    out = _empty_stats()
+    for role in ("simplifier", "reviewer"):
+        for kind in ("exact", "alias", "free"):
+            for key, samples in raw[role][kind].items():
+                out[role][kind][key] = {
+                    "count": len(samples),
+                    "usd": round(statistics.median(u for u, _ in samples), 6),
+                    "minutes": round(statistics.median(m for _, m in samples), 4),
+                }
+    return out
+
+
+def _load_review_session_stats(now=None):
+    """Collect per-model (usd, minutes) medians from single-lens T3 review/simplify sessions.
+
+    Uses t3.load_projections + org.session_role (separate simplifier and reviewer buckets),
+    bounds telemetry lookback to ESTIMATE_LOOKBACK_DAYS without writing tokens-cache.json,
+    and caches per-model medians in review-estimates.json keyed by DB/usage mtimes (at most once/hour).
     """
-    exact, by_alias = {}, {}
+    now = now or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+
+    t3_mtime = _file_mtime(t3.db_path(), with_wal=True)
+    usage_mtime = _file_mtime(tokens.cache_path())
+    try:
+        cached = store.read(ESTIMATES_REL, None)
+    except Exception:
+        cached = None
+    if _cache_is_valid(cached, t3_mtime, usage_mtime, now.timestamp()):
+        return cached["stats"]
+
+    since_sec = (now - timedelta(days=ESTIMATE_LOOKBACK_DAYS)).timestamp()
     try:
         with closing(t3.connect()) as con:
-            _, threads = t3.load_threads(con, include_gone=True)
-            review_tids = {
-                tid for tid, t in threads.items()
-                if org.session_role({
-                    "task": t["title"],
-                    "branch": (t.get("payload") or {}).get("branch") or "",
-                }) in ("reviewer", "simplifier")
-            }
-            if not review_tids:
-                return {"exact": exact, "alias": by_alias}
-
-            native_ids = {}
-            for tid, payload in con.execute(
-                "select thread_id, payload_json from orchestration_v2_projection_provider_threads"
-            ):
-                if tid not in review_tids:
-                    continue
-                try:
-                    nid = (json.loads(payload or "{}").get("nativeThreadRef") or {}).get("nativeId")
-                except (ValueError, TypeError):
-                    nid = None
-                if nid:
-                    native_ids.setdefault(tid, set()).add(nid)
-
-            session_model = {}
-            for tid, model in con.execute(
-                "select thread_id, model from orchestration_v2_projection_provider_sessions order by updated_at"
-            ):
-                if tid in review_tids and model:
-                    session_model[tid] = model
-
-            durations, run_models = {}, {}
-            for tid, status, req, done, payload in con.execute(
-                "select thread_id, status, requested_at, completed_at, payload_json "
-                "from orchestration_v2_projection_runs order by requested_at"
-            ):
-                if tid not in review_tids:
-                    continue
-                try:
-                    m = (json.loads(payload or "{}").get("modelSelection") or {}).get("model")
-                except (ValueError, TypeError):
-                    m = None
-                if m:
-                    run_models[tid] = m
-                if status == "completed":
-                    t0, t1 = _utc_ts(req), _utc_ts(done)
-                    if t0 and t1 and t1 > t0:
-                        durations[tid] = durations.get(tid, 0.0) + (t1 - t0).total_seconds() / 60.0
-
-            for tid, status, started, done, payload in con.execute(
-                "select child_thread_id, status, started_at, completed_at, payload_json "
-                "from orchestration_v2_projection_subagents"
-            ):
-                if tid not in review_tids:
-                    continue
-                try:
-                    m = json.loads(payload or "{}").get("model")
-                except (ValueError, TypeError):
-                    m = None
-                if m and tid not in run_models:
-                    run_models[tid] = m
-                if tid not in durations and status == "completed":
-                    t0, t1 = _utc_ts(started), _utc_ts(done)
-                    if t0 and t1 and t1 > t0:
-                        durations[tid] = (t1 - t0).total_seconds() / 60.0
-    except (sqlite3.Error, OSError, FactoryError):
-        return {"exact": exact, "alias": by_alias}
-
-    if not durations:
-        return {"exact": exact, "alias": by_alias}
-
-    try:
-        events, _ = tokens.load_events(0)
+            proj = t3.load_projections(con, include_gone=True, with_runs=True)
     except Exception:
-        return {"exact": exact, "alias": by_alias}
+        return _empty_stats()
 
-    events_by_sid = {}
-    for e in events:
-        sid = e.get("session_id")
-        if sid and e.get("cost") is not None:
-            events_by_sid.setdefault(sid, []).append(e)
+    threads = proj["threads"]
+    runs_by_tid = proj["runs_by_tid"]
+    native_by_tid = proj["native_by_tid"]
+    session_model = proj["session_model"]
 
-    for tid, mins in durations.items():
-        if mins <= 0:
+    parent_tids = set()
+    for tid, t in threads.items():
+        lineage = (t.get("payload") or {}).get("lineage") or {}
+        if not isinstance(lineage, dict):
             continue
-        sids = native_ids.get(tid) or {tid}
-        priced = [e for sid in sids for e in events_by_sid.get(sid, ())]
-        if not priced:
+        for key in ("parentThreadId", "rootThreadId"):
+            anc = lineage.get(key)
+            if isinstance(anc, str) and anc and anc != tid:
+                parent_tids.add(anc)
+
+    candidates = []
+    for tid, t in threads.items():
+        if tid in parent_tids:
             continue
-        usd = sum(e["cost"] for e in priced)
-        raw_model = run_models.get(tid) or session_model.get(tid) or next(
-            (e.get("model") for e in priced if e.get("model")), ""
-        )
-        norm = _norm_model(raw_model)
-        if not norm:
+        payload = t.get("payload") or {}
+        role = org.session_role({
+            "task": t["title"],
+            "branch": payload.get("branch") if isinstance(payload, dict) else "",
+        })
+        if role not in ("reviewer", "simplifier"):
             continue
-        exact.setdefault(norm, []).append((usd, mins))
-        if alias := _model_family_alias(norm):
-            by_alias.setdefault(alias, []).append((usd, mins))
+        runs = runs_by_tid.get(tid, ())
+        if any(r["status"] in t3.FAILED for r in runs):
+            continue
+        completed = [r for r in runs if r["status"] == "completed"]
+        if len(completed) != 1:
+            continue
+        run = completed[0]
+        t0, t1 = run["requested"], run["completed"]
+        if not t0 or not t1 or t1 <= t0:
+            continue
+        w_start, w_end = t0.timestamp(), t1.timestamp()
+        if w_start < since_sec:
+            continue
+        candidates.append((tid, role, run, w_start, w_end, (w_end - w_start) / 60.0))
 
-    return {"exact": exact, "alias": by_alias}
+    raw = _empty_stats()
+    if candidates:
+        try:
+            ro_cache = tokens.load_tokens_cache()
+            events, _ = tokens.load_events(since_sec, now=now, cache_data=ro_cache)
+        except Exception:
+            return _empty_stats()
+
+        events_by_sid = {}
+        for e in events:
+            sid = e.get("session_id")
+            if sid and e.get("cost") is not None:
+                events_by_sid.setdefault(sid, []).append(e)
+
+        for tid, role, run, w_start, w_end, mins in candidates:
+            sids = native_by_tid.get(tid) or [tid]
+            priced = [
+                e
+                for sid in sids
+                for e in events_by_sid.get(sid, ())
+                if w_start <= e["time"] <= w_end
+            ]
+            if not priced:
+                continue
+            usd = sum(e["cost"] for e in priced)
+            raw_model = run["model"] or session_model.get(tid) or next(
+                (e.get("model") for e in priced if e.get("model")), ""
+            )
+            norm = tokens.canonical_model(raw_model)
+            if not norm:
+                continue
+            if usd > 0:
+                raw[role]["exact"].setdefault(norm, []).append((usd, mins))
+                if alias := _model_family_alias(norm):
+                    raw[role]["alias"].setdefault(alias, []).append((usd, mins))
+            elif norm not in tokens.MODEL_PRICES:
+                raw[role]["free"].setdefault(norm, []).append((0.0, mins))
+
+    stats = _summarize_buckets(raw)
+    try:
+        store.write(ESTIMATES_REL, {
+            "version": ESTIMATE_CACHE_VERSION,
+            "computed_at": now.timestamp(),
+            "t3_mtime": t3_mtime,
+            "usage_mtime": usage_mtime,
+            "stats": stats,
+        })
+    except Exception:
+        pass
+    return stats
 
 
-def _model_estimate(model, stats):
-    """Return (usd_per_session, minutes_per_session, used_default) for one lens model."""
-    norm = _norm_model(model)
-    samples = stats["exact"].get(norm, [])
-    if len(samples) < MIN_ESTIMATE_SESSIONS and norm in stats["alias"]:
-        samples = stats["alias"][norm]
-    if len(samples) >= MIN_ESTIMATE_SESSIONS:
-        return (
-            statistics.median(u for u, _ in samples),
-            statistics.median(m for _, m in samples),
-            False,
-        )
+def _model_estimate(model, stats, role="reviewer"):
+    """Return (usd_per_session, minutes_per_session, basis) for one lens model."""
+    norm = tokens.canonical_model(model)
+    role_stats = stats.get(role, {}) if isinstance(stats, dict) else {}
+
+    exact = role_stats.get("exact", {}).get(norm)
+    if exact and exact.get("count", 0) >= MIN_ESTIMATE_SESSIONS:
+        return exact["usd"], exact["minutes"], "measured"
+
+    alias = _model_family_alias(norm)
+    alias_entry = role_stats.get("alias", {}).get(alias) if alias else None
+    if alias_entry and alias_entry.get("count", 0) >= MIN_ESTIMATE_SESSIONS:
+        return alias_entry["usd"], alias_entry["minutes"], "measured"
+
+    free_entry = role_stats.get("free", {}).get(norm)
+    if free_entry and free_entry.get("count", 0) >= MIN_ESTIMATE_SESSIONS:
+        return 0.0, free_entry["minutes"], "free"
+    if norm.endswith("-free"):
+        return 0.0, _default_model_estimate(model)[1], "free"
+
     usd, mins = _default_model_estimate(model)
-    return usd, mins, True
+    return usd, mins, "default"
 
 
 def _plan_steps(plan):
@@ -611,28 +661,28 @@ def _plan_steps(plan):
     return rounds, steps
 
 
-def estimate(plan, _stats=None):
+def estimate(plan, _stats=None, now=None):
     """Estimate {usd, minutes, basis} for a review plan or tier config.
 
     Computes median per-session cost (from tokens.py priced events) and duration from recorded
-    T3 reviewer/simplifier sessions per lens model when >= 5 sessions exist, else falls back to
-    DEFAULT_MODEL_ESTIMATES with basis='default'. Simplify runs once sequentially; reviewer lenses
-    run in parallel across rounds. Never calls the network.
+    single-lens T3 reviewer/simplifier sessions per lens model when >= 5 sessions exist, else
+    falls back to DEFAULT_MODEL_ESTIMATES with basis='default' (or 'free' for zero-cost models).
+    Simplify runs once sequentially; reviewer lenses run in parallel across rounds. Never calls the network.
     """
     rounds, steps = _plan_steps(plan)
     if not steps:
         return {"usd": 0.0, "minutes": 0.0, "basis": "default"}
 
-    stats = _stats if _stats is not None else _load_review_session_stats()
+    stats = _stats if _stats is not None else _load_review_session_stats(now=now)
     total_usd = 0.0
     simplify_mins = 0.0
     max_parallel_mins = 0.0
-    used_default = False
+    step_bases = set()
 
     for lens, model in steps:
-        per_usd, per_mins, is_default = _model_estimate(model, stats)
-        if is_default:
-            used_default = True
+        role = "simplifier" if lens == SIMPLIFY_LENS else "reviewer"
+        per_usd, per_mins, step_basis = _model_estimate(model, stats, role=role)
+        step_bases.add(step_basis)
         if lens == SIMPLIFY_LENS:
             total_usd += per_usd
             simplify_mins = per_mins
@@ -642,14 +692,20 @@ def estimate(plan, _stats=None):
                 max_parallel_mins = per_mins
 
     total_mins = simplify_mins + (max_parallel_mins * rounds)
+    if "default" in step_bases:
+        basis = "default"
+    elif step_bases == {"free"}:
+        basis = "free"
+    else:
+        basis = "measured"
     return {
         "usd": round(total_usd, 4),
         "minutes": round(total_mins, 1),
-        "basis": "default" if used_default else "measured",
+        "basis": basis,
     }
 
 
-def uniform_baseline(_stats=None):
+def uniform_baseline(_stats=None, now=None):
     """Today's uniform review loop (simplify on sonnet; adversarial, coupling, spec on opus;
     3 rounds) with its cost and duration estimate."""
     plan_dict = {
@@ -663,14 +719,14 @@ def uniform_baseline(_stats=None):
             if lens in DEFAULT_UNIFORM_ON
         ],
     }
-    plan_dict["estimate"] = estimate(plan_dict, _stats=_stats)
+    plan_dict["estimate"] = estimate(plan_dict, _stats=_stats, now=now)
     return plan_dict
 
 
-def routing_summary():
+def routing_summary(now=None):
     """Return (json_data, text) for `factory review routing`: per-tier estimates and uniform baseline."""
     table = routing_table()
-    stats = _load_review_session_stats()
+    stats = _load_review_session_stats(now=now)
     estimates = {tier: estimate(table[tier], _stats=stats) for tier in TIERS}
     baseline = uniform_baseline(_stats=stats)
     data = {tier: {**table[tier], "estimate": estimates[tier]} for tier in TIERS}
@@ -921,7 +977,7 @@ def _route_for_model(model):
     return next((r for r in picks if claude or r["family"] == family), None)
 
 
-def plan(target, pr_data=None, gh_json=None):
+def plan(target, pr_data=None, gh_json=None, include_estimate=False):
     """Compute the risk-routed review plan for '<owner/repo>#<pr>'. Whatever cannot be checked
     (gh, the closing issues, the full file list, fixlane.rules) locks the PR to the money plan.
     A closed issue can lower the risk only when the PR body or commits name it, it is in this repo
@@ -1072,7 +1128,8 @@ def plan(target, pr_data=None, gh_json=None):
         "lenses": steps,
         "skipped_lenses": skipped,
     }
-    plan_dict["estimate"] = estimate(plan_dict)
+    if include_estimate:
+        plan_dict["estimate"] = estimate(plan_dict)
     return plan_dict
 
 

@@ -64,11 +64,15 @@ def normalize_model(model):
     return m
 
 
+def canonical_model(model):
+    """Canonical model name: provider prefix and -thinking suffix stripped, alias resolved."""
+    m = normalize_model(model).removesuffix("-thinking")  # thinking variants bill at the base model's price
+    return MODEL_ALIASES.get(m, m)
+
+
 def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0, cache_write_1h=0):
     """USD, or None for an unpriced model. cache_write_1h is the part of cache_write with the 1-hour TTL."""
-    m = normalize_model(model).removesuffix("-thinking")  # thinking variants bill at the base model's price
-    m = MODEL_ALIASES.get(m, m)
-    p = MODEL_PRICES.get(m)
+    p = MODEL_PRICES.get(canonical_model(model))
     if not p:
         return None
     cost = (input_tokens * p["input"] + output_tokens * p["output"]

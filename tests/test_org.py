@@ -248,6 +248,8 @@ class OrgDataTest(unittest.TestCase):
             ({"task": "Add audit log viewer"}, "builder"),
             ({"task": "Address PR 28 review comments"}, "builder"),
             ({"task": "PR 28 review-fixes"}, "builder"),
+            ({"task": "PR 1576: review round 1 fixes"}, "builder"),
+            ({"task": "V2 PR 49 review round 1 fixes"}, "builder"),
             ({"task": "Prototype for support ask 42"}, "prototyper"),
             ({"task": "Fix PR review comments"}, "builder"),
             ({"task": "Review of fix #12"}, "reviewer"),

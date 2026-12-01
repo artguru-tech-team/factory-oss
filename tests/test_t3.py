@@ -276,6 +276,27 @@ class T3Test(unittest.TestCase):
         with self.assertRaises(FactoryError):
             t3.connect(os.path.join(self.tmp.name, "nope.sqlite"))
 
+    def test_load_projections_and_utc_ts_handle_corrupt_payload(self):
+        fixture(self.db)
+        with sqlite3.connect(self.db) as raw:
+            raw.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                ("corrupt", "p1", "Corrupt thread", "not-a-date", "bad-ts", None, None, "{bad json"),
+            )
+            raw.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("corrupt", "r-bad", "completed", "2026-10-27T13:00:00Z", "2026-10-27T13:05:00Z", "{bad", "claudeAgent"),
+            )
+        con = t3.connect(self.db)
+        proj = t3.load_projections(con, include_gone=True, with_runs=True)
+        con.close()
+        self.assertEqual(proj["threads"]["corrupt"]["payload"], {})
+        self.assertIsNone(proj["threads"]["corrupt"]["updated"])
+        self.assertEqual(len(proj["runs_by_tid"]["corrupt"]), 1)
+        self.assertIsNone(proj["runs_by_tid"]["corrupt"][0]["model"])
+        self.assertIsNone(t3.utc_ts("not-a-timestamp"))
+        self.assertEqual(t3.utc_ts("2026-10-27T13:00:00").tzinfo, timezone.utc)
+
     def test_closed_threads(self):
         fixture(self.db)
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db}):
