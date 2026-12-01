@@ -1904,7 +1904,7 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
     <button class="icon-btn" type="button" id="dwPrev" aria-label="Previous project"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M7.5 2L3.5 6l4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
     <button class="icon-btn" type="button" id="dwNext" aria-label="Next project"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
     <span class="crumb" id="dwTitle"></span>
-    <span class="pos"><span id="dwPos"></span> <span class="kbd">←</span> <span class="kbd">→</span></span>
+    <span class="pos" data-tip="Position in the current project list." tabindex="0"><span id="dwPos"></span> <span class="kbd">←</span> <span class="kbd">→</span></span>
     <button class="icon-btn" type="button" id="dwClose" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
   <nav class="dw-strip" id="dwStrip" aria-label="Projects"></nav>
@@ -2106,7 +2106,7 @@ function projectGraph(p,s){
   if(!s.noFc)g+=`<line x1="${X(NOW)}" y1="${Y(s.d)}" x2="${X(s.predicted)}" y2="${Y(s.t)}" stroke="var(--iris)" stroke-width="1.5" stroke-dasharray="4 3"/><circle cx="${X(s.predicted)}" cy="${Y(s.t)}" r="3.5" fill="var(--iris)" ${Tf(`Forecast finish ${md(s.predicted)} at ${s.vel.toFixed(1)} units merged/day (last 7 days).`)}/>`;
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Scope ${s.t} units, ${s.d} merged, ${s.fin?"all merged":s.early?"not started":s.noFc?"no forecast":"predicted finish "+md(s.predicted)}">${g}</svg>
    <div class="key"><span ${Tf("Total units currently planned across all phases, plus units added since start.")}><i class="line" style="background:var(--fog)"></i>Scope ${s.t} (+${p.added} since start)</span><span ${Tf("Units merged into main so far.")}><i class="line" style="background:var(--iris)"></i>Merged ${s.d}${p.undatedMerged?` (${p.undatedMerged} with no PR date, counted from the start)`:""}</span>${s.noFc?"":`<span ${Tf("7-day average merge rate projected linearly to total scope.")}><i class="line" style="background:repeating-linear-gradient(90deg,var(--iris) 0 3px,transparent 3px 5px)"></i>Forecast at ${s.vel.toFixed(1)} units/day</span>`}</div>
-   ${s.fin?`<p style="margin:8px 0 0;font-size:13px;color:var(--green)">All ${num(s.t,"Total units in this project plan.")} units merged.</p>`:s.early?`<p style="margin:8px 0 0;font-size:13px;color:var(--fog)">Not started: the first phase begins ${md(s.start)}.</p>`:s.noFc?`<p style="margin:8px 0 0;font-size:13px;color:var(--orange)">No forecast: nothing merged in the last ${num(7,"Lookback window used for velocity forecast.")} days.</p>`:`<p style="margin:8px 0 0;font-size:13px;color:${s.slip>0?"var(--orange)":"var(--green)"}">Predicted finish ${md(s.predicted)}: ${s.slip>0?num(s.slip,"Days between predicted finish and last phase due date.")+" day"+(s.slip>1?"s":"")+" after the "+md(s.lastDue)+" due date":"on or before the due date"}.</p>`}`;
+   ${s.fin?`<p style="margin:8px 0 0;font-size:13px;color:var(--green)">All ${num(s.t,"Total units in this project plan.")} units merged.</p>`:s.early?`<p style="margin:8px 0 0;font-size:13px;color:var(--fog)">Not started: the first phase begins <span ${Tf("Earliest phase start date.")}>${md(s.start)}</span>.</p>`:s.noFc?`<p style="margin:8px 0 0;font-size:13px;color:var(--orange)">No forecast: nothing merged in the last ${num(7,"Lookback window used for velocity forecast.")} days.</p>`:`<p style="margin:8px 0 0;font-size:13px;color:${s.slip>0?"var(--orange)":"var(--green)"}"><span ${Tf("Predicted completion date based on 7-day merge velocity.")}>Predicted finish ${md(s.predicted)}</span>: ${s.slip>0?num(s.slip,"Days between predicted finish and last phase due date.")+" day"+(s.slip>1?"s":"")+" after the <span "+Tf("Due date of the last phase in this project.")+">"+md(s.lastDue)+"</span> due date":"on or before the due date"}.</p>`}`;
 }
 const utcDay=d=>Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate());
 const seriesPts=(s,x0,X,Y,k)=>s.series.map((v,i)=>`${X(new Date(x0.getTime()+i*DAY)).toFixed(1)},${Y(v[k]).toFixed(1)}`).join(" ");
@@ -2450,7 +2450,7 @@ function ssMark(t,q){t=String(t||"");const i=q?t.toLowerCase().indexOf(q.toLower
 function ssBox(attr,key,q,ph){return `<div class="srch"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input type="text" ${attr}="${esc(key)}" autocomplete="off" aria-label="Search sessions" placeholder="${ph}" value="${esc(q)}">${q?`<button class="clr" type="button" data-ss-clear="${esc(key)}" aria-label="Clear search">×</button>`:""}</div>`}
 function ssList(list,q,sel,attr){
   const hits=list.filter(s=>ssMatch(s,q)).sort((a,b)=>(SS_RANK[a.state]??5)-(SS_RANK[b.state]??5));
-  return `<div class="ss-count">${q?`${hits.length} of ${list.length} match`:`${list.length} session${list.length===1?"":"s"} · running first`}</div>`+(hits.length?`<div class="ss-list">${hits.map(x=>`<button type="button" class="as-sess" ${attr}="${esc(x.thread)}" aria-pressed="${sel===x.thread}"><span class="agent">${ssMark(x.hc,q)}</span><span style="min-width:0">${ssMark(x.title,q)}<small>${esc(ST[x.state]||x.state)}${x.project?" · on "+esc(proj(x.project)?.name||x.project):""}</small></span></button>`).join("")}</div>`:`<div class="as-note">No session matches “${esc(q)}”. Search looks at the title and the handle.</div>`);
+  return `<div class="ss-count" ${Tf("Matching live T3 sessions.")}>${q?`${hits.length} of ${list.length} match`:`${list.length} session${list.length===1?"":"s"} · running first`}</div>`+(hits.length?`<div class="ss-list">${hits.map(x=>`<button type="button" class="as-sess" ${attr}="${esc(x.thread)}" aria-pressed="${sel===x.thread}"><span class="agent">${ssMark(x.hc,q)}</span><span style="min-width:0">${ssMark(x.title,q)}<small>${esc(ST[x.state]||x.state)}${x.project?" · on "+esc(proj(x.project)?.name||x.project):""}</small></span></button>`).join("")}</div>`:`<div class="as-note">No session matches “${esc(q)}”. Search looks at the title and the handle.</div>`);
 }
 // ---- message a session from a Waiting on you row ----
 const msgUrl=t=>"api/messages"+(Q?Q+"&thread=":"?thread=")+encodeURIComponent(t);
@@ -2585,7 +2585,7 @@ function agentsBox(p){
     const pHandle=a.parent&&a.parent!==a.hc?a.parent:null;
     const pAgent=pHandle?(DATA.agents||[]).find(x=>x.hc===pHandle):null;
     const pLink=pAgent?t3Btn(pAgent.thread,"text","parent",pAgent.hc):"";
-    return `<div class="it">${agentChip(a)}<span style="min-width:0;flex:1">${esc(a.task)}<div class="fog" style="font-size:12px">${esc(a.provider)} · ${esc(a.model)} · ${num(fmtTok(a.tokens),"Tokens scanned for this session.")}${pHandle?` · child of <span class="mono">${esc(pHandle)}</span>${pLink?" "+pLink:""}`:""}</div></span>${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div>`;
+    return `<div class="it">${agentChip(a)}<span style="min-width:0;flex:1">${esc(a.task)}<div class="fog" style="font-size:12px">${esc(a.provider)} · <span class="mdl">${esc(a.model)}</span> · ${num(fmtTok(a.tokens),"Tokens scanned for this session.")}${pHandle?` · child of <span class="mono">${esc(pHandle)}</span>${pLink?" "+pLink:""}`:""}</div></span>${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div>`;
   }).join("")+starting;
   const ap=apProject(p.id),apDead=Boolean(ap&&ap.enabled&&(ap.state==="gone"||ap.state==="failed")),apOn=Boolean(ap&&ap.enabled&&!apDead);  // a gone or failed session is never nudged
   const apRowHTML=(!list&&apOn)?(()=>{const st=apStateOf(ap.thread),dot=AP_DOT[ap.state||st.state]||"d-done",paused=Boolean(DATA.autopilot&&DATA.autopilot.paused),next=paused?"paused":ap.every_hours>0?(ap.next_due?hm(ap.next_due)+" UTC":"next run"):"timer off",name=st.task||(ap.thread||"").slice(0,12);return `<div class="it"><i class="dot ${dot}" style="margin-top:6px"></i><span style="min-width:0;flex:1">Autopilot drives this session<div class="fog" style="font-size:12px">${esc(name)} · next nudge ${esc(next)}</div></span>${t3Btn(ap.thread)}</div>`})():"";
@@ -2600,11 +2600,11 @@ function viewProject(id){
      <div class="box"><h2>Project graph ${measuredLbl("project plan & git merge dates; the dashed line is a forecast from recent velocity")}</h2>${projectGraph(p,s)}</div>
      <div class="box"><h2>Milestones <span class="ct" ${Tf("Phases with all units merged / total phases.")}>${p.phases.filter(x=>x[1]>=x[2]).length}/${p.phases.length} done</span><span class="key" style="margin:0 0 0 auto"><span><i class="kept sq" style="transform:rotate(45deg)"></i>done</span><span><i class="disc sq" style="transform:rotate(45deg)"></i>ahead</span></span></h2>${p.phases.map(([n,d,t,a,b])=>`<div class="mrow"><span class="dmi ${d>=t?"full":d>0?"part":""}"></span><span style="color:var(--paper)">${esc(n)}</span><span class="mono fog" ${Tf("Merged / total units in this phase.")}>${d}/${t}</span><span class="mono ${D(b)<NOW&&d<t?"":"fog"}" style="${D(b)<NOW&&d<t?"color:var(--orange)":""}" ${Tf("Phase target due date.")}>${md(D(b))}</span></div>`).join("")}</div>`;
   } else if(p.kind==="loop"){
-    main=`<div class="box"><h2>${esc(p.metric)} <span class="ct">best kept per run</span>${measuredLbl("loop experiment log")}</h2>${loopChart(p,true)}</div>
+    main=`<div class="box"><h2 ${Tf("Tracked metric for this optimization loop.")}>${esc(p.metric)} <span class="ct">best kept per run</span>${measuredLbl("loop experiment log")}</h2>${loopChart(p,true)}</div>
      <div class="box" style="padding:6px 6px"><table class="tbl"><thead><tr><th ${Tf("Experiment index (0 = baseline).")}>#</th><th>Change</th><th class="num" ${Tf("Measured metric value after this experiment.")}>Result</th><th>Outcome</th></tr></thead><tbody>${
-      [...(p.running?[[p.exps.length,p.running,null,"run"]]:[]),...p.exps.map((e,i)=>[i,...e]).reverse()].map(([n,t,v,k])=>`<tr><td class="mono fog" ${Tf("Experiment index.")}>${n}</td><td>${esc(t)}</td><td class="num mono" ${Tf("Measured metric value for this run.")}>${v==null?"…":fmtV(v,p.unit)}</td><td>${k==="run"?`<span class="health"><i class="dot d-running"></i>Running</span>`:k?`<span class="badge rec" ${Tf("Improvement kept on main branch.")}>Kept</span>`:`<span class="badge" ${Tf("No improvement; change discarded.")}>Discarded</span>`}</td></tr>`).join("")}</tbody></table></div>`;
+      [...(p.running?[[p.exps.length,p.running,null,"run"]]:[]),...p.exps.map((e,i)=>[i,...e]).reverse()].map(([n,t,v,k])=>`<tr><td class="mono fog" ${Tf("Experiment index.")}>${n}</td><td>${esc(t)}</td><td class="num mono" ${Tf("Measured metric value for this run.")}>${v==null?"…":fmtV(v,p.unit)}</td><td>${k==="run"?`<span class="health"><i class="dot d-running"></i>Running</span>`:k?`<span class="badge rec" ${Tf("Baseline or improvement kept in this loop.")}>Kept</span>`:`<span class="badge" ${Tf("No improvement; change discarded.")}>Discarded</span>`}</td></tr>`).join("")}</tbody></table></div>`;
   } else {
-    main=`<div class="box"><h2>Intake vs closed, last 14 days ${measuredLbl("run-lane issue tracker log")}</h2>${cycleGraph(p,true)}</div>
+    main=`<div class="box"><h2>Intake vs closed, <span ${Tf("Lookback window for run-lane chart.")}>last 14 days</span> ${measuredLbl("run-lane issue tracker log")}</h2>${cycleGraph(p,true)}</div>
      <div class="box" style="padding:6px 6px"><table class="tbl"><thead><tr><th>Issue</th><th>Title</th><th>Status</th><th class="num" ${Tf("Days since the issue was opened.")}>Age</th></tr></thead><tbody>${p.items.map(i=>`<tr><td class="mono fog">${i[0]}</td><td>${esc(i[1])}</td><td><span class="badge">${esc(i[3])}</span></td><td class="num mono" ${Tf(`Opened ${i[2]}; days open until today.`)}>${Math.floor((NOW-D(i[2]))/DAY)}d</td></tr>`).join("")}</tbody></table></div>`;
   }
   const levers=DATA.levers.filter(l=>l.project===id);
@@ -2614,7 +2614,7 @@ function viewProject(id){
     p.kind!=="run"?`<span class="prop" ${Tf(p.kind==="loop"?"Best kept improvement toward target.":`${s.d} of ${s.t} units merged.`)}>${pie(s.pct)}${s.pct}%${p.kind==="loop"?" of the way":" merged"}</span>`:`<span class="prop" ${Tf("Open items remaining in this run lane.")}>${s.open} open</span>`,
     `<span class="prop" ${Tf(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span>`,
     p.prio?`<span class="prop" ${Tf("Project priority (P1 highest).")}><span class="k">Priority</span>P${p.prio}</span>`:"",
-    `<span class="prop"><span class="k">Roadmap</span><span class="mono">${esc(p.feat)}</span></span>`].join("");
+    `<span class="prop" ${Tf("Roadmap item ID linked to this project.")}><span class="k">Roadmap</span><span class="mono">${esc(p.feat)}</span></span>`].join("");
   return `<h3 class="pp-title" id="ppTitle">${esc(p.name)}</h3><div class="props">${props}</div>
    ${featBox(id)}<div class="pp-grid"><div>
     <div class="box"><h2>Latest update ${p.kind!=="run"&&ups.length&&lastAge>3?`<span class="missed" ${Tf("Days since the most recent posted update.")}>· update missed (${Math.floor(lastAge)} days)</span>`:""}</h2>${ups.length?ups.slice(0,2).map(u=>`<div class="update"><div class="hd">${healthIcon(u[2])}<span><span class="mono">${esc(u[1])}</span> reported <span style="color:var(--mist)">${HL[u[2]][0]}</span></span><span class="mono ash" style="margin-left:auto" ${Tf("Time elapsed since this update was posted.")}>${ago(u[0])} ago</span></div><p>${esc(u[3])}</p></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">${p.kind==="run"?"Run lanes post no updates; the graph is the update.":`No update yet. Agents post one with <span class="mono">factory update ${esc(p.id)}</span>.`}</p>`}</div>
@@ -3055,7 +3055,7 @@ function ogDrawer(id){
   const kidsOf=A.filter(k=>k.reports===id);
   const d=$("#ogDrawer");
   const nmTip=a.id==="builder"?Tf("Fallback session role: sessions whose name names no other role count here, and so do all asks and updates, since those carry no session."):"";
-  const sessRow=a.sessions?`<dt>Sessions</dt><dd>${num(a.sessions.live,ogSessTip(a,"live"))} live / ${num(a.sessions.last24h,ogSessTip(a,"24h"))} in 24 h ${measuredLbl("T3 sessions; the role is read from the session title and branch")}</dd>`:"";
+  const sessRow=a.sessions?`<dt>Sessions</dt><dd>${num(a.sessions.live,ogSessTip(a,"live"))} live / ${num(a.sessions.last24h,ogSessTip(a,"24h"))} in <span ${Tf("Rolling 24-hour window for session counts.")}>24 h</span> ${measuredLbl("T3 sessions; the role is read from the session title and branch")}</dd>`:"";
   const failRow=a.sessions?`<dt>Failure rate</dt><dd>${a.failRate==null?`<span class="fog" ${Tf("No finished sessions attributed to this role in the last 24 h.")}>— (no finished in 24 h)</span>`:num(Math.round(a.failRate*100)+"%","Failed / finished sessions attributed to this role in the last 24 h.")} ${measuredLbl("T3 run outcomes")}</dd>`:"";
   d.innerHTML=`<div class="og-nh"><span class="og-av">${esc(a.ini)}<i class="${ogDotCls(a.status)}"></i></span><div><h2 ${nmTip}>${esc(a.name)}</h2><div class="og-when" ${Tf("Status and run cadence for this role.")}>${OG_ST[a.status]||""} · ${esc(a.when)}</div></div><button type="button" class="btn sm x" id="ogClose">Close</button></div>
    ${a.problem?`<div class="og-alert ${a.status==="failing"?"":"w"}">${esc(a.problem)}</div>`:""}
@@ -3073,7 +3073,7 @@ function ogDrawer(id){
    </dl>
    <h4 ${Tf("Actions logged by this role in the last 24 UTC hours.")}>Last actions (24 h) ${measuredLbl("factory events log")}</h4>
    <div class="og-chips" style="margin-bottom:6px"><button type="button" class="btn sm" id="ogTlBtn">Show on timeline</button></div>
-   <div class="og-list">${mine.length?mine.slice(0,15).map(x=>{const[k,l]=OG_KIND[x.kind]||["update",x.kind];return `<div class="og-it"><span class="t" ${Tf("Event time (UTC) and elapsed age.")}>${hm(x.at)}<br>${ago(x.at)} ago</span><div><span class="k ${k}">${esc(l)}</span>${x.project?`<span class="p">${esc(x.project)}</span>`:""}${x.handle&&a.multi?`<span class="k">${esc(x.handle)}</span>`:""}<div class="tx">${esc(x.text)}</div></div></div>`}).join(""):'<p style="color:var(--fog)">Nothing in the last 24 h.</p>'}</div>
+   <div class="og-list">${mine.length?mine.slice(0,15).map(x=>{const[k,l]=OG_KIND[x.kind]||["update",x.kind];return `<div class="og-it"><span class="t" ${Tf("Event time (UTC) and elapsed age.")}>${hm(x.at)}<br>${ago(x.at)} ago</span><div><span class="k ${k}">${esc(l)}</span>${x.project?`<span class="p">${esc(x.project)}</span>`:""}${x.handle&&a.multi?`<span class="k">${esc(x.handle)}</span>`:""}<div class="tx">${esc(x.text)}</div></div></div>`}).join(""):'<p style="color:var(--fog)" data-tip="Rolling 24-hour action log window." tabindex="0">Nothing in the last 24 h.</p>'}</div>
    ${mine.length>15?`<p class="og-when" style="margin-top:8px" ${Tf("Older events beyond the latest 15 appear on the Timeline view.")}>+${mine.length-15} more on the timeline</p>`:""}`;
   d.classList.add("on");
   $("#ogVeil").classList.add("on");
@@ -3667,7 +3667,7 @@ function renderProtoDrawer(proto,v,prod){
     <span class="prop"><span class="k">Project</span>${esc(prod.name)}</span>
     ${v.agent?`<span class="prop"><span class="k">Agent</span>${esc(v.agent)}</span>`:""}
     <span class="prop"><span class="k">Version</span><span class="mono" ${Tf(`Current status: ${PROTO_LABEL[v.status]||v.status}.`)}>v${v.v}</span></span>
-    ${v.file?`<span class="prop"><span class="k">Path</span><span class="mono">${esc(v.file)}</span></span>`:""}
+    ${v.file?`<span class="prop" ${Tf("Prototype HTML file path.")}><span class="k">Path</span><span class="mono">${esc(v.file)}</span></span>`:""}
     ${proto.project?`<span class="prop"><span class="k">FEAT</span><span class="mono">${esc(proto.project)}</span></span>`:""}
   </div>
   ${v.file?`<div class="box" style="padding:14px 16px;margin-top:16px">
@@ -3997,11 +3997,11 @@ function apDrawerHist(p){
       ${p.held.map(h=>`<div style="margin-top:4px"><span class="mono ash">${hm(h.at)}</span> · ${esc(h.text)}</div>`).join("")}</div>
       <button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-send="${esc(p.project)}"${capped||!p.enabled?" disabled":""}>Deliver now</button></div>`:"";
   const items=[...(p.history||[])].reverse().map(h=>{const[k,t]=apHistKind(h.result);
-    return `<li class="hitem"><span class="ht">${hm(h.at)}</span><i class="hd ${k}"></i><div><div class="hx"><span class="k ${k}">${k}</span>${esc(t)}</div>${h.since?`<div class="hs">since ${hm(h.since)}</div>`:""}</div></li>`}).join("");
+    return `<li class="hitem"><span class="ht" ${Tf("Wake event time (UTC).")}>${hm(h.at)}</span><i class="hd ${k}"></i><div><div class="hx"><span class="k ${k}">${k}</span>${esc(t)}</div>${h.since?`<div class="hs">since ${hm(h.since)}</div>`:""}</div></li>`}).join("");
   return `<h3 class="pp-title">${esc(name)}</h3>
     <div class="mono fog" style="font-size:11px">${p.pr?`PR #${p.pr}`:"no PR linked"} · thread ${esc(p.thread||"—")}</div>
     <div class="goal" style="margin-top:8px;max-width:52ch">${esc(p.goal)}</div>
-    <div class="props"><span class="prop"><span class="ash">Wakes on</span> ${esc(wakes)}</span><span class="prop"><i class="dot ${AP_DOT[p.state]||"d-done"}"></i> ${esc(p.stateLabel||"—")}</span></div>
+    <div class="props"><span class="prop" ${Tf("Configured autopilot wake triggers.")}><span class="ash">Wakes on</span> ${esc(wakes)}</span><span class="prop" ${Tf("Current T3 session state and any waiting inbox item ID.")}><i class="dot ${AP_DOT[p.state]||"d-done"}"></i> ${esc(p.stateLabel||"—")}</span></div>
     <div class="hstats"><div class="hstat" ${Tf("Nudges sent to this project today / per-project daily cap.")}><div class="n">${p.nudged_today}<small>/${p.max_per_day}</small></div><div class="l">wakes today</div></div>
       <div class="hstat" ${Tf("Total nudges sent across all projects today / global daily cap.")}><div class="n">${total}<small>/${ap.daily_cap}</small></div><div class="l">all projects</div></div>
       <div class="hstat${p.held.length?" warn":""}" ${Tf("PR events queued until this thread becomes idle.")}><div class="n">${p.held.length}</div><div class="l">held for this thread</div></div></div>
@@ -4055,7 +4055,7 @@ function apDrawerEdit(p){
     <div class="field"><label for="apEditWorkers">Workers per nudge</label><select id="apEditWorkers" class="select">${[1,2,3,4].map(n=>`<option value="${n}" ${n===(p.workers||1)?"selected":""}>${n===1?"1 (the session alone)":n+" parallel workers"}</option>`).join("")}</select></div>
     <div class="field"><label>Wake on PR events</label><div class="ev-list" id="apEvList">${Object.keys(AP_EVENTS).map(k=>`<label class="ev-opt${p.pr?"":" dis"}"><input type="checkbox" data-ap-ev="${k}"${p.events[k]&&p.pr?" checked":""}${p.pr?"":" disabled"}><div><div class="t">${AP_EVENTS[k][0]}</div><div class="d">${AP_EVENTS[k][1]}</div></div></label>`).join("")}</div>
       <div class="ev-note">${p.pr?"All off by default. Events are checked every 30 minutes and held while the session is working.":"No PR linked yet. Link a PR to this project to turn event wakes on; the timer still works."}</div></div>
-    <div class="preview"><div class="preview-h">Nudge preview<span class="pv-tabs" id="apPvTabs"></span></div><div class="preview-body" id="apPvBody"></div><div class="preview-f" id="apPvFoot"></div></div>
+    <div class="preview"><div class="preview-h">Nudge preview<span class="pv-tabs" id="apPvTabs"></span></div><div class="preview-body" id="apPvBody"></div><div class="preview-f" id="apPvFoot" ${Tf("Target thread and wake count per trigger.")}></div></div>
     <div class="err-inline" id="apEvErr" role="alert" style="display:none"></div>
     <div style="display:flex;gap:8px;margin-top:24px;padding-top:16px;border-top:.5px solid var(--graphite)">
       <button class="btn primary" id="apEditSaveBtn" type="button" data-ap-edit-save${p.goal_status==="proposed"?' style="display:none"':""}>Save changes</button>
@@ -4482,20 +4482,18 @@ function viewDevelopQueue(prod, sec="pipeline"){
   const ageTxt = dqSnapshotAge(q.at);
 
   const chipsHtml = `<div class="dq-chips" id="dq-filters">
-    <button class="chip" aria-pressed="${!dqFilters.product}" data-p="">All <span class="c mono">${all.length}</span></button>
-    ${prods.map(p => `<button class="chip" aria-pressed="${dqFilters.product===p}" data-p="${esc(p)}">${esc(p)} <span class="c mono">${all.filter(x => x.p === p).length}</span></button>`).join("")}
+    <button class="chip" aria-pressed="${!dqFilters.product}" data-p="" ${T("Show open PRs across all products.")}>All <span class="c mono">${all.length}</span></button>
+    ${prods.map(p => `<button class="chip" aria-pressed="${dqFilters.product===p}" data-p="${esc(p)}" ${T(`Filter open PRs to ${p}.`)}>${esc(p)} <span class="c mono">${all.filter(x => x.p === p).length}</span></button>`).join("")}
     <span class="hint"><span class="kbd">J</span><span class="kbd">K</span> move · <span class="kbd">↵</span> open · <span class="kbd">Esc</span> close</span>
   </div>`;
 
   const warnHtml = failedProds.length ? `<div class="warn">${DQ_ICON.red}<div><b>GitHub error reading ${esc(failedProds.join(", "))}.</b> The other ${prods.length - failedProds.length} product${prods.length - failedProds.length === 1 ? "" : "s"} ${prods.length - failedProds.length === 1 ? "is" : "are"} planned as normal. ${esc(failedProds.join(", "))} waits today; the morning message says so.</div></div>` : "";
 
-  const mergeTodayTxt = (todayIdx !== null && mon.length)
-    ? `<b>${mon.length} product${mon.length === 1 ? "" : "s"} merge into develop today</b> (${esc(mon.join(", "))}). `
-    : (todayIdx !== null)
-    ? `<b>0 products merge into develop today.</b> `
+  const mergeTodayTxt = todayIdx !== null
+    ? `<b>${num(mon.length,"Products with PRs slated to merge into develop today.")} product${mon.length === 1 ? "" : "s"} merge into develop today${mon.length ? `</b> (${esc(mon.join(", "))}). ` : ".</b> "}`
     : "";
 
-  const ledeHtml = `<p class="lede" style="margin:4px 0 16px;color:var(--fog)">${mergeTodayTxt}<b>${num(nYou,"PRs classified under 'Waiting on you' or feature PRs slated for today.")} PR${nYou === 1 ? "" : "s"} wait on you.</b> ${num(nAgents,"PRs that already have an agent queued for today.")} agents go out today. ${num(vis.length,"Total open PRs matching current filter.")} open PRs, ${ageTxt}. ${measuredLbl("GitHub PR queue & release train plan")}</p>`;
+  const ledeHtml = `<p class="lede" style="margin:4px 0 16px;color:var(--fog)">${mergeTodayTxt}<b>${num(nYou,"PRs classified under 'Waiting on you' or feature PRs slated for today.")} PR${nYou === 1 ? "" : "s"} wait on you.</b> ${num(nAgents,"PRs that already have an agent queued for today.")} agents go out today. ${num(vis.length,"Total open PRs matching current filter.")} open PRs, <span ${Tf("Age of the latest queue snapshot.")}>${ageTxt}</span>. ${measuredLbl("GitHub PR queue & release train plan")}</p>`;
 
   const visProds = prods.filter(p => !dqFilters.product || p === dqFilters.product);
 
@@ -4513,7 +4511,7 @@ function viewDevelopQueue(prod, sec="pipeline"){
 
   const trainHtml = `<h3 class="sec">This week <span>one release per product per day</span></h3>
   <section class="train" aria-label="This week's release train">
-    <div class="th"><div>Product</div>${DAYS.map((d, i) => `<div class="${i === todayIdx ? "today" : ""}">${d}</div>`).join("")}</div>
+    <div class="th"><div>Product</div>${DAYS.map((d, i) => `<div class="${i === todayIdx ? "today" : ""}" ${Tf("Date of this release train slot (Tunis time).")}>${d}</div>`).join("")}</div>
     ${visProds.map(prod => {
       const pInfo = q.products[prod] || {};
       const t = pInfo.train || {};
@@ -4564,7 +4562,7 @@ function dqTk(item, prod, all){
 function dqRow(p){
   const k = (p.repo || p.p) + "#" + p.n;
   const isSel = dqSel === k;
-  return `<button class="row ${isSel ? "sel" : ""}" data-k="${esc(k)}">${DQ_ICON[p.c.status] || DQ_ICON.ready}<span class="id mono">${esc(dqMeta(p.p).short || p.p)} #${p.n}</span><span class="t">${esc(p.title)}</span><span class="tag"><i style="background:${dqDot(p.c.status)}"></i>${esc(dqDoes(p))}</span><span class="age mono" ${T(`Days since last PR update (${p.upd}).`)}>${dqAge(p.upd)}d</span></button>`;
+  return `<button class="row ${isSel ? "sel" : ""}" data-k="${esc(k)}" ${T(`${p.repo || p.p} #${p.n}: ${dqDoes(p)}`)}>${DQ_ICON[p.c.status] || DQ_ICON.ready}<span class="id mono">${esc(dqMeta(p.p).short || p.p)} #${p.n}</span><span class="t">${esc(p.title)}</span><span class="tag"><i style="background:${dqDot(p.c.status)}"></i>${esc(dqDoes(p))}</span><span class="age mono" ${T(`Days since last PR update (${p.upd}).`)}>${dqAge(p.upd)}d</span></button>`;
 }
 
 function dqPipeRow(prod, all, q){
@@ -4633,12 +4631,12 @@ function openDqStage(prod, st){
     } else {
       const dev = P.dev || [];
       title = `${esc(prod)}: ${dev.length} ${prod === "factory" ? "merged, not deployed" : "merged on develop, not released"}`;
-      body = `<div class="dq-prop"><div class="k">Release manager will</div><p>${t.blocked ? "Fix develop CI first; nothing ships until it is green." : dev.length > 10 ? `Ship them in the next release. ${dev.length} PRs is a big batch: if the watch fails it cannot name one PR, so it splits by risk (fixes first).` : "Ship them in the next release."}</p></div><ul class="plist">${[...dev].sort((a,b)=>(b.mergedAt||"").localeCompare(a.mergedAt||"")).map(p=>`<li><span class="mono">#${p.number}</span><span>${esc(p.title||"")}</span><span class="a mono">${dqAge(p.mergedAt)}d</span></li>`).join("")}</ul>`;
+      body = `<div class="dq-prop"><div class="k">Release manager will</div><p>${t.blocked ? "Fix develop CI first; nothing ships until it is green." : dev.length > 10 ? `Ship them in the next release. ${dev.length} PRs is a big batch: if the watch fails it cannot name one PR, so it splits by risk (fixes first).` : "Ship them in the next release."}</p></div><ul class="plist">${[...dev].sort((a,b)=>(b.mergedAt||"").localeCompare(a.mergedAt||"")).map(p=>`<li><span class="mono">#${p.number}</span><span>${esc(p.title||"")}</span><span class="a mono" ${Tf("Days since this PR merged.")}>${dqAge(p.mergedAt)}d</span></li>`).join("")}</ul>`;
     }
   } else if(st === "rel"){
     const relPR = (P.rel || [])[0] || null;
     title = `${esc(prod)}: release in flight`;
-    body = relPR ? `<div class="dq-prop"><div class="k">#${relPR.number} · opened ${(relPR.createdAt||"").slice(0, 10)}</div><p>${esc(relPR.title||"")}</p></div><div class="dq-prop" style="background:none"><div class="k">State</div><p style="color:var(--mist)">${relPR.review_state === "SUCCESS" ? "CI green, review clean" : "in flight"}</p></div><dl><dt>Steps</dt><dd>review · merge · migrate · deploy · watch 15 min</dd><dt>Now at</dt><dd>review (waits for the plan)</dd></dl>` : `<p style="color:var(--fog)">Nothing in flight. The next plan runs at ${prod==="factory" ? "11:00" : "07:30"} on a weekday.</p>`;
+    body = relPR ? `<div class="dq-prop"><div class="k">#${relPR.number} · opened ${(relPR.createdAt||"").slice(0, 10)}</div><p>${esc(relPR.title||"")}</p></div><div class="dq-prop" style="background:none"><div class="k">State</div><p style="color:var(--mist)">${relPR.review_state === "SUCCESS" ? "CI green, review clean" : "in flight"}</p></div><dl><dt>Steps</dt><dd>review · merge · migrate · deploy · watch 15 min</dd><dt>Now at</dt><dd>review (waits for the plan)</dd></dl>` : `<p style="color:var(--fog)" ${Tf("Scheduled weekday release plan time (Tunis time).")}>Nothing in flight. The next plan runs at ${prod==="factory" ? "11:00" : "07:30"} on a weekday.</p>`;
   } else if(st === "prod"){
     const h = P.health;
     const pAt = P.prod ? P.prod.at : null;
@@ -4650,15 +4648,15 @@ function openDqStage(prod, st){
     } else if(Array.isArray(h) && h.length === 0){
       healthDtDd = `<dt>Health</dt><dd style="color:var(--green)">checks pass</dd>`;
     } else if(Array.isArray(h) && h.length > 0){
-      healthDtDd = `<dt>Health</dt><dd style="color:var(--red)">${h.length} failing</dd>${h.map(f => `<dt style="color:var(--red)">Failing</dt><dd>${esc(f)}</dd>`).join("")}`;
+      healthDtDd = `<dt>Health</dt><dd style="color:var(--red)" ${Tf("Failing production smoke checks.")}>${h.length} failing</dd>${h.map(f => `<dt style="color:var(--red)">Failing</dt><dd>${esc(f)}</dd>`).join("")}`;
     }
     const holdBox = (Array.isArray(h) && h.length > 0) ? `<div class="dq-prop"><div class="k">Release manager will</div><p>Hold the next release for ${esc(prod)} until this check is green again, so the watch does not blame the new release for errors that were already there.</p></div>` : "";
-    body = `<div class="dq-prop"><div class="k">Last release</div><p>${pSha ? `${esc(pSha)} · ` : ""}${pAt ? esc(pAt.slice(0, 10)) : "—"}</p></div><dl><dt>Released</dt><dd>${pAt ? esc(pAt.slice(0, 10)) + " · " + dqAge(pAt) + " days ago" : "—"}</dd><dt>Commit</dt><dd class="mono">${esc(pSha || "—")}</dd>${healthDtDd}</dl>${holdBox}`;
+    body = `<div class="dq-prop"><div class="k">Last release</div><p ${Tf("Latest production release commit SHA and date.")}>${pSha ? `${esc(pSha)} · ` : ""}${pAt ? esc(pAt.slice(0, 10)) : "—"}</p></div><dl><dt>Released</dt><dd ${Tf("UTC date of last production deploy and days elapsed.")}>${pAt ? esc(pAt.slice(0, 10)) + " · " + dqAge(pAt) + " days ago" : "—"}</dd><dt>Commit</dt><dd class="mono" ${Tf("Production release commit SHA.")}>${esc(pSha || "—")}</dd>${healthDtDd}</dl>${holdBox}`;
   }
   const panel = document.getElementById("panel");
   if(!panel) return;
   panel.removeAttribute("inert");
-  panel.innerHTML = `<div class="ph"><span class="mono">${esc(prod)}</span><button class="x" id="x" aria-label="Close panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div><div class="pb"><h2>${title}</h2>${body}</div>`;
+  panel.innerHTML = `<div class="ph"><span class="mono">${esc(prod)}</span><button class="x" id="x" aria-label="Close panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div><div class="pb"><h2 ${st==="dev"?Tf("PRs merged to base branch, not yet released to production."):""}>${title}</h2>${body}</div>`;
   document.body.classList.add("open");
   const xBtn = document.getElementById("x");
   if(xBtn) xBtn.focus();
@@ -4698,11 +4696,11 @@ function openDqPanel(k){
   const panel = document.getElementById("panel");
   if(!panel) return;
   panel.removeAttribute("inert");
-  panel.innerHTML = `<div class="ph">${DQ_ICON[c.status] || DQ_ICON.ready}<span class="mono">${esc((p.repo ? p.repo.split("/")[1] : p.p) || p.p)} #${p.n}</span><button class="x" id="x" aria-label="Close panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
+  panel.innerHTML = `<div class="ph">${DQ_ICON[c.status] || DQ_ICON.ready}<span class="mono" ${Tf("Repository and pull request number.")}>${esc((p.repo ? p.repo.split("/")[1] : p.p) || p.p)} #${p.n}</span><button class="x" id="x" aria-label="Close panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3.5 3.5l7 7M10.5 3.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button></div>
   <div class="pb"><h2>${esc(p.title)}</h2>
-   <div class="dq-prop"><div class="k">Release manager will</div><p>${esc(dqDoes(p))}</p></div>
+   <div class="dq-prop"><div class="k">Release manager will</div><p ${Tf("Planned release train action for this PR.")}>${esc(dqDoes(p))}</p></div>
    <div class="dq-prop" style="background:none"><div class="k">Why</div><p style="color:var(--mist)">${esc(c.why || "")}</p></div>
-   <dl><dt>Product</dt><dd>${esc(p.p)}</dd><dt>Branch</dt><dd class="mono">${esc(p.head || "")} → ${esc(p.base || wantBranch)}</dd><dt>CI</dt><dd>${p.fails ? `<span style="color:var(--red)">${p.fails} failing</span>` : "green"}</dd><dt>Review loop</dt><dd>${revStateText}</dd><dt>Mergeable</dt><dd>${p.mg === "CONFLICTING" ? '<span style="color:var(--orange)">conflicts</span>' : "yes"}</dd><dt>Opened</dt><dd>${p.cre} · ${dqAge(p.cre)} days ago</dd><dt>Last change</dt><dd>${p.upd} · ${dqAge(p.upd)} days ago</dd><dt>Author</dt><dd>${esc(p.author || (p.bot ? "dependabot" : "—"))}</dd></dl>
+   <dl><dt>Product</dt><dd>${esc(p.p)}</dd><dt>Branch</dt><dd class="mono">${esc(p.head || "")} → ${esc(p.base || wantBranch)}</dd><dt>CI</dt><dd>${p.fails ? `<span style="color:var(--red)" ${Tf("Failing CI check count.")}>${p.fails} failing</span>` : "green"}</dd><dt>Review loop</dt><dd>${revStateText}</dd><dt>Mergeable</dt><dd>${p.mg === "CONFLICTING" ? '<span style="color:var(--orange)">conflicts</span>' : "yes"}</dd><dt>Opened</dt><dd ${Tf("UTC date opened and days elapsed.")}>${p.cre} · ${dqAge(p.cre)} days ago</dd><dt>Last change</dt><dd ${Tf("UTC date of last update and days elapsed.")}>${p.upd} · ${dqAge(p.upd)} days ago</dd><dt>Author</dt><dd>${esc(p.author || (p.bot ? "dependabot" : "—"))}</dd></dl>
    <a href="${gh}" target="_blank" rel="noopener">Open on GitHub ↗</a></div>
   ${actsHtml}`;
   document.body.classList.add("open");
@@ -5265,7 +5263,7 @@ function viewReleaseComms(prod){
             <div class="rc-timeline-card-header">
               <div class="rc-timeline-type"><span class="rc-mono">${esc(winInfo.label)}</span> • <strong>Weekly digest</strong></div>
             </div>
-            <div class="rc-paper" style="font-size:14px;font-weight:590;margin-bottom:4px">Next digest: ${count} ${prWord} so far, window closes ${esc(winInfo.label)}</div>
+            <div class="rc-paper" style="font-size:14px;font-weight:590;margin-bottom:4px" ${Tf("User-facing in-production PRs in this digest window (closes Friday 10:00 Tunis).")}>Next digest: ${count} ${prWord} so far, window closes ${esc(winInfo.label)}</div>
             <div class="rc-fog" style="font-size:12.5px">Weekly what's-new digest dispatches on Friday at 10:00 Tunis time.</div>
           </div>
         </div>`;
@@ -5881,7 +5879,7 @@ function renderBoardDrawer(card){
   if(card.col!=="merged")actions.push(`<button class="btn danger" type="button" data-bclose="${esc(card.id)}">Close issue</button>`);
   return `<h3 class="pp-title">${esc(card.title)}</h3>
     <div class="props">
-      <span class="prop"><span class="k">Repo</span>${esc(card.repo)} #${card.num}</span>
+      <span class="prop" ${Tf("Repository and issue number.")}><span class="k">Repo</span>${esc(card.repo)} #${card.num}</span>
       <span class="prop"><span class="k">Source</span>${src}</span>
       <span class="prop"><span class="k">Column</span>${esc(colName)}</span>
       ${card.auto?'<span class="prop"><span class="k">Promoted</span>Auto</span>':''}
@@ -5917,7 +5915,7 @@ function loadBoardTimeline(card){
       if(!ok){el.innerHTML='<div class="fog">Could not load timeline: '+esc(b.error||("HTTP "+status))+'</div>';return}
       const list=b;
       if(!Array.isArray(list)||!list.length){el.innerHTML='<div class="fog">No timeline events.</div>';return}
-      el.innerHTML=list.map(t=>`<div class="update"><div class="hd"><span class="mono fog">${t.at?hm(t.at):""}</span></div><p>${esc(t.txt)}</p></div>`).join("");
+      el.innerHTML=list.map(t=>`<div class="update"><div class="hd"><span class="mono fog" ${Tf("Timeline event time (UTC).")}>${t.at?hm(t.at):""}</span></div><p>${esc(t.txt)}</p></div>`).join("");
     })
     .catch(()=>{el.innerHTML='<div class="fog">Could not load timeline.</div>';});
 }
@@ -7167,7 +7165,7 @@ function grIdeaCard(i,rank,d,kind){
   const r=i.result,res=r?`<div class="gr-box"><b>Result:</b> ${esc(r.delta)}, n=${esc(r.n)}.${r.breach?`<br><b>Guardrail breached.</b> ${esc(r.why||"")}`:r.why?`<br>${esc(r.why)}`:""}</div>`:"";
   const dsn=dis&&top?`<div class="gr-warn">You pinned this over ${esc(dis.top)}, which I would rank first. Your pin wins. The result is logged against my ranking.</div>`:"";
   const seen=kind==="auto"?`<button class="btn" type="button" data-gr="seen" data-id="${id}">Fine, dismiss</button>`:"";
-  const why=grOpen[i.id]?`<div class="gr-box"><b>Why:</b> ${esc(i.why||"none given")}<br><b>Guardrail:</b> ${esc(i.guardrail||"none set")}<br><b>Measure:</b> ${esc(i.metric||"none set")}<br><b>Considered, not chosen:</b> ${(i.alts||[]).length?i.alts.map(esc).join("; "):"none"}<br><b>Score:</b> ${esc(i.score)} = impact^${esc(d.weights.impact)} x confidence^${esc(d.weights.confidence)} / effort^${esc(d.weights.effort)}${d.products[i.product].focus?" x 1.5 (focus)":""}</div>`:"";
+  const why=grOpen[i.id]?`<div class="gr-box" ${Tf("Idea reasoning, guardrail, metric, alternatives, and score formula.")}><b>Why:</b> ${esc(i.why||"none given")}<br><b>Guardrail:</b> ${esc(i.guardrail||"none set")}<br><b>Measure:</b> ${esc(i.metric||"none set")}<br><b>Considered, not chosen:</b> ${(i.alts||[]).length?i.alts.map(esc).join("; "):"none"}<br><b>Score:</b> ${esc(i.score)} = impact^${esc(d.weights.impact)} x confidence^${esc(d.weights.confidence)} / effort^${esc(d.weights.effort)}${d.products[i.product].focus?" x 1.5 (focus)":""}</div>`:"";
   return `<div class="gr-card ${hold?"held":esc(i.status)}"><div class="gr-row sp"><div>${rank?`<span class="gr-rank" ${Tf("Priority rank within this product.")}>#${rank}</span> `:""}<span class="pm-tag">${esc(i.product)}</span> <b style="color:var(--paper)">${esc(i.title)}</b></div><span class="gr-chip" ${Tf("Ranking score: impact^w × confidence^w / effort^w (×1.5 if focus product).")}>score ${esc(i.score)}</span></div>
   <div class="gr-row" style="margin-top:6px;font-size:12px">${grChips(i)}</div>${res}${dsn}${grEditPanel(i)}${why}
   <div class="gr-row" style="margin-top:10px">${acts}${seen}<button class="btn" type="button" data-gr="why" data-id="${id}">${grOpen[i.id]?"Hide reasoning":"Why?"}</button></div></div>`;
@@ -7205,7 +7203,7 @@ function grSteer(d){
 function grRuns(d){
   const runs=d.runs.slice().reverse();
   return (runs.length?runs.map(r=>`<div class="gr-card n"><div class="gr-row sp"><b style="color:var(--paper)" ${Tf("Growth sweep run timestamp (UTC).")}>${grAt(r.at)} UTC</b><span class="gr-chip" ${Tf("Autonomous actions taken during this run.")}>${r.did.length} step(s)</span></div>${r.did.length?`<ul style="margin:6px 0 0;padding-left:18px" ${Tf("Actions executed during this run.")}>${r.did.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}<ul class="gr-trace">${r.trace.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`).join(""):`<div class="pm-empty"><div class="big">No run yet</div>The daily run is <span class="mono">factory growth memo</span>.</div>`)
-    +`<h3 style="margin:14px 0 6px">Log</h3>`+(d.log.length?`<div class="gr-card n gr-tbl-wrap"><table class="gr-tbl"><tr><th>When</th><th>Product</th><th>What</th></tr>${d.log.slice().reverse().map(l=>`<tr><td class="mono" ${Tf("Log entry timestamp (UTC).")}>${grAt(l.at)}</td><td>${esc(l.product)}</td><td>${esc(l.text)}</td></tr>`).join("")}</table></div>`:`<div class="fog" style="font-size:13px">Nothing logged yet.</div>`);
+    +`<h3 style="margin:14px 0 6px">Log</h3>`+(d.log.length?`<div class="gr-card n gr-tbl-wrap"><table class="gr-tbl"><tr><th>When</th><th>Product</th><th>What</th></tr>${d.log.slice().reverse().map(l=>`<tr><td class="mono" ${Tf("Log entry timestamp (UTC).")}>${grAt(l.at)}</td><td>${esc(l.product)}</td><td class="gr-log">${esc(l.text)}</td></tr>`).join("")}</table></div>`:`<div class="fog" style="font-size:13px">Nothing logged yet.</div>`);
 }
 function grSrc(d){
   const last=d.runs[d.runs.length-1],names=Object.keys(d.products);
@@ -7394,7 +7392,8 @@ const ICON={
 const ic=k=>`<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${ICON[k]}</svg>`;
 /* ===== navigation: six groups + Settings behind the gear ===== */
 const MK_TXT={planned:"Planned",prototype:"Prototype",build:"In build"};
-const mkBadge=k=>k?`<span class="mk mk-${k}">${MK_TXT[k]}</span>`:"";
+const MK_TIP={planned:"Planned: not built yet. The page shows what it will do and links to its project.",prototype:"Prototype: a prototype exists and waits for your OK or is being built from it.",build:"In build: being built right now from a validated prototype."};
+const mkBadge=(k,inBtn=false)=>k?`<span class="mk mk-${k}"${inBtn?"":" "+Tf(MK_TIP[k])}>${MK_TXT[k]}</span>`:"";
 const GROUPS={
  inbox:{label:"Inbox",icon:"inbox",global:true,tabs:[["waiting","Waiting"],["history","History"]]},
  projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
@@ -7641,13 +7640,13 @@ function viewCoverage(){
     rows+=`<tr><td colspan="3" style="color:var(--paper);font-weight:510">${GROUPS[g].label}</td></tr>`;
     for(const t of GROUPS[g].tabs){
       const ss=t[3]||[];
-      rows+=`<tr><td class="mono fog">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}</td><td>${t[1]}</td><td>${mkBadge(t[2]||"")||(ss.length?"":"built")}</td></tr>`;
-      for(const s of ss)rows+=`<tr><td class="mono fog" style="padding-left:24px">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}/${s[0]}</td><td style="padding-left:24px">${s[1]}</td><td>${mkBadge(s[2]||"")||"built"}</td></tr>`;
+      rows+=`<tr><td class="mono fog">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}</td><td class="cov-page">${t[1]}</td><td>${mkBadge(t[2]||"")||(ss.length?"":"built")}</td></tr>`;
+      for(const s of ss)rows+=`<tr><td class="mono fog" style="padding-left:24px">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}/${s[0]}</td><td class="cov-page" style="padding-left:24px">${s[1]}</td><td>${mkBadge(s[2]||"")||"built"}</td></tr>`;
     }
   }
   const old=OLD_WAY.map(([n,w,path])=>{
     const [g,t,s]=path.split("/");
-    return `<tr><td>${esc(n)}</td><td class="fog">${esc(w)}</td><td><a href="${hrefOf(route.product,g,t,s)}" style="text-decoration:underline;text-underline-offset:3px">${navLabel(g,t,s)}</a></td></tr>`;
+    return `<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td><a class="cov-page" href="${hrefOf(route.product,g,t,s)}" style="text-decoration:underline;text-underline-offset:3px">${navLabel(g,t,s)}</a></td></tr>`;
   }).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
@@ -7771,7 +7770,6 @@ const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 
  health:'<path d="M2 8.5h3l1.5-3.5 2.5 7 1.5-3.5H14" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>',
  sliders:'<path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>'};
 Object.assign(ICON,ICON_NAV);
-const MK_TIP={planned:"Planned: not built yet. The page shows what it will do and links to its project.",prototype:"Prototype: a prototype exists and waits for your OK or is being built from it.",build:"In build: being built right now from a validated prototype."};
 const HOW_TO_READ={
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
@@ -7832,7 +7830,7 @@ function setHowOff(k,off){if(!k)return;if(!howOffCache)howOffCache=getHowOffMap(
 function howKey(r){if(!r||r.marked)return"";const full=r.group+"/"+r.tab+(r.sec?"/"+r.sec:"");if(own(HOW_TO_READ,full))return full;const base=r.group+"/"+r.tab;return own(HOW_TO_READ,base)?base:""}
 
 /* ===== tooltips: single floating #tip on hover, focus, tap ===== */
-let tipTargetEl=null,tipTimer=null;
+let tipTargetEl=null,tipTimer=null,tipSuppressAt=0,tipSuppressPt=null;
 const getTipTarget=e=>e.target?.closest?e.target.closest("[data-tip]"):null;
 function showTip(el){
   const txt=el?.getAttribute?.("data-tip"),tip=document.getElementById("tip");
@@ -7854,16 +7852,23 @@ function hideTip(){
   if(tip){tip.hidden=true;if(tip.parentElement!==document.body)document.body.appendChild(tip)}
   tipTargetEl=null;clearTimeout(tipTimer);
 }
-document.addEventListener("mouseover",e=>{const t=getTipTarget(e);if(t&&t!==tipTargetEl)showTip(t)});
+function suppressTip(){hideTip();tipSuppressAt=Date.now()+300;tipSuppressPt=null;}
+document.addEventListener("mousemove",e=>{
+  if(!tipSuppressAt)return;
+  if(!tipSuppressPt){tipSuppressPt=[e.clientX,e.clientY];return;}
+  if(Math.hypot(e.clientX-tipSuppressPt[0],e.clientY-tipSuppressPt[1])>2){tipSuppressAt=0;tipSuppressPt=null;}
+},{passive:true});
+document.addEventListener("mouseover",e=>{if(Date.now()<tipSuppressAt)return;const t=getTipTarget(e);if(t&&t!==tipTargetEl)showTip(t)});
 document.addEventListener("mouseout",e=>{
   if(matchMedia("(hover:none)").matches)return;
+  if(Date.now()<tipSuppressAt){hideTip();return;}
   const t=getTipTarget(e);if(!t)return;
   if(!e.relatedTarget||!t.contains(e.relatedTarget)){
     const p=e.relatedTarget?.closest?.("[data-tip]");
     if(p)showTip(p);else hideTip();
   }
 });
-document.addEventListener("focusin",e=>{const t=getTipTarget(e);if(t)showTip(t)});
+document.addEventListener("focusin",e=>{tipSuppressAt=0;tipSuppressPt=null;const t=getTipTarget(e);if(t)showTip(t)});
 document.addEventListener("focusout",e=>{if(getTipTarget(e))hideTip()});
 document.addEventListener("click",e=>{
   const t=getTipTarget(e);
@@ -7871,7 +7876,9 @@ document.addEventListener("click",e=>{
   else if(!t)hideTip();
 },true);
 document.addEventListener("scroll",()=>{const el=tipTargetEl,r=el&&el===document.activeElement&&el.getBoundingClientRect();if(r&&r.bottom>0&&r.top<innerHeight)showTip(el);else hideTip()},true);  // a focused target keeps its tip while on screen
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&tipTargetEl)hideTip()});
+function onEscTip(){if(tipTargetEl||document.querySelector("dialog[open]"))suppressTip()}
+document.addEventListener("keydown",e=>{if(e.key==="Escape")onEscTip()});
+document.addEventListener("cancel",onEscTip,true);
 
 function render(){
   pmTalkKeep();
@@ -7897,9 +7904,9 @@ function render(){
   const td=tabDef(route.group,route.tab),sd=route.sec?subDef(route.group,route.tab,route.sec):null;
   $("#title").textContent=G.label;
   $("#subtitle").textContent=td[1]+(sd?` · ${sd[1]}`:"");
-  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${route.tab===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[2]?" "+MK_TIP[t[2]]:""))}>${t[1]}${t[2]?mkBadge(t[2]):""}</button>`).join("")}</div></div>`;
+  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${route.tab===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[2]?" "+MK_TIP[t[2]]:""))}>${t[1]}${t[2]?mkBadge(t[2],true):""}</button>`).join("")}</div></div>`;
   const ss=secsOf(route.group,route.tab);
-  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:""}${s[2]?mkBadge(s[2]):""}</button>`).join("")}</div>`:"";
+  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:""}${s[2]?mkBadge(s[2],true):""}</button>`).join("")}</div>`:"";
   const hKey=howKey(route),hOff=hKey?isHowOff(hKey):true,isSp=hKey==="projects/sprint/board";
   const howBanner=(hKey&&!hOff)?`<div class="banner how-banner${isSp?" sprint-how":""}" data-how-key="${esc(hKey)}"><span><b style="color:var(--paper)">How to read this page.</b> ${esc(HOW_TO_READ[hKey])}</span><button class="btn sm" type="button" data-how-off="${esc(hKey)}"${isSp?' data-sprint-how="off"':""} style="margin-left:auto" ${T("Hide this help. You can bring it back from the header link.")}>Got it</button></div>`:"";
   const hBtn=$("#howRestoreBtn");
@@ -7931,7 +7938,7 @@ function render(){
     :route.view==="support-outputs"?viewSupportOutputs()
     :effProd==="all"?viewAll():viewHome(effProd);
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
-  if(tipTargetEl&&!document.contains(tipTargetEl))hideTip();
+  if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(route.view==="org")ogAfterRender();
   const ob=$("#officeBtn");
   if(ob && typeof ob.removeAttribute === "function"){
@@ -8634,7 +8641,8 @@ function ffCell(f,i){
  else if(st==="wait"){a=`Waiting on ${f.waitOn}`;b=f.msg||""}
  else if(st==="fail"){a=`Failed · ${who}`;b=`stopped ${ffFmt(el)} ago`}
  else{a=`Not started · ${s.own?(i===6?"you, then release manager":"you"):s.who}`;b=s.est}
- return`<li class="ff-st ${st}${s.own?" own":""}"><div class="ff-sn">${s.n}${s.own?'<span class="ff-you">YOU</span>':""}</div><div class="ff-ss">${a}</div><div class="ff-se">${esc(b)}</div></li>`;
+ const bTip=st==="done"?"Measured time spent in this stage.":st==="run"?"Elapsed time vs typical agent duration.":st==="wait"?(f.waitOn?"Reason this stage is waiting.":"Time waiting for your decision."):st==="fail"?"Time since this stage stopped.":"Typical duration for this stage.";
+ return`<li class="ff-st ${st}${s.own?" own":""}"><div class="ff-sn">${s.n}${s.own?'<span class="ff-you">YOU</span>':""}</div><div class="ff-ss">${a}</div><div class="ff-se"${b?" "+Tf(bTip):""}>${esc(b)}</div></li>`;
 }
 function gateTexts(f){
  if(f.at===2){
@@ -8663,19 +8671,19 @@ function gateActs(f){
 function track(f,withProj){
  const bad=f.cur==="fail",need=gateOn(f),g=need?gateTexts(f):null,ifS=f.at>=7,busy=ffBusy.has(f.id);
  return`<div class="ff-f${need?" need":""}${bad?" bad":""}${ifS?" fin":""}" data-ff="${esc(f.id)}">
-  <div class="ff-fh"><div style="min-width:0"><div class="tt">${esc(f.title)} <span class="mono ash" style="font-size:12px;font-weight:400">${esc(f.id)}</span></div>
-   <div class="sb">${withProj?`<a href="${cardHref(ffPprod(f),f.project)}" style="text-decoration:underline;text-underline-offset:3px">${esc(ffPname(f.project))}</a> · `:""}${f.rev?`prototype v${f.rev+1} · `:""}${esc(ffLabel(f)[0])}</div></div>
-   <div class="ff-eta">${ffEtaHtml(f)}</div></div>
-  <div class="ff-wait">${ffWaitHtml(f)}</div>
+  <div class="ff-fh"><div style="min-width:0"><div class="tt">${esc(f.title)} <span class="mono ash" style="font-size:12px;font-weight:400" ${Tf("Feature ID.")}>${esc(f.id)}</span></div>
+   <div class="sb" ${Tf("Prototype version, current stage, and elapsed time.")}>${withProj?`<a href="${cardHref(ffPprod(f),f.project)}" style="text-decoration:underline;text-underline-offset:3px">${esc(ffPname(f.project))}</a> · `:""}${f.rev?`prototype v${f.rev+1} · `:""}${esc(ffLabel(f)[0])}</div></div>
+   <div class="ff-eta" ${Tf(ifS?"Release date (UTC) and total time from idea to release.":"Estimated release date (UTC) assuming standard stage durations.")}>${ffEtaHtml(f)}</div></div>
+  <div class="ff-wait" ${Tf("Time spent waiting on you across gates.")}>${ffWaitHtml(f)}</div>
   <ol class="ff-track" aria-label="Stages of ${esc(f.title)}">${STG.map((_,i)=>ffCell(f,i)).join("")}</ol>
-  ${need?`<div class="ff-gate"><div class="pm-kind">You step in here · ${g.kind}</div><p>${esc(g.what)}</p><div class="when">${esc(g.why)} ${esc(g.reco)}</div>${gateActs(f)}</div>`:""}
-  ${bad?`<div class="as-note err ff-bad"><b>${STG[f.at].n} failed.</b> ${esc(f.msg||"")} <div class="pm-acts" style="margin-top:8px"><button class="btn primary" type="button" data-ff-act="retry" data-id="${esc(f.id)}" ${busy?"disabled":""}>${busy?"Retrying…":"Retry "+STG[f.at].n.toLowerCase()}</button><span class="fog" style="font-size:12px">${f.fail_kind==="error"&&!f.rechecks&&[1,3,4].includes(f.at)?"The retry checks the agent again first; it starts a new one only if you retry again.":`The retry keeps the work already done. Cost: about ${ffFmt(EST[STG[f.at].k])} of agent time.`}</span></div></div>`:""}
+  ${need?`<div class="ff-gate"><div class="pm-kind">You step in here · ${g.kind}</div><p ${Tf("Summary of what is ready for your decision.")}>${esc(g.what)}</p><div class="when" ${Tf("Wait time so far and estimated duration after your decision.")}>${esc(g.why)} ${esc(g.reco)}</div>${gateActs(f)}</div>`:""}
+  ${bad?`<div class="as-note err ff-bad"><b>${STG[f.at].n} failed.</b> ${esc(f.msg||"")} <div class="pm-acts" style="margin-top:8px"><button class="btn primary" type="button" data-ff-act="retry" data-id="${esc(f.id)}" ${busy?"disabled":""}>${busy?"Retrying…":"Retry "+STG[f.at].n.toLowerCase()}</button><span class="fog" style="font-size:12px" ${Tf("Retry behavior and estimated agent time.")}>${f.fail_kind==="error"&&!f.rechecks&&[1,3,4].includes(f.at)?"The retry checks the agent again first; it starts a new one only if you retry again.":`The retry keeps the work already done. Cost: about ${ffFmt(EST[STG[f.at].k])} of agent time.`}</span></div></div>`:""}
  </div>`;
 }
 const FF_KEY=`<div class="ff-key"><span><i class="done"></i>done</span><span><i class="run"></i>running</span><span><i class="wait"></i>waiting on you</span><span><i class="fail"></i>failed</span><span><i></i>not started</span><span><i class="own"></i>your gate</span></div>`;
 function featBox(pid){
  const L=byProj(pid),n=L.filter(gateOn).length;
- const head=`<h2>Features <span class="ct">${L.length}</span>${n?`<span class="badge" style="color:var(--lime)">${n} wait${n>1?"s":""} on you</span>`:""}<button class="btn sm" type="button" data-ff-new="${esc(pid)}">+ New feature</button></h2>`;
+ const head=`<h2>Features <span class="ct" ${Tf("Features followed on this project.")}>${L.length}</span>${n?`<span class="badge" style="color:var(--lime)" ${Tf("Features stopped at a gate you own.")}>${n} wait${n>1?"s":""} on you</span>`:""}<button class="btn sm" type="button" data-ff-new="${esc(pid)}">+ New feature</button></h2>`;
  if(!L.length)return`<div class="box ff-box">${head}<div class="ff-empty"><div class="big">No features in this project yet</div>Write one line. The dispatcher turns it into a prototype and asks you to validate it before anything is built.<br><button class="btn primary" type="button" data-ff-new="${esc(pid)}">+ New feature</button></div></div>`;
  const o=f=>gateOn(f)?0:f.cur==="fail"?1:f.at>=7?3:2;
  return`<div class="box ff-box">${head}${FF_KEY}${[...L].sort((a,b)=>o(a)-o(b)).map(f=>track(f,false)).join("")}</div>`;
@@ -8683,18 +8691,18 @@ function featBox(pid){
 function homeBanner(prod){
  const L=feats(prod);if(!L.length)return"";
  const g=L.filter(gateOn),b=L.filter(f=>f.cur==="fail"),r=L.filter(f=>f.at<7&&f.cur!=="fail"&&!gateOn(f));
- const chip=(f,c,t)=>`<a class="ff-chip ${c}" href="${cardHref(ffPprod(f),f.project)}"><b>${t}</b><span>${esc(f.title)}</span><span class="fog">${esc(ffPname(f.project))}${c?"":" · "+ffFmt(ffElapsed(f))}</span></a>`;
+ const chip=(f,c,t)=>`<a class="ff-chip ${c}" href="${cardHref(ffPprod(f),f.project)}" ${T(c?"Failed feature: click to open project.":"Waiting on you: click to open project.")}><b>${t}</b><span>${esc(f.title)}</span><span class="fog">${esc(ffPname(f.project))}${c?"":" · "+ffFmt(ffElapsed(f))}</span></a>`;
  return`<div class="ff-sum"><div class="hd"><b>Features</b> ${num(L.length+" followed","Features the factory follows for this scope.")} · <span style="color:${g.length?"var(--lime)":"var(--fog)"}">${num(g.length+" wait on you","Features stopped at a step you own: validate the prototype or merge.")}</span> · ${num(r.length+" moving","Features with an agent step in progress, not waiting on you and not failed.")}${b.length?` · <span style="color:var(--red)">${num(b.length+" failed","Features whose current step failed.")}</span>`:""}<a href="${hrefOf(prod,"projects","lifecycle","flow")}" data-ff-tab>All features</a></div>
   ${g.length||b.length?`<div class="ff-chips">${g.map(f=>chip(f,"",f.at===2?"Validate":"Merge")).join("")}${b.map(f=>chip(f,"bad","Retry")).join("")}</div>`:""}</div>`;
 }
 function cardBlock(pid){
  const L=byProj(pid);if(!L.length)return"";
- return`<div class="ff-card"><div class="ff-h">Features · ${L.length}</div>${L.map(f=>{const[t,c]=ffLabel(f);return`<div class="ff-row"><span class="ff-t">${esc(f.title)}</span>${ffStrip(f)}<span class="ff-l ${c}">${esc(t)}</span></div>`}).join("")}</div>`;
+ return`<div class="ff-card"><div class="ff-h">Features · ${num(L.length,"Features followed on this project.")}</div>${L.map(f=>{const[t,c]=ffLabel(f);return`<div class="ff-row"><span class="ff-t">${esc(f.title)}</span>${ffStrip(f)}<span class="ff-l ${c}" ${Tf("Current stage, owner, and elapsed time.")}>${esc(t)}</span></div>`}).join("")}</div>`;
 }
 function pmGateLi(f){
  const g=gateTexts(f);
  return`<li class="pm-gate" data-ff="${esc(f.id)}"><div class="pm-kind">Feature · ${esc(g.kind)}</div><div class="t">${esc(f.title)} <span class="pm-tag" style="margin:0 0 0 4px">${esc(f.id)}</span></div>
-  <dl class="pm-dl"><dt>What happened</dt><dd>${esc(g.what)}</dd><dt>Why it matters</dt><dd>${esc(g.why)}</dd><dt>I recommend</dt><dd class="pm-reco"><b>${esc(g.reco.split(". ")[0].replace(/\.$/,""))}</b>${g.reco.includes(". ")?esc(". "+g.reco.split(". ").slice(1).join(". ")):""}</dd></dl>
+  <dl class="pm-dl"><dt>What happened</dt><dd ${Tf("What is ready for your decision.")}>${esc(g.what)}</dd><dt>Why it matters</dt><dd ${Tf("Wait time so far at this gate.")}>${esc(g.why)}</dd><dt>I recommend</dt><dd class="pm-reco" ${Tf("Recommended action and estimated time.")}><b>${esc(g.reco.split(". ")[0].replace(/\.$/,""))}</b>${g.reco.includes(". ")?esc(". "+g.reco.split(". ").slice(1).join(". ")):""}</dd></dl>
   ${gateActs(f)}</li>`;
 }
 function viewPmFeat(){
@@ -8702,11 +8710,11 @@ function viewPmFeat(){
  if(!L.length)return`<p class="pm-lead" style="margin-top:14px">Every feature from idea to release.</p><div class="ff-empty"><div class="big">No feature is moving</div>Open a project and use + New feature to add one.</div>`;
  const g=L.filter(gateOn).sort((a,b)=>ffElapsed(b)-ffElapsed(a)),bad=L.filter(f=>f.cur==="fail"),
   run=L.filter(f=>f.at<7&&f.cur!=="fail"&&!gateOn(f)),fin=L.filter(f=>f.at>=7);
- const stat=(n,l,x,c)=>`<div class="pm-stat" style="cursor:default"><div class="n"${c&&n?` style="color:${c}"`:""}>${n}</div><div class="l">${l}</div><div class="x">${x}</div></div>`;
- const sec=(t,n,lead,arr)=>arr.length?`<div class="pm-h2"><h2>${t}</h2><span class="n">${n}</span></div><p class="pm-lead">${lead}</p>${arr.map(f=>track(f,true)).join("")}`:"";
+ const stat=(n,l,x,c,tip,xTip)=>`<div class="pm-stat" style="cursor:default"><div class="n"${c&&n?` style="color:${c}"`:""} ${Tf(tip)}>${n}</div><div class="l">${l}</div><div class="x"${xTip?" "+Tf(xTip):""}>${x}</div></div>`;
+ const sec=(t,n,lead,arr)=>arr.length?`<div class="pm-h2"><h2>${t}</h2><span class="n" ${Tf("Features in this section.")}>${n}</span></div><p class="pm-lead">${lead}</p>${arr.map(f=>track(f,true)).join("")}`:"";
  const tot=g.reduce((a,f)=>a+ffElapsed(f),0);
  return`<p class="pm-lead" style="margin-top:14px">Every feature across the projects, from the idea to the release note. What waits on you comes first.</p>
-  <div class="pm-sum" style="margin-top:0">${stat(g.length,"wait on you",g.length?`${ffFmt(tot)} waited so far, all gates together.`:"Nothing needs your answer.","var(--lime)")}${stat(run.length,"moving","An agent works on them or they wait in line.")}${stat(bad.length,"failed","A stage stopped. Retry is one click.","var(--red)")}${stat(fin.length,"released","Shipped, with the release note published.")}</div>
+  <div class="pm-sum" style="margin-top:0">${stat(g.length,"wait on you",g.length?`${ffFmt(tot)} waited so far, all gates together.`:"Nothing needs your answer.","var(--lime)","Features stopped at a validate or merge gate you own.",g.length?"Total time waited across all open gates.":"")}${stat(run.length,"moving","An agent works on them or they wait in line.",null,"Features actively running or queued in an agent stage.")}${stat(bad.length,"failed","A stage stopped. Retry is one click.","var(--red)","Features whose current stage failed.")}${stat(fin.length,"released","Shipped, with the release note published.",null,"Features released in the last 30 days.")}</div>
   ${FF_KEY.replace('class="ff-key"','class="ff-key" style="margin-top:14px"')}
   ${sec("Waiting on you",g.length,"You are the next step. Each one shows where you step in and what happens after.",g)}${sec("Failed",bad.length,"The agent stopped. Retry runs the same stage again.",bad)}${sec("Moving",run.length,"No action from you. The estimate assumes you answer your next gate today.",run)}${sec("Released",fin.length,"Done. The time taken is shown on every stage.",fin)}`;
 }
