@@ -14,7 +14,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, comms, config, digest, relay, release, roadmap, sources, store, t3
+from . import assign, autopilot, budget, comms, config, digest, relay, release, roadmap, sources, store, t3
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -1841,8 +1841,103 @@ class CapReached(FactoryError):
     """The PM has sent its daily cap of agents: counted under the lock that claims the send."""
 
 
+class BudgetReached(FactoryError):
+    """The product has reached 100% of its monthly spend budget."""
+
+
 def _limit(cap):
     return f"the limit of {cap} agents per day is reached"
+
+
+def _target_product(kind, target):
+    """Best-effort product key for an agent kind and target, or None when global/unknown."""
+    try:
+        products = store.products()
+    except Exception:
+        products = {}
+
+    def _proj_prod(pid):
+        try:
+            p = next((p for p in store.projects() if p.get("id") == pid), None)
+            prod = p.get("product") if p else None
+            return prod if prod and (not products or prod in products) else None
+        except Exception:
+            return None
+
+    if kind == "roadmap":
+        return target if target in products else None
+    if kind in ("unit", "drift"):
+        return _proj_prod(target)
+    if kind == "build":
+        try:
+            pr = next((x for x in store.protos() if x.get("id") == target), None)
+            if pr:
+                return pr.get("product") or (_proj_prod(pr["project"]) if pr.get("project") else None)
+        except Exception:
+            return None
+        return None
+    if kind == "unstick":
+        if (prod := _proj_prod(target)):
+            return prod
+        if isinstance(target, str) and ":" in target:
+            prod, _, _ = target.partition(":")
+            if prod in products:
+                return prod
+        try:
+            row = next((r for r in roadmap.items() if r.get("id") == target), None)
+            return row.get("product") if row else None
+        except Exception:
+            return None
+    if kind == "prototype":
+        if isinstance(target, str) and target.startswith("support:"):
+            if (prod := ticket_product()):
+                return prod
+            try:
+                cfg = digest.digest()
+                if cfg.get("project"):
+                    return store.find_project(cfg["project"]).get("product")
+            except Exception:
+                return None
+            return None
+        return _proj_prod(target)
+    if kind == "fix":
+        if target in products:
+            return target
+        if isinstance(target, str) and target.startswith("roadmap:"):
+            prod = target.split(":", 1)[1]
+            return prod if prod in products else None
+        if isinstance(target, str) and target.startswith("unreleased "):
+            prod = target[len("unreleased "):].strip()
+            return prod if prod in products else None
+        if isinstance(target, str) and target.startswith("lifecycle "):
+            fid = target[len("lifecycle "):].strip()
+            return _target_product("unstick", fid)
+        for k, v in products.items():
+            if target in (v.get("repos") or []):
+                return k
+        return None
+    return None
+
+
+def _check_budget(kind, target, now, by="owner", spent_map=None, spend_result=None):
+    """Enforce per-product 100% monthly spend cap. Raises BudgetReached for automated sends;
+    returns a warning string (or None) for owner override or budget read errors."""
+    try:
+        prod = _target_product(kind, target)
+        if not prod:
+            return None
+        st = budget.check_product(prod, now=now, spent_map=spent_map, spend_result=spend_result)
+    except BudgetReached:
+        raise
+    except Exception as e:
+        return f"budget check failed ({kind} {target}): {e or type(e).__name__}"
+    warns = list(st.get("warnings") or [])
+    if st["over"]:
+        msg = budget.cap_message(prod)
+        if by != "owner":
+            raise BudgetReached(msg)
+        warns.insert(0, f"{msg} (allowed for owner; at {round(st['pct'])}% of {budget.fmt_usd(st['monthlyUsd'])} USD)")
+    return "; ".join(warns) if warns else None
 
 
 AGENT_END = ("Decide reversible choices yourself: take the recommended option, record it with "
@@ -2235,7 +2330,7 @@ def _already_sent(st, kind, target, now, merged=None):
     return at
 
 
-def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=None, cap=None):
+def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=None, cap=None, spend_result=None):
     """Message the dispatcher session to launch an agent on an eligible target. dry: return the text only.
     text: the message the owner previewed; refused (MessageChanged) when the sources now give another one.
     A target is asked once per SENT_DAYS (UNIT_DAYS for `unit`, or sooner once the project's merged-unit count
@@ -2251,12 +2346,18 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=
         from . import effort
         if effort.is_paused(target):
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
+    budget_warning = _check_budget(kind, target, now, by=by, spend_result=spend_result)
     title, brief = _agent_brief(kind, target, now, errors)
     built = (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\", "
             f"or if you decide not to launch it, run `factory pm declined {kind} {json.dumps(target)} --why \"<one sentence>\"` "
             f"so the slot is freed. Otherwise give it this brief:\n{brief}\n{AGENT_END}")
     if dry:
-        return {"kind": kind, "target": target, "text": built}
+        out = {"kind": kind, "target": target, "text": built}
+        if budget_warning:
+            out["warning"] = budget_warning
+        return out
+    if budget_warning:
+        sys.stderr.write(f"warning: {budget_warning}\n")
     if text is not None and text != built:
         raise MessageChanged("the message changed: preview again")
     text = built
@@ -2292,7 +2393,10 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=
             run = _newest_run(st, now, create=True)
             run["did"] = [*_entries(run, "did"), dict(h, why=f"Held back ({h['why']}), then started by the owner.", at=store.iso(now), thread=title)]
         store.write(PM_REL, st)
-    return {"kind": kind, "target": target, "sent": rec, "title": title}
+    out = {"kind": kind, "target": target, "sent": rec, "title": title}
+    if budget_warning:
+        out["warning"] = budget_warning
+    return out
 
 
 # ---------- The PM agent: a standing T3 thread the owner talks to (config pm.thread) ----------
@@ -2528,7 +2632,8 @@ def act(r, now):
             if prev is not None:
                 st["runs"] = [x for x in st["runs"] if x is not prev]
             # merge, never overwrite: what a nudge did, what this run did, and what was sent into this run while act ran
-            run.update(did=[*_entries(prev, "did"), *did, *_entries(run, "did")], held=held, **({"ready": ready} if propose_only else {}))
+            stored_did = [{k: v for k, v in d.items() if k != "warning"} for d in did]
+            run.update(did=[*_entries(prev, "did"), *stored_did, *_entries(run, "did")], held=held, **({"ready": ready} if propose_only else {}))
             store.write(PM_REL, st)
     return {"did": did, "held": held, "ready": ready}
 
@@ -2559,7 +2664,10 @@ def _run_candidate(c, r, now, by, cap):
     else:
         if cap is not None and _used_today(state(), now) >= cap:  # before the source read; send_agent's check under the lock stays the authority
             raise CapReached(_limit(cap))
-        item["thread"] = send_agent(c["kind"], c["target"], now=now, by=by, errors=r["errors"], cap=cap)["title"]
+        res = send_agent(c["kind"], c["target"], now=now, by=by, errors=r["errors"], cap=cap)
+        item["thread"] = res["title"]
+        if res.get("warning"):
+            item["warning"] = res["warning"]
     return dict(item, at=store.iso(now))
 
 
@@ -2606,7 +2714,7 @@ def do(kind, target, now=None):
         st = state()
         _unlist(st, now, "ready", kind, target)
         run = _newest_run(st, now, create=True)
-        run["did"] = [*_entries(run, "did"), e]
+        run["did"] = [*_entries(run, "did"), {k: v for k, v in e.items() if k != "warning"}]
         store.write(PM_REL, st)
     return e
 
@@ -2652,12 +2760,12 @@ def declined(kind, target, why, now=None):
     return {"kind": kind, "target": target, "sent": dict(rec)}
 
 
-def send_as_pm(kind, target, now=None, why=None):
+def send_as_pm(kind, target, now=None, why=None, spend_result=None):
     """The PM agent's own send (a nudge from the talk box, or the supervisor handing a finding over): it counts against
     the daily cap (CapReached at the limit) and lands in the day's `did` with Undo, like what act did alone. why: what
     the `did` entry says (default: the talk box). Returns send_agent's result."""
     now = now or datetime.now(timezone.utc)
-    r = send_agent(kind, target, now=now, by="pm", cap=auto_policy()["cap"])
+    r = send_agent(kind, target, now=now, by="pm", cap=auto_policy()["cap"], spend_result=spend_result)
     with store.lock():
         st = state()
         run = _newest_run(st, now, create=True)
@@ -2730,10 +2838,14 @@ def _relaunch_text(kind, target, title, raw):
             f'brief on the next pick of `factory quota route`. Title the new thread "{title}{RELAUNCH_SUFFIX}".')
 
 
-def _ask_relaunch(kind, target, title, raw, now):
+def _ask_relaunch(kind, target, title, raw, now, spend_result=None):
     """Claim one relaunch ask (once per agent, under the lock) and send it to the dispatcher. Like a send it
-    counts against the daily cap; over the cap or with the dispatcher offline nothing is claimed and the next
-    run tries again. Returns the `did` entry (Undo asks the dispatcher to stop the new thread)."""
+    counts against the daily cap and the product's monthly spend budget; over either or with the dispatcher
+    offline nothing is claimed and the next run tries again. Returns the `did` entry (Undo asks the dispatcher
+    to stop the new thread)."""
+    budget_warning = _check_budget(kind, target, now, by="pm", spend_result=spend_result)
+    if budget_warning:
+        sys.stderr.write(f"warning: {budget_warning}\n")
     disp = _dispatcher()
     key = f"{kind}:{target}"
     with store.lock():
@@ -2769,7 +2881,7 @@ def _ask_relaunch(kind, target, title, raw, now):
     return did
 
 
-def liveness(now=None, dry=False):
+def liveness(now=None, dry=False, spend_result=None):
     """Check the agents the PM started are really running: each `factory pm fill` run reads the threads of the
     agents sent in the last UNIT_PENDING (older than LIVE_GRACE, the minute the dispatcher gives a new thread to
     start). One that failed on a limit message with no reset time gets one relaunch ask: mark the account with
@@ -2783,6 +2895,16 @@ def liveness(now=None, dry=False):
     out = {"checked": 0, "relaunched": [], "lines": []}
     if not watched:
         return out  # nothing the PM started is starting: no T3 read at all
+    if spend_result is None:
+        try:
+            if budget.configured_budgets():
+                spend_result = budget.mtd_spend_by_product(now=now)
+                for w in spend_result.get("warnings") or []:
+                    out["lines"].append(f"warning\tbudget\t{w}")
+                if (spend_result.get("unattributedUsd") or 0) > 0:
+                    out["lines"].append(f"note\tbudget\t{spend_result['unattributedUsd']:.2f} USD this month not attributed to a product")
+        except Exception as e:
+            out["lines"].append(f"warning\tbudget\tbudget check failed: {e or type(e).__name__}")
     try:
         con = t3.connect()
     except Exception as e:
@@ -2825,11 +2947,16 @@ def liveness(now=None, dry=False):
                 continue  # capacity, timeout or the provider: the supervisor's relaunch, not a mark
             raw = _clip(str((failure or {}).get("message") or "a limit message"), 160)
             if dry:
+                try:
+                    _check_budget(kind, target, now, by="pm", spend_result=spend_result)
+                except BudgetReached as e:
+                    out["lines"].append(f"held\t{kind} {target}\t{e}")
+                    continue
                 out["lines"].append(f"would relaunch\t{kind} {target}\t{title}{RELAUNCH_SUFFIX}")
                 continue
             try:
-                _ask_relaunch(kind, target, title, raw, now)
-            except CapReached as e:
+                _ask_relaunch(kind, target, title, raw, now, spend_result=spend_result)
+            except (CapReached, BudgetReached) as e:
                 out["lines"].append(f"held\t{kind} {target}\t{e}")
             except DispatcherOffline as e:
                 out["lines"].append(f"held\t{kind} {target}\t{e}: {assign.FIX}")
@@ -2901,19 +3028,36 @@ def fill(now=None, dry=False):
     second agent. Off (busy 0) still runs liveness. A T3 that cannot be read sends nothing (never send blind).
     dry: say what it would send and relaunch, with the same re-send window and cap checks, and send nothing."""
     now = now or datetime.now(timezone.utc)
-    watch = liveness(now, dry=dry)
     st = state()
     pol = auto_policy(st)
+    budget_lines = []
+    has_budgets = False
+    spend_res = None
+    try:
+        has_budgets = bool(budget.configured_budgets())
+    except Exception as e:
+        budget_lines.append(f"warning\tbudget\tbudget config unreadable: {e or type(e).__name__}")
+    if has_budgets and (pol["busy"] or _watched(st, now)):
+        try:
+            spend_res = budget.mtd_spend_by_product(now=now)
+            for w in spend_res.get("warnings") or []:
+                budget_lines.append(f"warning\tbudget\t{w}")
+            if (spend_res.get("unattributedUsd") or 0) > 0:
+                budget_lines.append(f"note\tbudget\t{spend_res['unattributedUsd']:.2f} USD this month not attributed to a product")
+        except Exception as e:
+            spend_res = {"byProduct": {}, "unattributedUsd": 0.0, "warnings": [f"budget check failed: {e or type(e).__name__}"]}
+            budget_lines.append(f"warning\tbudget\tbudget check failed: {e or type(e).__name__}")
+    watch = liveness(now, dry=dry, spend_result=spend_res)
     if not pol["busy"]:
         return {"off": True, "busy": 0, "working": None, "sent": [], "used": None, "cap": pol["cap"],
                 "watch": watch["checked"], "relaunched": watch["relaunched"],
-                "lines": ["off: busy is 0, the PM keeps no agents working (factory pm auto --busy N)", *watch["lines"]]}
+                "lines": ["off: busy is 0, the PM keeps no agents working (factory pm auto --busy N)", *watch["lines"], *budget_lines]}
     try:
         rows = autopilot.agent_rows(store.products(), store.projects(), now)
     except Exception as e:
         return {"off": False, "busy": pol["busy"], "working": None, "sent": [], "used": None, "cap": pol["cap"],
                 "watch": watch["checked"], "relaunched": watch["relaunched"],
-                "lines": [*watch["lines"], f"could not read T3 ({str(e) or type(e).__name__}): nothing sent"]}
+                "lines": [*watch["lines"], *budget_lines, f"could not read T3 ({str(e) or type(e).__name__}): nothing sent"]}
     running = [r for r in rows.values() if r.get("state") == "running"]
     started = {t[len(UNIT_TITLE):].removesuffix(RELAUNCH_SUFFIX) for r in running
                if (t := str(r.get("task") or "")).startswith(UNIT_TITLE)}
@@ -2948,11 +3092,37 @@ def fill(now=None, dry=False):
     free = max(0, pol["busy"] - working)
     why = f"Kept {pol['busy']} agents busy: {working} were working."
     sent, lines = [], []
+    budget_cache = {}
+
+    def _fill_budget_err(kind, target_id):
+        if not has_budgets:
+            return None, None, None
+        try:
+            prod = _target_product(kind, target_id)
+        except Exception as e:
+            return None, None, f"budget target check failed for {kind} {target_id}: {e or type(e).__name__}"
+        if not prod:
+            return None, None, None
+        if prod not in budget_cache:
+            try:
+                st_b = budget.check_product(prod, now=now, spend_result=spend_res)
+                budget_cache[prod] = (budget.cap_message(prod) if st_b["over"] else None, None)
+            except Exception as e:
+                budget_cache[prod] = (None, f"budget check failed for {prod}: {e or type(e).__name__}")
+        b_err, b_warn = budget_cache[prod]
+        return prod, b_err, b_warn
 
     def send_kind(kind, targets):
         for target in targets:
             if len(sent) >= free:
                 return False
+            prod, b_err, b_warn = _fill_budget_err(kind, target)
+            if b_warn:
+                lines.append(f"warning\t{kind} {target}\t{b_warn}")
+            if b_err:
+                lines.append(f"held\t{kind} {target}\t{b_err}")
+                continue
+            unproducted = has_budgets and not prod
             if dry:  # the checks send_agent makes under its lock, read without it
                 merged = _unit_merged(target) if kind == "unit" else None
                 if (at := _already_sent(st, kind, target, now, merged)):
@@ -2966,11 +3136,16 @@ def fill(now=None, dry=False):
                 except FactoryError as e:
                     lines.append(f"skipped\t{kind} {target}\t{e}")
                     continue
+                if unproducted:
+                    lines.append(f"note\t{kind} {target}\tno product resolved; no budget applies")
                 sent.append(target)
                 lines.append(f"would send\t{kind} {target}\t{title}")
                 continue
             try:
-                r = send_as_pm(kind, target, now=now, why=why)
+                r = send_as_pm(kind, target, now=now, why=why, spend_result=spend_res)
+            except BudgetReached as e:
+                lines.append(f"held\t{kind} {target}\t{e}")
+                continue
             except CapReached as e:
                 lines.append(f"held\t{kind} {target}\t{e}")
                 return True
@@ -2980,6 +3155,8 @@ def fill(now=None, dry=False):
             except FactoryError as e:
                 lines.append(f"skipped\t{kind} {target}\t{e}")
                 continue
+            if unproducted:
+                lines.append(f"note\t{kind} {target}\tno product resolved; no budget applies")
             sent.append(target)
             lines.append(f"sent\t{kind} {target}\t{r['title']}")
         return False
@@ -2988,7 +3165,7 @@ def fill(now=None, dry=False):
     if not stopped and len(sent) < free and "prototype" not in pol["off"]:
         send_kind("prototype", _prototype_targets(now, st, on | pending))
     used = _used_today(state(), now)
-    lines = [*watch["lines"], *lines]
+    lines = [*watch["lines"], *budget_lines, *lines]
     lines.append(f"working {working}, busy target {pol['busy']}, sent {len(sent)}, cap used {used}/{pol['cap']}")
     return {"off": False, "busy": pol["busy"], "working": working, "sent": sent, "used": used, "cap": pol["cap"],
             "watch": watch["checked"], "relaunched": watch["relaunched"], "lines": lines}

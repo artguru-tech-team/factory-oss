@@ -286,7 +286,7 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
     try:
         mtime = os.path.getmtime(path)
         claude_cache = (cache_data or {}).get("claude", {})
-        if claude_cache.get("mtime") == mtime and "events" in claude_cache:
+        if claude_cache.get("mtime") == mtime and "events" in claude_cache and claude_cache.get("since_sec", 0) <= since_sec:
             raw_events = [e for e in claude_cache["events"] if e["time"] >= since_sec]
             # Compute cost dynamically at read time!
             events = [
@@ -343,6 +343,7 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
     if cache_data is not None:
         cache_data["claude"] = {
             "mtime": mtime,
+            "since_sec": since_sec,
             "scanned_at": scanned_at.isoformat(),
             "events": cached_claude_events,
         }
@@ -655,9 +656,24 @@ def summarize_window(events, bars):
     }
 
 
-def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map=None, hcs=None, token_warnings=None):
+def load_events(since_sec, warnings=None, now=None, cache_data=None):
+    """Load Claude, OpenCode, and Antigravity events since since_sec, reusing tokens-cache.json."""
+    own_cache = cache_data is None
+    tokens_cache = load_tokens_cache() if own_cache else cache_data
+    orig_cache_str = json.dumps(tokens_cache, sort_keys=True) if own_cache else None
+    c_events, scanned_at = load_claude_events(since_sec, warnings=warnings, now=now, cache_data=tokens_cache)
+    oc_events = load_opencode_events(since_sec, warnings=warnings)
+    ag_events = load_antigravity_events(since_sec, warnings=warnings, cache_data=tokens_cache)
+    if own_cache and json.dumps(tokens_cache, sort_keys=True) != orig_cache_str:
+        save_tokens_cache(tokens_cache, dirty=True)
+    return c_events + oc_events + ag_events, scanned_at
+
+
+def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map=None, hcs=None, token_warnings=None,
+                             out_events=None):
     """Collect telemetry across providers, produce tokenHistory and agentTokens."""
     now = now or datetime.now(timezone.utc)
+    now_utc = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
     today = now.date()
 
     tok_warn = token_warnings if token_warnings is not None else []
@@ -671,26 +687,28 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
 
     start_date_30d = today - timedelta(days=29)
     cutoff_30d = datetime(start_date_30d.year, start_date_30d.month, start_date_30d.day, tzinfo=timezone.utc).timestamp()
+    month_start_ts = datetime(now_utc.year, now_utc.month, 1, tzinfo=timezone.utc).timestamp()
+    load_since = min(cutoff_30d, (now_utc - timedelta(days=30)).timestamp(), month_start_ts)
 
     # 2. Load telemetry events with persistence cache
     tokens_cache = load_tokens_cache()
     orig_cache_str = json.dumps(tokens_cache, sort_keys=True)
 
-    c_events, scanned_at = load_claude_events(cutoff_30d, tok_warn, now, tokens_cache)
-    oc_events = load_opencode_events(cutoff_30d, tok_warn)
-    ag_events = load_antigravity_events(cutoff_30d, tok_warn, tokens_cache)
+    loaded_events, scanned_at = load_events(load_since, tok_warn, now, cache_data=tokens_cache)
 
     new_cache_str = json.dumps(tokens_cache, sort_keys=True)
     dirty = (orig_cache_str != new_cache_str)
     # Finding 8: write only when something changed
     save_tokens_cache(tokens_cache, dirty=dirty)
 
+    if out_events is not None:
+        out_events.extend(loaded_events)
+
+    all_events = [e for e in loaded_events if e["time"] >= cutoff_30d]
     claude_loaded = os.path.exists(cache_path()) and scanned_at is not None
     opencode_loaded = os.path.exists(opencode_db_path())
     antigravity_loaded = bool(os.environ.get("FACTORY_ANTIGRAVITY_DB")) or bool(glob.glob(os.path.join(antigravity_dir(), "*", "antigravity-acp", "conversations", "*.db")))
-    sources_loaded = claude_loaded or opencode_loaded or antigravity_loaded or bool(c_events or oc_events or ag_events)
-
-    all_events = c_events + oc_events + ag_events
+    sources_loaded = claude_loaded or opencode_loaded or antigravity_loaded or bool(all_events)
 
     if warnings is not None and token_warnings is None:
         warnings.extend(tok_warn)
@@ -919,13 +937,9 @@ def compute_project_costs(projects, products=None, events=None, session_to_threa
             products = {}
 
     # 1. Telemetry events and session attribution map
-    if events is None or session_to_thread is None:
+    if events is None:
         cutoff_30d = (now - timedelta(days=30)).timestamp()
-        tokens_cache = load_tokens_cache()
-        c_events, _ = load_claude_events(cutoff_30d, cache_data=tokens_cache)
-        oc_events = load_opencode_events(cutoff_30d)
-        ag_events = load_antigravity_events(cutoff_30d, cache_data=tokens_cache)
-        events = c_events + oc_events + ag_events
+        events, _ = load_events(cutoff_30d, now=now)
 
     if session_to_thread is None:
         session_to_thread = {}
@@ -1044,6 +1058,7 @@ def compute_project_costs(projects, products=None, events=None, session_to_threa
 
         row = {
             "id": pid,
+            "product": p.get("product"),
             "name": p.get("name") or pid,
             "units": units_str,
             "completedUnits": completed_units,

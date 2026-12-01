@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, comms, config, cron, effort, feature, fit, growth, jobs, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
+from . import assign, autopilot, budget, comms, config, cron, effort, feature, fit, growth, jobs, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -297,7 +297,7 @@ def pm_unstick(a):
 
 def pm_send_agent(a):
     try:
-        r = pm.send_as_pm(a.kind, a.target) if a.by == "pm" and not a.dry_run else pm.send_agent(a.kind, a.target, a.dry_run)
+        r = pm.send_as_pm(a.kind, a.target) if a.by == "pm" and not a.dry_run else pm.send_agent(a.kind, a.target, a.dry_run, by=a.by)
     except pm.DispatcherOffline as e:
         raise FactoryError(f"{e}: {assign.FIX}")
     if not a.dry_run:
@@ -305,7 +305,10 @@ def pm_send_agent(a):
             relay.send_queued()  # deliver now, like autopilot run
         except Exception as e:  # the message is queued and recorded: report ok, the delivery worker retries
             sys.stderr.write(f"queued; delivery will retry: {e}\n")
-    return r, r["text"] if a.dry_run else f"ok: {a.kind} {a.target} asked: the dispatcher launches the agent " + ("(see What I did on the Today tab to undo)" if a.by == "pm" else "(no undo)")
+    msg = r["text"] if a.dry_run else f"ok: {a.kind} {a.target} asked: the dispatcher launches the agent " + ("(see What I did on the Today tab to undo)" if a.by == "pm" else "(no undo)")
+    if r.get("warning"):
+        msg += f"\nwarning: {r['warning']}"
+    return r, msg
 
 
 def pm_propose_roadmap(a):
@@ -1376,6 +1379,37 @@ def tokens_cost(a):
     )
 
     return data, "\n".join(lines)
+
+
+# ---------- budgets ----------
+
+def budget_set(a):
+    val = budget.set_monthly(a.product, a.monthly)
+    if val is None:
+        return {"product": a.product, "monthlyUsd": None}, f"ok: {a.product} monthly budget cleared (no limit)"
+    return {"product": a.product, "monthlyUsd": val}, f"ok: {a.product} monthly budget set to ${budget.fmt_usd(val)} USD"
+
+
+def budget_list(a):
+    meta = {}
+    rows = budget.status_all(now=datetime.now(timezone.utc), meta=meta)
+    for w in meta.get("warnings") or []:
+        sys.stderr.write(f"warning: {w}\n")
+    if not rows:
+        extra = [f"warning: {w}" for w in (meta.get("warnings") or [])]
+        return [], "\n".join(["no products", *extra]) if extra else "no products"
+    hdr = f"{'Product':<16} {'Budget/mo':<12} {'MTD Spend':<12} {'Used':<8} {'Status'}"
+    lines = [hdr, "-" * len(hdr)]
+    for r in rows:
+        cap = f"${r['monthlyUsd']:.2f}" if r["monthlyUsd"] is not None else "no limit"
+        mtd = f"${r['mtdUsd']:.2f}"
+        pct = f"{r['pct']:.0f}%" if r["pct"] is not None else "—"
+        lines.append(f"{r['product']:<16} {cap:<12} {mtd:<12} {pct:<8} {r['status']}")
+    if (meta.get("unattributedUsd") or 0) > 0:
+        lines.append(f"\n{meta['unattributedUsd']:.2f} USD this month not attributed to a product")
+    for w in meta.get("warnings") or []:
+        lines.append(f"warning: {w}")
+    return rows, "\n".join(lines)
 
 
 # ---------- telemetry (SigNoz OTLP traces) ----------
@@ -3865,6 +3899,12 @@ def parser():
     g = group("tokens", "token telemetry, model pricing, and cost accounting")
     p = cmd(g, "cost", tokens_cost, "cost accounting: token spend joined with PRs, plan units, and goals")
     p.add_argument("--project", help="filter by project ID")
+
+    g = group("budget", "monthly spend budgets per product")
+    p = cmd(g, "set", budget_set, "set or clear a product's monthly spend budget in USD", write=True)
+    p.add_argument("product", help="product key")
+    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (0 clears)")
+    cmd(g, "list", budget_list, "list monthly spend budgets and month-to-date spend per product")
 
     g = group("telemetry", "OTLP trace telemetry and SigNoz integration")
     cmd(g, "status", telemetry_status, "show SigNoz OTLP traces exporter configuration status")

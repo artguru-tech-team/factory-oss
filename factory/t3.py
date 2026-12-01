@@ -535,6 +535,7 @@ def thread_attribution_map(con, products, projects):
 
     mapped = {}
     links, own = store.thread_links(), store.autopilot_links()
+    proj_product = {p["id"]: p.get("product") for p in projects}
     for nid, tid in native.items():
         t = threads.get(tid)
         if not t:
@@ -543,6 +544,7 @@ def thread_attribution_map(con, products, projects):
         driver = driver_of.get(tid)
         hc = hcs.get(tid)
         project = thread_project(tid, t, threads, roots, products, projects, links, own)
+        product = thread_product(t, threads, roots, products) or (proj_product.get(project) if project else None)
         lineage = (t.get("payload") or {}).get("lineage") or {}
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         mapped[nid] = {
@@ -552,6 +554,7 @@ def thread_attribution_map(con, products, projects):
             "provider": PROVIDERS.get(driver, driver or "unknown"),
             "model": session_model.get(tid) or "",
             "via": via,
+            "product": product,
             "project": project,
             "parent": hcs.get(parent_tid) if parent_tid else None,
             "parentThread": parent_tid or None,

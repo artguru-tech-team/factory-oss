@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import assign, build, comms, digest, quota, queue, release, relay, serve, sources, store, t3
+from factory import assign, budget, build, comms, digest, quota, queue, release, relay, serve, sources, store, t3
 from tests import datasource_env
 
 NOW = datetime.now(timezone.utc)
@@ -70,7 +70,7 @@ def seed_t3_db(db_path):
         con.execute("insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
                     (tid, model, "claudeAgent", updated))
         con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
-                    (tid, "claudeAgent", json.dumps({"sessionId": tid})))
+                    (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": tid}, "sessionId": tid})))
         if waiting:
             con.execute("insert into orchestration_v2_projection_runtime_requests values (?,?)", (tid, "pending"))
 
@@ -83,12 +83,15 @@ def seed_t3_db(db_path):
 
 
 def seed_usage_cache(cache_path):
-    ms1 = int((NOW - timedelta(hours=18)).timestamp() * 1000)
-    ms2 = int((NOW - timedelta(days=2)).timestamp() * 1000)
+    month_start = NOW.replace(day=1, hour=0, minute=5, second=0, microsecond=0)
+    t1 = max(month_start, NOW - timedelta(hours=18))
+    t2 = max(month_start, NOW - timedelta(days=2))
+    ms1 = int(t1.timestamp() * 1000)
+    ms2 = int(t2.timestamp() * 1000)
     data = {
         "version": 9,
         "scannedAt": ago(minutes=5),
-        "sessions": ["t-build", "t-rev"],
+        "sessions": ["t-build", "t-rev", "t-fail", "t-quota"],
         "models": ["claude-opus-4-6", "claude-sonnet-4-6"],
         "files": {
             "sess1": {
@@ -96,6 +99,8 @@ def seed_usage_cache(cache_path):
                 "r": [
                     [ms1, 0, 0, 14000, 4000, 1200, 3200, "m1"],
                     [ms2, 1, 1, 9000, 2500, 600, 1800, "m2"],
+                    [ms1, 0, 2, 100000, 0, 0, 14000, "m3"],
+                    [ms1, 0, 3, 100000, 0, 0, 28000, "m4"],
                 ],
             }
         },
@@ -117,6 +122,9 @@ def seed(temp_dir, env):
         "beta": {"name": "Beta", "workspaces": ["/w/beta"], "repos": ["beta/app"], "run_labels": []},
         "delta": {"name": "Delta", "workspaces": ["/w/delta"], "repos": ["delta/api"], "run_labels": []},
     })
+    budget.set_monthly("acme", 20.0)
+    budget.set_monthly("beta", 1.0)
+    budget.set_monthly("delta", 1.0)
 
     # Acme covers every sprint column + loop + run
     save_proj("acme-proto", "acme", "Usage metering flow", [phase("Design", 0, 6, -4, 10)],

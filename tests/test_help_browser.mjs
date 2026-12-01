@@ -267,6 +267,23 @@ try {
     await waitStable(page);
     const spendLbls = await page.evaluate(() => [...document.querySelectorAll("#main .measured-lbl")].map(e => e.textContent));
     check(spendLbls.length > 0 && spendLbls.every(t => t === "Estimated"), `spend labels are all Estimated (${spendLbls.join(",")})`);
+    const spendBudgets = await page.evaluate(() => {
+      const text = document.querySelector("#main")?.textContent || "";
+      const rows = [...document.querySelectorAll("#main [data-budget-product]")].map(r => ({
+        product: r.dataset.budgetProduct,
+        status: r.dataset.budgetStatus,
+        barBg: getComputedStyle(r.querySelector(".budget-bar i")).backgroundColor,
+        barTip: r.querySelector(".budget-bar")?.getAttribute("data-tip") || "",
+      }));
+      const cs = getComputedStyle(document.documentElement);
+      return { text, rows, green: cs.getPropertyValue("--green").trim(), orange: cs.getPropertyValue("--orange").trim(), red: cs.getPropertyValue("--red").trim() };
+    });
+    check(!spendBudgets.text.includes("are planned"), "spend tab removed planned budgets note");
+    const byProd = Object.fromEntries(spendBudgets.rows.map(r => [r.product, r]));
+    check(byProd.acme?.status === "ok" && byProd.beta?.status === "warn" && byProd.delta?.status === "cap",
+      `spend budget statuses ok/warn/cap (${JSON.stringify(spendBudgets.rows)})`);
+    check(byProd.beta?.barBg !== byProd.acme?.barBg && byProd.delta?.barBg !== byProd.beta?.barBg && byProd.delta?.barTip.length > 0,
+      `spend budget bars use distinct status colours and tooltips (${JSON.stringify(spendBudgets.rows)})`);
 
     // lifecycle stage dots: named, not one tab stop each
     await page.goto(url + "#/all/projects/lifecycle/stages", { waitUntil: "networkidle" });

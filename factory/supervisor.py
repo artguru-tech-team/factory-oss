@@ -10,7 +10,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, comms, config, fixlane, jobs, pm, queue, relay, release, sources, store, t3
+from . import assign, autopilot, budget, comms, config, fixlane, jobs, pm, queue, relay, release, sources, store, t3
 from .store import FactoryError
 
 REL = "supervisor.json"
@@ -199,6 +199,12 @@ def check_agents(ctx):
                 threads = {k: v for k, v in every.items() if not v.get("gone")}
                 asked = relay.launches(now)
                 claims = pm.death_claims(now)  # titles the PM sent and watches: its liveness asks first, once
+                try:
+                    t_products, t_projects = store.products(), store.projects()
+                    t_links, t_own = store.thread_links(), store.autopilot_links()
+                    t_proj_prod = {p["id"]: p.get("product") for p in t_projects}
+                except Exception:
+                    t_products, t_projects, t_links, t_own, t_proj_prod = {}, [], {}, {}, {}
                 relaunches = {}  # base title -> creation times of its "(relaunch)" threads
                 for v in every.values():
                     title = (v.get("title") or "").strip()
@@ -251,8 +257,17 @@ def check_agents(ctx):
 
                     title = t.get("title") or ""
                     sig = f"agent:{tid}:dead"
-                    f = finding(sig, "warn", f'agent thread "{title}" died', f'"{title}": {reason}',
-                                {"kind": "relaunch", "thread": tid, "title": title})
+                    act = {"kind": "relaunch", "thread": tid, "title": title}
+                    try:
+                        r_proj = t3.thread_project(tid, t, threads, roots, t_products, t_projects, t_links, t_own)
+                        r_prod = t3.thread_product(t, threads, roots, t_products) or (t_proj_prod.get(r_proj) if r_proj else None)
+                        if r_proj:
+                            act["project"] = r_proj
+                        if r_prod:
+                            act["product"] = r_prod
+                    except Exception:
+                        pass
+                    f = finding(sig, "warn", f'agent thread "{title}" died', f'"{title}": {reason}', act)
                     f["reason"] = reason
                     out.append(f)
             finally:
@@ -547,9 +562,45 @@ def check_stuck_sessions(ctx):
     return out
 
 
+def check_budgets(ctx):
+    """Per-product monthly spend budget check: one finding per product per month from 80%."""
+    out = []
+    proj_map = ctx.get("budget_projects") or {}
+    meta = ctx.get("budget_meta") or {}
+    unattr = meta.get("unattributedUsd") or 0.0
+    warns = meta.get("warnings") or []
+    month_default = budget.month_bounds(ctx.get("now"))[0]
+    extra_parts = []
+    if unattr > 0:
+        extra_parts.append(f"{unattr:.2f} USD this month not attributed to a product")
+    if warns:
+        extra_parts.append(f"read warnings: {'; '.join(warns)}")
+    extra = ("; " + "; ".join(extra_parts)) if extra_parts else ""
+    for b in ctx.get("budgets") or []:
+        limit = b.get("monthlyUsd")
+        pct = b.get("pct")
+        if limit is None or pct is None or pct < budget.WARN_PCT:
+            continue
+        prod = b["product"]
+        month = b.get("month") or month_default
+        sev = "crit" if pct >= budget.CAP_PCT else "warn"
+        title = budget.warn_message(prod, pct, limit)
+        evidence = f"month-to-date spend ${b.get('mtdUsd', 0.0):.2f} / ${limit:.2f} USD ({month}){extra}"
+        out.append(finding(f"budget:{prod}:{month}", sev, title, evidence,
+                           {"kind": "escalate", "project": proj_map.get(prod)}))
+    if warns and not out:
+        first_proj = next((p for p in proj_map.values() if p), None)
+        ev = "; ".join(warns) + (f"; {unattr:.2f} USD this month not attributed to a product" if unattr > 0 else "")
+        out.append(finding(f"budget:read-error:{month_default}", "warn",
+                           f"budget spend read error ({month_default})", ev,
+                           {"kind": "escalate", "project": first_proj}))
+    return out
+
+
 CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
           ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage),
-          ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions))
+          ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions),
+          ("budgets", check_budgets))
 
 
 # ---------- loading the facts the checks read ----------
@@ -595,17 +646,30 @@ def load_ctx(now):
         ap = store.autopilot()
     except Exception:
         ap = None
+    all_projects = store.projects()
+    budget_projects = {}
+    for p in sorted(all_projects, key=lambda x: (bool(x.get("closedAt")), bool(x.get("parked")))):
+        budget_projects.setdefault(p.get("product"), p["id"])
+    budget_meta = {}
+    try:
+        budgets = budget.status_all(now=now, projects=all_projects, skip_spend_if_unconfigured=True, meta=budget_meta)
+    except Exception as e:
+        budgets = []
+        budget_meta = {"unattributedUsd": 0.0, "warnings": [f"budget check failed: {e or type(e).__name__}"]}
     return {
         "release": rel, "queue_today": queue_today, "now": now, "jobs": logs, "mtimes": mtimes,
         "job_runs": jobs.load(),
         "products": store.products(),
         "merged_prs": sources._merged_prs(),
-        "projects": [(p, store.read_lines(f"updates/{p['id']}.jsonl")) for p in store.projects() if not pm.done(p) and not p.get("parked")],  # parked: no drift agent, no coverage flag
+        "projects": [(p, store.read_lines(f"updates/{p['id']}.jsonl")) for p in all_projects if not pm.done(p) and not p.get("parked")],  # parked: no drift agent, no coverage flag
         "disk_pct": 100 * du.used / du.total, "mem_pct": _mem_pct(),
         "thresholds": {k: _num(f"supervisor.{k}", v) for k, v in DEFAULTS.items()},
         "fixlane_state": fl_st,
         "autopilot": None if ap is None else ap.get("projects", {}),
         "autopilot_removed": (ap or {}).get("removed", []),
+        "budgets": budgets,
+        "budget_projects": budget_projects,
+        "budget_meta": budget_meta,
     }
 
 
@@ -728,6 +792,44 @@ def message(f, action, budget_hit=False, now=None, last_error=None):
     return None
 
 
+def _relaunch_product(action, tid, title):
+    """Best-effort product key for a supervisor relaunch action."""
+    if action.get("product"):
+        return action["product"]
+    try:
+        projects = store.projects()
+    except Exception:
+        projects = []
+    proj_prod = {p["id"]: p.get("product") for p in projects}
+    try:
+        proj = action.get("project") or (store.thread_links().get(tid) if tid else None)
+    except Exception:
+        proj = action.get("project")
+    if proj and proj_prod.get(proj):
+        return proj_prod[proj]
+    try:
+        for key, rec in (pm.state().get("sent") or {}).items():
+            if isinstance(rec, dict) and rec.get("title") == title:
+                k, _, tgt = key.partition(":")
+                if k != pm.RELAUNCH_KIND and (prod := pm._target_product(k, tgt)):
+                    return prod
+    except Exception:
+        pass
+    if tid:
+        try:
+            products = store.products()
+            with t3.connect() as con:
+                roots, threads = t3.load_threads(con, include_gone=True)
+            if (t := threads.get(tid)):
+                links = store.thread_links()
+                own = store.autopilot_links()
+                p_id = t3.thread_project(tid, t, threads, roots, products, projects, links, own)
+                return t3.thread_product(t, threads, roots, products) or (proj_prod.get(p_id) if p_id else None)
+        except Exception:
+            pass
+    return None
+
+
 def perform(f, action, budget_hit=False, now=None, last_error=None):
     """Do one action (live only). Returns (result, counts against the budget); raises on failure."""
     kind = action["kind"]
@@ -739,7 +841,7 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         title = action.get("title") or ""
         tid = action.get("thread")
         reason = f.get("reason") or "unknown"
-        project = store.thread_links().get(tid) or config.get("supervisor.project")
+        project = action.get("project") or store.thread_links().get(tid) or config.get("supervisor.project")
         if title.strip().endswith("(relaunch)"):
             item_id = _escalate(project, f"An agent died twice: {title}. Reason: {reason}.", f"Reason: {reason}.")
             return f"inbox {item_id}", True
@@ -747,6 +849,16 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         if not disp:
             item_id = _escalate(project, f"Dispatcher offline for {title}", f'The agent thread "{title}" ({tid}) died: {reason}.')
             return f"inbox {item_id}", True
+        try:
+            prod = _relaunch_product(action, tid, title)
+            if prod:
+                st_b = budget.check_product(prod, now=now)
+                for w in st_b.get("warnings") or []:
+                    sys.stderr.write(f"warning: {w}\n")
+                if st_b["over"]:
+                    return f"deferred: {budget.cap_message(prod)}", False
+        except Exception as e:
+            sys.stderr.write(f"warning: budget check failed for relaunch {tid}: {e or type(e).__name__}\n")
         relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")
         return f"relaunched to {disp}", True
     if kind == "fixlane-retry":
@@ -764,7 +876,7 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         try:  # a PM send: the cap, the 3-day rule and the offline dispatcher all apply inside
             title = pm.send_as_pm(action["agent"], action["project"], now=now,
                                   why=f"The supervisor asked for it: {f['title']}.")["title"]
-        except pm.CapReached as e:  # the PM is out of agent sends for today: retry the next run, do not escalate
+        except (pm.CapReached, pm.BudgetReached) as e:  # the PM is out of agent sends for today or over product budget: retry the next run, do not escalate
             return f"deferred: {e}", False
         return "agent asked: " + title, True
     if kind == "escalate":
