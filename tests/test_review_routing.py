@@ -7,7 +7,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, config, effort, feature, quota, review, sources, store
+from factory import cli, config, effort, feature, fixlane, quota, relay, release, review, sources, store, tokens
+from tests.test_fixlane import NOW, FixLaneTestBase
 
 VALID_SHA = "a" * 40
 
@@ -247,42 +248,176 @@ class ReviewRoutingTest(unittest.TestCase):
 
         with mock.patch.dict(os.environ, {"FACTORY_T3_CACHE_DIR": cache_dir}):
             p = review.plan("acme/app#9", pr_data=_pr(9, labels=["risk:high"], files=["src/api.py"]))
-        self.assertTrue(p["effort_ignored"])
         self.assertEqual(p["rounds"], 3)
         for step in p["lenses"]:
             self.assertEqual(step["account"], "acct-2")
 
-    def test_review_loop_reads_plan_and_reviews_jsonl(self):
+    def test_review_brief_embeds_the_plan(self):
         review.routing_set("low", lenses="simplify,spec", rounds=1)
         pr_low = _pr(77, labels=["risk:low"], files=["docs/guide.md"])
-
-        st0 = review.plan_status("acme/docs#77", VALID_SHA, pr_data=pr_low)
-        self.assertEqual(st0["required_lenses"], ["spec"])
-        self.assertEqual(st0["missing_lenses"], ["spec"])
-        self.assertFalse(st0["clean"])
-
-        # Record clean spec review (the only reviewer lens required by low plan)
-        rfile = os.path.join(self.tmp.name, "clean.json")
-        with open(rfile, "w", encoding="utf-8") as f:
-            json.dump({"verdict": "clean", "findings": [], "rules_wanted": []}, f)
-        review.record("acme/docs#77", VALID_SHA, "spec", "opus", rfile)
-
-        st1 = review.plan_status("acme/docs#77", VALID_SHA, pr_data=pr_low)
-        self.assertEqual(st1["missing_lenses"], [])
-        self.assertEqual(st1["dirty_lenses"], [])
-        self.assertTrue(st1["clean"])
-
-        # feature._review_brief embeds the resolved plan when PR data is readable
         rec = {"id": "f1", "idea": "Add routing", "repo": "acme/docs", "project": "p1", "product": "prod", "pr": 77}
         with mock.patch.object(feature, "_gh", return_value=json.dumps(pr_low)):
             brief = feature._review_brief(rec)
         self.assertIn("Review plan (low, max 1 rounds", brief)
         self.assertIn("spec (opus)", brief)
 
-        # Graceful fallback if gh fails when building feature brief
+        # A broken routing table still yields a brief, and it asks for the full loop
+        config.set_value("review.routing.low", '{"rounds": 9}', as_json=True)
+        with mock.patch.object(feature, "_gh", return_value=json.dumps(pr_low)):
+            brief = feature._review_brief(rec)
+        self.assertIn("run the full loop", brief)
+        for lens in review.PLAN_LENSES:
+            self.assertIn(lens, brief)
+
+    def assert_full_loop(self, p):
+        self.assertTrue(p["money_locked"], p["why"])
+        self.assertEqual(p["effective_tier"], "money")
+        self.assertEqual([s["lens"] for s in p["lenses"]], list(review.PLAN_LENSES))
+        self.assertGreaterEqual(p["rounds"], 2)
+
+    def test_closing_issue_money_signal_beats_low_label_and_fixlane_record(self):
+        # a fix lane record for the same PR holds no labels or body, and must not hide the issue
+        store.write("fixlane.json", {"tasks": {"t": {"github": "acme/app", "pr": 5, "number": 9}}})
+        pr = _pr(5, body="Closes #9", labels=["risk:low"], files=["src/a.py"])
+        for issue in (
+            {"labels": [{"name": "needs-human:money"}], "body": "", "comments": []},
+            {"labels": [], "body": "Area: money", "comments": []},
+            {"labels": [], "body": "", "comments": [{"body": "Area: auth/money.\nArea: none"}]},
+        ):
+            with mock.patch.object(sources, "gh_json", return_value=issue):
+                self.assert_full_loop(review.plan("acme/app#5", pr_data=pr))
+
+        # every closing reference is read, in each form GitHub accepts
+        body = "Fixes #1, closes: other/repo#2 and resolves https://github.com/acme/app/issues/3"
+        clean = {"labels": [], "body": "", "comments": []}
+        money = {"labels": [{"name": "needs-human:money"}], "body": "", "comments": []}
+        with mock.patch.object(sources, "gh_json", side_effect=[clean, clean, money]) as gh:
+            self.assert_full_loop(review.plan("acme/app#5", pr_data=_pr(5, body=body)))
+        self.assertEqual([(c.args[2], c.args[4]) for c in gh.call_args_list],
+                         [("1", "acme/app"), ("2", "other/repo"), ("3", "acme/app")])
+
+        # a file list gh cut short cannot be checked for money paths
+        cut = dict(_pr(6, labels=["risk:low"], files=["a.py"]), changedFiles=101)
+        self.assert_full_loop(review.plan("acme/app#6", pr_data=cut))
+
+    def test_unreadable_fixlane_rules_lock_the_pr(self):
+        pr = _pr(8, labels=["risk:low"], files=["treasury/move.py"])
+        self.assertFalse(review.plan("acme/app#8", pr_data=pr)["money_locked"])  # unset: no custom globs
+
+        rules = os.path.join(self.tmp.name, "rules.json")
+        config.set_value("fixlane.rules", rules)
+        for content in (None, "{broken", '{"repos": []}',
+                        '{"repos": {"app": {"human": {"money": "treasury/*"}}}}'):
+            if content is not None:
+                with open(rules, "w", encoding="utf-8") as f:
+                    f.write(content)
+            p = review.plan("acme/app#8", pr_data=pr)
+            self.assert_full_loop(p)
+            self.assertIn("fixlane.rules unreadable: full loop", p["why"])
+
+        with open(rules, "w", encoding="utf-8") as f:
+            json.dump({"repos": {"app": {"github": "acme/app", "human": {"money": ["Treasury/*"]}}}}, f)
+        p = review.plan("acme/app#8", pr_data=pr)
+        self.assert_full_loop(p)
+        self.assertIn("money path: treasury/move.py", p["why"])
+
+    def test_gh_unreachable_prints_and_briefs_the_money_plan(self):
+        review.override("acme/app#4", tier="low", why="tiny")
+        down = store.FactoryError("gh pr view failed: no network")
+        with mock.patch.object(sources, "gh_json", side_effect=down):
+            code, out, err = cli_run("review", "plan", "acme/app#4")
+            self.assert_full_loop(review.plan("acme/app#4"))
+        self.assertEqual(code, 0, err)
+        self.assertIn("gh unreachable: gh pr view failed: no network", out)
+        self.assertIn("effective: money", out)
+
+        rec = {"id": "f1", "idea": "x", "repo": "acme/app", "project": "p1", "product": "prod", "pr": 4}
         with mock.patch.object(feature, "_gh", side_effect=RuntimeError("gh down")):
-            fallback_brief = feature._review_brief(rec)
-        self.assertIn("factory review plan acme/docs#77", fallback_brief)
+            brief = feature._review_brief(rec)
+        self.assertIn("MONEY LOCKED", brief)
+        self.assertIn("gh unreachable: gh down", brief)
+        self.assertNotIn("factory review plan", brief)
+
+        # the PR reads but its closing issue does not: same lock
+        pr = _pr(4, body="Closes #2", labels=["risk:low"], files=["a.py"])
+        with mock.patch.object(sources, "gh_json", side_effect=[pr, down]):
+            p = review.plan("acme/app#4")
+        self.assert_full_loop(p)
+        self.assertEqual(p["sha"], VALID_SHA)
+
+    def test_reuses_release_globs_and_private_quota_routes(self):
+        with mock.patch.object(release, "MONEY_GLOBS", ("**/treasury*",)):
+            self.assert_full_loop(review.plan("acme/app#1", pr_data=_pr(1, files=["Treasury.py"])))
+        for model in tokens.MODEL_PRICES:
+            review.routing_set("low", models=[f"spec={model}"])
+
+        def route(family, rid):
+            return {"id": rid, "family": family, "label": rid, "left": 50.0, "status": "ok"}
+
+        picks = [route("gemini", "g"), route("claude-gpt", "c"), route("claude", "plan")]
+        seen = []
+
+        def board_(now=None, needs_claude=False, private=False):
+            seen.append(private)
+            rows = picks[1:] if needs_claude else picks
+            return {"route": {"pick": rows[0], "later": rows[1:]}}
+
+        review.routing_set("high", lenses="simplify,spec,coupling",
+                           models=["simplify=gemini-4-argon", "spec=gpt-5", "coupling=opus"])
+        with mock.patch.object(quota, "board", side_effect=board_):
+            p = review.plan("acme/app#2", pr_data=_pr(2, labels=["risk:high"]))
+        self.assertEqual({s["lens"]: s["account"] for s in p["lenses"]},
+                         {"simplify": "g", "spec": "c", "coupling": "c"})
+        self.assertEqual(set(seen), {True})
+        # with no meter data only the free route is open: private code never takes it
+        p = review.plan("acme/app#2", pr_data=_pr(2, labels=["risk:high"]))
+        self.assertEqual([s["account"] for s in p["lenses"]], [None, None, None])
+
+    def test_overrides_live_in_config(self):
+        review.override("Acme/App.js#3", tier="low", why="copy")
+        self.assertEqual(config.get("review.overrides")["acme/app.js#3"]["tier"], "low")
+        self.assertFalse(os.path.exists(store.path("review-overrides.json")))
+        self.assertTrue(review.plan("acme/app.js#3", pr_data=_pr(3))["overridden"])
+        self.assertTrue(review.override("acme/app.js#3", off=True)["removed"])
+        self.assertEqual(config.get("review.overrides"), {})
+
+    def test_routing_set_is_one_locked_write_with_bounded_rounds_and_known_models(self):
+        real, depth, entries = store.lock, [0], []
+
+        @contextlib.contextmanager
+        def lock():
+            self.assertEqual(depth[0], 0, "store.lock is not reentrant")
+            entries.append(1)
+            depth[0] += 1
+            try:
+                with real():
+                    yield
+            finally:
+                depth[0] -= 1
+
+        with mock.patch.object(store, "lock", lock):
+            review.routing_set("low", rounds=4)
+        self.assertEqual(len(entries), 1)
+        for rounds in (0, 5):
+            with self.assertRaisesRegex(store.FactoryError, "from 1 to 4"):
+                review.routing_set("low", rounds=rounds)
+        for model in ("sonet", "opencode/glm-5.3"):
+            with self.assertRaisesRegex(store.FactoryError, "unknown model"):
+                review.routing_set("low", models=[f"spec={model}"])
+        self.assertEqual(config.get("review.routing.low")["rounds"], 4)
+
+    def test_migration_or_auth_path_needs_at_least_high(self):
+        for path in ("db/migrations/1.sql", "src/auth/login.py"):
+            for labels in ([], ["risk:low"], ["risk:medium"]):
+                p = review.plan("acme/app#7", pr_data=_pr(7, labels=labels, files=[path]))
+                self.assertEqual(p["effective_tier"], "high", (path, labels))
+        review.override("acme/app#7", tier="low", why="small")
+        p = review.plan("acme/app#7", pr_data=_pr(7, files=["src/auth/login.py"]))
+        self.assertEqual(p["effective_tier"], "high")
+        self.assertTrue(p["override_blocked"])
+        # a Risk: line is not a brief field
+        p = review.plan("acme/app#9", pr_data=_pr(9, body="Risk: low"))
+        self.assertEqual(p["triage_risk"], "unknown")
 
     def test_cli_routing_plan_and_override(self):
         # routing list
@@ -349,6 +484,20 @@ class ReviewRoutingTest(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertEqual(out, "")
             self.assertEqual(len(err.strip().splitlines()), 1, err)
+
+
+class FixlaneDispatchTest(FixLaneTestBase):
+    def test_review_request_carries_the_plan(self):
+        store.write("fixlane.json", {"tasks": {"t1": {
+            "id": "t1", "repo": "r", "github": "o/r", "number": 139, "state": "running", "labelled": True,
+            "commented": True, "startedAt": "2026-11-04T10:00:00Z"}}})
+        with open(os.path.join(self.spool_dir, "out", "push", "t1.json.result.json"), "w", encoding="utf-8") as f:
+            json.dump({"pushed": True, "pr": 99, "head_sha": "sha_head_123"}, f)
+        with mock.patch.object(sources, "gh_json", return_value=_pr(99, files=["payouts/a.py"])):
+            fixlane.collect(now=NOW)
+        text = relay.load_outbox()[0]["text"]
+        self.assertIn("Review plan (money [MONEY LOCKED]", text)
+        self.assertIn("factory review plan o/r#99", text)
 
 
 if __name__ == "__main__":

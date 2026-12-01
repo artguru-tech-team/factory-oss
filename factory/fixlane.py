@@ -688,6 +688,8 @@ def _collect_locked(now=None):
                             "the PR is labelled needs-human:* or its diff touches payments, payouts, withdrawals, "
                             "fees, wallet, billing, auth or the database."
                         )
+                        from . import review  # here, not at the top: review imports fixlane
+                        msg_text += review.plan_summary_for_brief(f"{github_repo}#{pr}")
                         # "release" is delivered verbatim to any open session; "autopilot" only reaches
                         # sessions of an opted-in, idle autopilot project, so the review request was dropped.
                         relay.enqueue_message(review_thread, msg_text, kind="release")

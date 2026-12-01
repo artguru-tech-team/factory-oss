@@ -1,21 +1,18 @@
 """PR code review validation, risk-routed review plans, and storage in reviews.jsonl."""
-import copy
-import fnmatch
 import json
-import os
 import re
 
-from . import config, quota, sources, store
+from . import board, config, explore, fixlane, quota, release, sources, store
 from .store import FactoryError
 
 REL = "reviews.jsonl"
-OVERRIDES_REL = "review-overrides.json"
 LENSES = ("adversarial", "coupling", "spec", "security", "money", "privacy", "hygiene")
 SIMPLIFY_LENS = "simplify"
 PLAN_LENSES = (SIMPLIFY_LENS,) + LENSES
 TIERS = ("low", "medium", "high", "money")
 TIER_RANK = {tier: idx for idx, tier in enumerate(TIERS)}
 DEFAULT_ROUNDS = 3
+MAX_ROUNDS = 4
 MONEY_MIN_ROUNDS = 2
 DEFAULT_SIMPLIFY_MODEL = "sonnet"
 DEFAULT_REVIEW_MODEL = "opus"
@@ -23,37 +20,25 @@ DEFAULT_UNIFORM_ON = frozenset({SIMPLIFY_LENS, "adversarial", "coupling", "spec"
 MAX_MODEL_LEN = 120
 MAX_WHY_LEN = 500
 
-MONEY_PATH_GLOBS = (
-    "**/payout*",
-    "**/wallet*",
-    "**/payment*",
-    "**/checkout*",
-    "**/fee[s_./-]*",
-    "**/withdraw*",
-    "**/billing*",
-    "**/pricing*",
-    "**/ledger*",
-    "**/stripe*",
-    "**/invoice*",
-    "**/refund*",
-)
-MIGRATION_PATH_GLOBS = (
-    "**/migrations/**",
-    "prisma/**",
-    "**/prisma/**",
-    "supabase/migrations/**",
-    "**/*migration*.sql",
-    "**/[0-9][0-9][0-9][0-9]_*.sql",
-)
-AUTH_PATH_GLOBS = (
-    "**/auth/**",
-    "**/middleware.*",
-    "**/tokens/**",
-    "**/session*",
-)
+# On top of release.py's red-path globs: review locks and raises on more than release scoring flags.
+EXTRA_MONEY_GLOBS = ("**/withdraw*", "**/billing*", "**/pricing*", "**/ledger*", "**/stripe*",
+                     "**/invoice*", "**/refund*")
+EXTRA_MIGRATION_GLOBS = ("**/prisma/**", "**/*migration*.sql", "**/[0-9][0-9][0-9][0-9]_*.sql")
+EXTRA_AUTH_GLOBS = ("**/tokens/**", "**/session*")
 
-_CLOSING_ISSUE_RE = re.compile(r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#([1-9][0-9]*)\b")
-_FIELD_LINE_RE = re.compile(r"^\s*(?:[-*]\s*)?(Risk|Area|Kind|Level)\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+LABEL_RISK = {"risk:money": "money", "needs-human:money": "money", "risk:high": "high",
+              "risk:critical": "high", "risk:medium": "medium", "risk:low": "low"}
+AREA_RISK = {"money": "money", "auth": "high", "database": "high", "db": "high", "infra": "high",
+             "build": "medium", "copy": "low", "docs": "low"}
+KIND_RISK = {"fix": "medium", "refactor": "medium", "deps": "medium", "feature": "medium",
+             "docs": "low", "copy": "low"}
+
+# GitHub's closing keywords before #N, owner/repo#N or an issue URL
+_CLOSING_ISSUE_RE = re.compile(
+    r"(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?:\s*:\s*|\s+)"
+    r"(?:(?:https://github\.com/)?([\w.-]+/[\w.-]+)(?:#|/issues/)|#)([1-9][0-9]*)\b")
+_FIELD_LINE_RE = re.compile(r"^[ \t]*(?:[-*][ \t]*)?(Kind|Area|Level)[ \t]*:[ \t]*(.+?)\s*$",
+                            re.IGNORECASE | re.MULTILINE)
 VERDICTS = ("clean", "not-clean")
 AXES = ("standards", "spec")
 SEVERITIES = ("blocker", "important", "nit")
@@ -268,9 +253,17 @@ def default_routing():
 
 def _validate_model(model, field="model"):
     val = _require_non_empty_str(model, field, max_len=MAX_MODEL_LEN).strip()
-    if any(ch.isspace() or ord(ch) < 32 for ch in val):
-        raise FactoryError(f"{field}: must not contain whitespace or control characters")
+    # quota.family_of names every family the quota board meters, all of tokens.MODEL_PRICES included
+    if any(ch.isspace() or ord(ch) < 32 for ch in val) or quota.family_of(val) == "all":
+        raise FactoryError(
+            f"{field}: unknown model {val!r}; use opus, sonnet, haiku, fable or a claude-*, gpt-* or gemini-* name")
     return val
+
+
+def _check_rounds(rounds, field):
+    if type(rounds) is not int or not 1 <= rounds <= MAX_ROUNDS:
+        raise FactoryError(f"{field}: must be an integer from 1 to {MAX_ROUNDS}")
+    return rounds
 
 
 def _validate_tier_config(tier, raw_cfg):
@@ -286,10 +279,7 @@ def _validate_tier_config(tier, raw_cfg):
         raise FactoryError(f"{prefix}.{extra[0]}: unknown field")
 
     if "rounds" in raw_cfg:
-        rounds = raw_cfg["rounds"]
-        if type(rounds) is not int or rounds < 1:
-            raise FactoryError(f"{prefix}.rounds: must be an integer >= 1")
-        cfg["rounds"] = rounds
+        cfg["rounds"] = _check_rounds(raw_cfg["rounds"], f"{prefix}.rounds")
 
     if "lenses" in raw_cfg:
         raw_lenses = raw_cfg["lenses"]
@@ -335,12 +325,7 @@ def routing_table():
 
 
 def _parse_lenses_arg(lenses):
-    if isinstance(lenses, str):
-        parts = [p.strip() for p in lenses.split(",") if p.strip()]
-    elif isinstance(lenses, (list, tuple, set, frozenset)):
-        parts = [str(p).strip() for p in lenses if isinstance(p, str) and p.strip()]
-    else:
-        raise FactoryError("lenses: must be a comma-separated list of lens names")
+    parts = [p.strip() for p in lenses.split(",") if p.strip()]
     if not parts:
         raise FactoryError("lenses: specify at least one lens")
     for lens in parts:
@@ -350,21 +335,12 @@ def _parse_lenses_arg(lenses):
 
 
 def _parse_models_arg(models):
-    if not models:
-        return {}
-    if isinstance(models, dict):
-        out = {}
-        for lens, model in models.items():
-            if lens not in PLAN_LENSES:
-                raise FactoryError(f"model: unknown lens {lens!r}; choose from {', '.join(PLAN_LENSES)}")
-            out[lens] = _validate_model(model, f"model.{lens}")
-        return out
     out = {}
-    for item in models:
-        if not isinstance(item, str) or "=" not in item:
-            raise FactoryError(f"model: expected lens=model, got {item!r}")
-        lens, _, model = item.partition("=")
+    for item in models or []:
+        lens, sep, model = item.partition("=")
         lens = lens.strip()
+        if not sep:
+            raise FactoryError(f"model: expected lens=model, got {item!r}")
         if lens not in PLAN_LENSES:
             raise FactoryError(f"model: unknown lens {lens!r}; choose from {', '.join(PLAN_LENSES)}")
         out[lens] = _validate_model(model, f"model.{lens}")
@@ -378,28 +354,28 @@ def routing_set(tier, lenses=None, rounds=None, models=None):
     if lenses is None and rounds is None and not models:
         raise FactoryError("pass at least one of --lenses, --rounds, or --model")
 
-    table = routing_table()
-    cur = copy.deepcopy(table[tier])
-
-    if lenses is not None:
-        enabled = _parse_lenses_arg(lenses)
-        if tier == "money" and enabled != set(PLAN_LENSES):
-            raise FactoryError("money tier is locked: all lenses must remain enabled")
-        for lens in PLAN_LENSES:
-            cur["lenses"][lens]["on"] = lens in enabled
-
+    enabled = None if lenses is None else _parse_lenses_arg(lenses)
     if rounds is not None:
-        if type(rounds) is not int or rounds < 1:
-            raise FactoryError("rounds: must be an integer >= 1")
-        if tier == "money" and rounds < MONEY_MIN_ROUNDS:
+        _check_rounds(rounds, "rounds")
+    if tier == "money":
+        if enabled is not None and enabled != set(PLAN_LENSES):
+            raise FactoryError("money tier is locked: all lenses must remain enabled")
+        if rounds is not None and rounds < MONEY_MIN_ROUNDS:
             raise FactoryError(f"money tier is locked: minimum rounds is {MONEY_MIN_ROUNDS}")
-        cur["rounds"] = rounds
+    picked = _parse_models_arg(models)
 
-    for lens, model in _parse_models_arg(models).items():
-        cur["lenses"][lens]["model"] = model
+    def change(raw):
+        cfg = _validate_tier_config(tier, raw)
+        if enabled is not None:
+            for lens in PLAN_LENSES:
+                cfg["lenses"][lens]["on"] = lens in enabled
+        if rounds is not None:
+            cfg["rounds"] = rounds
+        for lens, model in picked.items():
+            cfg["lenses"][lens]["model"] = model
+        return cfg
 
-    config.set_value(f"review.routing.{tier}", json.dumps(cur, ensure_ascii=False), as_json=True)
-    return {"tier": tier, **cur}
+    return {"tier": tier, **config.update(f"review.routing.{tier}", change)}
 
 
 def format_routing_table(table):
@@ -417,421 +393,239 @@ def format_routing_table(table):
     return "\n".join(lines)
 
 
-def _load_overrides():
-    data = store.read(OVERRIDES_REL, {})
-    if not isinstance(data, dict):
-        raise FactoryError(f"{OVERRIDES_REL} is not a JSON object")
-    return data
-
-
-def _find_override_keys(overrides, repo, pr):
-    target_low = f"{repo.lower()}#{pr}"
-    return [k for k in overrides if isinstance(k, str) and k.lower() == target_low]
+def _overrides(raw):
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise FactoryError("review.overrides must be a JSON object")
+    return raw
 
 
 def get_override(repo, pr):
-    """Return the stored per-PR override dict for (repo, pr), or None."""
-    overrides = _load_overrides()
-    keys = _find_override_keys(overrides, repo, pr)
-    if not keys:
-        return None
-    entry = overrides[keys[0]]
-    return entry if isinstance(entry, dict) else None
+    """Return the per-PR override stored in config review.overrides, or None."""
+    entry = _overrides(config.get("review.overrides")).get(f"{repo.lower()}#{pr}")
+    if entry is not None and (not isinstance(entry, dict) or entry.get("tier") not in TIERS):
+        raise FactoryError(f"review.overrides[{repo.lower()}#{pr}]: needs a tier among {', '.join(TIERS)}")
+    return entry
 
 
 def override(target, tier=None, why=None, off=False):
-    """Set or clear a per-PR review routing override in review-overrides.json."""
+    """Set or clear a per-PR review routing override in config review.overrides."""
     repo, pr = parse_repo_pr(target)
+    # one dict under one key: repo names may hold dots, which a dotted config key would split
+    key = f"{repo.lower()}#{pr}"
     if off:
         if tier is not None or why is not None:
             raise FactoryError("--off cannot be combined with --tier or --why")
-        with store.lock():
-            overrides = _load_overrides()
-            keys = _find_override_keys(overrides, repo, pr)
-            for k in keys:
-                del overrides[k]
-            if keys:
-                store.write(OVERRIDES_REL, overrides)
-        return {"repo": repo, "pr": pr, "removed": bool(keys)}
+        found = []
+
+        def drop(raw):
+            rest = dict(_overrides(raw))
+            found.append(rest.pop(key, None) is not None)
+            return rest
+
+        config.update("review.overrides", drop)
+        return {"repo": repo, "pr": pr, "removed": found[0]}
 
     if tier not in TIERS:
         raise FactoryError(f"tier: must be one of {', '.join(TIERS)}")
     clean_why = _require_non_empty_str(why, "why", max_len=MAX_WHY_LEN).strip()
     entry = {"tier": tier, "why": clean_why, "at": store.now_iso()}
-    key = f"{repo}#{pr}"
-    with store.lock():
-        overrides = _load_overrides()
-        for k in _find_override_keys(overrides, repo, pr):
-            del overrides[k]
-        overrides[key] = entry
-        store.write(OVERRIDES_REL, overrides)
+    config.update("review.overrides", lambda raw: {**_overrides(raw), key: entry})
     return {"repo": repo, "pr": pr, **entry}
 
 
-def _match_glob(path, pattern):
-    low_p = path.lower()
-    low_pat = pattern.lower()
-    return fnmatch.fnmatchcase(low_p, low_pat) or fnmatch.fnmatchcase("/" + low_p, low_pat)
-
-
-def _pick_higher_risk(cur, candidate):
-    if candidate is None:
-        return cur
-    if cur is None or TIER_RANK[candidate] > TIER_RANK[cur]:
-        return candidate
-    return cur
-
-
-def _normalize_labels(labels):
+def _label_signals(labels):
+    """(tier, reason) for each risk label; any other needs-human:* label is high."""
     out = []
-    for item in labels or []:
-        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"].strip():
-            out.append(item["name"].strip())
-        elif isinstance(item, str) and item.strip():
-            out.append(item.strip())
+    for label in sorted(labels):
+        low = label.lower()
+        tier = LABEL_RISK.get(low) or ("high" if low.startswith("needs-human:") else None)
+        if tier:
+            out.append((tier, f"label: {label}"))
     return out
 
 
-def _normalize_files(files):
+def _brief_signals(text):
+    """(tier, reason) for the Kind, Area and Level fields of a BRIEF.md. Every line counts, so a
+    repeated field can only raise the risk."""
+    fields = {"kind": [], "area": [], "level": []}
+    for key, val in _FIELD_LINE_RE.findall(text or ""):
+        if not (val.startswith("<") and val.endswith(">")):
+            fields[key.lower()].append(val.lower())
     out = []
-    for item in files or []:
-        if isinstance(item, str) and item.strip():
-            out.append(item.strip())
-        elif isinstance(item, dict):
-            path = item.get("path") or item.get("filename")
-            if isinstance(path, str) and path.strip():
-                out.append(path.strip())
+    for key, name, table in (("area", "Area", AREA_RISK), ("kind", "Kind", KIND_RISK)):
+        for val in fields[key]:
+            out += [(table[w], f"triage {name}: {w}") for w in re.split(r"[^a-z]+", val) if w in table]
+    if any(v.startswith("l1") for v in fields["level"]) and any(tier == "medium" for tier, _ in out):
+        out.append(("high", "triage Level: L1"))
     return out
 
 
-def _normalize_comments(comments):
-    out = []
-    for item in comments or []:
-        if isinstance(item, str) and item.strip():
-            out.append(item)
-        elif isinstance(item, dict) and isinstance(item.get("body"), str) and item["body"].strip():
-            out.append(item["body"])
-    return out
-
-
-def _extract_label_signals(labels):
-    """Return (risk, money_label, reasons) from GitHub labels."""
-    risk = None
-    money_label = False
-    reasons = []
-    for lbl in labels:
-        low = lbl.lower()
-        if low in ("risk:money", "needs-human:money"):
-            risk = _pick_higher_risk(risk, "money")
-            money_label = True
-            reasons.append(f"label: {lbl}")
-        elif low in ("risk:high", "risk:critical", "needs-human:auth", "needs-human:database", "needs-human:infra"):
-            risk = _pick_higher_risk(risk, "high")
-            reasons.append(f"label: {lbl}")
-        elif low.startswith("needs-human:"):
-            risk = _pick_higher_risk(risk, "high")
-            reasons.append(f"label: {lbl}")
-        elif low == "risk:medium":
-            risk = _pick_higher_risk(risk, "medium")
-            reasons.append(f"label: {lbl}")
-        elif low == "risk:low":
-            risk = _pick_higher_risk(risk, "low")
-            reasons.append(f"label: {lbl}")
-    return risk, money_label, reasons
-
-
-def _extract_brief_signals(text):
-    """Extract triage risk from factory-triage / BRIEF.md fields (Risk, Area, Kind, Level)."""
-    if not isinstance(text, str) or not text.strip():
-        return None, []
-    fields = {}
-    for match in _FIELD_LINE_RE.finditer(text):
-        key = match.group(1).lower()
-        val = match.group(2).strip()
-        if not val or (val.startswith("<") and val.endswith(">")):
-            continue
-        fields[key] = val
-
-    risk = None
-    reasons = []
-
-    raw_risk = (fields.get("risk") or "").lower()
-    if raw_risk:
-        tok = re.split(r"[\s,|/]+", raw_risk)[0]
-        if tok == "critical":
-            tok = "high"
-        if tok in TIERS:
-            risk = _pick_higher_risk(risk, tok)
-            reasons.append(f"triage Risk: {tok}")
-
-    raw_area = (fields.get("area") or "").lower()
-    if raw_area:
-        tokens = [t for t in re.split(r"[\s,|/]+", raw_area) if t]
-        for tok in tokens:
-            if tok == "money":
-                risk = _pick_higher_risk(risk, "money")
-                reasons.append("triage Area: money")
-            elif tok in ("auth", "database", "db", "infra"):
-                risk = _pick_higher_risk(risk, "high")
-                reasons.append(f"triage Area: {tok}")
-            elif tok == "build":
-                risk = _pick_higher_risk(risk, "medium")
-                reasons.append("triage Area: build")
-            elif tok in ("customer-copy", "copy", "docs"):
-                risk = _pick_higher_risk(risk, "low")
-                reasons.append(f"triage Area: {tok}")
-
-    raw_kind = (fields.get("kind") or "").lower()
-    raw_level = (fields.get("level") or "").lower()
-    if raw_kind and risk is None:
-        tok = re.split(r"[\s,|/]+", raw_kind)[0]
-        if tok in ("docs", "copy"):
-            risk = "low"
-            reasons.append(f"triage Kind: {tok}")
-        elif tok in ("fix", "refactor", "deps", "feature"):
-            if raw_level.startswith("l1"):
-                risk = "high"
-                reasons.append(f"triage Kind: {tok} (L1)")
-            else:
-                risk = "medium"
-                reasons.append(f"triage Kind: {tok}")
-
-    if raw_level.startswith("l1") and risk == "medium":
-        risk = "high"
-        reasons.append("triage Level: L1")
-
-    return risk, reasons
-
-
-def _fixlane_human_globs(repo):
-    """Optional per-repo human globs from fixlane.rules if configured; empty dict when unavailable."""
-    if not repo:
+def _human_globs(repo):
+    """The repo's own path globs from fixlane.rules; {} when fixlane.rules is unset. Raises when it
+    is set and cannot be read in full, so that plan() locks the PR."""
+    if not config.get("fixlane.rules"):
         return {}
-    try:
-        from . import fixlane
-        rules = fixlane.load_rules()
-        _, rcfg = fixlane.match_repo_rule(repo, rules)
-        human = rcfg.get("human") if isinstance(rcfg, dict) else None
-        return human if isinstance(human, dict) else {}
-    except Exception:
+    rules = fixlane.load_rules()
+    if not isinstance(rules.get("repos", {}), dict):
+        raise FactoryError("fixlane rules: repos is not an object")
+    human = explore.human_globs(repo, rules)
+    if human is None:
         return {}
+    if not isinstance(human, dict):
+        raise FactoryError("fixlane rules: human is not an object")
+    for area in ("money", "database", "auth"):
+        globs = human.get(area, [])
+        if not isinstance(globs, list) or not all(isinstance(g, str) for g in globs):
+            raise FactoryError(f"fixlane rules: human.{area} is not a list of globs")
+    return human
 
 
-def _inspect_files(files, repo=None):
+def _inspect_files(files, human):
     """Classify changed PR paths into money, migration, and auth matches."""
-    human = _fixlane_human_globs(repo)
-    extra_money = tuple(p for p in (human.get("money") or []) if isinstance(p, str))
-    extra_mig = tuple(p for p in (human.get("database") or []) if isinstance(p, str))
-    extra_auth = tuple(p for p in (human.get("auth") or []) if isinstance(p, str))
-
-    money_files, migration_files, auth_files = [], [], []
-    for f in files:
-        if any(_match_glob(f, pat) for pat in MONEY_PATH_GLOBS + extra_money):
-            money_files.append(f)
-        if any(_match_glob(f, pat) for pat in MIGRATION_PATH_GLOBS + extra_mig):
-            migration_files.append(f)
-        if any(_match_glob(f, pat) for pat in AUTH_PATH_GLOBS + extra_auth):
-            auth_files.append(f)
-    return {"money": money_files, "migration": migration_files, "auth": auth_files}
-
-
-def _fixlane_issue_context(repo, pr):
-    """Check fixlane.json for an issue brief/labels linked to this PR, without failing if absent."""
-    try:
-        if not os.path.exists(store.path("fixlane.json")):
-            return None
-        state = store.read("fixlane.json", {})
-    except Exception:
-        return None
-    tasks = state.get("tasks") if isinstance(state, dict) else None
-    if not isinstance(tasks, dict):
-        return None
-    repo_low = repo.lower()
-    for t in tasks.values():
-        if not isinstance(t, dict):
-            continue
-        t_repo = (t.get("github") or t.get("repo") or "").lower()
-        if t.get("pr") == pr and (t_repo == repo_low or repo_low.endswith("/" + t_repo)):
-            return {"body": t.get("body") or "", "labels": t.get("labels") or [], "comments": []}
-    return None
-
-
-def _fetch_pr_context(repo, pr, gh_json=None):
-    gh = gh_json or sources.gh_json
-    pr_data = gh(
-        "pr", "view", str(pr), "--repo", repo, "--json",
-        "number,title,body,headRefOid,headRefName,labels,files,comments",
-    )
-    if not isinstance(pr_data, dict):
-        raise FactoryError(f"could not read PR {repo}#{pr}")
-    return pr_data
-
-
-def _maybe_fetch_closing_issue(repo, pr_data, gh_json=None):
-    body = pr_data.get("body") or ""
-    m = _CLOSING_ISSUE_RE.search(body)
-    if not m:
-        return None
-    gh = gh_json or sources.gh_json
-    try:
-        issue_data = gh("issue", "view", m.group(1), "--repo", repo, "--json", "body,labels,comments")
-        return issue_data if isinstance(issue_data, dict) else None
-    except Exception:
-        return None
-
-
-def _route_for_model(model, accounts_rows):
-    """Pick the next healthy account for model per `factory quota route`, or None when unavailable."""
-    if not accounts_rows:
-        return None
-    low = (model or "").lower()
-    needs_claude = any(k in low for k in ("claude", "opus", "sonnet", "haiku"))
-    try:
-        res = quota.route(accounts_rows, needs_claude=needs_claude, private=needs_claude)
-    except Exception:
-        return None
-    pick = res.get("pick")
-    if not pick:
-        return None
-    return {
-        "account": pick.get("id"),
-        "account_label": pick.get("label"),
-        "family": pick.get("family"),
+    areas = {
+        "money": (*release.MONEY_GLOBS, *EXTRA_MONEY_GLOBS, *human.get("money", ())),
+        "migration": (*release.MIGRATION_GLOBS, *EXTRA_MIGRATION_GLOBS, *human.get("database", ())),
+        "auth": (*release.AUTH_GLOBS, *EXTRA_AUTH_GLOBS, *human.get("auth", ())),
     }
+    return {area: [f for f in files if any(release._match_glob(f.lower(), g.lower()) for g in globs)]
+            for area, globs in areas.items()}
 
 
-def _quota_accounts_safe():
+def _gh_view(gh, kind, repo, number, fields):
+    data = gh(kind, "view", str(number), "--repo", repo, "--json", fields)
+    if not isinstance(data, dict):
+        raise FactoryError(f"gh {kind} view {repo}#{number} returned no object")
+    return data
+
+
+def _route_for_model(model):
+    """The first open route for model per `factory quota route`, or None. Review code is private, so
+    never a free model."""
+    family = quota.family_of(model)
+    claude = family == "claude-gpt" and "gpt" not in model.lower()
     try:
-        b = quota.board()
-        return b.get("accounts") or []
-    except Exception:
-        return []
+        route = quota.board(needs_claude=claude, private=True)["route"]
+    except Exception:  # routing is advice: a broken quota cache never changes which lenses run
+        return None
+    picks = ([route["pick"]] if route["pick"] else []) + route["later"]
+    return next((r for r in picks if claude or r["family"] == family), None)
 
 
-def plan(target, pr_data=None, issue_data=None, gh_json=None):
-    """Compute the risk-routed review plan for '<owner/repo>#<pr>'."""
+def plan(target, pr_data=None, gh_json=None):
+    """Compute the risk-routed review plan for '<owner/repo>#<pr>'. Whatever cannot be checked
+    (gh, the closing issues, the full file list, fixlane.rules) locks the PR to the money plan."""
     repo, pr = parse_repo_pr(target)
-    if pr_data is None:
-        pr_data = _fetch_pr_context(repo, pr, gh_json=gh_json)
-    elif not isinstance(pr_data, dict):
-        raise FactoryError("pr_data: must be a JSON object")
+    gh = gh_json or sources.gh_json
+    locks, items, gh_error = [], [], None
+    try:
+        if pr_data is None:
+            pr_data = _gh_view(gh, "pr", repo, pr, "body,headRefOid,labels,files,changedFiles,comments")
+        items.append(pr_data)
+        for other, number in dict.fromkeys(_CLOSING_ISSUE_RE.findall(pr_data.get("body") or "")):
+            items.append(_gh_view(gh, "issue", other or repo, number, "body,labels,comments"))
+    except Exception as e:
+        gh_error = board._err(e)
+        locks.append(f"gh unreachable: {gh_error}")
+        pr_data = pr_data or {}
 
-    labels = _normalize_labels(pr_data.get("labels"))
-    files = _normalize_files(pr_data.get("files"))
-    texts = [pr_data.get("body") or "", *_normalize_comments(pr_data.get("comments"))]
+    files = [f["path"] for f in pr_data.get("files") or [] if f.get("path")]
+    changed = pr_data.get("changedFiles")
+    if isinstance(changed, int) and changed > len(files):  # gh lists at most 100 files
+        locks.append(f"file list incomplete ({len(files)} of {changed}): full loop")
+    try:
+        human = _human_globs(repo)
+    except Exception:
+        human = {}
+        locks.append("fixlane.rules unreadable: full loop")
+    paths = _inspect_files(files, human)
 
-    triage_risk, money_label, risk_reasons = _extract_label_signals(labels)
-    for txt in texts:
-        r_txt, r_reasons = _extract_brief_signals(txt)
-        triage_risk = _pick_higher_risk(triage_risk, r_txt)
-        risk_reasons.extend(r_reasons)
+    signals = []
+    for item in items:
+        signals += _label_signals(board._labels(item))
+        for text in [item.get("body"), *(c.get("body") for c in item.get("comments") or [])]:
+            signals += _brief_signals(text)
+    triage_risk = max((tier for tier, _ in signals), key=TIER_RANK.get, default="unknown")
 
-    if issue_data is None and triage_risk is None:
-        issue_data = _fixlane_issue_context(repo, pr) or _maybe_fetch_closing_issue(repo, pr_data, gh_json=gh_json)
-    if isinstance(issue_data, dict):
-        i_labels = _normalize_labels(issue_data.get("labels"))
-        i_risk, i_money, i_reasons = _extract_label_signals(i_labels)
-        triage_risk = _pick_higher_risk(triage_risk, i_risk)
-        money_label = money_label or i_money
-        risk_reasons.extend(i_reasons)
-        for txt in [issue_data.get("body") or "", *_normalize_comments(issue_data.get("comments"))]:
-            r_txt, r_reasons = _extract_brief_signals(txt)
-            triage_risk = _pick_higher_risk(triage_risk, r_txt)
-            risk_reasons.extend(r_reasons)
-
-    triage_risk = triage_risk or "unknown"
-    paths = _inspect_files(files, repo=repo)
-    money_locked = (triage_risk == "money") or money_label or bool(paths["money"])
-
-    table = routing_table()
     ovr = get_override(repo, pr)
-
-    base_tier = "high" if triage_risk == "unknown" else triage_risk
-    eff_tier = base_tier
-    overridden = False
-    override_blocked = False
-
+    wanted = ovr["tier"] if ovr else ("high" if triage_risk == "unknown" else triage_risk)
+    money_locked = bool(locks) or triage_risk == "money" or bool(paths["money"])
+    sensitive = bool(paths["migration"] or paths["auth"])
     if money_locked:
         eff_tier = "money"
-        if ovr and ovr.get("tier") != "money":
-            override_blocked = True
-    elif ovr and ovr.get("tier") in TIERS:
-        eff_tier = ovr["tier"]
-        overridden = True
-
-    tier_cfg = table[eff_tier]
-    rounds = max(MONEY_MIN_ROUNDS, tier_cfg["rounds"]) if money_locked else tier_cfg["rounds"]
-
-    accounts_rows = _quota_accounts_safe()
-    steps = []
-    skipped = []
-    for lens in PLAN_LENSES:
-        lcfg = tier_cfg["lenses"][lens]
-        enabled = True if money_locked else lcfg["on"]
-        if not enabled:
-            skipped.append(lens)
-            continue
-        routed = _route_for_model(lcfg["model"], accounts_rows)
-        steps.append({
-            "lens": lens,
-            "model": lcfg["model"],
-            "account": routed["account"] if routed else None,
-            "account_label": routed["account_label"] if routed else None,
-            "family": routed["family"] if routed else None,
-        })
+    elif sensitive:
+        eff_tier = max(wanted, "high", key=TIER_RANK.get)
+    else:
+        eff_tier = wanted
+    overridden = bool(ovr) and not money_locked and eff_tier == ovr["tier"]
+    override_blocked = bool(ovr) and eff_tier != ovr["tier"]
+    unknown_fallback = triage_risk == "unknown" and eff_tier == "high" and not overridden
 
     why = []
-    unknown_fallback = (triage_risk == "unknown" and not money_locked and not overridden)
     if unknown_fallback:
         why.append("unknown risk: high plan")
     elif triage_risk == "unknown":
         why.append("unknown risk")
-    for r in risk_reasons:
-        if r not in why:
-            why.append(r)
-    for f in paths["money"]:
-        why.append(f"money path: {f}")
-    for f in paths["migration"]:
-        why.append(f"migration: {f}")
-    for f in paths["auth"]:
-        why.append(f"auth: {f}")
+    why += locks
+    why += [reason for _, reason in signals]
+    why += [f"money path: {f}" for f in paths["money"]]
+    why += [f"migration: {f}" for f in paths["migration"]]
+    why += [f"auth: {f}" for f in paths["auth"]]
+    if sensitive and not money_locked and TIER_RANK[wanted] < TIER_RANK["high"]:
+        why.append("migration or auth path: raised to high")
     if money_locked:
         why.append(f"money lock: all lenses, min {MONEY_MIN_ROUNDS} rounds")
-    if override_blocked and ovr:
-        why.append(f"override to {ovr['tier']} blocked by money lock ({ovr.get('why', '')})")
-    elif overridden and ovr:
+    if override_blocked:
+        blocker = "money lock" if money_locked else "migration or auth path"
+        why.append(f"override to {ovr['tier']} blocked by {blocker} ({ovr.get('why', '')})")
+    elif overridden:
         why.append(f"override: {ovr['tier']} ({ovr.get('why', '')})")
 
-    head_sha = pr_data.get("headRefOid")
-    if not isinstance(head_sha, str) or not head_sha.strip():
-        head_sha = None
+    tier_cfg = routing_table()[eff_tier]  # the table already holds the money floor
+    routes = {}
+    steps, skipped = [], []
+    for lens in PLAN_LENSES:
+        lcfg = tier_cfg["lenses"][lens]
+        if not lcfg["on"]:
+            skipped.append(lens)
+            continue
+        model = lcfg["model"]
+        if model not in routes:
+            routes[model] = _route_for_model(model)
+        routed = routes[model] or {}
+        steps.append({
+            "lens": lens,
+            "model": model,
+            "account": routed.get("id"),
+            "account_label": routed.get("label"),
+            "family": routed.get("family"),
+        })
 
     return {
         "repo": repo,
         "pr": pr,
-        "sha": head_sha,
+        "sha": pr_data.get("headRefOid") or None,
         "triage_risk": triage_risk,
         "effective_tier": eff_tier,
         "unknown_fallback": unknown_fallback,
         "money_locked": money_locked,
+        "gh_error": gh_error,
         "overridden": overridden,
         "override": ovr,
         "override_blocked": override_blocked,
-        "why": why,
-        "rounds": rounds,
+        "why": list(dict.fromkeys(why)),
+        "rounds": tier_cfg["rounds"],
         "lenses": steps,
         "skipped_lenses": skipped,
-        "effort_ignored": True,
     }
 
 
 def format_plan(p):
     """Format a review plan dictionary for CLI output."""
     sha_part = f" ({p['sha'][:7]})" if p.get("sha") else ""
-    if p["triage_risk"] == "unknown":
-        risk_line = f"triage risk: unknown risk: high plan (effective: {p['effective_tier']})"
-        if p["effective_tier"] == "high":
-            risk_line = "triage risk: unknown risk: high plan"
+    if p["unknown_fallback"]:
+        risk_line = "triage risk: unknown risk: high plan"
     else:
         risk_line = f"triage risk: {p['triage_risk']}"
         if p["effective_tier"] != p["triage_risk"]:
@@ -853,13 +647,13 @@ def format_plan(p):
 
 
 def plan_summary_for_brief(target, gh_json=None):
-    """Return concise review-plan lines for a reviewer brief, never raising on gh failure."""
+    """Return concise review-plan lines for a reviewer brief. Never raises: a brief must go out."""
     try:
         p = plan(target, gh_json=gh_json)
-    except Exception:
+    except Exception as e:
         return (
-            f"\nRun `factory review plan {target}` and execute its planned lenses, "
-            "models, and max rounds (never lower a money lock)."
+            f"\nReview plan unavailable ({board._err(e)}): run the full loop, every lens "
+            f"({', '.join(PLAN_LENSES)}), at least {MONEY_MIN_ROUNDS} and at most {DEFAULT_ROUNDS} rounds."
         )
     lens_parts = [
         f"{s['lens']} ({s['model']}" + (f" via {s['account']}" if s.get("account") else "") + ")"
@@ -867,39 +661,8 @@ def plan_summary_for_brief(target, gh_json=None):
     ]
     why = "; ".join(p["why"]) if p["why"] else p["effective_tier"]
     lock_note = " [MONEY LOCKED]" if p["money_locked"] else ""
+    confirm = "" if p["gh_error"] else f" Confirm with `factory review plan {target}`."
     return (
         f"\nReview plan ({p['effective_tier']}{lock_note}, max {p['rounds']} rounds, {why}): "
-        + ", ".join(lens_parts)
-        + f". Confirm with `factory review plan {target}`."
+        + ", ".join(lens_parts) + "." + confirm
     )
-
-
-def plan_status(target, sha, pr_data=None, issue_data=None, gh_json=None):
-    """Check recorded verdicts in reviews.jsonl for (target, sha) against the PR's review plan."""
-    repo, pr = parse_repo_pr(target)
-    if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
-        raise FactoryError(f"sha: must be a 40-char lowercase hex SHA, got {sha!r}")
-
-    p = plan(target, pr_data=pr_data, issue_data=issue_data, gh_json=gh_json)
-    required = [s["lens"] for s in p["lenses"] if s["lens"] in LENSES]
-
-    latest = {}
-    for row in list_reviews(repo=repo, pr=pr):
-        if row.get("sha") == sha and row.get("lens") in LENSES:
-            latest[row["lens"]] = row
-
-    missing = [lens for lens in required if lens not in latest]
-    dirty = [lens for lens in required if lens in latest and latest[lens]["review"]["verdict"] != "clean"]
-    completed = [lens for lens in required if lens in latest]
-
-    return {
-        "repo": repo,
-        "pr": pr,
-        "sha": sha,
-        "plan": p,
-        "required_lenses": required,
-        "completed_lenses": completed,
-        "missing_lenses": missing,
-        "dirty_lenses": dirty,
-        "clean": not missing and not dirty,
-    }

@@ -3982,7 +3982,7 @@ def parser():
     p = cmd(gr, "set", review_routing_set, "update a tier in the review routing table", write=True)
     p.add_argument("tier", choices=review_mod.TIERS, help="risk tier (low, medium, high, money)")
     p.add_argument("--lenses", help=f"comma-separated enabled lenses ({', '.join(review_mod.PLAN_LENSES)})")
-    p.add_argument("--rounds", type=int, help="max review rounds")
+    p.add_argument("--rounds", type=int, help="max review rounds (1-4; money needs at least 2)")
     p.add_argument("--model", action="append", default=[], help="lens=model (repeatable)")
 
     g = group("uptime", "Uptime Kuma alerts and escalation")
