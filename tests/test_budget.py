@@ -1,0 +1,745 @@
+import contextlib
+import io
+import json
+import os
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+from factory import assign, autopilot, budget, build, cli, config, digest, feature, pm, relay, roadmap, runner, serve, store, supervisor, t3, tokens
+from tests import datasource_env
+
+NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
+DUE = (NOW + timedelta(days=30)).date().isoformat()
+
+
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(["--json", *argv])
+    data = json.loads(out.getvalue()) if code == 0 and out.getvalue().strip() else None
+    return code, data, err.getvalue()
+
+
+def run_cli_text(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+def seed_t3_db(db_path):
+    con = sqlite3.connect(db_path)
+    for table, cols in t3.COLUMNS.items():
+        con.execute(f"create table {table} ({', '.join(cols)})")
+    con.execute("insert into projection_projects values (?,?,?)", ("p-acme", "/w/acme", None))
+    con.execute("insert into projection_projects values (?,?,?)", ("p-beta", "/w/beta", None))
+    for tid, pid, title in (("t-acme", "p-acme", "Build acme-one"), ("t-beta", "p-beta", "Build beta-one")):
+        updated = store.iso(NOW - timedelta(hours=1))
+        con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    (tid, pid, title, updated, updated, None, None, json.dumps({"model": "claude-opus-4-6"})))
+        con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                    (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": tid}})))
+        con.execute("insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
+                    (tid, "claude-opus-4-6", "claudeAgent", updated))
+    con.commit()
+    con.close()
+
+
+def write_usage_cache(cache_path, entries):
+    """entries: list of (session_id, dt, inp_tokens, out_tokens) using claude-opus-4-6 ($5/1M in, $25/1M out)."""
+    sessions = []
+    rows = []
+    for i, (sid, dt, inp, out) in enumerate(entries):
+        if sid not in sessions:
+            sessions.append(sid)
+        sidx = sessions.index(sid)
+        rows.append([int(dt.timestamp() * 1000), 0, sidx, inp, 0, 0, out, f"m{i}"])
+    data = {
+        "version": 9,
+        "scannedAt": store.iso(NOW),
+        "sessions": sessions,
+        "models": ["claude-opus-4-6"],
+        "files": {"s1": {"p": "claude", "r": rows}},
+    }
+    with open(cache_path, "w", encoding="utf-8") as f:
+        json.dump(data, f)
+
+
+class BudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db_path = os.path.join(self.tmp.name, "statev2.sqlite")
+        self.env_patch = datasource_env(self.tmp.name, FACTORY_T3_DB=self.db_path)
+        self.saved_env = {k: os.environ.get(k) for k in ("FACTORY_HOME", *self.env_patch)}
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        os.environ.update(self.env_patch)
+        self.addCleanup(self._restore_env)
+        pm._pr_state_cache.clear()
+        self.addCleanup(pm._pr_state_cache.clear)
+
+        store.write("products.json", {
+            "acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/web"], "run_labels": []},
+            "beta": {"name": "Beta", "workspaces": ["/w/beta"], "repos": ["beta/app"], "run_labels": []},
+        })
+        store.save_project({
+            "id": "acme-one", "product": "acme", "kind": "build", "name": "Acme One",
+            "feat": "R1", "prio": 1, "next": [], "prs": [], "match": [],
+            "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "scopes": [], "added": 0, "history": {},
+        })
+        store.save_project({
+            "id": "beta-one", "product": "beta", "kind": "build", "name": "Beta One",
+            "feat": "R2", "prio": 1, "next": [], "prs": [], "match": [],
+            "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "scopes": [], "added": 0, "history": {},
+        })
+        seed_t3_db(self.db_path)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [])
+
+    def _restore_env(self):
+        for k, v in self.saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def test_cli_budget_set_and_list(self):
+        code, data, err = run_cli("budget", "set", "acme", "--monthly", "200")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data, {"product": "acme", "monthlyUsd": 200.0})
+        self.assertEqual(config.get("budget.acme.monthly"), 200.0)
+
+        code, text, err = run_cli_text("budget", "list")
+        self.assertEqual(code, 0, err)
+        self.assertIn("acme", text)
+        self.assertIn("$200.00", text)
+        self.assertIn("no limit", text)  # beta has no budget
+
+        code, rows, err = run_cli("budget", "list")
+        self.assertEqual(code, 0, err)
+        by_prod = {r["product"]: r for r in rows}
+        self.assertEqual(by_prod["acme"]["monthlyUsd"], 200.0)
+        self.assertEqual(by_prod["acme"]["status"], "ok")
+        self.assertIsNone(by_prod["beta"]["monthlyUsd"])
+        self.assertEqual(by_prod["beta"]["status"], "unbounded")
+
+        # 0 clears the budget back to no limit
+        code, cleared, err = run_cli("budget", "set", "acme", "--monthly", "0")
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(cleared["monthlyUsd"])
+        self.assertIsNone(budget.get_monthly("acme"))
+
+        # Validation errors
+        for bad in (["budget", "set", "nope", "--monthly", "100"],
+                    ["budget", "set", "acme", "--monthly", "-10"]):
+            code, _, err = run_cli(*bad)
+            self.assertNotEqual(code, 0)
+            self.assertIn("error:", err)
+
+    def test_mtd_spend_only_counts_current_month(self):
+        # Prior month event ($500) must be ignored; current month event ($164) must count
+        # claude-opus-4-6: $5/1M input + $25/1M output => 20M in ($100) + 2.56M out ($64) = $164
+        prev_month = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", prev_month, 100_000_000, 0),  # $500 in Nov
+            ("t-acme", NOW - timedelta(days=1), 20_000_000, 2_560_000),  # $164 in Dec
+        ])
+        spent = budget.mtd_spend_by_product(now=NOW)
+        self.assertEqual(spent["byProduct"]["acme"], 164.0)
+        self.assertEqual(spent["byProduct"]["beta"], 0.0)
+        self.assertEqual(spent["unattributedUsd"], 0.0)
+        self.assertEqual(spent["warnings"], [])
+
+    def test_supervisor_80_pct_finding_once_per_month(self):
+        budget.set_monthly("acme", 200.0)
+        # $164 of $200 = 82%
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_560_000),
+        ])
+        with mock.patch.object(supervisor.shutil, "disk_usage", return_value=mock.Mock(used=1, total=10)), \
+             mock.patch.object(supervisor, "_mem_pct", return_value=20.0), \
+             mock.patch.object(supervisor, "CHECKS", (("budgets", supervisor.check_budgets),)):
+            r1 = supervisor.run(live=True, now=NOW)
+            self.assertEqual(len(r1["findings"]), 1)
+            self.assertTrue(r1["findings"][0]["did"].startswith("inbox "))
+
+            items = store.inbox()["items"]
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["title"], "acme at 82% of its 200 USD budget")
+            self.assertEqual(items[0]["project"], "acme-one")
+
+            # Second run in the same month must NOT add a second inbox item
+            r2 = supervisor.run(live=True, now=NOW + timedelta(hours=6))
+            self.assertEqual(r2["findings"][0]["did"], "quiet")
+            self.assertEqual(len(store.inbox()["items"]), 1)
+
+            # Next month with spend >= 80% in that new month gets its own monthly finding
+            jan = datetime(2027, 1, 10, 12, 0, tzinfo=timezone.utc)
+            write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+                ("t-acme", jan - timedelta(hours=1), 20_000_000, 2_560_000),
+            ])
+            r3 = supervisor.run(live=True, now=jan)
+            self.assertIn("budget:acme:2026-12", r3["resolved"])
+            self.assertTrue(any(f["did"].startswith("inbox ") for f in r3["findings"]))
+            self.assertEqual(len(store.inbox()["items"]), 2)
+
+    def test_100_pct_blocks_send_agent_and_fill_with_owner_bypass(self):
+        budget.set_monthly("acme", 200.0)
+        # $210 of $200 = 105%
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),
+        ])
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": f"msg-{len(sent_msgs)}"})[1]), \
+             mock.patch.object(autopilot, "agent_rows", return_value={}):
+
+            # 1. Automated send_agent (by="pm") and send_as_pm refuse with exact FactoryError
+            with self.assertRaises(store.FactoryError) as ctx:
+                pm.send_agent("unit", "acme-one", now=NOW, by="pm")
+            self.assertEqual(str(ctx.exception), "acme reached its monthly budget: raise it with factory budget set")
+            with self.assertRaises(store.FactoryError) as ctx_rm:
+                pm.send_agent("roadmap", "acme", now=NOW, by="pm")
+            self.assertEqual(str(ctx_rm.exception), "acme reached its monthly budget: raise it with factory budget set")
+            with self.assertRaises(pm.BudgetReached):
+                pm.send_as_pm("unit", "acme-one", now=NOW)
+            self.assertEqual(sent_msgs, [])
+
+            # 2. pm.fill refuses acme-one (dry and live) while still dispatching unbudgeted beta-one
+            pm.set_auto(busy=2, cap=10)
+            dry_res = pm.fill(now=NOW, dry=True)
+            self.assertEqual(dry_res["sent"], ["beta-one"])
+            self.assertTrue(any("held\tunit acme-one\tacme reached its monthly budget: raise it with factory budget set" in ln for ln in dry_res["lines"]))
+
+            live_res = pm.fill(now=NOW, dry=False)
+            self.assertEqual(live_res["sent"], ["beta-one"])
+            self.assertTrue(any("held\tunit acme-one\tacme reached its monthly budget: raise it with factory budget set" in ln for ln in live_res["lines"]))
+            self.assertEqual(len(sent_msgs), 1)
+            self.assertIn("Next unit on beta-one", sent_msgs[0][1])
+
+            # 3. Owner's own send (by="owner") is allowed AND warned (dry and live)
+            dry_owner = pm.send_agent("unit", "acme-one", dry=True, now=NOW, by="owner")
+            self.assertIn("acme reached its monthly budget: raise it with factory budget set", dry_owner.get("warning", ""))
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                owner_res = pm.send_agent("unit", "acme-one", now=NOW, by="owner")
+            self.assertEqual(owner_res["title"], "Next unit on acme-one")
+            self.assertIn("acme reached its monthly budget: raise it with factory budget set", owner_res.get("warning", ""))
+            self.assertIn("acme reached its monthly budget: raise it with factory budget set", err_buf.getvalue())
+            self.assertEqual(len(sent_msgs), 2)
+
+    def test_build_collect_includes_product_budgets(self):
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_560_000),
+        ])
+        with mock.patch.object(build.sources, "prs_for", return_value={}), \
+             mock.patch.object(build.sources, "stale_phases", return_value=[]), \
+             mock.patch.object(build.sources, "run_lane", return_value=([], [])), \
+             mock.patch.object(build, "board_data", return_value={"cards": []}), \
+             mock.patch.object(build, "autopilot_data", return_value={}), \
+             mock.patch.object(build, "digest_data", return_value={}), \
+             mock.patch.object(build, "uptime_data", return_value={}), \
+             mock.patch.object(build, "skills_data", return_value=[]), \
+             mock.patch.object(build, "features_data", return_value=[]), \
+             mock.patch.object(build, "roadmap_data", return_value={"items": [], "sources": {}}), \
+             mock.patch.object(build, "supervisor_data", return_value={}), \
+             mock.patch.object(build.pm, "sweep", return_value={"total": 0}):
+            d = build.collect(now=NOW)
+        by_prod = {b["product"]: b for b in d["productBudgets"]}
+        self.assertEqual(by_prod["acme"]["mtdUsd"], 164.0)
+        self.assertEqual(by_prod["acme"]["monthlyUsd"], 200.0)
+        self.assertEqual(by_prod["acme"]["pct"], 82.0)
+        self.assertEqual(by_prod["acme"]["status"], "warn")
+        self.assertEqual(by_prod["beta"]["status"], "unbounded")
+
+    def test_thresholds_and_unbudgeted_dispatch_allowed(self):
+        # Under 80%: ok, not over, automated send allowed
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_000_000),  # $150 = 75%
+        ])
+        st_ok = budget.check_product("acme", now=NOW)
+        self.assertEqual((st_ok["status"], st_ok["warn"], st_ok["over"]), ("ok", False, False))
+
+        # Exact 80% ($160): warn, not over
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_400_000),  # $160 = 80%
+        ])
+        st_warn = budget.check_product("acme", now=NOW)
+        self.assertEqual((st_warn["status"], st_warn["warn"], st_warn["over"]), ("warn", True, False))
+
+        # Exact 100% ($200): cap, over
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_000_000),  # $200 = 100%
+        ])
+        st_cap = budget.check_product("acme", now=NOW)
+        self.assertEqual((st_cap["status"], st_cap["warn"], st_cap["over"]), ("cap", True, True))
+
+        # Beta has no budget: unbounded, automated send allowed
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": "m1"})[1]):
+            res = pm.send_agent("unit", "beta-one", now=NOW, by="pm")
+        self.assertEqual(res["title"], "Next unit on beta-one")
+        self.assertNotIn("warning", res)
+        self.assertEqual(len(sent_msgs), 1)
+
+    def test_relaunches_respect_100_pct_cap(self):
+        budget.set_monthly("acme", 200.0)
+        # $210 of $200 = 105%
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),
+        ])
+        sent_at = NOW - timedelta(minutes=10)
+        with sqlite3.connect(self.db_path) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                ("t-dead", "p-acme", "Next unit on acme-one", store.iso(sent_at), store.iso(sent_at), None, None, "{}"),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                ("t-dead", "r-dead", "failed", store.iso(sent_at), store.iso(sent_at + timedelta(minutes=1)), "{}", "claudeAgent"),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                ("t-dead", "r-dead", 1, "error", "failed", json.dumps({"failure": {"class": "usage_limit", "message": "quota exceeded"}})),
+            )
+            con.commit()
+        store.write("pm.json", {
+            "snoozed": {}, "lastSweep": {}, "runs": [], "signals": {}, "rejected": {}, "launches": {},
+            "stages": {}, "nudged": {}, "roadmaps": {}, "skipped": {},
+            "sent": {"unit:acme-one": {"at": store.iso(sent_at), "msgId": "m-0", "by": "pm", "title": "Next unit on acme-one"}},
+        })
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": f"m-{len(sent_msgs)}"})[1]):
+            # 1. pm.liveness dry & live hold over-budget relaunch and claim nothing
+            dry_live = pm.liveness(now=NOW, dry=True)
+            self.assertTrue(any("held\tunit acme-one\tacme reached its monthly budget: raise it with factory budget set" in ln for ln in dry_live["lines"]))
+            res_live = pm.liveness(now=NOW, dry=False)
+            self.assertEqual(res_live["relaunched"], [])
+            self.assertTrue(any("held\tunit acme-one\tacme reached its monthly budget: raise it with factory budget set" in ln for ln in res_live["lines"]))
+            self.assertIsNone(pm.state()["sent"]["unit:acme-one"].get("relaunchAt"))
+
+            # 2. supervisor.perform kind "relaunch" defers over-budget thread (both via sent record target and thread link)
+            f = {"title": 'agent thread "Next unit on acme-one" died', "reason": "capacity"}
+            res_sup1, counted1 = supervisor.perform(f, {"kind": "relaunch", "thread": "t-other", "title": "Next unit on acme-one"}, now=NOW)
+            self.assertEqual((res_sup1, counted1), ("deferred: acme reached its monthly budget: raise it with factory budget set", False))
+
+            store.write("thread-projects.json", {"t-linked": "acme-one"})
+            res_sup2, counted2 = supervisor.perform(f, {"kind": "relaunch", "thread": "t-linked", "title": "Custom thread title"}, now=NOW)
+            self.assertEqual((res_sup2, counted2), ("deferred: acme reached its monthly budget: raise it with factory budget set", False))
+            self.assertEqual(sent_msgs, [])
+
+    def test_target_product_resolution_and_unproducted_fill(self):
+        # Roadmap row for unstick (<product>:<row_id>), fix targets, digest-off support signal, and fill project-id prototype
+        store.write("roadmap.json", {"items": [
+            {"id": "rm-1", "product": "acme", "lane": "now", "title": "Acme roadmap row"},
+        ], "sources": {}})
+        digest_cfg = copy_digest = {
+            "enabled": False,
+            "project": "acme-one",
+            "chatwoot": {"base_url": "https://cw.example", "account_id": 1, "inboxes": [1]},
+            "llm": {"base_url": "https://llm.example", "model": "gpt-4o-mini"},
+            "question": "Top asks",
+            "days": 7,
+            "max_conversations": 100,
+            "max_chars_per_conversation": 500,
+            "daily_cap_usd": 1.0,
+            "history": [],
+        }
+        digest.save_digest(copy_digest)
+        store.save_project({
+            "id": "acme-unplanned", "product": "acme", "kind": "build", "name": "Acme Unplanned",
+            "feat": "R3", "prio": 1, "next": [], "prs": [], "match": [],
+            "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [], "scopes": [], "added": 0, "history": {},
+        })
+        store.save_project({
+            "id": "orphan-proj", "product": "unknown-prod", "kind": "build", "name": "Orphan",
+            "feat": "R4", "prio": 1, "next": [], "prs": [], "match": [],
+            "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "P1", "merged": 0, "inPR": 0, "blocked": 0, "total": 2, "start": "2026-12-01", "due": DUE}],
+            "scopes": [], "added": 0, "history": {},
+        })
+
+        self.assertEqual(pm._target_product("unstick", "acme:rm-1"), "acme")
+        self.assertEqual(pm._target_product("fix", "unreleased acme"), "acme")
+        self.assertEqual(pm._target_product("fix", "lifecycle acme-one"), "acme")
+        self.assertEqual(pm._target_product("fix", "lifecycle acme:rm-1"), "acme")
+        self.assertEqual(pm._target_product("prototype", "support:2026-12-10T00:00:00Z"), "acme")
+        self.assertEqual(pm._target_product("prototype", "acme-unplanned"), "acme")
+        self.assertIsNone(pm._target_product("unit", "orphan-proj"))
+
+        # Enforce 100% cap on acme and verify unproducted target is allowed + noted in fill lines
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),
+        ])
+        with self.assertRaises(pm.BudgetReached):
+            pm._check_budget("unstick", "acme:rm-1", NOW, by="pm")
+        with self.assertRaises(pm.BudgetReached):
+            pm._check_budget("fix", "unreleased acme", NOW, by="pm")
+        with self.assertRaises(pm.BudgetReached):
+            pm._check_budget("fix", "lifecycle acme-one", NOW, by="pm")
+        with self.assertRaises(pm.BudgetReached):
+            pm._check_budget("prototype", "support:2026-12-10T00:00:00Z", NOW, by="pm")
+        with self.assertRaises(pm.BudgetReached):
+            pm._check_budget("prototype", "acme-unplanned", NOW, by="pm")
+
+        # fill holds acme-unplanned prototype while allowing orphan-proj (no product) with an explicit note line
+        pm.set_auto(busy=5, cap=10)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", return_value={"id": "m1"}), \
+             mock.patch.object(autopilot, "agent_rows", return_value={}):
+            dry_res = pm.fill(now=NOW, dry=True)
+        self.assertIn("beta-one", dry_res["sent"])
+        self.assertIn("orphan-proj", dry_res["sent"])
+        self.assertNotIn("acme-unplanned", dry_res["sent"])
+        self.assertTrue(any("held\tprototype acme-unplanned\tacme reached its monthly budget" in ln for ln in dry_res["lines"]))
+        self.assertTrue(any("note\tunit orphan-proj\tno product resolved; no budget applies" in ln for ln in dry_res["lines"]))
+
+    def test_read_errors_and_unattributed_spend_surface_and_never_block(self):
+        budget.set_monthly("acme", 200.0)
+        # $164 attributed to acme (82%) + $50 unattributed to any product
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_560_000),  # $164
+            ("t-unknown", NOW - timedelta(hours=1), 10_000_000, 0),       # $50 unattributed
+        ])
+        spend = budget.mtd_spend_by_product(now=NOW)
+        self.assertEqual(spend["byProduct"]["acme"], 164.0)
+        self.assertEqual(spend["unattributedUsd"], 50.0)
+
+        # Corrupt usage cache -> read error warning, unattributed/spend still safe, dispatch allowed
+        with open(os.environ["FACTORY_USAGE_CACHE"], "w", encoding="utf-8") as f:
+            f.write("{broken json")
+        spend_err = budget.mtd_spend_by_product(now=NOW)
+        self.assertTrue(any("Claude usage cache unreadable" in w for w in spend_err["warnings"]))
+
+        code, out_txt, err_txt = run_cli_text("budget", "list")
+        self.assertEqual(code, 0)
+        self.assertIn("Claude usage cache unreadable", out_txt)
+        self.assertIn("Claude usage cache unreadable", err_txt)
+
+        # Restore valid cache with $164 acme + $50 unattributed -> CLI & supervisor evidence show unattributed spend
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_560_000),
+            ("t-unknown", NOW - timedelta(hours=1), 10_000_000, 0),
+        ])
+        code, out_txt, _ = run_cli_text("budget", "list")
+        self.assertEqual(code, 0)
+        self.assertIn("50.00 USD this month not attributed to a product", out_txt)
+
+        ctx = {
+            "now": NOW,
+            "budgets": budget.status_all(now=NOW, meta=(bmeta := {})),
+            "budget_projects": {"acme": "acme-one"},
+            "budget_meta": bmeta,
+        }
+        findings = supervisor.check_budgets(ctx)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("50.00 USD this month not attributed to a product", findings[0]["evidence"])
+
+        # Corrupt cache during send_agent & fill: read error warns AND allows dispatch; unexpected exception never blocks
+        with open(os.environ["FACTORY_USAGE_CACHE"], "w", encoding="utf-8") as f:
+            f.write("{broken")
+        pm.set_auto(busy=2, cap=10)
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": "m1"})[1]), \
+             mock.patch.object(autopilot, "agent_rows", return_value={}):
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                res = pm.send_agent("unit", "acme-one", now=NOW, by="pm")
+            self.assertIn("Claude usage cache unreadable", res.get("warning", ""))
+            self.assertIn("Claude usage cache unreadable", err_buf.getvalue())
+
+            fill_res = pm.fill(now=NOW, dry=True)
+            self.assertTrue(any("warning\tbudget\tClaude usage cache unreadable" in ln for ln in fill_res["lines"]))
+
+            # Unexpected exception inside budget.check_product never blocks dispatch
+            with mock.patch.object(budget, "check_product", side_effect=RuntimeError("boom")):
+                fill_exc = pm.fill(now=NOW, dry=True)
+                self.assertTrue(any("warning\tunit beta-one\tbudget check failed" in ln for ln in fill_exc["lines"]))
+                res_exc = pm.send_agent("unit", "beta-one", now=NOW, by="pm")
+                self.assertIn("boom", res_exc.get("warning", ""))
+
+    def test_owner_do_forwards_budget_warning_and_ui_handlers_present(self):
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 = 105%
+        ])
+        cand = {"rule": "roadmap", "kind": "roadmap", "target": "acme", "title": "Draft a roadmap for Acme", "why": "No rows."}
+        fake_payload = {"errors": {"sweep": [], "sig": [], "prio": [], "life": [], "after": [], "rm": [], "brief": []}}
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", return_value={"id": "m1"}), \
+             mock.patch.object(pm, "serve_payload", return_value=fake_payload), \
+             mock.patch.object(pm, "plan", return_value=[cand]), \
+             mock.patch.object(pm, "roadmaps", return_value=[{"product": "acme", "name": "Acme", "status": "none", "sourceProblem": None}]):
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                did_entry = pm.do("roadmap", "acme", now=NOW)
+            self.assertIn("acme reached its monthly budget: raise it with factory budget set", did_entry.get("warning", ""))
+            # pm.json stores clean did entry without transient warning field
+            self.assertNotIn("warning", pm.state()["runs"][-1]["did"][-1])
+
+            # Clear sent record so serve.save_pm({"action": "do"}) exercises the HTTP endpoint cleanly
+            st_pm = pm.state()
+            st_pm["sent"].pop("roadmap:acme", None)
+            store.write("pm.json", st_pm)
+            status, body = serve.save_pm({"action": "do", "kind": "roadmap", "target": "acme"})
+            self.assertEqual(status, 200, body)
+            self.assertIn("acme reached its monthly budget", body.get("warning", ""))
+
+        tpl_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
+        with open(tpl_path, encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("data-pm-agent-warning", html)
+        self.assertIn("pmAg.warning=r.warning||null", html)
+        self.assertIn("data-budget-unattributed", html)
+        self.assertIn("USD this month not attributed to a product", html)
+
+    def test_public_view_drops_product_budgets(self):
+        config.set_value("office.publicProducts", json.dumps(["acme"]), as_json=True)
+        sample = {
+            "t3": {"url": "http://localhost:3777"},
+            "products": {"acme": {"name": "Acme"}, "beta": {"name": "Beta"}},
+            "productBudgets": [{"product": "acme", "mtdUsd": 10.0}],
+            "productBudgetUnattributedUsd": 5.0,
+        }
+        pub = build.public_view(sample)
+        self.assertNotIn("t3", pub)
+        self.assertNotIn("productBudgets", pub)
+        self.assertNotIn("productBudgetUnattributedUsd", pub)
+        self.assertEqual(list(pub["products"].keys()), ["acme"])
+
+    def test_month_bounds_utc_and_skips_timeless_events(self):
+        # 2026-12-01 00:30 +02:00 == 2026-11-30 22:30 UTC -> month_key must be 2026-11
+        local_dt = datetime(2026, 12, 1, 0, 30, tzinfo=timezone(timedelta(hours=2)))
+        key, start_ts, next_ts = budget.month_bounds(local_dt)
+        self.assertEqual(key, "2026-11")
+        self.assertEqual(start_ts, datetime(2026, 11, 1, tzinfo=timezone.utc).timestamp())
+        self.assertEqual(next_ts, datetime(2026, 12, 1, tzinfo=timezone.utc).timestamp())
+
+        events = [
+            {"session_id": "t-acme", "time": None, "cost": 99.0},
+            {"session_id": "t-acme", "cost": 88.0},
+            {"session_id": "t-acme", "time": NOW.timestamp(), "cost": 12.5},
+        ]
+        res = budget.mtd_spend_by_product(now=NOW, events=events)
+        self.assertEqual(res["byProduct"]["acme"], 12.5)
+        self.assertEqual(res["unattributedUsd"], 0.0)
+
+    def test_single_event_load_in_build_and_fill(self):
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 2_560_000),
+        ])
+        with mock.patch.object(tokens, "load_events", wraps=tokens.load_events) as spy_load, \
+             mock.patch.object(build.sources, "prs_for", return_value={}), \
+             mock.patch.object(build.sources, "stale_phases", return_value=[]), \
+             mock.patch.object(build.sources, "run_lane", return_value=([], [])), \
+             mock.patch.object(build, "board_data", return_value={"cards": []}), \
+             mock.patch.object(build, "autopilot_data", return_value={}), \
+             mock.patch.object(build, "digest_data", return_value={}), \
+             mock.patch.object(build, "uptime_data", return_value={}), \
+             mock.patch.object(build, "skills_data", return_value=[]), \
+             mock.patch.object(build, "features_data", return_value=[]), \
+             mock.patch.object(build, "roadmap_data", return_value={"items": [], "sources": {}}), \
+             mock.patch.object(build, "supervisor_data", return_value={}), \
+             mock.patch.object(build.pm, "sweep", return_value={"total": 0}):
+            d = build.collect(now=NOW)
+        self.assertEqual(spy_load.call_count, 1)
+        self.assertEqual(d["productBudgets"][0]["month"], "2026-12")
+
+        pm.set_auto(busy=2, cap=10)
+        with mock.patch.object(budget, "mtd_spend_by_product", wraps=budget.mtd_spend_by_product) as spy_mtd, \
+             mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", return_value={"id": "m1"}), \
+             mock.patch.object(autopilot, "agent_rows", return_value={}):
+            pm.fill(now=NOW, dry=True)
+        self.assertEqual(spy_mtd.call_count, 1)
+
+    def _feature_runner(self):
+        launched, sent, statuses = [], [], {}
+
+        class FakeRunner:
+            name = "fake"
+
+            def launch(self, brief, title, cwd=None):
+                rid = f"run-{len(launched) + 1}"
+                launched.append({"id": rid, "title": title, "brief": brief, "cwd": cwd})
+                statuses[rid] = "running"
+                return rid
+
+            def status(self, run_id):
+                return statuses.get(run_id, "running")
+
+            def send(self, run_id, text, kind="message", label=None):
+                sent.append({"run_id": run_id, "text": text})
+                return {"id": f"msg-{len(sent)}"}
+
+        return FakeRunner, launched, sent, statuses
+
+    def _seed_feature(self, fid, at, cur, **extra):
+        iso = store.iso(NOW - timedelta(hours=1))
+        rec = {
+            "id": fid, "idea": f"Feature {fid}", "repo": "acme/web",
+            "project": "acme-one", "product": "acme", "at": at, "cur": cur,
+            "run_id": f"r-{fid}", "proto_id": f"acme-{fid}", "pr": None,
+            "merged": False, "release": None, "ask_id": None, "rev": 0,
+            "msg": None, "snooze_until": None, "born": iso, "since": iso,
+            "history": [], "own": {}, "took": {}, **extra,
+        }
+        store.write(f"features/{fid}.json", rec)
+        return rec
+
+    def _seed_proto(self, proto_id, status="validated"):
+        protos = store.protos()
+        protos.append({
+            "id": proto_id, "product": "acme", "feature": proto_id,
+            "versions": [{"v": 1, "status": status, "date": store.iso(NOW)}],
+        })
+        store.save_protos(protos)
+
+    def test_feature_pipeline_waits_at_100_pct_cap(self):
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 = 105%
+        ])
+        cap_msg = "acme reached its monthly budget: raise it with factory budget set"
+        fake_cls, launched, sent, statuses = self._feature_runner()
+
+        val_ask = store.add_ask_item(
+            "acme-one", "action", "Validate proto", "Validate", "ctx",
+            [["a", "Validated"], ["b", "Sent back"]], "a", "why", sender="feature", thread=None,
+        )
+        self._seed_proto("acme-f1", status="validated")
+        self._seed_feature("f1", at=2, cur="wait", ask_id=val_ask["id"])
+
+        self._seed_feature("f2", at=3, cur="run", run_id="r-build")
+        statuses["r-build"] = "done"
+
+        merge_ask = store.add_ask_item(
+            "acme-one", "action", "Merge PR #43", "Merge", "ctx",
+            [["merge", "Merge"], ["notnow", "Not now"]], "merge", "why", sender="feature", thread=None,
+        )
+        store.write("answers.json", {merge_ask["id"]: {"choice": "merge", "at": store.iso(NOW)}})
+        self._seed_feature("f3", at=6, cur="wait", pr=43, review_sha="old-sha", ask_id=merge_ask["id"])
+
+        def fake_gh(*args):
+            if args[:2] == ("pr", "list"):
+                return [{"number": 42, "headRefOid": "sha-42", "headRepositoryOwner": {"login": "acme"}}]
+            if args[:2] == ("pr", "view"):
+                return {"state": "OPEN", "headRefOid": "new-sha"}
+            raise AssertionError(f"unexpected gh call: {args}")
+
+        with mock.patch.dict(runner.BACKENDS, {"fake": fake_cls}), \
+             mock.patch.object(feature, "_gh_json", side_effect=fake_gh):
+            config.set_value("runner.backend", "fake")
+            # 1. advance_all blocks all 3 automated transitions with no launches/sends
+            res_all, _ = feature.advance_all(now=NOW)
+            by_id = {r["id"]: r for r in res_all["results"]}
+            for fid in ("f1", "f2", "f3"):
+                self.assertEqual(by_id[fid]["action"], "none")
+                self.assertEqual(by_id[fid]["detail"], cap_msg)
+            self.assertEqual(launched, [])
+            self.assertEqual(sent, [])
+            self.assertEqual(store.read("features/f1.json", {})["at"], 2)
+            self.assertEqual(store.read("features/f2.json", {})["at"], 3)
+            self.assertEqual(store.read("features/f3.json", {})["at"], 6)
+
+            # 2. _advance_validated sent-back path also waits without sending/launching
+            protos = store.protos()
+            protos[0]["versions"][0]["status"] = "sent-back"
+            store.save_protos(protos)
+            res_sb, _ = feature.advance("f1", now=NOW)
+            self.assertEqual(res_sb["action"], "none")
+            self.assertEqual(res_sb["detail"], cap_msg)
+            self.assertEqual(launched, [])
+            self.assertEqual(sent, [])
+            self.assertEqual(store.read("features/f1.json", {})["at"], 2)
+
+    def test_feature_pipeline_read_error_warns_and_allows_launch(self):
+        budget.set_monthly("acme", 200.0)
+        with open(os.environ["FACTORY_USAGE_CACHE"], "w", encoding="utf-8") as f:
+            f.write("{broken json")
+        fake_cls, launched, _, _ = self._feature_runner()
+        self._seed_proto("acme-f1", status="validated")
+        self._seed_feature("f1", at=2, cur="wait")
+        self._seed_proto("acme-f2", status="validated")
+        self._seed_feature("f2", at=2, cur="wait")
+
+        with mock.patch.dict(runner.BACKENDS, {"fake": fake_cls}):
+            config.set_value("runner.backend", "fake")
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                res1, _ = feature.advance("f1", now=NOW)
+            self.assertEqual(res1["action"], "advanced")
+            self.assertEqual(res1["at"], 3)
+            self.assertIn("Claude usage cache unreadable", err_buf.getvalue())
+            self.assertEqual(len(launched), 1)
+
+            err_exc = io.StringIO()
+            with mock.patch.object(budget, "check_product", side_effect=RuntimeError("boom")), \
+                 contextlib.redirect_stderr(err_exc):
+                res2, _ = feature.advance("f2", now=NOW)
+            self.assertEqual(res2["action"], "advanced")
+            self.assertEqual(res2["at"], 3)
+            self.assertIn("budget check failed (acme): boom", err_exc.getvalue())
+            self.assertEqual(len(launched), 2)
+
+    def test_owner_feature_create_and_retry_launch_with_warning_at_100_pct(self):
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 = 105%
+        ])
+        cap_msg = "acme reached its monthly budget: raise it with factory budget set"
+        fake_cls, launched, _, _ = self._feature_runner()
+
+        with mock.patch.dict(runner.BACKENDS, {"fake": fake_cls}):
+            config.set_value("runner.backend", "fake")
+            err_create = io.StringIO()
+            with contextlib.redirect_stderr(err_create):
+                created, fid = feature.create("Add dark mode", "acme/web", "acme-one", now=NOW)
+            self.assertEqual(len(launched), 1)
+            self.assertIn(cap_msg, created.get("warning", ""))
+            self.assertIn(cap_msg, err_create.getvalue())
+            self.assertNotIn("warning", store.read(f"features/{fid}.json", {}))
+
+            # Retry at build stage with no open PR -> launches builder with warning
+            self._seed_feature(fid, at=3, cur="fail", msg="tests failed")
+            err_retry = io.StringIO()
+            with mock.patch.object(feature, "_open_feature_pr", return_value=None), \
+                 contextlib.redirect_stderr(err_retry):
+                retried, _ = feature.retry(fid, now=NOW)
+            self.assertEqual(retried["cur"], "run")
+            self.assertEqual(retried["at"], 3)
+            self.assertEqual(len(launched), 2)
+            self.assertIn(cap_msg, retried.get("warning", ""))
+            self.assertIn(cap_msg, err_retry.getvalue())
+            self.assertNotIn("warning", store.read(f"features/{fid}.json", {}))
+
+            # Retry at build stage with an open PR -> launches reviewer with warning
+            self._seed_feature(fid, at=3, cur="fail", msg="builder died after PR")
+            err_retry_pr = io.StringIO()
+            with mock.patch.object(feature, "_open_feature_pr", return_value=42), \
+                 contextlib.redirect_stderr(err_retry_pr):
+                retried_pr, _ = feature.retry(fid, now=NOW)
+            self.assertEqual(retried_pr["cur"], "run")
+            self.assertEqual(retried_pr["at"], 4)
+            self.assertEqual(len(launched), 3)
+            self.assertIn(cap_msg, retried_pr.get("warning", ""))
+            self.assertIn(cap_msg, err_retry_pr.getvalue())
+            self.assertNotIn("warning", store.read(f"features/{fid}.json", {}))
+
+
+if __name__ == "__main__":
+    unittest.main()

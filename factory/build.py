@@ -12,7 +12,7 @@ import sys
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, config, ds_kit, effort, feature, fit, fixlane, jobs, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, jobs, office, office_public, org, pm, relay, release, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -132,7 +132,7 @@ def log_rows(box, projects, ids):
     return rows
 
 
-def agents_data(products, projects, now, warnings):
+def agents_data(products, projects, now, warnings, cost_ctx=None):
     try:
         with closing(t3.connect()) as con:
             rows, sessions = t3.agents(products, projects, now, con)
@@ -182,8 +182,13 @@ def agents_data(products, projects, now, warnings):
             r["disabledHint"] = "not in T3: no way to deliver"
 
     token_warnings = []
+    out_events = [] if cost_ctx is not None else None
     token_history, agent_tokens, meta = tokens.token_history_and_agents(
-        rows, sessions, now, warnings, thread_map=thread_map, hcs=hcs, token_warnings=token_warnings)
+        rows, sessions, now, warnings, thread_map=thread_map, hcs=hcs,
+        token_warnings=token_warnings, out_events=out_events)
+    if cost_ctx is not None:
+        cost_ctx["events"] = out_events
+        cost_ctx["thread_map"] = thread_map
     return rows, meta, token_history, agent_tokens, token_warnings, rates, agents_down
 
 
@@ -624,13 +629,38 @@ def collect(now=None):
     warnings.extend(sources.stale_phases(raw, rows, today))
     projects = [x for x in (project_data(p, products[p["product"]], today, warnings) for p in raw) if x]
     ids = {p["id"] for p in projects}
+    cost_ctx = {}
     agents, tok, token_history, agent_tokens, token_warnings, agent_rates, agents_down = agents_data(
-        products, raw, now, warnings)
+        products, raw, now, warnings, cost_ctx=cost_ctx)
+    if "events" in cost_ctx and "thread_map" in cost_ctx:
+        all_events = cost_ctx["events"]
+        session_to_thread = cost_ctx["thread_map"]
+    else:
+        cutoff_events = min((now - timedelta(days=30)).timestamp(), budget.month_bounds(now)[1])
+        all_events, _ = tokens.load_events(cutoff_events, warnings=token_warnings, now=now)
+        session_to_thread = None
+    cutoff_30d_costs = (now - timedelta(days=30)).timestamp()
+    events_30d = [e for e in all_events if (e.get("time") or 0) >= cutoff_30d_costs]
     try:
-        project_costs = tokens.compute_project_costs(raw, products=products, merged_prs_map=rows, now=now)
+        project_costs = tokens.compute_project_costs(
+            raw, products=products, events=events_30d, session_to_thread=session_to_thread,
+            merged_prs_map=rows, now=now)
     except Exception as e:
         warnings.append(f"project cost accounting: {e}")
         project_costs = {"summary": {}, "projects": []}
+    budget_meta = {}
+    try:
+        product_budgets = budget.status_all(
+            now=now, products=products, projects=raw, events=all_events,
+            session_to_thread=session_to_thread, meta=budget_meta)
+    except Exception as e:
+        warnings.append(f"product budgets: {e}")
+        product_budgets = []
+    for w in budget_meta.get("warnings") or []:
+        if w not in warnings:
+            warnings.append(w)
+        if w not in token_warnings:
+            token_warnings.append(w)
     for a in agents:
         if a["project"] not in ids:
             a["project"] = None
@@ -695,6 +725,8 @@ def collect(now=None):
         "tokenSourcesLoaded": token_history.get("sourcesLoaded", True),
         "eurUsdRate": tokens.EUR_USD_RATE,
         "projectCosts": project_costs,
+        "productBudgets": product_budgets,
+        "productBudgetUnattributedUsd": budget_meta.get("unattributedUsd", 0.0),
         "skills": skills_data(now, warnings),
         "protos": protos, "protoError": proto_error,
         "features": features_data(now, warnings),
@@ -743,7 +775,7 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    out = {k: v for k, v in data.items() if k != "t3"}
+    out = {k: v for k, v in data.items() if k not in ("t3", "productBudgets", "productBudgetUnattributedUsd")}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     return out
 

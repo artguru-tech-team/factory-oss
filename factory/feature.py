@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from . import config, review_trust, runner, sources, store
+from . import budget, config, review_trust, runner, sources, store
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -159,6 +159,32 @@ def _feature_lock(fid):
 
 def _work_repo(fid):
     return os.path.join(store.path("work", fid), "repo")
+
+
+def _check_budget(product, now=None, allow_over=False):
+    """Enforce per-product 100% monthly budget on automated feature transitions.
+    Returns cap_message when blocked, or a warning string when allow_over=True (also logged to stderr)."""
+    if not product:
+        return None
+    try:
+        st = budget.check_product(product, now=now)
+    except Exception as e:
+        warn = f"budget check failed ({product}): {e or type(e).__name__}"
+        sys.stderr.write(f"warning: {warn}\n")
+        return warn if allow_over else None
+    warns = list(st.get("warnings") or [])
+    if st.get("over"):
+        msg = budget.cap_message(product)
+        if not allow_over:
+            for w in warns:
+                sys.stderr.write(f"warning: {w}\n")
+            return msg
+        warns.insert(0, f"{msg} (allowed for owner; at {round(st['pct'])}% of {budget.fmt_usd(st['monthlyUsd'])} USD)")
+    if not warns:
+        return None
+    warn = "; ".join(warns)
+    sys.stderr.write(f"warning: {warn}\n")
+    return warn if allow_over else None
 
 
 def _launch(brief, title, fid):
@@ -383,11 +409,12 @@ def create(idea, repo, project, now=None):
         "own": {},
         "took": {"idea": 0},
     }
+    warn = _check_budget(product, now=now, allow_over=True)
     run_id = _launch(_proto_brief(rec), f"feature {fid}: prototype", fid)
     rec["run_id"] = run_id
     rec["history"].append({"at": now_iso, "event": f"launched prototyper ({run_id})", "stage": "proto"})
     _write_feature(rec)
-    return rec, fid
+    return ({**rec, "warning": warn} if warn else rec), fid
 
 
 def list_features(project=None):
@@ -508,6 +535,10 @@ def _advance_validated(rec, now_dt, now_iso):
     latest = max(proto["versions"], key=lambda v: v.get("v", 0))
     status = latest.get("status")
 
+    if status in ("validated", "sent-back"):
+        if (blocked := _check_budget(rec.get("product"), now=now_dt)):
+            return _advance_result(rec, "none", blocked)
+
     if status == "validated":
         _resolve_if_open(rec.get("ask_id"))
         new_run_id = _launch(_build_brief(rec), f"feature {fid}: build", fid)
@@ -581,7 +612,9 @@ def _open_feature_pr(rec):
     return int(prs[0]["number"]) if prs else None
 
 
-def _launch_review(rec, pr_num, now_dt, now_iso, event, builder_note=""):
+def _launch_review(rec, pr_num, now_dt, now_iso, event, builder_note="", check_budget=True):
+    if check_budget and (blocked := _check_budget(rec.get("product"), now=now_dt)):
+        return _advance_result(rec, "none", blocked)
     new_run_id = _launch(_review_brief({**rec, "pr": pr_num}, builder_note), f"feature {rec['id']}: review", rec["id"])
     updated = _move(
         rec["id"], now_dt, now_iso, f"{event}; launched reviewer ({new_run_id})", "reviewed",
@@ -765,6 +798,8 @@ def _advance_released(rec, now_dt, now_iso):
 
         review_sha = rec.get("review_sha")
         if head_sha != review_sha:
+            if (blocked := _check_budget(rec.get("product"), now=now_dt)):
+                return _advance_result(rec, "none", blocked)
             _resolve_if_open(ask_id)
             new_run_id = _launch(_review_brief(rec), f"feature {fid}: review", fid)
             updated = _move(
@@ -967,8 +1002,12 @@ def retry(fid, now=None):
             pr_num = open_pr
             note = ("\nThe builder failed before; check the PR implements all of the validated prototype "
                     "before calling it clean.")
-            res, _ = _launch_review(rec, pr_num, None, now_iso, "retried built: PR open", note)
-            return _read_feature(fid), f"ok: {fid} retried (built, PR #{pr_num} open, reviewer launched)"
+            warn = _check_budget(rec.get("product"), now=now, allow_over=True)
+            _launch_review(rec, pr_num, None, now_iso, "retried built: PR open", note, check_budget=False)
+            updated = _read_feature(fid)
+            if warn:
+                updated = {**updated, "warning": warn}
+            return updated, f"ok: {fid} retried (built, PR #{pr_num} open, reviewer launched)"
 
         prev_msg = rec.get("msg") or "unknown error"
         suffix = f"\n\nNote: a previous run failed: {prev_msg}"
@@ -987,6 +1026,7 @@ def retry(fid, now=None):
         else:
             raise FactoryError(f"feature {fid} cannot retry stage {stage_name(at)}")
 
+        warn = _check_budget(rec.get("product"), now=now, allow_over=True)
         new_run_id = _launch(brief, title, fid)
         extra_fields = {"ask_id": None, "review_sha": None} if at == 6 else {}
         updated = _move(
@@ -995,4 +1035,6 @@ def retry(fid, now=None):
             at=target_at, cur="run", run_id=new_run_id,
             msg=None, since=now_iso, **extra_fields,
         )
+        if warn:
+            updated = {**updated, "warning": warn}
         return updated, f"ok: {fid} retried ({stage_name(target_at)})"
