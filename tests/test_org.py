@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
@@ -221,10 +222,42 @@ class OrgDataTest(unittest.TestCase):
             ({"task": "Coupling check for acme#7"}, "reviewer"),
             ({"task": "Spec compliance check of PR 9"}, "reviewer"),
             ({"task": "prd-verify PR 3"}, "reviewer"),
+            ({"task": "Adversarial review of fix PR 12"}, "reviewer"),
+            ({"task": "Review of fix PR 12"}, "reviewer"),
+            ({"task": "pr-reviewer hygiene pass"}, "reviewer"),
+            ({"task": "PR reviews for #12"}, "reviewer"),
+            ({"task": "Verification of PR 12"}, "reviewer"),
             ({"task": "Simplify pass on PR 42"}, "simplifier"),
             ({"task": "Prototype checkout trust score"}, "prototyper"),
             ({"task": "acme/feat/cards-proto"}, "prototyper"),
             ({"task": "Triage intake #19"}, "triage-session"),
+            ({"task": "Factory triage of issue 12"}, "triage-session"),
+            ({"task": "PR review of fix PR 12"}, "reviewer"),
+            ({"task": "Security audit of fix PR 12"}, "reviewer"),
+            ({"task": "Review fixes r2"}, "builder"),
+            ({"task": "Simplify: refactor fill() in pm.py"}, "simplifier"),
+            ({"task": "Simplify: fix PR comments"}, "simplifier"),
+            ({"task": "Triage: fix intake #19"}, "triage-session"),
+            ({"task": "Proto: fix checkout"}, "prototyper"),
+            ({"task": "Review: build & test PR 42"}, "reviewer"),
+            ({"task": "Triage: build failure on main"}, "triage-session"),
+            ({"task": "Next unit on review-hub"}, "builder"),
+            ({"task": "Get proto-app back on track"}, "builder"),
+            ({"task": "Build prototype acme-checkout"}, "builder"),
+            ({"task": "Implement email verification"}, "builder"),
+            ({"task": "Add audit log viewer"}, "builder"),
+            ({"task": "Address PR 28 review comments"}, "builder"),
+            ({"task": "PR 28 review-fixes"}, "builder"),
+            ({"task": "Prototype for support ask 42"}, "prototyper"),
+            ({"task": "Fix PR review comments"}, "builder"),
+            ({"task": "Review of fix #12"}, "reviewer"),
+            ({"task": "Adversarial review of PR 12 fixes"}, "reviewer"),
+            ({"task": "C3: build triage module"}, "builder"),
+            ({"task": "Added triage support"}, "builder"),
+            ({"task": "Add-on triage"}, "triage-session"),
+            ({"task": "PR verifier pass"}, "reviewer"),
+            ({"task": "release_verify"}, "builder"),
+            ({"task": "   ", "title": "Review PR 12"}, "reviewer"),
             ({"task": "acme/chore/intake-triage-0101"}, "triage-session"),
             # false positives that stay builder
             ({"task": "acme/feat/live-swipe review fixes r2"}, "builder"),
@@ -232,6 +265,9 @@ class OrgDataTest(unittest.TestCase):
             ({"task": "acme/feat/review-record"}, "builder"),
             ({"task": "Profile panel preview"}, "builder"),               # 'preview' is not review
             ({"task": "Protocol parser cleanup"}, "builder"),             # 'protocol' is not proto
+            ({"task": "release-verify"}, "builder"),
+            ({"task": "deploy-verify"}, "builder"),
+            ({"task": "Build C3 triage module"}, "builder"),
             ({"task": "Next unit on acme", "branch": "acme/feat/effort-reviewer-dispatch"}, "builder"),
             # a title that names no role falls back to the branch
             ({"task": "Next unit on acme", "branch": "acme/feat/live-swipe-proto"}, "prototyper"),
@@ -290,14 +326,21 @@ class OrgDataTest(unittest.TestCase):
         # a finished row with no readable time is not counted as finished in the last 24 h
         bad = [{"hc": "2B09", "task": "Old build", "state": "done", "since": "garbage"}]
         self.assertEqual(org._session_stats(bad, NOW)["builder"], ({"live": 0, "last24h": 0}, None))
-        # T3 unreadable: every row is unknown, so no role claims a count
-        unread = [{"hc": "2B01", "task": "acme/feat/x", "state": "unknown", "since": iso(NOW)}]
-        d2 = org.org_data(NOW, [], agents=unread)
+        # T3 unreadable: agents_down hides counts even when rows have real states
+        unread = [{"hc": "2B01", "task": "acme/feat/x", "state": "unknown", "since": iso(NOW)},
+                  {"hc": "2B02", "task": "acme/feat/y", "state": "running", "since": iso(NOW)}]
+        d2 = org.org_data(NOW, [], agents=unread, agents_down={"error": "T3 unreadable"})
         b2 = {a["id"]: a for a in d2["agents"]}
         self.assertIsNone(b2["builder"]["sessions"])
         self.assertIsNone(b2["builder"]["failRate"])
         self.assertIn(("reviewer", "2R01"), act_agents)
         self.assertIn(("builder", "9ZZZ"), act_agents)
+
+
+class SessionStatsTest(unittest.TestCase):
+    def test_all_unknown_rows_claim_no_counts_without_agents_down(self):
+        rows = [{"hc": "2B01", "task": "acme/feat/x", "state": "unknown", "since": "2026-11-25T11:00:00Z"}]
+        self.assertEqual(org._session_stats(rows, NOW)["builder"], (None, None))
 
 
 class CollectOrgTest(unittest.TestCase):
@@ -347,6 +390,22 @@ class CollectOrgTest(unittest.TestCase):
         with open(page, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("Org chart", content)
+
+    def test_t3_down_with_extra_agent_hides_measured_counts(self):
+        store.write("agents-extra.json", {
+            "1EXT": {"product": "bk", "project": "b", "state": "running",
+                     "since": iso(NOW - timedelta(minutes=10)),
+                     "updatedAt": iso(NOW - timedelta(minutes=5)),
+                     "task": "acme/feat/ext"},
+        })
+        with mock.patch.object(t3, "connect", side_effect=sqlite3.OperationalError("disk I/O error")):
+            d = build.collect(NOW)
+        self.assertIsNotNone(d["agentsDown"])
+        self.assertEqual(d["agents"][0]["state"], "running")
+        by = {a["id"]: a for a in d["org"]["agents"]}
+        for rid in org.SESSION_ROLES:
+            self.assertIsNone(by[rid]["sessions"], rid)
+            self.assertIsNone(by[rid]["failRate"], rid)
 
 
 if __name__ == "__main__":

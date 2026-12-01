@@ -662,7 +662,7 @@ def collect(now=None):
         "supervisor": supervisor_data(now, warnings),
         "uptime": uptime_data(warnings),
         "effort": effort_block,
-        "org": org.org_data(now, warnings, agents=agents),
+        "org": org.org_data(now, warnings, agents=agents, agents_down=agents_down),
         "roadmap": roadmap_block,
         "pm": {"total": pm_total},
         "fit": fit.data(warnings),

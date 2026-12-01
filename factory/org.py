@@ -257,7 +257,17 @@ def _extra_agents(warnings):
 _BRANCH_NAME = re.compile(r"^[\w.-]+/(?:feat|fix|refactor|chore|docs|perf|test|run)/(?P<name>\S+)$")
 _PROTO_WORD = re.compile(r"(?<![a-z])proto(?:type)?(?![a-z])")
 _FIX_WORD = re.compile(r"(?<![a-z])fix(?:es|ing)?(?![a-z])")
-_REVIEW_WORDS = re.compile(r"(?<![a-z])(?:review|lens|verify|audit|coupling|spec compliance)(?![a-z])|adversarial|prd-verify")
+_REVIEW_WORDS = re.compile(
+    r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[-_ ])(?<!deploy[-_ ])verif(?:y|ies|iers?|ication)|audit"
+    r"|coupling|spec compliance)(?![a-z])|adversarial|prd-verify"
+)
+# the titles `factory pm send-agent` gives builder threads, whatever the project slug says
+_ROLE_LABEL = re.compile(r"(simplif\w*|review\w*|audit\w*|triage|proto\w*|verif\w*)\s*:")
+_FACTORY_BUILD = re.compile(r"next unit on |get .+ back on track|unstick ")
+# a title that starts (after an optional "C3:" label) with a build verb is a builder, whatever it names
+_BUILD_START = re.compile(
+    r"(?:(?!simplif|review|audit|triage|proto|verif)[\w.-]+:\s*)?(?:build(?:s|ing)?|built|implement(?:s|ed|ing)?|add(?:s|ed|ing)?|creat(?:e|es|ed|ing)"
+    r"|wir(?:e|es|ed|ing)|refactor(?:s|ed|ing)?|address(?:es|ed|ing)?)(?![a-z-])")
 
 
 def _role_of_branch(name):
@@ -279,22 +289,35 @@ def session_role(session):
     """The session role id (one of SESSION_ROLES) for one agent session row.
 
     The role is a guess from names; the page says so. The title decides first:
-    a branch-shaped title (`proj/feat/x`) goes by its branch rule; a title naming a fix
-    ("review fixes r2") is a builder; then `simplif` -> simplifier, a review word
-    (review, lens, verify, audit, coupling, spec compliance, adversarial) -> reviewer,
-    `proto`/`prototype` -> prototyper, `triage` -> triage session. A title that names
-    no role falls back to the session's branch, then to builder.
+    a branch-shaped title (`proj/feat/x`) goes by its branch rule; a title starting with a
+    build verb (build, implement, add, create, wire, refactor, address; after an optional "C3:" label)
+    is a builder; a fix word before any review word, or "review fixes", is a builder;
+    then `simplif` -> simplifier, a review word (review/reviewer/reviews, lens,
+    verify/verification, audit, coupling, spec compliance, adversarial, prd-verify) ->
+    reviewer, `proto`/`prototype` -> prototyper, `triage` -> triage session. A title
+    that names no role falls back to the session's branch, then to builder.
     """
     if not isinstance(session, dict):
         return "builder"
-    title = str(session.get("task") or session.get("title") or "").lower()
+    title = (str(session.get("task") or "").strip() or str(session.get("title") or "").strip()).lower()
     if (r := _role_of_branch(title)) is not None:
         return r
-    if _FIX_WORD.search(title):
+    if (m := _ROLE_LABEL.match(title)):  # "Simplify: fix x", "Triage: build failure": the label names the role
+        w = m.group(1)
+        return ("simplifier" if w.startswith("simplif") else "prototyper" if w.startswith("proto")
+                else "triage-session" if w == "triage" else "reviewer")
+    if _FACTORY_BUILD.match(title):  # a project slug in the title is not a role: the branch decides
+        return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
+    if _BUILD_START.match(title):  # "Build prototype x", "Add audit log viewer", "Address review comments"
+        return "builder"
+    fix, rev = _FIX_WORD.search(title), _REVIEW_WORDS.search(title)
+    # the first word wins ("Fix PR review comments" builds, "Review of fix PR 12" reviews);
+    # "review fixes" is fixing what a review found
+    if fix and (not rev or fix.start() < rev.start() or re.search(r"review[\s-]+fix", title)):
         return "builder"
     if "simplif" in title:
         return "simplifier"
-    if _REVIEW_WORDS.search(title):
+    if rev:
         return "reviewer"
     if _PROTO_WORD.search(title):
         return "prototyper"
@@ -303,10 +326,10 @@ def session_role(session):
     return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
 
 
-def _session_stats(sessions, now):
+def _session_stats(sessions, now, agents_down=None):
     """{role_id: ({"live", "last24h"}, failRate)} from already-loaded agent session rows."""
     rows = [s for s in sessions or [] if isinstance(s, dict)]
-    if rows and all(s.get("state") == "unknown" for s in rows):  # T3 was not read: claim no counts
+    if agents_down or (rows and all(s.get("state") == "unknown" for s in rows)):  # T3 was not read: claim no counts
         return {r: (None, None) for r in SESSION_ROLES}
     counts = {r: [0, 0, 0] for r in SESSION_ROLES}  # [live, finished in 24 h, failed in 24 h]
     for s in rows:
@@ -492,7 +515,7 @@ def _status(a, acts, now, beats):
 
 # ---------- data ----------
 
-def org_data(now, warnings, agents=None):
+def org_data(now, warnings, agents=None, agents_down=None):
     """{"agents", "actions", "error"} for the Org chart view. Never raises: an unreadable
     source adds a warning and shows in `error`, with the registry still in `agents`."""
     now = release._now_utc(now)
@@ -549,7 +572,7 @@ def org_data(now, warnings, agents=None):
     for x in actions:
         by_agent.setdefault(x["agent"], []).append(x)
     beats = _beats(roles, now)
-    sess_stats = _session_stats(agents, now)
+    sess_stats = _session_stats(agents, now, agents_down=agents_down)
     for a in roles:
         st, problem = _status(a, by_agent.get(a["id"], []), now, beats)
         a["status"], a["problem"] = st, problem
