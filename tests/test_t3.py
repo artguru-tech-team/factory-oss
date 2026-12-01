@@ -468,17 +468,6 @@ class T3Test(unittest.TestCase):
             self.assertEqual((r["thread"], r["handle"]), ("thread:delegated-task:a", page["thread:delegated-task:a"]))
 
 class TokensTest(unittest.TestCase):
-    def test_per_session(self):
-        ms = lambda s: datetime.fromisoformat(s).timestamp() * 1000  # noqa: E731
-        cache = {"version": 9, "sessions": ["sess-1", "sess-2"], "files": {
-            "/a.jsonl": {"p": "claude", "r": [[ms("2026-10-27T10:00:00+00:00"), 0, 0, 2, 90000, 1000, 300, 0, "m1", None, 0, None],
-                                             [ms("2026-10-25T10:00:00+00:00"), 0, 0, 2, 0, 5000, 500, 0, "m2", None, 0, None]]},
-            "/a/subagents/x.jsonl": {"p": "claude", "r": [[ms("2026-10-27T11:00:00+00:00"), 0, 0, 10, 0, 0, 90, 0, "m3", None, 0, None]]},
-            "/b.jsonl": {"p": "claude", "r": [[ms("2026-10-27T12:00:00+00:00"), 0, 1, 1, 0, 0, 9, 0, "m4", None, 0, None]]}}}
-        by, total = tokens.per_session(cache, NOW)
-        self.assertEqual(by, {"sess-1": 1302 + 100, "sess-2": 10})  # cache reads and the 2-day-old record left out
-        self.assertEqual(total, 1412)
-
     def test_format_change_fails(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
             json.dump({"version": 10}, f)

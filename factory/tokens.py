@@ -1,7 +1,7 @@
 """Token counts and costs across Claude, Antigravity, and OpenCode telemetry.
 
 Telemetry sources:
-- Claude: T3's usage scan cache (~/.t3/userdata/usage-scan-cache-v9.json)
+- Claude: T3's usage scan cache (newest ~/.t3/userdata/usage-scan-cache-v<N>.json)
 - Antigravity: SQLite conversation DBs (~/.t3/userdata/providers/antigravity/*/antigravity-acp/conversations/<id>.db)
   table gen_metadata (protobuf data blob)
 - OpenCode: SQLite database (~/.local/share/opencode/opencode.db) table session_message and message
@@ -10,6 +10,7 @@ Counting rule:
 input + cache writes + output counted towards total; cache reads tracked separately.
 Est. cost from per-model USD price table in MODEL_PRICES, EUR beside it with fixed rate constant EUR_USD_RATE.
 """
+import contextlib
 import glob
 import json
 import os
@@ -19,13 +20,13 @@ from datetime import datetime, timedelta, timezone
 from . import store
 from .store import FactoryError, iso
 
-VERSION = 9
-CACHE_VERSION = 2
+CACHE_VERSION = 3
+CLAUDE_LAYOUT_CHECKED = 17  # newest T3 usage cache layout checked by hand
 WINDOW = timedelta(hours=24)
 EUR_USD_RATE = 0.92  # 1 USD = 0.92 EUR (fixed rate)
 
 # Per-model prices in USD per 1,000,000 tokens (official first-party rates)
-# 5-min cache write = 1.25x input
+# 5-min cache write = 1.25x input, 1-hour cache write = 2x input
 MODEL_PRICES = {
     # Claude models
     "claude-opus-5-5": {"input": 4.0, "output": 20.0, "cache_read": 0.20, "cache_write": 5.0},
@@ -33,11 +34,12 @@ MODEL_PRICES = {
     "claude-opus-4-8": {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-4-7": {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
     "claude-opus-4-6": {"input": 5.0, "output": 25.0, "cache_read": 0.50, "cache_write": 6.25},
-    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50},
+    "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_read": 0.10, "cache_write": 2.50},
     "claude-sonnet-5": {"input": 2.0, "output": 10.0, "cache_read": 0.20, "cache_write": 2.50},
     "claude-sonnet-4-6": {"input": 3.0, "output": 15.0, "cache_read": 0.30, "cache_write": 3.75},
     "claude-haiku-5-5": {"input": 0.10, "output": 0.50, "cache_read": 0.01, "cache_write": 0.125},
     "claude-haiku-4-5": {"input": 1.0, "output": 5.0, "cache_read": 0.10, "cache_write": 1.25},
+    "claude-fable-5-2": {"input": 8.0, "output": 40.0, "cache_read": 0.20, "cache_write": 10.0},
     "claude-fable-5-1": {"input": 10.0, "output": 50.0, "cache_read": 0.25, "cache_write": 12.50},
     "claude-fable-5": {"input": 10.0, "output": 50.0, "cache_read": 0.25, "cache_write": 12.50},
 }
@@ -60,19 +62,31 @@ def normalize_model(model):
     return m
 
 
-def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0):
-    m = normalize_model(model)
+def model_cost(model, input_tokens, output_tokens, cache_read=0, cache_write=0, cache_write_1h=0):
+    """USD, or None for an unpriced model. cache_write_1h is the part of cache_write with the 1-hour TTL."""
+    m = normalize_model(model).removesuffix("-thinking")  # thinking variants bill at the base model's price
     m = MODEL_ALIASES.get(m, m)
     p = MODEL_PRICES.get(m)
     if not p:
         return None
     cost = (input_tokens * p["input"] + output_tokens * p["output"]
-            + cache_read * p["cache_read"] + cache_write * p["cache_write"]) / 1_000_000.0
+            + cache_read * p["cache_read"] + cache_write * p["cache_write"]
+            + cache_write_1h * (2 * p["input"] - p["cache_write"])) / 1_000_000.0
     return cost
 
 
 def cache_path():
-    return os.environ.get("FACTORY_USAGE_CACHE") or os.path.expanduser("~/.t3/userdata/usage-scan-cache-v9.json")
+    """FACTORY_USAGE_CACHE, else the last-written cache: T3 renames the file on every format change,
+    and a downgraded T3 leaves a stale higher-numbered one behind."""
+    if os.environ.get("FACTORY_USAGE_CACHE"):
+        return os.environ["FACTORY_USAGE_CACHE"]
+    prefix = os.path.expanduser("~/.t3/userdata/usage-scan-cache-v")
+    found = []
+    for p in glob.glob(glob.escape(prefix) + "*.json"):
+        if p[len(prefix):-5].isdigit():
+            with contextlib.suppress(OSError):  # deleted between glob and stat
+                found.append((os.path.getmtime(p), p))
+    return max(found)[1] if found else prefix + "*.json"
 
 
 def opencode_db_path():
@@ -83,38 +97,46 @@ def antigravity_dir():
     return os.environ.get("FACTORY_ANTIGRAVITY_DIR") or os.path.expanduser("~/.t3/userdata/providers/antigravity")
 
 
-def load(path=None):
+def _entry_ok(f):
+    """One `files` entry of the usage cache. Checked by shape, not version number: v9 and v17 Claude rows
+    start with the same numbers, [ms, model, session, input, cache read, cache write, output, reasoning,
+    dedupe key], and later versions only append (column 13: the 1-hour part of the cache write)."""
+    if not (isinstance(f, dict) and "p" in f and isinstance(f.get("r"), list)):
+        return False
+    return f["p"] != "claude" or all(
+        isinstance(r, list) and len(r) >= 7
+        and all(isinstance(v, (int, float)) for v in r[:8] + r[13:14])
+        and isinstance(r[1], int) and isinstance(r[2], int)  # list indexes
+        and (len(r) < 9 or r[8] is None or isinstance(r[8], str))  # a number here means a column was inserted
+        for r in f["r"])
+
+
+def load(path=None, warnings=None):
+    """The usage cache and its mtime. Entries with an unexpected shape are dropped with a warning."""
     path = path or cache_path()
+    warnings = [] if warnings is None else warnings
     try:
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
     except FileNotFoundError:
         raise FactoryError(f"T3 usage cache not found: {path}")
-    if d.get("version") != VERSION or not isinstance(d.get("sessions"), list) or not isinstance(d.get("files"), dict):
-        raise FactoryError(f"T3 usage cache format changed (expected version {VERSION} with sessions and files): {path}")
+    if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
+            and isinstance(d.get("files"), dict)):
+        raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {path}")
+    bad = [k for k, f in d["files"].items() if not _entry_ok(f)]
+    if bad:
+        msg = (f"T3 usage cache format changed ({len(bad)} of {len(d['files'])} file entries skipped, "
+               f"unexpected shape): {path}")
+        if len(bad) == len(d["files"]):
+            raise FactoryError(msg)
+        warnings.append(msg)
+        for k in bad:
+            del d["files"][k]
+    version = d.get("version")
+    if isinstance(version, int) and version > CLAUDE_LAYOUT_CHECKED:
+        warnings.append(f"T3 usage cache v{version} is newer than v{CLAUDE_LAYOUT_CHECKED}, the last layout "
+                        f"checked by hand: check the Claude token numbers: {path}")
     return d, datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
-
-
-def per_session(d, now=None):
-    """Tokens in the last 24 h per Claude session id, and the total over every session."""
-    since = ((now or datetime.now(timezone.utc)) - WINDOW).timestamp() * 1000
-    best = {}
-    for f in d.get("files", {}).values():
-        if f.get("p") != "claude":
-            continue
-        for i, r in enumerate(f.get("r", [])):
-            if len(r) < 7 or r[0] < since:
-                continue
-            k = r[8] if len(r) > 8 and r[8] else (id(f), i)
-            if k not in best or r[6] > best[k][6]:
-                best[k] = r
-    sessions, by, total = d.get("sessions", []), {}, 0
-    for r in best.values():
-        n = r[3] + r[5] + r[6]
-        total += n
-        if 0 <= r[2] < len(sessions):
-            by[sessions[r[2]]] = by.get(sessions[r[2]], 0) + n
-    return by, total
 
 
 def decode_antigravity_blob(data):
@@ -275,84 +297,76 @@ def save_tokens_cache(cache_data, dirty=True):
 
 def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
     """Load Claude events since since_sec from T3 usage scan cache."""
-    events = []
-    scanned_at = None
+    warnings = [] if warnings is None else warnings
     path = cache_path()
     if not os.path.exists(path):
-        if warnings is not None:
-            warnings.append(f"Claude usage cache not found: {path}")
-        return events, None
+        warnings.append(f"Claude usage cache not found: {path}")
+        return [], None
 
     try:
         mtime = os.path.getmtime(path)
-        claude_cache = (cache_data or {}).get("claude", {})
-        if claude_cache.get("mtime") == mtime and "events" in claude_cache and claude_cache.get("since_sec", 0) <= since_sec:
-            raw_events = [e for e in claude_cache["events"] if e["time"] >= since_sec]
-            # Compute cost dynamically at read time!
-            events = [
-                {**e, "cost": model_cost(e.get("model", ""), e.get("input", 0), e.get("output", 0),
-                                        e.get("cache_read", 0), e.get("cache_write", 0))}
-                for e in raw_events
-            ]
-            scanned_at = datetime.fromisoformat(claude_cache["scanned_at"]) if claude_cache.get("scanned_at") else datetime.fromtimestamp(mtime, timezone.utc)
-            return events, scanned_at
+        written = datetime.fromtimestamp(mtime, timezone.utc)
+        if (now or datetime.now(timezone.utc)) - written > WINDOW:
+            warnings.append(f"Claude usage cache last written {written:%Y-%m-%d}: "
+                            "open T3's usage view to refresh it")
+        saved = (cache_data or {}).get("claude", {})
+        if saved.get("mtime") == mtime and "events" in saved and saved.get("since_sec", 0) <= since_sec:
+            events = [e for e in saved["events"] if e["time"] >= since_sec]
+            scanned_at = datetime.fromisoformat(saved["scanned_at"]) if saved.get("scanned_at") else written
+            parse_warnings = saved.get("warnings", [])
+        else:
+            parse_warnings = []
+            cache, scanned_at = load(path, parse_warnings)
+            since_ms = since_sec * 1000
+            best = {}
+            for f in cache["files"].values():
+                if f.get("p") != "claude":
+                    continue
+                for i, r in enumerate(f["r"]):
+                    # Keep only 30 days of events
+                    if r[0] < since_ms:
+                        continue
+                    k = r[8] if len(r) > 8 and r[8] else (id(f), i)
+                    if k not in best or r[6] > best[k][6]:
+                        best[k] = r
 
-        cache, scanned_at = load(path)
+            sessions = cache["sessions"]
+            models = cache["models"]
+            # Cache token counts only, no cost
+            events = [{
+                "provider": "Claude",
+                "session_id": sessions[r[2]] if 0 <= r[2] < len(sessions) else None,
+                "time": r[0] / 1000.0,
+                "model": models[r[1]] if 0 <= r[1] < len(models) else "",
+                "input": r[3],
+                "output": r[6],
+                "cache_read": r[4],
+                "cache_write": r[5],
+                # never more than the whole cache write
+                "cache_write_1h": min(r[13], r[5]) if len(r) > 13 else 0,
+                "total": r[3] + r[5] + r[6],
+            } for r in best.values()]
+
+            if cache_data is not None:
+                cache_data["claude"] = {
+                    "mtime": mtime,
+                    "since_sec": since_sec,
+                    "scanned_at": scanned_at.isoformat(),
+                    "events": events,
+                    "warnings": parse_warnings,  # repeated while these saved events are served
+                }
+
+        # Compute cost dynamically at read time!
+        events = [
+            {**e, "cost": model_cost(e.get("model", ""), e.get("input", 0), e.get("output", 0),
+                                     e.get("cache_read", 0), e.get("cache_write", 0), e.get("cache_write_1h", 0))}
+            for e in events
+        ]
     except Exception as e:
-        if warnings is not None:
-            warnings.append(f"Claude usage cache unreadable: {e}")
-        return events, None
+        warnings.append(f"Claude usage cache unreadable: {e}")
+        return [], None
 
-    since_ms = since_sec * 1000
-    best = {}
-    for f in cache.get("files", {}).values():
-        if f.get("p") != "claude":
-            continue
-        for i, r in enumerate(f.get("r", [])):
-            # Keep only 30 days of events
-            if len(r) < 7 or r[0] < since_ms:
-                continue
-            k = r[8] if len(r) > 8 and r[8] else (id(f), i)
-            if k not in best or r[6] > best[k][6]:
-                best[k] = r
-
-    sessions = cache.get("sessions", [])
-    models = cache.get("models", [])
-    cached_claude_events = []
-    for r in best.values():
-        sess_id = sessions[r[2]] if 0 <= r[2] < len(sessions) else None
-        model_name = models[r[1]] if 0 <= r[1] < len(models) else ""
-        inp = r[3]
-        cr = r[4]
-        cw = r[5]
-        out = r[6]
-        tot = inp + cw + out
-        # Cache token counts only, no cost
-        cached_claude_events.append({
-            "provider": "Claude",
-            "session_id": sess_id,
-            "time": r[0] / 1000.0,
-            "model": model_name,
-            "input": inp,
-            "output": out,
-            "cache_read": cr,
-            "cache_write": cw,
-            "total": tot,
-        })
-
-    if cache_data is not None:
-        cache_data["claude"] = {
-            "mtime": mtime,
-            "since_sec": since_sec,
-            "scanned_at": scanned_at.isoformat(),
-            "events": cached_claude_events,
-        }
-
-    events = [
-        {**e, "cost": model_cost(e.get("model", ""), e.get("input", 0), e.get("output", 0),
-                                e.get("cache_read", 0), e.get("cache_write", 0))}
-        for e in cached_claude_events
-    ]
+    warnings.extend(parse_warnings)
     return events, scanned_at
 
 

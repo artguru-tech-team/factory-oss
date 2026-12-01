@@ -56,7 +56,7 @@ def write_usage_cache(cache_path, entries):
         if sid not in sessions:
             sessions.append(sid)
         sidx = sessions.index(sid)
-        rows.append([int(dt.timestamp() * 1000), 0, sidx, inp, 0, 0, out, f"m{i}"])
+        rows.append([int(dt.timestamp() * 1000), 0, sidx, inp, 0, 0, out, 0, f"m{i}"])  # [ms, model, session, in, cache read, cache write, out, reasoning, key]
     data = {
         "version": 9,
         "scannedAt": store.iso(NOW),
@@ -66,6 +66,10 @@ def write_usage_cache(cache_path, entries):
     }
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(data, f)
+    # a fresh cache (no stale-cache warning) whose mtime differs on every rewrite (the saved events key on it)
+    write_usage_cache.n = getattr(write_usage_cache, "n", 0) + 1
+    t = NOW.timestamp() + write_usage_cache.n
+    os.utime(cache_path, (t, t))
 
 
 class BudgetTests(unittest.TestCase):
