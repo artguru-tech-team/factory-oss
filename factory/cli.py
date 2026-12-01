@@ -1241,9 +1241,7 @@ def brief_cmd(a):
 _MISSING = object()
 
 
-def _fmt_cfg_val(v):
-    if v is None:
-        return "<unset>"
+def _fmt_json_val(v):
     return v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
 
 
@@ -1257,21 +1255,21 @@ def config_get(a):
 
 def config_set(a):
     val = config.set_value(a.key, a.value, as_json=a.as_json)
-    text = f"ok: {a.key}={val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)}"
-    return {"key": a.key, "value": val}, text
+    return {"key": a.key, "value": val}, f"ok: {a.key}={_fmt_json_val(val)}"
 
 
 def config_list(a):
     cfg = config.load()
     flat = config.flatten(cfg)
-    text = "\n".join(f"{k}={v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in flat) or "no config"
+    text = "\n".join(f"{k}={_fmt_json_val(v)}" for k, v in flat) or "no config"
     return cfg, text
 
 
 def config_history(a):
     rows = config.history(a.key)
+    fmt = lambda r, side: _fmt_json_val(r.get(side)) if config.entry_has(r, side) else "<unset>"
     text = "\n".join(
-        f"{r['at']}\t{r['key']}\t{_fmt_cfg_val(r.get('old'))} -> {_fmt_cfg_val(r.get('new'))}\t{r.get('by', '')}"
+        f"{r['at']}\t{r['key']}\t{fmt(r, 'old')} -> {fmt(r, 'new')}\t{r.get('by', '')}"
         for r in rows
     ) or "no config history"
     return rows, text
@@ -1279,11 +1277,10 @@ def config_history(a):
 
 def config_undo(a):
     entry = config.undo(a.key)
-    val = entry["new"]
     text = (
-        f"ok: {entry['key']} unset"
-        if val is None
-        else f"ok: {entry['key']}={val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)}"
+        f"ok: {entry['key']}={_fmt_json_val(entry['new'])}"
+        if config.entry_has(entry, "new")
+        else f"ok: {entry['key']} unset"
     )
     return entry, text
 

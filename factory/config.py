@@ -88,7 +88,18 @@ def _load_history():
     hist = store.read(CONFIG_HISTORY_REL, [])
     if not isinstance(hist, list):
         raise FactoryError(f"{CONFIG_HISTORY_REL} is not a JSON list")
+    for e in hist:
+        if not (isinstance(e, dict) and isinstance(e.get("key"), str) and isinstance(e.get("at"), str)):
+            raise FactoryError("config-history.json has an invalid entry")
     return hist
+
+
+def entry_has(entry, side):
+    """True when `side` ('old' or 'new') in a history entry was set (distinguishing JSON null from unset)."""
+    flag = f"{side}Set"
+    if flag in entry:
+        return bool(entry[flag])
+    return side in entry and entry[side] is not None
 
 
 def _get_in(cfg, parts, default=_MISSING):
@@ -116,14 +127,16 @@ def _prune_empty(cfg, parts):
             break
 
 
-def _apply_change(key, val, delete_if_none=False, by="set"):
-    """Apply one config write and append a bounded history entry; caller holds store.lock()."""
-    parts = _validate_key(key)
-    cfg = load()
+def _apply_change(key, parts, val, hist, cfg=None, by="set"):
+    """Apply one config write and append a bounded history entry; caller holds store.lock() and passes validated hist."""
+    if cfg is None:
+        cfg = load()
     old_raw = _get_in(cfg, parts, _MISSING)
-    old = None if old_raw is _MISSING else copy.deepcopy(old_raw)
+    old_set = old_raw is not _MISSING
+    old = copy.deepcopy(old_raw) if old_set else None
+    new_set = val is not _MISSING
 
-    if delete_if_none and val is None:
+    if not new_set:
         cur = cfg
         for i, part in enumerate(parts[:-1]):
             if part not in cur:
@@ -148,8 +161,15 @@ def _apply_change(key, val, delete_if_none=False, by="set"):
         cur[parts[-1]] = new_val
 
     store.write(CONFIG_REL, cfg)
-    hist = _load_history()
-    entry = {"key": key, "old": old, "new": copy.deepcopy(new_val), "at": store.now_iso(), "by": by}
+    entry = {
+        "key": key,
+        "old": old,
+        "oldSet": old_set,
+        "new": copy.deepcopy(new_val),
+        "newSet": new_set,
+        "at": store.now_iso(),
+        "by": by,
+    }
     hist.append(entry)
     if len(hist) > HISTORY_LIMIT:
         hist = hist[-HISTORY_LIMIT:]
@@ -159,7 +179,7 @@ def _apply_change(key, val, delete_if_none=False, by="set"):
 
 def set_value(key, val_str, as_json=False, by="set"):
     """Set a config value by dotted key. Stored as a string unless as_json (then parsed as JSON)."""
-    _validate_key(key)
+    parts = _validate_key(key)
     if as_json:
         try:
             val = json.loads(val_str)
@@ -169,7 +189,8 @@ def set_value(key, val_str, as_json=False, by="set"):
         val = val_str
 
     with store.lock():
-        entry = _apply_change(key, val, by=by)
+        hist = _load_history()
+        entry = _apply_change(key, parts, val, hist, by=by)
     return entry["new"]
 
 
@@ -180,11 +201,11 @@ def history(key=None):
     hist = _load_history()
     if key is None:
         return hist
-    return [e for e in hist if isinstance(e, dict) and e.get("key") == key]
+    return [e for e in hist if e["key"] == key]
 
 
 def undo(key=None, by="undo"):
-    """Restore the previous value of the last config change (or of `key`) and record the undo itself."""
+    """Restore the previous value of the last config change (or of `key`) if unchanged since, and record the undo."""
     if key is not None:
         _validate_key(key)
     with store.lock():
@@ -192,10 +213,20 @@ def undo(key=None, by="undo"):
         if key is None:
             target = hist[-1] if hist else None
         else:
-            target = next((e for e in reversed(hist) if isinstance(e, dict) and e.get("key") == key), None)
+            target = next((e for e in reversed(hist) if e["key"] == key), None)
         if target is None:
             raise FactoryError(f"no config history for {key!r}" if key else "no config history to undo")
-        return _apply_change(target["key"], copy.deepcopy(target.get("old")), delete_if_none=True, by=by)
+        tkey = target["key"]
+        parts = _validate_key(tkey)
+        cfg = load()
+        cur = _get_in(cfg, parts, _MISSING)
+        if entry_has(target, "new"):
+            if cur is _MISSING or json.dumps(cur, sort_keys=True) != json.dumps(target.get("new"), sort_keys=True):
+                raise FactoryError(f"{tkey} changed since: run factory config set instead")
+        elif cur is not _MISSING:
+            raise FactoryError(f"{tkey} changed since: run factory config set instead")
+        val = copy.deepcopy(target.get("old")) if entry_has(target, "old") else _MISSING
+        return _apply_change(tkey, parts, val, hist, cfg=cfg, by=by)
 
 
 def flatten(d, prefix=""):

@@ -2081,19 +2081,18 @@ def project_brief(pid, unit=None):
 
     default_repo = (prod.get("repos") or [None])[0]
     pr_units = {}
-    for ref in p.get("prs") or []:
+    refs = [(ref, None) for ref in p.get("prs") or []] + [
+        (ref, u) for item_ph in p.get("phases") or [] for ref, u in item_ph.get("prs") or []
+    ]
+    for ref, u in refs:
         try:
             k = sources.pr_key(ref, default_repo)
         except FactoryError:
             continue
-        pr_units.setdefault(k, None)
-    for item_ph in p.get("phases") or []:
-        for ref, u in item_ph.get("prs") or []:
-            try:
-                k = sources.pr_key(ref, default_repo)
-            except FactoryError:
-                continue
-            pr_units[k] = (pr_units.get(k) or 0) + u if pr_units.get(k) is not None else u
+        if u is None:
+            pr_units.setdefault(k, None)
+        else:
+            pr_units[k] = (pr_units.get(k) or 0) + u
 
     warnings = []
     pr_rows = sources.prs_for(list(pr_units), warnings) if pr_units else {}
@@ -2206,7 +2205,7 @@ def project_brief(pid, unit=None):
     if warnings:
         lines.append("Warnings:")
         for w in warnings:
-            lines.append(f"  - {w}")
+            lines.append(f"  - {_data(w)}")
 
     return obj, "\n".join(lines)
 
@@ -2319,7 +2318,7 @@ def set_thread(tid):
     tid = tid.strip() if isinstance(tid, str) else ""
     if not tid or len(tid) > 128 or re.search(r"\s", tid):
         raise FactoryError("the thread id must be one word of at most 128 characters")
-    return config.set_value("pm.thread", tid)
+    return config.set_value("pm.thread", tid, by="pm")
 
 
 def talk(text):

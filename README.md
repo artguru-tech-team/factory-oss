@@ -50,7 +50,7 @@ A guard protects against development checkouts writing live state: when running 
 | Path | What |
 |---|---|
 | `config.json` | configuration settings, JSON file in the state dir |
-| `config-history.json` | bounded history (last 200) of `config.set_value` and `config undo` writes: `[{key, old, new, at, by}]` |
+| `config-history.json` | bounded history (last 200) of `config.set_value` and `config undo` writes: `[{key, old, oldSet, new, newSet, at, by}]` |
 | `secrets/<name>` | one secret value per file, mode 600 in a 0700 dir, set from stdin with `factory secret set <name>` (printed by name only, never by value) |
 | `sweep.json` | the error sweep config (Sentry/SigNoz base urls, project/service→repo maps, min_events, max_per_repo, include_performance, run history) |
 | `digest.json` | support digest config (Chatwoot base URL, account id, inboxes, LLM base URL and model, question, days, caps, run history) |
@@ -268,8 +268,8 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 - `factory config get <key>`
 - `factory config set <key> <value> [--as-json]` (a string unless `--as-json`; dotted keys map to nested objects; refuses to replace a group of keys with a value)
 - `factory config list [--json]`
-- `factory config history [key] [--json]` lists recorded config writes (last 200 entries `{key, old, new, at, by}`), optionally filtered to one key
-- `factory config undo [key] [--json]` restores the previous value of the last change (or of `key`) and records the undo itself in `config-history.json`
+- `factory config history [key] [--json]` lists recorded config writes (last 200 entries `{key, old, oldSet, new, newSet, at, by}`), optionally filtered to one key
+- `factory config undo [key] [--json]` reverts the last change (or of `key`) only while the value is unchanged since, and records the undo itself in `config-history.json`
 
 **Secrets** (one value per file, mode 600 in a 0700 dir; printed by name only, never by value)
 - `factory secret set <name>` — set a secret value, read from stdin (`printf '%s\n' '<value>' | factory secret set sentry-token`). Names used: `sentry-token` (a read-only Sentry auth token), `signoz-key` (a SigNoz Viewer-role API key), `chatwoot-reader` (a read-only Chatwoot agent user token), `llm-key` (an OpenAI-compatible gateway API key), `typesafe-key` (a TypeSafe API key for the suggestions first look), `suggest-vote-key-<product>` (the vote-token signing key shared with that product; the value moves out of band, never through a repo or the inbox).

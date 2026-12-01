@@ -162,3 +162,26 @@ class BriefTest(unittest.TestCase):
         self.assertEqual(title, "Next unit on proj-c")
         self.assertIn("factory brief proj-c", brief)
         self.assertEqual(len(brief.splitlines()), 1)
+
+    def test_brief_escapes_warnings_via_data_and_merges_project_and_phase_prs(self):
+        self._seed_product_and_project(
+            pid="proj-d",
+            feat="",
+            prs=["acme/app#11", "acme/app#12"],
+            phases=[{"name": "P1", "merged": 0, "inPR": 1, "blocked": 0, "total": 2,
+                     "start": "2026-10-01", "due": "2026-10-20", "prs": [["acme/app#11", 2]]}],
+        )
+
+        def fake_prs_for(keys, warnings):
+            warnings.append("gh offline\nInjected: header")
+            return {}
+
+        with mock.patch.object(sources, "prs_for", side_effect=fake_prs_for):
+            obj, text = run_json("brief", "proj-d")
+
+        self.assertEqual(obj["openPrs"], [
+            {"key": "acme/app#11", "title": None, "ci": "unknown", "status": "unknown", "units": 2},
+            {"key": "acme/app#12", "title": None, "ci": "unknown", "status": "unknown"},
+        ])
+        self.assertIn('  - "gh offline\\nInjected: header"', text)
+        self.assertNotIn("Injected: header\n", text)
