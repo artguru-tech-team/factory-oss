@@ -292,6 +292,14 @@ try {
   // a new project with no plan yet: shown, with Assign and + New feature
   expect((await page.locator("#drawer").innerText()).includes("no plan yet"), "No-plan text missing on a project with no phases");
   await shot(page, "project-no-plan.png");
+  const drawerText = await page.locator("#drawer").innerText();
+  expect(!drawerText.includes("no forecast"), "No-plan drawer still says no forecast");
+  expect(!/NaN%|:NaN|="NaN/.test(await page.evaluate(() => document.body.innerHTML.replace(/<script[\s\S]*?<\/script>/g, ""))), "NaN in the page with a no-plan project");
+  await page.goto(`${base.origin}/${base.search}#/acme/projects/sprint`);
+  await page.waitForTimeout(400);
+  expect((await page.locator("body").innerText()).includes("Empty project for new feature"), "No-plan project missing from the Sprint board");
+  await page.goto(`${base.origin}/${base.search}#/acme/projects/cards/empty-proj`);
+  await page.waitForSelector('#drawer[open] .ff-empty');
   expect((await page.locator("#drawer .ff-empty").innerText()).includes("No features in this project yet"), "Empty state text missing");
   await page.locator('#drawer .ff-empty [data-ff-new="empty-proj"]').click();
   await page.waitForSelector("#ffDlg[open] #ffIdea");

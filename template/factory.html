@@ -2351,7 +2351,7 @@ function sprintStage(p,s,openPrs){
 }
 function sprintItems(prod){
   return (DATA.projects||[])
-    .filter(p=>p.kind==="build"&&p.phases?.length&&!p.parked&&(prod==="all"||p.product===prod))
+    .filter(p=>p.kind==="build"&&!p.parked&&(prod==="all"||p.product===prod))
     .map(p=>{
       const s=stats(p),openPrs=sprintOpenPrs(p),stage=sprintStage(p,s,openPrs);
       if(!stage)return null;
@@ -2516,6 +2516,7 @@ function cycleGraph(p,big){
    <div class="key"><span ${Tf("Cumulative items arrived over the 14-day window.")}><i class="line" style="background:var(--fog)"></i>came in ${big?`${in0} → `:""}${in1}</span><span ${Tf("Cumulative items closed over the 14-day window.")}><i class="line" style="background:var(--teal)"></i>closed ${big?`${cl0} → `:""}${cl1}</span><span style="color:var(--mist)" ${Tf("Change in open backlog from 14 days ago to today.")}>${g1<g0?"queue shrinking":g1>g0?"queue growing":"queue steady"} (${g0} → ${g1} open)</span></div>`;
 }
 function milestones(p,s){
+  if(s.noPlan)return "";  // no units planned: no timeline to draw
   const span=s.end-s.start,X=d=>Math.max(0,Math.min(100,100*(d-s.start)/span));
   const donePct=X(new Date(s.start.getTime()+span*s.d/s.t));
   return `<div class="ms" role="img" aria-label="Milestones"><span class="base"></span><span class="done" style="width:${donePct}%"></span><span class="today" style="left:${X(NOW)}%"></span>
@@ -2704,7 +2705,7 @@ function viewProject(id){
      <div class="box" style="padding:6px 6px"><table class="tbl"><thead><tr><th>Issue</th><th>Title</th><th>Status</th><th class="num" ${Tf("Days since the issue was opened.")}>Age</th></tr></thead><tbody>${p.items.map(i=>`<tr><td class="mono fog">${i[0]}</td><td>${esc(i[1])}</td><td><span class="badge">${esc(i[3])}</span></td><td class="num mono" ${Tf(`Opened ${i[2]}; days open until today.`)}>${Math.floor((NOW-D(i[2]))/DAY)}d</td></tr>`).join("")}</tbody></table></div>`;
   }
   const levers=DATA.levers.filter(l=>l.project===id);
-  const why=p.kind==="build"?(s.fin?" · all merged":s.early?" · starts "+md(s.start):s.noFc?" · no forecast: nothing merged in 7 days":s.slip>0?` · predicted ${s.slip} day${s.slip>1?"s":""} late`:" · predicted on time"):p.kind==="loop"&&s.health!=="stale"&&s.last?` · from ${s.last[1]}'s update`:p.kind==="run"?` · oldest item ${s.oldest}d`:"";
+  const why=p.kind==="build"?(s.noPlan?" · no plan yet":s.fin?" · all merged":s.early?" · starts "+md(s.start):s.noFc?" · no forecast: nothing merged in 7 days":s.slip>0?` · predicted ${s.slip} day${s.slip>1?"s":""} late`:" · predicted on time"):p.kind==="loop"&&s.health!=="stale"&&s.last?` · from ${s.last[1]}'s update`:p.kind==="run"?` · oldest item ${s.oldest}d`:"";
   const props=[`<span class="prop">${kindIcon(p.kind)}${p.kind==="run"?"Run lane":p.kind==="loop"?"Loop":"Build"}</span>`,
     `<span class="prop" ${Tf(HL_TIP[s.health]||"")}>${healthIcon(s.health)}${HL[s.health][0]}<span class="k">${why}</span></span>`,
     p.kind!=="run"?`<span class="prop" ${Tf(p.kind==="loop"?"Best kept improvement toward target.":`${s.d} of ${s.t} units merged.`)}>${pie(s.pct)}${s.pct}%${p.kind==="loop"?" of the way":" merged"}</span>`:`<span class="prop" ${Tf("Open items remaining in this run lane.")}>${s.open} open</span>`,
