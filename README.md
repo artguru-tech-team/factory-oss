@@ -386,8 +386,8 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 **Infra** (server fleet topology, health checks, and runbooks, stored in `infra.json`)
 - `factory infra status [--json]`: show fleet topology, node vitals, last check status, and remediation count.
 - `factory infra check [--json]`: run the 6 check categories across fleet nodes (disk, memory, services, TLS certs, backups, crons) and store findings.
-- `factory infra remediate [--dry-run] [--json]`: evaluate check findings under policy d1127, running safe fixes unattended and holding risky ones for owner approval (`--dry-run` evaluates without running runbooks).
-- `factory infra runbook <name> [--node NODE] [--dry-run] [--json]`: execute a named runbook on `--node` (default `node-1.example.com`) with policy d1127 safety checks (`--dry-run` prints commands without executing).
+- `factory infra remediate [--dry-run] [--json]`: evaluate check findings under the safe-fix policy: safe fixes (service restarts, log vacuums, idle worktree purges) run unattended, risky ones (packages, config edits, firewall, a stateful production database) wait for owner approval (`--dry-run` evaluates without running runbooks).
+- `factory infra runbook <name> [--node NODE] [--dry-run] [--json]`: execute a named runbook on `--node` (default `node-1.example.com`) with the same safe-fix checks (`--dry-run` prints commands without executing).
 - `factory infra log [--limit LIMIT] [--json]`: show recent runbook execution logs (`--limit`, default `20`).
 
 **Tokens** (token telemetry and cost accounting)
@@ -405,7 +405,7 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 - `factory comms failed <job_id> --reason REASON [--json]`: mark a `ready` job as `failed` with `--reason` so it remains due for re-drafting.
 - `factory comms video-failed <job_id> [--json]`: record a brag video render failure and file an urgent inbox ask (after 2 hours the job falls back to a static card).
 - `factory comms list [--product PRODUCT] [--json]`: list comms jobs, optionally filtered by `--product`.
-- `factory comms relay [--json]`: relay due comms jobs to product release threads for live, configured, unpaused products (deduped once per Tunis day).
+- `factory comms relay [--json]`: relay due comms jobs to product release threads for live, configured, unpaused products (at most once per day in the release time zone).
 
 **Imports, build, checks, server**
 - `factory import ds-notes [--project ds] [--notes PATH] [--answered PATH]` seeds the inbox with the open decisions and actions of the notes file (`--notes`, default `kit.notes`; ids `ds-<id>`; idempotent; items already answered in `--answered`, default `kit.answered`, are skipped).
