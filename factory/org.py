@@ -261,9 +261,11 @@ _REVIEW_WORDS = re.compile(
     r"(?<![a-z])(?:review(?:ers?|s)?|lens|(?<!release[-_ ])(?<!deploy[-_ ])verif(?:y|ies|iers?|ication)|audit"
     r"|coupling|spec compliance)(?![a-z])|adversarial|prd-verify"
 )
+# the titles `factory pm send-agent` gives builder threads, whatever the project slug says
+_FACTORY_BUILD = re.compile(r"next unit on |get .+ back on track|unstick ")
 # a title that starts (after an optional "C3:" label) with a build verb is a builder, whatever it names
 _BUILD_START = re.compile(
-    r"(?:[\w.-]+:\s*)?(?:build(?:s|ing)?|built|implement(?:s|ed|ing)?|add(?:s|ed|ing)?|creat(?:e|es|ed|ing)"
+    r"(?:(?!simplif|review|audit|triage|proto|verif)[\w.-]+:\s*)?(?:build(?:s|ing)?|built|implement(?:s|ed|ing)?|add(?:s|ed|ing)?|creat(?:e|es|ed|ing)"
     r"|wir(?:e|es|ed|ing)|refactor(?:s|ed|ing)?|address(?:es|ed|ing)?)(?![a-z-])")
 
 
@@ -299,6 +301,8 @@ def session_role(session):
     title = (str(session.get("task") or "").strip() or str(session.get("title") or "").strip()).lower()
     if (r := _role_of_branch(title)) is not None:
         return r
+    if _FACTORY_BUILD.match(title):  # a project slug in the title is not a role: the branch decides
+        return _role_of_branch(str(session.get("branch") or "").lower()) or "builder"
     if _BUILD_START.match(title):  # "Build prototype x", "Add audit log viewer", "Address review comments"
         return "builder"
     fix, rev = _FIX_WORD.search(title), _REVIEW_WORDS.search(title)
