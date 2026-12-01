@@ -25,7 +25,10 @@ def run(*argv):
     return code, (json.loads(out.getvalue()) if code == 0 and out.getvalue().strip() else None), err.getvalue()
 
 
-def phase(name, merged, total, due="2026-12-01"):
+DUE = (datetime.now(timezone.utc) + timedelta(days=60)).date().isoformat()  # never past, whatever day the tests run
+
+
+def phase(name, merged, total, due=DUE):
     return {"name": name, "merged": merged, "inPR": 0, "blocked": 0, "total": total, "start": "2026-10-01", "due": due}
 
 
@@ -3909,7 +3912,7 @@ class Fill(Base):
         self.assertEqual(title, "Next unit on p1")
         self.assertIn("Project p1 (", brief)
         self.assertIn(json.dumps('Do "evil" things'), brief)  # the name rides as data
-        self.assertIn(f"First unfinished phase {json.dumps('One')}: 1 of 4 units merged, due 2026-12-01.", brief)
+        self.assertIn(f"First unfinished phase {json.dumps('One')}: 1 of 4 units merged, due {DUE}.", brief)
         self.assertIn(f"The project's next list: {json.dumps(['ship the checkout PR'])}.", brief)
         self.assertIn("Do the next unit of that phase, open the PR and run the review loop.", brief)
         self.assertIn("`factory plan units` and `factory update`", brief)
@@ -3987,8 +3990,9 @@ class Fill(Base):
         pm.set_auto(busy=1, cap=30)
         self.proj("p1", "R1")
         self.proj("p2", "R2")
-        self.assertEqual(pm.fill(self.T)["sent"], ["p1"])
-        later = self.T + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
+        t0 = self.T.replace(hour=10, minute=0, second=0)  # "later" must stay on the same UTC day as t0
+        self.assertEqual(pm.fill(t0)["sent"], ["p1"])
+        later = t0 + timedelta(hours=2)  # p1 no longer pending, still inside its 1-day window
         self.assertEqual(pm.fill(later, dry=True)["sent"], ["p2"])
         self.proj("p3", "R3")
         pm.set_auto(busy=3, cap=2)  # 1 used today: room for one more, p3 is held

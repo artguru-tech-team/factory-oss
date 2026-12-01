@@ -84,6 +84,7 @@ A guard protects against development checkouts writing live state: when running 
 | `assign-pending.json` | new-agent asks sent to the dispatcher: `{project: {provider, at, msgId}}`, shown as "starting" until `factory agent assign` answers, dropped after 24 h |
 | `tokens-cache.json` | token event cache, 30 days, mode 600, safe to delete, rebuilt on the next build |
 | `machines.json` | registered machines pushing agent telemetry: `{id: {label, tokenHash, createdAt, lastPushAt, agents}}` |
+| `uptime.jsonl` | Uptime Kuma webhook alerts, one JSON line each (`{at, monitor, name, status, msg, item}`; status 0 down, 1 up, null for a notice such as the Test button); the page reads the newest 20, safe to delete |
 | `site/factory.html` | the built page |
 | `site/office.json` | the office data feed |
 | `site/office.html` | the installed office page |
@@ -135,6 +136,10 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `merges.repos` | Extra repos (a JSON list of `owner/repo`) whose open PRs join the daily merge batch, besides the products it covers; an entry that is a product's repo follows that product's rule, so it adds nothing | `[]` |
 | `merges.project` | The project the merge batch item is filed on | `factory-run` |
 | `review.trusted` | GitHub logins (a JSON list or comma-separated) whose `factory/review=success` commit status counts as a clean review: for the plugin's merge gate hook (`FACTORY_REVIEW_TRUSTED` overrides it there) and for `factory feature` merges. Set but naming no login: nothing merges; the hook also refuses when the key cannot be read (set `FACTORY_HOME` in the agent's environment) | Unset (the gh user's login) |
+| `uptime.url` | Base URL of the Uptime Kuma instance (e.g. `https://status.example.com`) for job heartbeats and the Health > Uptime view | Unset |
+| `uptime.status_page` | Public status page slug in Uptime Kuma read by Health > Uptime | Unset |
+| `uptime.project` | Project id that Uptime Kuma down alerts file urgent inbox items under (`POST /api/alerts` returns 503 if unset or not a project the page shows) | Unset |
+| `uptime.thread` | Optional T3 thread id attached to inbox items created from Uptime Kuma down alerts | Unset |
 
 Users without the T3 app can run sessions with headless Claude Code (`claude -p` on `PATH`) by setting `factory config set runner.backend claude`. Each run lives under `$FACTORY_HOME/runs/<run_id>/`, with status derived from its exit code and `out.jsonl` transcript and follow-ups resumed via `--resume`. Override the binary or extra CLI flags with `runner.claude.bin` and `runner.claude.args` (`--as-json`).
 
@@ -399,6 +404,20 @@ factory key rotate                      # replaces .key with a new random key (m
 `GET /api/support-outputs[?state=draft|approved|edited|discarded&kind=content|faq|battle|help]` returns `{"items": [...]}` from `~/.factory/support-outputs.json` (400 for an unknown `state` or `kind`, 500 when the state file is corrupt). `POST /api/support-outputs` drives the Support outputs view (`{"action": "approve"|"edit"|"discard", "id": "<id>", "text": "<new text>"}`, `text` required for `edit`): approves, edits (cleans the kind's main text field and sets state to `edited`) or discards an item, returning 200 with `{"ok": true, ...item}` (400 for an unknown id, a non-string or empty `text`, approving/editing a `discarded` item, or a corrupt state file, which GET reports as 500).
 
 `GET /protos/<id>/v<n>.html` serves a prototype with `Content-Security-Policy: sandbox allow-scripts`; the page links it with `?t=`, a token that opens only that file, so the prototype's scripts never see the `?k=` key. The token derives from the key: after `factory key rotate`, run `factory build` or the links answer 401 until the next build. A `POST /api/answers` on an item an agent already closed answers 409 `{"error": "already handled", ...}` and the page shows the "Already handled" notice (see "The inbox on the page"), then removes the item. A POST must be `application/json` and, from a browser, same-origin (no cross-site forms or scripts). Requests that arrive through the Cloudflare tunnel (they carry `Cf-Ray` or `Cf-Connecting-Ip`) need a valid Cloudflare Access JWT (`factory/access_jwt.py`, team and AUD from `access.*` config; it fails closed, also when unconfigured), and that login is enough. Requests from this machine need `?k=`. The cron schedule and the public hostname are in "Running live" below.
+
+### Uptime alerts and status page
+
+`POST /api/alerts` accepts Uptime Kuma webhook JSON bodies (`heartbeat` and `monitor` objects). A down event (`status: 0`) opens one urgent inbox item under `uptime.project` (deduped while open, returns 503 if `uptime.project` is unset or names a project the page does not show); an up event (`status: 1`) closes that open item; pending (`2`) and maintenance (`3`) return 200 and are ignored. Every handled down or up alert appends a line to `uptime.jsonl`. A body with `heartbeat: null` (the Test button, a certificate warning) is logged there and files nothing. Through the Cloudflare tunnel, `POST /api/alerts` accepts a Cloudflare Access service token (local requests still use `?k=`).
+
+To wire Uptime Kuma:
+1. Set the config keys (`uptime.project` is required for alerts; `uptime.url` and `uptime.status_page` power Health > Uptime):
+```sh
+factory config set uptime.url https://status.example.com
+factory config set uptime.status_page <slug>
+factory config set uptime.project <project-id>
+factory config set uptime.thread <thread-id>   # optional
+```
+2. In Uptime Kuma, add a **Webhook** notification with **Post URL** `https://<dashboard host>/api/alerts`, **Request Body** set to `application/json`, and extra headers `CF-Access-Client-Id` and `CF-Access-Client-Secret` from a Cloudflare Access service token allowed on that path.
 
 
 ## Office
