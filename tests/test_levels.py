@@ -990,3 +990,195 @@ class UnattendedSendsAreGated(LevelsBase):
         self.assertEqual(res["picked"], [])
         self.assertEqual(levels.peek("send-agent", "fixlane:acme/web#139", product="acme-web", now=NOW), "approved")
         self.assertEqual([i["id"] for i in store.inbox()["items"]], [ask_id])
+
+
+class EarnedAutonomyTest(LevelsBase):
+    """U3: 30-day ask/undo/incident counting, owner-only upgrade suggestions, and auto-downgrade."""
+
+    def _approve_many(self, action, count, *, product=None, project=None, start=NOW, target_prefix="t", consume=False):
+        ids = []
+        for i in range(count):
+            at = start + timedelta(minutes=i * 2)
+            verdict, ask_id = levels.check_in(action, f"{target_prefix}-{i}", product=product, project=project, now=at)
+            self.assertEqual(verdict, "ask")
+            answer(ask_id, "approve", at + timedelta(minutes=1))
+            if consume:
+                v2, _ = levels.check_in(action, f"{target_prefix}-{i}", product=product, project=project,
+                                         now=at + timedelta(minutes=1, seconds=30))
+                self.assertEqual(v2, "approved")
+            ids.append(ask_id)
+        return ids
+
+    def test_counting_approved_declined_undone_and_30_day_window(self):
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        # 2 approved on p1 (1 consumed, 1 open-answered), 1 approved on product acme-web (no project),
+        # 1 declined ("notnow") on p2, 1 closed without answer on p2, 1 unanswered open ask on p1
+        self._approve_many("relaunch-agent", 1, project="p1", start=NOW - timedelta(days=2), target_prefix="c", consume=True)
+        self._approve_many("relaunch-agent", 1, project="p1", start=NOW - timedelta(days=1), target_prefix="o", consume=False)
+        self._approve_many("relaunch-agent", 1, product="acme-web", start=NOW - timedelta(days=1), target_prefix="w", consume=True)
+
+        _, dec_id = levels.check_in("relaunch-agent", "dec-1", project="p2", now=NOW - timedelta(days=1))
+        answer(dec_id, "notnow", NOW - timedelta(days=1))
+        _, closed_id = levels.check_in("relaunch-agent", "closed-1", project="p2", now=NOW - timedelta(days=1))
+        store.resolve_item(closed_id, store.iso(NOW - timedelta(days=1)))
+        levels.check_in("relaunch-agent", "wait-1", project="p1", now=NOW)  # unanswered: must not count
+
+        # Old ask outside the 30-day window must not count
+        self._approve_many("relaunch-agent", 1, project="p1",
+                           start=NOW - timedelta(days=levels.EARNED_AUTONOMY["window_days"] + 2),
+                           target_prefix="old", consume=True)
+
+        # Record 1 undo on p1 (and verify pm.json undone is deduplicated, plus 1 legacy pm.json undo on p2)
+        levels.record_undo("relaunch-agent", "Owner undid relaunch", project="p1", target="u1", now=NOW - timedelta(hours=3))
+        store.write("pm.json", {
+            "snoozed": {}, "lastSweep": {}, "auto": {"cap": 3, "busy": 0}, "launches": {}, "sent": {},
+            "runs": [{"at": store.iso(NOW - timedelta(hours=3)), "did": [
+                {"kind": "relaunch", "target": "u1", "title": "Relaunch u1", "undone": store.iso(NOW - timedelta(hours=3))},
+                {"kind": "unit", "target": "p2", "title": "Unit p2", "undone": store.iso(NOW - timedelta(hours=2))},
+            ]}],
+        })
+
+        earned = levels.earned_autonomy(now=NOW)["scopes"]
+        self.assertEqual(earned["global"]["stats"]["relaunch-agent"],
+                         {"approved": 3, "declined": 2, "undone": 1, "incidents": 0,
+                          "bar": levels.EARNED_AUTONOMY["min_approved"]})
+        self.assertEqual(earned["products"]["acme-web"]["stats"]["relaunch-agent"],
+                         {"approved": 3, "declined": 0, "undone": 1, "incidents": 0,
+                          "bar": levels.EARNED_AUTONOMY["min_approved"]})
+        # product-level ask ("w-0") counts in acme-web, not in p1
+        self.assertEqual(earned["projects"]["p1"]["stats"]["relaunch-agent"],
+                         {"approved": 2, "declined": 0, "undone": 1, "incidents": 0,
+                          "bar": levels.EARNED_AUTONOMY["min_approved"]})
+        self.assertEqual(earned["projects"]["p2"]["stats"]["relaunch-agent"],
+                         {"approved": 0, "declined": 2, "undone": 0, "incidents": 0,
+                          "bar": levels.EARNED_AUTONOMY["min_approved"]})
+        self.assertEqual(earned["projects"]["p2"]["stats"]["send-agent"]["undone"], 1)
+
+    def test_threshold_upgrade_suggestion_dismissal_and_locked_never_suggest(self):
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        bar = levels.EARNED_AUTONOMY["min_approved"]
+        self._approve_many("relaunch-agent", bar - 1, project="p1", start=NOW - timedelta(days=5), consume=True)
+        self.assertEqual(levels.earned_autonomy(now=NOW)["scopes"]["global"]["upgrades"], [])
+
+        # One more clean approval reaches the threshold
+        self._approve_many("relaunch-agent", 1, project="p1", start=NOW - timedelta(days=1), target_prefix="final", consume=True)
+        ups = levels.earned_autonomy(now=NOW)["scopes"]["global"]["upgrades"]
+        self.assertEqual([u["action"] for u in ups], ["relaunch-agent"])
+        self.assertEqual((ups[0]["from"], ups[0]["to"], ups[0]["approved"], ups[0]["declined"], ups[0]["undone"]),
+                         ("ask", "allowed", bar, 0, 0))
+        # p1 also has all 14 approvals, but p1 is inheriting 'ask' so p1 sees the suggestion too
+        self.assertEqual([u["action"] for u in levels.earned_autonomy(now=NOW)["scopes"]["projects"]["p1"]["upgrades"]],
+                         ["relaunch-agent"])
+
+        # Locked actions never get upgrade suggestions, even past the threshold
+        self._approve_many("merge-pr", bar + 2, project="p1", start=NOW - timedelta(days=3), target_prefix="m", consume=True)
+        self.assertNotIn("merge-pr", {u["action"] for u in levels.earned_autonomy(now=NOW)["scopes"]["global"]["upgrades"]})
+        with self.assertRaises(store.FactoryError):
+            levels.dismiss_upgrade("merge-pr")
+
+        # Dismiss hides the suggestion for dismiss_days, then resurfaces when dismissal expires
+        levels.dismiss_upgrade("relaunch-agent", now=NOW)
+        self.assertEqual(levels.earned_autonomy(now=NOW + timedelta(days=1))["scopes"]["global"]["upgrades"], [])
+
+        # A single declined ask blocks the suggestion even when approved >= threshold
+        _, dec_id = levels.check_in("relaunch-agent", "declined-one", project="p1", now=NOW)
+        answer(dec_id, "notnow", NOW)
+        later = NOW + timedelta(days=levels.EARNED_AUTONOMY["dismiss_days"] + 1)
+        self.assertEqual(levels.earned_autonomy(now=later)["scopes"]["global"]["upgrades"], [])
+
+    def test_suggestion_never_applies_itself_and_requires_owner(self):
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        bar = levels.EARNED_AUTONOMY["min_approved"]
+        self._approve_many("relaunch-agent", bar + 3, project="p1", start=NOW - timedelta(days=4), consume=True)
+
+        # Suggestion is surfaced in data() and view(), yet the action remains 'ask'
+        self.assertEqual([u["action"] for u in levels.data(now=NOW)["earned"]["scopes"]["global"]["upgrades"]], ["relaunch-agent"])
+        self.assertEqual([u["action"] for u in levels.view(now=NOW)["earned"]["upgrades"]], ["relaunch-agent"])
+        self.assertEqual(levels.level("relaunch-agent"), "ask")
+        with self.assertRaises(levels.ActionBlocked) as ctx:
+            with levels.gate("relaunch-agent", "next-t", project="p1", now=NOW):
+                self.fail("must not run without owner approval")
+        self.assertEqual(ctx.exception.level, "ask")
+
+        # Agents / CLI cannot loosen it
+        code, _, err = run_cli("levels", "set", "relaunch-agent", "allowed")
+        self.assertNotEqual(code, 0)
+        self.assertIn("loosens", err)
+        self.assertEqual(levels.level("relaunch-agent"), "ask")
+
+        # Only owner accept (POST /api/levels -> by="owner") applies it
+        status, body = serve.save_levels({"action": "set", "id": "relaunch-agent", "level": "allowed"})
+        self.assertEqual(status, 200)
+        self.assertEqual(levels.level("relaunch-agent"), "allowed")
+        self.assertEqual(body["levels"]["earned"]["scopes"]["global"]["upgrades"], [])
+
+    def test_auto_downgrade_on_pm_undo_and_failure_and_owner_recovery(self):
+        # 1. PM undo of an Allowed action auto-downgrades it to Ask first
+        with mock.patch("factory.assign.dispatcher", return_value="disp-1"), \
+             mock.patch("factory.relay.enqueue_message", return_value={"id": "m-1"}):
+            store.write("pm.json", {
+                "snoozed": {}, "lastSweep": {}, "auto": {"cap": 3, "busy": 0}, "launches": {},
+                "sent": {"unit:p1": {"by": "pm", "at": store.iso(NOW - timedelta(hours=2)), "title": "Next unit on p1"}},
+                "runs": [{"at": store.iso(NOW - timedelta(hours=2)), "did": [
+                    {"rule": "unit", "kind": "unit", "target": "p1", "title": "Next unit on p1",
+                     "why": "Unit ready", "at": store.iso(NOW - timedelta(hours=2)), "thread": "Next unit on p1"},
+                ]}],
+            })
+            self.assertEqual(levels.level("send-agent", project="p1"), "allowed")
+            pm.undo("unit", "p1", NOW)
+
+        self.assertEqual(levels.level("send-agent"), "ask")
+        self.assertEqual(levels.level("send-agent", project="p1"), "ask")
+        earned = levels.earned_autonomy(now=NOW)["scopes"]["global"]
+        self.assertEqual(earned["stats"]["send-agent"]["undone"], 1)
+        self.assertEqual([d["action"] for d in earned["downgrades"]], ["send-agent"])
+        self.assertIn("Next unit on p1", earned["downgrades"][0]["reason"])
+        evs = store.events(typ="levels.downgraded")["events"]
+        self.assertEqual(evs[-1]["action"], "send-agent")
+
+        # Owner can recover via Re-enable Allowed (by="owner"), which clears the downgrade alert
+        status, body = serve.save_levels({"action": "set", "id": "send-agent", "level": "allowed"})
+        self.assertEqual(status, 200)
+        self.assertEqual(levels.level("send-agent"), "allowed")
+        self.assertEqual(body["levels"]["earned"]["scopes"]["global"]["downgrades"], [])
+
+        # 2. Failed pm.undo (dispatcher offline) does NOT record an undo or downgrade
+        with mock.patch("factory.assign.dispatcher", return_value=None):
+            store.write("pm.json", {
+                "snoozed": {}, "lastSweep": {}, "auto": {"cap": 3, "busy": 0}, "launches": {},
+                "sent": {"unit:p2": {"by": "pm", "at": store.iso(NOW), "title": "Next unit on p2"}},
+                "runs": [{"at": store.iso(NOW), "did": [
+                    {"rule": "unit", "kind": "unit", "target": "p2", "title": "Next unit on p2",
+                     "why": "Unit ready", "at": store.iso(NOW), "thread": "Next unit on p2"},
+                ]}],
+            })
+            with self.assertRaises(pm.DispatcherOffline):
+                pm.undo("unit", "p2", NOW)
+        self.assertEqual(levels.level("send-agent"), "allowed")
+        self.assertEqual(levels.earned_autonomy(now=NOW)["scopes"]["global"]["downgrades"], [])
+
+        # 3. Scoped override downgrade only tightens that scope; ack keeps it at Ask first
+        levels.set_level("open-pr", "ask", by="owner")
+        levels.set_level("open-pr", "allowed", product="acme-web", by="owner")
+        res = levels.record_incident("open-pr", "PR build broke prod", product="acme-web", target="pr-9", now=NOW)
+        self.assertEqual((res["downgraded"], res["scope"]), (True, {"type": "product", "id": "acme-web"}))
+        self.assertEqual(levels.level("open-pr", product="acme-web"), "ask")
+        web_earned = levels.earned_autonomy(now=NOW)["scopes"]["products"]["acme-web"]
+        self.assertEqual(web_earned["stats"]["open-pr"]["incidents"], 1)
+        self.assertEqual([d["action"] for d in web_earned["downgrades"]], ["open-pr"])
+
+        # Keep at Ask first acknowledges the alert without loosening the level
+        status, body = serve.save_levels({"action": "ack-downgrade", "id": "open-pr", "product": "acme-web"})
+        self.assertEqual(status, 200)
+        self.assertEqual(levels.level("open-pr", product="acme-web"), "ask")
+        self.assertEqual(body["levels"]["earned"]["scopes"]["products"]["acme-web"]["downgrades"], [])
+
+        # 4. Supervisor relaunch died twice triggers incident auto-downgrade on relaunch-agent
+        self.assertEqual(levels.level("relaunch-agent"), "allowed")
+        res, _ = supervisor.perform({"reason": "timeout"},
+                                    {"kind": "relaunch", "thread": "t-dead", "title": "Worker (relaunch)", "project": "p1"},
+                                    now=NOW)
+        self.assertTrue(res.startswith("inbox "))
+        self.assertEqual(levels.level("relaunch-agent"), "ask")
+        self.assertEqual([d["action"] for d in levels.earned_autonomy(now=NOW)["scopes"]["global"]["downgrades"]],
+                         ["relaunch-agent"])

@@ -48,12 +48,13 @@ const idle = page => page.waitForFunction(() => !lvBusy && !lvLoading);
 const act = async (page, loc) => { await loc.click(); await idle(page); };
 const scope = (page, k) => page.locator(`[data-lv-scope="${k}"]`).click();
 const noScroll = page => page.evaluate(() => document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth + 1);
+const shotPrefix = process.env.SHOT_PREFIX || "levels-build";
 const shot = async (page, name) => {
   if (!process.env.SHOTS) return;
   await page.evaluate(() => { scrollTo(0, 0); hideTip(); document.querySelector("#toast").style.display = "none"; });  // sticky bars and tips stay out of the full page
   const vp = page.viewportSize();  // as tall as the page: a full-page capture leaves unpainted bands under the phone bar
   await page.setViewportSize({ width: vp.width, height: await page.evaluate(() => document.scrollingElement.scrollHeight) });
-  await page.screenshot({ path: path.join(process.env.SHOTS, `levels-build-${name}.png`) });
+  await page.screenshot({ path: path.join(process.env.SHOTS, `${shotPrefix}-${name}.png`) });
   await page.setViewportSize(vp);
 };
 
@@ -75,7 +76,26 @@ try {
   check(await page.locator("#main .stub-card").count() === 0, "the Planned stub is gone");
   check(await page.locator('[data-gtab="policies"] .mk').count() === 0 && await page.locator('[data-gsub="levels"] .mk').count() === 0, "Policies and Action levels carry no mark");
   check(await page.locator('[data-gsub="review"] .mk').count() === 1, "Review routing stays marked");
+
+  // Earned autonomy at 1280px: summary card, 30d track record, upgrade banner, alerts filter, accept click
+  const earnCard = page.locator("[data-lv-earn-summary]");
+  check((await earnCard.innerText()).includes("1 upgrade ready") && (await earnCard.innerText()).includes("Upgrade"), "earned autonomy card shows 1 upgrade ready");
+  const upBanner = page.locator('[data-lv-up-banner="relaunch-agent"]');
+  check(await upBanner.count() === 1 && (await upBanner.innerText()).includes("14 approved, 0 declined, 0 undone"), "upgrade banner shows clean 30d record");
+  check((await row(page, "relaunch-agent").locator('[data-lv-track="relaunch-agent"]').innerText()).includes("14 approved"), "row shows 30d track record");
+  check(await row(page, "relaunch-agent").locator('[data-lv-up-call="relaunch-agent"]').count() === 1, "row shows inline upgrade callout");
+  for (const id of LOCKED) {
+    check(await row(page, id).locator("[data-lv-up-call], [data-lv-down-call]").count() === 0, `${id}: locked row has no suggestions`);
+  }
+  await page.locator('[data-lv-filter="alerts"]').click();
+  check(await page.locator("[data-lv-row]").count() === 1 && await row(page, "relaunch-agent").count() === 1, "Upgrades & alerts filter narrows to relaunch-agent");
+  await page.locator('[data-lv-filter="all"]').click();
   await shot(page, "1280");
+  await act(page, upBanner.locator('[data-lv-apply-up="relaunch-agent"]'));
+  check(posts.length === 1 && posts[0].url === "/api/levels" && JSON.parse(posts[0].body).level === "allowed", "Apply upgrade posts level=allowed to /api/levels");
+  check(await checked(page, "relaunch-agent") === "allowed" && (await server(page)).global["relaunch-agent"] === "allowed", "relaunch-agent upgraded to Allowed");
+  check(await upBanner.count() === 0 && (await earnCard.innerText()).includes("Steady (30d)"), "upgrade banner clears and summary becomes Steady");
+  posts.length = 0;
 
   // locked rows: shown with their reason, every button disabled, refused by the server too
   for (const id of LOCKED) {
@@ -158,8 +178,14 @@ try {
   posts.length = 0;
   await keep.locator("[data-pm-did-undo]").click();
   await page.waitForSelector('.lvl-log-li.undone[data-lv-did="keep"]');
+  await idle(page);
   check(posts[0]?.url === "/api/pm" && JSON.parse(posts[0].body).action === "undo", `Undo posts to the PM endpoint: ${JSON.stringify(posts)}`);
   check(Boolean((await server(page)).did.find(e => e.kind === "keep").undone) && await keep.locator("[data-pm-did-undo]").count() === 0, "undone on the server and no second Undo");
+  check(await checked(page, "mark-keep") === "ask" && (await server(page)).global["mark-keep"] === "ask", "Undo auto-downgraded mark-keep to Ask first");
+  const downBanner = page.locator('[data-lv-down-banner="mark-keep"]');
+  check(await downBanner.count() === 1 && (await earnCard.innerText()).includes("1 auto-downgraded"), "downgrade banner and summary shown after Undo");
+  await act(page, downBanner.locator('[data-lv-reenable="mark-keep"]'));
+  check(await checked(page, "mark-keep") === "allowed" && await downBanner.count() === 0, "Re-enable Allowed recovers from downgrade");
   await scope(page, "product");
   await page.selectOption("#lvScopeId", "web");
   check(await page.locator("[data-lv-did]").count() === 1 && await page.locator('[data-lv-did="unit"]').count() === 1, "the log follows the scope");
@@ -205,7 +231,15 @@ try {
   const m = await open({ width: 390, height: 844 });
   await m.page.waitForSelector("[data-lv-row]"); await idle(m.page);
   check(await noScroll(m.page), "390: no horizontal scroll (global)");
+  await scope(m.page, "product");
+  await m.page.selectOption("#lvScopeId", "bk");
+  const mUp = m.page.locator('[data-lv-up-banner="rollback-release"]');
+  check(await mUp.count() === 1 && (await m.page.locator("[data-lv-earn-summary]").innerText()).includes("1 upgrade ready"), "390: product scope shows Earned autonomy upgrade suggestion");
+  check(await noScroll(m.page), "390: no horizontal scroll (earned autonomy)");
   await shot(m.page, "390");
+  await act(m.page, mUp.locator('[data-lv-apply-up="rollback-release"]'));
+  check((await server(m.page)).resolved.products.bk["rollback-release"].level === "allowed" && await mUp.count() === 0, "390: Apply upgrade updates product level to Allowed");
+  check(await noScroll(m.page), "390: no horizontal scroll after Apply upgrade");
   await scope(m.page, "project");
   await m.page.selectOption("#lvScopeId", "shop");
   await act(m.page, lvlBtn(m.page, "send-agent", "ask"));

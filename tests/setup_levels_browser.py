@@ -10,8 +10,22 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import serve, store
+from factory import levels, serve, store
 from tests.setup_autopilot_browser import iso, setup_temp_factory
+
+
+def _seed_approvals(action, count, now, *, product=None, target_prefix="t"):
+    """Seed `count` clean approved asks for `action` inside the 30-day window."""
+    for i in range(count):
+        at = now - timedelta(days=20) + timedelta(hours=i)
+        verdict, ask_id = levels.check_in(action, f"{target_prefix}-{i}", product=product, now=at,
+                                          title=f"Approve {action} {i}")
+        assert verdict == "ask", (action, verdict)
+        answers = store.read("answers.json", {})
+        answers[ask_id] = {"choice": "approve", "note": "", "at": iso(at + timedelta(minutes=5))}
+        store.write("answers.json", answers)
+        v2, _ = levels.check_in(action, f"{target_prefix}-{i}", product=product, now=at + timedelta(minutes=10))
+        assert v2 == "approved", (action, v2)
 
 
 def main():
@@ -24,6 +38,18 @@ def main():
     store.save_project(shop)
 
     now = datetime.now(timezone.utc)
+    levels.set_level("relaunch-agent", "ask", by="owner")
+    _seed_approvals("relaunch-agent", levels.EARNED_AUTONOMY["min_approved"], now, product="bk", target_prefix="rel")
+    # rollback-release is ask by default: 14 clean approvals on bk (used for 390px product accept) plus 1 decline on web
+    # so global shows only relaunch-agent as an upgrade suggestion and web starts with zero overrides.
+    _seed_approvals("rollback-release", levels.EARNED_AUTONOMY["min_approved"], now, product="bk", target_prefix="rb")
+    _, dec_id = levels.check_in("rollback-release", "rb-web-dec", product="web", now=now - timedelta(days=5),
+                                title="Approve rollback-release web")
+    answers = store.read("answers.json", {})
+    answers[dec_id] = {"choice": "notnow", "note": "", "at": iso(now - timedelta(days=5))}
+    store.write("answers.json", answers)
+    levels.check_in("rollback-release", "rb-web-dec", product="web", now=now - timedelta(days=4))
+
     at = iso(now - timedelta(hours=2))
     did = [{"rule": "keep", "kind": "keep", "target": "bk:launch1", "title": "Keep Fast search 2.0", "why": "Day 7 was green: 0 new errors.",
             "at": at, "verdictAt": at},
