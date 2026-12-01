@@ -2078,9 +2078,9 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=
         if effort.is_paused(target):
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
     title, brief = _agent_brief(kind, target, now, errors)
-    built = (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\" "
-            f"(if you decide not to launch it, run `factory pm declined {kind} {target} --why \"<one sentence>\"` "
-            f"so the slot is freed), give it this brief:\n{brief}\n{AGENT_END}")
+    built = (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\", "
+            f"or if you decide not to launch it, run `factory pm declined {kind} {target} --why \"<one sentence>\"` "
+            f"so the slot is freed. Otherwise give it this brief:\n{brief}\n{AGENT_END}")
     if dry:
         return {"kind": kind, "target": target, "text": built}
     if text is not None and text != built:
