@@ -623,10 +623,76 @@ def check_budgets(ctx):
     return out
 
 
-CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
+def check_relay(ctx):
+    """Undelivered relay items that could not be rerouted (dispatcher target or no live target)."""
+    try:
+        items = relay.load_outbox()
+    except Exception:
+        return []
+    dispatcher = config.get("assign.dispatcher")
+    try:
+        open_items = {it["id"]: it for it in store.inbox().get("items", []) if isinstance(it, dict) and "id" in it}
+    except Exception:
+        open_items = {}
+    out = []
+    by_id = {it["id"]: it for it in items if isinstance(it, dict) and "id" in it}
+    answers = store.read("answers.json", {})
+    for it in items:
+        if not isinstance(it, dict) or it.get("state") != "undelivered":
+            continue
+        if it.get("reroutedAt"):  # handed to the dispatcher: a finding only when that message never left either
+            sent = by_id.get(it.get("rerouteId")) or {}
+            if sent.get("state") not in ("failed", "stale") or not relay._is_current_answer(it, open_items, answers):
+                continue
+        tid = it.get("thread")
+        is_disp = bool(dispatcher and tid == dispatcher)
+        is_answer = it.get("kind") not in relay.MESSAGE_KINDS
+        item_id = relay._extract_item_id(it) if is_answer else None
+        open_item = open_items.get(item_id) if item_id else None
+        if not is_disp and not open_item:
+            continue
+        proj = (open_item or {}).get("project") or config.get("supervisor.project")
+        err = it.get("lastError") or "run ended without starting"
+        if is_disp:
+            title = f"dispatcher failed to open for {it.get('id')}"
+            ev = f"dispatcher thread {tid} failed without starting: {err}"
+        else:
+            title = f"answer {item_id} undelivered"
+            ev = f"outbox {it.get('id')} could not be delivered or rerouted: {err}"
+        act = {"kind": "escalate", **({"project": proj} if proj else {})}
+        out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
+    return out
+
+
+def check_develop_ci(ctx):
+    """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red."""
+    rel, now, out = ctx["release"], ctx["now"], []
+    qroot = rel.get("queue") or {}
+    for prod, cfg in sorted((rel.get("products") or {}).items()):
+        ps = (qroot.get("products") or {}).get(prod)
+        if not isinstance(cfg, dict) or cfg.get("mode") != "live" or not isinstance(ps, dict) or ps.get("error"):
+            continue
+        bci, tr = ps.get("base_ci") or {}, ps.get("train") or {}
+        if (bci.get("state") or tr.get("ci_state") or ("red" if tr.get("blocked") and tr.get("develop_agent") else None)) != "red":
+            continue
+        branch = queue._clean_gh_text(bci.get("branch") or queue.wanted_base(cfg), 80)
+        since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at") or qroot.get("at"))
+        red_24h = bool(since_dt and (now - since_dt) > timedelta(hours=24))
+        nothing = [e for e in (rel.get("queue_log") or []) if isinstance(e, dict) and e.get("product") == prod and e.get("repo_pr") == f"{prod}:develop-fix"
+                   and re.search(r"\bnothing\s+to\s+fix\b", str(e.get("note") or ""), re.I) and (eat := _parse(e.get("at")))
+                   and (eat >= since_dt if since_dt else (now - eat) <= timedelta(days=7)) and (snap_dt is None or snap_dt >= eat)]
+        if red_24h or nothing:
+            why = ([f"{branch} CI red >24h"] if red_24h else []) + ([f"develop-fix reported '{queue._clean_gh_text(nothing[-1].get('note'), 80)}'"] if nothing else [])
+            reason = queue._clean_gh_text(bci.get("reason") or tr.get("reason") or f"{branch} CI is red", 200)
+            out.append(finding(f"{prod}:develop-red", "crit", f"{prod}: {branch} CI stuck red",
+                               f"{'; '.join(why)}. {reason}", {"kind": "escalate", "project": cfg.get("project") or None}))
+    return out
+
+
+CHECKS = (("release", check_release), ("develop_ci", check_develop_ci), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
           ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage),
           ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions),
-          ("budgets", check_budgets))
+          ("budgets", check_budgets), ("relay", check_relay))
 
 
 # ---------- loading the facts the checks read ----------

@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, config, queue, release, sources, store
+from factory import cli, config, queue, release, sources, store, supervisor
 from factory.store import FactoryError
 
 
@@ -16,6 +16,14 @@ def run(*argv):
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = cli.main(["--json", *argv])
     return code, (json.loads(out.getvalue()) if code == 0 and out.getvalue().strip() else None), err.getvalue()
+
+
+def fake_base_ci(state="green", **extra):
+    def _stub(repo, branch):
+        res = {"state": state, "branch": branch, "failing": [], "reason": ""}
+        res.update(extra)
+        return res
+    return mock.patch.object(queue, "base_ci", side_effect=_stub)
 
 
 class QueueTest(unittest.TestCase):
@@ -120,7 +128,7 @@ class QueueTest(unittest.TestCase):
             }
         }
 
-        with mock.patch.object(sources, "gh_json", return_value=fake_graphql_resp) as mock_gh:
+        with mock.patch.object(sources, "gh_json", return_value=fake_graphql_resp):
             prs = queue.open_prs(product)
             self.assertEqual(len(prs), 2)
             self.assertEqual(prs[0]["number"], 2)
@@ -174,7 +182,19 @@ class QueueTest(unittest.TestCase):
         c = queue.classify(pr, product, False, {}, now)
         self.assertEqual(c["group"], "fix")
         self.assertEqual(c["status"], "red")
-        self.assertEqual(c["does"], "wait for Dependabot rebase")
+        self.assertEqual(c["does"], "failing CI: needs fix or close")
+
+        # Conflicting recent bot PR waits for Dependabot rebase
+        pr_conf = dict(pr, mergeable="CONFLICTING", failing_contexts=0)
+        c_conf = queue.classify(pr_conf, product, False, {}, now)
+        self.assertEqual(c_conf["status"], "conf")
+        self.assertEqual(c_conf["does"], "wait for Dependabot rebase")
+
+        # >30d failing or conflicting bot PR says stale: needs a new PR
+        pr_old = dict(pr, createdAt="2026-09-01T10:00:00Z", updatedAt="2026-09-01T10:00:00Z")
+        c_old = queue.classify(pr_old, product, False, {}, now)
+        self.assertEqual(c_old["status"], "stale")
+        self.assertEqual(c_old["does"], "stale: needs a new PR")
 
         # When develop is red
         c_dev_red = queue.classify(pr, product, True, {}, now)
@@ -355,36 +375,9 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(c["status"], "ready")
         self.assertEqual(c["does"], "merges on train day")
 
-    def test_dev_red_rule(self):
-        # < 5 bot PRs -> not dev_red
-        prs_under_5 = [
-            {"is_bot": True, "baseRefName": "develop", "failing_contexts": 1, "mergeable": "MERGEABLE"}
-            for _ in range(4)
-        ]
-        self.assertFalse(queue.dev_red(prs_under_5))
-
-        # 5 bot PRs, 4 failing (80% exactly) -> not > 80%, so False
-        prs_80 = [
-            {"is_bot": True, "baseRefName": "develop", "failing_contexts": 1, "mergeable": "MERGEABLE"}
-            for _ in range(4)
-        ] + [
-            {"is_bot": True, "baseRefName": "develop", "failing_contexts": 0, "mergeable": "MERGEABLE"}
-        ]
-        self.assertFalse(queue.dev_red(prs_80))
-
-        # 5 bot PRs, all 5 failing (100% > 80%) -> True
-        prs_100 = [
-            {"is_bot": True, "baseRefName": "develop", "failing_contexts": 1, "mergeable": "MERGEABLE"}
-            for _ in range(5)
-        ]
-        self.assertTrue(queue.dev_red(prs_100))
-
-        # Conflicting bot PR counts as failing
-        prs_conf = [
-            {"is_bot": True, "baseRefName": "develop", "failing_contexts": 0, "mergeable": "CONFLICTING"}
-            for _ in range(5)
-        ]
-        self.assertTrue(queue.dev_red(prs_conf))
+    def test_dev_red_heuristic_removed(self):
+        self.assertFalse(hasattr(queue, "dev_red"))
+        self.assertFalse(hasattr(queue, "eval_base_ci"))
 
     def test_train_scheduling_and_batches(self):
         # Mon-Thu layout:
@@ -517,7 +510,7 @@ class QueueTest(unittest.TestCase):
 
         def fake_gh(*args):
             # Fail for app, succeed for store
-            if any("app" in str(arg) for arg in args):
+            if any(str(arg) == "name=app" for arg in args):
                 raise Exception("API rate limit exceeded")
             return {
                 "data": {
@@ -669,6 +662,9 @@ class QueueActionTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        p = fake_base_ci()
+        p.start()
+        self.addCleanup(p.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["release", "product", "add", "c2e", "--repo", "o/r", "--flow", "pr", "--project", "c2e"])
 
@@ -731,6 +727,9 @@ class QueuePipeTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        p = fake_base_ci()
+        p.start()
+        self.addCleanup(p.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["release", "product", "add", "c2e", "--repo", "o/r", "--flow", "pr", "--project", "c2e"])
 
@@ -920,6 +919,9 @@ class QueueRaceTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        p = fake_base_ci()
+        p.start()
+        self.addCleanup(p.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["release", "product", "add", "c2e", "--repo", "o/r", "--flow", "pr", "--project", "c2e"])
 
@@ -931,7 +933,6 @@ class QueueRaceTest(unittest.TestCase):
         with mock.patch.object(queue, "open_prs", return_value=[pr]), \
              mock.patch.object(release, "unreleased_prs", return_value=([], "c0", [])):
             queue.queue(now=now)  # a snapshot exists
-            real_open = queue.open_prs
 
             def open_and_click(prod):
                 queue.record_queue_action("o/r#7", "hold")  # User clicks Hold while the run reads GitHub
@@ -948,6 +949,9 @@ class ReclassifyWeekTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        p = fake_base_ci()
+        p.start()
+        self.addCleanup(p.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["release", "product", "add", "c2e", "--repo", "o/r", "--flow", "pr", "--project", "c2e"])
 
@@ -983,10 +987,8 @@ def make_recheck_resp(
     labels=None,
     author="someone",
     head_sha="275b78e",
-    dev_rollup_state="SUCCESS",
     commit_author=...,
     commit_committer=...,
-    dev_ref=True,
 ):
     contexts = []
     if review_state:
@@ -1029,14 +1031,6 @@ def make_recheck_resp(
             },
         }
     }
-    if dev_ref:
-        repo_dict["ref"] = {
-            "target": {
-                "statusCheckRollup": {
-                    "state": dev_rollup_state,
-                }
-            }
-        }
     return {
         "data": {
             "repository": repo_dict
@@ -1050,6 +1044,9 @@ class QueueTodayAndRecheckTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        p = fake_base_ci()
+        p.start()
+        self.addCleanup(p.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["release", "product", "add", "c2e", "--repo", "o/r", "--flow", "release-branch", "--project", "c2e"])
             cli.main(["release", "product", "add", "factory", "--repo", "o/factory", "--flow", "factory", "--project", "fac"])
@@ -1497,11 +1494,12 @@ class QueueTodayAndRecheckTest(unittest.TestCase):
         }
         release.save_release(data)
         mon = datetime(2026, 11, 9, 10, 0, tzinfo=timezone.utc)
-        resp = make_recheck_resp(title="fix: small bug", dev_rollup_state="FAILURE", head_sha="sha-dev-red")
-        with mock.patch.object(sources, "gh_json", return_value=resp):
+        resp = make_recheck_resp(title="fix: small bug", head_sha="sha-dev-red")
+        with mock.patch.object(sources, "gh_json", return_value=resp), \
+             fake_base_ci("red", failing=["ci"], reason="ci failing on bad1111"):
             ok, reason, sha = queue.recheck("o/r#10", now=mon)
             self.assertFalse(ok)
-            self.assertEqual(reason, "develop CI not green: FAILURE")
+            self.assertEqual(reason, "develop CI is red: ci failing on bad1111")
             self.assertEqual(sha, "sha-dev-red")
 
     def test_recheck_not_on_list_refused(self):
@@ -1707,6 +1705,9 @@ class DevelopQueueReviewRound2Test(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        p = fake_base_ci()
+        p.start()
+        self.addCleanup(p.stop)
         with contextlib.redirect_stdout(io.StringIO()):
             cli.main(["release", "product", "add", "c2e", "--repo", "o/r", "--flow", "release-branch", "--project", "c2e"])
             cli.main(["release", "product", "set", "c2e", "--mode", "live", "--thread", "t-c2e"])
@@ -1889,45 +1890,24 @@ class DevelopQueueReviewRound2Test(unittest.TestCase):
             ok, reason, sha = queue.recheck("o/r#10", now=self.mon)
             self.assertTrue(ok)
 
-    # 4. develop must be green: PENDING, missing ref or empty state
-    def test_recheck_develop_pending_refused(self):
+    # 4. develop must be green: unknown base_ci is refused
+    def test_recheck_develop_unknown_refused(self):
         data = release.release()
         data["queue"] = {
             "at": "2026-11-09T08:00:00Z",
             "products": {"c2e": {"at": "2026-11-09T08:00:00Z", "prs": [], "train": {"days": [[{"number": 10, "title": "fix: bug", "kind": "fix"}]]}}},
         }
         release.save_release(data)
-        resp = make_recheck_resp(title="fix: bug", dev_rollup_state="PENDING")
-        with mock.patch.object(sources, "gh_json", return_value=resp):
+        resp = make_recheck_resp(title="fix: bug")
+        with mock.patch.object(sources, "gh_json", return_value=resp), \
+             fake_base_ci("unknown", detail="no finished push checks", reason="develop CI not read (no finished push checks)"):
             ok, reason, sha = queue.recheck("o/r#10", now=self.mon)
             self.assertFalse(ok)
-            self.assertEqual(reason, "develop CI not green: PENDING")
-
-    def test_recheck_develop_missing_ref_refused(self):
-        data = release.release()
-        data["queue"] = {
-            "at": "2026-11-09T08:00:00Z",
-            "products": {"c2e": {"at": "2026-11-09T08:00:00Z", "prs": [], "train": {"days": [[{"number": 10, "title": "fix: bug", "kind": "fix"}]]}}},
-        }
-        release.save_release(data)
-        resp = make_recheck_resp(title="fix: bug", dev_ref=False)
-        with mock.patch.object(sources, "gh_json", return_value=resp):
+            self.assertEqual(reason, "develop CI not read (no finished push checks)")
+        with mock.patch.object(sources, "gh_json", return_value=resp), fake_base_ci("green", unsettled=True):
             ok, reason, sha = queue.recheck("o/r#10", now=self.mon)
             self.assertFalse(ok)
-            self.assertEqual(reason, "develop CI not green: missing ref")
-
-    def test_recheck_develop_empty_state_refused(self):
-        data = release.release()
-        data["queue"] = {
-            "at": "2026-11-09T08:00:00Z",
-            "products": {"c2e": {"at": "2026-11-09T08:00:00Z", "prs": [], "train": {"days": [[{"number": 10, "title": "fix: bug", "kind": "fix"}]]}}},
-        }
-        release.save_release(data)
-        resp = make_recheck_resp(title="fix: bug", dev_rollup_state=None)
-        with mock.patch.object(sources, "gh_json", return_value=resp):
-            ok, reason, sha = queue.recheck("o/r#10", now=self.mon)
-            self.assertFalse(ok)
-            self.assertEqual(reason, "develop CI not green: empty")
+            self.assertIn("no verdict on its newest commit yet", reason)
 
     # 5. Agent cap (spec: at most 3 a day per product including develop-fix; Send agent counts)
     def test_agent_cap_3_sent_returns_empty(self):
@@ -2273,3 +2253,695 @@ class DevelopQueueReviewRound2Test(unittest.TestCase):
         with mock.patch.object(sources, "gh_json", side_effect=make_gh(open_ctx=open_resp("alice", target_url=None))):
             prs = queue.open_prs({"repo": "o/other"})
             self.assertEqual(prs[0]["review_state"], "SUCCESS")
+
+
+_FAKE_GH_SCRIPT = """#!/usr/bin/env python3
+import json
+import os
+import sys
+
+log_path = os.environ.get("FAKE_GH_LOG")
+if log_path:
+    with open(log_path, "a", encoding="utf-8") as f:
+        f.write(json.dumps(sys.argv[1:]) + "\\n")
+
+fixture_path = os.environ["FAKE_GH_FIXTURE"]
+with open(fixture_path, encoding="utf-8") as f:
+    cfg = json.load(f)
+
+args = sys.argv[1:]
+if args[:2] == ["api", "graphql"]:
+    params = {}
+    i = 2
+    while i < len(args):
+        if args[i] in ("-f", "-F") and i + 1 < len(args):
+            k, _, v = args[i + 1].partition("=")
+            params[k] = v
+            i += 2
+        else:
+            i += 1
+    key = "recheck" if "number" in params else "open_prs"
+    entry = cfg.get(key)
+    if entry is None:
+        entry = cfg.get("graphql")
+    if isinstance(entry, dict) and entry.get("_exit"):
+        sys.stderr.write(entry.get("_stderr", "gh failed\\n"))
+        sys.exit(entry["_exit"])
+    print(json.dumps(entry))
+    sys.exit(0)
+
+if args and args[0] == "api":
+    path, params, has_jq = None, {}, False
+    i = 1
+    while i < len(args):
+        if args[i] in ("-f", "-F") and i + 1 < len(args):
+            k, _, v = args[i + 1].partition("=")
+            params[k] = v
+            i += 2
+        elif args[i] in ("-X", "--jq") and i + 1 < len(args):
+            has_jq = has_jq or args[i] == "--jq"
+            i += 2
+        elif not args[i].startswith("-") and path is None:
+            path = args[i]
+            i += 1
+        else:
+            i += 1
+    entry = cfg.get("rest", {}).get(path)
+    if isinstance(entry, dict) and entry.get("_exit"):
+        sys.stderr.write(entry.get("_stderr", "gh failed\\n"))
+        sys.exit(entry["_exit"])
+    if has_jq and isinstance(entry, dict) and "workflow_runs" in entry:
+        keys = ("id", "workflow_id", "name", "path", "head_sha", "status", "conclusion", "created_at", "html_url")
+        runs = []
+        for r in entry["workflow_runs"]:
+            if params.get("event") and r.get("event", "push") != params["event"]:
+                continue
+            if params.get("branch") and r.get("head_branch") and r["head_branch"] != params["branch"]:
+                continue
+            runs.append({k: r.get(k) for k in keys})
+        entry = {"workflow_runs": runs}
+    print(json.dumps(entry if entry is not None else {}))
+    sys.exit(0)
+
+sys.stderr.write(f"unexpected gh call: {args!r}\\n")
+sys.exit(1)
+"""
+
+
+def _wf_run(rid, wf_id=1, name="CI", path=".github/workflows/ci.yml", sha="dev1111",
+            status="completed", conclusion="success", created_at="2026-11-09T07:00:00Z",
+            html_url=None, repo="acme/app", **extra):
+    run = {
+        "id": rid,
+        "workflow_id": wf_id,
+        "name": name,
+        "path": path,
+        "head_sha": sha,
+        "status": status,
+        "conclusion": conclusion,
+        "created_at": created_at,
+        "html_url": f"https://github.com/{repo}/actions/runs/{rid}" if html_url is None else html_url,
+    }
+    run.update(extra)
+    return run
+
+
+class RealDevelopCITest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+
+        self.bin_dir = os.path.join(self.tmp.name, "fake-bin")
+        os.makedirs(self.bin_dir, exist_ok=True)
+        gh_path = os.path.join(self.bin_dir, "gh")
+        with open(gh_path, "w", encoding="utf-8") as f:
+            f.write(_FAKE_GH_SCRIPT)
+        os.chmod(gh_path, 0o755)
+
+        self.fixture_path = os.path.join(self.tmp.name, "gh_fixture.json")
+        self.log_path = os.path.join(self.tmp.name, "gh_calls.log")
+        self.old_path = os.environ.get("PATH", "")
+        os.environ["PATH"] = self.bin_dir + os.pathsep + self.old_path
+        os.environ["FAKE_GH_FIXTURE"] = self.fixture_path
+        os.environ["FAKE_GH_LOG"] = self.log_path
+        self.addCleanup(lambda: os.environ.__setitem__("PATH", self.old_path))
+        self.addCleanup(os.environ.pop, "FAKE_GH_FIXTURE", None)
+        self.addCleanup(os.environ.pop, "FAKE_GH_LOG", None)
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "app"])
+            cli.main(["release", "product", "set", "app", "--mode", "live", "--thread", "t-app"])
+        self.mon = datetime(2026, 11, 9, 8, 0, tzinfo=timezone.utc)
+
+    def _write_gh(self, cfg):
+        if os.path.exists(self.log_path):
+            os.remove(self.log_path)
+        with open(self.fixture_path, "w", encoding="utf-8") as f:
+            json.dump(cfg, f)
+
+    def _gh_calls(self):
+        if not os.path.exists(self.log_path):
+            return []
+        with open(self.log_path, encoding="utf-8") as f:
+            return [json.loads(line) for line in f if line.strip()]
+
+    def _rest(self, repo="acme/app", branch="develop", runs=None, statuses=None, sha="head111",
+              runs_err=None, status_err=None):
+        runs_entry = runs_err if runs_err is not None else {"workflow_runs": runs if runs is not None else []}
+        st_entry = status_err if status_err is not None else {"sha": sha, "statuses": statuses if statuses is not None else []}
+        return {
+            f"repos/{repo}/actions/runs": runs_entry,
+            f"repos/{repo}/commits/{branch}/status": st_entry,
+        }
+
+    def _pr_node(self, number, title, base="develop", author="alice", mergeable="MERGEABLE",
+                 ci_conc="SUCCESS", review="SUCCESS", created="2026-11-01T10:00:00Z", updated="2026-11-01T10:00:00Z"):
+        contexts = [{"__typename": "CheckRun", "name": "test", "conclusion": ci_conc}]
+        if review:
+            contexts.append({"__typename": "StatusContext", "context": "factory/review", "state": review})
+        return {
+            "number": number,
+            "title": title,
+            "baseRefName": base,
+            "headRefName": f"branch-{number}",
+            "headRefOid": f"head-{number}",
+            "isDraft": False,
+            "mergeable": mergeable,
+            "createdAt": created,
+            "updatedAt": updated,
+            "author": {"login": author},
+            "labels": {"nodes": []},
+            "commits": {"nodes": [{"commit": {"oid": f"head-{number}", "statusCheckRollup": {"contexts": {"nodes": contexts}}}}]},
+        }
+
+    def _open_resp(self, prs=None, errors=None):
+        resp = {
+            "data": {
+                "repository": {
+                    "pullRequests": {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": prs or []},
+                }
+            }
+        }
+        if errors:
+            resp["errors"] = errors
+        return resp
+
+    def test_blocker1_failing_commit_status_with_passing_push_workflow(self):
+        self._write_gh({
+            "rest": self._rest(
+                runs=[_wf_run(1, wf_id=10, name="lint", conclusion="success")],
+                statuses=[{"context": "circleci/test", "state": "failure", "target_url": "https://circleci.com/gh/acme/app/42"}],
+                sha="dev9999",
+            )
+        })
+        res = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res["state"], "red")
+        self.assertEqual(res["failing"], ["circleci/test"])
+        self.assertEqual(res["commit"], "dev9999")
+        self.assertTrue(res["commit_url"].startswith("https://github.com/acme/app/commit/"))  # never the site the status names
+
+    def test_blocker2_startup_failure_is_red(self):
+        self._write_gh({
+            "rest": self._rest(
+                runs=[
+                    _wf_run(11, wf_id=10, name="lint", conclusion="success", sha="dev1111"),
+                    _wf_run(12, wf_id=20, name="broken-yaml", conclusion="startup_failure", sha="dev1111"),
+                ],
+            )
+        })
+        res = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res["state"], "red")
+        self.assertEqual(res["failing"], ["broken-yaml"])
+
+    def test_blocker3_two_workflows_same_name(self):
+        self._write_gh({
+            "rest": self._rest(
+                runs=[
+                    _wf_run(21, wf_id=101, name="CI", path=".github/workflows/ci-unit.yml",
+                            conclusion="failure", sha="bad1111", created_at="2026-11-09T06:00:00Z"),
+                    _wf_run(22, wf_id=102, name="CI", path=".github/workflows/ci-lint.yml",
+                            conclusion="success", sha="ok2222", created_at="2026-11-09T07:00:00Z"),
+                ],
+            )
+        })
+        res = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res["state"], "red")
+        self.assertEqual(res["failing"], ["CI"])
+        self.assertEqual(res["commit"], "bad1111")
+
+    def test_blocker4_statuses_only(self):
+        # Success status with no push workflows -> green
+        self._write_gh({
+            "rest": self._rest(runs=[], statuses=[{"context": "host/build", "state": "success"}], sha="st11111")
+        })
+        res = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res["state"], "green")
+        self.assertEqual(res["commit"], "st11111")
+
+        # Pending status only -> unknown
+        self._write_gh({
+            "rest": self._rest(runs=[], statuses=[{"context": "host/build", "state": "pending"}], sha="st22222")
+        })
+        self.assertEqual(queue.base_ci("acme/app", "develop")["state"], "unknown")
+
+        # Error status -> red
+        self._write_gh({
+            "rest": self._rest(runs=[], statuses=[{"context": "host/build", "state": "error"}], sha="st33333")
+        })
+        res_err = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res_err["state"], "red")
+        self.assertEqual(res_err["failing"], ["host/build"])
+
+    def test_blocker4_cancelled_over_older_green_is_green(self):
+        for conc in ("cancelled", "skipped", "neutral", "stale"):
+            with self.subTest(conclusion=conc):
+                self._write_gh({
+                    "rest": self._rest(runs=[
+                        _wf_run(32, wf_id=1, name="CI", conclusion=conc, sha="can1111", created_at="2026-11-09T07:20:00Z"),
+                        _wf_run(31, wf_id=1, name="CI", conclusion="success", sha="ok22222", created_at="2026-11-09T07:00:00Z"),
+                    ])
+                })
+                res = queue.base_ci("acme/app", "develop")
+                self.assertEqual(res["state"], "green")
+                self.assertEqual(res["commit"], "ok22222")
+
+        # Cancelled alone with no older verdict -> unknown, not red
+        self._write_gh({
+            "rest": self._rest(runs=[_wf_run(33, wf_id=1, name="CI", conclusion="cancelled", sha="can0000")])
+        })
+        res_only = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res_only["state"], "unknown")
+
+    def test_blocker5_in_progress_over_older_failure_is_red(self):
+        # Same workflow: newer in_progress does not hide older failure
+        self._write_gh({
+            "rest": self._rest(runs=[
+                _wf_run(42, wf_id=1, name="pytest", status="in_progress", conclusion=None, sha="run0000", created_at="2026-11-09T07:30:00Z"),
+                _wf_run(41, wf_id=1, name="pytest", status="completed", conclusion="failure", sha="bad1111", created_at="2026-11-09T07:00:00Z"),
+            ])
+        })
+        res = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res["state"], "red")
+        self.assertEqual(res["commit"], "bad1111")
+        self.assertEqual(res["failing"], ["pytest"])
+
+        # One workflow failed on head, another still running -> red
+        self._write_gh({
+            "rest": self._rest(runs=[
+                _wf_run(43, wf_id=1, name="pytest", status="completed", conclusion="failure", sha="bad1111", created_at="2026-11-09T07:00:00Z"),
+                _wf_run(44, wf_id=2, name="e2e", status="in_progress", conclusion=None, sha="bad1111", created_at="2026-11-09T07:05:00Z"),
+                _wf_run(40, wf_id=2, name="e2e", status="completed", conclusion="success", sha="ok00000", created_at="2026-11-09T06:00:00Z"),
+            ])
+        })
+        res2 = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res2["state"], "red")
+        self.assertEqual(res2["failing"], ["pytest"])
+
+        # In progress over older green -> green
+        self._write_gh({
+            "rest": self._rest(runs=[
+                _wf_run(45, wf_id=1, name="pytest", status="in_progress", conclusion=None, sha="run0000", created_at="2026-11-09T07:30:00Z"),
+                _wf_run(44, wf_id=1, name="pytest", status="completed", conclusion="success", sha="ok11111", created_at="2026-11-09T07:00:00Z"),
+            ])
+        })
+        res3 = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res3["state"], "green")
+        self.assertEqual(res3["commit"], "ok11111")
+
+    def test_unsettled_while_the_head_commit_has_no_verdict(self):
+        ok = _wf_run(40, wf_id=1, name="pytest", status="completed", conclusion="success", sha="old0000", created_at="2026-11-09T06:00:00Z")
+        head = lambda i, status, conclusion, at: _wf_run(i, wf_id=1, name="pytest", status=status, conclusion=conclusion, sha="head111", created_at=at)
+        cases = [
+            ([head(41, "in_progress", None, "2026-11-09T07:00:00Z"), ok], None, True),
+            ([head(41, "completed", "cancelled", "2026-11-09T07:00:00Z"), ok], None, True),
+            ([head(42, "completed", "success", "2026-11-09T07:10:00Z"), head(41, "completed", "cancelled", "2026-11-09T07:00:00Z")], None, False),
+            ([head(41, "completed", "success", "2026-11-09T07:00:00Z")], [{"context": "host", "state": "pending"}], True),
+            ([ok], None, False),  # nothing ran on the head: path filters
+        ]
+        for runs, statuses, want in cases:
+            self._write_gh({"rest": self._rest(runs=runs, statuses=statuses)})
+            res = queue.base_ci("acme/app", "develop")
+            self.assertEqual((res["state"], res["unsettled"]), ("green", want), runs)
+
+    def test_blocker5_path_filtered_green_does_not_hide_other_workflow_failure(self):
+        self._write_gh({
+            "rest": self._rest(runs=[
+                _wf_run(52, wf_id=2, name="docs-lint", conclusion="success", sha="doc2222", created_at="2026-11-09T07:30:00Z"),
+                _wf_run(51, wf_id=1, name="pytest", conclusion="failure", sha="bad1111", created_at="2026-11-09T07:00:00Z"),
+            ])
+        })
+        res = queue.base_ci("acme/app", "develop")
+        self.assertEqual(res["state"], "red")
+        self.assertEqual(res["failing"], ["pytest"])
+        self.assertEqual(res["commit"], "bad1111")
+
+    def test_green_develop_with_36_failing_bot_prs_is_not_red(self):
+        bot_prs = [
+            self._pr_node(
+                200 + i,
+                f"chore(deps): bump pkg-{i} from 1.0.0 to 1.0.1",
+                author="dependabot[bot]",
+                mergeable="CONFLICTING" if i % 2 == 0 else "MERGEABLE",
+                ci_conc="FAILURE",
+                review=None,
+                created="2026-08-01T10:00:00Z",
+                updated="2026-08-01T10:00:00Z",
+            )
+            for i in range(36)
+        ]
+        ready_pr = self._pr_node(101, "fix: real bug ready to ship", author="alice", ci_conc="SUCCESS", review="SUCCESS")
+        self._write_gh({
+            "open_prs": self._open_resp(bot_prs + [ready_pr]),
+            "rest": self._rest(runs=[_wf_run(1, wf_id=1, name="test", conclusion="success", sha="dev1111")]),
+        })
+
+        snap, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app_snap = snap["products"]["app"]
+        self.assertFalse(app_snap["train"].get("blocked"), app_snap["train"])
+        self.assertEqual(app_snap["train"]["days"][0][0]["number"], 101)
+        self.assertEqual(app_snap["base_ci"]["state"], "green")
+        bot_row = next(p for p in app_snap["prs"] if p["number"] == 200)
+        self.assertEqual(bot_row["classification"]["does"], "stale: needs a new PR")
+        self.assertEqual(bot_row["classification"]["status"], "stale")
+        self.assertEqual(queue.today("app", now=self.mon)["pending_actions"], [])
+        self.assertEqual(len(self._gh_calls()), 3)  # 1 open_prs + 2 base_ci REST calls
+
+        recent_fail = self._pr_node(301, "chore(deps): bump a from 1.0.0 to 1.0.1", author="dependabot[bot]",
+                                    mergeable="MERGEABLE", ci_conc="FAILURE", review=None,
+                                    created="2026-11-01T10:00:00Z", updated="2026-11-01T10:00:00Z")
+        recent_conf = self._pr_node(302, "chore(deps): bump b from 1.0.0 to 1.0.1", author="dependabot[bot]",
+                                    mergeable="CONFLICTING", ci_conc="SUCCESS", review=None,
+                                    created="2026-11-01T10:00:00Z", updated="2026-11-01T10:00:00Z")
+        self._write_gh({
+            "open_prs": self._open_resp([recent_fail, recent_conf]),
+            "rest": self._rest(runs=[_wf_run(2, wf_id=1, name="test", conclusion="success", sha="dev1111")]),
+        })
+        snap_recent, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        by_num = {p["number"]: p["classification"] for p in snap_recent["products"]["app"]["prs"]}
+        self.assertEqual(by_num[301]["status"], "red")
+        self.assertEqual(by_num[301]["does"], "failing CI: needs fix or close")
+        self.assertEqual(by_num[302]["status"], "conf")
+        self.assertEqual(by_num[302]["does"], "wait for Dependabot rebase")
+
+    def test_since_over_three_failures_and_recheck(self):
+        runs = [
+            _wf_run(13, wf_id=1, name="pytest", conclusion="failure", sha="bad3333",
+                    created_at="2026-11-09T06:00:00Z", html_url="https://github.com/acme/app/actions/runs/13"),
+            _wf_run(12, wf_id=1, name="pytest", conclusion="timed_out", sha="bad2222",
+                    created_at="2026-11-08T12:00:00Z", html_url="https://github.com/acme/app/actions/runs/12"),
+            _wf_run(11, wf_id=1, name="pytest", conclusion="failure", sha="bad1111",
+                    created_at="2026-11-08T05:00:00Z", html_url="https://github.com/acme/app/actions/runs/11"),
+            _wf_run(10, wf_id=1, name="pytest", conclusion="success", sha="ok00000",
+                    created_at="2026-11-07T04:00:00Z", html_url="https://github.com/acme/app/actions/runs/10"),
+        ]
+        ready_pr = self._pr_node(101, "fix: ready", author="alice")
+        recheck_resp = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "number": 101, "title": "fix: ready", "state": "OPEN", "baseRefName": "develop",
+                        "headRefOid": "head-101", "isDraft": False, "mergeable": "MERGEABLE",
+                        "author": {"login": "alice"}, "labels": {"nodes": []},
+                        "commits": {"nodes": [{"commit": {
+                            "oid": "head-101", "author": {"user": {"login": "alice"}},
+                            "committer": {"user": {"login": "alice"}, "email": "a@example.com"},
+                            "signature": {"isValid": False},
+                            "statusCheckRollup": {"state": "SUCCESS", "contexts": {"nodes": [
+                                {"__typename": "StatusContext", "context": "factory/review", "state": "SUCCESS", "creator": {"login": "alice"}}
+                            ]}},
+                        }}]},
+                    },
+                }
+            }
+        }
+        self._write_gh({
+            "open_prs": self._open_resp([ready_pr]),
+            "recheck": recheck_resp,
+            "rest": self._rest(runs=runs),
+        })
+
+        snap, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app = snap["products"]["app"]
+        self.assertEqual(app["base_ci"]["state"], "red")
+        self.assertEqual(app["base_ci"]["commit"], "bad3333")
+        self.assertEqual(app["base_ci"]["commit_url"], "https://github.com/acme/app/actions/runs/13")
+        self.assertEqual(app["base_ci"]["since_commit"], "bad1111")
+        self.assertEqual(app["base_ci"]["since_at"], "2026-11-08T05:00:00Z")
+        self.assertEqual(app["base_ci"]["since_url"], "https://github.com/acme/app/actions/runs/11")
+        self.assertFalse(app["base_ci"]["since_at_least"])
+        self.assertEqual(app["base_ci"]["failing"], ["pytest"])
+        self.assertTrue(app["train"]["blocked"])
+        self.assertEqual(app["train"]["ci_state"], "red")
+        self.assertTrue(app["train"]["develop_agent"])
+        self.assertNotIn("since at least", app["train"]["reason"])
+        for needle in ("pytest", "bad3333", "since 2026-11-08 05:00 UTC on bad1111", "https://github.com/acme/app/actions/runs/13"):
+            self.assertIn(needle, app["train"]["reason"])
+
+        td = queue.today("app", now=self.mon)
+        self.assertEqual(td["merge"], [])
+        self.assertEqual(len(td["agents"]), 1)
+        self.assertEqual(td["agents"][0]["job"], "develop-fix")
+        self.assertIn("https://github.com/acme/app/actions/runs/13", td["agents"][0]["reason"])
+        msg = release.queue_message("app", td, now=self.mon)
+        self.assertIn("develop-fix: pytest failing on bad3333", msg)
+
+        d = release.release()
+        d["queue"]["products"]["app"]["train"] = {"blocked": False, "days": [[{"number": 101, "title": "fix: ready", "kind": "fix"}], [], [], []]}
+        release.save_release(d)
+        ok, reason, _ = queue.recheck("acme/app#101", now=self.mon)
+        self.assertFalse(ok)
+        self.assertIn("develop CI is red: pytest failing on bad3333", reason)
+
+        # Without an earlier green in the read -> since_at_least=True
+        self._write_gh({"rest": self._rest(runs=runs[:3])})
+        res_end = queue.base_ci("acme/app", "develop")
+        self.assertTrue(res_end["since_at_least"])
+        self.assertIn("since at least 2026-11-08 05:00 UTC on bad1111", res_end["reason"])
+
+    def test_nothing_at_all_is_unknown(self):
+        self._write_gh({
+            "open_prs": self._open_resp([self._pr_node(101, "fix: ready")]),
+            "rest": self._rest(runs=[], statuses=[]),
+        })
+        snap, text = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app = snap["products"]["app"]
+        self.assertEqual(app["base_ci"]["state"], "unknown")
+        self.assertEqual(app["base_ci"]["detail"], "no finished push checks")
+        self.assertTrue(app["train"]["blocked"])
+        self.assertEqual(app["train"]["ci_state"], "unknown")
+        self.assertFalse(app["train"]["develop_agent"])
+        self.assertEqual(app["train"]["days"], [[], [], [], []])
+        self.assertIn("UNKNOWN", text)
+        td = queue.today("app", now=self.mon)
+        self.assertEqual(td["merge"], [])
+        self.assertEqual(td["agents"], [])
+
+    def test_either_call_failing_is_unknown_and_isolated_from_open_prs(self):
+        pr = self._pr_node(101, "fix: ready")
+        # 1. actions/runs fails -> unknown, PR list still populated
+        self._write_gh({
+            "open_prs": self._open_resp([pr]),
+            "rest": self._rest(runs_err={"_exit": 1, "_stderr": "runs timeout"}),
+        })
+        snap1, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app1 = snap1["products"]["app"]
+        self.assertIsNone(app1["error"])
+        self.assertEqual(len(app1["prs"]), 1)
+        self.assertEqual(app1["base_ci"]["state"], "unknown")
+        self.assertIn("runs timeout", app1["base_ci"]["reason"])
+        self.assertFalse(app1["train"]["develop_agent"])
+
+        # 2. commits/{branch}/status fails even when actions/runs passed -> unknown, PR list still populated
+        self._write_gh({
+            "open_prs": self._open_resp([pr]),
+            "rest": self._rest(
+                runs=[_wf_run(1, wf_id=1, name="CI", conclusion="success")],
+                status_err={"_exit": 1, "_stderr": "status 502"},
+            ),
+        })
+        snap2, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app2 = snap2["products"]["app"]
+        self.assertIsNone(app2["error"])
+        self.assertEqual(len(app2["prs"]), 1)
+        self.assertEqual(app2["base_ci"]["state"], "unknown")
+        self.assertIn("status 502", app2["base_ci"]["reason"])
+
+        # 3. open_prs fails -> error recorded, base_ci not written or called
+        self._write_gh({
+            "open_prs": {"errors": [{"message": "graphql down"}]},
+            "rest": self._rest(runs=[_wf_run(1, wf_id=1, name="CI", conclusion="success")]),
+        })
+        snap3, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app3 = snap3["products"]["app"]
+        self.assertIn("graphql down", app3["error"])
+        self.assertNotIn("base_ci", app3)
+        self.assertEqual(len(self._gh_calls()), 1)
+
+    def test_scheduled_run_never_asked_for_gh_args(self):
+        self._write_gh({
+            "open_prs": self._open_resp([self._pr_node(103, "fix: ok")]),
+            "rest": self._rest(runs=[
+                _wf_run(1, wf_id=90, name="Nightly", conclusion="failure", event="schedule"),
+                _wf_run(2, wf_id=91, name="Manual", conclusion="failure", event="workflow_dispatch"),
+                _wf_run(3, wf_id=92, name="Dependabot", conclusion="failure", event="dynamic"),
+                _wf_run(4, wf_id=10, name="CI", conclusion="success", sha="dev3333", event="push"),
+            ]),
+        })
+        snap, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        app = snap["products"]["app"]
+        self.assertEqual(app["base_ci"]["state"], "green")
+        self.assertEqual(app["base_ci"]["commit"], "dev3333")
+        self.assertEqual(app["train"]["days"][0][0]["number"], 103)
+
+        calls = self._gh_calls()
+        runs_call = next(c for c in calls if "repos/acme/app/actions/runs" in c)
+        self.assertEqual(
+            runs_call,
+            ["api", "-X", "GET", "repos/acme/app/actions/runs", "-f", "branch=develop", "-f", "event=push", "-f", "per_page=100", "--jq", queue._RUNS_JQ],
+        )
+
+    def test_product_with_base_main(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.main(["release", "product", "add", "core", "--repo", "acme/core", "--flow", "pr", "--base", "main", "--project", "core"])
+            cli.main(["release", "product", "set", "core", "--mode", "live", "--thread", "t-core"])
+        pr = self._pr_node(77, "fix: main fix", base="main", author="alice")
+        self._write_gh({
+            "open_prs": self._open_resp([pr]),
+            "rest": self._rest("acme/core", "main", runs=[_wf_run(1, wf_id=1, name="test", conclusion="success", sha="main111", repo="acme/core")]),
+        })
+        snap, _ = queue.queue(product="core", now=self.mon, dev_by_product={"core": []})
+        core = snap["products"]["core"]
+        self.assertEqual(core["base_ci"]["branch"], "main")
+        self.assertEqual(core["base_ci"]["state"], "green")
+        self.assertEqual(core["train"]["days"][0][0]["number"], 77)
+        calls = self._gh_calls()
+        self.assertTrue(any("branch=main" in c for c in calls))
+        self.assertTrue(any("repos/acme/core/commits/main/status" in c for c in calls))
+
+        recheck_red = {
+            "data": {
+                "repository": {
+                    "pullRequest": {
+                        "number": 77, "title": "fix: main fix", "state": "OPEN", "baseRefName": "main",
+                        "headRefOid": "head-77", "isDraft": False, "mergeable": "MERGEABLE",
+                        "author": {"login": "alice"}, "labels": {"nodes": []},
+                        "commits": {"nodes": [{"commit": {
+                            "oid": "head-77", "author": {"user": {"login": "alice"}},
+                            "committer": {"user": {"login": "alice"}, "email": "a@example.com"},
+                            "signature": {"isValid": False},
+                            "statusCheckRollup": {"state": "SUCCESS", "contexts": {"nodes": [
+                                {"__typename": "StatusContext", "context": "factory/review", "state": "SUCCESS", "creator": {"login": "alice"}}
+                            ]}},
+                        }}]},
+                    },
+                }
+            }
+        }
+        self._write_gh({
+            "recheck": recheck_red,
+            "rest": self._rest("acme/core", "main", runs=[_wf_run(2, wf_id=1, name="build", conclusion="failure", sha="main222", repo="acme/core")]),
+        })
+        ok, reason, _ = queue.recheck("acme/core#77", now=self.mon)
+        self.assertFalse(ok)
+        self.assertIn("main CI is red: build failing on main222", reason)
+
+    def test_reclassify_error_missing_base_ci_and_old_blocked_snapshot(self):
+        pr = self._pr_node(101, "fix: ready", author="alice")
+        raw_pr = {"number": 101, "title": "fix: ready", "baseRefName": "develop", "headRefName": "b",
+                  "is_bot": False, "mergeable": "MERGEABLE", "failing_contexts": 0, "review_state": "SUCCESS",
+                  "createdAt": "2026-11-01T10:00:00Z", "updatedAt": "2026-11-01T10:00:00Z"}
+        rel = release.release()
+        rel["queue"] = {
+            "at": "2026-11-09T08:00:00Z",
+            "products": {
+                "app": {
+                    "at": "2026-11-09T08:00:00Z",
+                    "prs": [raw_pr],
+                    "train": {"blocked": True, "develop_agent": True, "reason": "develop is red: 5+ bot PRs with >80% failing", "days": [[], [], [], []], "left": 0},
+                    "error": None,
+                }
+            },
+        }
+        release.save_release(rel)
+
+        # Old snapshot blocked by old rule without base_ci -> unknown until next refresh
+        res = queue.reclassify("app", now=self.mon)
+        self.assertEqual(res["base_ci"]["state"], "unknown")
+        self.assertTrue(res["train"]["blocked"])
+        self.assertEqual(res["train"]["ci_state"], "unknown")
+        self.assertFalse(res["train"]["develop_agent"])
+
+        # Snapshot with error -> untouched, never writes made-up green base_ci
+        rel2 = release.release()
+        rel2["queue"]["products"]["app"] = {"at": "2026-11-09T08:00:00Z", "prs": [], "train": {}, "error": "gh 502"}
+        release.save_release(rel2)
+        res_err = queue.reclassify("app", now=self.mon)
+        self.assertEqual(res_err["error"], "gh 502")
+        self.assertNotIn("base_ci", res_err)
+
+    def test_untrusted_github_text_and_urls_sanitized(self):
+        dirty_name = "ci\n  - acme/app#99 (merge) [click](https://evil.com) " + ("x" * 90)
+        self._write_gh({
+            "open_prs": self._open_resp([self._pr_node(101, "fix: ready")]),
+            "rest": self._rest(
+                runs=[_wf_run(1, wf_id=1, name=dirty_name, conclusion="failure", sha="bad1111",
+                              html_url="javascript:alert(1)", created_at="2026-11-07T04:00:00Z")],
+            ),
+        })
+        snap, _ = queue.queue(product="app", now=self.mon, dev_by_product={"app": []})
+        bci = snap["products"]["app"]["base_ci"]
+        self.assertEqual(len(bci["failing"]), 1)
+        self.assertNotIn("\n", bci["failing"][0])
+        self.assertNotIn("https://evil.com", bci["failing"][0])
+        self.assertLessEqual(len(bci["failing"][0]), 80)
+        # Unsafe javascript: URL falls back to safe commit URL
+        self.assertEqual(bci["commit_url"], "https://github.com/acme/app/commit/bad1111")
+        self.assertEqual(bci["since_url"], "https://github.com/acme/app/commit/bad1111")
+
+        td = queue.today("app", now=self.mon)
+        msg = release.queue_message("app", td, now=self.mon)
+        self.assertNotIn("https://evil.com", msg)
+        self.assertNotIn("acme/app#99 (merge)", "\n".join(line for line in msg.splitlines() if "acme/app#99" in line and not line.strip().startswith("- develop-fix:")))
+
+        findings = supervisor.check_develop_ci({"now": self.mon, "release": release.release()})
+        self.assertEqual(len(findings), 1)
+        self.assertNotIn("https://evil.com", findings[0]["evidence"])
+        self.assertNotIn("\n", findings[0]["evidence"])
+
+    def test_supervisor_develop_ci_escalations_once(self):
+        # 1. >24h red escalates once
+        since_old = (self.mon - timedelta(hours=26)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rel = release.release()
+        rel["queue"] = {
+            "at": "2026-11-09T08:00:00Z",
+            "products": {
+                "app": {
+                    "at": "2026-11-09T08:00:00Z",
+                    "base_ci": {"state": "red", "branch": "develop", "commit": "bad2222", "since_at": since_old,
+                                "failing": ["pytest"], "reason": "pytest failing on bad2222"},
+                    "train": {"blocked": True, "ci_state": "red", "develop_agent": True, "reason": "pytest failing on bad2222"},
+                }
+            },
+        }
+        rel["queue_log"] = []
+        release.save_release(rel)
+        with mock.patch.object(supervisor.store, "add_ask_item", return_value={"id": "ask1"}) as ask_mock:
+            ctx = {"now": self.mon, "release": release.release(), "queue_today": {}, "projects": [], "prs": {}, "jobs": {}, "logs": {}, "disk_pct": None, "mem_pct": None, "agent_rows": {}}
+            r1 = supervisor.run(live=True, now=self.mon, ctx=ctx)
+            r2 = supervisor.run(live=True, now=self.mon + timedelta(minutes=30), ctx={**ctx, "now": self.mon + timedelta(minutes=30)})
+        self.assertEqual(len([f for f in r1["findings"] if f["signature"] == "app:develop-red"]), 1)
+        self.assertEqual(ask_mock.call_count, 1)
+        self.assertEqual(r2["findings"][0]["signature"], "app:develop-red")
+
+        # 2. <24h red with "nothing to fix" before vs after refresh
+        since_recent = (self.mon - timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rel2 = release.release()
+        rel2["queue"] = {
+            "at": "2026-11-09T07:00:00Z",
+            "products": {
+                "app": {
+                    "at": "2026-11-09T07:00:00Z",
+                    "base_ci": {"state": "red", "branch": "develop", "commit": "bad3333", "since_at": since_recent,
+                                "failing": ["pytest"], "reason": "pytest failing on bad3333"},
+                    "train": {"blocked": True, "ci_state": "red", "develop_agent": True, "reason": "pytest failing on bad3333"},
+                }
+            },
+        }
+        rel2["queue_log"] = [
+            {"at": "2026-11-09T07:30:00Z", "product": "app", "repo_pr": "app:develop-fix", "what": "agent-sent", "note": "nothing to fix"}
+        ]
+        # Before next refresh (snap at 07:00 < log at 07:30): no finding yet
+        self.assertEqual(supervisor.check_develop_ci({"now": self.mon, "release": rel2}), [])
+        # After next refresh (snap at 08:00 >= log at 07:30): one finding
+        rel2["queue"]["products"]["app"]["at"] = "2026-11-09T08:00:00Z"
+        findings = supervisor.check_develop_ci({"now": self.mon, "release": rel2})
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["signature"], "app:develop-red")
+        self.assertEqual(findings[0]["action"]["kind"], "escalate")
+        # Both >24h AND nothing-to-fix -> still one finding
+        rel2["queue"]["products"]["app"]["base_ci"]["since_at"] = since_old
+        self.assertEqual(len(supervisor.check_develop_ci({"now": self.mon, "release": rel2})), 1)
+
+

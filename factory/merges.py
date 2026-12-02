@@ -106,11 +106,6 @@ _BETWEEN_RE = re.compile(r"[\s,;\n]*\band\b[\s,;\n]*|[\s,;\n]+", re.IGNORECASE)
 
 
 
-def _batch_base(prod):
-    """The base the batch merges onto: the queue's base on the factory flow, else the product's own base
-    (default develop), so a shadow product registered with --base main is not left without a merge path."""
-    return wanted_base(prod) if prod.get("flow") == "factory" else (prod.get("base") or "develop")
-
 def _parse_pr(node: dict) -> dict:
     """One PR row from either query: the head, and the facts the checks need."""
     commits_nodes = (node.get("commits") or {}).get("nodes") or []
@@ -227,7 +222,7 @@ def _scope(data: dict) -> list[dict]:
         seen.add(repo.lower())
         if prod.get("mode", "shadow") == "live" and prod.get("flow") != "factory":
             continue  # the develop queue merges these
-        rows.append({"repo": repo, "base": _batch_base(prod), "product": name})
+        rows.append({"repo": repo, "base": wanted_base(prod), "product": name})
     extra = config.get("merges.repos", [])
     if isinstance(extra, str):
         extra = [extra]
@@ -460,7 +455,7 @@ def _apply_one(data: dict, repo: str, number: int, head: str, skips: list, dry: 
         node, default_branch = _fetch_pr(repo, number)
     except FactoryError as e:
         return f"not merged: {e}"
-    base = _batch_base(prod) if prod_name is not None else default_branch
+    base = wanted_base(prod) if prod_name is not None else default_branch
     if prod_name is None and not base:
         return f"not merged: default branch of {repo} unknown"
     pr = _parse_pr(node)

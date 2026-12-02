@@ -604,7 +604,7 @@ def settle(entry):
     for h in entry.get("held") or []:
         if h.get("nudge"):
             st = last.get(h["nudge"])
-            if st in ("stale", "failed"):
+            if st in ("stale", "failed", "undelivered"):
                 h.pop("nudge")
             elif st not in ("queued", "sending", "sent"):  # sent = posted, not yet confirmed in the session
                 continue
