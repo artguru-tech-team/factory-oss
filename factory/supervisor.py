@@ -857,10 +857,6 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         tid = action.get("thread")
         reason = f.get("reason") or "unknown"
         project = action.get("project") or store.thread_links().get(tid) or config.get("supervisor.project")
-        if title.strip().endswith("(relaunch)"):
-            item_id = _escalate(project, f"An agent died twice: {title}. Reason: {reason}.", f"Reason: {reason}.")
-            _record_relaunch_incident(f, action, now=now)
-            return f"inbox {item_id}", True
         disp = assign.dispatcher()
         if not disp:
             item_id = _escalate(project, f"Dispatcher offline for {title}", f'The agent thread "{title}" ({tid}) died: {reason}.')

@@ -1169,6 +1169,25 @@ class EarnedAutonomyTest(LevelsBase):
         self.assertEqual(levels.level("relaunch-agent"), "allowed")
         self.assertEqual(body["levels"]["earned"]["scopes"]["global"]["upgrades"], [])
 
+    def _seed_dead_relaunch_db(self, name="sup_statev2.sqlite"):
+        db_path = os.path.join(self.tmp.name, name)
+        with sqlite3.connect(db_path) as con:
+            for tbl, cols in t3.COLUMNS.items():
+                con.execute(f"create table {tbl} ({', '.join(cols)})")
+            t_iso = NOW.isoformat().replace("+00:00", "Z")
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        ("t-disp", "p1", "Dispatcher", t_iso, t_iso, None, None, "{}"))
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        ("t-dead", "p1", "Worker (relaunch)", t_iso, t_iso, None, None,
+                         json.dumps({"lineage": {"rootThreadId": "t-disp", "parentThreadId": "t-disp"}})))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        ("t-dead", "r1", "failed", t_iso, t_iso, "{}", "antigravity"))
+            con.execute("insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                        ("t-dead", "r1", 1, "error", "failed", json.dumps({"failure": {"code": "UNAVAILABLE", "message": "timeout"}})))
+        config.set_value("assign.dispatcher", "t-disp")
+        config.set_value("supervisor.project", "p1")
+        return db_path
+
     def test_auto_downgrade_on_pm_undo_and_failure_and_owner_recovery(self):
         # 1. PM undo of an Allowed action auto-downgrades it to Ask first
         with mock.patch("factory.assign.dispatcher", return_value="disp-1"), \
@@ -1232,22 +1251,7 @@ class EarnedAutonomyTest(LevelsBase):
 
         # 4. Supervisor relaunch died twice (driven through supervisor.run) triggers incident auto-downgrade once per thread
         self.assertEqual(levels.level("relaunch-agent"), "allowed")
-        db_path = os.path.join(self.tmp.name, "sup_statev2.sqlite")
-        with sqlite3.connect(db_path) as con:
-            for tbl, cols in t3.COLUMNS.items():
-                con.execute(f"create table {tbl} ({', '.join(cols)})")
-            t_iso = NOW.isoformat().replace("+00:00", "Z")
-            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
-                        ("t-disp", "p1", "Dispatcher", t_iso, t_iso, None, None, "{}"))
-            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
-                        ("t-dead", "p1", "Worker (relaunch)", t_iso, t_iso, None, None,
-                         json.dumps({"lineage": {"rootThreadId": "t-disp", "parentThreadId": "t-disp"}})))
-            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
-                        ("t-dead", "r1", "failed", t_iso, t_iso, "{}", "antigravity"))
-            con.execute("insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
-                        ("t-dead", "r1", 1, "error", "failed", json.dumps({"failure": {"code": "UNAVAILABLE", "message": "timeout"}})))
-        config.set_value("assign.dispatcher", "t-disp")
-        config.set_value("supervisor.project", "p1")
+        db_path = self._seed_dead_relaunch_db()
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db_path}):
             rep = supervisor.run(live=True, now=NOW)
             self.assertEqual(levels.level("relaunch-agent"), "ask")
@@ -1258,3 +1262,12 @@ class EarnedAutonomyTest(LevelsBase):
             # A follow-up supervisor run does not record a second incident for the same thread
             supervisor.run(live=True, now=NOW + timedelta(minutes=30))
             self.assertEqual(levels.earned_autonomy(now=NOW + timedelta(minutes=30))["scopes"]["global"]["stats"]["relaunch-agent"]["incidents"], 1)
+
+    def test_failed_incident_write_still_files_exactly_one_inbox_item(self):
+        db_path = self._seed_dead_relaunch_db("s.sqlite")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db_path}), \
+             mock.patch("factory.levels.record_incident", side_effect=RuntimeError("boom")):
+            supervisor.run(live=True, now=NOW)
+            supervisor.run(live=True, now=NOW + timedelta(minutes=30))
+            supervisor.run(live=True, now=NOW + timedelta(hours=30))
+        self.assertEqual(len(store.inbox()["items"]), 1)

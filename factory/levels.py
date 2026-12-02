@@ -542,9 +542,8 @@ def _record_trouble(kind, action, reason, *, product=None, project=None, target=
             def mutate(p):
                 if down_type == "project":
                     own = p["projects"].get(down_id, {})
-                    for c in INTERNAL:
-                        if c["parent"] == action and c["id"] in own and RANK[own[c["id"]]] < RANK["ask"]:
-                            own[c["id"]] = "ask"
+                    for c in _children(action):
+                        _tighten_one(own, c, "ask")
                     p["projects"].setdefault(down_id, {})[action] = "ask"
                 elif down_type == "product":
                     _tighten_children(p, action, "ask", product=down_id)
