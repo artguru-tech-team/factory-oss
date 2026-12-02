@@ -360,6 +360,27 @@ class T3Test(unittest.TestCase):
             finally:
                 con.close()
 
+    def test_a_gone_thread_owns_nothing_and_only_the_owner_gives_the_account(self):
+        fixture(self.db)
+        ref = lambda nid: json.dumps({"nativeThreadRef": {"nativeId": nid}})
+        child = "thread:delegated-task:a"
+        with sqlite3.connect(self.db) as raw:
+            raw.execute("alter table orchestration_v2_projection_provider_threads add column provider_instance_id text")
+            raw.executemany("insert into orchestration_v2_projection_provider_threads values (?,?,?,?)", [
+                ("no-such-thread", "claudeAgent", ref("sess-orphan"), "acct-x"), (child, "claudeAgent", ref("sess-orphan"), "acct-child"),
+                (child, "claudeAgent", ref("sess-shared"), "acct-child"), ("orch", "claudeAgent", ref("sess-shared"), None),
+            ])
+        con = t3.connect(self.db)
+        try:
+            proj = t3.load_projections(con, include_gone=True, with_runs=False)
+            self.assertEqual(proj["tid_by_native"]["sess-orphan"], child)
+            self.assertEqual(proj["native_account"]["sess-orphan"], "acct-child")
+            self.assertEqual(proj["tid_by_native"]["sess-shared"], "orch")
+            self.assertNotIn("sess-shared", proj["native_account"])
+            self.assertEqual(t3.thread_attribution_map(con, PRODUCTS, PROJECTS)[0]["sess-orphan"]["thread"], child)
+        finally:
+            con.close()
+
     def test_closed_threads(self):
         fixture(self.db)
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db}):

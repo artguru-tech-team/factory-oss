@@ -216,7 +216,7 @@ def load_projections(con, include_gone=False, with_runs=True):
     pt_rows = con.execute(
         f"select p.thread_id, p.driver, p.payload_json, t.created_at, p.rowid, {inst_col} "
         "from orchestration_v2_projection_provider_threads p "
-        "left join orchestration_v2_projection_threads t on t.thread_id = p.thread_id"
+        "join orchestration_v2_projection_threads t on t.thread_id = p.thread_id"  # a row of a thread that is gone owns nothing
     ).fetchall()
     # Deterministic ownership when threads share a nativeId: parent/top-level role first, then oldest thread, then rowid.
     pt_rows.sort(key=lambda r: (role_of(r[0] or "")[0], r[3] is None, r[3] or "", r[0] or "", r[4]))
@@ -230,9 +230,11 @@ def load_projections(con, include_gone=False, with_runs=True):
             seen = session.get("updatedAt") or session.get("createdAt") or ""
             if isinstance(seen, str):
                 native_seen[nid] = max(native_seen.get(nid, ""), seen)
+            if tid_by_native.setdefault(nid, tid) != tid:
+                continue
             if isinstance(inst, str) and inst:
-                native_account.setdefault(nid, inst)  # the owner's row comes first; the next one only when it has no account
-            if nid not in native_by_tid.get(tid, ()) and tid_by_native.setdefault(nid, tid) == tid:
+                native_account.setdefault(nid, inst)
+            if nid not in native_by_tid.get(tid, ()):
                 native_by_tid.setdefault(tid, []).append(nid)
 
     session_model, ps_driver = {}, {}
