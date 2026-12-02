@@ -1904,6 +1904,10 @@ class DevelopQueueReviewRound2Test(unittest.TestCase):
             ok, reason, sha = queue.recheck("o/r#10", now=self.mon)
             self.assertFalse(ok)
             self.assertEqual(reason, "develop CI not read (no finished push checks)")
+        with mock.patch.object(sources, "gh_json", return_value=resp), fake_base_ci("green", unsettled=True):
+            ok, reason, sha = queue.recheck("o/r#10", now=self.mon)
+            self.assertFalse(ok)
+            self.assertIn("no verdict on its newest commit yet", reason)
 
     # 5. Agent cap (spec: at most 3 a day per product including develop-fix; Send agent counts)
     def test_agent_cap_3_sent_returns_empty(self):
@@ -2436,7 +2440,7 @@ class RealDevelopCITest(unittest.TestCase):
         self.assertEqual(res["state"], "red")
         self.assertEqual(res["failing"], ["circleci/test"])
         self.assertEqual(res["commit"], "dev9999")
-        self.assertEqual(res["commit_url"], "https://circleci.com/gh/acme/app/42")
+        self.assertTrue(res["commit_url"].startswith("https://github.com/acme/app/commit/"))  # never the site the status names
 
     def test_blocker2_startup_failure_is_red(self):
         self._write_gh({
@@ -2545,6 +2549,21 @@ class RealDevelopCITest(unittest.TestCase):
         res3 = queue.base_ci("acme/app", "develop")
         self.assertEqual(res3["state"], "green")
         self.assertEqual(res3["commit"], "ok11111")
+
+    def test_unsettled_while_the_head_commit_has_no_verdict(self):
+        ok = _wf_run(40, wf_id=1, name="pytest", status="completed", conclusion="success", sha="old0000", created_at="2026-11-09T06:00:00Z")
+        head = lambda i, status, conclusion, at: _wf_run(i, wf_id=1, name="pytest", status=status, conclusion=conclusion, sha="head111", created_at=at)
+        cases = [
+            ([head(41, "in_progress", None, "2026-11-09T07:00:00Z"), ok], None, True),
+            ([head(41, "completed", "cancelled", "2026-11-09T07:00:00Z"), ok], None, True),
+            ([head(42, "completed", "success", "2026-11-09T07:10:00Z"), head(41, "completed", "cancelled", "2026-11-09T07:00:00Z")], None, False),
+            ([head(41, "completed", "success", "2026-11-09T07:00:00Z")], [{"context": "host", "state": "pending"}], True),
+            ([ok], None, False),  # nothing ran on the head: path filters
+        ]
+        for runs, statuses, want in cases:
+            self._write_gh({"rest": self._rest(runs=runs, statuses=statuses)})
+            res = queue.base_ci("acme/app", "develop")
+            self.assertEqual((res["state"], res["unsettled"]), ("green", want), runs)
 
     def test_blocker5_path_filtered_green_does_not_hide_other_workflow_failure(self):
         self._write_gh({

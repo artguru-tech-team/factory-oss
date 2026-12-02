@@ -131,7 +131,10 @@ def base_ci(repo: str, branch: str) -> dict:
     """Judge a base branch's own CI from push workflow runs and head commit statuses.
 
     ponytail: a deleted workflow whose last run failed stays red until it leaves the
-    last 100 push runs; the page names the workflow, so a person can see it.
+    last 100 push runs; the page names the workflow, so a person can see it. Check runs of other
+    apps are not read: add them when a product's CI lives there.
+    "unsettled" says the head commit itself has no verdict yet (checks running or cancelled): the plan
+    goes on with the last verdict, the recheck before a merge waits.
     """
     def _unk(detail: str, reason: str | None = None) -> dict:
         d = _clean_gh_text(detail) or "unknown"
@@ -164,6 +167,13 @@ def base_ci(repo: str, branch: str) -> dict:
     red_st = [s for s in statuses if isinstance(s, dict) and (s.get("state") or "").lower() in ("failure", "error")]
     green_st = any(isinstance(s, dict) and (s.get("state") or "").lower() == "success" for s in statuses)
 
+    head = status_res.get("sha") or ""
+    on_head: dict = {}  # workflow -> its newest run on the head commit
+    for r in sorted((x for x in (runs_res.get("workflow_runs") or ()) if isinstance(x, dict) and head and x.get("head_sha") == head), key=_run_key, reverse=True):
+        on_head.setdefault(r.get("workflow_id") or r.get("path"), r)
+    unsettled = (any((r.get("status") or "").lower() != "completed" or (r.get("conclusion") or "").lower() == "cancelled" for r in on_head.values())
+                 or any(isinstance(s, dict) and (s.get("state") or "").lower() == "pending" for s in statuses))
+
     if red_wfs or red_st:
         red_wfs.sort(key=lambda x: _run_key(x[0]), reverse=True)
         failing = list(dict.fromkeys([_clean_gh_text(h.get("name") or h.get("path")) or "workflow" for h, _, _ in red_wfs] + [_clean_gh_text(s.get("context")) or "status" for s in red_st]))
@@ -176,7 +186,7 @@ def base_ci(repo: str, branch: str) -> dict:
             s_url, since_at_least = _commit_link(repo, s_sha, oldest.get("html_url")), not saw_green
         else:
             sha = status_res.get("sha") or ""
-            c_url = _commit_link(repo, sha, red_st[0].get("target_url"))
+            c_url = _commit_link(repo, sha)  # target_url is any site the status names
             s_sha, s_at, s_url, since_at_least = sha, "", c_url, False
         return {"state": "red", "branch": branch, "failing": failing, "commit": sha, "commit_url": c_url,
                 "since_commit": s_sha, "since_at": s_at, "since_url": s_url, "since_at_least": since_at_least,
@@ -184,7 +194,7 @@ def base_ci(repo: str, branch: str) -> dict:
     if green_wfs or green_st:
         latest_g = max(green_wfs, key=_run_key) if green_wfs else None
         sha = (latest_g.get("head_sha") if latest_g else status_res.get("sha")) or ""
-        return {"state": "green", "branch": branch, "failing": [], "commit": sha, "commit_url": _commit_link(repo, sha, latest_g.get("html_url") if latest_g else None), "reason": ""}
+        return {"state": "green", "branch": branch, "failing": [], "unsettled": unsettled, "commit": sha, "commit_url": _commit_link(repo, sha, latest_g.get("html_url") if latest_g else None), "reason": ""}
     return _unk("no finished push checks")
 
 
@@ -1278,6 +1288,8 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
         if bci["state"] == "red":
             return False, f"{wanted} CI is red: {bci['reason']}", head_sha
         return False, bci.get("reason") or f"{wanted} CI not read", head_sha
+    if bci.get("unsettled"):
+        return False, f"{wanted} CI has no verdict on its newest commit yet (running or cancelled), retry", head_sha
 
     # 1. PR open
     state = (pr.get("state") or "").upper()
