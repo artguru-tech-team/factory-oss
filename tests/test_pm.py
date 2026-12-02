@@ -1151,7 +1151,7 @@ class Phase4(Base):
     def test_merged_pr_outside_release_advances_to_develop_not_review(self):
         self.project("ext", [], prs=["acme/app#99"], createdAt=self.ago(10))
         self.touch("ext", 5, "PR up")
-        store.write("prs-merged.json", {"acme/app#99": ["feat: outside release", "pass", "Merged"]})
+        store.write("prs-merged.json", {"acme/app#99": ["feat: outside release", "pass", "Merged", None]})
         r = self.rows(self.T + timedelta(days=4))["ext"]
         self.assertEqual((r["stageName"], r["stuck"]), ("Develop", False))
 
@@ -1159,8 +1159,8 @@ class Phase4(Base):
         self.project("multi", [], prs=["acme/app#101", "acme/infra#201"], createdAt=self.ago(10))
         self.touch("multi", 5, "PRs up")
         store.write("prs-merged.json", {
-            "acme/app#101": ["feat: app part", "pass", "Merged"],
-            "acme/infra#201": ["feat: infra part", "pass", "Merged"],
+            "acme/app#101": ["feat: app part", "pass", "Merged", None],
+            "acme/infra#201": ["feat: infra part", "pass", "Merged", None],
         })
         r = self.rows(self.T + timedelta(days=4))["multi"]
         self.assertEqual((r["stageName"], r["stuck"]), ("Develop", False))
@@ -1281,6 +1281,36 @@ class Phase4(Base):
             r = self.rows(self.T)
         self.assertEqual((r["fac-wait"]["stageName"], r["fac-wait"]["stuck"]), ("Develop", True))
         self.assertEqual((r["fac-live"]["stageName"], r["fac-live"]["stuck"]), ("Prod", False))
+
+    def test_legacy_cached_entries_leave_develop_and_fresh_undated_stays_develop(self):
+        self.project("leg3", [], prs=["acme/app#60"], createdAt=self.ago(20))
+        self.project("legd", [], prs=["acme/app#61"], createdAt=self.ago(20))
+        self.project("fresh", [], prs=["acme/app#62"], createdAt=self.ago(20))
+        store.write("prs-merged.json", {
+            "acme/app#60": ["old list", "pass", "Merged"],
+            "acme/app#61": {"state": "MERGED"},
+        })
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "title": "fresh undated"}) as gh:
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)
+        self.assertEqual(gh.call_count, 1)  # only #62 hit GitHub; #60 and #61 used prs-merged.json
+        self.assertEqual((r["leg3"]["stageName"], r["leg3"]["stuck"]), ("Prod", False))
+        self.assertEqual((r["legd"]["stageName"], r["legd"]["stuck"]), ("Prod", False))
+        self.assertEqual((r["fresh"]["stageName"], r["fresh"]["unread"]), ("Develop", False))
+        # On a subsequent run (cache cleared), #62's 4-element entry with mergedAt=None still stays Develop
+        pm._pr_state_cache.clear()
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json") as gh2:
+            r2 = self.rows(self.T)
+        gh2.assert_not_called()
+        self.assertEqual(r2["fresh"]["stageName"], "Develop")
+        # Failed unreleased read on the same old 3-element entry stays unknown (unread, not stuck)
+        pm._pr_state_cache.clear()
+        pm._unreleased_cache.clear()
+        with mock.patch("factory.release.unreleased_prs", side_effect=store.FactoryError("gh: HTTP 502")):
+            r_err = self.rows(self.T, errs=[])["leg3"]
+        self.assertEqual((r_err["stageName"], r_err["unread"], r_err["stuck"]), ("Build", True, False))
 
     def test_mixed_journal_and_outside_release_prs_keep_journal_date(self):
         self.project("mix", [], prs=["acme/app#41", "acme/app#60"], createdAt=self.ago(20))
