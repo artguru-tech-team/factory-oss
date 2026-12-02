@@ -80,14 +80,21 @@ def save_answers(patch):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if it.get("thread"):
-                relay_queue.append((it, v["choice"], note, now))
+                relay_queue.append((it, v["choice"], note, now, None, None))
+            elif note.strip():
+                target_thread, route_reason = relay.route_threadless(it)
+                relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
         store.write("answers.json", data)
         enqueued_any = False
         if relay_queue:
-            for it, choice, note, at in relay_queue:
+            for it, choice, note, at, target_thread, route_reason in relay_queue:
                 try:
-                    relay.enqueue(it, choice, note, at)
-                    enqueued_any = True
+                    if route_reason is not None:
+                        entry = relay.enqueue(it, choice, note, at, thread=target_thread, route_reason=route_reason)
+                    else:
+                        entry = relay.enqueue(it, choice, note, at)
+                    if not isinstance(entry, dict) or entry.get("state") == "queued":
+                        enqueued_any = True
                 except Exception as e:
                     sys.stderr.write(f"relay enqueue failed: {e}\n")
     if enqueued_any:
@@ -163,7 +170,7 @@ def save_message(patch):
             outbox = relay.load_outbox()
             target = next((x for x in outbox if x.get("id") == retry_id), None)
             # only a finished attempt can be retried: retrying one in flight would send it twice
-            if not target or target.get("state") not in ("failed", "stale", "queued"):
+            if not target or target.get("state") not in ("failed", "stale", "queued", "undelivered"):
                 return 400, {"error": "message is being sent or already sent"}
             target["state"] = "queued"
             target["tries"] = 0
@@ -172,6 +179,7 @@ def save_message(patch):
             target["bodyId"] = f"{target['id']}-r{target['sends']}"
             target.pop("lastError", None)
             target.pop("claimedAt", None)
+            target.pop("undeliveredAt", None)
             store.write(relay.RELAY_REL, outbox)
         relay.trigger_delivery_async()
         return 200, entry
@@ -227,7 +235,16 @@ def link_item(item_id, thread):
         store.write("inbox.json", box)
         ans = store.read("answers.json", {}).get(item_id)
         if isinstance(ans, dict) and ans.get("choice"):
-            relay.enqueue(it, ans["choice"], ans.get("note") or "", ans.get("at") or store.now_iso())
+            ans_at = ans.get("at")
+            already_routed = any(
+                x.get("itemId") == item_id
+                and x.get("thread")
+                and x.get("state") != "stale"
+                and (not ans_at or x.get("at") == ans_at)
+                for x in relay.load_outbox()
+            )
+            if not already_routed:
+                relay.enqueue(it, ans["choice"], ans.get("note") or "", ans_at or store.now_iso())
         return thread
 
 

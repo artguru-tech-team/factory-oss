@@ -631,6 +631,28 @@ def _dropped_notice(payload_json):
     return isinstance(text, str) and text.startswith("Prompt dropped by a hook")
 
 
+def _extract_agent_user_text(payload_json):
+    """Return (text, message_id, run_id) from a user message payload_json, or (None, None, None) if non-agent/invalid."""
+    try:
+        payload = json.loads(payload_json or "{}")
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None, None, None
+    if not isinstance(payload, dict):
+        return None, None, None
+    created_by = payload.get("createdBy")
+    creation_source = payload.get("creationSource")
+    if created_by is not None and created_by != "agent":
+        return None, None, None
+    if creation_source is not None and creation_source != "mcp":
+        return None, None, None
+    t = payload.get("text")
+    if not isinstance(t, str):
+        return None, None, None
+    mid = payload.get("id") or payload.get("messageId")
+    rid = payload.get("runId")
+    return t, mid, rid
+
+
 def thread_user_messages(con, thread_id):
     """Return list of text strings from user messages in thread_id.
 
@@ -642,20 +664,6 @@ def thread_user_messages(con, thread_id):
     texts = []
     seen = set()
 
-    def _extract(payload_json):
-        try:
-            payload = json.loads(payload_json or "{}")
-        except (json.JSONDecodeError, TypeError, ValueError):
-            return None
-        created_by = payload.get("createdBy")
-        creation_source = payload.get("creationSource")
-        if created_by is not None and created_by != "agent":
-            return None
-        if creation_source is not None and creation_source != "mcp":
-            return None
-        t = payload.get("text")
-        return t if isinstance(t, str) else None
-
     # 1. projection_messages (written at queue time), in order, so a prompt a hook dropped can be spotted:
     # T3 still writes the user row, then the provider answers "Prompt dropped by a hook: ...".
     dropped = set()
@@ -665,7 +673,7 @@ def thread_user_messages(con, thread_id):
         "order by created_at, rowid", (thread_id,)
     ):
         if role == "user":
-            last_user = _extract(payload_json)
+            last_user = _extract_agent_user_text(payload_json)[0]
             if last_user and last_user not in seen:
                 seen.add(last_user)
                 texts.append(last_user)
@@ -685,7 +693,7 @@ def thread_user_messages(con, thread_id):
     for ordinal, (typ, payload_json) in sorted(items.items()):
         if typ != "user_message":
             continue
-        t = _extract(payload_json)
+        t = _extract_agent_user_text(payload_json)[0]
         if not t:
             continue
         nxt = items.get(ordinal + 1)
@@ -697,6 +705,159 @@ def thread_user_messages(con, thread_id):
 
     # sqlite3.Error propagates: a locked or busy read must not look like "not in the thread"
     return [t for t in texts if t not in dropped]
+
+
+_QUEUED_RUN_STATUSES = ("queued", "starting", "preparing", "pending")
+_STARTED_RUN_STATUSES = ("running", "waiting", "completed", "idle")
+
+
+def _short_run_error(con, thread_id, run, prefix=None):
+    """Short single-line error reason for a run that failed to start."""
+    failure = last_failure(con, thread_id, run["run_id"])
+    detail = ""
+    if isinstance(failure, dict):
+        msg = " ".join(str(failure.get("message") or "").split())
+        if msg:
+            detail = msg[:160]
+        else:
+            code = failure.get("code") or failure.get("class")
+            if code:
+                detail = str(code)[:80]
+    if not detail:
+        model = run.get("model")
+        detail = f"run {run['status']} without starting" + (f" ({model})" if model else "")
+    if prefix:
+        return f"{prefix}: {detail}"[:200]
+    return detail[:200]
+
+
+def matched_message_run(con, thread_id, matched_texts, now=None, sent_at=None):
+    """Classify the T3 run(s) associated with matched relay user message texts in thread_id.
+
+    Returns (state, reason):
+      - ("delivered", None): run started, joined an active/started run, or no run info found (old schema)
+      - ("waiting", None): run is still queued/starting and not stuck > 60m behind an unstarted ended run
+      - ("undelivered", reason): run ended without starting, or waited > 60m behind one that did
+    """
+    if not matched_texts:
+        return "delivered", None
+    run_cols = {r[1] for r in con.execute("pragma table_info('orchestration_v2_projection_runs')")}
+    if not run_cols or "run_id" not in run_cols or "payload_json" not in run_cols:
+        return "delivered", None
+
+    wanted = set(matched_texts)
+    msg_cols = {r[1] for r in con.execute("pragma table_info('orchestration_v2_projection_messages')")}
+    ti_cols = {r[1] for r in con.execute("pragma table_info('orchestration_v2_projection_turn_items')")}
+
+    links = []
+    if msg_cols:
+        mid_col = "message_id" if "message_id" in msg_cols else "null"
+        rid_col = "run_id" if "run_id" in msg_cols else "null"
+        for row_mid, row_rid, payload_json in con.execute(
+            f"select {mid_col}, {rid_col}, payload_json from orchestration_v2_projection_messages "
+            "where thread_id = ? and role = 'user' order by created_at, rowid", (thread_id,)
+        ):
+            t, pl_mid, pl_rid = _extract_agent_user_text(payload_json)
+            if t in wanted:
+                links.append((row_mid or pl_mid, row_rid or pl_rid))
+    if ti_cols:
+        ti_rid_col = "run_id" if "run_id" in ti_cols else "null"
+        for row_rid, payload_json in con.execute(
+            f"select {ti_rid_col}, payload_json from orchestration_v2_projection_turn_items "
+            "where thread_id = ? and type = 'user_message' order by ordinal", (thread_id,)
+        ):
+            t, pl_mid, pl_rid = _extract_agent_user_text(payload_json)
+            if t in wanted:
+                links.append((pl_mid, row_rid or pl_rid))
+
+    by_mid = {}
+    no_mid = []
+    for mid, rid in links:
+        if mid:
+            if mid not in by_mid or (rid and not by_mid[mid]):
+                by_mid[mid] = rid
+        elif rid:
+            no_mid.append((None, rid))
+    resolved_links = list(by_mid.items()) + no_mid
+    if not resolved_links:
+        return "delivered", None
+
+    has_ordinal = "ordinal" in run_cols
+    ord_col = "ordinal" if has_ordinal else "null"
+    order_by = "ordinal asc, rowid asc" if has_ordinal else "requested_at asc, rowid asc"
+    runs = []
+    by_run_id = {}
+    by_msg_id = {}
+    for r_id, status, req_at, done_at, payload_json, ordinal in con.execute(
+        f"select run_id, status, requested_at, completed_at, payload_json, {ord_col} "
+        f"from orchestration_v2_projection_runs where thread_id = ? order by {order_by}",
+        (thread_id,),
+    ):
+        try:
+            pl = json.loads(payload_json or "{}")
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pl = {}
+        if not isinstance(pl, dict):
+            pl = {}
+        user_mid = pl.get("userMessageId") or None
+        run = {
+            "run_id": r_id,
+            "ordinal": ordinal,
+            "status": status,
+            "requested_at": req_at,
+            "completed_at": done_at,
+            "started_at": pl.get("startedAt") or None,
+            "user_message_id": user_mid,
+            "model": (pl.get("modelSelection") or {}).get("model") or None,
+        }
+        idx = len(runs)
+        runs.append(run)
+        if r_id:
+            by_run_id[r_id] = idx
+        if user_mid:
+            by_msg_id[user_mid] = idx
+
+    now_dt = now or datetime.now(timezone.utc)
+    outcomes = []
+    for mid, rid in resolved_links:
+        idx = by_run_id.get(rid) if rid else None
+        if idx is None and mid:
+            idx = by_msg_id.get(mid)
+        if idx is None:
+            outcomes.append(("delivered", None))
+            continue
+        r = runs[idx]
+        if r["started_at"] or r["status"] in _STARTED_RUN_STATUSES:
+            outcomes.append(("delivered", None))
+            continue
+        if r["status"] in _QUEUED_RUN_STATUSES:
+            blocking = None
+            for j in range(idx - 1, -1, -1):
+                prev = runs[j]
+                if prev["status"] in _QUEUED_RUN_STATUSES and not prev["started_at"]:
+                    continue
+                if prev["started_at"] or prev["status"] in ("running", "waiting"):
+                    break
+                if not prev["started_at"] and prev["status"] not in ("completed", "idle"):
+                    blocking = prev
+                break
+            if blocking is not None:
+                req_dt = ts(r["requested_at"]) or sent_at
+                if req_dt is not None and (now_dt - req_dt) > timedelta(minutes=60):
+                    outcomes.append((
+                        "undelivered",
+                        _short_run_error(con, thread_id, blocking, prefix=f"queued > 60m behind {blocking['status']} run"),
+                    ))
+                    continue
+            outcomes.append(("waiting", None))
+            continue
+        outcomes.append(("undelivered", _short_run_error(con, thread_id, r)))
+
+    if not outcomes or any(st == "delivered" for st, _ in outcomes):
+        return "delivered", None
+    if any(st == "waiting" for st, _ in outcomes):
+        return "waiting", None
+    return outcomes[-1]
 
 
 def thread_exists(con, thread_id):

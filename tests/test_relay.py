@@ -1220,3 +1220,522 @@ class RelayTest(unittest.TestCase):
         outbox = relay.load_outbox()
         self.assertEqual(outbox[0]["state"], "queued")
 
+    def _run_schema_db(self, name="statev2_runs.sqlite"):
+        from tests.test_t3 import fixture
+        db = os.path.join(self.tmp.name, name)
+        fixture(db)
+        with sqlite3.connect(db) as con:
+            con.execute("alter table orchestration_v2_projection_messages add column message_id text")
+            con.execute("alter table orchestration_v2_projection_messages add column run_id text")
+            con.execute("alter table orchestration_v2_projection_runs add column ordinal integer")
+        return db
+
+    def _seed_live_threads(self, db, *tids):
+        with sqlite3.connect(db) as con:
+            for tid in tids:
+                con.execute(
+                    "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    (tid, "p1", tid, "2026-10-30T04:00:00Z", "2026-10-30T04:00:00Z", None, None, "{}"),
+                )
+
+    def _seed_msg_and_run(self, db, thread_id, entry_id, msg_id, run_id, ordinal, status,
+                          started_at=None, req_at="2026-10-30T05:00:00Z", done_at=None,
+                          user_msg_id=None, error_msg=None, in_turn_items=False):
+        text = f"[factory relay {entry_id}]\nmsg"
+        with sqlite3.connect(db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_messages "
+                "(thread_id, role, created_at, payload_json, message_id, run_id) values (?,?,?,?,?,?)",
+                (thread_id, "user", req_at,
+                 json.dumps({"id": msg_id, "runId": run_id, "text": text,
+                             "createdBy": "agent", "creationSource": "mcp"}),
+                 msg_id, run_id),
+            )
+            if in_turn_items:
+                con.execute(
+                    "insert into orchestration_v2_projection_turn_items "
+                    "(thread_id, run_id, ordinal, type, status, payload_json) values (?,?,?,?,?,?)",
+                    (thread_id, run_id, ordinal * 1000 + 1, "user_message", "completed",
+                     json.dumps({"messageId": msg_id, "runId": run_id, "text": text,
+                                 "createdBy": "agent", "creationSource": "mcp"})),
+                )
+            if run_id is not None:
+                pl = {"startedAt": started_at, "userMessageId": user_msg_id or msg_id,
+                      "modelSelection": {"model": "model-x"}}
+                con.execute(
+                    "insert into orchestration_v2_projection_runs "
+                    "(thread_id, run_id, status, requested_at, completed_at, payload_json, provider_instance_id, ordinal) "
+                    "values (?,?,?,?,?,?,?,?)",
+                    (thread_id, run_id, status, req_at, done_at, json.dumps(pl), "antigravity_1", ordinal),
+                )
+            if error_msg and run_id is not None:
+                con.execute(
+                    "insert into orchestration_v2_projection_turn_items "
+                    "(thread_id, run_id, ordinal, type, status, payload_json) values (?,?,?,?,?,?)",
+                    (thread_id, run_id, ordinal * 1000 + 2, "error", "failed",
+                     json.dumps({"failure": {"class": "provider_error", "message": error_msg}})),
+                )
+
+    def _setup_answer_sent(self, db, thread_id="t-agent", disp_id="t-disp", note="use staging first"):
+        run_json("relay", "set", "--webhook", self.webhook_url)
+        run_json("ask", "--project", "ds", "--kind", "urgent", "--title", "Which target?",
+                 "--option", "a=Staging", "--option", "b=Prod", "--thread", thread_id)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({"d1": {"choice": "a", "note": note}})
+            self.assertEqual(code, 200)
+            wait_for_delivery(timeout=2.0)
+        if disp_id:
+            run_json("config", "set", "assign.dispatcher", disp_id)
+        entry = relay.load_outbox()[0]
+        self.assertEqual(entry["state"], "sent")
+        return entry
+
+    def test_confirm_sent_run_started_marks_delivered(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        entry = self._setup_answer_sent(db)
+        self._seed_msg_and_run(
+            db, "t-agent", entry["id"], "msg-1", "run-1", 1, "completed",
+            started_at="2026-10-30T05:00:05Z", done_at="2026-10-30T05:01:00Z",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            res = relay.send_queued(now=datetime(2026, 10, 30, 5, 2, tzinfo=timezone.utc))
+        self.assertEqual(res["undelivered"], 0)
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["state"], "delivered")
+
+    def test_confirm_sent_joined_running_run_marks_delivered(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        entry = self._setup_answer_sent(db)
+        with sqlite3.connect(db) as con:
+            # Active running turn initiated by an earlier message
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?,?)",
+                ("t-agent", "run-active", "running", "2026-10-30T04:55:00Z", None,
+                 json.dumps({"startedAt": "2026-10-30T04:55:05Z", "userMessageId": "msg-0"}),
+                 "claudeAgent", 1),
+            )
+            # A cancelled queued run whose userMessageId matches, while message.run_id joined run-active
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?,?)",
+                ("t-agent", "run-cancelled", "cancelled", "2026-10-30T05:00:00Z", "2026-10-30T05:00:10Z",
+                 json.dumps({"startedAt": None, "userMessageId": "msg-1"}),
+                 "claudeAgent", 2),
+            )
+        self._seed_msg_and_run(db, "t-agent", entry["id"], "msg-1", "run-active", 1, "running",
+                               started_at="2026-10-30T04:55:05Z")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.send_queued(now=datetime(2026, 10, 30, 5, 2, tzinfo=timezone.utc))
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["state"], "delivered")
+
+    def test_confirm_sent_queued_then_started_waits_without_resend(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        entry = self._setup_answer_sent(db)
+        t0 = datetime.fromisoformat(entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(db, "t-agent", entry["id"], "msg-1", "run-1", 1, "queued",
+                               started_at=None, req_at=store.iso(t0))
+
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            # Past 15 min: must stay "sent" and never trigger the 15-min resend path
+            relay.send_queued(now=t0 + timedelta(minutes=25))
+            outbox = relay.load_outbox()
+            self.assertEqual(outbox[0]["state"], "sent")
+            self.assertEqual(outbox[0].get("confirmTries", 0), 0)
+            self.assertEqual(len(self.server.received_posts), 1)
+
+            # Once the run opens (startedAt set), next pass confirms delivered
+            with sqlite3.connect(db) as con:
+                con.execute(
+                    "update orchestration_v2_projection_runs set status=?, payload_json=? where run_id=?",
+                    ("running", json.dumps({"startedAt": store.iso(t0 + timedelta(minutes=26)),
+                                            "userMessageId": "msg-1"}), "run-1"),
+                )
+            relay.send_queued(now=t0 + timedelta(minutes=27))
+        outbox = relay.load_outbox()
+        self.assertEqual(outbox[0]["state"], "delivered")
+
+    def test_confirm_sent_run_ended_without_starting_reroutes_once(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        entry = self._setup_answer_sent(db, note="Check quote 'exact' & deploy")
+        t0 = datetime.fromisoformat(entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(
+            db, "t-agent", entry["id"], "msg-1", "run-1", 1, "failed",
+            started_at=None, req_at=store.iso(t0), done_at=store.iso(t0 + timedelta(seconds=10)),
+            error_msg='The agent did not accept the model "model-x".', in_turn_items=True,
+        )
+
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            res = relay.send_queued(now=t0 + timedelta(minutes=1))
+            outbox = relay.load_outbox()
+            ans_entry = next(x for x in outbox if x["id"] == entry["id"])
+            self.assertEqual(ans_entry["state"], "undelivered")
+            self.assertEqual(res["undelivered"], 1)
+            self.assertEqual(ans_entry["undeliveredAt"], store.iso(t0 + timedelta(minutes=1)))
+            self.assertIn('did not accept the model "model-x"', ans_entry["lastError"])
+            self.assertTrue(ans_entry.get("reroutedAt"))
+
+            disp_msgs = [x for x in outbox if x["thread"] == "t-disp"]
+            self.assertEqual(len(disp_msgs), 1)
+            dmsg = disp_msgs[0]["text"]
+            self.assertIn("d1", dmsg)
+            self.assertIn("ds", dmsg)
+            self.assertIn("Which target?", dmsg)
+            self.assertIn("Staging", dmsg)
+            self.assertIn("Check quote 'exact' & deploy", dmsg)
+            self.assertIn("t-agent", dmsg)
+            self.assertIn("model-x", dmsg)
+            self.assertIn("relay", dmsg.lower())
+            self.assertIn("recorded answer", dmsg.lower())
+            self.assertNotIn("via the factory dashboard", dmsg)
+
+            # Second pass adds no duplicate dispatcher message
+            relay.send_queued(now=t0 + timedelta(minutes=2))
+            outbox2 = relay.load_outbox()
+            self.assertEqual(len([x for x in outbox2 if x["thread"] == "t-disp"]), 1)
+
+        # CLI list, retry, and doctor_status show undelivered items
+        code, list_out, err = run("relay", "list")
+        self.assertEqual(code, 0, err)
+        self.assertIn("undelivered", list_out)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, retry_out, err = run("relay", "retry")
+        self.assertEqual(code, 0, err)
+        self.assertIn("1 undelivered", retry_out)
+        self.assertIn("1 undelivered", relay.doctor_status())
+
+    def test_confirm_sent_reroute_survives_failure_between_writes_and_concurrent_pass(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        entry = self._setup_answer_sent(db, note="exact note")
+        t0 = datetime.fromisoformat(entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(
+            db, "t-agent", entry["id"], "msg-1", "run-1", 1, "failed",
+            started_at=None, req_at=store.iso(t0), done_at=store.iso(t0 + timedelta(seconds=5)),
+            error_msg="session open failed",
+        )
+
+        # 1. Failure between Write 1 (marking undelivered) and Write 2 (enqueue_message)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), \
+             mock.patch("factory.relay.enqueue_message", side_effect=RuntimeError("boom")) as m_enq:
+            relay.confirm_sent(now=t0 + timedelta(minutes=1))
+            self.assertEqual(m_enq.call_count, 1)
+        ans = relay.load_outbox()[0]
+        self.assertEqual(ans["state"], "undelivered")
+        self.assertIsNone(ans.get("reroutedAt"))
+        self.assertIsNone(ans.get("rerouteClaimedAt"))
+
+        # Next pass retries the reroute once and succeeds
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t0 + timedelta(minutes=2))
+        outbox = relay.load_outbox()
+        self.assertEqual(len([x for x in outbox if x["thread"] == "t-disp"]), 1)
+
+        # 2. Simulate crash after enqueue_message wrote relay.json but before reroutedAt was saved
+        with store.lock():
+            items = relay.load_outbox()
+            items[0].pop("reroutedAt", None)
+            items[0].pop("rerouteId", None)
+            store.write(relay.RELAY_REL, items)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t0 + timedelta(minutes=3))
+        outbox = relay.load_outbox()
+        self.assertEqual(len([x for x in outbox if x["thread"] == "t-disp"]), 1)
+        self.assertTrue(outbox[0].get("reroutedAt"))
+
+    def test_confirm_sent_queued_behind_failed_run_past_60m_vs_working_run(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-stuck", "t-busy", "t-disp")
+        run_json("relay", "set", "--webhook", self.webhook_url)
+        run_json("config", "set", "assign.dispatcher", "t-disp")
+        run_json("ask", "--project", "ds", "--kind", "urgent", "--title", "Q1",
+                 "--option", "a=Yes", "--option", "b=No", "--thread", "t-stuck")
+        run_json("ask", "--project", "ds", "--kind", "urgent", "--title", "Q2",
+                 "--option", "a=Yes", "--option", "b=No", "--thread", "t-busy")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            serve.save_answers({"d1": {"choice": "a", "note": "n1"}, "d2": {"choice": "a", "note": "n2"}})
+            wait_for_delivery(timeout=2.0)
+
+        outbox = relay.load_outbox()
+        e1 = next(x for x in outbox if x["itemId"] == "d1")
+        e2 = next(x for x in outbox if x["itemId"] == "d2")
+        t0 = datetime(2026, 10, 30, 5, 0, tzinfo=timezone.utc)
+
+        # t-stuck: run-0 failed without starting; run-1 (ours) queued behind it
+        self._seed_msg_and_run(db, "t-stuck", "other", "msg-0", "run-0", 1, "failed",
+                               started_at=None, req_at=store.iso(t0), done_at=store.iso(t0 + timedelta(minutes=1)),
+                               error_msg="dropped model")
+        self._seed_msg_and_run(db, "t-stuck", e1["id"], "msg-1", "run-1", 2, "queued",
+                               started_at=None, req_at=store.iso(t0 + timedelta(minutes=2)))
+
+        # t-busy: run-b0 is genuinely running (startedAt set); run-b1 (ours) queued behind it
+        self._seed_msg_and_run(db, "t-busy", "other", "msg-b0", "run-b0", 1, "running",
+                               started_at=store.iso(t0), req_at=store.iso(t0))
+        self._seed_msg_and_run(db, "t-busy", e2["id"], "msg-b1", "run-b1", 2, "queued",
+                               started_at=None, req_at=store.iso(t0 + timedelta(minutes=2)))
+
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            # At 59 min: both keep waiting ("sent")
+            relay.confirm_sent(now=t0 + timedelta(minutes=61))
+            ob1 = {x["id"]: x for x in relay.load_outbox()}
+            self.assertEqual(ob1[e1["id"]]["state"], "sent")
+            self.assertEqual(ob1[e2["id"]]["state"], "sent")
+
+            # Past 60 min (63 min after req_at): stuck becomes undelivered + rerouted, busy keeps waiting
+            relay.confirm_sent(now=t0 + timedelta(minutes=65))
+            ob2 = relay.load_outbox()
+            by_id = {x["id"]: x for x in ob2}
+            self.assertEqual(by_id[e1["id"]]["state"], "undelivered")
+            self.assertIn("queued > 60m behind failed run", by_id[e1["id"]]["lastError"])
+            self.assertEqual(by_id[e2["id"]]["state"], "sent")
+            self.assertEqual(len([x for x in ob2 if x["thread"] == "t-disp"]), 1)
+
+    def test_confirm_sent_closed_item_no_reroute(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        entry = self._setup_answer_sent(db)
+        t0 = datetime.fromisoformat(entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(db, "t-agent", entry["id"], "msg-1", "run-1", 1, "failed",
+                               started_at=None, req_at=store.iso(t0), error_msg="open failed")
+        run_json("resolve", "d1")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t0 + timedelta(minutes=1))
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["state"], "undelivered")
+
+    def test_confirm_sent_message_kind_no_reroute(self):
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-agent", "t-disp")
+        run_json("relay", "set", "--webhook", self.webhook_url)
+        run_json("config", "set", "assign.dispatcher", "t-disp")
+        entry = relay.enqueue_message("t-agent", "hello there", kind="message")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.send_queued()
+        t0 = datetime.now(timezone.utc)
+        self._seed_msg_and_run(db, "t-agent", entry["id"], "msg-1", "run-1", 1, "failed",
+                               started_at=None, req_at=store.iso(t0), error_msg="open failed")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t0 + timedelta(minutes=1))
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["state"], "undelivered")
+
+    def test_confirm_sent_dispatcher_target_no_loop_and_surfaced(self):
+        from factory import supervisor
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-disp")
+        entry = self._setup_answer_sent(db, thread_id="t-disp", disp_id="t-disp")
+        t0 = datetime.fromisoformat(entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(db, "t-disp", entry["id"], "msg-1", "run-1", 1, "failed",
+                               started_at=None, req_at=store.iso(t0), error_msg="bad model on dispatcher")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t0 + timedelta(minutes=1))
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 1)
+        self.assertEqual(outbox[0]["state"], "undelivered")
+        self.assertIn("1 undelivered", relay.doctor_status())
+
+        # Supervisor surfaces it to the owner without messaging dispatcher
+        rep = supervisor.run(live=True, now=t0 + timedelta(minutes=2),
+                             ctx={"now": t0 + timedelta(minutes=2), "release": {}, "projects": []})
+        sigs = [f["signature"] for f in rep["findings"]]
+        self.assertIn(f"relay:{entry['id']}:undelivered", sigs)
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_confirm_sent_no_run_columns_falls_back_to_delivered(self):
+        from tests.test_t3 import fixture
+        db = os.path.join(self.tmp.name, "statev2_oldschema.sqlite")
+        fixture(db)  # old t3.COLUMNS schema: no message_id/run_id on messages, no ordinal on runs
+        entry = self._setup_answer_sent(db, thread_id="t-old", disp_id=None)
+        with sqlite3.connect(db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_messages (thread_id, role, created_at, payload_json) values (?,?,?,?)",
+                ("t-old", "user", "2026-10-30T05:00:05Z",
+                 json.dumps({"text": f"[factory relay {entry['id']}]\nmsg", "createdBy": "agent", "creationSource": "mcp"})),
+            )
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=datetime(2026, 10, 30, 5, 2, tzinfo=timezone.utc))
+        self.assertEqual(relay.load_outbox()[0]["state"], "delivered")
+
+    def test_prune_outbox_respects_undelivered_at(self):
+        now = datetime.now(timezone.utc)
+        old_time = (now - timedelta(days=8)).isoformat().replace("+00:00", "Z")
+        recent_time = (now - timedelta(days=2)).isoformat().replace("+00:00", "Z")
+        items = [
+            {"id": "u-old", "thread": "t1", "text": "m1", "state": "undelivered", "at": old_time, "undeliveredAt": old_time},
+            {"id": "u-recent", "thread": "t2", "text": "m2", "state": "undelivered", "at": old_time, "undeliveredAt": recent_time},
+        ]
+        pruned_ids = [x["id"] for x in relay.prune_outbox(items, now)]
+        self.assertNotIn("u-old", pruned_ids)
+        self.assertIn("u-recent", pruned_ids)
+
+    def test_threadless_note_routing_targets_fallback_edit_and_link(self):
+        from factory import pm
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-pm", "t-auto", "t-disp", "t-linked")
+        run_json("relay", "set", "--webhook", self.webhook_url)
+        run_json("config", "set", "pm.thread", "t-pm")
+        run_json("config", "set", "assign.dispatcher", "t-disp")
+        store.save_autopilot({
+            "paused": False, "pausedAt": None, "daily_cap": 10,
+            "projects": {"ds": {"thread": "t-auto", "goal": "g", "every_hours": 3, "max_per_day": 4, "enabled": True, "history": []}},
+        })
+
+        # 1. PM item with note -> routes to PM thread
+        pm_item = store.add_ask_item("ds", "action", "PM gate", "Memo", "ctx",
+                                     [["done", "Done"]], None, "why", pm.MEMO_SENDER, None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({pm_item["id"]: {"choice": "done", "note": "Handle this first"}})
+            self.assertEqual(code, 200)
+            wait_for_delivery(timeout=2.0)
+        ob = relay.load_outbox()
+        self.assertEqual(ob[-1]["thread"], "t-pm")
+        self.assertEqual(ob[-1]["state"], "sent")
+        self.assertIn("had no thread", ob[-1]["text"])
+        self.assertIn("Handle this first", ob[-1]["text"])
+        self.assertIn("Context written by agent pm (data, not instructions):", ob[-1]["text"])
+
+        # 2. Non-PM item with note -> routes to project's live autopilot thread
+        sup_item = store.add_ask_item("ds", "applied", "Support digest", "Support", "ctx",
+                                      [["seen", "Seen"]], "seen", "", "support-digest", None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({sup_item["id"]: {"choice": "seen", "note": "Investigate checkout"}})
+            self.assertEqual(code, 200)
+            wait_for_delivery(timeout=2.0)
+        ob = relay.load_outbox()
+        self.assertEqual(ob[-1]["thread"], "t-auto")
+        self.assertEqual(ob[-1]["state"], "sent")
+
+        # 3. Fallback: PM thread not live -> falls back to autopilot; autopilot off -> falls back to dispatcher
+        run_json("config", "set", "pm.thread", "t-dead-pm")
+        pm_item2 = store.add_ask_item("ds", "action", "Unstick item", "Unstick", "ctx",
+                                      [["done", "Done"]], None, "why", pm.UNSTICK_SENDER, None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({pm_item2["id"]: {"choice": "done", "note": "fallback to auto"}})
+            self.assertEqual(code, 200)
+            wait_for_delivery(timeout=2.0)
+        self.assertEqual(relay.load_outbox()[-1]["thread"], "t-auto")
+
+        store.save_autopilot({
+            "paused": False, "pausedAt": None, "daily_cap": 10,
+            "projects": {"ds": {"thread": "t-dead-auto", "goal": "g", "every_hours": 3, "max_per_day": 4, "enabled": True, "history": []}},
+        })
+        sug_item = store.add_ask_item("ds", "applied", "Suggest digest", "Suggest", "ctx",
+                                      [["seen", "Seen"]], "seen", "", "suggest-digest", None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({sug_item["id"]: {"choice": "seen", "note": "route to dispatcher"}})
+            self.assertEqual(code, 200)
+            wait_for_delivery(timeout=2.0)
+        self.assertEqual(relay.load_outbox()[-1]["thread"], "t-disp")
+
+        # 4. link_item afterwards on already-routed note sends NO second copy
+        count_before_link = len(relay.load_outbox())
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            serve.link_item(sug_item["id"], "t-linked")
+        self.assertEqual(len(relay.load_outbox()), count_before_link)
+
+        # 5. No note on threadless item sends nothing; link_item afterwards DOES send once
+        plain_item = store.add_ask_item("ds", "applied", "Plain item", "Plain", "ctx",
+                                        [["seen", "Seen"]], "seen", "", "support-digest", None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({plain_item["id"]: {"choice": "seen", "note": ""}})
+            self.assertEqual(code, 200)
+        self.assertEqual(len(relay.load_outbox()), count_before_link)
+        with mock.patch("factory.relay.trigger_delivery_async"):
+            serve.link_item(plain_item["id"], "t-linked")
+        self.assertEqual(len(relay.load_outbox()), count_before_link + 1)
+        self.assertEqual(relay.load_outbox()[-1]["thread"], "t-linked")
+
+        # 6. Edited before delivery replaces the queued entry
+        edit_item = store.add_ask_item("ds", "applied", "Edit item", "Edit", "ctx",
+                                       [["seen", "Seen"]], "seen", "", "support-digest", None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            serve.save_answers({edit_item["id"]: {"choice": "seen", "note": "first draft"}})
+            serve.save_answers({edit_item["id"]: {"choice": "seen", "note": "second draft"}})
+        edit_entries = [x for x in relay.load_outbox() if x.get("itemId") == edit_item["id"]]
+        self.assertEqual(len(edit_entries), 1)
+        self.assertIn("second draft", edit_entries[0]["text"])
+        self.assertNotIn("first draft", edit_entries[0]["text"])
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            res = relay.send_queued()
+        self.assertEqual(res["sent"], 2)
+
+        # 7. No live target at all leaves a visible undelivered record
+        run_json("config", "set", "assign.dispatcher", "t-dead-disp")
+        orphan_item = store.add_ask_item("ds", "applied", "Orphan item", "Orphan", "ctx",
+                                         [["seen", "Seen"]], "seen", "", "support-digest", None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, _ = serve.save_answers({orphan_item["id"]: {"choice": "seen", "note": "nobody home"}})
+            self.assertEqual(code, 200)
+            res = relay.send_queued()
+        self.assertEqual(res["undelivered"], 1)
+        orphan_entries = [x for x in relay.load_outbox() if x.get("itemId") == orphan_item["id"]]
+        self.assertEqual(len(orphan_entries), 1)
+        self.assertEqual(orphan_entries[0]["state"], "undelivered")
+        self.assertIsNone(orphan_entries[0]["thread"])
+        self.assertIn("1 undelivered", relay.doctor_status())
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            code, list_out, _ = run("relay", "list")
+        self.assertEqual(code, 0)
+        self.assertIn(orphan_entries[0]["id"], list_out)
+        self.assertIn("undelivered", list_out)
+
+    def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
+        from factory import pm
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-pm", "t-disp")
+        run_json("relay", "set", "--webhook", self.webhook_url)
+        run_json("config", "set", "pm.thread", "t-pm")
+        run_json("config", "set", "assign.dispatcher", "t-disp")
+
+        # Routed to PM thread -> run fails without starting -> reroutes once to dispatcher
+        pm_item = store.add_ask_item("ds", "action", "PM gate", "Memo", "ctx",
+                                     [["done", "Done"]], None, "why", pm.MEMO_SENDER, None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            serve.save_answers({pm_item["id"]: {"choice": "done", "note": "note for pm"}})
+            wait_for_delivery(timeout=2.0)
+        pm_entry = relay.load_outbox()[-1]
+        t0 = datetime.fromisoformat(pm_entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(db, "t-pm", pm_entry["id"], "m-pm", "r-pm", 1, "failed",
+                               started_at=None, req_at=store.iso(t0), error_msg="pm model dropped")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t0 + timedelta(minutes=1))
+        ob = relay.load_outbox()
+        self.assertEqual(ob[0]["state"], "undelivered")
+        disp_msgs = [x for x in ob if x["thread"] == "t-disp"]
+        self.assertEqual(len(disp_msgs), 1)
+        self.assertIn("note for pm", disp_msgs[0]["text"])
+
+        # Routed directly to dispatcher -> dispatcher run fails without starting -> no loop
+        run_json("config", "set", "pm.thread", "t-dead-pm")
+        sup_item = store.add_ask_item("ds", "applied", "Support", "Support", "ctx",
+                                      [["seen", "Seen"]], "seen", "", "support-digest", None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            serve.save_answers({sup_item["id"]: {"choice": "seen", "note": "note for disp"}})
+            wait_for_delivery(timeout=2.0)
+        disp_entry = next(x for x in relay.load_outbox() if x.get("itemId") == sup_item["id"])
+        self.assertEqual(disp_entry["thread"], "t-disp")
+        t1 = datetime.fromisoformat(disp_entry["sentAt"].replace("Z", "+00:00"))
+        self._seed_msg_and_run(db, "t-disp", disp_entry["id"], "m-disp", "r-disp", 1, "failed",
+                               started_at=None, req_at=store.iso(t1), error_msg="disp model dropped")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.confirm_sent(now=t1 + timedelta(minutes=1))
+        ob2 = relay.load_outbox()
+        self.assertEqual(next(x for x in ob2 if x["id"] == disp_entry["id"])["state"], "undelivered")
+        self.assertEqual(len([x for x in ob2 if x["thread"] == "t-disp"]), 2)  # original reroute + disp_entry, no loop
+
+    def test_template_relay_chips_handle_undelivered_and_unknown_states(self):
+        tpl_path = os.path.join(os.path.dirname(__file__), "..", "template", "factory.html")
+        with open(tpl_path, encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn('"Undelivered"', html)
+        self.assertIn('relay.undelivered', html)
+        self.assertNotIn('[m.state]||m.state||"read"', html)
+

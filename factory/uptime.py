@@ -197,9 +197,10 @@ def _report_text(item):
 
 
 def _queued(ref):
-    """The outbox entry already carrying ref, unless it went stale or failed."""
+    """The outbox entry already carrying ref, unless it went stale, failed, or undelivered."""
     return next((e for e in relay.load_outbox() if isinstance(e, dict) and e.get("label") == "uptime"
-                 and str(e.get("raw") or "").rstrip().splitlines()[-1:] == [ref] and e.get("state") not in ("stale", "failed")), None)
+                 and str(e.get("raw") or "").rstrip().splitlines()[-1:] == [ref]
+                 and e.get("state") not in ("stale", "failed", "undelivered")), None)
 
 
 def _send(disp, text, ref):
@@ -251,7 +252,7 @@ def _escalate(now, dry):
     answers = answers if isinstance(answers, dict) else {}
     states = {e.get("id"): e.get("state") for e in relay.load_outbox() if isinstance(e, dict)}
     box = store.inbox()
-    lost = ("stale", "failed")
+    lost = ("stale", "failed", "undelivered")
     for it in box.get("items", []):  # a dispatch whose message never reached the dispatcher is sent again
         if isinstance(it, dict) and it.get("dispatchedAt") and states.get(it.get("dispatchMsg")) in lost:
             it["dispatchedAt"] = None
