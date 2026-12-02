@@ -18,7 +18,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import assign, budget, build, comms, digest, quota, queue, release, relay, serve, sources, store, t3
+from factory import assign, budget, build, comms, digest, quota, queue, release, relay, serve, sources, store, t3, tokens
 from tests import datasource_env
 
 NOW = datetime.now(timezone.utc)
@@ -350,6 +350,16 @@ def main():
     sources.gh_json = lambda *a, **kw: (
         {"createdAt": ago(days=2)} if a and a[0] == "issue"
         else [{"event": "labeled", "created_at": ago(hours=6), "label": {"name": "waiting"}}]
+    )
+    tokens.fetch_pr_issue_history = lambda repos, now=None, warnings=None, limit=1000: (
+        [
+            {"repo": "acme/web", "number": 12, "title": "Search filter bar", "url": "https://github.com/acme/web/pull/12",
+             "mergedAt": ago(hours=5), "branch": "feat/search", "body": "Closes #101", "closes": [("acme/web", 101)]},
+        ],
+        [
+            {"repo": "acme/web", "number": 101, "title": "Export times out", "url": "https://github.com/acme/web/issues/101",
+             "closedAt": ago(hours=5), "stateReason": "COMPLETED"},
+        ],
     )
     build.board_data = lambda products, now, warnings: {
         "cards": store.read("board-cache.json", {}).get("cards", []),
