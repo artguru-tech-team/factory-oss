@@ -3930,6 +3930,13 @@ def _empty_reasons(now, st, pol, rows, snap, status, open_items, inbox_threads, 
     return reasons
 
 
+def _ap_flags(ap_entry):
+    return {
+        "autopilotPaused": False if ap_entry is None else not ap_entry.get("enabled", True),
+        "autopilotEnrolled": ap_entry is not None,
+    }
+
+
 def control_view(now=None, prs=None, events=None, session_to_thread=None):
     """Everything the Agents > Control view needs: counts, why-empty reasons, agent rows, fill queue, accounts."""
     now = now or datetime.now(timezone.utc)
@@ -4058,8 +4065,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
             "silentFor": _fmt_dur(timedelta(minutes=silent_min)),
             "lastOutput": last_out or "",
             "pr": _pr_badge_for_project(proj, products, prs),
-            "autopilotPaused": (not ap_entry.get("enabled", True)) if ap_entry else False,
-            "autopilotEnrolled": bool(ap_entry),
+            **_ap_flags(ap_entry),
             "recommendedAccountId": rec_acct,
             "relaunchBlocked": relaunch_blk["why"] if relaunch_blk else None,
             "messageBlocked": msg_blk["why"] if msg_blk else None,
@@ -4097,8 +4103,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
                 "silentFor": "just now",
                 "lastOutput": "Dispatched; waiting for thread to start.",
                 "pr": _pr_badge_for_project(proj, products, prs),
-                "autopilotPaused": (not ap_entry.get("enabled", True)) if ap_entry else False,
-                "autopilotEnrolled": bool(ap_entry),
+                **_ap_flags(ap_entry),
                 "recommendedAccountId": None,
             })
 

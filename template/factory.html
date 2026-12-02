@@ -6240,7 +6240,7 @@ function viewSupervisorTab(){
 /* --- Agents > Control View --- */
 let ctrlLoaded=false, ctrlLoading=false, ctrlBusy=false, ctrlSeq=0, ctrlErr=null;
 let ctrlFilter="all", ctrlOpenSteerId=null, ctrlSteerDrafts={}, ctrlExpandedOut=new Set();
-let ctrlRelaunchId=null, ctrlRelaunchAcctId=null, ctrlRelaunchTrigger=null;
+let ctrlRelaunchId=null, ctrlRelaunchAcctId=null, ctrlRelaunchTrigger=null, ctrlRelaunchErr="";
 const ctrlOnView=()=>route.view==="control";
 const ctrlRender=()=>{if(ctrlOnView())render();};
 const ctrlSkeleton=()=>`<div class="skel-box" role="status" aria-label="Loading agent control"><div class="skel-bar" style="height:18px;width:45%"></div><div class="skel-bar" style="height:64px;margin-top:14px"></div></div>`;
@@ -6415,7 +6415,6 @@ function ctrlOpenRelaunch(agentId, triggerEl, preselectAcctId=null){
   syncCtrlRelaunchDlg();
 }
 
-let ctrlRelaunchErr="";
 function ctrlCloseRelaunch(restoreFocus=true){
   ctrlRelaunchErr="";
   ctrlRelaunchId=null;
@@ -12671,7 +12670,7 @@ document.addEventListener("click",e=>{
     return;
   }
   if(act==="close-modal"){ctrlCloseRelaunch(true);return;}
-  if(act==="pick-acct"){ctrlRelaunchAcctId=el.dataset.acct;syncCtrlRelaunchDlg();return;}
+  if(act==="pick-acct"){ctrlRelaunchAcctId=el.dataset.acct;ctrlRelaunchErr="";syncCtrlRelaunchDlg();return;}
   if(!c)return;
   if(act==="toggle-out"){
     const id=el.dataset.id;

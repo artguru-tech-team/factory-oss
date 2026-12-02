@@ -240,6 +240,10 @@ try {
     errors.splice(errsBefore);  // the injected 500's own console line
     check((await page.locator("#ctrlRelaunchDlg [data-ctrl-relaunch-err]").innerText()).includes("injected relaunch failure"),
       "failed relaunch shows its error inside the open modal");
+    await page.locator('#ctrlRelaunchDlg [data-acct="worker-1"]').click();
+    check(await page.locator("#ctrlRelaunchDlg [data-ctrl-relaunch-err]").count() === 0,
+      "picking another account clears the relaunch error");
+    await page.locator('#ctrlRelaunchDlg [data-acct="claude-1"]').click();
     await page.unroute("**/api/control*");
     const relaunchResp = page.waitForResponse(r => r.url().includes("/api/control") && r.request().method() === "POST");
     await page.locator('#ctrlRelaunchDlg [data-ctrl-act="confirm-relaunch"]').click();
