@@ -182,10 +182,21 @@ try {
   check(posts[0]?.url === "/api/pm" && JSON.parse(posts[0].body).action === "undo", `Undo posts to the PM endpoint: ${JSON.stringify(posts)}`);
   check(Boolean((await server(page)).did.find(e => e.kind === "keep").undone) && await keep.locator("[data-pm-did-undo]").count() === 0, "undone on the server and no second Undo");
   check(await checked(page, "mark-keep") === "ask" && (await server(page)).global["mark-keep"] === "ask", "Undo auto-downgraded mark-keep to Ask first");
+  check(await keep.locator("[data-lv-did-down]").count() === 1 && (await keep.locator("[data-lv-did-down]").innerText()) === "Triggered downgrade", "undone keep shows Triggered downgrade tag");
   const downBanner = page.locator('[data-lv-down-banner="mark-keep"]');
   check(await downBanner.count() === 1 && (await earnCard.innerText()).includes("1 auto-downgraded"), "downgrade banner and summary shown after Undo");
   await act(page, downBanner.locator('[data-lv-reenable="mark-keep"]'));
   check(await checked(page, "mark-keep") === "allowed" && await downBanner.count() === 0, "Re-enable Allowed recovers from downgrade");
+  // Apply upgrade on a child scope sends reset when parent scope already resolves to allowed
+  await scope(page, "project");
+  await page.selectOption("#lvScopeId", "rel");
+  await act(page, lvlBtn(page, "design-default", "ask"));
+  const relUp = page.locator('[data-lv-up-banner="design-default"]');
+  check(await relUp.count() === 1, "project rel shows design-default upgrade suggestion");
+  posts.length = 0;
+  await act(page, relUp.locator('[data-lv-apply-up="design-default"]'));
+  check(posts.length === 1 && JSON.parse(posts[0].body).action === "reset", "Apply upgrade on child scope posts reset when parent is allowed");
+  check(!(await server(page)).overrides.projects.rel && await checked(page, "design-default") === "allowed", "no redundant override left on rel");
   await scope(page, "product");
   await page.selectOption("#lvScopeId", "web");
   check(await page.locator("[data-lv-did]").count() === 1 && await page.locator('[data-lv-did="unit"]').count() === 1, "the log follows the scope");
@@ -241,6 +252,8 @@ try {
   check((await server(m.page)).resolved.products.bk["rollback-release"].level === "allowed" && await mUp.count() === 0, "390: Apply upgrade updates product level to Allowed");
   check(await noScroll(m.page), "390: no horizontal scroll after Apply upgrade");
   await scope(m.page, "project");
+  await m.page.selectOption("#lvScopeId", "longp");
+  check(await noScroll(m.page), "390: no horizontal scroll with long project label in scope bar");
   await m.page.selectOption("#lvScopeId", "shop");
   await act(m.page, lvlBtn(m.page, "send-agent", "ask"));
   check(await noScroll(m.page), "390: no horizontal scroll (project override)");

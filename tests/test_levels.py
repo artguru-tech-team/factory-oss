@@ -1040,7 +1040,7 @@ class EarnedAutonomyTest(LevelsBase):
 
         earned = levels.earned_autonomy(now=NOW)["scopes"]
         self.assertEqual(earned["global"]["stats"]["relaunch-agent"],
-                         {"approved": 3, "declined": 2, "undone": 1, "incidents": 0,
+                         {"approved": 3, "declined": 1, "undone": 1, "incidents": 0,
                           "bar": levels.EARNED_AUTONOMY["min_approved"]})
         self.assertEqual(earned["products"]["acme-web"]["stats"]["relaunch-agent"],
                          {"approved": 3, "declined": 0, "undone": 1, "incidents": 0,
@@ -1050,9 +1050,66 @@ class EarnedAutonomyTest(LevelsBase):
                          {"approved": 2, "declined": 0, "undone": 1, "incidents": 0,
                           "bar": levels.EARNED_AUTONOMY["min_approved"]})
         self.assertEqual(earned["projects"]["p2"]["stats"]["relaunch-agent"],
-                         {"approved": 0, "declined": 2, "undone": 0, "incidents": 0,
+                         {"approved": 0, "declined": 1, "undone": 0, "incidents": 0,
                           "bar": levels.EARNED_AUTONOMY["min_approved"]})
         self.assertEqual(earned["projects"]["p2"]["stats"]["send-agent"]["undone"], 1)
+
+    def test_moot_ask_closed_on_loosen_does_not_count_as_declined(self):
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        bar = levels.EARNED_AUTONOMY["min_approved"]
+        self._approve_many("relaunch-agent", bar, project="p1", start=NOW - timedelta(days=5), consume=True)
+        verdict, moot_id = levels.check_in("relaunch-agent", "moot-1", project="p1", now=NOW - timedelta(hours=2))
+        self.assertEqual(verdict, "ask")
+
+        # Loosening to allowed makes check_in close the unanswered ask as moot; it must not count as declined
+        levels.set_level("relaunch-agent", "allowed", by="owner")
+        v_allowed, _ = levels.check_in("relaunch-agent", "moot-1", project="p1", now=NOW - timedelta(hours=1))
+        self.assertEqual(v_allowed, "allowed")
+        self.assertIn(moot_id, [it["id"] for it in store.inbox()["resolved"]])
+
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        gl = levels.earned_autonomy(now=NOW)["scopes"]["global"]
+        self.assertEqual(gl["stats"]["relaunch-agent"]["declined"], 0)
+        self.assertEqual([u["action"] for u in gl["upgrades"]], ["relaunch-agent"])
+
+    def test_approved_counts_distinct_targets_and_ignores_expired_unused(self):
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        # 3 repeat approvals for the same target "dup-1" count once
+        for d in (6, 4, 2):
+            at = NOW - timedelta(days=d)
+            v, aid = levels.check_in("relaunch-agent", "dup-1", project="p1", now=at)
+            self.assertEqual(v, "ask")
+            answer(aid, "approve", at + timedelta(minutes=1))
+            v2, _ = levels.check_in("relaunch-agent", "dup-1", project="p1", now=at + timedelta(minutes=2))
+            self.assertEqual(v2, "approved")
+
+        # Approval older than APPROVAL_DAYS (7d) and never consumed expired unused: must not count
+        exp_at = NOW - timedelta(days=levels.APPROVAL_DAYS + 2)
+        _, exp_id = levels.check_in("relaunch-agent", "exp-1", project="p1", now=exp_at)
+        answer(exp_id, "approve", exp_at + timedelta(minutes=1))
+
+        # Fresh unused approval (< APPROVAL_DAYS) still counts
+        self._approve_many("relaunch-agent", 1, project="p1", start=NOW - timedelta(days=2), target_prefix="fresh", consume=False)
+
+        earned = levels.earned_autonomy(now=NOW)["scopes"]
+        self.assertEqual(earned["global"]["stats"]["relaunch-agent"]["approved"], 2)
+        self.assertEqual(earned["products"]["acme-web"]["stats"]["relaunch-agent"]["approved"], 2)
+        self.assertEqual(earned["projects"]["p1"]["stats"]["relaunch-agent"]["approved"], 2)
+
+    def test_legacy_pm_undo_scan_uses_stored_scope_and_isolates_bad_entries(self):
+        store.write("pm.json", {
+            "snoozed": {}, "lastSweep": {}, "auto": {"cap": 3, "busy": 0}, "launches": {},
+            "sent": {"unstick:feat-x": {"by": "pm", "at": store.iso(NOW - timedelta(hours=5)), "scope": ["acme-web", "p1"]}},
+            "runs": [{"at": store.iso(NOW - timedelta(hours=4)), "did": [
+                {"kind": "unstick", "target": "feat-x", "title": "Unstick feat-x", "undone": store.iso(NOW - timedelta(hours=4))},
+                {"kind": "built", "target": "bad-proto", "title": "Bad", "undone": store.iso(NOW - timedelta(hours=3))},
+                {"kind": "close", "target": "p2", "title": "Close p2", "scope": ["acme-api", "p2"], "undone": store.iso(NOW - timedelta(hours=2))},
+            ]}],
+        })
+        with mock.patch.object(pm, "_agent_scope", side_effect=RuntimeError("boom")):
+            earned = levels.earned_autonomy(now=NOW)["scopes"]
+        self.assertEqual(earned["projects"]["p1"]["stats"]["unstick-feature"]["undone"], 1)
+        self.assertEqual(earned["projects"]["p2"]["stats"]["close-project"]["undone"], 1)
 
     def test_threshold_upgrade_suggestion_dismissal_and_locked_never_suggest(self):
         levels.set_level("relaunch-agent", "ask", by="owner")
@@ -1173,12 +1230,31 @@ class EarnedAutonomyTest(LevelsBase):
         self.assertEqual(levels.level("open-pr", product="acme-web"), "ask")
         self.assertEqual(body["levels"]["earned"]["scopes"]["products"]["acme-web"]["downgrades"], [])
 
-        # 4. Supervisor relaunch died twice triggers incident auto-downgrade on relaunch-agent
+        # 4. Supervisor relaunch died twice (driven through supervisor.run) triggers incident auto-downgrade once per thread
         self.assertEqual(levels.level("relaunch-agent"), "allowed")
-        res, _ = supervisor.perform({"reason": "timeout"},
-                                    {"kind": "relaunch", "thread": "t-dead", "title": "Worker (relaunch)", "project": "p1"},
-                                    now=NOW)
-        self.assertTrue(res.startswith("inbox "))
-        self.assertEqual(levels.level("relaunch-agent"), "ask")
-        self.assertEqual([d["action"] for d in levels.earned_autonomy(now=NOW)["scopes"]["global"]["downgrades"]],
-                         ["relaunch-agent"])
+        db_path = os.path.join(self.tmp.name, "sup_statev2.sqlite")
+        with sqlite3.connect(db_path) as con:
+            for tbl, cols in t3.COLUMNS.items():
+                con.execute(f"create table {tbl} ({', '.join(cols)})")
+            t_iso = NOW.isoformat().replace("+00:00", "Z")
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        ("t-disp", "p1", "Dispatcher", t_iso, t_iso, None, None, "{}"))
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        ("t-dead", "p1", "Worker (relaunch)", t_iso, t_iso, None, None,
+                         json.dumps({"lineage": {"rootThreadId": "t-disp", "parentThreadId": "t-disp"}})))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        ("t-dead", "r1", "failed", t_iso, t_iso, "{}", "antigravity"))
+            con.execute("insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                        ("t-dead", "r1", 1, "error", "failed", json.dumps({"failure": {"code": "UNAVAILABLE", "message": "timeout"}})))
+        config.set_value("assign.dispatcher", "t-disp")
+        config.set_value("supervisor.project", "p1")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db_path}):
+            rep = supervisor.run(live=True, now=NOW)
+            self.assertEqual(levels.level("relaunch-agent"), "ask")
+            gl = levels.earned_autonomy(now=NOW)["scopes"]["global"]
+            self.assertEqual([d["action"] for d in gl["downgrades"]], ["relaunch-agent"])
+            self.assertEqual(gl["stats"]["relaunch-agent"]["incidents"], 1)
+            self.assertTrue(any(f["signature"] == "agent:t-dead:dead" and f["did"].startswith("inbox ") for f in rep["findings"]))
+            # A follow-up supervisor run does not record a second incident for the same thread
+            supervisor.run(live=True, now=NOW + timedelta(minutes=30))
+            self.assertEqual(levels.earned_autonomy(now=NOW + timedelta(minutes=30))["scopes"]["global"]["stats"]["relaunch-agent"]["incidents"], 1)

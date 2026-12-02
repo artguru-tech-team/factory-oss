@@ -516,7 +516,7 @@ def _record_trouble(kind, action, reason, *, product=None, project=None, target=
     with store.lock():
         earned = _earned_read()
         events = [e for e in earned["events"] if (ts := _when(e.get("at"))) is None or ts >= prune_before]
-        events.append({
+        event = {
             "kind": kind,
             "action": action,
             "product": product,
@@ -524,7 +524,8 @@ def _record_trouble(kind, action, reason, *, product=None, project=None, target=
             "target": target,
             "reason": str(reason or ""),
             "at": stamp,
-        })
+        }
+        events.append(event)
         earned["events"] = events
 
         pol = load()
@@ -561,6 +562,7 @@ def _record_trouble(kind, action, reason, *, product=None, project=None, target=
                 "trigger": kind,
                 "ack": False,
             }
+            event["downgraded"] = True
             downgraded = True
             down_scope = {"type": down_type, "id": down_id}
 
@@ -659,11 +661,26 @@ def earned_autonomy(pol=None, now=None):
         if proj and proj in stats_projs:
             stats_projs[proj][aid][bucket] += 1
 
+    seen_app_global = set()
+    seen_app_prods = {pid: set() for pid in prod_ids}
+    seen_app_projs = {xid: set() for xid in proj_ids}
+
+    def bump_approved(aid, tgt, prod, proj):
+        if (aid, tgt) not in seen_app_global:
+            seen_app_global.add((aid, tgt))
+            stats_global[aid]["approved"] += 1
+        if prod and prod in stats_prods and (aid, tgt) not in seen_app_prods[prod]:
+            seen_app_prods[prod].add((aid, tgt))
+            stats_prods[prod][aid]["approved"] += 1
+        if proj and proj in stats_projs and (aid, tgt) not in seen_app_projs[proj]:
+            seen_app_projs[proj].add((aid, tgt))
+            stats_projs[proj][aid]["approved"] += 1
+
     box = store.inbox()
     answers = store.read("answers.json", {})
     if not isinstance(answers, dict):
         answers = {}
-    for is_open, items in ((True, box.get("items", [])), (False, box.get("resolved", []))):
+    for items in (box.get("items", []), box.get("resolved", [])):
         for item in items:
             if not isinstance(item, dict):
                 continue
@@ -673,20 +690,21 @@ def earned_autonomy(pol=None, now=None):
             ans = _answer(item, answers)
             choice = ans.get("choice")
             if choice == "approve":
-                bucket = "approved"
                 ts = _when(ans.get("at") or item.get("resolvedAt") or item.get("at"))
+                if ts is None or ts < window_start:
+                    continue
+                if not item.get("level_used") and (now - ts) >= timedelta(days=APPROVAL_DAYS):
+                    continue  # approval expired unused
+                prod, proj = _ask_scope(item, proj_to_prod)
+                lk = str(item.get("level_key") or "")
+                tgt = lk[len(aid) + 1:] if lk.startswith(f"{aid}:") else (lk or item.get("id"))
+                bump_approved(aid, tgt, prod, proj)
             elif choice:
-                bucket = "declined"
                 ts = _when(ans.get("at") or item.get("resolvedAt") or item.get("at"))
-            elif not is_open:
-                bucket = "declined"
-                ts = _when(item.get("resolvedAt") or item.get("at"))
-            else:
-                continue
-            if ts is None or ts < window_start:
-                continue
-            prod, proj = _ask_scope(item, proj_to_prod)
-            bump(aid, bucket, prod, proj)
+                if ts is None or ts < window_start:
+                    continue
+                prod, proj = _ask_scope(item, proj_to_prod)
+                bump(aid, "declined", prod, proj)
 
     earned = _earned_read()
     seen_undos = set()
@@ -704,31 +722,34 @@ def earned_autonomy(pol=None, now=None):
         if kind == "undo":
             seen_undos.add((aid, ev.get("target"), ev.get("at")))
 
+    from . import pm
     try:
-        from . import pm
         st = pm.state()
-        for run in st["runs"]:
+    except Exception:
+        st = None
+    if isinstance(st, dict):
+        for run in st.get("runs") or []:
             if not isinstance(run, dict):
                 continue
             for e in pm._entries(run, "did"):
-                undone_at = e.get("undone")
-                if not undone_at:
+                try:
+                    undone_at = e.get("undone")
+                    if not undone_at:
+                        continue
+                    ts = _when(undone_at)
+                    if ts is None or ts < window_start:
+                        continue
+                    kind, target = e.get("kind"), e.get("target")
+                    aid = _pm_did_action(kind)
+                    if aid not in ACTION_BY_ID or (aid, target, undone_at) in seen_undos:
+                        continue
+                    prod, proj = _pm_entry_scope(pm, st, e, kind, target)
+                    if proj and prod is None:
+                        prod = proj_to_prod.get(proj)
+                    bump(aid, "undone", prod, proj)
+                    seen_undos.add((aid, target, undone_at))
+                except Exception:
                     continue
-                ts = _when(undone_at)
-                if ts is None or ts < window_start:
-                    continue
-                kind, target = e.get("kind"), e.get("target")
-                aid = _pm_did_action(kind)
-                if aid not in ACTION_BY_ID or (aid, target, undone_at) in seen_undos:
-                    continue
-                sent_as = kind
-                if kind == pm.RELAUNCH_KIND:
-                    sent_as = next((p[1] for k in st["sent"] if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
-                prod, proj = pm._agent_scope(sent_as, target)
-                bump(aid, "undone", prod, proj)
-                seen_undos.add((aid, target, undone_at))
-    except Exception:
-        pass
 
     def scope_view(scope_type, scope_id, scope_key, sc_stats):
         prod = scope_id if scope_type == "product" else (proj_to_prod.get(scope_id) if scope_type == "project" else None)
@@ -792,6 +813,19 @@ def earned_autonomy(pol=None, now=None):
     }
 
 
+def _pm_entry_scope(pm_mod, st, e, kind, target):
+    """Resolve (product, project) for a pm.json did entry using stored scope before pm._agent_scope."""
+    sent = st.get("sent") if isinstance(st.get("sent"), dict) else {}
+    sent_as = kind
+    if kind == pm_mod.RELAUNCH_KIND:  # scope it as the send it relaunched: sent key relaunch:<kind>:<target>
+        sent_as = next((p[1] for k in sent if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
+    sent_rec = sent.get(f"{sent_as}:{target}")
+    scope = e.get("scope") or (sent_rec.get("scope") if isinstance(sent_rec, dict) else None)
+    if isinstance(scope, (list, tuple)) and len(scope) == 2:
+        return scope[0], scope[1]
+    return pm_mod._agent_scope(sent_as, target)
+
+
 def _pm_summary():
     """For the levels page: the PM's caps and today's use, and what it did alone that can still be undone
     (pm.UNDO_DAYS days), newest first. An unreadable pm.json is said so, not shown as defaults."""
@@ -803,6 +837,11 @@ def _pm_summary():
         return {"pm": None, "did": [], "pmError": str(e)}
     auto = pm.auto_view(st, now)
     since = now - timedelta(days=pm.UNDO_DAYS)
+    earned = _earned_read()
+    down_undos = {(ev.get("action"), ev.get("target"), ev.get("at"))
+                  for ev in earned["events"] if ev.get("kind") == "undo" and ev.get("downgraded")}
+    down_alerts = {(d.get("action"), d.get("at"))
+                   for d in earned["downgrades"].values() if d.get("trigger") == "undo"}
     did = []
     for run in reversed(st["runs"]):
         if not isinstance(run, dict) or (pm._ts(run.get("at")) or since) < since:  # what pm.undo accepts
@@ -811,13 +850,13 @@ def _pm_summary():
             kind, target = e.get("kind"), e["target"]
             if not isinstance(kind, str) or not isinstance(e.get("title"), str):
                 continue
-            sent_as = kind
-            if kind == pm.RELAUNCH_KIND:  # scope it as the send it relaunched: sent key relaunch:<kind>:<target>
-                sent_as = next((p[1] for k in st["sent"] if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
-            product, project = pm._agent_scope(sent_as, target)
+            product, project = _pm_entry_scope(pm, st, e, kind, target)
+            aid = _pm_did_action(kind)
+            undone = e.get("undone")
+            triggered = bool(undone and aid and ((aid, target, undone) in down_undos or (aid, undone) in down_alerts))
             did.append({"kind": kind, "target": target, "title": e["title"], "why": str(e.get("why") or ""),
-                        "at": e.get("at") or run.get("at") or "", "thread": e.get("thread"), "undone": e.get("undone"),
-                        "product": product, "project": project})
+                        "at": e.get("at") or run.get("at") or "", "thread": e.get("thread"), "undone": undone,
+                        "triggeredDowngrade": triggered, "product": product, "project": project})
     return {"pm": {k: auto[k] for k in ("cap", "busy", "usedToday")}, "did": did, "pmError": None}
 
 

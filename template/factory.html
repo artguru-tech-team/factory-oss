@@ -2064,8 +2064,8 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .lvl-err-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:510;color:var(--red);margin-bottom:6px}
 .lvl-err-desc{font-size:13px;line-height:1.5;color:var(--mist);margin:0 0 12px;max-width:76ch}
 .lvl-err-code{font:12px var(--mono);color:#f5a3a3;background:rgba(235,87,87,.09);padding:7px 10px;border-radius:6px;margin:0 0 4px;overflow-wrap:anywhere}
-.lvl-scope-bar{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:10px 12px;margin:0 0 14px;display:grid;gap:10px}
-.lvl-scope-row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.lvl-scope-bar{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:10px 12px;margin:0 0 14px;display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.lvl-scope-row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap;min-width:0}
 .lvl-scope-lbl{font-size:12px;color:var(--fog);white-space:nowrap}
 .lvl-scope-seg{display:inline-flex;gap:3px;padding:2px;border-radius:7px;background:var(--void);box-shadow:inset 0 0 0 1px var(--graphite);flex-wrap:wrap;max-width:100%}
 .lvl-scope-seg button{height:26px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--fog);font-size:12px;cursor:pointer;white-space:nowrap}
@@ -2082,7 +2082,7 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
   .lvl-scope-meta{margin-left:0;width:100%}
   .lvl-scope-seg button{min-height:30px;padding:0 8px;font-size:11.5px}
 }
-.lvl-scope-jumps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:.5px solid var(--graphite);font-size:12px;color:var(--fog)}
+.lvl-scope-jumps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:.5px solid var(--graphite);font-size:12px;color:var(--fog);min-width:0}
 .lvl-jump-chip{height:24px;padding:0 8px;border-radius:9999px;border:1px solid var(--graphite);background:var(--obsidian);color:var(--mist);font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;max-width:100%}
 .lvl-jump-chip:hover:not(:disabled){border-color:var(--smoke);color:var(--paper);background:var(--wash)}
 .lvl-jump-chip.active{border-color:rgba(228,242,34,.45);color:var(--lime);background:rgba(228,242,34,.08)}
@@ -9032,7 +9032,7 @@ function lvDid(lv,sc,ro){
   const rows=(lv.did||[]).map(e=>{const k=e.kind+":"+e.target,newest=!seen.has(k);seen.add(k);return {...e,newest}}).filter(e=>sc.type==="global"||e[sc.type]===sc.id);
   const li=e=>{const ic=PM_IC[e.kind]||["agent","A"],where=[e.product&&lvName("product",e.product),e.project&&lvName("project",e.project)].filter(Boolean).join(" / ")||e.target;
     return `<div class="lvl-log-li${e.undone?" undone":""}" data-lv-did="${esc(e.kind)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic ${ic[0]==="agent"?"":ic[0]}">${ic[1]}</div><div style="min-width:0">
-      <div class="lvl-log-title" ${T("What the PM did on its own.")}>${esc(pmPast(e))}</div><div class="lvl-log-meta" ${T("Where, and how long ago.")}><span class="mono">${esc(where)}</span><span>·</span><span>${e.at?ago(e.at)+" ago":"time unknown"}</span></div></div></div>
+      <div class="lvl-log-title" ${T("What the PM did on its own.")}>${esc(pmPast(e))}</div><div class="lvl-log-meta" ${T("Where, and how long ago.")}><span class="mono">${esc(where)}</span><span>·</span><span>${e.at?ago(e.at)+" ago":"time unknown"}</span>${e.undone&&e.triggeredDowngrade?`<span class="lvl-tag warn" data-lv-did-down>Triggered downgrade</span>`:""}</div></div></div>
       ${e.undone?`<span class="lvl-tag">Undone</span>`:e.newest?`<button class="btn sm" type="button" data-pm-did-undo="${esc(e.kind)}" data-t="${esc(e.target)}" ${ro||pmBusy.has("did:"+e.kind+":"+e.target)?"disabled":""}>Undo</button>`:""}</div>
       <div class="lvl-log-why" ${T("Reason the PM chose this action.")}>Why: ${esc(e.why)}</div>${e.thread?`<div class="lvl-log-foot" ${T("T3 thread the agent was sent to.")}>Thread: ${esc(e.thread)}</div>`:""}</div>`};
   return `<section aria-label="What agents did alone"><div class="lvl-sec-h"><h2>What agents did alone <span class="ct" ${Tf("PM actions in this scope that can still be undone or were.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px" ${T("The PM keeps an action undoable for 3 days.")}>Undo works for 3 days</span></div>
@@ -9108,7 +9108,8 @@ document.addEventListener("click",e=>{
   }
   if(x=e.target.closest("[data-lv-apply-up],[data-lv-reenable]")){
     const id=x.dataset.lvApplyUp||x.dataset.lvReenable,lv=DATA.levels,sc=lvCur(),scope=sc.type==="global"?{}:{[sc.type]:sc.id};
-    lvWrite({action:"set",id,level:"allowed",...scope},`${lvActName(lv,id)}: Allowed`);return;
+    const inherit=sc.type!=="global"&&lvParent(lv,sc,id)[0]==="allowed";
+    lvWrite(inherit?{action:"reset",id,...scope}:{action:"set",id,level:"allowed",...scope},`${lvActName(lv,id)}: Allowed`);return;
   }
   if(x=e.target.closest("[data-lv-dismiss-up]")){const sc=lvCur();lvWrite({action:"dismiss-upgrade",id:x.dataset.lvDismissUp,...(sc.type==="global"?{}:{[sc.type]:sc.id})},"Suggestion dismissed for 30 days");return}
   if(x=e.target.closest("[data-lv-ack-down]")){const sc=lvCur();lvWrite({action:"ack-downgrade",id:x.dataset.lvAckDown,...(sc.type==="global"?{}:{[sc.type]:sc.id})},"Kept at Ask first");return}
