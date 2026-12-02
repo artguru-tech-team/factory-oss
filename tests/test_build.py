@@ -650,6 +650,83 @@ class MergedPrCacheTest(unittest.TestCase):
         with mock.patch.object(sources, "gh_json", gh):
             self.assertEqual(sources.prs_for(["acme/app#1"], []), {"acme/app#1": ["t", "none", "Merged"]})
 
+    def test_pr_state_persists_merged_at_and_reads_legacy_entries(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write(sources.MERGED_PRS_REL, {
+            "acme/app#1": ["legacy", "pass", "Merged"],
+            "acme/app#4": ["four", "pass", "Merged", "2026-11-18T00:00:00Z"],
+        })
+        self.assertEqual(sources.pr_state("acme/app", 1), ("merged", None))
+        self.assertEqual(sources.pr_state("acme/app", 4), ("merged", "2026-11-18T00:00:00Z"))
+        with mock.patch.object(sources, "gh_json", return_value={
+            "state": "MERGED", "mergedAt": "2026-11-20T10:00:00Z", "title": "new pr",
+        }) as gh:
+            self.assertEqual(sources.pr_state("Acme/App", 2), ("merged", "2026-11-20T10:00:00Z"))
+            self.assertEqual(gh.call_count, 1)
+        with mock.patch.object(sources, "gh_json", return_value={"state": "MERGED", "title": "undated"}):
+            self.assertEqual(sources.pr_state("acme/app", 3), ("merged", None))
+        # Written prs-merged.json entries unpack as exactly 3 elements; keys keep the caller's repo casing on disk
+        on_disk = store.read(sources.MERGED_PRS_REL, {})
+        self.assertIn("Acme/App#2", on_disk)
+        self.assertNotIn("acme/app#2", on_disk)
+        title, ci, status = on_disk["Acme/App#2"]
+        self.assertEqual((title, ci, status), ("new pr", "none", "Merged"))
+        self.assertEqual(len(on_disk["acme/app#3"]), 3)
+        times = store.read(sources.MERGED_AT_REL, {})
+        self.assertEqual(times["Acme/App#2"], "2026-11-20T10:00:00Z")
+        self.assertNotIn("acme/app#2", times)
+        self.assertIn("acme/app#3", times)
+        self.assertIsNone(times["acme/app#3"])
+        # Re-read with empty in-memory cache and different repo case (no second gh call, disk key unchanged)
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("unexpected gh call")):
+            self.assertEqual(sources.pr_state("acme/app", 2, cache={}), ("merged", "2026-11-20T10:00:00Z"))
+        no_view = lambda *a: [] if a[:2] == ("pr", "list") else (_ for _ in ()).throw(AssertionError("unexpected gh view"))
+        with mock.patch.object(sources, "gh_json", side_effect=no_view):
+            self.assertEqual(sources.prs_for(["acme/app#2", "acme/app#4"], []), {
+                "acme/app#2": ["new pr", "none", "Merged"],
+                "acme/app#4": ["four", "pass", "Merged"],
+            })
+        # prs_for also keeps the caller's written casing on disk in both files and hits on lowercase re-read
+        gh_prs_for = lambda *a: [] if a[:2] == ("pr", "list") else {
+            "number": 10, "title": "ten", "state": "MERGED", "isDraft": False,
+            "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}],
+            "mergedAt": "2026-11-22T09:00:00Z",
+        }
+        with mock.patch.object(sources, "gh_json", side_effect=gh_prs_for):
+            self.assertEqual(sources.prs_for(["Acme/App#10"], []), {"Acme/App#10": ["ten", "pass", "Merged"]})
+        self.assertIn("Acme/App#10", store.read(sources.MERGED_PRS_REL, {}))
+        self.assertNotIn("acme/app#10", store.read(sources.MERGED_PRS_REL, {}))
+        self.assertEqual(store.read(sources.MERGED_AT_REL, {}).get("Acme/App#10"), "2026-11-22T09:00:00Z")
+        with mock.patch.object(sources, "gh_json", side_effect=no_view):
+            self.assertEqual(sources.prs_for(["acme/app#10"], []), {"acme/app#10": ["ten", "pass", "Merged"]})
+        self.assertNotIn("acme/app#10", store.read(sources.MERGED_PRS_REL, {}))
+
+    def test_non_object_merged_caches_and_two_spellings_keeping_merge_time(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        for bad in ("[]", "null"):
+            store.write_text(sources.MERGED_PRS_REL, bad)
+            store.write_text(sources.MERGED_AT_REL, bad)
+            gh = lambda *a: [] if a[:2] == ("pr", "list") else {"number": 1, "title": "t", "state": "MERGED", "isDraft": False}
+            with mock.patch.object(sources, "gh_json", gh):
+                self.assertEqual(sources.prs_for(["acme/app#1"], []), {"acme/app#1": ["t", "none", "Merged"]})
+                self.assertEqual(sources.pr_state("acme/app", 1), ("merged", None))
+        # Two spellings of one key on disk: keep the one with a merge time
+        store.write(sources.MERGED_PRS_REL, {"Acme/App#5": ["a", "pass", "Merged"], "acme/app#5": ["b", "pass", "Merged"]})
+        store.write(sources.MERGED_AT_REL, {"Acme/App#5": "2026-11-21T10:00:00Z", "acme/app#5": None})
+        self.assertEqual(sources.pr_state("acme/app", 5), ("merged", "2026-11-21T10:00:00Z"))
+        # Null or scalar cached values in prs-merged.json are skipped instead of crashing prs_for
+        store.write(sources.MERGED_PRS_REL, {"acme/app#6": None, "acme/app#7": "bad", "acme/app#8": 42, "acme/app#9": ["short"]})
+        gh_bad = lambda *a: [] if a[:2] == ("pr", "list") else {"number": int(a[2]), "title": "ok", "state": "MERGED", "isDraft": False}
+        with mock.patch.object(sources, "gh_json", gh_bad):
+            got = sources.prs_for(["acme/app#6", "acme/app#7", "acme/app#8", "acme/app#9"], [])
+        self.assertEqual(got, {f"acme/app#{n}": ["ok", "none", "Merged"] for n in (6, 7, 8, 9)})
+
 
 class FeaturesDataTest(unittest.TestCase):
     def setUp(self):

@@ -934,6 +934,42 @@ class ProjectCostsTest(unittest.TestCase):
         pc = p_map["proj-closed"]
         self.assertEqual(pc["completedGoals"], 1)  # closed project with goal
 
+    def test_compute_project_costs_mixed_case_from_pr_state_and_dedup(self):
+        from factory import sources, store
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        with mock.patch.dict(os.environ, {"FACTORY_HOME": tmp.name}):
+            with mock.patch.object(sources, "gh_json", return_value={
+                "state": "MERGED", "mergedAt": "2026-11-20T10:00:00Z", "title": "cap pr",
+            }):
+                sources.pr_state("Acme/App", 2)
+            self.assertIn("Acme/App#2", store.read(sources.MERGED_PRS_REL, {}))
+            projects = [
+                {"id": "p-cap", "name": "Cap", "kind": "build", "prs": ["Acme/App#2"], "phases": []},
+                {"id": "p-low", "name": "Low", "kind": "build", "prs": ["acme/app#2"],
+                 "phases": [{"name": "P1", "merged": 1, "total": 1, "prs": [["Acme/App#2", 1]]}]},
+                {"id": "p-map", "name": "Map", "kind": "build", "prs": ["acme/app#9"], "phases": []},
+            ]
+            events = [
+                {"session_id": "s1", "total": 1000, "cost": 6.0},
+                {"session_id": "s2", "total": 1000, "cost": 4.0},
+                {"session_id": "s3", "total": 1000, "cost": 8.0},
+            ]
+            smap = {
+                "s1": {"thread": "t1", "project": "p-cap"},
+                "s2": {"thread": "t2", "project": "p-low"},
+                "s3": {"thread": "t3", "project": "p-map"},
+            }
+            res = tokens.compute_project_costs(
+                projects, events=events, session_to_thread=smap,
+                merged_prs_map={"Acme/App#9": ["mapped", "pass", "Merged"]},
+                autopilot_cfg={"projects": {}},
+            )
+        by_id = {r["id"]: r for r in res["projects"]}
+        self.assertEqual((by_id["p-cap"]["mergedPrs"], by_id["p-cap"]["costPerMergedPr"]), (1, 6.0))
+        self.assertEqual((by_id["p-low"]["mergedPrs"], by_id["p-low"]["costPerMergedPr"]), (1, 4.0))
+        self.assertEqual((by_id["p-map"]["mergedPrs"], by_id["p-map"]["costPerMergedPr"]), (1, 8.0))
+
 
 
 if __name__ == "__main__":
