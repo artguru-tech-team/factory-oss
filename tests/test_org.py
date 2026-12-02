@@ -359,7 +359,8 @@ class CollectOrgTest(unittest.TestCase):
         usage = os.path.join(self.tmp.name, "usage-scan-cache.json")
         with open(usage, "w") as f:
             import json
-            json.dump({"version": 9, "sessions": [], "models": [], "files": {}}, f)
+            json.dump({"version": 17, "sources": {}, "coveredSince": {}, "sessions": [], "models": [], "files": {}}, f)
+        os.utime(usage, (NOW.timestamp(), NOW.timestamp()))
         env = mock.patch.dict(os.environ, datasource_env(self.tmp.name, FACTORY_USAGE_CACHE=usage))
         env.start()
         self.addCleanup(env.stop)

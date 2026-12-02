@@ -88,25 +88,28 @@ def seed_usage_cache(cache_path):
     t2 = max(month_start, NOW - timedelta(days=2))
     ms1 = int(t1.timestamp() * 1000)
     ms2 = int(t2.timestamp() * 1000)
+    entry = {
+        "s": 100, "m": 1.5, "p": "claude",
+        "r": [
+            [ms1, 0, 0, 14000, 4000, 1200, 3200, 0, "m1", None, 0, None, None, 0],
+            [ms2, 1, 1, 9000, 2500, 600, 1800, 0, "m2", None, 0, None, None, 0],
+            [ms1, 0, 2, 100000, 0, 0, 14000, 0, "m3", None, 0, None, None, 0],
+            [ms1, 0, 3, 100000, 0, 0, 28000, 0, "m4", None, 0, None, None, 0],
+        ],
+        "t": [], "mr": 0, "o": 100, "gl": 64, "gh": 1, "cs": None,
+    }
     data = {
-        "version": 9,
+        "version": 17,
         "scannedAt": ago(minutes=5),
+        "sources": {},
+        "coveredSince": {},
         "sessions": ["t-build", "t-rev", "t-fail", "t-quota"],
         "models": ["claude-opus-4-6", "claude-sonnet-4-6"],
-        "files": {
-            "sess1": {
-                "p": "claude",
-                "r": [
-                    [ms1, 0, 0, 14000, 4000, 1200, 3200, "m1"],
-                    [ms2, 1, 1, 9000, 2500, 600, 1800, "m2"],
-                    [ms1, 0, 2, 100000, 0, 0, 14000, "m3"],
-                    [ms1, 0, 3, 100000, 0, 0, 28000, "m4"],
-                ],
-            }
-        },
+        "files": {"/x/a.jsonl": entry},
     }
     with open(cache_path, "w", encoding="utf-8") as f:
         json.dump(data, f)
+    os.utime(cache_path, (NOW.timestamp(), NOW.timestamp()))
 
 
 def seed_skills(skills_dir):

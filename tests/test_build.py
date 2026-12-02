@@ -43,11 +43,17 @@ class CollectTest(unittest.TestCase):
             {"id": "d2", "project": "lp", "kind": "urgent", "title": "Lost", "at": "2026-10-27T10:00:00Z",
              "options": [["a", "A"], ["b", "B"]], "reco": "a"}]})
         agents = [{"hc": "2ABC", "product": "bk", "project": "lp", "provider": "Claude", "state": "running"}]
-        files = {"f1": {"p": "claude", "r": [[int(NOW.timestamp() * 1000) - 1000, 0, 0, 500, 0, 0, 0]]}}
+        files = {"/x/a.jsonl": {
+            "s": 100, "m": 1.5, "p": "claude",
+            "r": [[int(NOW.timestamp() * 1000) - 1000, 0, 0, 500, 0, 0, 0, 0, "m0", None, 0, None, None, 0]],
+            "t": [], "mr": 0, "o": 100, "gl": 64, "gh": 1, "cs": None,
+        }}
         # the token view reads the usage cache file itself: give it this fixture, never the machine's real one
         usage = os.path.join(self.tmp.name, "usage-scan-cache.json")
         with open(usage, "w") as f:
-            json.dump({"version": 9, "sessions": ["s1"], "models": ["claude-sonnet-5-5"], "files": files}, f)
+            json.dump({"version": 17, "sources": {}, "coveredSince": {}, "sessions": ["s1"],
+                       "models": ["claude-sonnet-5-5"], "files": files}, f)
+        os.utime(usage, (NOW.timestamp(), NOW.timestamp()))
         nowhere = os.path.join(self.tmp.name, "nowhere")
         env = mock.patch.dict(os.environ, datasource_env(nowhere, FACTORY_USAGE_CACHE=usage))
         env.start()
