@@ -51,6 +51,7 @@ def save_answers(patch):
         return 400, {"error": "expected {id: {choice, note}}"}
     now = store.now_iso()
     relay_queue = []
+    close_threadless = []
     with store.lock():
         box = store.inbox()
         items = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
@@ -80,17 +81,28 @@ def save_answers(patch):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if it.get("thread"):
-                relay_queue.append((it, v["choice"], note, now, None, None))
+                relay_queue.append((it, v["choice"], note, now, None, None, None))
             elif note.strip():
-                target_thread, route_reason = relay.route_threadless(it)
-                relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
+                action, target_thread, route_reason, last_err = relay.threadless_route(it)
+                if action != "skip":
+                    relay_queue.append((it, v["choice"], note, now, target_thread, route_reason, last_err))
+            else:
+                close_threadless.append(k)
         store.write("answers.json", data)
+        for cid in close_threadless:
+            try:
+                relay.close_threadless_entries(cid, now)
+            except Exception as e:
+                sys.stderr.write(f"relay close failed: {e}\n")
         enqueued_any = False
         if relay_queue:
-            for it, choice, note, at, target_thread, route_reason in relay_queue:
+            for it, choice, note, at, target_thread, route_reason, last_err in relay_queue:
                 try:
-                    if route_reason is not None:
-                        entry = relay.enqueue(it, choice, note, at, thread=target_thread, route_reason=route_reason)
+                    if route_reason is not None or last_err is not None:
+                        entry = relay.enqueue(
+                            it, choice, note, at,
+                            thread=target_thread, route_reason=route_reason, last_error=last_err,
+                        )
                     else:
                         entry = relay.enqueue(it, choice, note, at)
                     if not isinstance(entry, dict) or entry.get("state") == "queued":
@@ -180,6 +192,7 @@ def save_message(patch):
             target.pop("lastError", None)
             target.pop("claimedAt", None)
             target.pop("undeliveredAt", None)
+            target.pop("undeliveredQueuedRunId", None)
             store.write(relay.RELAY_REL, outbox)
         relay.trigger_delivery_async()
         return 200, entry
