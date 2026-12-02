@@ -47,7 +47,55 @@ MAX_AGE = 7 * 86400
 # with an empty note reaches the session as nothing, and it asks again. The note is for anything else.
 # No recommendation: the scan cannot judge what the agent proposed (it may be a payments build).
 OPTIONS = [["a", "Yes: do what you proposed (if you offered choices, take your recommended one)"],
-           ["b", "No: skip it and carry on"]]
+           ["b", "No: skip it and carry on"],
+           ["c", "My answer is in the note"]]
+
+
+def _clean_paras(text):
+    out = []
+    for ln in (text or "").replace("\r\n", "\n").splitlines():
+        c = ln.replace("**", "").replace("`", "").rstrip()
+        s = c.strip()
+        if len(s) >= 3 and set(s) <= set("-─═=_*~"):
+            continue
+        out.append(c if s else "")
+    return [p.strip("\n") for p in "\n".join(out).split("\n\n") if p.strip()]
+
+
+def _extract_title(text, proj_name):
+    tail = (text or "")[-600:]
+    cut_head = len(text or "") > 600 and text[-601] != "\n" and text[-602:-600] not in (". ", "! ", "? ")
+    sents = []
+    for para in _clean_paras(tail):
+        p, start = " ".join(para.split()), 0
+        for i, ch in enumerate(p):
+            if ch in ".!?" and (i + 1 == len(p) or p[i + 1] == " "):
+                if ch == "." and p[max(0, i - 3):i + 1].lower() in ("e.g.", "i.e."):
+                    continue
+                sents.append(p[start:i + 1].strip())
+                start = i + 1
+        if p[start:].strip():
+            sents.append(p[start:].strip())
+    if cut_head and sents:
+        sents = sents[1:]
+    q = next((s for s in reversed(sents) if s.endswith("?")), "")
+    return q if 15 <= len(q) <= 140 else f"{proj_name}: an agent is waiting for your answer"
+
+
+def _format_context(text, project, proj_name, session_name):
+    paras = _clean_paras(text) or ([text.strip()] if text.strip() else [])
+    kept = list(reversed(paras[-2:]))
+    total = sum(len(p) for p in kept) + (2 if len(kept) > 1 else 0)
+    for p in reversed(paras[:-2]):
+        if total + 2 + len(p) > 1800:
+            break
+        kept.append(p)
+        total += 2 + len(p)
+    parts = ["(Earlier paragraphs omitted)"] if len(kept) < len(paras) else []
+    parts.extend(reversed(kept))
+    proj_label = f"{proj_name} ({project})" if proj_name and proj_name.lower() != project.lower() else (proj_name or project)
+    parts.append(f"Project: {proj_label} · Session: {session_name}")
+    return "\n\n".join(parts)
 
 
 def text_of(payload):
@@ -96,7 +144,7 @@ def _run_lane(product, projects):
 
 def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     """Why this thread gets no item, or (None, key, text) when it waits on the owner in chat."""
-    if not autopilot.drivable(tid):
+    if not autopilot.drivable(tid) or t3.is_child_thread(tid, th):
         return "not a top-level session", None, None
     if not th.get("updated") or now.timestamp() - th["updated"].timestamp() > MAX_AGE:
         return "silent for over 7 days", None, None
@@ -136,6 +184,7 @@ def run(dry_run=False, verbose=False, now=None, con=None):
         open_ids = {it.get("id") for it in items}
         filed_keys = store.read("chatscan.json", {})
         products, projects = store.products(), store.projects()
+        proj_names = {p["id"]: p.get("name") or p["id"] for p in projects}
         cols = {c[1] for c in con.execute("pragma table_info('orchestration_v2_projection_messages')")}
         id_col = "message_id" if "message_id" in cols else "rowid"
 
@@ -160,7 +209,8 @@ def run(dry_run=False, verbose=False, now=None, con=None):
                 open_ids.discard(it["id"])
         for tid in sorted(threads):
             th = threads[tid]
-            title = f"Answer {(th.get('title') or tid).strip().replace(chr(10), ' ')[:50]}: it asked you in chat"
+            session_name = (th.get("title") or tid).strip().replace("\n", " ")
+            title = f"Answer {session_name[:50]}: it asked you in chat"
             reason, key, text = _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col)
             project = None
             if not reason:
@@ -175,14 +225,16 @@ def run(dry_run=False, verbose=False, now=None, con=None):
                 if verbose or reason.startswith("no visible project"):
                     lines.append(f"skipped {title}: {reason}")
                 continue
+            proj_name = proj_names.get(project, project)
+            title = _extract_title(text, proj_name)
             row = {"thread": tid, "title": title, "project": project}
             if dry_run:
                 would_file.append(row)
                 lines.append(f"would file: {title}")
                 continue
             item = store.add_ask_item(project=project, kind="action", title=title, short="Action for you",
-                                      context=" ".join(text[-400:].split()), options=OPTIONS, reco=None,
-                                      why="", sender="scan", thread=tid)
+                                      context=_format_context(text, project, proj_name, session_name),
+                                      options=OPTIONS, reco=None, why="", sender="scan", thread=tid)
             with store.lock():
                 state = store.read("chatscan.json", {})
                 state[tid] = key

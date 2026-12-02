@@ -140,6 +140,16 @@ def role_of(thread_id):
     return "1", "Thread", "T3 thread"
 
 
+def is_child_thread(tid, thread_info=None):
+    """True for delegate/subagent threads (not forks, handoffs or continuations)."""
+    if not isinstance(tid, str):
+        return False
+    if tid.startswith(("thread:subagent:", "thread:delegated-task:", "thread:provider:")):
+        return True
+    lineage = ((thread_info or {}).get("payload") or {}).get("lineage") or {}
+    return lineage.get("relationshipToParent") == "subagent"
+
+
 def product_of(root, products):
     for key, prod in products.items():
         for ws in prod.get("workspaces", []):
