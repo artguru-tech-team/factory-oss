@@ -143,14 +143,22 @@ def role_of(thread_id):
 def _lineage(info):
     p = info.get("payload") if isinstance(info, dict) else None
     lin = p.get("lineage") if isinstance(p, dict) else None
-    return lin if isinstance(lin, dict) else {}
+    if not isinstance(lin, dict):
+        return {}
+    return {k: v for k, v in lin.items() if isinstance(v, str) or k not in ("rootThreadId", "parentThreadId")}
+
+
+def _parse_payload(raw):
+    try:
+        p = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return p if isinstance(p, dict) else {}
 
 
 def is_child_thread(tid, thread_info=None):
-    """True for delegate/subagent threads (not forks, handoffs or continuations)."""
-    if not isinstance(tid, str):
-        return False
-    return (tid.startswith(("thread:subagent:", "thread:delegated-task:", "thread:provider:"))
+    """True for subagent threads (delegates and provider subagents also fail autopilot.drivable)."""
+    return ((isinstance(tid, str) and tid.startswith("thread:subagent:"))
             or _lineage(thread_info).get("relationshipToParent") == "subagent")
 
 
@@ -182,7 +190,7 @@ def load_threads(con, include_gone=False):
         if gone and not include_gone:
             continue
         threads[tid] = {"pid": pid, "title": title or "", "created": created, "updated": ts(updated),
-                        "payload": json.loads(payload or "{}"), "gone": gone}
+                        "payload": _parse_payload(payload), "gone": gone}
     return roots, threads
 
 
@@ -487,7 +495,7 @@ def agents(products, projects, now=None, con=None):
         driver = driver_of.get(tid) or (run["instance"] or "").split("_")[0]
         hc = hcs[tid]
         project = thread_project(tid, t, threads, roots, products, projects, links, own)
-        lineage = (t.get("payload") or {}).get("lineage") or {}
+        lineage = _lineage(t)
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         parent_hc = hcs.get(parent_tid) if parent_tid else None
         row = {"hc": hc, "who": who, "provider": PROVIDERS.get(driver, driver or "unknown"),
@@ -588,7 +596,7 @@ def thread_attribution_map(con, products, projects):
         payload = t.get("payload") or {}
         project = thread_project(tid, t, threads, roots, products, projects, links, own)
         product = thread_product(t, threads, roots, products) or (proj_product.get(project) if project else None)
-        lineage = payload.get("lineage") or {}
+        lineage = _lineage(t)
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         mapped[nid] = {
             "thread": tid,

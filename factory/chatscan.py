@@ -52,11 +52,18 @@ OPTIONS = [["a", "Yes: do what you proposed (if you offered choices, take your r
 
 
 def _blocks(text):
-    blocks, cur, fenced = [], [], False
+    blocks, cur, fence = [], [], None
     for ln in (text or "").splitlines():
-        if ln.lstrip().startswith("```") and "```" not in ln.lstrip()[3:]:
-            fenced = not fenced
-        if not fenced and not ln.strip():
+        s = ln.lstrip(" ")
+        if len(ln) - len(s) <= 3:
+            if fence is None and s[:3] in ("```", "~~~"):
+                ch = s[0]
+                n = len(s) - len(s.lstrip(ch))
+                if ch == "~" or "`" not in s[n:]:
+                    fence = (ch, n)
+            elif fence and s.startswith(fence[0] * fence[1]) and not s.lstrip(fence[0]).strip():
+                fence = None
+        if fence is None and not ln.strip():
             if cur:
                 blocks.append("\n".join(cur))
                 cur = []

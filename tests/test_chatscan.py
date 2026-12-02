@@ -488,6 +488,18 @@ class ChatscanTest(ChatscanBase):
         self.assertTrue(ctx.startswith("(Earlier paragraphs omitted)\n\n"))
         self.assertIn(huge_fence, ctx)
 
+        # Nested 4-backtick fence, tilde fence with blank lines, and unclosed fence
+        nested = "````markdown\n```python\nx = 1\n\ny = 2\n```\n````"
+        tilde = "~~~\nline a\n\nline b\n~~~"
+        self.assertEqual(chatscan._blocks("Intro\n\n" + nested + "\n\nShould I run?"),
+                         ["Intro", nested, "Should I run?"])
+        self.assertEqual(chatscan._blocks("Intro\n\n" + tilde + "\n\nShould I run?"),
+                         ["Intro", tilde, "Should I run?"])
+        self.assertEqual(chatscan._blocks("Intro\n\n```python\nx = 1\n\nShould I run?"),
+                         ["Intro", "```python\nx = 1\n\nShould I run?"])
+        self.assertEqual(chatscan._blocks("    ```\ninside\n\nShould I run?"),
+                         ["    ```\ninside", "Should I run?"])
+
     def test_title_last_paragraph_cases_and_never_empty(self):
         cases = [
             ("t-short", "Ship it?", "DS: an agent is waiting for your answer"),
@@ -527,8 +539,10 @@ class ChatscanTest(ChatscanBase):
             ("aaa-list-payload", "[]", json.dumps({"text": "Should I proceed?"})),
             ("aab-null-payload", "null", json.dumps({"text": "Should I proceed?"})),
             ("aac-list-lineage", json.dumps({"lineage": []}), json.dumps({"text": "Should I proceed?"})),
-            ("aad-list-root", json.dumps({"lineage": {"rootThreadId": []}}), json.dumps({"text": "Should I proceed?"})),
-            ("aae-list-msg", json.dumps({"lineage": {}}), "[]"),
+            ("aad-list-root", json.dumps({"lineage": {"rootThreadId": ["nonempty"], "parentThreadId": {"k": 1}}}),
+             json.dumps({"text": "Should I proceed?"})),
+            ("aae-bad-json", "{broken", json.dumps({"text": "Should I proceed?"})),
+            ("aaf-list-msg", json.dumps({"lineage": {}}), "[]"),
         ]:
             con.execute(
                 "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
@@ -554,7 +568,19 @@ class ChatscanTest(ChatscanBase):
         filed_threads = {it["thread"] for it in store.inbox()["items"]}
         self.assertIn("zzz-healthy", filed_threads)
         self.assertIn("aaa-list-payload", filed_threads)
-        self.assertNotIn("aae-list-msg", filed_threads)
+        self.assertIn("aad-list-root", filed_threads)
+        self.assertIn("aae-bad-json", filed_threads)
+        self.assertNotIn("aaf-list-msg", filed_threads)
+        # Also verify t3.thread_ancestors, thread_project, and agents() survive non-string lineage ids & bad JSON
+        con = t3.connect(self.db_path)
+        roots, threads = t3.load_threads(con)
+        self.assertEqual(t3.thread_ancestors("aad-list-root", threads), [])
+        self.assertEqual(t3.thread_project("aad-list-root", threads["aad-list-root"], threads, roots,
+                                           store.products(), store.projects(), {}), "ds")
+        rows, _ = t3.agents(store.products(), store.projects(), NOW, con=con)
+        self.assertIn("aad-list-root", {r["thread"] for r in rows})
+        self.assertIn("aae-bad-json", {r["thread"] for r in rows})
+        con.close()
 
     def test_code_blocks_multilingual_and_50k_performance(self):
         import time
