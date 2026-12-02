@@ -1340,6 +1340,87 @@ class Phase4(Base):
             r = self.rows(self.T)["dep"]
         self.assertEqual((r["stageName"], r["days"], r["stuck"]), ("Develop", 6, True))
 
+    def test_shared_repo_across_products_and_spaces_in_config(self):
+        data = store.read("release.json", None)
+        base_cfg = data["products"]["acme"]
+        store.write("release.json", dict(data, products={
+            "acme": {**base_cfg, "repo": "Acme/App"},
+            "acme-eu": {**base_cfg, "repo": " acme/app "},
+            "spaced": {**base_cfg, "repo": " acme/sp "},
+        }))
+        self.project("sh1", [], prs=["acme/app#91"], createdAt=self.ago(20))
+        self.project("sh2", [], prs=["acme/app#92"], createdAt=self.ago(20))
+        self.project("sh-sp", [], prs=["acme/sp#93"], createdAt=self.ago(20))
+
+        def fake_unrel(cfg, **kw):
+            repo = cfg["repo"].strip().lower()
+            if cfg["repo"] == "Acme/App":
+                return ([{"number": 91, "title": "w1", "mergedAt": self.ago(6)}], "sha", [])
+            if cfg["repo"] == " acme/app ":
+                return ([{"number": 92, "title": "w2", "mergedAt": self.ago(6)}], "sha", [])
+            if repo == "acme/sp":
+                return ([{"number": 93, "title": "ws", "mergedAt": self.ago(6)}], "sha", [])
+            return ([], "sha", [])
+
+        with mock.patch("factory.release.unreleased_prs", side_effect=fake_unrel), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)
+        self.assertEqual((r["sh1"]["stageName"], r["sh1"]["stuck"]), ("Develop", True))
+        self.assertEqual((r["sh2"]["stageName"], r["sh2"]["stuck"]), ("Develop", True))
+        self.assertEqual((r["sh-sp"]["stageName"], r["sh-sp"]["stuck"]), ("Develop", True))
+
+        # Shipped in one product leaves Develop; failed read in one product with neither listing it stays unknown
+        store.write("release.json", dict(store.read("release.json", None), shipped_prs={"acme": [91]}))
+        self.project("sh-gone", [], prs=["acme/app#94"], createdAt=self.ago(20))
+
+        def fake_fail_eu(cfg, **kw):
+            if cfg["repo"] == " acme/app ":
+                raise store.FactoryError("gh: HTTP 502")
+            return ([], "sha", [])
+
+        with mock.patch("factory.release.unreleased_prs", side_effect=fake_fail_eu), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}):
+            pm._unreleased_cache.clear()
+            pm._pr_state_cache.clear()
+            r2 = self.rows(self.T, errs=[])
+        self.assertEqual((r2["sh1"]["stageName"], r2["sh1"]["stuck"]), ("Prod", False))
+        self.assertEqual((r2["sh-gone"]["stageName"], r2["sh-gone"]["unread"], r2["sh-gone"]["stuck"]), ("Build", True, False))
+
+        # Both reads succeed and neither lists it -> Prod
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}):
+            pm._unreleased_cache.clear()
+            r3 = self.rows(self.T)
+        self.assertEqual((r3["sh-gone"]["stageName"], r3["sh-gone"]["stuck"]), ("Prod", False))
+
+        # Non-object cache files do not crash page build (overview), non-string repo does not raise,
+        # and an unreadable release.json never counts a merged PR as foreign-shipped
+        store.write_text("prs-merged.json", "[]")
+        store.write_text("prs-merged-at.json", "null")
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}):
+            pm._unreleased_cache.clear()
+            o = pm.overview(self.T)
+        self.assertIn("lifecycle", o)
+        # Non-string repo in release config does not raise in unreleased() or _unreleased_seen()
+        bad_rel = {"products": {"bad": {"repo": 123}}, "shipped_prs": {}, "journal": []}
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])):
+            pm._unreleased_cache.clear()
+            rows_bad = pm.unreleased(bad_rel)
+            self.assertIsNotNone(pm._unreleased_seen(rows_bad)[0])
+        # Unreadable release.json leaves merged PRs unread, not shipped
+        orig_read = store.read
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}), \
+             mock.patch("factory.store.read", side_effect=lambda rel_p, d=None: (_ for _ in ()).throw(store.FactoryError("denied"))
+                        if rel_p == "release.json" else orig_read(rel_p, d)):
+            pm._pr_state_cache.clear()
+            errs = []
+            r_unrel = {x["id"]: x for x in pm.lifecycle([], [], self.T, errs)}
+        self.assertEqual((r_unrel["sh-gone"]["stageName"], r_unrel["sh-gone"]["unread"], r_unrel["sh-gone"]["stuck"]),
+                         ("Build", True, False))
+
     def test_legacy_cached_entries_leave_develop_and_fresh_undated_stays_develop(self):
         self.project("leg3", [], prs=["acme/app#60"], createdAt=self.ago(20))
         self.project("legd", [], prs=["acme/app#61"], createdAt=self.ago(20))

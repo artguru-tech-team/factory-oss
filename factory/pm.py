@@ -257,7 +257,7 @@ def unreleased(rel=None):
             found, _, unmapped = release.unreleased_prs(cfg, details=False)
             return {"prs": [{"number": p["number"], "title": p["title"], "mergedAt": p.get("mergedAt")} for p in found],
                     "unmapped": bool(unmapped)}
-        at, val, err = _cached_hit((store.home(), key, (cfg.get("repo") or "").lower()), fetch, _unreleased_cache, max_age=None)  # served at any age: the page shows unreleasedAt
+        at, val, err = _cached_hit((store.home(), key, sources.norm_repo(cfg.get("repo"))), fetch, _unreleased_cache, max_age=None)  # served at any age: the page shows unreleasedAt
         prs, unmapped = (val.get("prs"), bool(val.get("unmapped"))) if isinstance(val, dict) else (val, False)
         shipped = set(rel["shipped_prs"].get(key, []))
         row["prs"] = [p for p in prs or [] if p["number"] not in shipped]
@@ -1243,7 +1243,7 @@ def _unreleased_seen(rows):
     ages, live = [], False
     with _cache_lock:
         for r in rows:
-            key = (store.home(), r.get("product"), (r.get("repo") or "").lower())
+            key = (store.home(), r.get("product"), sources.norm_repo(r.get("repo")))
             hit = _unreleased_cache.get(key)
             if hit and hit[2] is None:
                 ages.append(hit[0])
@@ -1651,24 +1651,23 @@ _pr_state_cache = {}
 
 
 def _parse_ref(ref, product, src):
-    """Parse a project PR ref into (release_product_or_None, repo_lower, number, valid).
+    """Parse a project PR ref into (release_products_tuple, repo_lower, number, valid).
     Malformed numeric refs stay unknown (not foreign shipped); non-numeric ones raise ValueError."""
     s = str(ref)
     m = sources.PR_REF.match(s)
     if not m:
         int(s.rpartition("#")[2])
-        return None, s, 0, False
+        return (), s, 0, False
     raw_repo, n = m.group(1), int(m.group(2))
     if raw_repo:
-        repo = raw_repo.lower()
+        repo = sources.norm_repo(raw_repo)
         if repo.endswith(".git"):
-            return None, s, n, False
-        return src["repos"].get(repo), repo, n, True
-    cfg_repo = (src["rel"]["products"].get(product) or {}).get("repo") or ""
-    repo = cfg_repo.lower() if isinstance(cfg_repo, str) else ""
+            return (), s, n, False
+        return src["repos"].get(repo, ()), repo, n, True
+    repo = sources.norm_repo((src["rel"]["products"].get(product) or {}).get("repo"))
     if not repo or not sources.PR_REF.match(f"{repo}#{n}") or repo.endswith(".git"):
-        return None, s, n, False
-    return product, repo, n, True
+        return (), s, n, False
+    return src["repos"].get(repo, (product,)), repo, n, True
 
 
 def _shipped_outside_release(k, repo, n, merged_at_str, src):
@@ -1681,12 +1680,10 @@ def _shipped_outside_release(k, repo, n, merged_at_str, src):
     # An old prs-merged.json entry (no key in prs-merged-at.json, and not a 4-element entry or dated dict)
     # predates merge-time storage; unreleased() is cached in-process, so any readAt here is later than its merge.
     key = f"{repo}#{n}"
-    cached, in_merged = sources._ci_get(src.get("prs_merged"), key)
-    if not in_merged:
+    prs_merged = src.get("prs_merged") or {}
+    if key not in prs_merged or key in (src.get("prs_merged_at") or {}):
         return False
-    _, in_at = sources._ci_get(src.get("prs_merged_at"), key)
-    if in_at:
-        return False
+    cached = prs_merged[key]
     return (isinstance(cached, list) and len(cached) == 3 and cached[2] == "Merged"
             or isinstance(cached, dict) and cached.get("state") == "MERGED" and not cached.get("mergedAt"))
 
@@ -1714,24 +1711,25 @@ def _reached(title, product, p, row, src, now, unread):
     prs = list(dict.fromkeys(_parse_ref(ref, product, src) for ref in refs))
     state_of, merged_at = {}, {}
     for key in prs:
-        k, repo, n, valid = key
+        ks, repo, n, valid = key
         if not valid:
             state_of[key] = None
-        elif n in src["shipped"].get(k, ()):
+        elif any(n in src["shipped"].get(k, ()) for k in ks):
             state_of[key] = "shipped"
-        elif n in src["merged"].get(k, ()):
+        elif waiting := [src["merged"][k][n] for k in ks if n in src["merged"].get(k, ())]:
             state_of[key] = "merged"
-            merged_at[key] = src["merged"][k][n]
+            if ts := [t for t in waiting if t]:
+                merged_at[key] = max(ts, key=lambda s: _ts(s) or now)
         else:
             st, m = sources.pr_state(repo, n, cache=_pr_state_cache, merged=src.get("prs_merged"),
-                                     merged_at=src.get("prs_merged_at"))
+                                     merged_at=src.get("prs_merged_at"), normalized=True)
             if st == "merged":
-                if k is None:
-                    state_of[key] = "shipped"
-                elif k not in src["merged"]:
-                    # unreleased() failed for this release product: cannot tell Develop from Prod
+                if not ks:
+                    state_of[key] = "shipped" if src.get("rel_ok", True) else None
+                elif any(k not in src["merged"] for k in ks):
+                    # unreleased() failed for at least one release product on this repo: cannot tell Develop from Prod
                     state_of[key] = None
-                elif _shipped_outside_release(k, repo, n, m, src):
+                elif all(_shipped_outside_release(k, repo, n, m, src) for k in ks):
                     # KNOWN LIMIT: a PR merged into a feature branch counts as done even if that branch
                     # never lands; the branch's own PR is what the project must list.
                     state_of[key] = "shipped"
@@ -1741,7 +1739,7 @@ def _reached(title, product, p, row, src, now, unread):
                         merged_at[key] = m
             elif st in ("open", "closed"):
                 state_of[key] = st
-            elif k in src["merged"]:
+            elif ks and all(k in src["merged"] for k in ks):
                 state_of[key] = "open"
             else:
                 state_of[key] = None
@@ -1754,7 +1752,7 @@ def _reached(title, product, p, row, src, now, unread):
     at["Develop"] = max((m for v in merged_at.values() if (m := _ts(v))), default=None)
     if any(v != "shipped" for v in state_of.values()):
         return at
-    prod_prs = {(k, n) for k, _, n, _ in prs if k is not None}
+    prod_prs = {(k, n) for ks, _, n, _ in prs for k in ks}
     at["Prod"] = _latest([_ts(e.get("at")) for e in rel["journal"] if isinstance(e, dict) and e.get("event") == "shipped"
                           and {(e.get("product"), n) for n in e.get("prs") or []} & prod_prs], now)
     if sent := [_ts(j.get("sent_at") or j.get("updated")) for j in src["jobs"] if j.get("status") in comms.DONE
@@ -1778,18 +1776,23 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
     rows = _guarded(errs, "roadmap.json", roadmap.items, [])
     if rel is None:
         rel = _guarded(errs, "release.json", release.release, None)
+    rel_ok = rel is not None
     rel = rel or {"products": {}, "shipped_prs": {}, "journal": []}
     st = _guarded(errs, "pm.json", state, None) or {"stages": {}, "nudged": {}, "launches": {}, "sent": {}}
-    src = {"sigs": sigs, "rel": rel, "launches": st["launches"], "protos": _guarded(errs, "protos.json", store.protos, []),
+    repos = {}
+    for k, cfg in rel["products"].items():
+        if isinstance(cfg, dict) and (repo := sources.norm_repo(cfg.get("repo"))) and sources.PR_REF.match(f"{repo}#1") and not repo.endswith(".git"):
+            repos.setdefault(repo, []).append(k)
+    src = {"sigs": sigs, "rel": rel, "rel_ok": rel_ok, "launches": st["launches"],
+           "protos": _guarded(errs, "protos.json", store.protos, []),
            "jobs": _guarded(errs, "comms.json", lambda: [j for j in comms.comms()["jobs"].values() if isinstance(j, dict)], []),
-           "repos": {cfg.get("repo").lower(): k for k, cfg in rel["products"].items()
-                     if isinstance(cfg, dict) and isinstance(cfg.get("repo"), str) and cfg.get("repo").strip()},
+           "repos": {r: tuple(ks) for r, ks in repos.items()},
            "shipped": {k: set(v) for k, v in rel["shipped_prs"].items()},
            "merged": {u["product"]: {x["number"]: x.get("mergedAt") for x in u["prs"]} for u in unrel if not u.get("error")},
            "unreleased_at": {u["product"]: read_at for u in unrel
                              if not u.get("error") and not u.get("unmapped") and (read_at := _ts(u.get("readAt"))) is not None},
-           "prs_merged": sources._merged_prs(),
-           "prs_merged_at": sources._merged_at(),
+           "prs_merged": sources.norm_cache(sources._merged_prs()),
+           "prs_merged_at": sources.norm_cache(sources._merged_at()),
            "launched": list(_shipped(rel, now))}
     errs += [f"unreleased {u['product']}: {u['error']}" for u in unrel if u.get("error")]  # its PRs' stages are unknown
     out = []

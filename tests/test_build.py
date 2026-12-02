@@ -685,6 +685,23 @@ class MergedPrCacheTest(unittest.TestCase):
                 "acme/app#4": ["four", "pass", "Merged"],
             })
 
+    def test_non_object_merged_caches_and_two_spellings_keeping_merge_time(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        for bad in ("[]", "null"):
+            store.write_text(sources.MERGED_PRS_REL, bad)
+            store.write_text(sources.MERGED_AT_REL, bad)
+            gh = lambda *a: [] if a[:2] == ("pr", "list") else {"number": 1, "title": "t", "state": "MERGED", "isDraft": False}
+            with mock.patch.object(sources, "gh_json", gh):
+                self.assertEqual(sources.prs_for(["acme/app#1"], []), {"acme/app#1": ["t", "none", "Merged"]})
+                self.assertEqual(sources.pr_state("acme/app", 1), ("merged", None))
+        # Two spellings of one key on disk: keep the one with a merge time
+        store.write(sources.MERGED_PRS_REL, {"Acme/App#5": ["a", "pass", "Merged"], "acme/app#5": ["b", "pass", "Merged"]})
+        store.write(sources.MERGED_AT_REL, {"Acme/App#5": "2026-11-21T10:00:00Z", "acme/app#5": None})
+        self.assertEqual(sources.pr_state("acme/app", 5), ("merged", "2026-11-21T10:00:00Z"))
+
 
 class FeaturesDataTest(unittest.TestCase):
     def setUp(self):

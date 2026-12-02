@@ -92,31 +92,46 @@ MERGED_PRS_REL = "prs-merged.json"  # a merged PR never changes state again: rea
 MERGED_AT_REL = "prs-merged-at.json"  # merge times kept separate so prs-merged.json stays 3-element for older versions
 
 
+def norm_repo(val):
+    return val.strip().lower() if isinstance(val, str) else ""
+
+
 def _merged_prs():
     try:
-        return store.read(MERGED_PRS_REL, {})
+        data = store.read(MERGED_PRS_REL, {})
+        return data if isinstance(data, dict) else {}
     except FactoryError:  # only a cache: a bad file means reading GitHub again, never a broken build
         return {}
 
 
 def _merged_at():
     try:
-        return store.read(MERGED_AT_REL, {})
+        data = store.read(MERGED_AT_REL, {})
+        return data if isinstance(data, dict) else {}
     except FactoryError:
         return {}
 
 
-def _ci_get(mapping, key):
-    """Case-insensitive dict lookup returning (value, found)."""
+def _has_time(v):
+    if isinstance(v, dict):
+        return bool(v.get("mergedAt"))
+    if isinstance(v, list):
+        return len(v) > 3 and v[3] is not None
+    return v is not None
+
+
+def norm_cache(mapping):
+    """Normalize merged cache keys to lowercase; when two spellings exist, keep the one with a merge time."""
+    out = {}
     if not isinstance(mapping, dict):
-        return None, False
-    if key in mapping:
-        return mapping[key], True
-    low = key.lower()
+        return out
     for k, v in mapping.items():
-        if isinstance(k, str) and k.lower() == low:
-            return v, True
-    return None, False
+        if not isinstance(k, str):
+            continue
+        lk = k.lower()
+        if lk not in out or (_has_time(v) and not _has_time(out[lk])):
+            out[lk] = v
+    return out
 
 
 def _write_merged(entries, times):
@@ -125,7 +140,7 @@ def _write_merged(entries, times):
         store.write(MERGED_AT_REL, {**_merged_at(), **times})
 
 
-def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None):
+def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None, normalized=False):
     """Check a PR's state from the merged cache or GitHub: returns (state, mergedAt)."""
     key = pr_key(f"{repo}#{n}", None)
     ckey = key.lower()
@@ -134,17 +149,18 @@ def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None):
             return cache[ckey]
         if key in cache:
             return cache[key]
-    cached, has_cached = _ci_get(merged if merged is not None else _merged_prs(), key)
-    if has_cached and cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
-                                  or isinstance(cached, dict) and cached.get("state") == "MERGED"):
+    merged_map = (merged if normalized else norm_cache(merged)) if merged is not None else norm_cache(_merged_prs())
+    cached = merged_map.get(ckey)
+    if cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
+                   or isinstance(cached, dict) and cached.get("state") == "MERGED"):
         if isinstance(cached, dict):
             m = cached.get("mergedAt")
         else:
             m = cached[3] if len(cached) > 3 else None
         if m is None:
-            m_at, has_at = _ci_get(merged_at if merged_at is not None else _merged_at(), key)
-            if has_at:
-                m = m_at
+            at_map = (merged_at if normalized else norm_cache(merged_at)) if merged_at is not None else norm_cache(_merged_at())
+            if ckey in at_map:
+                m = at_map[ckey]
         res = ("merged", m)
         if cache is not None:
             cache[ckey] = res
@@ -176,7 +192,7 @@ def prs_for(keys, warnings):
     and not already known merged. A repo or PR gh cannot read is left out (the page shows
     "Not found on GitHub") and warned about."""
     out, by_repo = {}, {}
-    merged, found, found_at = _merged_prs(), {}, {}
+    merged, found, found_at = norm_cache(_merged_prs()), {}, {}
     for k in keys:
         repo, n = k.split("#")
         by_repo.setdefault(repo, set()).add(int(n))
@@ -193,8 +209,9 @@ def prs_for(keys, warnings):
             k = f"{repo}#{n}"
             if k in out:
                 continue
-            v, ok = _ci_get(merged, k)
-            if ok:
+            ck = k.lower()
+            if ck in merged:
+                v = merged[ck]
                 out[k] = [v.get("title") or "", "none", "Merged"] if isinstance(v, dict) else v[:3]
                 continue
             try:
@@ -205,7 +222,6 @@ def prs_for(keys, warnings):
                 continue
             # its CI can still change after the merge (checks running, a rerun of a failure): keep reading those
             if out[k][2] == "Merged" and out[k][1] in ("pass", "none"):
-                ck = k.lower()
                 found[ck] = out[k]
                 found_at[ck] = p.get("mergedAt")
     if found:
