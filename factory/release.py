@@ -821,6 +821,8 @@ def record(
             "sha": sha,
             "note": note or "",
         }
+        if event == "shipped":
+            entry["repo"] = data["products"][product].get("repo", "")
         if event == "rolled-back":
             data["holds"][product] = {"since": iso, "issue": note or ""}
         elif event == "rollback-failed":
