@@ -43,62 +43,51 @@ INBOX_ID = re.compile(r"\b[ad]\d{1,5}\b")
 MIN_IDLE = 10 * 60  # give the owner time to answer in the session before the question goes to the inbox
 ACTIVE = ("running", "starting", "queued", "waiting")
 MAX_AGE = 7 * 86400
-# Picking an option must be a full answer on its own: a "write it in the note" option answered
-# with an empty note reaches the session as nothing, and it asks again. The note is for anything else.
+# Option "c" ("My answer is in the note") is safe because serve.save_answers rejects a blank note on it
+# with HTTP 400, so the session never receives an empty answer.
 # No recommendation: the scan cannot judge what the agent proposed (it may be a payments build).
 OPTIONS = [["a", "Yes: do what you proposed (if you offered choices, take your recommended one)"],
            ["b", "No: skip it and carry on"],
            ["c", "My answer is in the note"]]
 
 
-def _clean_paras(text):
-    out = []
-    for ln in (text or "").replace("\r\n", "\n").splitlines():
-        c = ln.replace("**", "").replace("`", "").rstrip()
-        s = c.strip()
-        if len(s) >= 3 and set(s) <= set("-─═=_*~"):
-            continue
-        out.append(c if s else "")
-    return [p.strip("\n") for p in "\n".join(out).split("\n\n") if p.strip()]
+def _blocks(text):
+    blocks, cur, fenced = [], [], False
+    for ln in (text or "").splitlines():
+        if ln.lstrip().startswith("```") and "```" not in ln.lstrip()[3:]:
+            fenced = not fenced
+        if not fenced and not ln.strip():
+            if cur:
+                blocks.append("\n".join(cur))
+                cur = []
+        else:
+            cur.append(ln)
+    return blocks + (["\n".join(cur)] if cur else [])
 
 
-def _extract_title(text, proj_name):
-    tail = (text or "")[-600:]
-    cut_head = len(text or "") > 600 and text[-601] != "\n" and text[-602:-600] not in (". ", "! ", "? ")
-    sents = []
-    for para in _clean_paras(tail):
-        p, start = " ".join(para.split()), 0
-        for i, ch in enumerate(p):
-            if ch in ".!?" and (i + 1 == len(p) or p[i + 1] == " "):
-                if ch == "." and p[max(0, i - 3):i + 1].lower() in ("e.g.", "i.e."):
-                    continue
-                sents.append(p[start:i + 1].strip())
-                start = i + 1
-        if p[start:].strip():
-            sents.append(p[start:].strip())
-    if cut_head and sents:
-        sents = sents[1:]
-    q = next((s for s in reversed(sents) if s.endswith("?")), "")
-    return q if 15 <= len(q) <= 140 else f"{proj_name}: an agent is waiting for your answer"
+def _title(blocks, proj_name):
+    last = " ".join(blocks[-1].replace("**", "").replace("`", "").split()) if blocks else ""
+    if 15 <= len(last) <= 140 and last.endswith(("?", "؟", "？")) and not last.startswith(">") and "://" not in last:
+        return last
+    return f"{proj_name}: an agent is waiting for your answer"
 
 
-def _format_context(text, project, proj_name, session_name):
-    paras = _clean_paras(text) or ([text.strip()] if text.strip() else [])
-    kept = list(reversed(paras[-2:]))
-    total = sum(len(p) for p in kept) + (2 if len(kept) > 1 else 0)
-    for p in reversed(paras[:-2]):
-        if total + 2 + len(p) > 1800:
+def _format_context(blocks, project, proj_name, session_name):
+    kept = list(blocks[-2:])
+    for b in reversed(blocks[:-2]):
+        if len("\n\n".join([b] + kept)) > 1800:
             break
-        kept.append(p)
-        total += 2 + len(p)
-    parts = ["(Earlier paragraphs omitted)"] if len(kept) < len(paras) else []
-    parts.extend(reversed(kept))
+        kept.insert(0, b)
+    if len(kept) < len(blocks):
+        kept.insert(0, "(Earlier paragraphs omitted)")
     proj_label = f"{proj_name} ({project})" if proj_name and proj_name.lower() != project.lower() else (proj_name or project)
-    parts.append(f"Project: {proj_label} · Session: {session_name}")
-    return "\n\n".join(parts)
+    kept.append(f"Project: {proj_label} · Session: {session_name}")
+    return "\n\n".join(kept)
 
 
 def text_of(payload):
+    if not isinstance(payload, dict):
+        return ""
     text = payload.get("text")
     if isinstance(text, str):
         return text
@@ -156,7 +145,7 @@ def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     if not last or last[0] != "assistant":
         return "newest message is not the agent's", None, None
     _, key, created, text = last
-    if now.timestamp() - t3.ts(created).timestamp() < MIN_IDLE:
+    if not (dt := t3.ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
         return "asked less than 10 minutes ago", None, None
     tail = text[-600:]
     if not tail or not ASKS.search(tail) or NOT_WAITING.search(tail):
@@ -226,14 +215,15 @@ def run(dry_run=False, verbose=False, now=None, con=None):
                     lines.append(f"skipped {title}: {reason}")
                 continue
             proj_name = proj_names.get(project, project)
-            title = _extract_title(text, proj_name)
+            blocks = _blocks(text)
+            title = _title(blocks, proj_name)
             row = {"thread": tid, "title": title, "project": project}
             if dry_run:
                 would_file.append(row)
                 lines.append(f"would file: {title}")
                 continue
             item = store.add_ask_item(project=project, kind="action", title=title, short="Action for you",
-                                      context=_format_context(text, project, proj_name, session_name),
+                                      context=_format_context(blocks, project, proj_name, session_name),
                                       options=OPTIONS, reco=None, why="", sender="scan", thread=tid)
             with store.lock():
                 state = store.read("chatscan.json", {})

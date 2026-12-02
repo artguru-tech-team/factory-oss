@@ -121,7 +121,7 @@ class ChatscanTest(ChatscanBase):
         # First run: files an item
         code, out, err = run_cli("chatscan")
         self.assertEqual(code, 0, err)
-        self.assertIn("filed a1: Should I run the migration now?", out)
+        self.assertIn("filed a1: We finished step 1. Should I run the migration now?", out)
 
         box = store.inbox()
         self.assertEqual(len(box["items"]), 1)
@@ -441,16 +441,25 @@ class ChatscanTest(ChatscanBase):
         self.assertEqual(obj["would_file"][0]["thread"], "sess-1")
         self.assertEqual(obj["would_file"][0]["project"], "ds")
 
-    def test_context_preserves_paragraphs_list_numbers_and_cleaning(self):
+    def test_context_verbatim_blocks_and_omitted_notice(self):
         self.add_thread("sess-1", title="acme-ds/migration")
         self.add_run("sess-1", status="completed")
         early = "\n\n".join(f"Paragraph {i}: " + ("detail " * 80) for i in range(4))
+        code_block = (
+            "```python\n"
+            "def apply(**kwargs):\n"
+            "    x = 2 ** 8\n\n"
+            "    return x\n"
+            "```"
+        )
+        diff_block = "--- a/app.py\n+++ b/app.py\n@@ -1 +1 @@\n-old\n+new"
         msg = (
             early
             + "\n\n`─────────────────────────────────────────────────`\n\n"
-            + "Penultimate paragraph with **bold** and `inline_code`:\n1. First step\n2. Second step\n\n"
-            + "----\n\n"
-            + "Should I run `migrate_db` now?"
+            + code_block
+            + "\n\n"
+            + diff_block
+            + "\n\nShould I run `migrate_db` with **dry-run**?"
         )
         self.add_message("sess-1", role="assistant", text=msg)
 
@@ -458,25 +467,44 @@ class ChatscanTest(ChatscanBase):
         self.assertEqual(code, 0, err)
 
         item = store.inbox()["items"][0]
-        self.assertEqual(item["title"], "Should I run migrate_db now?")
+        self.assertEqual(item["title"], "Should I run migrate_db with dry-run?")
         self.assertTrue(item["context"].startswith("(Earlier paragraphs omitted)\n\n"))
-        self.assertIn("Penultimate paragraph with bold and inline_code:\n1. First step\n2. Second step",
-                      item["context"])
-        self.assertIn("Should I run migrate_db now?", item["context"])
+        # Nothing in context is removed or changed: code indentation, **, backticks, blank lines inside fence, diff
+        self.assertIn(code_block, item["context"])
+        self.assertIn(diff_block, item["context"])
+        self.assertIn("`─────────────────────────────────────────────────`", item["context"])
+        self.assertIn("Should I run `migrate_db` with **dry-run**?", item["context"])
         self.assertTrue(item["context"].endswith("Project: DS · Session: acme-ds/migration"))
-        for bad in ("**", "`", "────", "----"):
-            self.assertNotIn(bad, item["context"])
-            self.assertNotIn(bad, item["title"])
 
-    def test_title_question_bounds_cut_sentence_and_never_empty(self):
+    def test_code_block_with_blank_lines_never_cut_in_half(self):
+        self.add_thread("sess-fence", title="acme-ds/fence")
+        self.add_run("sess-fence", status="completed")
+        huge_fence = "```python\n" + "\n\n".join(f"    line_{i} = {i}" for i in range(120)) + "\n```"
+        msg = "Intro paragraph.\n\n" + huge_fence + "\n\nShould I apply this patch?"
+        self.add_message("sess-fence", role="assistant", text=msg)
+        code, out, err = run_cli("chatscan")
+        self.assertEqual(code, 0, err)
+        ctx = store.inbox()["items"][0]["context"]
+        self.assertTrue(ctx.startswith("(Earlier paragraphs omitted)\n\n"))
+        self.assertIn(huge_fence, ctx)
+
+    def test_title_last_paragraph_cases_and_never_empty(self):
         cases = [
             ("t-short", "Ship it?", "DS: an agent is waiting for your answer"),
             ("t-stmt", "Please approve the release plan.", "DS: an agent is waiting for your answer"),
             ("t-long", "Should we " + ("carefully validate " * 10) + "this release?",
              "DS: an agent is waiting for your answer"),
-            ("t-cut", ("x" * 10) + "should I " + ("verify this very long sentence " * 12) + "today?" + " Done.",
+            ("t-dr", "Should I page Dr. Smith now?", "Should I page Dr. Smith now?"),
+            ("t-etc", "Check logs, config, etc. Should I deploy?", "Check logs, config, etc. Should I deploy?"),
+            ("t-eg", ("a " * 290) + "e.g.\n\nShould I ship this build now?", "Should I ship this build now?"),
+            ("t-rhet", "Why did CI fail?\n\nShould I retry the deploy?", "Should I retry the deploy?"),
+            ("t-quote", "> Should I deploy this?", "DS: an agent is waiting for your answer"),
+            ("t-url", "Should I check https://example.com/status?", "DS: an agent is waiting for your answer"),
+            ("t-ar", "Please approve.\n\nهل تريد متابعة النشر الآن؟", "هل تريد متابعة النشر الآن؟"),
+            ("t-fw", "Please approve.\n\nこの変更をデプロイしてもよろしいですか？",
+             "この変更をデプロイしてもよろしいですか？"),
+            ("t-ok", "Should I merge PR #42 now?\n\nAll CI checks are green.",
              "DS: an agent is waiting for your answer"),
-            ("t-ok", "Should I merge PR #42 now?\n\nAll CI checks are green.", "Should I merge PR #42 now?"),
         ]
         for tid, text, expected in cases:
             self.add_thread(tid, title=f"acme-ds/{tid}")
@@ -488,6 +516,45 @@ class ChatscanTest(ChatscanBase):
         for tid, _, expected in cases:
             self.assertEqual(by[tid]["title"], expected, tid)
             self.assertTrue(len(by[tid]["title"]) > 0)
+
+    def test_malformed_payload_and_lineage_do_not_crash_run(self):
+        self.assertFalse(t3.is_child_thread("x", []))
+        self.assertFalse(t3.is_child_thread("x", {"payload": []}))
+        self.assertFalse(t3.is_child_thread("x", {"payload": {"lineage": []}}))
+
+        con = self.db()
+        for tid, payload_json, msg_json in [
+            ("aaa-list-payload", "[]", json.dumps({"text": "Should I proceed?"})),
+            ("aab-null-payload", "null", json.dumps({"text": "Should I proceed?"})),
+            ("aac-list-lineage", json.dumps({"lineage": []}), json.dumps({"text": "Should I proceed?"})),
+            ("aad-list-root", json.dumps({"lineage": {"rootThreadId": []}}), json.dumps({"text": "Should I proceed?"})),
+            ("aae-list-msg", json.dumps({"lineage": {}}), "[]"),
+        ]:
+            con.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                (tid, "p1", "acme-ds/bad", "2026-10-27T13:50:00Z", "2026-10-27T13:50:00Z", None, None, payload_json),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                (tid, f"run-{tid}", "completed", "2026-10-27T13:00:00Z", "2026-10-27T13:50:00Z", "{}", "claudeAgent"),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_messages values (?,?,?,?)",
+                (tid, "assistant", "2026-10-27T13:49:00Z", msg_json),
+            )
+        con.commit()
+        con.close()
+
+        self.add_thread("zzz-healthy", title="acme-ds/healthy")
+        self.add_run("zzz-healthy", status="completed")
+        self.add_message("zzz-healthy", role="assistant", text="Should I proceed after malformed rows?")
+
+        code, out, err = run_cli("chatscan")
+        self.assertEqual(code, 0, err)
+        filed_threads = {it["thread"] for it in store.inbox()["items"]}
+        self.assertIn("zzz-healthy", filed_threads)
+        self.assertIn("aaa-list-payload", filed_threads)
+        self.assertNotIn("aae-list-msg", filed_threads)
 
     def test_code_blocks_multilingual_and_50k_performance(self):
         import time
@@ -508,7 +575,7 @@ class ChatscanTest(ChatscanBase):
         self.add_thread("t-ar", title="acme-ds/ar")
         self.add_run("t-ar", status="completed")
         self.add_message("t-ar", role="assistant",
-                         text="كل الاختبارات ناجحة.\n\nهل تريد الموافقة على النشر؟ Please approve?")
+                         text="Please approve.\n\nهل تريد الموافقة على النشر؟")
 
         self.add_thread("t-50k", title="acme-ds/big")
         self.add_run("t-50k", status="completed")
@@ -525,11 +592,12 @@ class ChatscanTest(ChatscanBase):
         self.assertEqual(by["t-starts-code"]["title"], "Should I deploy this patch?")
         self.assertEqual(by["t-only-code"]["title"], "Should I deploy this snippet?")
         self.assertEqual(by["t-fr"]["title"], "Faut-il déployer cette version maintenant ?")
-        self.assertIn("هل تريد الموافقة", by["t-ar"]["title"])
+        self.assertEqual(by["t-ar"]["title"], "هل تريد الموافقة على النشر؟")
         # Direct microbenchmark of formatting on 50k chars must be well under 200ms
         t1 = time.monotonic()
-        t_50k = chatscan._extract_title(big_msg, "DS")
-        c_50k = chatscan._format_context(big_msg, "ds", "DS", "acme-ds/big")
+        blocks_50k = chatscan._blocks(big_msg)
+        t_50k = chatscan._title(blocks_50k, "DS")
+        c_50k = chatscan._format_context(blocks_50k, "ds", "DS", "acme-ds/big")
         fmt_ms = (time.monotonic() - t1) * 1000
         self.assertLess(fmt_ms, 200, f"50k formatting took {fmt_ms:.1f}ms (cli {elapsed_ms:.1f}ms)")
         self.assertEqual(t_50k, "Should I release v3.0 now?")

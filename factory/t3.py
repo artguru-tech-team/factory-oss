@@ -140,14 +140,18 @@ def role_of(thread_id):
     return "1", "Thread", "T3 thread"
 
 
+def _lineage(info):
+    p = info.get("payload") if isinstance(info, dict) else None
+    lin = p.get("lineage") if isinstance(p, dict) else None
+    return lin if isinstance(lin, dict) else {}
+
+
 def is_child_thread(tid, thread_info=None):
     """True for delegate/subagent threads (not forks, handoffs or continuations)."""
     if not isinstance(tid, str):
         return False
-    if tid.startswith(("thread:subagent:", "thread:delegated-task:", "thread:provider:")):
-        return True
-    lineage = ((thread_info or {}).get("payload") or {}).get("lineage") or {}
-    return lineage.get("relationshipToParent") == "subagent"
+    return (tid.startswith(("thread:subagent:", "thread:delegated-task:", "thread:provider:"))
+            or _lineage(thread_info).get("relationshipToParent") == "subagent")
 
 
 def product_of(root, products):
@@ -189,7 +193,7 @@ def thread_ancestors(tid, threads):
         info = threads.get(cur)
         if not info:
             break
-        lineage = (info.get("payload") or {}).get("lineage") or {}
+        lineage = _lineage(info)
         root = lineage.get("rootThreadId")
         if root and root not in seen:
             seen.add(root)
@@ -205,8 +209,8 @@ def thread_ancestors(tid, threads):
 
 
 def _root_title(thread_info, threads):
-    root_id = (thread_info["payload"].get("lineage") or {}).get("rootThreadId")
-    return threads.get(root_id, {}).get("title", "") if root_id else ""
+    root_id = _lineage(thread_info).get("rootThreadId")
+    return threads.get(root_id, {}).get("title", "") if isinstance(root_id, str) and root_id else ""
 
 
 def thread_product(thread_info, threads, roots, products):
@@ -235,7 +239,7 @@ def thread_project(tid, thread_info, threads, roots, products, projects, links, 
     if own and own.get(tid) in ids:
         return own[tid]
     product = thread_product(thread_info, threads, roots, products)
-    root = ((thread_info.get("payload") or {}).get("lineage") or {}).get("rootThreadId")
+    root = _lineage(thread_info).get("rootThreadId")
     nearest_first = sorted(thread_ancestors(tid, threads), key=lambda t: t == root)  # the root lists first; it goes last
     inherited = next((links[t] for t in nearest_first if links.get(t) in ids), None)
     if not product:
