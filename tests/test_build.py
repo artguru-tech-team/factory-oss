@@ -650,6 +650,23 @@ class MergedPrCacheTest(unittest.TestCase):
         with mock.patch.object(sources, "gh_json", gh):
             self.assertEqual(sources.prs_for(["acme/app#1"], []), {"acme/app#1": ["t", "none", "Merged"]})
 
+    def test_pr_state_persists_merged_at_and_reads_legacy_entries(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        os.environ["FACTORY_HOME"] = tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        store.write(sources.MERGED_PRS_REL, {"acme/app#1": ["legacy", "pass", "Merged"]})
+        self.assertEqual(sources.pr_state("acme/app", 1), ("merged", None))
+        with mock.patch.object(sources, "gh_json", return_value={
+            "state": "MERGED", "mergedAt": "2026-11-20T10:00:00Z", "title": "new pr",
+        }) as gh:
+            self.assertEqual(sources.pr_state("acme/app", 2), ("merged", "2026-11-20T10:00:00Z"))
+            self.assertEqual(gh.call_count, 1)
+        # Re-read from prs-merged.json with empty in-memory cache (no second gh call), and prs_for still gets 3 elements
+        self.assertEqual(sources.pr_state("acme/app", 2, cache={}), ("merged", "2026-11-20T10:00:00Z"))
+        with mock.patch.object(sources, "gh_json", return_value=[]):
+            self.assertEqual(sources.prs_for(["acme/app#2"], []), {"acme/app#2": ["new pr", "none", "Merged"]})
+
 
 class FeaturesDataTest(unittest.TestCase):
     def setUp(self):

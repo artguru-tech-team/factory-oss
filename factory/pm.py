@@ -253,14 +253,20 @@ def unreleased(rel=None):
         key, cfg = item
         row = {"product": key, "name": (names.get(key) or {}).get("name", key), "repo": cfg.get("repo"), "prs": []}
         # ponytail: in-process cache, one GitHub read per product per 10 min (a failure: 60 s); a stored release plan would remove it
-        prs, err = _cached((store.home(), key, cfg.get("repo")),
-                           lambda: [{"number": p["number"], "title": p["title"], "mergedAt": p.get("mergedAt")}
-                                   for p in release.unreleased_prs(cfg, details=False)[0]],
-                           _unreleased_cache, max_age=None)  # served at any age: the page shows unreleasedAt
+        def fetch():
+            found, _, unmapped = release.unreleased_prs(cfg, details=False)
+            return {"prs": [{"number": p["number"], "title": p["title"], "mergedAt": p.get("mergedAt")} for p in found],
+                    "unmapped": bool(unmapped)}
+        at, val, err = _cached_hit((store.home(), key, cfg.get("repo")), fetch, _unreleased_cache, max_age=None)  # served at any age: the page shows unreleasedAt
+        prs, unmapped = (val.get("prs"), bool(val.get("unmapped"))) if isinstance(val, dict) else (val, False)
         shipped = set(rel["shipped_prs"].get(key, []))
         row["prs"] = [p for p in prs or [] if p["number"] not in shipped]
         if err:
             row["error"] = err
+        elif at is not None:
+            row["readAt"] = store.iso(datetime.fromtimestamp(at, timezone.utc))
+        if unmapped:
+            row["unmapped"] = True
         return row
     return release.par(read, sorted(rel["products"].items()))
 
@@ -1196,21 +1202,18 @@ def _run(cache, key, fn, fut, keep=None):
     return hit
 
 
-def _cached(key, fn, cache=None, max_age=STALE_MAX):
-    """fn() kept 10 min (a failure: 60 s) in cache (default: the launch cache). Returns (value, error).
-    An expired good read up to max_age seconds old (None: any age) is served at once while one background
-    thread refreshes it; a failed refresh keeps it (returned with the error) and is retried after 60 s. Any other call waits for the
-    read of that key: one in flight at a time."""
+def _cached_hit(key, fn, cache=None, max_age=STALE_MAX):
+    """Cached (time, value, error) for key (see `_cached`)."""
     cache = _launch_cache if cache is None else cache
     flight = (id(cache), key)
     with _cache_lock:
         hit, now = cache.get(key), time.time()
         if hit and now - hit[0] < (UNRELEASED_ERROR_TTL if hit[2] else UNRELEASED_TTL):
-            return hit[1], hit[2]
+            return hit
         stale = bool(hit) and hit[2] is None and (max_age is None or now - hit[0] < max_age)
         retry, err = _retry_at.get(flight, (0, None))
         if stale and retry > now:  # its last refresh failed: the good read and that error, until the next try
-            return hit[1], err
+            return (hit[0], hit[1], err)
         fut, lead = _refreshing.get(flight), False
         if fut is None:
             fut = _refreshing[flight] = Future()
@@ -1220,11 +1223,18 @@ def _cached(key, fn, cache=None, max_age=STALE_MAX):
             try:
                 threading.Thread(target=_run, args=(cache, key, fn, fut, hit), daemon=True).start()
             except Exception:  # no thread to spare: read here, as a miss does
-                hit = _run(cache, key, fn, fut, hit)
-                return hit[1], hit[2]
-        return hit[1], err  # err: the last refresh failed and none has succeeded since, so the page still says why
-    hit = _run(cache, key, fn, fut) if lead else fut.result()
-    return hit[1], hit[2]
+                return _run(cache, key, fn, fut, hit)
+        return (hit[0], hit[1], err)  # err: the last refresh failed and none has succeeded since, so the page still says why
+    return _run(cache, key, fn, fut) if lead else fut.result()
+
+
+def _cached(key, fn, cache=None, max_age=STALE_MAX):
+    """fn() kept 10 min (a failure: 60 s) in cache (default: the launch cache). Returns (value, error).
+    An expired good read up to max_age seconds old (None: any age) is served at once while one background
+    thread refreshes it; a failed refresh keeps it (returned with the error) and is retried after 60 s. Any other call waits for the
+    read of that key: one in flight at a time."""
+    _, val, err = _cached_hit(key, fn, cache, max_age)
+    return val, err
 
 
 def _unreleased_seen(rows):
@@ -1645,6 +1655,13 @@ def _pr_state(repo, n):
     return sources.pr_state(repo, n, cache=_pr_state_cache)
 
 
+def _shipped_outside_release(k, merged_at_str, src):
+    """True when a merged PR in release product k's repo is absent from a fresh, complete unreleased() read."""
+    read_at = src.get("unreleased_at", {}).get(k)
+    merged_at = _ts(merged_at_str)
+    return bool(read_at and merged_at and read_at > merged_at)
+
+
 def _reached(title, product, p, row, src, now, unread):
     """{stage: when it got there (None: unknown)} for every stage the feature reached. unread gets each PR whose
     product's merged list could not be read (the feature's stage past Build is unknown)."""
@@ -1665,49 +1682,67 @@ def _reached(title, product, p, row, src, now, unread):
     refs = p.get("prs") or []
     if refs or sum(ph.get("total", 0) for ph in p.get("phases") or []):
         at["Build"] = last_touch(p)
-    prs = set()  # (release product, PR number); a PR whose repo no release product names stays unknown
-    ref_repos = {}
+    prs, seen_refs = [], set()  # (release product or None, repo, PR number)
     for ref in refs:
-        repo, _, n = str(ref).rpartition("#")
-        k = src["repos"].get(repo) or product
-        if k is not None:
-            prs.add((k, int(n)))
-            ref_repos[(k, int(n))] = repo
-    state_of = {}
-    for k, n in prs:
-        if n in src["shipped"].get(k, ()):
-            state_of[(k, n)] = "shipped"
-        elif n in src["merged"].get(k, ()):
-            state_of[(k, n)] = "merged"
+        repo, sep, n_str = str(ref).rpartition("#")
+        n = int(n_str)
+        if sep:
+            k = src["repos"].get(repo)  # None when no release product names this repo
         else:
-            repo = ref_repos.get((k, n)) or src["rel"]["products"].get(k, {}).get("repo")
+            k = product if product in src["rel"]["products"] else None
+            repo = (src["rel"]["products"].get(k) or {}).get("repo") or ""
+        key = (k, repo, n)
+        if key not in seen_refs:
+            seen_refs.add(key)
+            prs.append(key)
+    state_of, merged_at = {}, {}
+    for key in prs:
+        k, repo, n = key
+        prod_repo = src["rel"]["products"].get(k, {}).get("repo") if k is not None else None
+        if k is not None and repo == prod_repo and n in src["shipped"].get(k, ()):
+            state_of[key] = "shipped"
+        elif k is not None and repo == prod_repo and n in src["merged"].get(k, ()):
+            state_of[key] = "merged"
+            merged_at[key] = src["merged"][k][n]
+        else:
             st, m = _pr_state(repo, n) if repo else (None, None)
             if st == "merged":
-                state_of[(k, n)] = "merged"
-                if m:
-                    src["merged"].setdefault(k, {})[n] = m
+                if k is None or repo != prod_repo:
+                    state_of[key] = "shipped"
+                elif k not in src["merged"]:
+                    # unreleased() failed for this release product: cannot tell Develop from Prod
+                    state_of[key] = None
+                elif _shipped_outside_release(k, m, src):
+                    # KNOWN LIMIT: a PR merged into a feature branch counts as done even if that branch
+                    # never lands; the branch's own PR is what the project must list.
+                    state_of[key] = "shipped"
+                else:
+                    state_of[key] = "merged"
+                    if m:
+                        merged_at[key] = m
             elif st in ("open", "closed"):
-                state_of[(k, n)] = st
-            elif k in src["merged"] and k in src["repos"].values() and repo == src["rel"]["products"].get(k, {}).get("repo"):
-                state_of[(k, n)] = "open"
+                state_of[key] = st
+            elif k is not None and k in src["merged"] and k in src["repos"].values() and repo == prod_repo:
+                state_of[key] = "open"
             else:
-                state_of[(k, n)] = None
-    unread += [kn for kn, v in state_of.items() if v is None]
+                state_of[key] = None
+    unread += [key for key, v in state_of.items() if v is None]
     if "open" in state_of.values():
         at["Review"] = last_touch(p)
-    if not (prs and len(prs) == len(refs) and all(v in ("merged", "shipped") for v in state_of.values())):
+    if not (prs and all(v in ("merged", "shipped") for v in state_of.values())):
         return at
     # the newest merge of its PRs still waiting for prod (None when GitHub gave none: the first pm run that saw it here dates it)
-    at["Develop"] = max((m for k, n in prs if state_of[(k, n)] == "merged" and (m := _ts(src["merged"].get(k, {}).get(n)))), default=None)
+    at["Develop"] = max((m for key, v in state_of.items() if v == "merged" and (m := _ts(merged_at.get(key)))), default=None)
     if any(v != "shipped" for v in state_of.values()):
         return at
+    prod_prs = {(k, n) for k, _, n in prs if k is not None}
     at["Prod"] = _latest([_ts(e.get("at")) for e in rel["journal"] if isinstance(e, dict) and e.get("event") == "shipped"
-                          and {(e.get("product"), n) for n in e.get("prs") or []} & prs], now)
+                          and {(e.get("product"), n) for n in e.get("prs") or []} & prod_prs], now)
     if sent := [_ts(j.get("sent_at") or j.get("updated")) for j in src["jobs"] if j.get("status") in comms.DONE
-                and {(j.get("product"), comms._pr_num(x)) for x in j.get("prs") or []} & prs]:
+                and {(j.get("product"), comms._pr_num(x)) for x in j.get("prs") or []} & prod_prs]:
         at["Announced"] = _latest(sent, now)
     for lid, e, nums, _ in src["launched"]:
-        if {(e["product"], n) for n in nums} & prs:
+        if {(e["product"], n) for n in nums} & prod_prs:
             for k, name in (("d7", "Day 7"), ("d30", "Day 30")):
                 if c := ((src["launches"].get(lid) or {}).get("checks") or {}).get(k):
                     at[name] = _ts(c.get("at"))
@@ -1728,9 +1763,11 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
     st = _guarded(errs, "pm.json", state, None) or {"stages": {}, "nudged": {}, "launches": {}, "sent": {}}
     src = {"sigs": sigs, "rel": rel, "launches": st["launches"], "protos": _guarded(errs, "protos.json", store.protos, []),
            "jobs": _guarded(errs, "comms.json", lambda: [j for j in comms.comms()["jobs"].values() if isinstance(j, dict)], []),
-           "repos": {cfg.get("repo"): k for k, cfg in rel["products"].items() if isinstance(cfg, dict)},
+           "repos": {cfg.get("repo"): k for k, cfg in rel["products"].items() if isinstance(cfg, dict) and cfg.get("repo")},
            "shipped": {k: set(v) for k, v in rel["shipped_prs"].items()},
            "merged": {u["product"]: {x["number"]: x.get("mergedAt") for x in u["prs"]} for u in unrel if not u.get("error")},
+           "unreleased_at": {u["product"]: read_at for u in unrel
+                             if not u.get("error") and not u.get("unmapped") and (read_at := _ts(u.get("readAt"))) is not None},
            "launched": list(_shipped(rel, now))}
     errs += [f"unreleased {u['product']}: {u['error']}" for u in unrel if u.get("error")]  # its PRs' stages are unknown
     out = []
@@ -1748,15 +1785,16 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
         seen = st["stages"].get(fid) or {}
         when = at.get(name) or (_ts(seen.get("at")) if seen.get("stage") == name else None)
         days = max(0, (now - when).days) if name and when else None
-        stuck = name in STUCK_DAYS and days is not None and days > STUCK_DAYS[name]  # Signal, Announced, Day 7/30 never stick
-        if "Prod" in at and (at["Prod"] is None or now - at["Prod"] > timedelta(days=LAUNCH_DAYS)):
-            stuck = False  # shipped past the launch window, or so long ago the journal lost it: finished, the sweep closes it
-        note = f"{name} for {days} days (limit {STUCK_DAYS[name]}): {STUCK_NEXT[name]}" if stuck else \
+        limit = None if (name == "Develop" and p and p.get("kind") in ("run", "loop")) else STUCK_DAYS.get(name)
+        stuck = limit is not None and days is not None and days > limit  # Signal, Announced, Day 7/30 never stick
+        if unread or ("Prod" in at and (at["Prod"] is None or now - at["Prod"] > timedelta(days=LAUNCH_DAYS))):
+            stuck = False  # unread stage past Build, shipped past launch window, or no journal ship: not stuck
+        note = f"{name} for {days} days (limit {limit}): {STUCK_NEXT[name]}" if stuck else \
             str(ups[-1].get("text") or "") if ups else "In Now, no project yet" if not p else "No update yet"
         n = _ts((st["nudged"].get(fid) or {}).get("at"))
         out.append({"id": fid, "tag": tag, "title": title, "product": product, "project": p["id"] if p else None,
                     "stage": k, "stageName": name, "reached": [s in at for s in STAGES], "days": days, "stuck": stuck, "unread": bool(unread),
-                    "limit": STUCK_DAYS.get(name), "note": note,
+                    "limit": limit, "note": note,
                     "nudged": store.iso(n) if n and now - n < timedelta(days=NUDGE_DAYS) else None,
                     **({"agent": _agent(st, "unstick", fid, now)} if stuck and not unread else {})})
     out.sort(key=lambda r: (not r["stuck"], r["stage"], -(r["days"] or 0)))

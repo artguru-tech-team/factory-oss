@@ -648,7 +648,8 @@ class Phase2(Base):
             u = pm.unreleased()
             pm.unreleased()  # cached: acme for 10 min, beta's failure for 60 s
             self.assertEqual(m.call_count, 2)
-        self.assertEqual(u[0], {"product": "acme", "name": "Acme", "repo": "acme/app", "prs": [{"number": 11, "title": "Fee engine", "mergedAt": None}]})
+        self.assertEqual(u[0], {"product": "acme", "name": "Acme", "repo": "acme/app", "prs": [{"number": 11, "title": "Fee engine", "mergedAt": None}],
+                                "readAt": store.iso(datetime.fromtimestamp(t0, timezone.utc))})
         self.assertEqual((u[1]["product"], u[1]["prs"], u[1]["error"]), ("beta", [], "gh: HTTP 502"))
         with mock.patch("factory.release.unreleased_prs", side_effect=fake) as m, mock.patch("factory.pm.time.time", return_value=t0 + 61):
             pm.unreleased()
@@ -1167,7 +1168,8 @@ class Phase4(Base):
     def test_merged_pr_from_gh_fallback_advances_to_develop(self):
         self.project("live", [], prs=["acme/app#102"], createdAt=self.ago(10))
         self.touch("live", 5, "PR up")
-        with mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(1)}):
+        # Unknown merge time cannot prove the PR shipped before unreleased() ran: holds at Develop, not Review
+        with mock.patch("factory.sources.gh_json", return_value={"state": "MERGED"}):
             r = self.rows(self.T + timedelta(days=1))["live"]
         self.assertEqual((r["stageName"], r["stuck"]), ("Develop", False))
 
@@ -1177,6 +1179,138 @@ class Phase4(Base):
         with mock.patch("factory.sources.gh_json", return_value={"state": "CLOSED"}):
             r = self.rows(self.T + timedelta(days=1))["closed"]
         self.assertEqual((r["stageName"], r["stuck"]), ("Build", False))
+
+    def test_shipped_outside_release_leaves_develop_and_stays_unstuck_30_days_later(self):
+        data = store.read("release.json", None)
+        store.write("release.json", dict(data, shipped_prs={"acme": [41]}))
+        # Mix: shipped_prs base PR, base PR shipped outside RM, release PR to head, PR to feature branch,
+        # PR to an env branch in an untracked repo, PR to main in another untracked repo
+        self.project("mix", [], prs=[
+            "acme/app#41", "acme/app#60", "acme/app#61", "acme/app#62", "acme/infra#5", "acme/ops#9",
+        ], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={
+                 "state": "MERGED", "mergedAt": self.ago(10), "title": "merged",
+             }):
+            pm._unreleased_cache.clear()
+            o = pm.overview(self.T)
+            r0 = next(x for x in o["lifecycle"] if x["id"] == "mix")
+            self.assertEqual((r0["stageName"], r0["stuck"]), ("Prod", False))
+            pm.record(o)
+            pm._unreleased_cache.clear()
+            r30 = self.rows(self.T + timedelta(days=30))["mix"]
+        self.assertEqual((r30["stageName"], r30["stuck"]), ("Prod", False))
+        self.assertNotIn("not announced", r30["note"])
+
+    def test_mixed_shipped_with_one_genuinely_unreleased_pr_stays_stuck_in_develop(self):
+        data = store.read("release.json", None)
+        store.write("release.json", dict(data, shipped_prs={"acme": [41]}))
+        self.project("mix", [], prs=["acme/app#41", "acme/app#60", "acme/app#63", "acme/infra#5"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=(
+            [{"number": 63, "title": "waiting", "mergedAt": self.ago(6)}], "sha", []
+        )), mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)["mix"]
+        self.assertEqual((r["stageName"], r["days"], r["stuck"]), ("Develop", 6, True))
+
+    def test_failed_unreleased_read_leaves_merged_pr_unknown_and_sends_no_unstick(self):
+        self.project("outside", [], prs=["acme/app#60"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", side_effect=store.FactoryError("gh: HTTP 502")), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}), \
+             mock.patch("factory.pm.assign.dispatcher", return_value="t-disp"), \
+             mock.patch("factory.pm.relay.enqueue_message") as enq:
+            pm._unreleased_cache.clear()
+            o = pm.overview(self.T)
+            r = next(x for x in o["lifecycle"] if x["id"] == "outside")
+            self.assertEqual((r["stageName"], r["unread"], r["stuck"]), ("Build", True, False))
+            self.assertNotIn("agent", r)
+            self.assertFalse(any(c["kind"] == "unstick" for c in pm.plan(o, self.T, pm.state())))
+            self.assertEqual(serve.save_pm({"action": "unstick", "feature": "outside"})[0], 400)
+            self.assertEqual(serve.save_pm({"action": "send-agent", "kind": "unstick", "target": "outside"})[0], 400)
+            pm.memo(self.T)
+            self.assertFalse(any("unstick" in str(c).lower() for c in enq.call_args_list))
+            self.assertNotIn("unstick:outside", pm.state()["sent"])
+            self.assertFalse(any(i.get("from") == pm.UNSTICK_SENDER for i in store.inbox()["items"]))
+
+    def test_cached_unreleased_list_older_than_merge_stays_develop(self):
+        self.project("outside", [], prs=["acme/app#60"], createdAt=self.ago(20))
+        t0 = self.T.timestamp() - 300
+        merged_at = store.iso(self.T - timedelta(seconds=60))  # merged 240 s after cached read
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])) as m, \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": merged_at, "title": "later"}):
+            pm._unreleased_cache.clear()
+            with mock.patch("factory.pm.time.time", return_value=t0):
+                pm.unreleased()
+            with mock.patch("factory.pm.time.time", return_value=self.T.timestamp()):
+                r_stale = self.rows(self.T)["outside"]
+            self.assertEqual(m.call_count, 1)
+            self.assertEqual((r_stale["stageName"], r_stale["unread"]), ("Develop", False))
+            pm._unreleased_cache.clear()
+            with mock.patch("factory.pm.time.time", return_value=self.T.timestamp()):
+                r_fresh = self.rows(self.T)["outside"]
+        self.assertEqual((r_fresh["stageName"], r_fresh["stuck"]), ("Prod", False))
+
+    def test_unmapped_commits_in_unreleased_keep_absent_pr_in_develop(self):
+        self.project("outside", [], prs=["acme/app#60"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", ["deadbeef1234"])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "cp"}):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)["outside"]
+        self.assertEqual((r["stageName"], r["stuck"]), ("Develop", True))
+
+    def test_foreign_repo_pr_number_colliding_with_unreleased_does_not_hold_develop(self):
+        self.project("span", [], prs=["acme/app#60", "acme/infra#5"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=(
+            [{"number": 5, "title": "unrelated acme PR", "mergedAt": self.ago(1)}], "sha", []
+        )), mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "m"}):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)["span"]
+        self.assertEqual((r["stageName"], r["stuck"]), ("Prod", False))
+
+    def test_factory_flow_uses_unreleased_against_live_checkout(self):
+        data = store.read("release.json", None)
+        store.write("release.json", dict(data, products={"acme": {
+            **data["products"]["acme"], "flow": "factory", "base": "main", "head": "main",
+        }}))
+        self.project("fac-wait", [], prs=["acme/app#70"], createdAt=self.ago(20))
+        self.project("fac-live", [], prs=["acme/app#71"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=(
+            [{"number": 70, "title": "ahead of live HEAD", "mergedAt": self.ago(6)}], "sha", []
+        )), mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "live"}):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)
+        self.assertEqual((r["fac-wait"]["stageName"], r["fac-wait"]["stuck"]), ("Develop", True))
+        self.assertEqual((r["fac-live"]["stageName"], r["fac-live"]["stuck"]), ("Prod", False))
+
+    def test_mixed_journal_and_outside_release_prs_keep_journal_date(self):
+        self.project("mix", [], prs=["acme/app#41", "acme/app#60"], createdAt=self.ago(20))
+        data = store.read("release.json", None)
+        store.write("release.json", dict(data, shipped_prs={"acme": [41]}, journal=[self.ship(4, [41])]))
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "outside"}):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)["mix"]
+        self.assertEqual((r["stageName"], r["days"], r["stuck"]), ("Prod", 4, True))
+
+    def test_run_and_loop_projects_have_no_develop_limit_while_build_does(self):
+        self.project("bld", [], prs=["acme/app#80"], createdAt=self.ago(20))
+        self.project("rn", kind="run", prs=["acme/app#81"], createdAt=self.ago(20))
+        self.project("lp", kind="loop", prs=["acme/app#82"], createdAt=self.ago(20))
+        unrel = [{"number": n, "title": f"pr {n}", "mergedAt": self.ago(7)} for n in (80, 81, 82)]
+        with mock.patch("factory.release.unreleased_prs", return_value=(unrel, "sha", [])):
+            pm._unreleased_cache.clear()
+            o = pm.overview(self.T)
+            r = {x["id"]: x for x in o["lifecycle"]}
+        self.assertEqual((r["bld"]["stageName"], r["bld"]["days"], r["bld"]["stuck"], r["bld"]["limit"]), ("Develop", 7, True, 5))
+        self.assertEqual((r["rn"]["stageName"], r["rn"]["days"], r["rn"]["stuck"], r["rn"]["limit"]), ("Develop", 7, False, None))
+        self.assertEqual((r["lp"]["stageName"], r["lp"]["days"], r["lp"]["stuck"], r["lp"]["limit"]), ("Develop", 7, False, None))
+        self.assertNotIn("agent", r["rn"])
+        self.assertNotIn("agent", r["lp"])
+        self.assertTrue(any(d["kind"] == "rel" for d in o["decisions"]))  # unreleased finding still reports waiting PRs
+        # Other stage limits still apply to run/loop projects (e.g. Build)
+        self.project("lp-build", kind="loop", createdAt=self.ago(15))
+        r_build = self.rows(self.T)["lp-build"]
+        self.assertEqual((r_build["stageName"], r_build["days"], r_build["stuck"]), ("Build", 15, True))
 
     def test_another_features_error_does_not_block_unstick(self):
         self.stuck_review()

@@ -51,7 +51,7 @@ def iso_day(s):
 # ---------- pull requests ----------
 
 BAD = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
-PR_FIELDS = "number,title,state,isDraft,statusCheckRollup,reviewDecision"
+PR_FIELDS = "number,title,state,isDraft,statusCheckRollup,reviewDecision,mergedAt"
 
 
 def ci_of(checks):
@@ -106,7 +106,10 @@ def pr_state(repo, n, cache=None, merged=None, persist=True):
     cached = (merged if merged is not None else _merged_prs()).get(key)
     if cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
                    or isinstance(cached, dict) and cached.get("state") == "MERGED"):
-        res = ("merged", cached.get("mergedAt") if isinstance(cached, dict) else None)
+        if isinstance(cached, dict):
+            res = ("merged", cached.get("mergedAt"))
+        else:
+            res = ("merged", cached[3] if len(cached) > 3 else None)
         if cache is not None:
             cache[key] = res
         return res
@@ -118,7 +121,10 @@ def pr_state(repo, n, cache=None, merged=None, persist=True):
             if persist:
                 try:
                     with store.lock("prs-merged.lock"):
-                        store.write(MERGED_PRS_REL, {**_merged_prs(), key: [data.get("title") or "", "none", "Merged"]})
+                        store.write(MERGED_PRS_REL, {
+                            **_merged_prs(),
+                            key: [data.get("title") or "", "none", "Merged", data.get("mergedAt")],
+                        })
                 except Exception:
                     pass
         elif st in ("OPEN", "CLOSED"):
@@ -155,16 +161,18 @@ def prs_for(keys, warnings):
             if k in out:
                 continue
             if k in merged:
-                out[k] = merged[k]
+                v = merged[k]
+                out[k] = [v.get("title") or "", "none", "Merged"] if isinstance(v, dict) else v[:3]
                 continue
             try:
-                out[k] = pr_row(gh_json("pr", "view", str(n), "--repo", repo, "--json", PR_FIELDS))
+                p = gh_json("pr", "view", str(n), "--repo", repo, "--json", PR_FIELDS)
+                out[k] = pr_row(p)
             except FactoryError as e:
                 warnings.append(f"PR {repo}#{n} not shown: {e}")
                 continue
             # its CI can still change after the merge (checks running, a rerun of a failure): keep reading those
             if out[k][2] == "Merged" and out[k][1] in ("pass", "none"):
-                found[k] = out[k]
+                found[k] = [*out[k], p.get("mergedAt")]
     if found:
         with store.lock("prs-merged.lock"):  # its own lock: `factory plan phase` calls this under the state lock
             store.write(MERGED_PRS_REL, {**_merged_prs(), **found})
