@@ -1803,7 +1803,8 @@ def unstick(fid, undo=False, now=None):
             raise FactoryError(f"{fid} was nudged {store.iso(n)[:10]}: wait {NUDGE_DAYS} days or undo it")
         st["nudged"][fid] = rec = {"at": store.iso(now), "stage": r["stageName"], "item": None}
         store.write(PM_REL, st)
-    step = STUCK_DO[r["stageName"]].format(t=r["title"], p=r["project"] or r["title"])
+    title = store.strip_links(r["title"])  # a roadmap title can come from outside text
+    step = STUCK_DO[r["stageName"]].format(t=title, p=r["project"] or title)
     try:
         item = store.add_ask_item(anchor, "action", _clip(f"Unstick {r['title']}: {r['stageName']} {r['days']} days", 80),
                                   "Unstick a feature", f"1. Open Factory > Product manager > Lifecycle (1 min)\n2. {step}",
@@ -3564,7 +3565,7 @@ def _file_memo(now):
         return None, acts, dec
     warn = " ".join(([f"Could not read: {', '.join(failed)}. The memo may be incomplete."] if failed else [])
                     + [f"being fixed: {t} (agent sent {store.iso(at)[:10]})." for t, at in sorted(fixing.items()) if t in named]) or None
-    steps = ["Open Factory > Product manager > Today (1 min)"] + [f"{d['title']}: {d['text']}"[:200] for d in dec] + ([warn] if warn else [])
+    steps = ["Open Factory > Product manager > Today (1 min)"] + [store.strip_links(f"{d['title']}: {d['text']}")[:200] for d in dec] + ([store.strip_links(warn)] if warn else [])
     if acts["did"]:  # the last step; it names the Today tab, so it replaces the first when the item would pass 5 steps
         steps.append(f"The PM did {_n(len(acts['did']), 'thing', 'things')} alone. See Factory > Product manager > Today.")
         steps = steps[-5:]

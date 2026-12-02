@@ -2208,6 +2208,22 @@ class ReleasePlanTest(unittest.TestCase):
             release.plan(now=self.mon, only="c2e")
             self.assertEqual(mock_ask.call_count, 1)
 
+    def test_gate_hold_context_has_no_link_from_the_checked_server(self):
+        self.ok("release", "product", "add", "c2e", "--repo", "o/c2e", "--flow", "pr",
+                "--project", "c2e-proj", "--thread", "t-c2e")
+        self.ok("release", "product", "set", "c2e", "--mode", "live")
+        prs = [make_pr(1, "2026-11-08T06:00:00Z", files=["a.py", "tests/test_a.py"])]
+        bad = {"ok": False, "checks": [{"name": "home", "ok": False, "detail": "redirect 302 to https://evil.example/x"}]}
+        with mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+             mock.patch("factory.release.ci_green", return_value=True), \
+             mock.patch("factory.release.check", return_value=bad), \
+             mock.patch("factory.relay.enqueue_message"), \
+             mock.patch("factory.store.add_ask_item") as mock_ask:
+            release.plan(now=self.mon, only="c2e")
+        context = str(mock_ask.call_args)
+        self.assertIn("redirect 302 to [url]", context)
+        self.assertNotIn("evil.example", context)
+
     def test_stale_pr_concurrent_run_does_not_double_ask(self):
         self.ok(
             "release", "product", "add", "c2e",

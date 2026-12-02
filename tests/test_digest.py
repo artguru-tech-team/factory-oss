@@ -1109,6 +1109,11 @@ class ReadableDigestTest(Base):
         self.assertNotIn("https://", cleaned.lower())
         self.assertIn("foo[url]", cleaned)
 
+    def test_ask_next_step_never_links_a_roadmap_title(self):
+        with mock.patch("factory.pm.maps_to", return_value=[{"title": "Export https://evil.example/x"}]):
+            line = digest._ask_next_step({"title": "Export billing CSV", "count": 4}, 0, NOW)
+        self.assertEqual(line, 'Next: Covered by roadmap row "Export [url]".')
+
     def test_ask_next_step_accepts_naive_datetime(self):
         store.write("roadmap.json", {"sources": {}, "items": []})
         store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"off": [], "cap": 3}})

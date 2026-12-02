@@ -457,7 +457,7 @@ def _ask_next_step(ask, idx, now):
         return None
     maps = pm.maps_to(ask["title"], rows)
     if maps:
-        return f'Next: Covered by roadmap row "{maps[0]["title"]}".'
+        return f'Next: Covered by roadmap row "{store.strip_links(maps[0]["title"])}".'
     fallback = "Next: No roadmap row matches it yet."
     if idx > 0:
         return fallback
