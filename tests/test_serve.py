@@ -183,6 +183,24 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, json.loads(out)["d1"]["choice"]), (200, "b"))
         self.assertEqual(json.loads(self.req("/api/answers" + k)[1])["d1"]["note"], "go")
 
+    def test_scan_option_c_requires_note(self):
+        from factory import chatscan, relay
+        k = "?k=" + self.key
+        store.write("inbox.json", {"seq": 1, "resolved": [], "items": [
+            {"id": "a1", "project": "ds", "kind": "action", "title": "Q", "from": "scan",
+             "thread": "t-scan", "options": chatscan.OPTIONS}]})
+        for blank in ("", "   \n  "):
+            code, out = self.req("/api/answers" + k, {"a1": {"choice": "c", "note": blank}})
+            self.assertEqual(code, 400)
+            self.assertEqual(json.loads(out)["error"], "Write your answer in the note first, or pick another option")
+        self.assertEqual(store.read("answers.json", {}), {})
+
+        with mock.patch("factory.relay.trigger_delivery_async"):
+            code, out = self.req("/api/answers" + k, {"a1": {"choice": "c", "note": "Deploy staging first"}})
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(out)["a1"]["choice"], "c")
+        self.assertIn("Deploy staging first", relay.load_outbox()[-1]["text"])
+
     def test_corrupt_state_answers_500(self):
         with open(store.path("answers.json"), "w") as f:
             f.write("{")

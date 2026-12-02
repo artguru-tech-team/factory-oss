@@ -140,6 +140,28 @@ def role_of(thread_id):
     return "1", "Thread", "T3 thread"
 
 
+def _lineage(info):
+    p = info.get("payload") if isinstance(info, dict) else None
+    lin = p.get("lineage") if isinstance(p, dict) else None
+    if not isinstance(lin, dict):
+        return {}
+    return {k: v for k, v in lin.items() if isinstance(v, str) or k not in ("rootThreadId", "parentThreadId")}
+
+
+def _parse_payload(raw):
+    try:
+        p = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return p if isinstance(p, dict) else {}
+
+
+def is_child_thread(tid, thread_info=None):
+    """True for subagent threads (delegates and provider subagents also fail autopilot.drivable)."""
+    return ((isinstance(tid, str) and tid.startswith("thread:subagent:"))
+            or _lineage(thread_info).get("relationshipToParent") == "subagent")
+
+
 def product_of(root, products):
     for key, prod in products.items():
         for ws in prod.get("workspaces", []):
@@ -168,7 +190,7 @@ def load_threads(con, include_gone=False):
         if gone and not include_gone:
             continue
         threads[tid] = {"pid": pid, "title": title or "", "created": created, "updated": ts(updated),
-                        "payload": json.loads(payload or "{}"), "gone": gone}
+                        "payload": _parse_payload(payload), "gone": gone}
     return roots, threads
 
 
@@ -179,7 +201,7 @@ def thread_ancestors(tid, threads):
         info = threads.get(cur)
         if not info:
             break
-        lineage = (info.get("payload") or {}).get("lineage") or {}
+        lineage = _lineage(info)
         root = lineage.get("rootThreadId")
         if root and root not in seen:
             seen.add(root)
@@ -195,8 +217,8 @@ def thread_ancestors(tid, threads):
 
 
 def _root_title(thread_info, threads):
-    root_id = (thread_info["payload"].get("lineage") or {}).get("rootThreadId")
-    return threads.get(root_id, {}).get("title", "") if root_id else ""
+    root_id = _lineage(thread_info).get("rootThreadId")
+    return threads.get(root_id, {}).get("title", "") if isinstance(root_id, str) and root_id else ""
 
 
 def thread_product(thread_info, threads, roots, products):
@@ -225,7 +247,7 @@ def thread_project(tid, thread_info, threads, roots, products, projects, links, 
     if own and own.get(tid) in ids:
         return own[tid]
     product = thread_product(thread_info, threads, roots, products)
-    root = ((thread_info.get("payload") or {}).get("lineage") or {}).get("rootThreadId")
+    root = _lineage(thread_info).get("rootThreadId")
     nearest_first = sorted(thread_ancestors(tid, threads), key=lambda t: t == root)  # the root lists first; it goes last
     inherited = next((links[t] for t in nearest_first if links.get(t) in ids), None)
     if not product:
@@ -473,7 +495,7 @@ def agents(products, projects, now=None, con=None):
         driver = driver_of.get(tid) or (run["instance"] or "").split("_")[0]
         hc = hcs[tid]
         project = thread_project(tid, t, threads, roots, products, projects, links, own)
-        lineage = (t.get("payload") or {}).get("lineage") or {}
+        lineage = _lineage(t)
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         parent_hc = hcs.get(parent_tid) if parent_tid else None
         row = {"hc": hc, "who": who, "provider": PROVIDERS.get(driver, driver or "unknown"),
@@ -574,7 +596,7 @@ def thread_attribution_map(con, products, projects):
         payload = t.get("payload") or {}
         project = thread_project(tid, t, threads, roots, products, projects, links, own)
         product = thread_product(t, threads, roots, products) or (proj_product.get(project) if project else None)
-        lineage = payload.get("lineage") or {}
+        lineage = _lineage(t)
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         mapped[nid] = {
             "thread": tid,

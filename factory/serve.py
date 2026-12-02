@@ -76,6 +76,8 @@ def save_answers(patch):
             note = v.get("note") or ""
             if not isinstance(note, str) or len(note) > MAX_NOTE:
                 return 400, {"error": f"{k}: note must be text under {MAX_NOTE} characters"}
+            if it.get("from") == "scan" and v["choice"] == "c" and not note.strip():
+                return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if it.get("thread"):
                 relay_queue.append((it, v["choice"], note, now))

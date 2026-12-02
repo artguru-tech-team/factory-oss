@@ -43,14 +43,58 @@ INBOX_ID = re.compile(r"\b[ad]\d{1,5}\b")
 MIN_IDLE = 10 * 60  # give the owner time to answer in the session before the question goes to the inbox
 ACTIVE = ("running", "starting", "queued", "waiting")
 MAX_AGE = 7 * 86400
-# Picking an option must be a full answer on its own: a "write it in the note" option answered
-# with an empty note reaches the session as nothing, and it asks again. The note is for anything else.
+# Option "c" ("My answer is in the note") is safe because serve.save_answers rejects a blank note on it
+# with HTTP 400, so the session never receives an empty answer.
 # No recommendation: the scan cannot judge what the agent proposed (it may be a payments build).
 OPTIONS = [["a", "Yes: do what you proposed (if you offered choices, take your recommended one)"],
-           ["b", "No: skip it and carry on"]]
+           ["b", "No: skip it and carry on"],
+           ["c", "My answer is in the note"]]
+
+
+def _blocks(text):
+    blocks, cur, fence = [], [], None
+    for ln in (text or "").splitlines():
+        s = ln.lstrip(" ")
+        if len(ln) - len(s) <= 3:
+            if fence is None and s[:3] in ("```", "~~~"):
+                ch = s[0]
+                n = len(s) - len(s.lstrip(ch))
+                if ch == "~" or "`" not in s[n:]:
+                    fence = (ch, n)
+            elif fence and s.startswith(fence[0] * fence[1]) and not s.lstrip(fence[0]).strip():
+                fence = None
+        if fence is None and not ln.strip():
+            if cur:
+                blocks.append("\n".join(cur))
+                cur = []
+        else:
+            cur.append(ln)
+    return blocks + (["\n".join(cur)] if cur else [])
+
+
+def _title(blocks, proj_name):
+    last = " ".join(blocks[-1].replace("**", "").replace("`", "").split()) if blocks else ""
+    if 15 <= len(last) <= 140 and last.endswith(("?", "؟", "？")) and not last.startswith(">") and "://" not in last:
+        return last
+    return f"{proj_name}: an agent is waiting for your answer"
+
+
+def _format_context(blocks, project, proj_name, session_name):
+    kept = list(blocks[-2:])
+    for b in reversed(blocks[:-2]):
+        if len("\n\n".join([b] + kept)) > 1800:
+            break
+        kept.insert(0, b)
+    if len(kept) < len(blocks):
+        kept.insert(0, "(Earlier paragraphs omitted)")
+    proj_label = f"{proj_name} ({project})" if proj_name and proj_name.lower() != project.lower() else (proj_name or project)
+    kept.append(f"Project: {proj_label} · Session: {session_name}")
+    return "\n\n".join(kept)
 
 
 def text_of(payload):
+    if not isinstance(payload, dict):
+        return ""
     text = payload.get("text")
     if isinstance(text, str):
         return text
@@ -96,7 +140,7 @@ def _run_lane(product, projects):
 
 def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     """Why this thread gets no item, or (None, key, text) when it waits on the owner in chat."""
-    if not autopilot.drivable(tid):
+    if not autopilot.drivable(tid) or t3.is_child_thread(tid, th):
         return "not a top-level session", None, None
     if not th.get("updated") or now.timestamp() - th["updated"].timestamp() > MAX_AGE:
         return "silent for over 7 days", None, None
@@ -108,7 +152,7 @@ def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     if not last or last[0] != "assistant":
         return "newest message is not the agent's", None, None
     _, key, created, text = last
-    if now.timestamp() - t3.ts(created).timestamp() < MIN_IDLE:
+    if not (dt := t3.ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
         return "asked less than 10 minutes ago", None, None
     tail = text[-600:]
     if not tail or not ASKS.search(tail) or NOT_WAITING.search(tail):
@@ -136,6 +180,7 @@ def run(dry_run=False, verbose=False, now=None, con=None):
         open_ids = {it.get("id") for it in items}
         filed_keys = store.read("chatscan.json", {})
         products, projects = store.products(), store.projects()
+        proj_names = {p["id"]: p.get("name") or p["id"] for p in projects}
         cols = {c[1] for c in con.execute("pragma table_info('orchestration_v2_projection_messages')")}
         id_col = "message_id" if "message_id" in cols else "rowid"
 
@@ -160,7 +205,8 @@ def run(dry_run=False, verbose=False, now=None, con=None):
                 open_ids.discard(it["id"])
         for tid in sorted(threads):
             th = threads[tid]
-            title = f"Answer {(th.get('title') or tid).strip().replace(chr(10), ' ')[:50]}: it asked you in chat"
+            session_name = (th.get("title") or tid).strip().replace("\n", " ")
+            title = f"Answer {session_name[:50]}: it asked you in chat"
             reason, key, text = _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col)
             project = None
             if not reason:
@@ -175,14 +221,17 @@ def run(dry_run=False, verbose=False, now=None, con=None):
                 if verbose or reason.startswith("no visible project"):
                     lines.append(f"skipped {title}: {reason}")
                 continue
+            proj_name = proj_names.get(project, project)
+            blocks = _blocks(text)
+            title = _title(blocks, proj_name)
             row = {"thread": tid, "title": title, "project": project}
             if dry_run:
                 would_file.append(row)
                 lines.append(f"would file: {title}")
                 continue
             item = store.add_ask_item(project=project, kind="action", title=title, short="Action for you",
-                                      context=" ".join(text[-400:].split()), options=OPTIONS, reco=None,
-                                      why="", sender="scan", thread=tid)
+                                      context=_format_context(blocks, project, proj_name, session_name),
+                                      options=OPTIONS, reco=None, why="", sender="scan", thread=tid)
             with store.lock():
                 state = store.read("chatscan.json", {})
                 state[tid] = key
