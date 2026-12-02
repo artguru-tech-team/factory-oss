@@ -934,6 +934,43 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .toggle::after{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--fog);transition:transform .15s,background .15s}
 .toggle:checked{background:var(--paper)} .toggle:checked::after{transform:translateX(12px);background:var(--void)}
 .toggle:disabled{opacity:.45;cursor:not-allowed}
+/* Settings > Policies > Review routing */
+.rr-lede{font-size:14px;color:var(--mist);max-width:74ch;margin:16px 0 4px;line-height:1.45}.rr-lede b{color:var(--paper);font-weight:510}
+.rr-sum{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 18px}.rr-sum .box{margin:0;padding:10px 14px;flex:1 1 150px;min-width:0}.rr-big{font-size:18px;color:var(--paper);margin-top:2px}
+.rr-h{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:20px 0 10px}.rr-h h2{margin:0;color:var(--paper)}
+.rr-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:9999px;font:510 11.5px var(--mono);text-transform:uppercase;letter-spacing:.03em;white-space:nowrap;border:1px solid transparent}
+.r-low{background:rgba(2,184,204,.12);color:#5bdce8;border-color:rgba(2,184,204,.28)}.r-medium{background:rgba(99,102,241,.14);color:#a5b4fc;border-color:rgba(99,102,241,.3)}
+.r-high{background:rgba(242,153,74,.14);color:#f6b472;border-color:rgba(242,153,74,.34)}.r-money{background:rgba(235,87,87,.14);color:#f59898;border-color:rgba(235,87,87,.34)}
+.r-unknown{background:rgba(242,153,74,.1);color:var(--orange);border-color:rgba(242,153,74,.4);border-style:dashed}
+.rr-tag{display:inline-flex;align-items:center;height:20px;padding:0 6px;border-radius:4px;background:var(--wash);color:var(--fog);font-size:11.5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rr-tag.lock{background:rgba(235,87,87,.12);color:#f5a3a3;border:1px solid rgba(235,87,87,.25)}.rr-tag.warn{background:rgba(242,153,74,.12);color:#f6b472;border:1px solid rgba(242,153,74,.25)}.rr-tag.ovr{background:rgba(228,242,34,.11);color:var(--lime);border:1px solid rgba(228,242,34,.32)}
+.rr-row{padding:14px 16px;border-top:.5px solid var(--graphite);display:grid;gap:12px;min-width:0}.rr-row:first-child{border-top:0}.rr-row.money{background:linear-gradient(90deg,rgba(235,87,87,.035),transparent 55%)}
+.rr-top{display:flex;align-items:center;justify-content:space-between;gap:10px 14px;flex-wrap:wrap}.rr-id{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.rr-rounds{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--fog)}
+.rr-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}@media(min-width:560px){.rr-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(min-width:1040px){.rr-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.rr-cell{border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite);padding:8px 9px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.rr-cell.off{background:var(--wash2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.05);opacity:.66}.rr-cell.locked{box-shadow:inset 0 0 0 1px rgba(235,87,87,.26)}
+.rr-tog{display:inline-flex;align-items:center;gap:7px;background:none;border:0;padding:0;cursor:pointer;text-align:left;color:var(--paper);font-size:12.5px;font-weight:510;min-height:22px}
+.rr-cell.off .rr-tog{color:var(--fog);font-weight:400}.rr-tog[aria-disabled=true]{cursor:not-allowed}.rr-tog:disabled{cursor:not-allowed}
+.rr-chk{width:15px;height:15px;border-radius:4px;border:1.5px solid var(--smoke);display:grid;place-items:center;flex:none}
+.rr-tog[aria-pressed=true] .rr-chk{background:var(--paper);border-color:var(--paper);color:var(--void)}.rr-cell.locked .rr-tog[aria-pressed=true] .rr-chk{background:#f59898;border-color:#f59898}
+.rr-sel{height:28px;padding:0 24px 0 8px;border-radius:6px;border:1px solid var(--graphite);background-color:var(--obsidian);color:var(--mist);font:12px var(--mono);cursor:pointer;max-width:100%;width:auto;background-position:calc(100% - 13px) 12px,calc(100% - 9px) 12px}
+.rr-cell .rr-sel{width:100%}.rr-sel:disabled{opacity:.42;cursor:not-allowed}.rr-sel option{background:var(--obsidian);color:var(--mist)}
+.rr-filters{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px}
+.rr-pr{border-top:.5px solid var(--graphite);min-width:0}.rr-pr:first-child{border-top:0}.rr-pr.locked{background:linear-gradient(90deg,rgba(235,87,87,.03),transparent 45%)}.rr-pr.unk{background:linear-gradient(90deg,rgba(242,153,74,.035),transparent 45%)}
+.rr-prow{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:13px 16px;align-items:start;min-width:0}
+@media(min-width:980px){.rr-prow{grid-template-columns:minmax(260px,1.4fr) minmax(240px,1.1fr) auto;gap:14px;align-items:center}}
+.rr-tl,.rr-why,.rr-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center}.rr-why{margin-top:6px}
+.rr-title{color:var(--paper);font-weight:510;font-size:13.5px;margin-top:3px;line-height:1.35;overflow-wrap:anywhere}
+.rr-chip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:5px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite);font-size:11.5px;color:var(--mist);white-space:nowrap}
+.rr-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap}@media(min-width:980px){.rr-acts{justify-content:flex-end}}
+.rr-drawer{padding:12px 14px 14px;border-top:.5px dashed var(--graphite);background:var(--obsidian);display:grid;grid-template-columns:minmax(0,1fr);gap:12px;min-width:0}@media(min-width:860px){.rr-drawer{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}}
+.rr-box{background:var(--carbon);border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);padding:11px 12px;display:grid;gap:9px;align-content:start;min-width:0;overflow-wrap:anywhere}.rr-box.lock{box-shadow:inset 0 0 0 1px rgba(235,87,87,.32)}.rr-box h3{font-size:12px;color:var(--mist)}.rr-box.lock h3{color:#f59898}
+.rr-orow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.rr-in{height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--graphite);background:var(--void);color:var(--paper);font:inherit;font-size:12.5px;flex:1;min-width:140px;max-width:100%}.rr-in:focus{outline:none;border-color:var(--mist)}
+.rr-steps{display:grid;gap:6px}.rr-step{display:flex;align-items:center;justify-content:space-between;gap:4px 10px;flex-wrap:wrap;font-size:12px;padding:6px 9px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px rgba(255,255,255,.04)}
+.rr-empty{text-align:center;padding:30px 16px}.rr-empty p{margin:6px auto 0;max-width:60ch;font-size:13px;overflow-wrap:anywhere}
+@media(max-width:720px){.rr-sel,.rr-in{min-height:36px}.rr-tog{min-height:32px}}
 /* --- End Autopilot View --- */
 
 /* --- Board (Automation) View --- */
@@ -1853,7 +1890,7 @@ body.open aside.dq-panel#panel{transform:none}
 .empty-tr .linkbtn{text-decoration:underline;text-underline-offset:3px}
 .only-m{display:none}
 
-.banner .banner-t{display:flex;align-items:center;gap:8px;color:var(--paper);font-weight:510;line-height:1.35}
+.banner-t{display:flex;align-items:center;gap:8px;color:var(--paper);font-weight:510;line-height:1.35}
 
 @media (max-width:720px){
   .rates{padding:12px 12px 10px}
@@ -8887,7 +8924,7 @@ const GROUPS={
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
  health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
- settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies",0,[["levels","Action levels"],["review","Review routing","planned"]]],["coverage","Coverage"]]}
+ settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies",0,[["levels","Action levels"],["review","Review routing"]]],["coverage","Coverage"]]}
 };
 const navGroups=()=>Object.keys(GROUPS).filter(k=>!GROUPS[k].hidden);
 const tabDef=(g,t)=>GROUPS[g].tabs.find(x=>x[0]===t);
@@ -8949,7 +8986,7 @@ function navView(r){
     case "health/jobs":return "jobs";
     case "health/uptime":return "uptime";
     case "settings/general":return "settings";
-    case "settings/policies":return r.sec==="levels"?"levels":"";
+    case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
     case "settings/coverage":return "coverage";
     default:return "";
   }
@@ -9212,8 +9249,7 @@ const STUB_WHAT={
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
  "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
  "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it.",
- "settings/team":"Who is on the team, their accounts and what each may reach.",
- "settings/policies/review":"How review lenses and models are picked for a pull request by its risk."};
+ "settings/team":"Who is on the team, their accounts and what each may reach."};
 const STUB_INFO={
  "projects/sprint/effort":{terms:["effort dial","sprint board","sprint"],protoTerms:["effort dial"],why:"Adjust agents per project against your daily review capacity."},
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
@@ -9222,8 +9258,7 @@ const STUB_INFO={
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
  "settings/general/oss":{terms:["open source","oss"],protoTerms:["open source"],why:"Package a synthetic-data quickstart and secret-free setup export."},
- "settings/team":{terms:["team"],protoTerms:["team"],why:"Support multiple reviewers, per-project owners, and notification rules."},
- "settings/policies/review":{terms:["review routing"],protoTerms:["review routing"],why:"Spend review effort where the risk is."}
+ "settings/team":{terms:["team"],protoTerms:["team"],why:"Support multiple reviewers, per-project owners, and notification rules."}
 };
 function stubMatchText(hay,term){
   const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
@@ -9331,6 +9366,150 @@ function viewCoverage(){
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>Where did it go?</h2><span class="fog" style="font-size:12px">Each old section name, linked to its new place</span></div>
    <div style="padding:0 14px 10px;overflow:auto"><table class="tbl"><thead><tr><th>Old</th><th>What it held</th><th>New</th></tr></thead><tbody>${old}</tbody></table></div></div>`;
 }
+/* ===== Settings > Policies > Review routing: the risk table and the plan each open PR gets ===== */
+const RR={open:null,filter:"all",busy:false,loaded:false,stored:null,draft:{}};
+const RR_TIER={low:["Low","Docs, copy, CSS, isolated test tweaks"],medium:["Medium","Standard fixes and refactors on non-critical paths"],high:["High","Auth, migrations, stacked branches, or no triage yet"],money:["Money","Billing, payouts, webhooks, pricing, ledger"]};
+const RR_LENS={simplify:["Simplify","cleanup pass"],adversarial:["Adversarial","walks the branches"],coupling:["Coupling","what else it touches"],spec:["Spec","brief and PRD"],security:["Security","auth and trust"],money:["Money path","ledger and payouts"],privacy:["Privacy","personal data"],hygiene:["Hygiene","secrets and repo rules"]};
+const RR_MODELS=["opus","sonnet","haiku","fable"];
+const rrKey=p=>p.repo+"#"+p.number;
+const rrTone=w=>/money/i.test(w)?"lock":/unknown|gh |unreadable|incomplete|closing issues|migration|auth|blocked|raised|base branch/i.test(w)?"warn":"";
+/* the server recomputes every plan from its cache (no gh): swap them in by PR */
+function rrPlans(plans){
+  for(const p of DATA.reviewRouting.prs){const n=plans&&plans[rrKey(p)];if(n)Object.assign(p,n)}
+}
+function rrApply(body,b){
+  const rr=DATA.reviewRouting;
+  if(body.action==="set"){rr.table=b.table;rrPlans(b.plans);return}
+  const p=rr.prs.find(x=>rrKey(x).toLowerCase()===(b.repo+"#"+b.number).toLowerCase());
+  const {repo,number,...plan}=b;
+  if(p){Object.assign(p,plan);delete RR.draft[rrKey(p)]}
+  if(RR.stored){const k=(b.repo+"#"+b.number).toLowerCase();if(b.override)RR.stored[k]=b.override;else delete RR.stored[k]}
+}
+let rrSeq=0;
+function rrPost(body,okMsg){
+  if(RR.busy)return;
+  RR.busy=true;rrSeq++;render();
+  pmPostTo("api/review-routing",body)
+    .then(b=>{RR.busy=false;rrApply(body,b);render();toast(okMsg)})
+    .catch(err=>{RR.busy=false;render();toast("Not saved: "+(err.message||"error"),false,true)});
+}
+function loadRoutingFromServer(){
+  RR.loaded=true;
+  const n=++rrSeq;
+  pmFetch("api/review-routing").then(b=>{
+    const rr=DATA.reviewRouting;
+    if(n!==rrSeq||!b||!b.table||!rr||!rr.table)return;
+    rr.table=b.table;RR.stored=b.overrides||{};rrPlans(b.plans);
+    if(route.view==="routing")render();
+  }).catch(()=>{});
+}
+function rrToggle(tier,lens){
+  const cfg=DATA.reviewRouting.table[tier];
+  if(tier==="money")return toast("The money tier is locked: every lens runs on a money path.",false,"warn");
+  const next=DATA.reviewRouting.lenses.filter(l=>l===lens?!cfg.lenses[l].on:cfg.lenses[l].on);
+  if(!next.length)return toast("Keep at least one lens on in each tier.",false,"warn");
+  rrPost({action:"set",tier,lenses:next},`${RR_TIER[tier][0]}: ${RR_LENS[lens][0]} ${cfg.lenses[lens].on?"off":"on"}`);
+}
+function viewReviewRouting(){
+  const rr=DATA.reviewRouting;
+  const bad=m=>`<div class="banner stop" role="alert" style="margin:16px 0" ${T("The error text, as reported.")}><div class="banner-t"><i class="dot d-failed"></i>${m[0]}</div><p class="fog" style="font-size:13px;margin:4px 0 0">${m[1]}</p></div>`;
+  if(!rr||!rr.table)return bad(["Could not read the review routing table",`Fix <span class="mono">review.routing</span> with <span class="mono">factory review routing set</span>, then run <span class="mono">factory build</span>. <span class="mono">${esc(rr&&rr.error||"This build did not include it.")}</span>`]);
+  const t=rr.table,busy=RR.busy?"disabled":"",prs=rr.prs||[];
+  const count=tier=>prs.filter(p=>p.tier===tier).length;
+  const nUnk=prs.filter(p=>p.risk==="unknown").length,nLock=prs.filter(p=>p.locked).length,nOvr=prs.filter(p=>p.overridden).length;
+  const sum=`<div class="rr-sum">
+    <div class="box" ${T("Open pull requests of this factory's products that the page read at the last build.")}><div class="fog" style="font-size:12px">Open PRs read</div><div class="mono rr-big">${prs.length}${rr.more?`<span class="fog" style="font-size:12px"> of ${prs.length+rr.more}</span>`:""}</div></div>
+    <div class="box" ${T("PRs whose plan comes from an override you set, not from their triage.")}><div class="fog" style="font-size:12px">Overridden</div><div class="mono rr-big">${nOvr}</div></div>
+    <div class="box" ${T("PRs with no triage signal yet. They get the High plan until triage or an override says otherwise.")}><div class="fog" style="font-size:12px">No triage yet</div><div class="mono rr-big">${nUnk}</div></div>
+    <div class="box" ${T("PRs on a money path or whose risk could not be checked. They run every lens for at least the minimum rounds.")}><div class="fog" style="font-size:12px">Money locked</div><div class="mono rr-big">${nLock}</div></div></div>`;
+  const tierRows=rr.tiers.map(tier=>{
+    const cfg=t[tier],lockd=tier==="money",n=count(tier);
+    const ropts=[...Array(rr.maxRounds).keys()].map(i=>i+1).map(r=>{const off=lockd&&r<rr.moneyMinRounds;return `<option value="${r}" ${cfg.rounds===r?"selected":""} ${off?"disabled":""}>${r} round${r>1?"s":""}${off?` (min ${rr.moneyMinRounds})`:""}</option>`}).join("");
+    const cells=rr.lenses.map(l=>{
+      const c=cfg.lenses[l],on=c.on;
+      const opts=[...new Set([...RR_MODELS,c.model])].map(m=>`<option value="${esc(m)}" ${c.model===m?"selected":""}>${esc(m)}</option>`).join("");
+      return `<div class="rr-cell${on?"":" off"}${lockd?" locked":""}">
+        <button class="rr-tog" type="button" data-rr-tog="${tier}:${l}" aria-pressed="${on}" ${lockd?'aria-disabled="true"':""} ${busy} ${T(lockd?`Locked: the money tier always runs the ${RR_LENS[l][0]} lens.`:`Turn the ${RR_LENS[l][0]} lens ${on?"off":"on"} for the ${RR_TIER[tier][0]} tier (${RR_LENS[l][1]}).`)}><span class="rr-chk" aria-hidden="true">${on?`<svg width="10" height="10" viewBox="0 0 10 10"><path d="M2 5.2l2 2 4-4.4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`:""}</span><span>${RR_LENS[l][0]}</span></button>
+        <select class="select rr-sel" data-rr-model="${tier}:${l}" aria-label="${RR_TIER[tier][0]} ${RR_LENS[l][0]} model" ${on&&!RR.busy?"":"disabled"} ${T(`Model that runs the ${RR_LENS[l][0]} lens in the ${RR_TIER[tier][0]} tier.`)}>${opts}</select></div>`;
+    }).join("");
+    return `<div class="rr-row${lockd?" money":""}">
+      <div class="rr-top"><div class="rr-id"><span class="rr-badge r-${tier}">${RR_TIER[tier][0]}</span>${lockd?`<span class="rr-tag lock" ${Tf(`Locked: every lens runs, for at least ${rr.moneyMinRounds} rounds. Only the models can change.`)}>Locked · every lens · min ${rr.moneyMinRounds} rounds</span>`:""}<span class="fog" style="font-size:12.5px">${esc(RR_TIER[tier][1])}</span><span class="rr-tag" ${Tf(`${n} open PR${n===1?"":"s"} run${n===1?"s":""} the ${RR_TIER[tier][0]} plan.`)}>${n} PR${n===1?"":"s"}</span></div>
+      <label class="rr-rounds" ${T(`The most review rounds a ${RR_TIER[tier][0]} PR gets: each round reviews the new commits again.`)}>Max rounds <select class="select rr-sel rr-rsel" data-rr-rounds="${tier}" aria-label="${RR_TIER[tier][0]} max rounds" ${busy}>${ropts}</select></label></div>
+      <div class="rr-grid">${cells}</div></div>`;
+  }).join("");
+  const filters=[["all","All",prs.length],["unknown","No triage yet",nUnk],["money","Money locked",nLock],["overridden","Overridden",nOvr]];
+  const shown=prs.filter(p=>RR.filter==="all"||(RR.filter==="unknown"?p.risk==="unknown":RR.filter==="money"?p.locked:p.overridden));
+  const prBox=rr.error?`<div class="box rr-empty" ${T("The error text, as reported.")}><div class="banner-t" style="justify-content:center"><i class="dot d-failed"></i>Open PR queue unavailable</div><p class="fog">Could not read open pull requests from GitHub, so no plan is shown. The table above still saves. Run <span class="mono">factory build</span> to read again. <span class="mono">${esc(rr.error)}</span></p></div>`
+    :!prs.length?`<div class="box rr-empty"><b style="color:var(--paper)">No open PRs to route</b><p class="fog">${Object.keys(DATA.productRepos||{}).some(k=>(DATA.productRepos[k]||[]).length)?"Every PR of this factory's products is merged or closed. New ones follow the table above by their triage risk.":"No product has a repo yet: add one with factory product set."}</p></div>`
+    :`<div class="rr-filters" role="group" aria-label="Filter open PRs">${filters.map(([k,n,c])=>`<button class="pill" type="button" data-rr-filter="${k}" aria-current="${RR.filter===k}" ${T(`Show ${n==="All"?"every open PR":"the PRs marked "+n.toLowerCase()}.`)}>${n} <span class="ct">${c}</span></button>`).join("")}</div>`
+      +(shown.length?`<div class="box" style="padding:0;overflow:hidden">${shown.map(rrPr).join("")}</div>`:`<div class="box rr-empty"><b style="color:var(--paper)">No PRs match this filter</b><p class="fog"><button class="linkbtn" type="button" data-rr-filter="all">Show all open PRs</button></p></div>`);
+  const repoErr=Object.entries(rr.repoErrors||{}).filter(()=>!rr.error).map(([r,m])=>`<div class="banner warn" role="status" style="margin:12px 0 0" ${T("The error text, as reported.")}>Could not read the open PRs of <span class="mono">${esc(r)}</span>: ${esc(m)}</div>`).join("");
+  return `<p class="rr-lede"><b>Risk-routed review loop.</b> The triage risk of a PR picks its review lenses, the model each lens runs on, and how many rounds it gets.</p>
+    <p class="fog" style="font-size:12px;margin:0 0 4px">A PR on a money path always gets the Money plan, an untriaged one gets the High plan, and an override can raise that but never lower a lock.</p>
+    ${repoErr}${sum}
+    <div class="rr-h"><h2>Risk routing table <span class="ct" ${Tf(`${rr.tiers.length} risk tiers, ${rr.lenses.length} lenses each.`)}>${rr.tiers.length} tiers · ${rr.lenses.length} lenses</span></h2><span class="fog" style="font-size:12px">Each change saves at once.</span></div>
+    <div class="box" style="padding:0;overflow:hidden">${tierRows}</div>
+    <div class="rr-h" style="margin-top:22px"><h2>Open PRs <span class="ct" ${Tf("PRs shown after the filter, of all open PRs read at the last build.")}>${rr.error?"unavailable":`${shown.length} of ${prs.length} shown`}</span></h2><span class="fog" style="font-size:12px" ${T("Each PR follows the table unless you override it. The page reads 30 open PRs per build.")}>Each PR follows the table unless you override it.${rr.more?` ${rr.more} more open PRs are not read: the page takes 30 per build.`:""}</span></div>
+    ${prBox}`;
+}
+function rrPr(p){
+  const k=rrKey(p),open=RR.open===k,tl=RR_TIER[p.tier][0];
+  const badge=p.risk==="unknown"?`<span class="rr-badge r-unknown" ${Tf("Triage has not classified this PR yet.")}>No triage yet</span>`:`<span class="rr-badge r-${p.risk}" ${Tf(`Triage risk of this PR: ${p.risk}.`)}>${RR_TIER[p.risk][0]}</span>`;
+  const tags=[];
+  if(p.fallback)tags.push(`<span class="rr-tag warn" ${Tf("No triage yet: the High plan runs until triage or an override says otherwise.")}>Unknown risk: High plan</span>`);
+  if(p.locked)tags.push(`<span class="rr-tag lock" ${Tf("Money lock: every lens runs, for at least the minimum rounds.")}>Locked · full loop</span>`);
+  if(p.overridden)tags.push(`<span class="rr-tag ovr" ${Tf("This PR follows an override you set, not its triage risk.")}>Overridden → ${esc(tl)}</span>`);
+  const why=p.why.slice(0,4).map(w=>`<span class="rr-tag ${rrTone(w)}">${esc(w)}</span>`).join("")+(p.why.length>4?`<span class="rr-tag" ${Tf(p.why.slice(4).join("; "))}>+${p.why.length-4} more</span>`:"");
+  const chips=p.lenses.map(s=>`<span class="rr-chip">${esc(RR_LENS[s.lens][0])} <span class="mono fog">${esc(s.model)}</span></span>`).join("");
+  const origin=p.overridden?"override":p.fallback?"High table":tl+" table";
+  const acts=`${p.override?`<button class="linkbtn" type="button" data-rr-reset="${esc(k)}" ${RR.busy?"disabled":""} ${T("Drop the override: this PR follows its triage risk again.")}>Reset</button>`:""}<button class="btn sm" type="button" data-rr-open="${esc(k)}" aria-expanded="${open}" ${T(open?"Close the override drawer.":p.locked?"See why this PR is locked and what it runs.":"Route this PR by another tier, with a reason.")}>${open?"Done":p.locked?"Locked floor":p.override?"Edit override":"Override"}</button>`;
+  return `<div class="rr-pr${p.locked?" locked":""}${p.risk==="unknown"?" unk":""}" data-rr-pr="${esc(k)}">
+    <div class="rr-prow"><div style="min-width:0">
+      <div class="rr-tl">${badge}<a class="mono fog" style="font-size:11.5px" href="${/^https?:\/\//i.test(p.url||"")?esc(p.url):"#"}" target="_blank" rel="noopener" ${T("Open this pull request on GitHub.")}>${esc(k)}</a>${p.sha?`<span class="mono ash" style="font-size:11px" ${Tf("Head commit the plan was read for.")}>${esc(String(p.sha).slice(0,7))}</span>`:""}${p.draft?`<span class="rr-tag" ${Tf("Draft pull request.")}>Draft</span>`:""}${tags.join("")}</div>
+      <div class="rr-title" ${T("Pull request title as written on GitHub.")}>${esc(p.title)}</div>
+      <div class="rr-why" ${T("What the triage and the changed paths said about this PR.")}>${why}</div></div>
+      <div class="rr-plan" ${T("Lenses and models this PR gets, from the table above.")}><div class="rr-chips">${chips}</div><div class="mono fog" style="font-size:11.5px;margin-top:5px">${p.lenses.length}/${DATA.reviewRouting.lenses.length} lenses · max ${p.rounds} round${p.rounds>1?"s":""} · from ${esc(origin)}</div></div>
+      <div class="rr-acts">${acts}</div></div>${open?rrDrawer(p):""}</div>`;
+}
+function rrDrawer(p){
+  const k=rrKey(p),d=RR.draft[k]||{},saved=(RR.stored&&RR.stored[k.toLowerCase()])||p.override||null;
+  const tier=d.tier||(saved&&saved.tier)||p.tier,why=d.why!=null?d.why:(saved&&saved.why)||"";
+  const left=p.locked?`<div class="rr-box lock" ${T("Why this PR is locked.")}><h3>Locked money-path plan</h3><p class="fog" style="font-size:12.5px;margin:0">This PR is on a money path, or its risk could not be checked, so it runs every lens for at least ${DATA.reviewRouting.moneyMinRounds} rounds. An override cannot lower that.</p>${p.override?`<p class="fog" style="font-size:12.5px;margin:0">Saved override: <b>${esc(RR_TIER[p.override.tier][0])}</b>, blocked by the lock. ${esc(p.override.why||"")}</p>`:""}</div>`
+    :`<div class="rr-box" ${T("Route this PR by another tier and say why.")}><h3>Override the plan of ${esc(k)}</h3>
+      <div class="rr-orow"><label class="fog" style="font-size:12px" ${T("The tier whose lenses, models and rounds this PR runs instead of its triage risk.")}>Route as <select class="select rr-sel rr-rsel" data-rr-tier="${esc(k)}" aria-label="Route ${esc(k)} as tier" ${RR.busy?"disabled":""}>${DATA.reviewRouting.tiers.map(x=>`<option value="${x}" ${tier===x?"selected":""}>${RR_TIER[x][0]}</option>`).join("")}</select></label></div>
+      <div class="rr-orow"><input class="rr-in" type="text" maxlength="500" data-rr-why="${esc(k)}" value="${esc(why)}" placeholder="Why (required), e.g. touches the session cookie" aria-label="Reason for the override of ${esc(k)}" ${T("Saved with the override, so the next reviewer sees why. Required, up to 500 characters.")}>
+      <button class="btn sm primary" type="button" data-rr-apply="${esc(k)}" ${RR.busy?"disabled":""} ${T("Save this override. The plan below updates when it is saved.")}>Apply override</button>${p.override?`<button class="btn sm" type="button" data-rr-reset="${esc(k)}" ${RR.busy?"disabled":""} ${T("Drop the override: this PR follows its triage risk again.")}>Reset</button>`:""}</div></div>`;
+  const steps=p.lenses.map((s,i)=>`<div class="rr-step" ${T(`${s.lens==="simplify"?"Runs first, before the review lenses":"Review lens "+(i+1)}: ${RR_LENS[s.lens][0]} on ${s.model}.`)}><span><span class="mono ash">${s.lens==="simplify"?"0.5":i+1}</span> <b style="color:var(--paper);font-weight:510">${esc(RR_LENS[s.lens][0])}</b> <span class="fog">${esc(RR_LENS[s.lens][1])}</span></span><span class="mono fog">${esc(s.model)}</span></div>`).join("");
+  const right=`<div class="rr-box" ${T("The lenses this PR runs, in order, with their models.")}><h3>Plan: ${p.lenses.length} lenses, max ${p.rounds} round${p.rounds>1?"s":""}</h3><div class="rr-steps">${steps}</div>${p.skipped.length?`<p class="fog" style="font-size:12px;margin:0">Skipped: ${p.skipped.map(l=>esc(RR_LENS[l][0])).join(", ")}.</p>`:""}</div>`;
+  return `<div class="rr-drawer">${left}${right}</div>`;
+}
+document.addEventListener("click",e=>{
+  if(route.view!=="routing")return;
+  const tg=e.target.closest("[data-rr-tog]");if(tg){const [t,l]=tg.dataset.rrTog.split(":");rrToggle(t,l);return}
+  const f=e.target.closest("[data-rr-filter]");if(f){RR.filter=f.dataset.rrFilter;render();return}
+  const o=e.target.closest("[data-rr-open]");if(o){RR.open=RR.open===o.dataset.rrOpen?null:o.dataset.rrOpen;render();return}
+  const rs=e.target.closest("[data-rr-reset]");if(rs){rrPost({action:"reset",target:rs.dataset.rrReset},"Override dropped: the PR follows its triage risk");return}
+  const ap=e.target.closest("[data-rr-apply]");
+  if(ap){
+    const k=ap.dataset.rrApply,at=s=>[...document.querySelectorAll(s)].find(x=>(x.dataset.rrTier||x.dataset.rrWhy)===k);
+    const why=(at("[data-rr-why]").value||"").trim();
+    if(!why)return toast("Say why: the reason is saved with the override.",false,"warn");
+    rrPost({action:"override",target:k,tier:at("[data-rr-tier]").value,why},"Override saved for "+k);
+  }
+});
+document.addEventListener("change",e=>{
+  if(route.view!=="routing")return;
+  const m=e.target.closest("[data-rr-model]");
+  if(m){const [t,l]=m.dataset.rrModel.split(":");rrPost({action:"set",tier:t,models:{[l]:m.value}},`${RR_TIER[t][0]}: ${RR_LENS[l][0]} runs on ${m.value}`);return}
+  const r=e.target.closest("[data-rr-rounds]");
+  if(r){rrPost({action:"set",tier:r.dataset.rrRounds,rounds:Number(r.value)},`${RR_TIER[r.dataset.rrRounds][0]}: up to ${r.value} round${r.value==="1"?"":"s"}`);return}
+  const t=e.target.closest("[data-rr-tier]");
+  if(t){(RR.draft[t.dataset.rrTier]=RR.draft[t.dataset.rrTier]||{}).tier=t.value}
+});
+document.addEventListener("input",e=>{
+  const w=e.target.closest("[data-rr-why]");
+  if(w)(RR.draft[w.dataset.rrWhy]=RR.draft[w.dataset.rrWhy]||{}).why=w.value;
+});
 function viewSettingsGeneral(r){
   if(r.sec==="office"){
     const on=DATA.officeInstalled;
@@ -9509,6 +9688,7 @@ const HOW_TO_READ={
  "health/jobs":"Scheduled cron jobs, their max age or expected window, last run time, and support digest daily spend vs cap. Amber means late and red means failing.",
  "health/uptime":"Uptime monitors per product from Uptime Kuma, plus recent down and recovery alerts filed to the Inbox. Green is up, red is down, amber is pending, and grey is maintenance.",
  "settings/general/office":"Link to the pixel-art office view served from this factory, when installed.",
+ "settings/policies/review":"Each risk tier lists the review lenses that run, the model for each and the most rounds. A PR takes the tier of its triage risk: no triage means High, and a money path always means Money, which stays locked. Each change saves at once. Override sends one PR to another tier with a reason; Reset drops it.",
  "settings/coverage":"Complete route map showing every group, tab, and sub-tab with its build mark, followed by where every legacy section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -9612,6 +9792,7 @@ function render(){
     :route.view==="uptime"?viewUptime()
     :route.view==="settings"?viewSettingsGeneral(route)
     :route.view==="levels"?viewLevels()
+    :route.view==="routing"?viewReviewRouting()
     :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")
     :route.view==="skills"?viewSkills(effProd)
@@ -9663,6 +9844,7 @@ function render(){
   if(route.view==="automation"&&autoTab==="develop-queue"&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
   if(route.view==="automation"&&autoTab==="release-comms"&&!commsLoaded){commsLoaded=true;loadCommsFromServer();}
   if(((route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs")&&!svLoaded){svLoaded=true;loadSupervisorFromServer();}
+  if(route.view==="routing"&&!RR.loaded)loadRoutingFromServer();
 }
 const apGoalDirty=()=>{
   const dw=$("#apDrawer");if(!dw||!dw.open)return false;
@@ -9898,7 +10080,7 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
