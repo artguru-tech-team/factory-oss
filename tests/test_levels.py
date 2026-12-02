@@ -919,15 +919,24 @@ class UnattendedSendsAreGated(LevelsBase):
         self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
         self.assertEqual(serve.save_pm({"action": "proto-built", "project": "p1", "proto": "acme-proto"}), (200, {"ok": True}))
         self.assertEqual(store.protos()[0]["versions"][0]["status"], "built")
-        # 4. factory proto built is gated the same way
+        # 4. factory proto built checks status before gating: a draft files no ask; a validated one still goes through the gate
         store.write("protos.json", [{
+            "id": "acme-draft", "product": "acme-web", "feature": "Feat", "project": "p1",
+            "versions": [{"v": 1, "status": "draft", "date": store.iso(NOW)}],
+        }, {
             "id": "acme-proto2", "product": "acme-web", "feature": "Feat", "project": "p1",
             "versions": [{"v": 1, "status": "validated", "date": store.iso(NOW)}],
         }])
+        inbox_before = len(store.inbox()["items"])
+        code, _, err = run_cli("proto", "built", "acme-draft", "--pr", "42")
+        self.assertNotEqual(code, 0)
+        self.assertIn("is draft, not validated", err)
+        self.assertEqual(len(store.inbox()["items"]), inbox_before)
         code, _, err = run_cli("proto", "built", "acme-proto2", "--pr", "42")
         self.assertNotEqual(code, 0)
         self.assertIn("mark-built requires approval", err)
-        self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
+        self.assertEqual(len(store.inbox()["items"]), inbox_before + 1)
+        self.assertEqual(store.protos()[1]["versions"][0]["status"], "validated")
 
     def test_fixlane_no_base_does_not_consume_owner_approval(self):
         levels.set_level("send-agent", "ask", product="acme-web")

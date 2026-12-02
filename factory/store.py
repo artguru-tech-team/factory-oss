@@ -523,6 +523,21 @@ def save_roadmap(data):
     write(ROADMAP_REL, data)
 
 
+def proto_built_target(proto):
+    """Newest version of proto that got past review, or its newest version when none did."""
+    versions = proto.get("versions", [])
+    # the newest version that got past review; an older validated one under a built one is history
+    return next((v for v in versions if v.get("status") in ("validated", "built")), versions[0])
+
+
+def validated_proto_target(proto):
+    """Return proto_built_target(proto) when it is validated; otherwise raise FactoryError."""
+    target = proto_built_target(proto)
+    if target.get("status") != "validated":
+        raise FactoryError(f"{proto.get('id')} v{target.get('v')} is {target.get('status')}, not validated")
+    return target
+
+
 def mark_proto_built(proto_id, pr=0):
     """Mark a prototype's newest reviewed version built; it must be validated."""
     with lock():
@@ -530,11 +545,7 @@ def mark_proto_built(proto_id, pr=0):
         proto = find_proto(all_protos, proto_id)
         if proto is None:
             raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
-        versions = proto.get("versions", [])
-        # the newest version that got past review; an older validated one under a built one is history
-        target = next((v for v in versions if v.get("status") in ("validated", "built")), versions[0])
-        if target.get("status") != "validated":
-            raise FactoryError(f"{proto_id} v{target.get('v')} is {target.get('status')}, not validated")
+        target = validated_proto_target(proto)
         target["status"] = "built"
         target["pr"] = pr
         save_protos(all_protos)
@@ -549,8 +560,7 @@ def unmark_proto_built(proto_id):
         proto = find_proto(all_protos, proto_id)
         if proto is None:
             raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
-        versions = proto.get("versions", [])
-        target = next((v for v in versions if v.get("status") in ("validated", "built")), versions[0])
+        target = proto_built_target(proto)
         if target.get("status") != "built" or target.get("pr"):
             raise FactoryError(f"{proto_id} v{target.get('v')} was not marked built by the PM: nothing to undo")
         target["status"] = "validated"

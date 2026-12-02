@@ -1906,9 +1906,11 @@ def proto_built(a):
     proto = store.find_proto(store.protos(), a.id)
     if proto is None:
         raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+    store.validated_proto_target(proto)
+    pr = count(a.pr)
     with levels.gate("mark-built", f"built:{a.id}", product=proto.get("product"), project=proto.get("project"),
                      title=f"Mark {a.id} built", context=f"Mark prototype {a.id} as built (PR #{a.pr})."):
-        target = store.mark_proto_built(a.id, count(a.pr))
+        target = store.mark_proto_built(a.id, pr)
     return target, f"ok: {a.id} v{target['v']} built (PR #{a.pr})"
 
 
@@ -3130,17 +3132,19 @@ def levels_list(a):
     return v, "\n".join(lines)
 
 
+def _level_scope(a):
+    return f"project {a.project}" if a.project else f"product {a.product}" if a.product else "global"
+
+
 def levels_set(a):
     r = levels.set_level(a.action, a.level, product=a.product, project=a.project)
-    scope = f"project {a.project}" if a.project else f"product {a.product}" if a.product else "global"
     extra = f"; also tightened: {', '.join(r['tightened'])}" if r.get("tightened") else ""
-    return r, f"ok: {a.action} -> {r['level']} ({scope}{extra})"
+    return r, f"ok: {a.action} -> {r['level']} ({_level_scope(a)}{extra})"
 
 
 def levels_reset(a):
     r = levels.reset_level(a.action, product=a.product, project=a.project)
-    scope = f"project {a.project}" if a.project else f"product {a.product}" if a.product else "global"
-    return r, f"ok: {a.action} reset -> {r['level']} ({scope}, source={r['source']})"
+    return r, f"ok: {a.action} reset -> {r['level']} ({_level_scope(a)}, source={r['source']})"
 
 
 # ---------- argparse ----------

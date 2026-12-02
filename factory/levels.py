@@ -298,24 +298,29 @@ def refuse_loosening(old, new, by):
                                        "use `factory levels set` to tighten child overrides too")
 
 
+def _children(action):
+    return [c["id"] for c in INTERNAL if c["parent"] == action]
+
+
+def _tighten_one(level_map, act, lvl):
+    """Raise level_map[act] to lvl when it is looser; True when it changed."""
+    if act in level_map and RANK[level_map[act]] < RANK[lvl]:
+        level_map[act] = lvl
+        return True
+    return False
+
+
 def _tighten_children(pol, action, lvl, product=None):
     """Tighten any child overrides for action that are looser than lvl; return their scope labels."""
     tightened = []
-    for act in (action, *(c["id"] for c in INTERNAL if c["parent"] == action)):  # a child action is never looser
+    for act in (action, *_children(action)):  # a child action is never looser
+        tag = "" if act == action else f" ({act})"
         for p in sorted(pol["products"]):
-            if product is not None and (act == action or p != product):  # a child's override at this same product too
-                continue
-            cur = pol["products"][p].get(act)
-            if cur is not None and RANK[cur] < RANK[lvl]:
-                pol["products"][p][act] = lvl
-                tightened.append(f"product {p}" + ("" if act == action else f" ({act})"))
+            if (product is None or (act != action and p == product)) and _tighten_one(pol["products"][p], act, lvl):
+                tightened.append(f"product {p}{tag}")
         for x in sorted(pol["projects"]):
-            if product is not None and product_for_project(x) != product:
-                continue
-            cur = pol["projects"][x].get(act)
-            if cur is not None and RANK[cur] < RANK[lvl]:
-                pol["projects"][x][act] = lvl
-                tightened.append(f"project {x}" + ("" if act == action else f" ({act})"))
+            if (product is None or product_for_project(x) == product) and _tighten_one(pol["projects"][x], act, lvl):
+                tightened.append(f"project {x}{tag}")
     return tightened
 
 
@@ -348,11 +353,8 @@ def set_level(action, lvl, product=None, project=None, by="pm"):
                 cur = resolve(action, project=project, pol=pol)["level"]
                 if RANK[lvl] == RANK[cur]:
                     raise FactoryError(f"refused: {action} (project {project}) is already {cur}: nothing to tighten")
-                own = pol["projects"].get(project, {})
-                for c in INTERNAL:  # a child's looser override at this same project tightens with it
-                    if c["parent"] == action and c["id"] in own and RANK[own[c["id"]]] < RANK[lvl]:
-                        own[c["id"]] = lvl
-                        tightened.append(f"project {project} ({c['id']})")
+                own = pol["projects"].get(project, {})  # a child's looser override at this same project tightens with it
+                tightened.extend(f"project {project} ({c})" for c in _children(action) if _tighten_one(own, c, lvl))
             pol["projects"].setdefault(project, {})[action] = lvl
         elif product:
             if by != "owner":
