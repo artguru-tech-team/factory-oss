@@ -148,7 +148,8 @@ def _write_merged(entries, times):
 
 def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None, normalized=False):
     """Check a PR's state from the merged cache or GitHub: returns (state, mergedAt)."""
-    ckey = pr_key(f"{repo}#{n}", None).lower()
+    key = pr_key(f"{repo}#{n}", None)
+    ckey = key.lower()
     if cache is not None and ckey in cache:
         return cache[ckey]
     cached = _resolved_cache(merged, _merged_prs, normalized).get(ckey)
@@ -174,7 +175,7 @@ def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None, nor
             res = ("merged", m)
             if persist:
                 try:
-                    _write_merged({ckey: [data.get("title") or "", "none", "Merged"]}, {ckey: m})
+                    _write_merged({key: [data.get("title") or "", "none", "Merged"]}, {key: m})
                 except Exception:
                     pass
         elif st in ("OPEN", "CLOSED"):
@@ -226,8 +227,8 @@ def prs_for(keys, warnings):
                 continue
             # its CI can still change after the merge (checks running, a rerun of a failure): keep reading those
             if out[k][2] == "Merged" and out[k][1] in ("pass", "none"):
-                found[ck] = out[k]
-                found_at[ck] = p.get("mergedAt")
+                found[k] = out[k]
+                found_at[k] = p.get("mergedAt")
     if found:
         _write_merged(found, found_at)
     return out

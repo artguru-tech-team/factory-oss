@@ -970,15 +970,17 @@ def compute_project_costs(projects, products=None, events=None, session_to_threa
 
     # 2. Known merged PRs
     known_merged = {}
+    norm = lambda m: {k.lower(): v for k, v in m.items() if isinstance(k, str)} if isinstance(m, dict) else {}
     try:
         from . import sources
-        known_merged = sources._merged_prs()
+        norm = sources.norm_cache
+        known_merged = norm(sources._merged_prs())
     except Exception:
         pass
     if merged_prs_map is None:
         merged_prs_map = known_merged
     else:
-        merged_prs_map = {**known_merged, **merged_prs_map}
+        merged_prs_map = {**known_merged, **norm(merged_prs_map)}
 
     # 3. Autopilot configuration
     if autopilot_cfg is None:
@@ -1045,7 +1047,7 @@ def compute_project_costs(projects, products=None, events=None, session_to_threa
                 for item in ph.get("prs", []):
                     key = item[0] if isinstance(item, (list, tuple)) else item
                     phase_pr_keys.append(key)
-        all_pr_keys = set(p.get("prs", []) + phase_pr_keys)
+        all_pr_keys = {str(k).lower() for k in (p.get("prs", []) + phase_pr_keys) if k}
         merged_prs = 0
         for k in all_pr_keys:
             val = merged_prs_map.get(k)

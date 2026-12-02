@@ -658,6 +658,31 @@ class CostPrsLinkingAndRollupTest(unittest.TestCase):
             self.assertEqual((len(prs), len(issues)), (1, 1))
             self.assertTrue(any("showing the read of" in w for w in warnings), warnings)
 
+    def test_two_repo_spellings_do_not_create_two_rows(self):
+        queries = []
+
+        def fake_gh(*args):
+            q = next(a for a in args if a.startswith("q="))
+            queries.append(q)
+            if "is:issue" in q:
+                return {"data": {"search": {"nodes": [], "pageInfo": {"hasNextPage": False}}}}
+            return {"data": {"search": {"nodes": [{
+                "number": 50, "title": "Mixed PR", "mergedAt": _iso(NOW - timedelta(hours=3)),
+                "headRefName": "feat/cap", "body": "", "closingIssuesReferences": {"nodes": []},
+            }], "pageInfo": {"hasNextPage": False}}}}
+
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh):
+            fetched_prs, fetched_issues = tokens.fetch_pr_issue_history(["Acme/Acme-Web", "acme/acme-web"], NOW, [])
+        self.assertEqual(len([q for q in queries if "is:pr" in q]), 1)
+        self.assertEqual(len(fetched_prs), 1)
+
+        threads = {"s1": _thread("t1", pullRequests=[_pr_link("acme/acme-web", 50)])}
+        events = [_ev("s1", "claude-sonnet-4-6", 1_000_000, 0)]
+        res = _costs([_pr(50, repo="Acme/Acme-Web"), _pr(50, repo="acme/acme-web")],
+                     fetched_issues, events, threads)
+        self.assertEqual(len(res["rows"]), 1)
+        self.assertEqual((res["summary"]["prCount"], res["rows"][0]["totalUsd"]), (1, 3.0))
+
 
 if __name__ == "__main__":
     unittest.main()

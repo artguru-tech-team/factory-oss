@@ -668,22 +668,41 @@ class MergedPrCacheTest(unittest.TestCase):
             self.assertEqual(gh.call_count, 1)
         with mock.patch.object(sources, "gh_json", return_value={"state": "MERGED", "title": "undated"}):
             self.assertEqual(sources.pr_state("acme/app", 3), ("merged", None))
-        # Written prs-merged.json entries unpack as exactly 3 elements; merge times live in prs-merged-at.json
+        # Written prs-merged.json entries unpack as exactly 3 elements; keys keep the caller's repo casing on disk
         on_disk = store.read(sources.MERGED_PRS_REL, {})
-        title, ci, status = on_disk["acme/app#2"]
+        self.assertIn("Acme/App#2", on_disk)
+        self.assertNotIn("acme/app#2", on_disk)
+        title, ci, status = on_disk["Acme/App#2"]
         self.assertEqual((title, ci, status), ("new pr", "none", "Merged"))
         self.assertEqual(len(on_disk["acme/app#3"]), 3)
         times = store.read(sources.MERGED_AT_REL, {})
-        self.assertEqual(times["acme/app#2"], "2026-11-20T10:00:00Z")
+        self.assertEqual(times["Acme/App#2"], "2026-11-20T10:00:00Z")
+        self.assertNotIn("acme/app#2", times)
         self.assertIn("acme/app#3", times)
         self.assertIsNone(times["acme/app#3"])
-        # Re-read with empty in-memory cache and different repo case (no second gh call)
-        self.assertEqual(sources.pr_state("acme/app", 2, cache={}), ("merged", "2026-11-20T10:00:00Z"))
-        with mock.patch.object(sources, "gh_json", return_value=[]):
+        # Re-read with empty in-memory cache and different repo case (no second gh call, disk key unchanged)
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("unexpected gh call")):
+            self.assertEqual(sources.pr_state("acme/app", 2, cache={}), ("merged", "2026-11-20T10:00:00Z"))
+        no_view = lambda *a: [] if a[:2] == ("pr", "list") else (_ for _ in ()).throw(AssertionError("unexpected gh view"))
+        with mock.patch.object(sources, "gh_json", side_effect=no_view):
             self.assertEqual(sources.prs_for(["acme/app#2", "acme/app#4"], []), {
                 "acme/app#2": ["new pr", "none", "Merged"],
                 "acme/app#4": ["four", "pass", "Merged"],
             })
+        # prs_for also keeps the caller's written casing on disk in both files and hits on lowercase re-read
+        gh_prs_for = lambda *a: [] if a[:2] == ("pr", "list") else {
+            "number": 10, "title": "ten", "state": "MERGED", "isDraft": False,
+            "statusCheckRollup": [{"status": "COMPLETED", "conclusion": "SUCCESS"}],
+            "mergedAt": "2026-11-22T09:00:00Z",
+        }
+        with mock.patch.object(sources, "gh_json", side_effect=gh_prs_for):
+            self.assertEqual(sources.prs_for(["Acme/App#10"], []), {"Acme/App#10": ["ten", "pass", "Merged"]})
+        self.assertIn("Acme/App#10", store.read(sources.MERGED_PRS_REL, {}))
+        self.assertNotIn("acme/app#10", store.read(sources.MERGED_PRS_REL, {}))
+        self.assertEqual(store.read(sources.MERGED_AT_REL, {}).get("Acme/App#10"), "2026-11-22T09:00:00Z")
+        with mock.patch.object(sources, "gh_json", side_effect=no_view):
+            self.assertEqual(sources.prs_for(["acme/app#10"], []), {"acme/app#10": ["ten", "pass", "Merged"]})
+        self.assertNotIn("acme/app#10", store.read(sources.MERGED_PRS_REL, {}))
 
     def test_non_object_merged_caches_and_two_spellings_keeping_merge_time(self):
         tmp = tempfile.TemporaryDirectory()
