@@ -9,7 +9,6 @@ import json
 import os
 import re
 import sqlite3
-import sys
 import threading
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
@@ -138,9 +137,10 @@ SENDER_ROUTING = {
     "growth-ask": "code",
     "pm-fit": "code",
     "uptime": "code",
-    "comms": "code",
-    "release": "code",
+    "levels": "code",
     "scan": "code",
+    "comms": "note",  # no code reads these answers: an agent runs `factory comms decide` or the release step
+    "release": "note",
     "pm": "note",
     "pm-unstick": "note",
     "support-digest": "note",
@@ -649,6 +649,7 @@ def confirm_sent(now=None, con=None):
             reroute_entry, titles = _append_message_entry(
                 items, disp, text, kind="release", label="Relay", at=now_iso_str
             )
+            reroute_entry["rerouteOf"] = target["id"]
             target["reroutedAt"] = reroute_entry["at"]
             target["rerouteId"] = reroute_entry["id"]
             if titles:
@@ -693,6 +694,10 @@ def send_queued(now=None):
                     at_dt = _parse_ts(it.get("at"))
                     if at_dt and (now_dt - at_dt) > MESSAGE_MAX_AGE:
                         _mark_stale(it, stamp(now), "message expired (> 24h old)")
+                        continue
+                    orig = next((x for x in items if x.get("id") == it["rerouteOf"]), None) if it.get("rerouteOf") else None
+                    if orig and not _is_current_answer(orig, inbox_items, answers):  # edited or resolved while this waited
+                        _mark_stale(it, stamp(now), "answer superseded before reroute")
                         continue
                 else:
                     if not _is_current_answer(it, inbox_items, answers):

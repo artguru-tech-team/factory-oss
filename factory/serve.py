@@ -52,6 +52,11 @@ def save_answers(patch):
     now = store.now_iso()
     relay_queue = []
     close_threadless = []
+    try:  # where a note on an item with no thread goes reads T3: before the lock, which every writer waits on
+        routes = {it["id"]: relay.threadless_route(it) for it in store.inbox().get("items", [])
+                  if isinstance(it, dict) and it.get("id") in patch and not it.get("thread")}
+    except store.FactoryError:
+        routes = {}
     with store.lock():
         box = store.inbox()
         items = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
@@ -83,7 +88,7 @@ def save_answers(patch):
             if it.get("thread"):
                 relay_queue.append((it, v["choice"], note, now, None, None, None))
             elif note.strip():
-                action, target_thread, route_reason, last_err = relay.threadless_route(it)
+                action, target_thread, route_reason, last_err = routes.get(k) or relay.threadless_route(it)
                 if action != "skip":
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason, last_err))
             else:
@@ -98,13 +103,8 @@ def save_answers(patch):
         if relay_queue:
             for it, choice, note, at, target_thread, route_reason, last_err in relay_queue:
                 try:
-                    if route_reason is not None or last_err is not None:
-                        entry = relay.enqueue(
-                            it, choice, note, at,
-                            thread=target_thread, route_reason=route_reason, last_error=last_err,
-                        )
-                    else:
-                        entry = relay.enqueue(it, choice, note, at)
+                    entry = relay.enqueue(it, choice, note, at, thread=target_thread,
+                                          route_reason=route_reason, last_error=last_err)
                     if not isinstance(entry, dict) or entry.get("state") == "queued":
                         enqueued_any = True
                 except Exception as e:

@@ -1745,6 +1745,42 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(next(x for x in ob2 if x["id"] == disp_entry["id"])["state"], "undelivered")
         self.assertEqual(len([x for x in ob2 if x["thread"] == "t-disp"]), 2)  # original reroute + disp_entry, no loop
 
+    def test_a_waiting_reroute_is_dropped_when_the_owner_changes_the_answer(self):
+        from factory import supervisor
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-disp")
+        run_json("config", "set", "assign.dispatcher", "t-disp")
+        item = store.add_ask_item("ds", "urgent", "Ship it?", "s", "c", [["a", "Yes"], ["b", "No"]], None, "", "ab12", "t-gone")
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"):
+            serve.save_answers({item["id"]: {"choice": "a", "note": "first"}})
+            first = relay.load_outbox()[0]
+            t0 = datetime.now(timezone.utc)
+            with store.lock():
+                ob = relay.load_outbox()
+                ob[0].update(state="undelivered", undeliveredAt=store.iso(t0), lastError="model dropped")
+                relay._save_outbox(ob)
+            relay.confirm_sent(now=t0)
+            ctx = {"now": t0}
+            reroute = next(x for x in relay.load_outbox() if x.get("rerouteOf") == first["id"])
+            self.assertEqual((reroute["state"], supervisor.check_relay(ctx)), ("queued", []))
+            # the message to the dispatcher fails too: the answer must become visible
+            with store.lock():
+                ob = relay.load_outbox()
+                next(x for x in ob if x["id"] == reroute["id"])["state"] = "failed"
+                relay._save_outbox(ob)
+            self.assertEqual([f["signature"] for f in supervisor.check_relay(ctx)], [f"relay:{first['id']}:undelivered"])
+            with store.lock():
+                ob = relay.load_outbox()
+                next(x for x in ob if x["id"] == reroute["id"])["state"] = "queued"
+                relay._save_outbox(ob)
+                ans = store.read("answers.json", {})
+                ans[item["id"]] = {"choice": "b", "note": "changed my mind", "at": store.iso(t0 + timedelta(seconds=5))}
+                store.write("answers.json", ans)
+            run_json("relay", "set", "--webhook", self.webhook_url)
+            relay.send_queued()
+        after = {x["id"]: x for x in relay.load_outbox()}
+        self.assertEqual(after[reroute["id"]]["state"], "stale")
+
     def test_template_relay_chips_handle_undelivered_and_unknown_states(self):
         tpl_path = os.path.join(os.path.dirname(__file__), "..", "template", "factory.html")
         with open(tpl_path, encoding="utf-8") as f:
@@ -1757,7 +1793,7 @@ class RelayTest(unittest.TestCase):
         import ast
         import glob
         factory_dir = os.path.join(os.path.dirname(__file__), "..", "factory")
-        discovered = set()
+        discovered, reads_answers = set(), set()
         for path in sorted(glob.glob(os.path.join(factory_dir, "*.py"))):
             with open(path, encoding="utf-8") as f:
                 src = f.read()
@@ -1767,6 +1803,7 @@ class RelayTest(unittest.TestCase):
                 if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
                     if isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
                         consts[node.targets[0].id] = node.value.value
+            before = set(discovered)
             for node in ast.walk(tree):
                 if not isinstance(node, ast.Call):
                     continue
@@ -1798,9 +1835,13 @@ class RelayTest(unittest.TestCase):
                     continue
                 else:
                     self.fail(f"Could not statically resolve ask sender in {path}: {ast.dump(sender_node)}")
+            if "answers.json" in src or "open_answers" in src:
+                reads_answers |= discovered - before
         self.assertTrue(discovered)
         for s in discovered:
             self.assertIn(s, relay.SENDER_ROUTING, f"Sender {s!r} missing from relay.SENDER_ROUTING")
+            if relay.SENDER_ROUTING[s] == "code":  # a note nobody reads would be lost
+                self.assertIn(s, reads_answers, f"{s!r} is marked code, but its module never reads the answers")
 
         db = self._run_schema_db()
         self._seed_live_threads(db, "t-pm", "t-auto", "t-disp")
@@ -1814,7 +1855,7 @@ class RelayTest(unittest.TestCase):
 
         # Code-acted gates with thread=None and a note NEVER route anywhere
         code_senders = [s for s, mode in relay.SENDER_ROUTING.items() if mode == "code"]
-        self.assertGreaterEqual(len(code_senders), 8)
+        self.assertGreaterEqual(len(code_senders), 7)
         for s in code_senders:
             it = store.add_ask_item("ds", "action", f"Gate {s}", "Why", "ctx",
                                     [["ok", "OK"]], None, "why", s, None)
@@ -1980,7 +2021,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(relay.load_outbox()[0]["state"], "delivered")
 
     def test_review_point5_reserved_senders_rejected_in_ask(self):
-        for s in ("pm", "merges", "scan"):
+        for s in ("pm", "PM", "merges", "scan", "Levels"):
             code, _, err = run("ask", "--project", "ds", "--kind", "urgent", "--title", "Q",
                                "--option", "a=Yes", "--option", "b=No", "--from", s)
             self.assertNotEqual(code, 0)

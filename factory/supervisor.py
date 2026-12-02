@@ -609,9 +609,15 @@ def check_relay(ctx):
     except Exception:
         open_items = {}
     out = []
+    by_id = {it["id"]: it for it in items if isinstance(it, dict) and "id" in it}
+    answers = store.read("answers.json", {})
     for it in items:
-        if not isinstance(it, dict) or it.get("state") != "undelivered" or it.get("reroutedAt"):
+        if not isinstance(it, dict) or it.get("state") != "undelivered":
             continue
+        if it.get("reroutedAt"):  # handed to the dispatcher: a finding only when that message never left either
+            sent = by_id.get(it.get("rerouteId")) or {}
+            if sent.get("state") not in ("failed", "stale") or not relay._is_current_answer(it, open_items, answers):
+                continue
         tid = it.get("thread")
         is_disp = bool(dispatcher and tid == dispatcher)
         is_answer = it.get("kind") not in relay.MESSAGE_KINDS

@@ -666,7 +666,7 @@ def ask(a):
     text(a.title, "--title")
     if a.sender and not HC.match(a.sender):
         raise FactoryError(f"bad --from {a.sender!r}: an agent handle, 2 to 8 letters or digits")
-    if a.sender and a.sender in relay.SENDER_ROUTING:
+    if a.sender and a.sender.lower() in relay.SENDER_ROUTING:
         raise FactoryError(f"--from {a.sender} is reserved for factory")
     opts = [parse_option(o) for o in a.option or []]
     if a.kind == "action" and not opts:
