@@ -394,6 +394,17 @@ def route(rows, needs_claude=False, private=False, account_budgets=None, now=Non
     return {"pick": ok[0] if ok else None, "later": ok[1:], "skipped": skipped, "open": len(ok), "total": len(cands)}
 
 
+def free_route_usable(now=None, private=False):
+    """True when quota.board would consider opencode-free open (ignores spend budgets so check_accounts never recurses)."""
+    if private:
+        return False
+    now = now or datetime.now(timezone.utc)
+    row = {"id": FREE_ID, "name": FREE_NAME, "driver": "opencode", "checkedAt": None, "stale": False,
+           "families": {"all": {"left": None, "window": "no meter, rate limited per request", "resetsAt": None, "out": False, "source": "none"}}}
+    _apply_marks([row], _read_marks()["marks"], now)
+    return _status(row, row["families"]["all"]) in ("free", "ok")
+
+
 def board(now=None, needs_claude=False, private=False):
     """Everything the Quota board shows: the accounts with the free-model row added, each cell with its
     status and source, the default route, and the run errors of the last 24 hours."""

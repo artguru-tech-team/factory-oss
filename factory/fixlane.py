@@ -14,7 +14,7 @@ import sys
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import assign, board, config, levels, relay, sources, store
+from . import assign, board, budget, config, levels, relay, sources, store
 from .store import FactoryError
 
 FIXLANE_REL = "fixlane.json"
@@ -866,7 +866,7 @@ def triage_text(issues):
     )
 
 
-def triage():
+def triage(now=None):
     """Daily, before `run`: when auto-promote is on, ask the dispatcher session to launch a triage agent on
     the open intake issues. The agent promotes (adds the factory label); `run` then picks promoted issues."""
     if not board.auto_promote():
@@ -897,21 +897,34 @@ def triage():
     products = _lane_products(rules)
     scopes = {i["repo"]: product_of(i["repo"], products) for i in intake}
     blocked = []
+    held_reason = None
     with contextlib.ExitStack() as permits:  # one gate per product; a failed send hands every approval back
         allowed = set()
+        approved = set()
         for product in sorted(set(scopes.values()), key=str):
             try:
-                permits.enter_context(levels.gate(
-                    "send-agent", f"fixlane-triage:{product}", product=product,
+                who = permits.enter_context(levels.gate(
+                    "send-agent", f"fixlane-triage:{product}", product=product, now=now,
                     title=f"Triage intake issues of {product or 'the fix lane'}", context="The daily intake triage agent."))
             except levels.ActionBlocked as e:
                 blocked.append(str(e))
                 continue
             allowed.add(product)
+            if who == "owner":
+                approved.add(product)
+        if allowed - approved:  # the level gate ran first; only check account budgets for non-owner-approved products
+            acct_block = budget.accounts_block_reason(now=now)
+            if acct_block:
+                held_reason = acct_block
+                allowed = approved
         intake = [i for i in intake if scopes[i["repo"]] in allowed]
         if intake:
             relay.enqueue_message(disp, triage_text(intake), kind="release")
     if not intake:
+        if held_reason and not blocked:
+            return {"sent": False, "held": True}, held_reason
+        if held_reason:
+            return {"sent": False, "held": True, "blocked": blocked}, "; ".join([*blocked, held_reason])
         return {"sent": False, "blocked": blocked}, "; ".join(blocked)
     return {"sent": True, "count": len(intake)}, f"triage asked for {len(intake)} intake issue(s)"
 

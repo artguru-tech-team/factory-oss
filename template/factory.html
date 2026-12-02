@@ -569,12 +569,17 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 
 .budget-rows{display:flex;flex-direction:column;gap:10px;margin-top:8px}
 .budget-sub{font-size:11px;font-weight:510;color:var(--fog);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px}
-.budget-row{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite)}
+.budget-row{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite);min-width:0;overflow-wrap:anywhere}
 .budget-row.warn{box-shadow:inset 0 0 0 1px rgba(242,153,74,.38)}
 .budget-row.cap{box-shadow:inset 0 0 0 1px rgba(235,87,87,.45)}
-.budget-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
-.budget-name{font-weight:510;color:var(--paper)}
-.budget-nums{margin-left:auto;display:flex;align-items:center;gap:8px;font:12px var(--mono);color:var(--mist)}
+.budget-hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;min-width:0}
+.budget-name{font-weight:510;color:var(--paper);min-width:0;overflow-wrap:anywhere}
+.budget-nums{margin-left:auto;display:flex;align-items:center;gap:8px;font:12px var(--mono);color:var(--mist);flex-wrap:wrap;min-width:0}
+.budget-chg{height:22px;padding:0 8px;font-size:11px}
+.budget-edit{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-top:6px;border-top:.5px solid var(--graphite);min-width:0}
+.budget-in{width:110px;max-width:100%;height:26px;padding:0 8px;border-radius:6px;border:1px solid var(--graphite);background:var(--wash2);color:var(--paper);font:12px var(--mono);outline:none}
+.budget-in:focus{border-color:var(--ash);background:var(--carbon)}
+.budget-err{flex:1 0 100%;font-size:12px;color:var(--red)}
 .budget-bar{display:block;height:6px;border-radius:3px;background:var(--graphite);overflow:hidden}
 .budget-bar i{display:block;height:100%;border-radius:3px;background:var(--green)}
 .budget-bar.warn i{background:var(--orange)}
@@ -3627,7 +3632,8 @@ function viewTokens(prod,sec="by-day"){
       const nameTip=isAcct?` ${Tf(`Worker account id: ${idVal}`)}`:"";
       const mtdTip=isAcct?"Estimated month-to-date USD spend for this worker account.":"Estimated month-to-date USD spend for this product.";
       const capTip=hasCap?(isAcct?"Configured monthly spend budget in USD for this worker account.":"Configured monthly spend budget in USD."):(isAcct?"No monthly budget configured (set via factory budget set --account).":"No monthly budget configured (set via factory budget set).");
-      const barTip=hasCap?`${esc(b.name||idVal)}: ${mtdStr} of ${capStr} (${pctStr}) in ${esc(b.month||month)}.`:`${esc(b.name||idVal)}: ${mtdStr} spent month-to-date with no monthly cap.`;
+      const barTip=hasCap?`${b.name||idVal}: ${mtdStr} of ${capStr} (${pctStr}) in ${b.month||month}.`:`${b.name||idVal}: ${mtdStr} spent month-to-date with no monthly cap.`;
+      const isEditing=Boolean(BGT.editing&&BGT.editing.kind===kind&&BGT.editing.id===idVal);
       return `<div class="budget-row ${esc(status)}" ${attr} data-budget-status="${esc(status)}">
         <div class="budget-hd">
           <span class="budget-name"${nameTip}>${esc(b.name||idVal)}</span>
@@ -3638,8 +3644,17 @@ function viewTokens(prod,sec="by-day"){
             <span class="${hasCap?"":"fog"}" ${Tf(capTip)}>${capStr}</span>
             ${pctStr?`<span class="fog" ${Tf("Share of monthly budget used month-to-date.")}>(${pctStr})</span>`:""}
           </div>
+          <button type="button" class="btn sm budget-chg" data-budget-edit data-budget-kind="${kind}" data-budget-id="${esc(idVal)}" aria-expanded="${isEditing}">Change</button>
         </div>
         <span class="budget-bar ${esc(status)}" ${Tf(barTip)}><i style="width:${widthPct.toFixed(1)}%"></i></span>
+        ${isEditing?`<form class="budget-edit" novalidate data-budget-form data-budget-kind="${kind}" data-budget-id="${esc(idVal)}">
+          <label class="fog" style="font-size:12px" for="bgt-amt">USD / mo</label>
+          <input id="bgt-amt" class="budget-in" type="number" step="0.01" min="0" inputmode="decimal" placeholder="No limit" value="${esc(BGT.val)}"${BGT.busy?" disabled":""}>
+          <button type="submit" class="btn sm primary"${BGT.busy?" disabled":""}>Save</button>
+          <button type="button" class="btn sm" data-budget-clear data-budget-kind="${kind}" data-budget-id="${esc(idVal)}"${BGT.busy?" disabled":""}>Clear</button>
+          <button type="button" class="btn sm" data-budget-cancel${BGT.busy?" disabled":""}>Cancel</button>
+          ${BGT.err?`<div class="budget-err" role="alert">${esc(BGT.err)}</div>`:""}
+        </form>`:""}
       </div>`;
     }).join("");
     const rowsHtml=renderRows(raw,"product");
@@ -4479,6 +4494,74 @@ function stepCostDrawer(delta) {
   const idx = sorted.findIndex(x => x.id === prCostState.selectedId);
   if (idx >= 0 && sorted[idx + delta]) openCostDrawer(sorted[idx + delta].id);
 }
+
+const BGT={editing:null,val:"",busy:false,err:null,pending:null};
+function budgetAfterRender(){
+  if(!BGT.pending)return;
+  const p=BGT.pending;BGT.pending=null;
+  const el=typeof p==="string"?document.querySelector(p):document.querySelector(`[data-budget-edit][data-budget-kind="${CSS.escape(p.kind)}"][data-budget-id="${CSS.escape(p.id)}"]`);
+  if(el)el.focus();
+}
+function budgetFindRow(kind,id){
+  const list=kind==="account"?(DATA.accountBudgets||[]):(DATA.productBudgets||[]);
+  return list.find(b=>(kind==="account"?b.account:b.product)===id)||null;
+}
+function budgetPost(body,kind,id){
+  BGT.busy=true;BGT.err=null;render();
+  return pmPostTo("api/budget",body).then(b=>{
+    if(Array.isArray(b.productBudgets))DATA.productBudgets=b.productBudgets;
+    if(typeof b.productBudgetUnattributedUsd==="number")DATA.productBudgetUnattributedUsd=b.productBudgetUnattributedUsd;
+    if(Array.isArray(b.accountBudgets))DATA.accountBudgets=b.accountBudgets;
+    if(typeof b.accountBudgetUnattributedUsd==="number")DATA.accountBudgetUnattributedUsd=b.accountBudgetUnattributedUsd;
+    BGT.busy=false;BGT.editing=null;BGT.err=null;BGT.pending={kind,id};render();
+    toast(b.monthlyUsd==null?"Monthly budget cleared":`Monthly budget set to $${Number(b.monthlyUsd).toFixed(2).replace(/\.00$/,"")}`);
+  },e=>{
+    BGT.busy=false;
+    BGT.err=e.body?.error||e.message||"Could not reach the server.";
+    render();
+  });
+}
+document.addEventListener("click",e=>{
+  if(route.view!=="tokens")return;
+  const t=e.target.closest("[data-budget-edit],[data-budget-clear],[data-budget-cancel]");
+  if(!t||BGT.busy)return;
+  if(t.dataset.budgetCancel!==undefined){
+    const cur=BGT.editing;BGT.editing=null;BGT.err=null;BGT.pending=cur;render();return;
+  }
+  const kind=t.dataset.budgetKind,id=t.dataset.budgetId;
+  if(t.dataset.budgetEdit!==undefined){
+    if(BGT.editing&&BGT.editing.kind===kind&&BGT.editing.id===id){
+      BGT.editing=null;BGT.err=null;BGT.pending={kind,id};
+    }else{
+      const row=budgetFindRow(kind,id);
+      BGT.editing={kind,id};
+      BGT.val=row&&row.monthlyUsd!=null&&row.monthlyUsd>0?String(row.monthlyUsd):"";
+      BGT.err=null;BGT.pending="#bgt-amt";
+    }
+    render();return;
+  }
+  if(t.dataset.budgetClear!==undefined){
+    budgetPost({action:"clear",[kind]:id},kind,id);
+  }
+});
+document.addEventListener("submit",e=>{
+  const f=e.target.closest("[data-budget-form]");
+  if(!f||BGT.busy)return;
+  e.preventDefault();
+  const kind=f.dataset.budgetKind,id=f.dataset.budgetId;
+  const raw=(document.getElementById("bgt-amt")?.value??"").trim();
+  BGT.val=raw;
+  const num=raw===""?NaN:Number(raw);
+  if(!Number.isFinite(num)){
+    BGT.err="Enter a finite USD amount.";render();return;
+  }
+  budgetPost({action:"set",[kind]:id,monthly:num},kind,id);
+});
+document.addEventListener("keydown",e=>{
+  if(route.view==="tokens"&&e.key==="Escape"&&BGT.editing&&!BGT.busy){
+    const cur=BGT.editing;BGT.editing=null;BGT.err=null;BGT.pending=cur;render();
+  }
+});
 
 /* --- Skills View --- */
 let skillQuery = "";
@@ -9847,6 +9930,7 @@ function render(){
   tick();syncDrawer();syncProtoDrawer();syncApDrawer();syncBoardDrawer();syncCostDrawer();
   if(route.view==="automation"&&autoTab==="board"&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
   if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
+  if(route.view==="tokens")budgetAfterRender();
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(route.view==="pm"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(route.view!=="pm"||pmTab!=="brief")pmTalkBig=false;

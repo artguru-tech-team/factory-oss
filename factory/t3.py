@@ -581,15 +581,43 @@ def thread_attribution_map(con, products, projects):
             if isinstance(inst, str) and inst:
                 native_account.setdefault(nid, inst)
 
-    account_of = {}
-    for tid, inst in con.execute(
-            "select thread_id, provider_instance_id from orchestration_v2_projection_runs "
-            "where provider_instance_id is not null and provider_instance_id != '' order by requested_at"):
-        account_of[tid] = inst
-    for tid, inst in con.execute(
-            "select child_thread_id, provider_instance_id from orchestration_v2_projection_subagents "
-            "where provider_instance_id is not null and provider_instance_id != ''"):
-        account_of.setdefault(tid, inst)
+    raw_runs = {}
+    for tid, req_at, comp_at, inst in con.execute(
+            "select thread_id, requested_at, completed_at, provider_instance_id "
+            "from orchestration_v2_projection_runs order by requested_at"):
+        req_dt = ts(req_at)
+        if req_dt is None:
+            continue
+        comp_dt = ts(comp_at)
+        raw_runs.setdefault(tid, []).append([
+            req_dt.timestamp(),
+            comp_dt.timestamp() if comp_dt is not None else None,
+            inst if isinstance(inst, str) and inst else None,
+        ])
+    run_windows = {}
+    for tid, wins in raw_runs.items():
+        out_wins = []
+        for i, (start_t, end_t, inst) in enumerate(wins):
+            if end_t is None and i + 1 < len(wins):
+                end_t = wins[i + 1][0]
+            if inst:
+                out_wins.append({"start": start_t, "end": end_t, "account": inst})
+        if out_wins:
+            run_windows[tid] = out_wins
+    for tid, started_at, comp_at, inst in con.execute(
+            "select child_thread_id, started_at, completed_at, provider_instance_id "
+            "from orchestration_v2_projection_subagents order by started_at"):
+        if not tid or tid in run_windows or not (isinstance(inst, str) and inst):
+            continue
+        start_dt = ts(started_at)
+        if start_dt is None:
+            continue
+        comp_dt = ts(comp_at)
+        run_windows.setdefault(tid, []).append({
+            "start": start_dt.timestamp(),
+            "end": comp_dt.timestamp() if comp_dt is not None else None,
+            "account": inst,
+        })
 
     session_model = {}
     for tid, model, driver, _ in con.execute(
@@ -618,6 +646,7 @@ def thread_attribution_map(con, products, projects):
         product = thread_product(t, threads, roots, products) or (proj_product.get(project) if project else None)
         lineage = _lineage(t)
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
+        direct_acct = native_account.get(nid)
         mapped[nid] = {
             "thread": tid,
             "hc": hc,
@@ -630,7 +659,8 @@ def thread_attribution_map(con, products, projects):
             "product": product,
             "branch": payload.get("branch") or "",
             "task": t.get("title") or "",
-            "account": native_account.get(nid) or account_of.get(tid) or None,
+            "account": direct_acct or None,
+            **({"accountWindows": run_windows[tid]} if not direct_acct and tid in run_windows else {}),
             "parent": hcs.get(parent_tid) if parent_tid else None,
             "parentThread": parent_tid or None,
             "created": t["created"],

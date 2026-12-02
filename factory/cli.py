@@ -1916,10 +1916,14 @@ def quota_show(a):
             raise FactoryError(f"--model places Antigravity models only (gemini-*, claude-*, gpt-*); use --free for {a.model}")
         rows = [r for r in rows if r["driver"] == "antigravity"]
     if fam:
-        ids = quota.free_map(rows)[fam]
+        over = quota._over_budget_reasons(rows=rows)
+        ids = [aid for aid in quota.free_map(rows)[fam] if aid not in over]
         if not ids:  # nothing on stdout: an empty answer is the exit code, never an id
             raise FactoryError(f"no account has {fam} quota free ({quota.cache_dir()})")
-        return quota.report(rows), "\n".join(ids)
+        rep = quota.report(rows)
+        if over:
+            rep["free"] = {f: [aid for aid in lst if aid not in over] for f, lst in rep["free"].items()}
+        return rep, "\n".join(ids)
     return quota.report(rows), quota.table(rows)
 
 

@@ -4,11 +4,15 @@ import json
 import os
 import sqlite3
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import assign, autopilot, budget, build, cli, config, digest, feature, levels, pm, quota, relay, roadmap, runner, serve, store, supervisor, t3, tokens
+from factory import assign, autopilot, board, budget, build, cli, config, digest, feature, fixlane, levels, pm, quota, relay, roadmap, runner, serve, store, supervisor, t3, tokens, uptime
 from tests import datasource_env
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
@@ -842,7 +846,8 @@ class AccountBudgetTests(unittest.TestCase):
                         (tid, "claude-opus-4-6", "antigravity", updated))
             if inst:
                 con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
-                            (tid, f"run-{tid}", "completed", updated, updated, json.dumps({"modelSelection": {"model": "claude-opus-4-6"}}), inst))
+                            (tid, f"run-{tid}", "completed", store.iso(NOW - timedelta(days=2)), store.iso(NOW),
+                             json.dumps({"modelSelection": {"model": "claude-opus-4-6"}}), inst))
         con.commit()
         con.close()
 
@@ -1014,6 +1019,15 @@ class AccountBudgetTests(unittest.TestCase):
             self.assertNotEqual(code, 0)
             self.assertIn("over budget", err)
 
+        # While opencode-free is usable, check_accounts(private=False) counts it open (allOver False);
+        # private=True excludes opencode-free (allOver True).
+        self.assertFalse(budget.check_accounts(now=NOW)["allOver"])
+        self.assertTrue(budget.check_accounts(now=NOW, private=True)["allOver"])
+
+        # Mark opencode-free out so every route is closed
+        quota.set_mark(quota.FREE_ID, "all", out=True, now=NOW)
+        self.assertTrue(budget.check_accounts(now=NOW)["allOver"])
+
         sent_msgs = []
         with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
              mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": f"m-{len(sent_msgs)}"})[1]), \
@@ -1027,7 +1041,7 @@ class AccountBudgetTests(unittest.TestCase):
             self.assertEqual(sent_msgs, [])
 
             # pm.fill holds dry & live
-            pm.set_auto(busy=2, cap=10)
+            pm.set_auto(busy=2, cap=10, by="owner")
             dry_res = pm.fill(now=NOW, dry=True)
             self.assertEqual(dry_res["sent"], [])
             self.assertTrue(any("held\tunit acme-one\tevery worker account reached its monthly budget" in ln for ln in dry_res["lines"]))
@@ -1051,6 +1065,248 @@ class AccountBudgetTests(unittest.TestCase):
             self.assertIn("every worker account reached its monthly budget", owner_res.get("warning", ""))
             self.assertIn("every worker account reached its monthly budget", err_buf.getvalue())
             self.assertEqual(len(sent_msgs), 1)
+
+    def test_config_set_and_undo_cannot_loosen_account_budgets(self):
+        # First cap via config set is allowed (tightening from unbounded)
+        code, data, err = run_cli("config", "set", "budget.accounts.acct_1", "100", "--as-json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data["value"], 100)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 100.0)
+
+        # Lowering via config set is allowed
+        code, data, err = run_cli("config", "set", "budget.accounts.acct_1", "60", "--as-json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Raising via config set is refused
+        code, _, err = run_cli("config", "set", "budget.accounts.acct_1", "999", "--as-json")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the owner can raise or remove", err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Clearing whole budget.accounts dict via config set is refused
+        code, _, err = run_cli("config", "set", "budget.accounts", "{}", "--as-json")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the owner can raise or remove", err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Clearing single key (null / 0) via config set is refused
+        for raw in ("null", "0"):
+            code, _, err = run_cli("config", "set", "budget.accounts.acct_1", raw, "--as-json")
+            self.assertNotEqual(code, 0)
+            self.assertIn("only the owner can raise or remove", err)
+            self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Undo that restores a higher value (100 from 60) is refused
+        code, _, err = run_cli("config", "undo", "budget.accounts.acct_1")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the owner can raise or remove", err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Undo of a first cap (which would remove the cap) is refused too
+        code, _, err = run_cli("config", "set", "budget.accounts.acct_2", "50", "--as-json")
+        self.assertEqual(code, 0, err)
+        code, _, err = run_cli("config", "undo", "budget.accounts.acct_2")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the owner can raise or remove", err)
+        self.assertEqual(budget.get_account_monthly("acct_2"), 50.0)
+
+        # Undo of an owner raise (200 -> 60) lowers the cap and is allowed
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        code, _, err = run_cli("config", "undo")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+    def test_post_api_budget_raises_and_clears_for_owner_while_cli_cannot(self):
+        budget.set_account_monthly("acct_1", 50.0, by="owner")
+        budget.set_monthly("acme", 100.0, by="owner")
+        key = store.key()
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+        def post_budget(payload):
+            req = urllib.request.Request(
+                f"{base}/api/budget?k={key}",
+                data=json.dumps(payload).encode(),
+                headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"},
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=5) as resp:
+                    return resp.status, json.loads(resp.read().decode())
+            except urllib.error.HTTPError as e:
+                return e.code, json.loads(e.read().decode())
+
+        # CLI still cannot raise or clear acct_1
+        code, _, _ = run_cli("budget", "set", "--account", "acct_1", "--monthly", "200")
+        self.assertNotEqual(code, 0)
+        code, _, _ = run_cli("config", "set", "budget.accounts.acct_1", "200", "--as-json")
+        self.assertNotEqual(code, 0)
+
+        # Owner POST /api/budget raises acct_1
+        st, body = post_budget({"action": "set", "account": "acct_1", "monthly": 250})
+        self.assertEqual(st, 200, body)
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["monthlyUsd"], 250.0)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 250.0)
+        self.assertEqual({r["account"]: r["monthlyUsd"] for r in body["accountBudgets"]}["acct_1"], 250.0)
+
+        # Owner POST /api/budget clears acct_1
+        st, body = post_budget({"action": "clear", "account": "acct_1"})
+        self.assertEqual(st, 200, body)
+        self.assertIsNone(body["monthlyUsd"])
+        self.assertIsNone(budget.get_account_monthly("acct_1"))
+
+        # Owner POST /api/budget sets and clears product budget
+        st, body = post_budget({"action": "set", "product": "acme", "monthly": 300})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(budget.get_monthly("acme"), 300.0)
+        st, body = post_budget({"action": "clear", "product": "acme"})
+        self.assertEqual(st, 200, body)
+        self.assertIsNone(budget.get_monthly("acme"))
+
+        # Validation error returns 400 with error message
+        st, body = post_budget({"action": "set", "account": "acct_1", "monthly": -10})
+        self.assertEqual(st, 400)
+        self.assertIn("error", body)
+
+    def test_quota_free_and_model_cli_exclude_over_budget_accounts(self):
+        # acct_1 has 90% left (more than acct_2's 70% left), but acct_1 is over budget
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        budget.set_account_monthly("acct_2", 200.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 4_400_000), # $210 > $200
+            ("t-a2", NOW - timedelta(hours=2), 4_000_000, 0),          # $20 < $200
+        ])
+        # Refresh quota cache timestamps so CLI (which uses datetime.now(utc)) sees fresh readings
+        now_live = datetime.now(timezone.utc)
+        self._write_quota_account("acct_1", "Ag-1", gemini_used=10.0, checked=store.iso(now_live))
+        self._write_quota_account("acct_2", "Ag-2", gemini_used=30.0, checked=store.iso(now_live))
+
+        with mock.patch.object(budget, "_now_utc", return_value=NOW):
+            code, txt, err = run_cli_text("quota", "--free", "gemini")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(txt.strip().splitlines(), ["acct_2"])
+
+            code, txt, err = run_cli_text("quota", "--model", "gemini-3.8-flash-high")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(txt.strip().splitlines(), ["acct_2"])
+
+            # Put acct_2 over budget too -> both --free and --model exit non-zero
+            budget.set_account_monthly("acct_2", 20.0, by="owner")
+            code, txt, _ = run_cli_text("quota", "--free", "gemini")
+            self.assertNotEqual(code, 0)
+            self.assertEqual(txt.strip(), "")
+            code, txt, _ = run_cli_text("quota", "--model", "gemini-3.8-flash-high")
+            self.assertNotEqual(code, 0)
+            self.assertEqual(txt.strip(), "")
+
+    def test_fixlane_triage_and_uptime_escalate_hold_when_all_accounts_over(self):
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        budget.set_account_monthly("acct_2", 20.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 4_400_000), # $210 >= $200
+            ("t-a2", NOW - timedelta(hours=2), 4_000_000, 0),          # $20 >= $20
+        ])
+        quota.set_mark(quota.FREE_ID, "all", out=True, now=NOW)
+
+        # 1. fixlane.triage holds dispatch when all worker routes are over budget
+        rules_path = os.path.join(self.tmp.name, "rules.json")
+        with open(rules_path, "w", encoding="utf-8") as f:
+            json.dump({"repos": {"acme/web": {"product": "acme", "level": 2}}}, f)
+        config.set_value("fixlane.rules", rules_path)
+        config.set_value("fixlane.enabled", "true")
+        board.set_auto_promote(True)
+        intake_issues = [{
+            "number": 12, "state": "open", "created_at": store.iso(NOW - timedelta(hours=1)),
+            "title": "Crash on save", "repository_url": "https://api.github.com/repos/acme/web",
+            "labels": [{"name": "intake"}],
+        }]
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(board, "search_issues", return_value=(intake_issues, {}, set())):
+            res, msg = fixlane.triage(now=NOW)
+        self.assertFalse(res["sent"])
+        self.assertIn("every worker account reached its monthly budget", msg)
+        self.assertEqual(relay.load_outbox(), [])
+
+        # 2. uptime.escalate holds diagnostic dispatch while leaving the outage inbox item filed
+        config.set_value("uptime.project", "acme-one")
+        with mock.patch.object(store, "now_iso", return_value=store.iso(NOW - timedelta(minutes=20))):
+            code, alert_body = uptime.handle_alert({
+                "heartbeat": {"status": 0, "time": "2026-12-15 11:40:00", "msg": "502"},
+                "monitor": {"id": 7, "name": "Acme Web"},
+                "msg": "Acme Web down",
+            })
+        self.assertEqual(code, 200)
+        item_id = alert_body["item"]
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"):
+            esc_rows = uptime.escalate(now=NOW)
+        self.assertEqual(len(esc_rows), 1)
+        self.assertFalse(esc_rows[0]["sent"])
+        self.assertIn("every worker account reached its monthly budget", esc_rows[0]["error"])
+        self.assertEqual([e for e in relay.load_outbox() if e.get("label") == "uptime"], [])
+        inbox_items = store.inbox()["items"]
+        self.assertTrue(any(it["id"] == item_id and not it.get("dispatchedAt") for it in inbox_items))
+
+        # Raising one account unblocks both uptime.escalate and fixlane.triage
+        budget.set_account_monthly("acct_2", 100.0, by="owner")
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"):
+            esc_rows2 = uptime.escalate(now=NOW + timedelta(minutes=5))
+        self.assertTrue(esc_rows2[0]["sent"])
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(board, "search_issues", return_value=(intake_issues, {}, set())):
+            res2, _ = fixlane.triage(now=NOW + timedelta(minutes=5))
+        self.assertTrue(res2["sent"])
+
+    def test_check_accounts_absent_configured_cap_never_makes_all_over(self):
+        # Configure a cap for an account no longer present in quota.accounts() and spend over it
+        budget.set_account_monthly("acct_1", 10.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 0), # $100 > $10
+        ])
+        # Remove all quota cache files and mark opencode-free out -> no live accounts known now
+        for fname in os.listdir(os.environ["FACTORY_T3_CACHE_DIR"]):
+            os.remove(os.path.join(os.environ["FACTORY_T3_CACHE_DIR"], fname))
+        quota.set_mark(quota.FREE_ID, "all", out=True, now=NOW)
+        res = budget.check_accounts(now=NOW)
+        self.assertFalse(res["allOver"])
+        self.assertIn("acct_1", res["overAccounts"])
+
+    def test_t3_fallback_attributes_by_run_window_and_unattributed_outside(self):
+        # Single thread with two runs on different accounts, plus events outside any run window
+        con = sqlite3.connect(self.db_path)
+        con.execute("delete from orchestration_v2_projection_runs")
+        con.execute("delete from orchestration_v2_projection_threads")
+        con.execute("delete from orchestration_v2_projection_provider_threads")
+        con.execute("delete from orchestration_v2_projection_provider_sessions")
+        updated = store.iso(NOW)
+        con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("t-multi", "p-acme", "Build acme-one", updated, updated, None, None, json.dumps({"model": "claude-opus-4-6"})))
+        con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                    ("t-multi", "antigravity", json.dumps({"nativeThreadRef": {"nativeId": "t-multi"}})))
+        con.execute("insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
+                    ("t-multi", "claude-opus-4-6", "antigravity", updated))
+        # Run 1: [NOW-4h, NOW-3h] -> acct_1
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    ("t-multi", "r1", "completed", store.iso(NOW - timedelta(hours=4)), store.iso(NOW - timedelta(hours=3)), "{}", "acct_1"))
+        # Run 2: [NOW-2h, NOW-1h] -> acct_2
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    ("t-multi", "r2", "completed", store.iso(NOW - timedelta(hours=2)), store.iso(NOW - timedelta(hours=1)), "{}", "acct_2"))
+        con.commit()
+        con.close()
+
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-multi", NOW - timedelta(hours=3, minutes=30), 2_000_000, 0), # $10 -> run 1 -> acct_1
+            ("t-multi", NOW - timedelta(hours=1, minutes=30), 4_000_000, 0), # $20 -> run 2 -> acct_2
+            ("t-multi", NOW - timedelta(hours=2, minutes=30), 6_000_000, 0), # $30 -> gap -> unattributed
+            ("t-multi", NOW - timedelta(minutes=15), 1_000_000, 0),          # $5 -> after run 2 -> unattributed
+        ])
+        spent = budget.mtd_spend_by_account(now=NOW)
+        self.assertEqual(spent["byAccount"]["acct_1"], 10.0)
+        self.assertEqual(spent["byAccount"]["acct_2"], 20.0)
+        self.assertEqual(spent["unattributedUsd"], 35.0)
 
     def test_build_collect_includes_account_budgets_and_public_view_drops(self):
         budget.set_account_monthly("acct_1", 200.0, by="owner")
@@ -1085,6 +1341,98 @@ class AccountBudgetTests(unittest.TestCase):
         pub = build.public_view(d)
         self.assertNotIn("accountBudgets", pub)
         self.assertNotIn("accountBudgetUnattributedUsd", pub)
+
+    def test_levels_gate_before_account_budget_and_owner_approval_passes(self):
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        budget.set_account_monthly("acct_2", 20.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 >= $200
+            ("t-a2", NOW - timedelta(hours=2), 4_000_000, 0),           # $20 >= $20
+        ])
+        quota.set_mark(quota.FREE_ID, "all", out=True, now=NOW)
+
+        # Set send-agent and relaunch-agent to "ask"
+        levels.set_level("send-agent", "ask", by="owner")
+        levels.set_level("relaunch-agent", "ask", by="owner")
+
+        # 1. fixlane.triage: ask blocks before budget check; owner approval runs as owner past budget cap
+        rules_path = os.path.join(self.tmp.name, "rules-gate.json")
+        with open(rules_path, "w", encoding="utf-8") as f:
+            json.dump({"repos": {"acme/web": {"product": "acme", "level": 2}}}, f)
+        config.set_value("fixlane.rules", rules_path)
+        config.set_value("fixlane.enabled", "true")
+        board.set_auto_promote(True)
+        intake_issues = [{
+            "number": 99, "state": "open", "created_at": store.iso(NOW - timedelta(hours=1)),
+            "title": "Crash on load", "repository_url": "https://api.github.com/repos/acme/web",
+            "labels": [{"name": "intake"}],
+        }]
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(board, "search_issues", return_value=(intake_issues, {}, set())), \
+             mock.patch.object(budget, "accounts_block_reason", wraps=budget.accounts_block_reason) as spy_acct:
+            res_ask, msg_ask = fixlane.triage(now=NOW)
+            self.assertFalse(res_ask["sent"])
+            self.assertIn("requires approval", msg_ask)
+            spy_acct.assert_not_called()
+
+        ask_id = next(it["id"] for it in store.inbox()["items"] if it.get("level_key") == "send-agent:fixlane-triage:acme")
+        answers = store.read("answers.json", {})
+        answers[ask_id] = {"choice": "approve", "note": "", "at": store.iso(NOW + timedelta(minutes=1))}
+        store.write("answers.json", answers)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(board, "search_issues", return_value=(intake_issues, {}, set())):
+            res_ok, _ = fixlane.triage(now=NOW + timedelta(minutes=2))
+            self.assertTrue(res_ok["sent"])
+
+        # 2. uptime.escalate: ask blocks before budget check; owner approval passes account budget cap
+        config.set_value("uptime.project", "acme-one")
+        with mock.patch.object(store, "now_iso", return_value=store.iso(NOW - timedelta(minutes=20))):
+            code, alert_body = uptime.handle_alert({
+                "heartbeat": {"status": 0, "time": "2026-12-15 11:40:00", "msg": "502"},
+                "monitor": {"id": 8, "name": "Acme API"},
+                "msg": "Acme API down",
+            })
+        self.assertEqual(code, 200)
+        up_item = alert_body["item"]
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(budget, "accounts_block_reason", wraps=budget.accounts_block_reason) as spy_up:
+            dry_rows = uptime.escalate(now=NOW, dry=True)
+            self.assertEqual(dry_rows[0]["error"], "send-agent is ask")
+            live_rows = uptime.escalate(now=NOW, dry=False)
+            self.assertFalse(live_rows[0]["sent"])
+            self.assertIn("requires approval", live_rows[0]["error"])
+            spy_up.assert_not_called()
+
+        up_ask_id = next(it["id"] for it in store.inbox()["items"] if it.get("level_key") == f"send-agent:uptime:dispatch:{up_item}")
+        answers = store.read("answers.json", {})
+        answers[up_ask_id] = {"choice": "approve", "note": "", "at": store.iso(NOW + timedelta(minutes=1))}
+        store.write("answers.json", answers)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"):
+            dry_app = uptime.escalate(now=NOW + timedelta(minutes=2), dry=True)
+            self.assertTrue(dry_app[0].get("would"))
+            live_app = uptime.escalate(now=NOW + timedelta(minutes=2), dry=False)
+            self.assertTrue(live_app[0]["sent"])
+
+        # 3. supervisor.perform(relaunch): ask blocks before budget check; owner approval passes account budget cap
+        f_sup = {"title": 'agent thread "Next unit on acme-one" died', "reason": "capacity"}
+        act_sup = {"kind": "relaunch", "thread": "t-a1", "title": "Next unit on acme-one"}
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(budget, "check_accounts", wraps=budget.check_accounts) as spy_sup:
+            sup_ask, counted = supervisor.perform(f_sup, act_sup, now=NOW)
+            self.assertFalse(counted)
+            self.assertTrue(sup_ask.startswith("ask "))
+            spy_sup.assert_not_called()
+
+        sup_ask_id = sup_ask.split(" ", 1)[1]
+        answers = store.read("answers.json", {})
+        answers[sup_ask_id] = {"choice": "approve", "note": "", "at": store.iso(NOW + timedelta(minutes=1))}
+        store.write("answers.json", answers)
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", return_value={"id": "m-sup"}), \
+             contextlib.redirect_stderr(io.StringIO()):
+            sup_ok, counted_ok = supervisor.perform(f_sup, act_sup, now=NOW + timedelta(minutes=2))
+            self.assertTrue(counted_ok)
+            self.assertTrue(sup_ok.startswith("relaunched to "))
 
 
 if __name__ == "__main__":

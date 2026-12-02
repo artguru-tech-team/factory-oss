@@ -309,6 +309,28 @@ try {
     check(spend390.acctCount === 3 && spend390.overflow <= 0, `account budgets at 390px render cleanly without horizontal overflow (${JSON.stringify(spend390)})`);
     await page.setViewportSize({ width: 1280, height: 900 });
 
+    // Change control on budget row: open, error on invalid input, Save raises cap, Clear removes cap
+    if (await page.locator('[data-budget-account="acct-cap"] [data-budget-edit]').count() > 0) {
+      await page.click('[data-budget-account="acct-cap"] [data-budget-edit]');
+      await waitStable(page);
+      await page.fill("#bgt-amt", "-5");
+      await page.click('[data-budget-account="acct-cap"] [type="submit"]');
+      await waitStable(page);
+      const bgtErr = await page.locator('[data-budget-account="acct-cap"] .budget-err').textContent();
+      check(Boolean(bgtErr && bgtErr.includes(">= 0")), `budget Change shows error on failure (${bgtErr})`);
+      await page.fill("#bgt-amt", "250");
+      await page.click('[data-budget-account="acct-cap"] [type="submit"]');
+      await waitStable(page);
+      const raisedStatus = await page.locator('[data-budget-account="acct-cap"]').getAttribute("data-budget-status");
+      check(raisedStatus === "ok", `budget Change Save raises account cap from cap -> ok (${raisedStatus})`);
+      await page.click('[data-budget-account="acct-cap"] [data-budget-edit]');
+      await waitStable(page);
+      await page.click('[data-budget-account="acct-cap"] [data-budget-clear]');
+      await waitStable(page);
+      const clearedStatus = await page.locator('[data-budget-account="acct-cap"]').getAttribute("data-budget-status");
+      check(clearedStatus === "unbounded", `budget Change Clear removes account cap -> unbounded (${clearedStatus})`);
+    }
+
     // lifecycle stage dots: named, not one tab stop each
     await page.goto(url + "#/all/projects/lifecycle/stages", { waitUntil: "networkidle" });
     await waitStable(page);

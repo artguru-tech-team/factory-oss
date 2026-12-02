@@ -5,7 +5,7 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
-from . import assign, config, levels, relay, store, t3
+from . import assign, budget, config, levels, relay, store, t3
 
 ALERTS_REL = "uptime.jsonl"
 DEFAULT_DISPATCH_AFTER = 10
@@ -291,6 +291,8 @@ def _escalate(now, dry):
 
     projects_of = {it.get("id"): it.get("project") for it in box.get("items", []) + box.get("resolved", []) if isinstance(it, dict)}
     disp = assign.dispatcher() if any(t[1] for t in todo) else None
+    _unset = object()
+    acct_block = _unset
     rows = []
     for row, text, ref, kind in todo:
         rows.append(row)
@@ -302,10 +304,16 @@ def _escalate(now, dry):
         key, project = f"uptime:{kind}:{row['item']}", projects_of.get(row["item"])
         if dry:
             verdict = levels.peek("send-agent", key, project=project, now=now)
-            if verdict in ("allowed", "approved"):
-                row["would"] = True
-            else:
+            if verdict not in ("allowed", "approved"):
                 row["error"] = f"send-agent is {verdict}"
+                continue
+            if verdict != "approved":
+                if acct_block is _unset:
+                    acct_block = budget.accounts_block_reason(now=now)
+                if acct_block:
+                    row["error"] = acct_block
+                    continue
+            row["would"] = True
             continue
         if kind == "dispatch" and not _still_due(row["item"]):
             row["error"] = "resolved or answered while escalating"
@@ -314,7 +322,13 @@ def _escalate(now, dry):
             with levels.gate("send-agent", key, project=project, now=now,
                              title=f"Send an agent for down monitor {row['name']}" if kind == "dispatch"
                              else f"Ask the incident report for {row['name']}",
-                             context=f"Uptime inbox item {row['item']}."):
+                             context=f"Uptime inbox item {row['item']}.") as who:
+                if who != "owner":
+                    if acct_block is _unset:
+                        acct_block = budget.accounts_block_reason(now=now)
+                    if acct_block:
+                        row["error"] = acct_block
+                        continue
                 msg_id, row["error"] = _send(disp, text, ref)
                 if row["error"]:
                     raise store.FactoryError(row["error"])  # hand an approval back

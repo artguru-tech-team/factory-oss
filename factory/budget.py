@@ -1,6 +1,7 @@
 """Per-product and per-account monthly spend budgets: config, month-to-date cost, warnings (80%) and dispatch caps (100%)."""
 import json
 import math
+import sys
 from datetime import datetime, timezone
 
 from . import config, store, t3, tokens
@@ -89,17 +90,52 @@ def configured_budgets(products=None):
     return out
 
 
-def set_monthly(product, monthly):
+def set_monthly(product, monthly, by="owner"):
     """Set or clear (0) a product's monthly USD budget via config.set_value."""
     products = store.products()
     if product not in products:
         raise FactoryError(f"unknown product {product!r} (see: factory product list)")
     stored = _validate_usd(monthly)
     if stored is None:
-        config.set_value(f"budget.{product}.monthly", "null", as_json=True)
+        config.set_value(f"budget.{product}.monthly", "null", as_json=True, by=by)
         return None
-    config.set_value(f"budget.{product}.monthly", json.dumps(stored), as_json=True)
+    config.set_value(f"budget.{product}.monthly", json.dumps(stored), as_json=True, by=by)
     return float(stored)
+
+
+def _accounts_from_cfg(cfg, strict=True):
+    """Extract budget.accounts dict from a full config object."""
+    b = cfg.get("budget") if isinstance(cfg, dict) else None
+    raw = b.get("accounts") if isinstance(b, dict) else None
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        if strict:
+            raise FactoryError("budget.accounts must be a JSON object")
+        return {}
+    return raw
+
+
+def refuse_loosening(old_cfg, new_cfg, by="cli"):
+    """Refuse raising or clearing any worker account monthly budget unless by == 'owner'."""
+    if by == "owner":
+        return
+    old_accts = _accounts_from_cfg(old_cfg, strict=False)
+    new_accts = _accounts_from_cfg(new_cfg, strict=True)
+    for aid in sorted(set(old_accts) | set(new_accts)):
+        old_lim = _positive_usd(old_accts.get(aid))
+        new_lim = _positive_usd(new_accts.get(aid))
+        if old_lim is None:
+            continue
+        if new_lim is None:
+            raise FactoryError(
+                f"cannot remove {aid} monthly budget from CLI: only the owner can raise or remove an account budget"
+            )
+        if new_lim > old_lim:
+            raise FactoryError(
+                f"cannot raise {aid} monthly budget from ${fmt_usd(old_lim)} to ${fmt_usd(new_lim)} USD from CLI: "
+                "only the owner can raise or remove an account budget"
+            )
 
 
 def _raw_account_budgets():
@@ -177,7 +213,7 @@ def set_account_monthly(account, monthly, by="owner", now=None):
             cur_map[account] = stored
         return cur_map
 
-    config.update("budget.accounts", _apply, by=by)
+    config.update("budget.accounts", _apply, by=by, loosen=(by == "owner"))
     return None if stored is None else float(stored)
 
 
@@ -209,6 +245,19 @@ def _session_attribution(products, projects, warnings=None):
         if warnings is not None:
             warnings.append(f"thread links unreadable ({e or type(e).__name__})")
     return tmap
+
+
+def _account_from_windows(windows, t):
+    """Return the account whose [start, end] run window contains event timestamp t, or None."""
+    if not isinstance(windows, list):
+        return None
+    for w in reversed(windows):
+        if not isinstance(w, dict):
+            continue
+        start, end = w.get("start"), w.get("end")
+        if start is not None and t >= start and (end is None or t <= end):
+            return w.get("account")
+    return None
 
 
 def mtd_spend(now=None, products=None, projects=None, accounts=None, events=None, session_to_thread=None):
@@ -272,7 +321,7 @@ def mtd_spend(now=None, products=None, projects=None, accounts=None, events=None
             prod_unattributed += float(cost)
         acct = e.get("account")
         if not acct and isinstance(tinfo, dict):
-            acct = tinfo.get("account")
+            acct = tinfo.get("account") or _account_from_windows(tinfo.get("accountWindows"), t)
         if isinstance(acct, str) and acct.strip():
             acct = acct.strip()
             acct_totals[acct] = acct_totals.get(acct, 0.0) + float(cost)
@@ -458,7 +507,7 @@ def check_account(account, now=None, spent_map=None, spend_result=None):
     )
 
 
-def check_accounts(now=None, accounts=None, spend_result=None):
+def check_accounts(now=None, accounts=None, spend_result=None, private=False):
     """Aggregate budget check across worker accounts: {allOver, overAccounts, checks, warnings, unattributedUsd}."""
     now = _now_utc(now)
     configured = configured_account_budgets()
@@ -469,13 +518,16 @@ def check_accounts(now=None, accounts=None, spend_result=None):
         try:
             from . import quota
             worker_ids = [r["id"] for r in quota.accounts(now=now)]
+            # Include FREE_ID when quota.board would route to it so allOver stays false while free route is open.
+            # Note: products/projects config does not record repo visibility, so automated dispatch callers
+            # pass private=False; private-repo dispatches only exclude FREE_ID when private=True is supplied.
+            if quota.free_route_usable(now=now, private=private) and quota.FREE_ID not in worker_ids:
+                worker_ids.append(quota.FREE_ID)
         except Exception as e:
             warns.append(f"accounts unreadable: {e or type(e).__name__}")
             return {"allOver": False, "overAccounts": {}, "checks": [], "warnings": warns, "unattributedUsd": 0.0}
     else:
         worker_ids = [r["id"] if isinstance(r, dict) else r for r in accounts]
-    if not worker_ids:
-        worker_ids = list(configured)
 
     if spend_result is not None and "byAccount" in spend_result:
         sr = spend_result
@@ -490,6 +542,7 @@ def check_accounts(now=None, accounts=None, spend_result=None):
         for aid in dict.fromkeys([*worker_ids, *configured])
     ]
     over_accounts = {c["account"]: c for c in checks if c["over"]}
+    # Only count accounts known now (stale configured caps for absent accounts never make allOver true)
     all_over = bool(worker_ids) and all(aid in over_accounts for aid in worker_ids)
     return {
         "allOver": all_over,
@@ -498,6 +551,29 @@ def check_accounts(now=None, accounts=None, spend_result=None):
         "warnings": list(dict.fromkeys(warns)),
         "unattributedUsd": unattr,
     }
+
+
+def accounts_block_reason(now=None, spend_result=None, warnings=None, private=False):
+    """Return accounts_cap_message() when configured account budgets exist and every open worker route is over cap."""
+    try:
+        if not configured_account_budgets():
+            return None
+        st = check_accounts(now=now, spend_result=spend_result, private=private)
+        for w in st.get("warnings") or []:
+            if warnings is not None:
+                if w not in warnings:
+                    warnings.append(w)
+            else:
+                sys.stderr.write(f"warning: {w}\n")
+        if st.get("allOver"):
+            return accounts_cap_message()
+    except Exception as e:
+        msg = f"account budget check failed: {e or type(e).__name__}"
+        if warnings is not None:
+            warnings.append(msg)
+        else:
+            sys.stderr.write(f"warning: {msg}\n")
+    return None
 
 
 def warn_message(product, pct, monthly_usd):
