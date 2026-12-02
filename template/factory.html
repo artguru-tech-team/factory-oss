@@ -2703,6 +2703,17 @@ function lmSend(lid,retryId){
       if(!retryId&&lmSessions().some(s=>s.thread===err.itemThread))lmRetarget(l,err.itemThread)})
     .finally(()=>{m.busy=false;lmRedraw()});
 }
+function renderContext(s){
+  const t=String(s??""),re=/\[([^\[\]\n\r]+)\]\(([^()\s\n\r]+)\)/g;
+  let out="",last=0,m;
+  while((m=re.exec(t))!==null){
+    out+=esc(t.slice(last,m.index));
+    const url=m[2].trim();
+    out+=isSafeHttpUrl(url)?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>`:esc(m[0]);
+    last=re.lastIndex;
+  }
+  return out+esc(t.slice(last));
+}
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
@@ -2714,7 +2725,7 @@ function leverRow(l){
     ${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
-    <p class="ctx">${esc(l.context)} <a href="#/p/${p.id}">Open project</a></p>
+    <p class="ctx">${renderContext(l.context)} <a href="#/p/${p.id}">Open project</a></p>
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
