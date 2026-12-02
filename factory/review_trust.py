@@ -16,8 +16,11 @@ def reviewed_base(description):
     """Return the base branch recorded in a factory/review status description, or None."""
     if not isinstance(description, str) or not description:
         return None
-    m = _BASE_DESC_RE.search(description)
-    return re.sub(r"[;,|)\]]$", "", m.group(1)) if m else None
+    for m in _BASE_DESC_RE.finditer(description):
+        base = re.sub(r"[;,|)\]]$", "", m.group(1))
+        if base:
+            return base
+    return None
 
 
 def base_mismatch_reason(description, current_base):

@@ -25,8 +25,11 @@ def reviewed_base(desc):
     """Return the base branch recorded in a factory/review status description, or None."""
     if not isinstance(desc, str) or not desc:
         return None
-    m = BASE_RE.search(desc)
-    return re.sub(r"[;,|)\]]$", "", m.group(1)) if m else None
+    for m in BASE_RE.finditer(desc):
+        base = re.sub(r"[;,|)\]]$", "", m.group(1))
+        if base:
+            return base
+    return None
 
 
 def repo_flag(words, k):

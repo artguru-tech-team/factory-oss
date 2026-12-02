@@ -5,6 +5,8 @@ import os
 import unittest
 from unittest import mock
 
+from factory import review_trust
+
 HOOK_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "hooks",
@@ -217,6 +219,23 @@ class MergeGateTest(unittest.TestCase):
         hook_out = json.loads(out)["hookSpecificOutput"]
         self.assertEqual(hook_out["permissionDecision"], "deny")
         self.assertIn("re-run the review", hook_out["permissionDecisionReason"].lower())
+
+    def test_reviewed_base_matches_review_trust_and_skips_empty(self):
+        hook = load_merge_gate()
+        self.assertEqual(hook.BASE_RE.pattern, review_trust._BASE_DESC_RE.pattern)
+        cases = [
+            ("base:feat;part2; clean", "feat;part2"),
+            ("base:main; x", "main"),
+            ("clean (base=main)", "main"),
+            ("rebase: done", None),
+            ("base:; base:main", "main"),
+            ("", None),
+            (None, None),
+        ]
+        for desc, want in cases:
+            with self.subTest(desc=desc):
+                self.assertEqual(hook.reviewed_base(desc), want)
+                self.assertEqual(review_trust.reviewed_base(desc), want)
 
 
 if __name__ == "__main__":
