@@ -382,8 +382,10 @@ def _skip_reason(max_date: str | None) -> str | None:
     if not prev:
         return None
     ask_id = prev.get("ask_id")
-    if ask_id and any(it.get("id") == ask_id for it in store.inbox()["items"]):
-        return f"{ask_id} is still open"
+    # an answered item stays in the inbox until it is resolved: it must not block the next retro
+    if ask_id and ask_id not in store.read("answers.json", {}) \
+            and any(it.get("id") == ask_id for it in store.inbox()["items"]):
+        return f"{ask_id} is not answered yet"
     prev_day = _row_date(prev.get("date"))
     if max_date and prev_day and max_date <= prev_day:
         return f"no agent runs logged after {prev_day}"

@@ -368,7 +368,7 @@ class RetroApplyAndSuppressionTest(RetroBase):
         self.assertIn("already applied", err2)
         m_issue_again.assert_not_called()
 
-    def test_weekly_run_files_nothing_while_open_or_without_new_runs(self):
+    def test_weekly_run_files_nothing_while_unanswered_or_without_new_runs(self):
         t0 = datetime(2026, 11, 2, 8, 30, tzinfo=timezone.utc)
         self._seed_live_run(t0)
         ask_id = store.inbox()["items"][0]["id"]
@@ -381,9 +381,10 @@ class RetroApplyAndSuppressionTest(RetroBase):
         with mock.patch.object(digest, "call_model", return_value=reply) as call:
             self.write_runs(old_rows + [new_row])
             s, _ = retro.run(now=week2)
-            self.assertEqual(s["reason"], f"{ask_id} is still open")
+            self.assertEqual(s["reason"], f"{ask_id} is not answered yet")
 
-            store.resolve_item(ask_id)
+            # answered in the dashboard, not resolved yet
+            store.write("answers.json", {ask_id: {"choice": "c", "note": "", "at": "2026-11-03T09:00:00Z"}})
             self.write_runs(old_rows)
             s, _ = retro.run(now=week2)
             self.assertEqual(s["reason"], "no agent runs logged after 2026-11-02")
