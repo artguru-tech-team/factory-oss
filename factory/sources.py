@@ -89,6 +89,7 @@ def pr_key(ref, default_repo):
 
 
 MERGED_PRS_REL = "prs-merged.json"  # a merged PR never changes state again: read it from GitHub once
+MERGED_AT_REL = "prs-merged-at.json"  # merge times kept separate so prs-merged.json stays 3-element for older versions
 
 
 def _merged_prs():
@@ -98,33 +99,65 @@ def _merged_prs():
         return {}
 
 
-def pr_state(repo, n, cache=None, merged=None, persist=True):
+def _merged_at():
+    try:
+        return store.read(MERGED_AT_REL, {})
+    except FactoryError:
+        return {}
+
+
+def _ci_get(mapping, key):
+    """Case-insensitive dict lookup returning (value, found)."""
+    if not isinstance(mapping, dict):
+        return None, False
+    if key in mapping:
+        return mapping[key], True
+    low = key.lower()
+    for k, v in mapping.items():
+        if isinstance(k, str) and k.lower() == low:
+            return v, True
+    return None, False
+
+
+def _write_merged(entries, times):
+    with store.lock("prs-merged.lock"):  # its own lock: `factory plan phase` calls this under the state lock
+        store.write(MERGED_PRS_REL, {**_merged_prs(), **entries})
+        store.write(MERGED_AT_REL, {**_merged_at(), **times})
+
+
+def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None):
     """Check a PR's state from the merged cache or GitHub: returns (state, mergedAt)."""
     key = pr_key(f"{repo}#{n}", None)
-    if cache is not None and key in cache:
-        return cache[key]
-    cached = (merged if merged is not None else _merged_prs()).get(key)
-    if cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
-                   or isinstance(cached, dict) and cached.get("state") == "MERGED"):
+    ckey = key.lower()
+    if cache is not None:
+        if ckey in cache:
+            return cache[ckey]
+        if key in cache:
+            return cache[key]
+    cached, has_cached = _ci_get(merged if merged is not None else _merged_prs(), key)
+    if has_cached and cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
+                                  or isinstance(cached, dict) and cached.get("state") == "MERGED"):
         if isinstance(cached, dict):
-            res = ("merged", cached.get("mergedAt"))
+            m = cached.get("mergedAt")
         else:
-            res = ("merged", cached[3] if len(cached) > 3 else None)
+            m = cached[3] if len(cached) > 3 else None
+        if m is None:
+            m_at, has_at = _ci_get(merged_at if merged_at is not None else _merged_at(), key)
+            if has_at:
+                m = m_at
+        res = ("merged", m)
         if cache is not None:
-            cache[key] = res
+            cache[ckey] = res
         return res
     try:
         data = gh_json("pr", "view", str(n), "--repo", repo, "--json", "state,mergedAt,title")
         st = data.get("state")
         if st == "MERGED":
-            res = ("merged", data.get("mergedAt"))
+            m = data.get("mergedAt")
+            res = ("merged", m)
             if persist:
                 try:
-                    with store.lock("prs-merged.lock"):
-                        store.write(MERGED_PRS_REL, {
-                            **_merged_prs(),
-                            key: [data.get("title") or "", "none", "Merged", data.get("mergedAt")],
-                        })
+                    _write_merged({ckey: [data.get("title") or "", "none", "Merged"]}, {ckey: m})
                 except Exception:
                     pass
         elif st in ("OPEN", "CLOSED"):
@@ -134,7 +167,7 @@ def pr_state(repo, n, cache=None, merged=None, persist=True):
     except Exception:
         res = (None, None)
     if cache is not None:
-        cache[key] = res
+        cache[ckey] = res
     return res
 
 
@@ -143,7 +176,7 @@ def prs_for(keys, warnings):
     and not already known merged. A repo or PR gh cannot read is left out (the page shows
     "Not found on GitHub") and warned about."""
     out, by_repo = {}, {}
-    merged, found = _merged_prs(), {}
+    merged, found, found_at = _merged_prs(), {}, {}
     for k in keys:
         repo, n = k.split("#")
         by_repo.setdefault(repo, set()).add(int(n))
@@ -160,8 +193,8 @@ def prs_for(keys, warnings):
             k = f"{repo}#{n}"
             if k in out:
                 continue
-            if k in merged:
-                v = merged[k]
+            v, ok = _ci_get(merged, k)
+            if ok:
                 out[k] = [v.get("title") or "", "none", "Merged"] if isinstance(v, dict) else v[:3]
                 continue
             try:
@@ -172,10 +205,11 @@ def prs_for(keys, warnings):
                 continue
             # its CI can still change after the merge (checks running, a rerun of a failure): keep reading those
             if out[k][2] == "Merged" and out[k][1] in ("pass", "none"):
-                found[k] = [*out[k], p.get("mergedAt")]
+                ck = k.lower()
+                found[ck] = out[k]
+                found_at[ck] = p.get("mergedAt")
     if found:
-        with store.lock("prs-merged.lock"):  # its own lock: `factory plan phase` calls this under the state lock
-            store.write(MERGED_PRS_REL, {**_merged_prs(), **found})
+        _write_merged(found, found_at)
     return out
 
 

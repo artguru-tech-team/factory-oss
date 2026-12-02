@@ -655,17 +655,35 @@ class MergedPrCacheTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         os.environ["FACTORY_HOME"] = tmp.name
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
-        store.write(sources.MERGED_PRS_REL, {"acme/app#1": ["legacy", "pass", "Merged"]})
+        store.write(sources.MERGED_PRS_REL, {
+            "acme/app#1": ["legacy", "pass", "Merged"],
+            "acme/app#4": ["four", "pass", "Merged", "2026-11-18T00:00:00Z"],
+        })
         self.assertEqual(sources.pr_state("acme/app", 1), ("merged", None))
+        self.assertEqual(sources.pr_state("acme/app", 4), ("merged", "2026-11-18T00:00:00Z"))
         with mock.patch.object(sources, "gh_json", return_value={
             "state": "MERGED", "mergedAt": "2026-11-20T10:00:00Z", "title": "new pr",
         }) as gh:
-            self.assertEqual(sources.pr_state("acme/app", 2), ("merged", "2026-11-20T10:00:00Z"))
+            self.assertEqual(sources.pr_state("Acme/App", 2), ("merged", "2026-11-20T10:00:00Z"))
             self.assertEqual(gh.call_count, 1)
-        # Re-read from prs-merged.json with empty in-memory cache (no second gh call), and prs_for still gets 3 elements
+        with mock.patch.object(sources, "gh_json", return_value={"state": "MERGED", "title": "undated"}):
+            self.assertEqual(sources.pr_state("acme/app", 3), ("merged", None))
+        # Written prs-merged.json entries unpack as exactly 3 elements; merge times live in prs-merged-at.json
+        on_disk = store.read(sources.MERGED_PRS_REL, {})
+        title, ci, status = on_disk["acme/app#2"]
+        self.assertEqual((title, ci, status), ("new pr", "none", "Merged"))
+        self.assertEqual(len(on_disk["acme/app#3"]), 3)
+        times = store.read(sources.MERGED_AT_REL, {})
+        self.assertEqual(times["acme/app#2"], "2026-11-20T10:00:00Z")
+        self.assertIn("acme/app#3", times)
+        self.assertIsNone(times["acme/app#3"])
+        # Re-read with empty in-memory cache and different repo case (no second gh call)
         self.assertEqual(sources.pr_state("acme/app", 2, cache={}), ("merged", "2026-11-20T10:00:00Z"))
         with mock.patch.object(sources, "gh_json", return_value=[]):
-            self.assertEqual(sources.prs_for(["acme/app#2"], []), {"acme/app#2": ["new pr", "none", "Merged"]})
+            self.assertEqual(sources.prs_for(["acme/app#2", "acme/app#4"], []), {
+                "acme/app#2": ["new pr", "none", "Merged"],
+                "acme/app#4": ["four", "pass", "Merged"],
+            })
 
 
 class FeaturesDataTest(unittest.TestCase):

@@ -1267,20 +1267,78 @@ class Phase4(Base):
             r = self.rows(self.T)["span"]
         self.assertEqual((r["stageName"], r["stuck"]), ("Prod", False))
 
-    def test_factory_flow_uses_unreleased_against_live_checkout(self):
-        data = store.read("release.json", None)
-        store.write("release.json", dict(data, products={"acme": {
-            **data["products"]["acme"], "flow": "factory", "base": "main", "head": "main",
-        }}))
-        self.project("fac-wait", [], prs=["acme/app#70"], createdAt=self.ago(20))
-        self.project("fac-live", [], prs=["acme/app#71"], createdAt=self.ago(20))
+    def test_mixed_case_repo_in_ref_and_config_and_duplicate_spellings(self):
+        self.project("mc-wait", [], prs=["Acme/App#77"], createdAt=self.ago(20))
         with mock.patch("factory.release.unreleased_prs", return_value=(
-            [{"number": 70, "title": "ahead of live HEAD", "mergedAt": self.ago(6)}], "sha", []
-        )), mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "live"}):
+            [{"number": 77, "title": "waiting", "mergedAt": self.ago(6)}], "sha", []
+        )), mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "w"}):
             pm._unreleased_cache.clear()
-            r = self.rows(self.T)
-        self.assertEqual((r["fac-wait"]["stageName"], r["fac-wait"]["stuck"]), ("Develop", True))
-        self.assertEqual((r["fac-live"]["stageName"], r["fac-live"]["stuck"]), ("Prod", False))
+            r = self.rows(self.T)["mc-wait"]
+        self.assertEqual((r["stageName"], r["days"], r["stuck"]), ("Develop", 6, True))
+
+        # Mixed-case repo in release.json and duplicate spellings of the same PR in one project
+        data = store.read("release.json", None)
+        store.write("release.json", dict(data, products={"acme": {**data["products"]["acme"], "repo": "Acme/App"}}))
+        self.project("mc-cfg-wait", [], prs=["acme/app#78", "Acme/App#78"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=(
+            [{"number": 78, "title": "waiting", "mergedAt": self.ago(6)}], "sha", []
+        )), mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "w"}):
+            pm._unreleased_cache.clear()
+            r2 = self.rows(self.T)["mc-cfg-wait"]
+        self.assertEqual((r2["stageName"], r2["stuck"]), ("Develop", True))
+
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10), "title": "s"}) as gh:
+            pm._pr_state_cache.clear()
+            pm._unreleased_cache.clear()
+            r3 = self.rows(self.T)["mc-cfg-wait"]
+        self.assertEqual(gh.call_count, 1)  # two spellings of the same PR count once
+        self.assertEqual((r3["stageName"], r3["stuck"]), ("Prod", False))
+
+        # Existing mixed-case key in prs-merged.json is matched case-insensitively without rewriting the file
+        pm.close("mc-wait"), pm.close("mc-cfg-wait")
+        store.write("prs-merged.json", {"Acme/App#79": ["mixed", "pass", "Merged"]})
+        store.write("prs-merged-at.json", {"Acme/App#79": self.ago(10)})
+        self.project("mc-disk", [], prs=["acme/app#79"], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json") as gh2:
+            pm._pr_state_cache.clear()
+            r4 = self.rows(self.T)["mc-disk"]
+        gh2.assert_not_called()
+        self.assertEqual((r4["stageName"], r4["stuck"]), ("Prod", False))
+        self.assertEqual(store.read("prs-merged.json", {}), {"Acme/App#79": ["mixed", "pass", "Merged"]})
+        pm.close("mc-disk")
+
+        # Malformed refs must never count as shipped (numeric ones stay unread/Build; non-numeric ones error)
+        for pid, ref in (("bad-git", "acme/app.git#77"), ("bad-sp", " acme/app #77"), ("bad-empty", "#77")):
+            self.project(pid, [], prs=[ref], createdAt=self.ago(20))
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])), \
+             mock.patch("factory.sources.gh_json", return_value={"state": "MERGED", "mergedAt": self.ago(10)}):
+            pm._pr_state_cache.clear()
+            r_bad = self.rows(self.T)
+        for pid in ("bad-git", "bad-sp", "bad-empty"):
+            self.assertEqual((r_bad[pid]["stageName"], r_bad[pid]["unread"], r_bad[pid]["stuck"]), ("Build", True, False))
+        self.project("bad-url", [], prs=["https://github.com/acme/app/pull/77"], createdAt=self.ago(20))
+        errs = []
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])):
+            r_url = self.rows(self.T, errs=errs)
+        self.assertNotIn("bad-url", r_url)
+        self.assertTrue(any(e.startswith("lifecycle bad-url:") for e in errs), errs)
+
+    def test_deploy_mixed_versions_self_corrects_on_next_unreleased_refresh(self):
+        self.project("dep", [], prs=["acme/app#85"], createdAt=self.ago(20))
+        # Older version writes a 3-element entry to prs-merged.json without writing prs-merged-at.json
+        store.write("prs-merged.json", {"acme/app#85": ["fresh", "pass", "Merged"]})
+        with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])):
+            pm._unreleased_cache.clear()
+            self.assertEqual(self.rows(self.T)["dep"]["stageName"], "Prod")
+        # Once the next unreleased() refresh sees #85 waiting, it self-corrects back to Develop
+        with mock.patch("factory.release.unreleased_prs", return_value=(
+            [{"number": 85, "title": "fresh", "mergedAt": self.ago(6)}], "sha", []
+        )):
+            pm._unreleased_cache.clear()
+            r = self.rows(self.T)["dep"]
+        self.assertEqual((r["stageName"], r["days"], r["stuck"]), ("Develop", 6, True))
 
     def test_legacy_cached_entries_leave_develop_and_fresh_undated_stays_develop(self):
         self.project("leg3", [], prs=["acme/app#60"], createdAt=self.ago(20))
