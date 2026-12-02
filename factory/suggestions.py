@@ -108,7 +108,8 @@ def _connect(autocommit: bool = False) -> sqlite3.Connection:
     conn = sqlite3.connect(db_path, timeout=10.0, isolation_level=None if autocommit else "")
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode=WAL")
+    with store.lock(".suggest-db.lock"):  # on a new file this switch fails at once if another connection is open: the timeout does not apply
+        conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")
     _init_db(conn)  # every statement is IF NOT EXISTS, so old databases gain new tables
     os.chmod(db_path, 0o600)

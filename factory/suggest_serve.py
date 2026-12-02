@@ -160,7 +160,8 @@ class SuggestHandler(BaseHTTPRequestHandler):
             if path in ("/suggest/idea", "/suggest/vote"):
                 return self._send_405("POST")
             return self._send_json(404, {"error": "not found"})
-        except Exception:
+        except Exception as e:
+            sys.stderr.write(f"suggest: {type(e).__name__}\n")  # the type only: a message could hold request text
             return self._send_json(500, {"error": "internal error"})
 
     do_HEAD = do_GET  # _send skips the body for HEAD
@@ -271,7 +272,8 @@ class SuggestHandler(BaseHTTPRequestHandler):
                 201,
                 {"id": idea_id, "product": product, "text": text_stripped, "status": "under-review", "public": public, "look": look},
             )
-        except Exception:
+        except Exception as e:
+            sys.stderr.write(f"suggest: {type(e).__name__}\n")  # the type only: a message could hold request text
             return self._send_json(500, {"error": "internal error"})
 
     def _handle_post_vote(self):
@@ -315,7 +317,8 @@ class SuggestHandler(BaseHTTPRequestHandler):
             if votes is None:
                 return self._send_json(429, {"error": "rate limit exceeded"})
             return self._send_json(200, {"idea_id": idea_id, "votes": votes, "on": on})
-        except Exception:
+        except Exception as e:
+            sys.stderr.write(f"suggest: {type(e).__name__}\n")  # the type only: a message could hold request text
             return self._send_json(500, {"error": "internal error"})
 
 
