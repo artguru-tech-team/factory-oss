@@ -263,6 +263,13 @@ async function runMain() {
     ok(!(await page.locator("#main").innerHTML()).includes("url(x)"), "invalid product colour is not put in a style");
     await page.unroute("**/api/changelog*");
 
+    // "All changes live" only right after a read; later the page says when it last looked
+    const none = await page.evaluate(() => {
+      const at = h => new Date(Date.parse(clData.generatedAt) - h * 3600000).toISOString();
+      return [clNoneWait(at(0.5)), clNoneWait(at(5)), clNoneWait("")];
+    });
+    ok(none[0] === "All changes live" && /^None waiting .+ at \d\d:\d\d$/.test(none[1]) && none[2] === "Waiting changes not read yet", `none-waiting wording: ${none.join(" | ")}`);
+
     // 8. Empty state (no releases yet)
     await page.goto(`${emptySrv.info.url}#/all/ship/changelog/timeline`, { waitUntil: "networkidle" });
     await page.waitForSelector(".empty-box");

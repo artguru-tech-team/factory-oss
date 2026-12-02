@@ -5287,6 +5287,12 @@ function clMatchesSearch(rel, item, q) {
   ].join(" ").toLowerCase();
   return hay.includes(q);
 }
+// what "nothing waits" may claim: the list of merged changes is read once or twice a day, not live
+function clNoneWait(readAt) {
+  if (!readAt) return "Waiting changes not read yet";
+  const ref = new Date((clData && clData.generatedAt) || Date.now()).getTime();
+  return ref - new Date(readAt).getTime() < 3600000 ? "All changes live" : `None waiting ${clTunisRelDayTime(readAt)}`;
+}
 function productSummaryData(prodId, releases) {
   const p = clProdMeta(prodId);
   const pRels = releases.filter(r => r.product === prodId);
@@ -5329,7 +5335,7 @@ function productSummaryData(prodId, releases) {
     goingPart = "On hold.";
   }
 
-  return { p, livePart, goingPart, kind, waitCount, onHold: Boolean(p.hold || cn.hold), cnError: cn.error || "" };
+  return { p, livePart, goingPart, kind, waitCount, onHold: Boolean(p.hold || cn.hold), cnError: cn.error || "", readAt: cn.readAt || "" };
 }
 function renderStatusStrip(releases) {
   const prods = clData.products || [];
@@ -5353,7 +5359,7 @@ function renderStatusStrip(releases) {
       ? `<button type="button" class="st-wait" data-cl-goto-coming="${esc(p.id)}" ${T("Open Coming next filtered to " + p.name + ".")}>${s.waitCount} ${s.waitCount === 1 ? "change waits" : "changes wait"}</button>`
       : s.cnError
       ? `<span class="fog" style="font-size:12.5px">Queue unreadable</span>`
-      : `<span class="fog" style="font-size:12.5px">All changes live</span>`;
+      : `<span class="fog" style="font-size:12.5px">${esc(clNoneWait(s.readAt))}</span>`;
     return `<div class="st-row ${rowCls}">
       <button type="button" class="st-prod" data-cl-prod="${esc(p.id)}" title="Filter timeline to ${esc(p.name)}">
         <span class="pdot" style="background:${esc(p.color)}"></span>
@@ -5726,7 +5732,7 @@ function renderComingNext() {
       : "";
 
     const emptyRow = items.length === 0
-      ? `<div style="padding:14px;font-size:12.5px;color:var(--fog)">${q ? "No waiting changes match this search." : "Nothing waiting — all merged changes are live."}</div>`
+      ? `<div style="padding:14px;font-size:12.5px;color:var(--fog)">${q ? "No waiting changes match this search." : esc(clNoneWait(cn.readAt)) + "."}</div>`
       : "";
 
     const holdUrl = clSafeUrl(cn.holdIssueUrl);
@@ -5928,7 +5934,7 @@ function viewHomeWhatsNew() {
       : "";
     const waitTxt = s.waitCount
       ? `<span class="fog" ${Tf("Merged PRs waiting for the next release.")}>${s.waitCount} wait</span>`
-      : `<span class="fog">${s.cnError ? "queue unreadable" : "all live"}</span>`;
+      : `<span class="fog">${s.cnError ? "queue unreadable" : esc(clNoneWait(s.readAt).toLowerCase())}</span>`;
     return `<div class="wn-prod-line">
       <span class="pdot" style="background:${esc(p.color)};margin-top:5px"></span>
       <span><b style="color:var(--paper);font-weight:510">${esc(p.name)}:</b> <span ${Tf("Latest shipped release and change count.")}>${esc(s.livePart)}</span> ${pill} ${s.goingPart ? `<span style="color:var(--paper)" ${Tf("Current rollout or rollback event.")}>${esc(s.goingPart)}</span> ` : ""}${waitTxt}</span>

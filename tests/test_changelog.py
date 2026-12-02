@@ -485,10 +485,12 @@ class ChangelogTest(unittest.TestCase):
             return real(prod, at=at, **kw)
         with mock.patch("factory.sources.gh_json", gh), mock.patch("factory.comms.changelog", side_effect=flaky) as ch:
             res = comms.sync_changelogs(now=now, max_calls=1)
-            self.assertEqual(len(res["stored"]), 1)  # the failure did not use the cap, the older one was stored
+            self.assertEqual((res["stored"], res["calls"]), ([], 1))  # the cap is a cap, failures included
             f = comms.comms()["changelog_failures"][bad_key]
             self.assertEqual(f["count"], 1)
             self.assertEqual(f["next_try"], store.iso(now + timedelta(hours=1)))
+            res = comms.sync_changelogs(now=now + timedelta(minutes=10), max_calls=1)
+            self.assertEqual(len(res["stored"]), 1)  # the failing one waits, so the older one gets its turn
             n = ch.call_count
             comms.sync_changelogs(now=now + timedelta(minutes=30), max_calls=5)
             self.assertEqual(ch.call_count, n)  # still backing off

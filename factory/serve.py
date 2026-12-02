@@ -1179,7 +1179,7 @@ def _wait_reason(rel: dict, prod: str, prod_name: str, p_cfg: dict, ps: dict, pi
     if dev_prs and reasons:
         return "; ".join(str(r) for r in reasons), False, None, ""
     if not dev_prs:
-        return "Nothing waiting — all merged changes are live.", False, None, ""
+        return "Nothing was waiting at the last check.", False, None, ""
     nxt = "11:00" if p_cfg.get("flow") == "factory" else "07:30"
     return f"Waiting for the next weekday release window ({nxt} Tunis).", False, None, ""
 
@@ -1463,7 +1463,8 @@ def changelog_data() -> dict:
             wait_why, is_hold, cn_err, hold_url = _wait_reason(rel, prod, meta["name"], p_cfg, ps, pipe, today_tunis, dev_prs)
             cn_items = [_build_item(p["number"], {"title": p.get("title") if isinstance(p.get("title"), str) else "", "mergedAt": p.get("mergedAt") if isinstance(p.get("mergedAt"), str) else None}, prod_repo)
                         for p in sorted(dev_prs, key=lambda x: x.get("mergedAt") if isinstance(x.get("mergedAt"), str) else "", reverse=True)]
-            coming_out[prod] = {"items": cn_items, "waitReason": wait_why, "hold": is_hold, "holdIssueUrl": hold_url, "error": cn_err}
+            coming_out[prod] = {"items": cn_items, "waitReason": wait_why, "hold": is_hold, "holdIssueUrl": hold_url, "error": cn_err,
+                                "readAt": ps.get("at") or snap.get("at")}  # merged PRs are read once or twice a day: the page says when
         except Exception as err:
             print(f"changelog: failed to build data for {prod}: {err}", file=sys.stderr)
             releases_out.append(_rel_entry(

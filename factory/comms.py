@@ -1325,8 +1325,6 @@ def sync_changelogs(
                 cleared_failures.append(key)
         except Exception as err:
             errors[key] = str(err)
-            if needs_gh:
-                calls -= 1  # a failing release does not use up the cap, older ones still get their turn
             prev = failures.get(key)
             prev_cnt = prev.get("count", 0) if isinstance(prev, dict) and type(prev.get("count")) is int and prev["count"] > 0 else 0
             cnt = prev_cnt + 1
