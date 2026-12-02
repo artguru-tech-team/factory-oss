@@ -229,7 +229,7 @@ elif len(argv) >= 2 and argv[0] == "api":
             "p-idle": autopilot.make_entry("t-idle", goal="Refresh v2 docs", enabled=False),
         },
     })
-    pm.set_auto(busy=6, cap=12)
+    pm.set_auto(busy=6, cap=12, by="owner")
 
     bin_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin", "factory"))
     subprocess.check_call([bin_path, "build"], env=env, stdout=subprocess.DEVNULL)

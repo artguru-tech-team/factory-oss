@@ -156,6 +156,30 @@ try {
     check(await page.locator('[data-ctrl-act="retry"]').isVisible(), `${w}: Retry button on error state`);
     check(await page.locator('[data-ctrl-act="toggle-pause-all"]').isDisabled(), `${w}: controls disabled on error state`);
 
+    // Level-blocked state: shows short why-blocked text in banner, empty reasons, agent row, and queue row
+    await page.evaluate(() => {
+      DATA.control = JSON.parse(JSON.stringify(window._ctrlOrig));
+      DATA.control.levels = { "send-agent": "ask", "relaunch-agent": "off", "prototype-ask": "allowed" };
+      DATA.control.emptyReasons = [
+        { project: "p-q1", kind: "level_blocked", action: "send-agent", level: "ask", why: "send-agent is Ask first" },
+      ];
+      if (DATA.control.agents.length) {
+        DATA.control.agents[0].relaunchBlocked = "relaunch-agent is Off";
+        DATA.control.agents[0].messageBlocked = "send-agent is Ask first";
+      }
+      if (DATA.control.queue.length) {
+        DATA.control.queue[0].next = false;
+        DATA.control.queue[0].levelBlocked = "send-agent is Ask first";
+      }
+      render();
+    });
+    t = await text();
+    check(await page.locator("[data-ctrl-levels-banner]").isVisible(), `${w}: levels banner shown when blocked`);
+    check(t.includes("send-agent: Ask first") && t.includes("relaunch-agent: Off"), `${w}: levels banner names blocked levels`);
+    check(t.includes("send-agent is Ask first") && t.includes("relaunch-agent is Off"), `${w}: row/queue/reason level-block text shown`);
+    const noOverflowLvl = await page.evaluate(() => document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth + 1);
+    check(noOverflowLvl, `${w}: no horizontal scroll with level-block notices`);
+
     if (shotsDir && w === 1280) {
       await page.evaluate(() => { DATA.control = JSON.parse(JSON.stringify(window._ctrlOrig)); render(); });
       await page.screenshot({ path: path.join(shotsDir, "control-build-full.png"), fullPage: true });

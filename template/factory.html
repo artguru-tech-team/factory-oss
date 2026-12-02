@@ -6568,6 +6568,22 @@ function viewControl(){
       </div>
     </div>`;
   }
+  const lv=c.levels||{};
+  const lvBlocked=Object.entries(lv).filter(([,v])=>v==="ask"||v==="off").map(([k,v])=>`${k}: ${v==="ask"?"Ask first":"Off"}`);
+  if(!errMsg&&lvBlocked.length){
+    banners+=`<div class="banner warn" role="status" data-ctrl-levels-banner>
+      <div class="ctrl-banner-main">
+        <span class="dot d-waiting" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Action levels limit auto/CLI actions</div>
+          <div class="ctrl-banner-sub">${esc(lvBlocked.join(" · "))}. Auto-fill and CLI wait or skip; your clicks on this page still run.</div>
+        </div>
+      </div>
+      <div class="ctrl-banner-acts">
+        <a class="btn sm" href="#/all/settings/policies/levels">Action levels</a>
+      </div>
+    </div>`;
+  }
   const outAccts=accounts.filter(a=>a.status==="out");
   const unvAccts=accounts.filter(a=>a.status==="unverified");
   if(!errMsg&&(outAccts.length||unvAccts.length)){
@@ -6763,7 +6779,7 @@ function viewControl(){
       </td>
       <td class="c-task">
         <div class="ttl" ${Tf("Current task title for this T3 session.")}>${esc(a.task||a.id)}</div>
-        <div class="meta">${kindBadge}${isStalled?`<span class="badge ctrl-stalled" ${Tf("Minutes elapsed since the last output from this thread.")}>Silent ${esc(silentTxt)}</span>`:""}${a.workersRunning?`<span class="badge" ${Tf("Active child subagents keeping this parent thread alive.")}>${a.workersRunning} child</span>`:""}</div>
+        <div class="meta">${kindBadge}${isStalled?`<span class="badge ctrl-stalled" ${Tf("Minutes elapsed since the last output from this thread.")}>Silent ${esc(silentTxt)}</span>`:""}${a.workersRunning?`<span class="badge" ${Tf("Active child subagents keeping this parent thread alive.")}>${a.workersRunning} child</span>`:""}${a.relaunchBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="relaunch" ${Tf("Action level blocks auto/CLI relaunch; your page clicks still run.")}>${esc(a.relaunchBlocked)}</span>`:""}${a.messageBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="message" ${Tf("Action level blocks CLI message; your page clicks still run.")}>${esc(a.messageBlocked)}</span>`:""}</div>
       </td>
       <td class="c-acct">
         <div class="acct" ${Tf("T3 account instance running this thread.")}>${esc(a.accountLabel||"unknown")}</div>
@@ -6832,6 +6848,7 @@ function viewControl(){
           <div class="ctrl-q-brief">
             <div ${Tf("Thread title that Fill now or Send will dispatch.")}>${esc(q.title)}</div>
             <div class="route" ${Tf("Best open quota route predicted by the dispatcher.")}>${q.routeHint?"Next route: "+esc(q.routeHint):"No open account route"}</div>
+            ${q.levelBlocked?`<div class="route"><span class="badge ctrl-paused" data-ctrl-lvl-block="queue" ${Tf("Action level blocks auto-fill and CLI; owner Send still runs.")}>${esc(q.levelBlocked)}</span></div>`:""}
           </div>
           <div class="ctrl-q-acts">
             <button class="btn xs" type="button" data-ctrl-act="q-up" data-idx="${idx}" ${idx===0||!mut||ctrlBusy?"disabled":""} aria-label="Move up" ${T(mut?"Move up in Fill queue.":"Actions disabled: "+disReason)}>↑</button>
