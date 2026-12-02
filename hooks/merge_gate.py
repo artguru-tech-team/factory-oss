@@ -17,6 +17,19 @@ CONTEXT = 'factory/review'
 REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
+# git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
+BASE_RE = re.compile(r'(?:^|[\s(\[,;|])base[:=]\s*(\S+)')
+
+
+def reviewed_base(desc):
+    """Return the base branch recorded in a factory/review status description, or None."""
+    if not isinstance(desc, str) or not desc:
+        return None
+    for m in BASE_RE.finditer(desc):
+        base = re.sub(r"[;,|)\]]$", "", m.group(1))
+        if base:
+            return base
+    return None
 
 
 def repo_flag(words, k):
@@ -140,12 +153,13 @@ def main():
         try:
             args = ['pr', 'view'] + ([pr] if pr else []) + (['-R', repo] if repo else [])
             # cwd matters when the repo or PR is implied by the current branch.
-            r = subprocess.run(['gh', *args, '--json', 'headRefOid,url'], capture_output=True,
+            r = subprocess.run(['gh', *args, '--json', 'headRefOid,url,baseRefName'], capture_output=True,
                                text=True, timeout=30, cwd=cwd)
             if r.returncode:
                 raise RuntimeError((r.stderr or r.stdout).strip()[:300])
             info = json.loads(r.stdout)
             sha, url = info['headRefOid'], info['url']
+            base = info.get('baseRefName') or ''
             full = re.match(r'https://github\.com/([^/]+/[^/]+)/pull/', url).group(1)
             # Full list, newest first; the combined endpoint keeps only the newest per context.
             st = json.loads(gh('api', f'repos/{full}/commits/{sha}/statuses?per_page=100'))
@@ -160,6 +174,11 @@ def main():
                         'Every PR gets the review loop in skills/factory-policies/SKILL.md; post '
                         f'{CONTEXT}=success on the exact head SHA when the loop is clean. A push after '
                         'the review needs a new round.')
+        rev_base = reviewed_base(newest.get('description'))
+        if rev_base and rev_base != base:
+            out('deny', f'Merge blocked: {url} head {sha[:8]} was reviewed against base {rev_base!r}, '
+                        f'but the PR now targets {base or "unknown"!r}. Re-run the review against '
+                        f'{base or "the new base"!r} and post {CONTEXT}=success again.')
     out()
 
 

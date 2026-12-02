@@ -1,4 +1,5 @@
 import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -8,7 +9,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, config, effort, feature, fixlane, quota, relay, release, review, sources, store, tokens
+from factory import cli, config, effort, feature, fixlane, merges, quota, relay, release, review, sources, store, tokens
 from tests.test_fixlane import NOW, FixLaneTestBase
 
 VALID_SHA = "a" * 40
@@ -535,6 +536,213 @@ class ReviewRoutingTest(unittest.TestCase):
         p = review.plan("acme/app#3", pr_data=pr)
         self.assertEqual(p["effective_tier"], "high")
         self.assertIn("base branch feat/stack: raised to high", p["why"])
+
+    def test_retargeted_pr_refuses_merge_until_re_reviewed(self):
+        # 1. merge-gate hook refuses a PR whose factory/review status recorded a different base
+        hook_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "hooks", "merge_gate.py")
+        spec = importlib.util.spec_from_file_location("merge_gate_followup", hook_path)
+        hook = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(hook)
+
+        pr_view = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({
+                "headRefOid": VALID_SHA,
+                "url": "https://github.com/acme/app/pull/12",
+                "baseRefName": "main",
+            }),
+            stderr="",
+        )
+        stale_status = mock.Mock(
+            returncode=0,
+            stdout=json.dumps([{
+                "context": "factory/review",
+                "state": "success",
+                "creator": {"login": "alice"},
+                "description": "base:feat/stack; review loop clean after 1 round",
+            }]),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(hook.subprocess, "run", side_effect=[pr_view, stale_status]):
+            stdin = io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}}))
+            stdout = io.StringIO()
+            with mock.patch("sys.stdin", stdin), mock.patch("sys.stdout", stdout), self.assertRaises(SystemExit):
+                hook.main()
+        decision = json.loads(stdout.getvalue())["hookSpecificOutput"]
+        self.assertEqual(decision["permissionDecision"], "deny")
+        self.assertIn("re-run the review", decision["permissionDecisionReason"].lower())
+
+        fresh_status = mock.Mock(
+            returncode=0,
+            stdout=json.dumps([{
+                "context": "factory/review",
+                "state": "success",
+                "creator": {"login": "alice"},
+                "description": "base:main; review loop clean after 1 round",
+            }]),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(hook.subprocess, "run", side_effect=[pr_view, fresh_status]):
+            stdin = io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}}))
+            stdout = io.StringIO()
+            with mock.patch("sys.stdin", stdin), mock.patch("sys.stdout", stdout), self.assertRaises(SystemExit):
+                hook.main()
+        self.assertEqual(stdout.getvalue(), "")
+
+        # 2. merges gate refuses too until re-reviewed against the current base
+        def _status_node(desc):
+            return {
+                "number": 12,
+                "title": "fix: stacked PR",
+                "state": "OPEN",
+                "isDraft": False,
+                "baseRefName": "main",
+                "headRefName": "feat/leaf",
+                "headRefOid": VALID_SHA,
+                "labels": {"nodes": []},
+                "commits": {"nodes": [{"commit": {
+                    "oid": VALID_SHA,
+                    "statusCheckRollup": {
+                        "state": "SUCCESS",
+                        "contexts": {"nodes": [{
+                            "__typename": "StatusContext",
+                            "context": "factory/review",
+                            "state": "SUCCESS",
+                            "description": desc,
+                            "creator": {"login": "alice"},
+                        }]},
+                    },
+                }}]},
+            }
+
+        ok, why = merges._check(merges._parse_pr(_status_node("base:feat/stack; clean: 0 nits")), False, "main", "acme/app")
+        self.assertFalse(ok)
+        self.assertIn("re-run the review", why.lower())
+        ok, why = merges._check(merges._parse_pr(_status_node("base:main; clean: 0 nits")), False, "main", "acme/app")
+        self.assertTrue(ok, why)
+
+        # 3. CI review workflow passes BASE_REF and records base:<ref> in the status description
+        wf_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".github", "workflows", "review.yml")
+        with open(wf_path, encoding="utf-8") as f:
+            wf_text = f.read()
+        self.assertIn("BASE_REF: ${{ github.event.pull_request.base.ref }}", wf_text)
+        self.assertIn("base:{base_ref}", wf_text)
+
+    def test_stacked_pr_reads_whole_stack_diff(self):
+        pr = dict(_pr(10, labels=["risk:low"], files=["docs/readme.md"]), baseRefName="feat/stack", changedFiles=1)
+        calls = []
+
+        def gh(*args):
+            calls.append(args)
+            if args[:2] == ("api", "graphql"):
+                return {
+                    "data": {
+                        "repository": {
+                            "defaultBranchRef": {"name": "main"},
+                            "pullRequest": {
+                                "closingIssuesReferences": {"totalCount": 0, "nodes": []},
+                                "commits": {"totalCount": 0, "nodes": []},
+                            },
+                        }
+                    }
+                }
+            if args[0] == "api" and "/compare/" in args[1]:
+                self.assertEqual(args[1], f"repos/acme/app/compare/main...{VALID_SHA}")
+                return {"files": [{"filename": "docs/readme.md"}, {"filename": "payouts/send.py"}]}
+            if args[0] == "api":
+                return [{"filename": "docs/readme.md"}]
+            return dict(pr)
+
+        with mock.patch.object(sources, "gh_json", side_effect=gh):
+            p = review.plan("acme/app#10")
+        self.assert_full_loop(p)
+        self.assertIn("money path: payouts/send.py", p["why"])
+        self.assertEqual(sum(1 for c in calls if c[0] == "api" and "/compare/" in c[1]), 1)
+
+        # Truncated compare (300 files) locks safely to money
+        def gh_truncated(*args):
+            if args[0] == "api" and "/compare/" in args[1]:
+                return {"files": [{"filename": f"src/{i}.py"} for i in range(300)]}
+            return gh(*args)
+
+        with mock.patch.object(sources, "gh_json", side_effect=gh_truncated):
+            p_trunc = review.plan("acme/app#10")
+        self.assert_full_loop(p_trunc)
+        self.assertIn("stack file list truncated at 300: full loop", p_trunc["why"])
+
+        # Targeting the repo's custom default branch does not run compare or raise to high
+        trunk_pr = dict(_pr(10, labels=["risk:low"], files=["docs/readme.md"]), baseRefName="trunk", changedFiles=1)
+        trunk_calls = []
+
+        def gh_trunk(*args):
+            trunk_calls.append(args)
+            if args[:2] == ("api", "graphql"):
+                return {
+                    "data": {
+                        "repository": {
+                            "defaultBranchRef": {"name": "trunk"},
+                            "pullRequest": {
+                                "closingIssuesReferences": {"totalCount": 0, "nodes": []},
+                                "commits": {"totalCount": 0, "nodes": []},
+                            },
+                        }
+                    }
+                }
+            if args[0] == "api":
+                return [{"filename": "docs/readme.md"}]
+            return dict(trunk_pr)
+
+        with mock.patch.object(sources, "gh_json", side_effect=gh_trunk):
+            p_trunk = review.plan("acme/app#10")
+        self.assertEqual(p_trunk["effective_tier"], "low")
+        self.assertFalse(any(c[0] == "api" and "/compare/" in c[1] for c in trunk_calls))
+
+    def test_closing_issue_in_commit_message_is_read(self):
+        pr = _pr(11, body="", labels=["risk:low"], files=["src/a.py"])
+        money_issue = {"labels": [{"name": "needs-human:money"}], "body": "", "comments": []}
+        low_issue = {"labels": [{"name": "risk:low"}], "body": "", "comments": [_brief("Kind: docs\nArea: docs")]}
+
+        def gh_commit(commit_msg, issue):
+            def call(*args):
+                if args[:2] == ("api", "graphql"):
+                    return {
+                        "data": {
+                            "repository": {
+                                "defaultBranchRef": {"name": "main"},
+                                "pullRequest": {
+                                    "closingIssuesReferences": {"totalCount": 0, "nodes": []},
+                                    "commits": {"totalCount": 1, "nodes": [{"commit": {"message": commit_msg}}]},
+                                },
+                            }
+                        }
+                    }
+                if args[0] == "api":
+                    return [{"filename": "src/a.py"}]
+                return dict(pr) if args[0] == "pr" else dict(issue)
+            return call
+
+        # "Closes #9" only in commit message locks PR to money
+        with mock.patch.object(sources, "gh_json", side_effect=gh_commit("feat: add retry\n\nCloses #9", money_issue)):
+            self.assert_full_loop(review.plan("acme/app#11"))
+
+        # Same keyword & trust rules as the body: same-repo untriaged PR lowers via commit Closes #9,
+        # while a fork PR's commit message cannot lower risk
+        untriaged = _pr(11, body="", files=["src/a.py"])
+        with mock.patch.object(sources, "gh_json", return_value=low_issue):
+            p_same = review.plan("acme/app#11", pr_data=dict(untriaged, commits=[
+                {"messageHeadline": "docs: clarify retry rule\n", "messageBody": ""},
+                {"messageHeadline": "fix: wrap long commit headline that splits right at…",
+                 "messageBody": "… Closes #9"},
+            ]))
+        self.assertEqual(p_same["effective_tier"], "low")
+
+        with mock.patch.object(sources, "gh_json", return_value=low_issue):
+            p_fork = review.plan("acme/app#11", pr_data=dict(
+                untriaged, isCrossRepository=True, commits=[{"message": "Fixes #9"}]
+            ))
+        self.assertEqual(p_fork["effective_tier"], "high")
 
     def test_cli_routing_plan_and_override(self):
         # routing list

@@ -5,6 +5,8 @@ import os
 import unittest
 from unittest import mock
 
+from factory import review_trust
+
 HOOK_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "hooks",
@@ -195,6 +197,45 @@ class MergeGateTest(unittest.TestCase):
         r = subprocess.run([sys.executable, "-I", HOOK_PATH], input="not json", capture_output=True, text=True)
         self.assertEqual(r.returncode, 0)
         self.assertEqual(json.loads(r.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_retargeted_base_denies_with_rerun_message(self):
+        sha = "ab" * 20
+        pr_view = mock.Mock(
+            returncode=0,
+            stdout=json.dumps({"headRefOid": sha, "url": "https://github.com/acme/app/pull/12", "baseRefName": "main"}),
+            stderr="",
+        )
+        stale = mock.Mock(
+            returncode=0,
+            stdout=json.dumps([
+                {"context": "factory/review", "state": "success", "creator": {"login": "alice"},
+                 "description": "base:feat/stack; clean: 0 nits"},
+            ]),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view, stale]):
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}})
+        hook_out = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook_out["permissionDecision"], "deny")
+        self.assertIn("re-run the review", hook_out["permissionDecisionReason"].lower())
+
+    def test_reviewed_base_matches_review_trust_and_skips_empty(self):
+        hook = load_merge_gate()
+        self.assertEqual(hook.BASE_RE.pattern, review_trust._BASE_DESC_RE.pattern)
+        cases = [
+            ("base:feat;part2; clean", "feat;part2"),
+            ("base:main; x", "main"),
+            ("clean (base=main)", "main"),
+            ("rebase: done", None),
+            ("base:; base:main", "main"),
+            ("", None),
+            (None, None),
+        ]
+        for desc, want in cases:
+            with self.subTest(desc=desc):
+                self.assertEqual(hook.reviewed_base(desc), want)
+                self.assertEqual(review_trust.reviewed_base(desc), want)
 
 
 if __name__ == "__main__":

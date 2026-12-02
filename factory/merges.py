@@ -57,6 +57,7 @@ _PR_FIELDS = """        number
                     ... on StatusContext {
                       context
                       state
+                      description
                       targetUrl
                       creator {
                         login
@@ -121,13 +122,14 @@ def _parse_pr(node: dict) -> dict:
                 "is_draft": bool(node.get("isDraft")), "head": head,
                 "base": node.get("baseRefName", ""), "head_ref": node.get("headRefName", ""),
                 "labels": [], "failing": 1, "pending": False, "review_state": None,
-                "review_creator": None, "review_target_url": None}
+                "review_description": "", "review_creator": None, "review_target_url": None}
 
     rollup = commit.get("statusCheckRollup") or {}
     contexts_nodes = (rollup.get("contexts") or {}).get("nodes") or []
     failing = 0
     pending = False
     review_state = None
+    review_description = ""
     review_creator = None
     review_target_url = None
     for ctx in contexts_nodes:
@@ -141,6 +143,7 @@ def _parse_pr(node: dict) -> dict:
             state = (ctx.get("state") or "").upper()
             if ctx.get("context") == "factory/review":
                 review_state = state
+                review_description = ctx.get("description") or ""
                 review_creator = ((ctx.get("creator") or {}).get("login") or "").strip() or None
                 review_target_url = ctx.get("targetUrl")
             if state in ("FAILURE", "ERROR"):
@@ -167,6 +170,7 @@ def _parse_pr(node: dict) -> dict:
         "failing": failing,
         "pending": pending,
         "review_state": review_state,
+        "review_description": review_description,
         "review_creator": review_creator,
         "review_target_url": review_target_url,
     }
@@ -193,6 +197,8 @@ def _check(pr: dict, held: bool, base: str, repo: str = "") -> tuple[bool, str]:
         return False, "checks still running"
     if pr["review_state"] != "SUCCESS":
         return False, f"factory/review is {pr['review_state'] or 'missing'}, needs SUCCESS"
+    if why := review_trust.base_mismatch_reason(pr.get("review_description"), pr.get("base")):
+        return False, why
     if repo and config.review_creators(repo) is not None:
         if not review_trust.ci_review_ok(
             repo, pr.get("number"), pr.get("head"), pr.get("review_creator"), pr.get("review_target_url")
