@@ -580,13 +580,13 @@ ROUTING_CACHE = "review-routing-cache.json"
 ROUTING_TTL = 6 * 3600  # a linked issue's labels change without touching the PR's updatedAt
 
 
-def routing_pr(p, stale=False):
+def routing_pr(p):
     """The page's slice of one review.plan(): what the Review routing rows draw and the override drawer edits."""
     return {"risk": p["triage_risk"], "tier": p["effective_tier"], "fallback": p["unknown_fallback"],
             "locked": p["money_locked"], "ghError": p["gh_error"], "overridden": p["overridden"],
             "override": p["override"], "blocked": p["override_blocked"], "why": p["why"], "rounds": p["rounds"],
             "lenses": [{"lens": s["lens"], "model": s["model"]} for s in p["lenses"]],
-            "skipped": p["skipped_lenses"], "secForced": p["security_forced"], "stale": stale}
+            "skipped": p["skipped_lenses"], "secForced": p["security_forced"]}
 
 
 def _slim(args, resp):
@@ -613,19 +613,9 @@ def _fetch_plan(repo, number):
     return review.plan(f"{repo}#{number}", gh_json=gh), calls
 
 
-def _entry_at(entry):
-    at = entry.get("at")
-    return at if isinstance(at, (int, float)) and type(at) is not bool else None
-
-
 def _entry_fresh(entry, now):
-    at = _entry_at(entry)
-    return at is not None and now - at < ROUTING_TTL
-
-
-def _entry_sha(entry):
-    key = entry.get("key")
-    return key[0] if isinstance(key, list) and key and isinstance(key[0], str) else None
+    at = entry.get("at")
+    return type(at) in (int, float) and 0 <= now - at < ROUTING_TTL  # a time in the future is not fresh
 
 
 def _read_routing_cache():
@@ -640,90 +630,32 @@ def _read_routing_cache():
 
 
 def _routing_plan(row, entry, now):
-    """(plan, cache entry) of one listed PR. The entry is reused while fresh, non-stale, and matching
-    head and updatedAt; on a refetch failure it is kept (marked stale) only if within TTL and matching
-    the PR's current head SHA, otherwise the locked live failure plan is returned."""
+    """(plan, cache entry) of one listed PR. The entry is reused while fresh and for the same head and
+    updatedAt. A failed read shows the locked plan, as the review loop would use, and keeps no entry."""
     repo, number = row["repo"], row["number"]
-    head = row.get("headRefOid")
-    key = [head, row.get("updatedAt")]
-    if entry and not entry.get("stale") and entry.get("key") == key and None not in key and _entry_fresh(entry, now):
+    key = [row.get("headRefOid"), row.get("updatedAt")]
+    if entry and entry.get("key") == key and None not in key and _entry_fresh(entry, now):
         p = _replay_plan(repo, number, entry["calls"])
         if not p["gh_error"]:
             return p, entry
     p, calls = _fetch_plan(repo, number)
-    if not p["gh_error"]:
-        return p, {"key": key, "at": now, "calls": calls, "stale": False}
-    if entry and _entry_fresh(entry, now) and head and _entry_sha(entry) == head:
-        old = _replay_plan(repo, number, entry["calls"])
-        if not old["gh_error"]:
-            return old, {**entry, "stale": True}
-    return p, None  # nothing good to keep: the locked plan shows, as it must
+    return p, None if p["gh_error"] else {"key": key, "at": now, "calls": calls}
 
 
 def cached_plans():
-    """{"owner/repo#N": routing_pr} for every PR in the cache, recomputed with no gh: what the endpoint
-    returns after a routing table or override edit."""
-    out = {}
+    """{"owner/repo#N": routing_pr} for every fresh PR in the cache, recomputed with no gh: what the
+    endpoint returns after a routing table or override edit. Display only: the review loop reads live."""
+    out, now = {}, time.time()
     for k, e in _read_routing_cache().items():
         repo, _, number = k.rpartition("#")
-        if repo and number.isdigit() and int(number) >= 1:
-            out[k] = routing_pr(_replay_plan(repo, int(number), e["calls"]), bool(e.get("stale", False)))
+        if release._REPO_RE.fullmatch(repo) and number.isdigit() and int(number) >= 1 and _entry_fresh(e, now):
+            out[k] = routing_pr(_replay_plan(repo, int(number), e["calls"]))
     return out
 
 
-def _pick_cached_plan(entries, number, exact_key):
-    """Replay valid cached entries and return (entry, plan) for the newest; stricter tier on ties."""
-    replayed = []
-    for k, e in entries:
-        p = _replay_plan(k.rpartition("#")[0], number, e["calls"])
-        if not p["gh_error"]:
-            replayed.append((k, e, p))
-    if not replayed:
-        return None
-    replayed.sort(
-        key=lambda item: (
-            _entry_at(item[1]),
-            review.TIER_RANK.get(item[2]["effective_tier"], -1),
-            item[0] == exact_key,
-        ),
-        reverse=True,
-    )
-    _, e, p = replayed[0]
-    return e, p
-
-
 def plan_for(repo, number):
-    """routing_pr of one PR from the cache when fresh (newest non-stale, stricter tier on ties),
-    else live; on a live gh failure, reuse a cached plan only if within TTL and for the PR's
-    current head SHA, otherwise return the strictest (money-locked) live plan."""
-    cache = _read_routing_cache()
-    exact_key = f"{repo}#{number}"
-    want = exact_key.lower()
-    hits = [(k, e) for k, e in cache.items() if k.lower() == want]
-    now = time.time()
-
-    fresh = _pick_cached_plan(
-        [(k, e) for k, e in hits if not e.get("stale", False) and _entry_fresh(e, now)],
-        number,
-        exact_key,
-    )
-    if fresh:
-        return routing_pr(fresh[1], False)
-
-    live = review.plan(exact_key)
-    if not live["gh_error"]:
-        return routing_pr(live)
-
-    cur_sha = live.get("sha")
-    if cur_sha:
-        fallback = _pick_cached_plan(
-            [(k, e) for k, e in hits if _entry_fresh(e, now) and _entry_sha(e) == cur_sha],
-            number,
-            exact_key,
-        )
-        if fallback:
-            return routing_pr(fallback[1], True)
-    return routing_pr(live)
+    """routing_pr of one PR, read live, as the review loop does."""
+    return routing_pr(review.plan(f"{repo}#{number}"))
 
 
 def review_routing_data(products, warnings):
@@ -775,8 +707,8 @@ def review_routing_data(products, warnings):
             store.write(ROUTING_CACHE, keep)
     out["prs"] = [{"repo": r["repo"], "number": r["number"], "title": r.get("title") or "", "url": r.get("url"),
                    "draft": bool(r.get("isDraft")), "sha": r.get("headRefOid") or p["sha"],
-                   **routing_pr(p, bool(e and e.get("stale")))}
-                  for r, (p, e) in zip(rows, done)]
+                   **routing_pr(p)}
+                  for r, (p, _) in zip(rows, done)]
     return out
 
 

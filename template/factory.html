@@ -9459,7 +9459,6 @@ function rrPr(p){
   if(p.fallback)tags.push(`<span class="rr-tag warn" ${Tf("No triage yet: the High plan runs until triage or an override says otherwise.")}>Unknown risk: High plan</span>`);
   if(p.locked)tags.push(`<span class="rr-tag lock" ${Tf("Money lock: every lens runs, for at least the minimum rounds.")}>Locked · full loop</span>`);
   if(p.overridden)tags.push(`<span class="rr-tag ovr" ${Tf("This PR follows an override you set, not its triage risk.")}>Overridden → ${esc(tl)}</span>`);
-  if(p.stale)tags.push(`<span class="rr-tag warn" ${Tf("GitHub could not be read at the last build, so this is the last good plan, recomputed from the saved table and overrides.")}>Last good plan</span>`);
   const why=p.why.slice(0,4).map(w=>`<span class="rr-tag ${rrTone(w)}">${esc(w)}</span>`).join("")+(p.why.length>4?`<span class="rr-tag" ${Tf(p.why.slice(4).join("; "))}>+${p.why.length-4} more</span>`:"");
   const chips=p.lenses.map(s=>`<span class="rr-chip">${esc(RR_LENS[s.lens][0])} <span class="mono fog">${esc(s.model)}</span></span>`).join("");
   const origin=p.overridden?"override":p.fallback?"High table":tl+" table";
