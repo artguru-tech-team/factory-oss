@@ -1052,7 +1052,8 @@ def _format_queue_lines(q: dict) -> list[str]:
                 title_str = f": {ag.get('title', '')}" if ag.get("title") else ""
                 lines.append(f"  - {ag['repo_pr']} ({ag['job']}){title_str}")
             else:
-                lines.append(f"  - {ag['job']}")
+                reason = " ".join(str(ag.get("reason") or "").split())
+                lines.append(f"  - {ag['job']}: {reason}" if reason else f"  - {ag['job']}")
     else:
         lines.append("  (none)")
 

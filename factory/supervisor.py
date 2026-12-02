@@ -664,7 +664,32 @@ def check_relay(ctx):
     return out
 
 
-CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
+def check_develop_ci(ctx):
+    """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red."""
+    rel, now, out = ctx["release"], ctx["now"], []
+    qroot = rel.get("queue") or {}
+    for prod, cfg in sorted((rel.get("products") or {}).items()):
+        ps = (qroot.get("products") or {}).get(prod)
+        if not isinstance(cfg, dict) or cfg.get("mode") != "live" or not isinstance(ps, dict) or ps.get("error"):
+            continue
+        bci, tr = ps.get("base_ci") or {}, ps.get("train") or {}
+        if (bci.get("state") or tr.get("ci_state") or ("red" if tr.get("blocked") and tr.get("develop_agent") else None)) != "red":
+            continue
+        branch = queue._clean_gh_text(bci.get("branch") or queue.wanted_base(cfg), 80)
+        since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at") or qroot.get("at"))
+        red_24h = bool(since_dt and (now - since_dt) > timedelta(hours=24))
+        nothing = [e for e in (rel.get("queue_log") or []) if isinstance(e, dict) and e.get("product") == prod and e.get("repo_pr") == f"{prod}:develop-fix"
+                   and re.search(r"\bnothing\s+to\s+fix\b", str(e.get("note") or ""), re.I) and (eat := _parse(e.get("at")))
+                   and (eat >= since_dt if since_dt else (now - eat) <= timedelta(days=7)) and (snap_dt is None or snap_dt >= eat)]
+        if red_24h or nothing:
+            why = ([f"{branch} CI red >24h"] if red_24h else []) + ([f"develop-fix reported '{queue._clean_gh_text(nothing[-1].get('note'), 80)}'"] if nothing else [])
+            reason = queue._clean_gh_text(bci.get("reason") or tr.get("reason") or f"{branch} CI is red", 200)
+            out.append(finding(f"{prod}:develop-red", "crit", f"{prod}: {branch} CI stuck red",
+                               f"{'; '.join(why)}. {reason}", {"kind": "escalate", "project": cfg.get("project") or None}))
+    return out
+
+
+CHECKS = (("release", check_release), ("develop_ci", check_develop_ci), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
           ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage),
           ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions),
           ("budgets", check_budgets), ("relay", check_relay))

@@ -761,6 +761,22 @@ class MergesTest(unittest.TestCase):
         self.assertNotIn("evil.example", item["context"])
         self.assertIn("[url]", item["context"])
 
+    def test_wanted_base_across_all_flows_replaces_batch_base(self):
+        from factory import queue
+        self.assertFalse(hasattr(merges, "_batch_base"))
+        for flow, base, expected in [
+            ("factory", None, "main"),
+            ("factory", "", "main"),
+            ("factory", "trunk", "trunk"),
+            ("pr", None, "develop"),
+            ("pr", "", "develop"),
+            ("pr", "main", "main"),
+            ("release-branch", None, "develop"),
+            ("release-branch", "main", "main"),
+        ]:
+            prod = {"flow": flow} if base is None else {"flow": flow, "base": base}
+            self.assertEqual(queue.wanted_base(prod), expected, prod)
+
 
 if __name__ == "__main__":
     unittest.main()

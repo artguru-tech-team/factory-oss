@@ -960,6 +960,7 @@ def queue_data():
             "repo": p.get("repo"),
             "flow": p.get("flow"),
             "mode": p.get("mode"),
+            "base": queue.wanted_base(p),
         }
     snap["product_configs"] = prods_cfg
 
