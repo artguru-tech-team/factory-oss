@@ -452,15 +452,18 @@ def _empty_stats():
 
 
 def _file_mtime(path, with_wal=False):
-    if not path or not os.path.exists(path):
+    if not path:
         return None
     try:
         mtime = os.path.getmtime(path)
-        if with_wal and os.path.exists(path + "-wal"):
-            mtime = max(mtime, os.path.getmtime(path + "-wal"))
-        return mtime
     except OSError:
         return None
+    if with_wal:
+        try:
+            mtime = max(mtime, os.path.getmtime(path + "-wal"))
+        except OSError:
+            pass
+    return mtime
 
 
 def _cache_is_valid(cached, t3_mtime, usage_mtime, now_ts):
@@ -680,10 +683,12 @@ def estimate(plan, _stats=None, now=None):
     step_bases = set()
 
     for lens, model in steps:
-        role = "simplifier" if lens == SIMPLIFY_LENS else "reviewer"
-        per_usd, per_mins, step_basis = _model_estimate(model, stats, role=role)
+        is_simplify = lens == SIMPLIFY_LENS
+        per_usd, per_mins, step_basis = _model_estimate(
+            model, stats, role="simplifier" if is_simplify else "reviewer"
+        )
         step_bases.add(step_basis)
-        if lens == SIMPLIFY_LENS:
+        if is_simplify:
             total_usd += per_usd
             simplify_mins = per_mins
         else:
@@ -734,14 +739,8 @@ def routing_summary(now=None):
     return data, format_routing_table(table, baseline=baseline, estimates=estimates)
 
 
-def format_routing_table(table, baseline=None, estimates=None):
+def format_routing_table(table, baseline, estimates):
     """Format the routing table with per-tier estimates and uniform-loop baseline for CLI output."""
-    stats = _load_review_session_stats() if (estimates is None or baseline is None) else None
-    if estimates is None:
-        estimates = {tier: estimate(table[tier], _stats=stats) for tier in TIERS}
-    if baseline is None:
-        baseline = uniform_baseline(_stats=stats)
-
     lines = []
     for tier in TIERS:
         cfg = table[tier]

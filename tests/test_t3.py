@@ -297,6 +297,69 @@ class T3Test(unittest.TestCase):
         self.assertIsNone(t3.utc_ts("not-a-timestamp"))
         self.assertEqual(t3.utc_ts("2026-10-27T13:00:00").tzinfo, timezone.utc)
 
+    def test_load_projections_dedups_duplicate_native_id_in_same_thread(self):
+        fixture(self.db)
+        with sqlite3.connect(self.db) as raw:
+            for _ in range(2):
+                raw.execute(
+                    "insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                    ("orch", "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": "sess-dup"}})),
+                )
+        con = t3.connect(self.db)
+        try:
+            proj = t3.load_projections(con, include_gone=True, with_runs=False)
+            self.assertEqual(proj["native_by_tid"]["orch"], ["sess-1", "sess-dup"])
+            self.assertEqual(proj["tid_by_native"]["sess-dup"], "orch")
+            rows, sessions = t3.agents(PRODUCTS, PROJECTS, NOW, con)
+            orch_hc = next(r["hc"] for r in rows if r["thread"] == "orch")
+            self.assertEqual(sessions[orch_hc], ["sess-1", "sess-dup"])
+        finally:
+            con.close()
+
+    def test_load_projections_one_owner_when_two_threads_share_native_id_both_orders(self):
+        for idx, order in enumerate((("orch", "thread:delegated-task:a"), ("thread:delegated-task:a", "orch"))):
+            db = os.path.join(self.tmp.name, f"shared-{idx}.sqlite")
+            fixture(db)
+            with sqlite3.connect(db) as raw:
+                for tid in order:
+                    raw.execute(
+                        "insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                        (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": "shared-sess"}})),
+                    )
+                # Two same-role threads sharing a native id: older created_at owns it regardless of insert order
+                raw.execute(
+                    "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("t-older", "p1", "Older", "2026-10-27T10:00:00Z", "2026-10-27T10:00:00Z", None, None, "{}"),
+                )
+                raw.execute(
+                    "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("t-newer", "p1", "Newer", "2026-10-27T11:00:00Z", "2026-10-27T11:00:00Z", None, None, "{}"),
+                )
+                same_role_order = ("t-older", "t-newer") if idx == 0 else ("t-newer", "t-older")
+                for tid in same_role_order:
+                    raw.execute(
+                        "insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                        (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": "shared-peer"}})),
+                    )
+            con = t3.connect(db)
+            try:
+                proj = t3.load_projections(con, include_gone=True, with_runs=False)
+                self.assertEqual(proj["tid_by_native"]["shared-sess"], "orch")
+                self.assertEqual(proj["native_by_tid"]["orch"], ["sess-1", "shared-sess"])
+                self.assertNotIn("shared-sess", proj["native_by_tid"].get("thread:delegated-task:a", ()))
+                self.assertEqual(proj["tid_by_native"]["shared-peer"], "t-older")
+                self.assertEqual(proj["native_by_tid"]["t-older"], ["shared-peer"])
+                self.assertNotIn("shared-peer", proj["native_by_tid"].get("t-newer", ()))
+
+                mapped, hcs = t3.thread_attribution_map(con, PRODUCTS, PROJECTS)
+                self.assertEqual(mapped["shared-sess"]["thread"], "orch")
+                self.assertEqual(mapped["shared-peer"]["thread"], "t-older")
+                _, sessions = t3.agents(PRODUCTS, PROJECTS, NOW, con)
+                self.assertIn("shared-sess", sessions[hcs["orch"]])
+                self.assertNotIn("shared-sess", sessions[hcs["thread:delegated-task:a"]])
+            finally:
+                con.close()
+
     def test_closed_threads(self):
         fixture(self.db)
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.db}):

@@ -211,8 +211,14 @@ def load_projections(con, include_gone=False, with_runs=True):
     """Load threads and the orchestration projection tables in one pass."""
     roots, threads = load_threads(con, include_gone=include_gone)
     native_by_tid, tid_by_native, pt_driver, native_driver, native_seen = {}, {}, {}, {}, {}
-    for tid, driver, payload in con.execute(
-            "select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"):
+    pt_rows = con.execute(
+        "select p.thread_id, p.driver, p.payload_json, t.created_at, p.rowid "
+        "from orchestration_v2_projection_provider_threads p "
+        "left join orchestration_v2_projection_threads t on t.thread_id = p.thread_id"
+    ).fetchall()
+    # Deterministic ownership when threads share a nativeId: parent/top-level role first, then oldest thread, then rowid.
+    pt_rows.sort(key=lambda r: (role_of(r[0] or "")[0], r[3] is None, r[3] or "", r[0] or "", r[4]))
+    for tid, driver, payload, _, _ in pt_rows:
         pt_driver.setdefault(tid, driver)
         session = _json_dict(payload)
         ref = session.get("nativeThreadRef")
@@ -222,9 +228,8 @@ def load_projections(con, include_gone=False, with_runs=True):
             seen = session.get("updatedAt") or session.get("createdAt") or ""
             if isinstance(seen, str):
                 native_seen[nid] = max(native_seen.get(nid, ""), seen)
-            if nid not in native_by_tid.get(tid, ()):  # a duplicate row must not double-count
+            if nid not in native_by_tid.get(tid, ()) and tid_by_native.setdefault(nid, tid) == tid:
                 native_by_tid.setdefault(tid, []).append(nid)
-                tid_by_native.setdefault(nid, tid)
 
     session_model, ps_driver = {}, {}
     for tid, model, driver, _ in con.execute(
