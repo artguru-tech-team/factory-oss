@@ -2,6 +2,7 @@
 import json
 import os
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -19,6 +20,15 @@ class TestSuggestionsStore(unittest.TestCase):
         self.env.start()
         config.set_value("office.publicProducts", json.dumps(["acme", "other"]), as_json=True)
 
+
+    def test_one_connection_at_a_time_switches_a_new_database_to_wal(self):
+        done = threading.Event()
+        t = threading.Thread(target=lambda: (suggestions._connect().close(), done.set()))
+        with store.lock(".suggest-db.lock"):
+            t.start()
+            self.assertFalse(done.wait(0.3))
+        self.assertTrue(done.wait(10))
+        t.join()
 
     def test_salt_is_stable_and_never_silently_replaced(self):
         first = suggestions.suggest_salt()
