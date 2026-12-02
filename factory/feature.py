@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from . import budget, config, review, review_trust, runner, sources, store
+from . import budget, config, levels, review, review_trust, runner, sources, store
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -375,8 +375,22 @@ def _file_merge_ask(rec):
     )
 
 
-def create(idea, repo, project, now=None):
-    """Create a feature record at stage 1 (proto) and launch the prototyper."""
+def _blocked(rec, who, now):
+    """After the level gate: the monthly spend cap stops a PM step (the message), but an approved ask (who "owner")
+    passes it with the warning on stderr."""
+    msg = _check_budget(rec.get("product"), now=now, allow_over=who == "owner")
+    return None if who == "owner" else msg
+
+
+def _launching(rec, key, title, context, now_dt=None, by="pm"):
+    """The send-agent gate around a pipeline step that starts or messages an agent. key names the step, so one
+    approval never covers a later revision or head."""
+    return levels.gate("send-agent", f"feature:{rec['id']}:{key}", product=rec.get("product"), project=rec.get("project"),
+                       title=title, context=context, now=now_dt, by=by)
+
+
+def create(idea, repo, project, now=None, by="pm"):
+    """Create a feature record at stage 1 (proto) and launch the prototyper. Gated as send-agent unless by="owner"."""
     clean_idea = (idea or "").strip()
     if not clean_idea:
         raise FactoryError("idea is empty")
@@ -386,34 +400,35 @@ def create(idea, repo, project, now=None):
     if hidden := store.why_hidden(proj):
         raise FactoryError(f"project {project!r} is hidden ({hidden})")
     product = proj["product"]
-
-    fid = _next_id()
-    now_iso = store.iso(now) if now else store.now_iso()
-    rec = {
-        "id": fid,
-        "idea": clean_idea,
-        "repo": repo,
-        "project": project,
-        "product": product,
-        "at": 1,
-        "cur": "run",
-        "run_id": None,
-        "proto_id": None,
-        "pr": None,
-        "merged": False,
-        "release": None,
-        "ask_id": None,
-        "rev": 0,
-        "msg": None,
-        "snooze_until": None,
-        "born": now_iso,
-        "since": now_iso,
-        "history": [{"at": now_iso, "event": "created", "stage": "idea"}],
-        "own": {},
-        "took": {"idea": 0},
-    }
-    warn = _check_budget(product, now=now, allow_over=True)
-    run_id = _launch(_proto_brief(rec), f"feature {fid}: prototype", fid)
+    with levels.gate("send-agent", f"feature-create:{project}:{_idea_short(clean_idea)}", product=product, project=project,
+                     title=f"Launch prototyper for {_idea_short(clean_idea)}", context=clean_idea, now=now, by=by):
+        fid = _next_id()
+        now_iso = store.iso(now) if now else store.now_iso()
+        rec = {
+            "id": fid,
+            "idea": clean_idea,
+            "repo": repo,
+            "project": project,
+            "product": product,
+            "at": 1,
+            "cur": "run",
+            "run_id": None,
+            "proto_id": None,
+            "pr": None,
+            "merged": False,
+            "release": None,
+            "ask_id": None,
+            "rev": 0,
+            "msg": None,
+            "snooze_until": None,
+            "born": now_iso,
+            "since": now_iso,
+            "history": [{"at": now_iso, "event": "created", "stage": "idea"}],
+            "own": {},
+            "took": {"idea": 0},
+        }
+        warn = _check_budget(product, now=now, allow_over=True)  # after the level gate
+        run_id = _launch(_proto_brief(rec), f"feature {fid}: prototype", fid)
     rec["run_id"] = run_id
     rec["history"].append({"at": now_iso, "event": f"launched prototyper ({run_id})", "stage": "proto"})
     _write_feature(rec)
@@ -500,7 +515,7 @@ def _fail(fid, stage, msg, now_iso, **fields):
     return _advance_result(rec, "failed", msg)
 
 
-def _advance_proto(rec, now_dt, now_iso):
+def _advance_proto(rec, now_dt, now_iso, by="pm"):
     fid = rec["id"]
     expected_proto_id = store.slug(f"{rec['product']} {fid} {_idea_short(rec['idea'])}")
     proto = store.find_proto(store.protos(), expected_proto_id)
@@ -530,7 +545,7 @@ def _advance_proto(rec, now_dt, now_iso):
     return _advance_result(rec, "none", f"proto {st}")
 
 
-def _advance_validated(rec, now_dt, now_iso):
+def _advance_validated(rec, now_dt, now_iso, by="pm"):
     fid = rec["id"]
     proto = store.find_proto(store.protos(), rec.get("proto_id"))
     if not proto or not proto.get("versions"):
@@ -538,13 +553,13 @@ def _advance_validated(rec, now_dt, now_iso):
     latest = max(proto["versions"], key=lambda v: v.get("v", 0))
     status = latest.get("status")
 
-    if status in ("validated", "sent-back"):
-        if (blocked := _check_budget(rec.get("product"), now=now_dt)):
-            return _advance_result(rec, "none", blocked)
-
     if status == "validated":
+        with _launching(rec, f"build:v{latest.get('v')}", f"Launch builder for feature {fid}",
+                        f"Prototype {rec.get('proto_id')} is validated; ready to build on {rec['repo']}.", now_dt, by) as who:
+            if (blocked := _blocked(rec, who, now_dt)):
+                return _advance_result(rec, "none", blocked)
+            new_run_id = _launch(_build_brief(rec), f"feature {fid}: build", fid)
         _resolve_if_open(rec.get("ask_id"))
-        new_run_id = _launch(_build_brief(rec), f"feature {fid}: build", fid)
         updated = _move(
             fid, now_dt, now_iso,
             f"prototype validated; launched builder ({new_run_id})", "built",
@@ -555,27 +570,31 @@ def _advance_validated(rec, now_dt, now_iso):
         return _advance_result(updated, "advanced", f"validated; launched builder ({new_run_id})")
 
     if status == "sent-back":
-        _resolve_if_open(rec.get("ask_id"))
         reason = latest.get("sent_back_reason") or latest.get("note") or "changes requested"
         new_rev = (rec.get("rev") or 0) + 1
-        r = runner.get()
-        run_id = rec.get("run_id")
-        st = r.status(run_id) if run_id else "running"
-        if st != "running":
-            msg = (
-                f"Prototype {rec['proto_id']} was sent back (rev {new_rev}): {reason}\n"
-                f"Update the prototype and register the new version with:\n"
-                f'factory proto add --product {rec["product"]} --feature "{fid} {_idea_short(rec["idea"])}" '
-                f'--file <path> --look-at "<what to check>"\nThen stop.'
-            )
-            r.send(run_id, msg)
-            new_run_id = run_id
-        else:
-            new_run_id = _launch(
-                _proto_brief({**rec, "rev": new_rev}, reason=reason),
-                f"feature {fid}: prototype rev {new_rev}",
-                fid,
-            )
+        with _launching(rec, f"proto-rev:{new_rev}", f"Relaunch prototyper for feature {fid}",
+                        f"Prototype {rec.get('proto_id')} sent back (rev {new_rev}): {reason}", now_dt, by) as who:
+            if (blocked := _blocked(rec, who, now_dt)):
+                return _advance_result(rec, "none", blocked)
+            r = runner.get()
+            run_id = rec.get("run_id")
+            st = r.status(run_id) if run_id else "running"
+            if st != "running":
+                msg = (
+                    f"Prototype {rec['proto_id']} was sent back (rev {new_rev}): {reason}\n"
+                    f"Update the prototype and register the new version with:\n"
+                    f'factory proto add --product {rec["product"]} --feature "{fid} {_idea_short(rec["idea"])}" '
+                    f'--file <path> --look-at "<what to check>"\nThen stop.'
+                )
+                r.send(run_id, msg)
+                new_run_id = run_id
+            else:
+                new_run_id = _launch(
+                    _proto_brief({**rec, "rev": new_rev}, reason=reason),
+                    f"feature {fid}: prototype rev {new_rev}",
+                    fid,
+                )
+        _resolve_if_open(rec.get("ask_id"))
 
         updated = _move(
             fid, now_dt, now_iso,
@@ -615,8 +634,8 @@ def _open_feature_pr(rec):
     return int(prs[0]["number"]) if prs else None
 
 
-def _launch_review(rec, pr_num, now_dt, now_iso, event, builder_note="", check_budget=True):
-    if check_budget and (blocked := _check_budget(rec.get("product"), now=now_dt)):
+def _launch_review(rec, pr_num, now_dt, now_iso, event, builder_note="", who="pm", check_budget=True):
+    if check_budget and (blocked := _blocked(rec, who, now_dt)):
         return _advance_result(rec, "none", blocked)
     new_run_id = _launch(_review_brief({**rec, "pr": pr_num}, builder_note), f"feature {rec['id']}: review", rec["id"])
     updated = _move(
@@ -632,7 +651,7 @@ def _stopped(st):
     return st in ("done", "failed") or (st == "waiting" and not getattr(runner.get(), "answerable", False))
 
 
-def _advance_built(rec, now_dt, now_iso):
+def _advance_built(rec, now_dt, now_iso, by="pm"):
     fid = rec["id"]
     st = runner.get().status(rec["run_id"])
     if not _stopped(st):  # running, or waiting on an answer in T3
@@ -641,14 +660,17 @@ def _advance_built(rec, now_dt, now_iso):
     pr_num = _open_feature_pr(rec)
     if not pr_num:
         return _fail(fid, "built", f"builder {st} with no open PR on factory/feat/{fid}", now_iso)
-    if st == "done":
-        return _launch_review(rec, pr_num, now_dt, now_iso, f"PR #{pr_num} opened")
-    note = (f"\nThe builder run ended {st} after opening the PR: check the PR implements all of prototype "
-            f"{rec.get('proto_id') or ''} (`factory proto show`) before calling it clean.")
-    return _launch_review(rec, pr_num, now_dt, now_iso, f"PR #{pr_num} open, builder run {st}", note)
+    event, note = f"PR #{pr_num} opened", ""
+    if st != "done":
+        event = f"PR #{pr_num} open, builder run {st}"
+        note = (f"\nThe builder run ended {st} after opening the PR: check the PR implements all of prototype "
+                f"{rec.get('proto_id') or ''} (`factory proto show`) before calling it clean.")
+    with _launching(rec, f"review:{pr_num}", f"Launch reviewer for feature {fid} PR #{pr_num}",
+                    f"PR #{pr_num} on {rec['repo']} is open and ready for review.", now_dt, by) as who:
+        return _launch_review(rec, pr_num, now_dt, now_iso, event, note, who)
 
 
-def _advance_reviewed(rec, now_dt, now_iso):
+def _advance_reviewed(rec, now_dt, now_iso, by="pm"):
     fid = rec["id"]
     st = runner.get().status(rec["run_id"])
     if st == "failed":
@@ -714,7 +736,7 @@ def _publish_release(rec, ask_id, ans, now_dt, now_iso):
     return _advance_result(updated, "released", f"merged PR #{pr_num}; release {release_url}")
 
 
-def _advance_released(rec, now_dt, now_iso):
+def _advance_released(rec, now_dt, now_iso, by="pm"):
     fid = rec["id"]
     ask_id = rec.get("ask_id")
     if rec.get("merged"):
@@ -801,10 +823,12 @@ def _advance_released(rec, now_dt, now_iso):
 
         review_sha = rec.get("review_sha")
         if head_sha != review_sha:
-            if (blocked := _check_budget(rec.get("product"), now=now_dt)):
-                return _advance_result(rec, "none", blocked)
+            with _launching(rec, f"re-review:{head_sha}", f"Launch re-reviewer for feature {fid} PR #{pr_num}",
+                            f"PR #{pr_num} head moved since last review.", now_dt, by) as who:
+                if (blocked := _blocked(rec, who, now_dt)):
+                    return _advance_result(rec, "none", blocked)
+                new_run_id = _launch(_review_brief(rec), f"feature {fid}: review", fid)
             _resolve_if_open(ask_id)
-            new_run_id = _launch(_review_brief(rec), f"feature {fid}: review", fid)
             updated = _move(
                 fid, now_dt, now_iso,
                 "head moved since review", "reviewed",
@@ -866,8 +890,9 @@ def _advance_released(rec, now_dt, now_iso):
     return _advance_result(rec, "none", f"ignored answer {choice!r}")
 
 
-def advance(fid, now=None):
-    """Check one feature's current stage and advance at most one transition."""
+def advance(fid, now=None, by="pm"):
+    """Check one feature's current stage and advance at most one transition. A step that starts an agent goes through
+    the send-agent gate unless by="owner"."""
     with _feature_lock(fid) as got:
         if not got:
             return _advance_result(_read_feature(fid), "busy", "already advancing")
@@ -888,10 +913,12 @@ def advance(fid, now=None):
             handler = _advance_proto
         try:
             if handler:
-                out = handler(rec, now_dt, now_iso)
+                out = handler(rec, now_dt, now_iso, by)
                 if rec.get("errors") or rec.get("rechecks"):  # a poll that did not raise ends both runs
                     _update_feature(fid, lambda r: (r.pop("errors", None), r.pop("rechecks", None)))
                 return out
+        except levels.ActionBlocked as e:  # not an error: the level says wait or never
+            return _advance_result(rec, "ask" if e.level == "ask" else "skipped", str(e))
         except Exception as e:
             err = str(e).splitlines()[0] if str(e) else type(e).__name__
             n = (rec.get("errors") or 0) + 1
@@ -933,8 +960,9 @@ def advance_all(now=None, project=None):
     return {"results": results}, "\n".join(lines) or "no features to advance"
 
 
-def retry(fid, now=None):
-    """Relaunch or resume the current stage for a failed feature."""
+def retry(fid, now=None, by="pm"):
+    """Relaunch or resume the current stage for a failed feature. A relaunch goes through the send-agent gate unless
+    by="owner" (the page)."""
     with _feature_lock(fid) as got:
         if not got:
             return _advance_result(_read_feature(fid), "busy", "already advancing")
@@ -1005,8 +1033,9 @@ def retry(fid, now=None):
             pr_num = open_pr
             note = ("\nThe builder failed before; check the PR implements all of the validated prototype "
                     "before calling it clean.")
-            warn = _check_budget(rec.get("product"), now=now, allow_over=True)
-            _launch_review(rec, pr_num, None, now_iso, "retried built: PR open", note, check_budget=False)
+            with _launching(rec, f"retry:{at}", f"Retry feature {fid}: review PR #{pr_num}", rec.get("msg") or "", now, by):
+                warn = _check_budget(rec.get("product"), now=now, allow_over=True)  # after the level gate
+                _launch_review(rec, pr_num, None, now_iso, "retried built: PR open", note, check_budget=False)
             updated = _read_feature(fid)
             if warn:
                 updated = {**updated, "warning": warn}
@@ -1022,15 +1051,17 @@ def retry(fid, now=None):
             brief = _build_brief(rec) + suffix
             title = f"feature {fid}: build"
         elif at in (4, 6):
-            _resolve_if_open(rec.get("ask_id"))
             brief = _review_brief(rec) + suffix
             title = f"feature {fid}: review"
             target_at = 4
         else:
             raise FactoryError(f"feature {fid} cannot retry stage {stage_name(at)}")
 
-        warn = _check_budget(rec.get("product"), now=now, allow_over=True)
-        new_run_id = _launch(brief, title, fid)
+        with _launching(rec, f"retry:{at}", f"Retry {title}", prev_msg, now, by):
+            warn = _check_budget(rec.get("product"), now=now, allow_over=True)  # after the level gate
+            new_run_id = _launch(brief, title, fid)
+        if at in (4, 6):
+            _resolve_if_open(rec.get("ask_id"))
         extra_fields = {"ask_id": None, "review_sha": None} if at == 6 else {}
         updated = _move(
             fid, None, now_iso,

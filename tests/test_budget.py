@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import assign, autopilot, budget, build, cli, config, digest, feature, pm, relay, roadmap, runner, serve, store, supervisor, t3, tokens
+from factory import assign, autopilot, budget, build, cli, config, digest, feature, levels, pm, relay, roadmap, runner, serve, store, supervisor, t3, tokens
 from tests import datasource_env
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
@@ -220,7 +220,7 @@ class BudgetTests(unittest.TestCase):
             self.assertEqual(sent_msgs, [])
 
             # 2. pm.fill refuses acme-one (dry and live) while still dispatching unbudgeted beta-one
-            pm.set_auto(busy=2, cap=10)
+            pm.set_auto(busy=2, cap=10, by="owner")
             dry_res = pm.fill(now=NOW, dry=True)
             self.assertEqual(dry_res["sent"], ["beta-one"])
             self.assertTrue(any("held\tunit acme-one\tacme reached its monthly budget: raise it with factory budget set" in ln for ln in dry_res["lines"]))
@@ -403,7 +403,7 @@ class BudgetTests(unittest.TestCase):
             pm._check_budget("prototype", "acme-unplanned", NOW, by="pm")
 
         # fill holds acme-unplanned prototype while allowing orphan-proj (no product) with an explicit note line
-        pm.set_auto(busy=5, cap=10)
+        pm.set_auto(busy=5, cap=10, by="owner")
         with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
              mock.patch.object(relay, "enqueue_message", return_value={"id": "m1"}), \
              mock.patch.object(autopilot, "agent_rows", return_value={}):
@@ -458,7 +458,7 @@ class BudgetTests(unittest.TestCase):
         # Corrupt cache during send_agent & fill: read error warns AND allows dispatch; unexpected exception never blocks
         with open(os.environ["FACTORY_USAGE_CACHE"], "w", encoding="utf-8") as f:
             f.write("{broken")
-        pm.set_auto(busy=2, cap=10)
+        pm.set_auto(busy=2, cap=10, by="owner")
         sent_msgs = []
         with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
              mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": "m1"})[1]), \
@@ -479,30 +479,59 @@ class BudgetTests(unittest.TestCase):
                 res_exc = pm.send_agent("unit", "beta-one", now=NOW, by="pm")
                 self.assertIn("boom", res_exc.get("warning", ""))
 
+    def test_the_action_level_gates_before_the_budget_and_an_approved_ask_passes_the_cap(self):
+        budget.set_monthly("acme", 200.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000)])  # 105%
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append(m), {"id": "m1"})[1]), \
+             mock.patch.object(budget, "check_product", wraps=budget.check_product) as chk:
+            levels.set_level("send-agent", "off", product="acme", by="owner")
+            with self.assertRaises(levels.ActionBlocked) as c:
+                pm.send_agent("unit", "acme-one", now=NOW)
+            self.assertEqual(c.exception.level, "off")
+            chk.assert_not_called()  # a blocked level never reaches the budget
+            levels.set_level("send-agent", "ask", product="acme", by="owner")
+            with self.assertRaises(levels.ActionBlocked) as c:
+                pm.send_agent("unit", "acme-one", now=NOW)
+            self.assertEqual(c.exception.level, "ask")
+            chk.assert_not_called()
+            answers = store.read("answers.json", {})
+            answers[c.exception.ask_id] = {"choice": "approve", "note": "", "at": store.iso(NOW + timedelta(minutes=1))}
+            store.write("answers.json", answers)
+            with contextlib.redirect_stderr(io.StringIO()):
+                res = pm.send_agent("unit", "acme-one", now=NOW + timedelta(minutes=2))
+            self.assertEqual(res["sent"]["by"], "owner")  # approved: it runs as the owner and passes the cap
+            self.assertIn("acme reached its monthly budget", res.get("warning", ""))
+            levels.set_level("send-agent", "allowed", product="acme", by="owner")
+            st = pm.state()
+            st["sent"].pop("unit:acme-one", None)
+            store.write("pm.json", st)
+            with self.assertRaises(pm.BudgetReached):  # allowed: the PM's own send defers at the cap, as before
+                pm.send_agent("unit", "acme-one", now=NOW + timedelta(minutes=3))
+        self.assertEqual(len(sent_msgs), 1)
+
     def test_owner_do_forwards_budget_warning_and_ui_handlers_present(self):
         budget.set_monthly("acme", 200.0)
         write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
             ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 = 105%
         ])
-        cand = {"rule": "roadmap", "kind": "roadmap", "target": "acme", "title": "Draft a roadmap for Acme", "why": "No rows."}
-        fake_payload = {"errors": {"sweep": [], "sig": [], "prio": [], "life": [], "after": [], "rm": [], "brief": []}}
         with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
              mock.patch.object(relay, "enqueue_message", return_value={"id": "m1"}), \
-             mock.patch.object(pm, "serve_payload", return_value=fake_payload), \
-             mock.patch.object(pm, "plan", return_value=[cand]), \
              mock.patch.object(pm, "roadmaps", return_value=[{"product": "acme", "name": "Acme", "status": "none", "sourceProblem": None}]):
             err_buf = io.StringIO()
             with contextlib.redirect_stderr(err_buf):
-                did_entry = pm.do("roadmap", "acme", now=NOW)
-            self.assertIn("acme reached its monthly budget: raise it with factory budget set", did_entry.get("warning", ""))
-            # pm.json stores clean did entry without transient warning field
-            self.assertNotIn("warning", pm.state()["runs"][-1]["did"][-1])
+                sent = pm.send_agent("roadmap", "acme", now=NOW, by="owner")  # the owner's send passes the cap, with the warning
+            self.assertIn("acme reached its monthly budget: raise it with factory budget set", sent.get("warning", ""))
+            self.assertEqual(sent["sent"]["by"], "owner")
 
-            # Clear sent record so serve.save_pm({"action": "do"}) exercises the HTTP endpoint cleanly
+            # Clear the sent record so the page's send-agent action exercises the HTTP endpoint cleanly
             st_pm = pm.state()
             st_pm["sent"].pop("roadmap:acme", None)
             store.write("pm.json", st_pm)
-            status, body = serve.save_pm({"action": "do", "kind": "roadmap", "target": "acme"})
+            text = pm.send_agent("roadmap", "acme", dry=True, now=NOW, by="owner")
+            self.assertIn("acme reached its monthly budget", text.get("warning", ""))  # the page's preview shows it too
+            status, body = serve.save_pm({"action": "send-agent", "kind": "roadmap", "target": "acme", "text": text["text"]})
             self.assertEqual(status, 200, body)
             self.assertIn("acme reached its monthly budget", body.get("warning", ""))
 
@@ -567,7 +596,7 @@ class BudgetTests(unittest.TestCase):
         self.assertEqual(spy_load.call_count, 1)
         self.assertEqual(d["productBudgets"][0]["month"], "2026-12")
 
-        pm.set_auto(busy=2, cap=10)
+        pm.set_auto(busy=2, cap=10, by="owner")
         with mock.patch.object(budget, "mtd_spend_by_product", wraps=budget.mtd_spend_by_product) as spy_mtd, \
              mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
              mock.patch.object(relay, "enqueue_message", return_value={"id": "m1"}), \

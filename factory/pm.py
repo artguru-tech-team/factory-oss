@@ -5,6 +5,7 @@ support digest and inbox that factory already keeps; only "merged, not in prod" 
 release manager's read). A project is `closed` once its work is done; closed projects leave the
 page's lists. Snoozes, hidden signals and rejected moves live in pm.json.
 """
+import contextlib
 import json
 import math
 import re
@@ -14,7 +15,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, relay, release, roadmap, sources, store, t3
+from . import assign, autopilot, budget, comms, config, digest, levels, relay, release, roadmap, sources, store, t3
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -73,7 +74,7 @@ AGENT_KINDS = ("roadmap", "unstick", "build", "prototype", "fix", "drift", "unit
 AUTO_RULES = ("close", "built", "keep", "fix", "unstick", "prototype", "roadmap")  # what the PM may do alone, in plan() order
 AUTO_CAP, CAP_MAX = 3, 30  # agents the PM may send per local day by default, and the most the owner can set
 BUSY_MAX = 30  # the most agents the PM keeps working (auto.busy, filled by `factory pm fill`); 0, the default, keeps none
-SKIP_DAYS, UNDO_DAYS = 14, 3  # an undone action is not planned again for 14 days; an undo reaches back 3 days
+SKIP_DAYS, UNDO_DAYS = levels.SKIP_DAYS, 3  # an undone action is not planned again for 14 days; an undo reaches back 3 days
 CHIPS_OK = ("Comms sent", "Errors since launch", "Support tickets")  # a launch is kept alone only when all three are ok
 MONEY = re.compile(r"\b402\b|credit|billing|payment required|insufficient funds|spend(?:ing)? limit"
                    r"|subscription (?:expired|inactive|canceled|cancelled|past due|required)", re.I)  # in the message of a source error that needs the owner's money
@@ -85,7 +86,7 @@ def state():
     """pm.json, refused unless it is {snoozed: {project: ISO}, lastSweep: {...}[, signals: {id: {by, until}},
     rejected: {product:row: {at, score}}, launches: {id: {checks, verdict, kit_queued}}, stages: {feature: {stage, at}},
     nudged: {feature: {at, stage, item}}, roadmaps: {product: {at, by, sources, rows}}, sent: {kind:target: {at, msgId, by, title}[, merged][, relaunchAt]},
-    skipped: {kind:target: {at, until}}, auto: {off: [rule], cap: n}, talk: [{at, text, by}], runs: [...]]}."""
+    skipped: {kind:target: {at, until}}, auto: {cap, busy}, talk: [{at, text, by}], runs: [...]]}."""
     data = store.read(PM_REL, {"snoozed": {}, "lastSweep": {}})
     if not (isinstance(data, dict) and isinstance(data.get("snoozed"), dict) and isinstance(data.get("lastSweep"), dict)
             and all(isinstance(k, str) and isinstance(v, str) for k, v in data["snoozed"].items())
@@ -106,21 +107,21 @@ def quiet_days():
 
 
 def auto_policy(st=None):
-    """{off: [rule], cap: n, busy: n} from pm.json's `auto`. A value that is not a dict, a list of rule names and
-    whole numbers (cap 0 to CAP_MAX, busy 0 to BUSY_MAX) reads as the default (nothing off, cap 3, busy 0):
-    a hand-edited file never stops the sweep."""
+    """{off: [rule], cap: n, busy: n}: a rule is off when its global action level is not "allowed"; cap and busy are
+    pm.json's `auto` (a value of another shape reads as the default)."""
     a = (st or state()).get("auto")
     a = a if isinstance(a, dict) else {}
-    off = a.get("off") if isinstance(a.get("off"), list) else []
+    pol = levels.load()
     cap, busy = a.get("cap"), a.get("busy")
-    return {"off": [r for r in AUTO_RULES if r in off],
+    return {"off": [r for r in AUTO_RULES if levels.resolve(levels.PM_RULE_TO_ACTION[r], pol=pol)["level"] != "allowed"],
             "cap": cap if type(cap) is int and 0 <= cap <= CAP_MAX else AUTO_CAP,
             "busy": busy if type(busy) is int and 0 <= busy <= BUSY_MAX else 0}
 
 
-def set_auto(on=(), off=(), cap=None, busy=None):
-    """Turn rules on or off, set the daily cap of agents the PM sends alone and how many it keeps working
-    (`factory pm fill` fills them). Returns the stored policy."""
+def set_auto(on=(), off=(), cap=None, busy=None, by="pm"):
+    """Turn rules on or off (their global action levels), set the daily cap of agents the PM sends alone and how many
+    it keeps working (`factory pm fill` fills them). Only by="owner" (the page) may loosen: turn a rule on, or raise the
+    cap or the busy target (the CLI may only lower them). Returns the policy."""
     bad = sorted({r for r in (*on, *off) if r not in AUTO_RULES}, key=str)
     if bad:
         raise FactoryError(f"unknown rule {', '.join(map(repr, bad))}: use {', '.join(AUTO_RULES)}")
@@ -130,14 +131,18 @@ def set_auto(on=(), off=(), cap=None, busy=None):
         raise FactoryError(f"bad cap {cap!r}: use a whole number, 0 to {CAP_MAX}")
     if busy is not None and (type(busy) is not int or not 0 <= busy <= BUSY_MAX):
         raise FactoryError(f"bad busy {busy!r}: use a whole number, 0 to {BUSY_MAX}")
+    cur = auto_policy(state())  # an unusable pm.json refuses before any level changes
+    if by != "owner":
+        for name, new in (("cap", cap), ("busy", busy)):
+            if new is not None and new > cur[name]:
+                raise FactoryError(f"{name} is {cur[name]}: the CLI can only lower it, raise it on the page")
+    levels.set_pm_rules(on, off, by=by)  # stores the migration too, before pm.json's old `off` is dropped
     with store.lock():
         st = state()
         cur = auto_policy(st)
-        st["auto"] = pol = {"off": [r for r in AUTO_RULES if (r in cur["off"] and r not in on) or r in off],
-                            "cap": cur["cap"] if cap is None else cap,
-                            "busy": cur["busy"] if busy is None else busy}
+        st["auto"] = {"cap": cur["cap"] if cap is None else cap, "busy": cur["busy"] if busy is None else busy}
         store.write(PM_REL, st)
-    return pol
+    return auto_policy(st)
 
 
 def _day_of(now):
@@ -297,16 +302,23 @@ def record(result, acting=False):
         store.write(PM_REL, st)
 
 
-def close(pid, note="", now=None):
-    with store.lock():
-        p = store.find_project(pid)
-        if p.get("closedAt"):
-            raise FactoryError(f"project {pid!r} is already closed (reopen it: factory project reopen {pid})")
-        p["closedAt"] = store.iso(now or datetime.now(timezone.utc))
-        p.pop("parked", None)  # a closed project is done or dropped, not set aside
-        if note := note.strip():
-            p["closeNote"] = note
-        store.save_project(p)
+def close(pid, note="", now=None, by="pm"):
+    """Close a project. Gated as close-project unless by="owner" (the page)."""
+    p = store.find_project(pid)
+    if p.get("closedAt"):
+        raise FactoryError(f"project {pid!r} is already closed (reopen it: factory project reopen {pid})")
+    with levels.gate("close-project", f"close:{pid}", product=p.get("product"), project=pid, now=now, by=by,
+                     title=f"Close project {p.get('name') or pid}",
+                     context=f"Close project {pid} ({p.get('name') or pid})."):
+        with store.lock():
+            p = store.find_project(pid)
+            if p.get("closedAt"):
+                raise FactoryError(f"project {pid!r} is already closed (reopen it: factory project reopen {pid})")
+            p["closedAt"] = store.iso(now or datetime.now(timezone.utc))
+            p.pop("parked", None)  # a closed project is done or dropped, not set aside
+            if note := note.strip():
+                p["closeNote"] = note
+            store.save_project(p)
     return p
 
 
@@ -337,10 +349,11 @@ def snooze(pid, days, now=None):
     return until
 
 
-def nudge(pid):
-    """Send the project's agent session the autopilot nudge (the same path as the Autopilot page's Send)."""
+def nudge(pid, by="pm"):
+    """Send the project's agent session the autopilot nudge (the same path as the Autopilot page's Send). Gated as
+    send-agent unless by="owner" (the page)."""
     store.find_project(pid)
-    return autopilot.nudge_project(pid)
+    return autopilot.nudge_project(pid, by=by)
 
 
 REDATE_MAX = 60  # days out: a re-dated due never lands further than this
@@ -380,14 +393,20 @@ def redate(now=None, dry=False):
     return {"dated": [{"project": pid, "name": v["name"], **f} for pid, v in changed.items() for f in v["phases"]]}
 
 
-def mark_built(pid, proto_id):
-    """Mark one validated prototype of project pid as built (`factory proto built`): only the row clicked."""
-    store.find_project(pid)
-    ids = [pr["id"] for pr in store.protos() if pr.get("project") == pid and pr["versions"][0].get("status") == "validated"]
-    if proto_id not in ids:
+def mark_built(pid, proto_id, by="pm"):
+    """Mark one validated prototype of project pid as built (`factory proto built`): only the row clicked.
+    Gated as mark-built unless by="owner" (the page)."""
+    proj = store.find_project(pid)
+    proto = next((pr for pr in store.protos() if pr.get("id") == proto_id and pr.get("project") == pid
+                  and pr["versions"][0].get("status") == "validated"), None)
+    if not proto:
         raise FactoryError(f"prototype {proto_id!r} is not a validated prototype of project {pid!r}")
-    # pr 0 = built with no PR to name: the page shows a PR badge only for a non-zero number
-    return store.mark_proto_built(proto_id, 0)
+    product = proto.get("product") or proj.get("product")
+    with levels.gate("mark-built", f"built:{proto_id}", product=product, project=pid, by=by,
+                     title=f"Mark {proto_id} built",
+                     context=f"Mark validated prototype {proto_id} of project {pid} as built."):
+        # pr 0 = built with no PR to name: the page shows a PR badge only for a non-zero number
+        return store.mark_proto_built(proto_id, 0)
 
 
 def _n(n, one, many):
@@ -965,8 +984,8 @@ def stage_grid(r, now=None):
 def overview(now=None):
     """Everything the page shows: the sweep, signals, Now priority, the gates (decisions), the policy (`auto`), the
     tiles and the pm runs since yesterday. unreleasedAt/refreshing say how old the merged-not-in-prod read is and
-    whether a background refresh of it is running. A run carries what the PM did alone (`did`), could not do (`held`) and, in
-    propose-only mode, would do (`ready`): see act."""
+    whether a background refresh of it is running. A run carries what the PM did alone (`did`) and could not do (`held`):
+    see act."""
     now = now or datetime.now(timezone.utc)
     errs = {"sweep": [], "sig": [], "prio": [], "life": [], "after": [], "rm": [], "brief": []}  # by page tab: a source that could not be read
     try:
@@ -1592,31 +1611,36 @@ def record_checks(cards, now=None, blind=False):
     return done
 
 
-def verdict(lid, by, now=None, only_new=False):
+def verdict(lid, choice, now=None, only_new=False, by="pm"):
     """The owner's verdict on a launch (keep, iterate, rollback), or None to remove it (Undo). Nothing is rolled back:
     a rollback verdict names how to do it. only_new: refused when the launch has a verdict already (the PM never
-    overwrites the owner's)."""
+    overwrites the owner's). Setting `keep` is gated as mark-keep unless by="owner" (the page)."""
     now = now or datetime.now(timezone.utc)
     at = None
-    if by is not None:
-        if by not in VERDICTS:
-            raise FactoryError(f"bad verdict {by!r}: use one of {', '.join(VERDICTS)}")
+    if choice is not None:
+        if choice not in VERDICTS:
+            raise FactoryError(f"bad verdict {choice!r}: use one of {', '.join(VERDICTS)}")
         at = next((e["at"] for i, e, _, _ in _shipped(release.release(), now) if i == lid), None)
         if not at:
             raise FactoryError(f"no launch {lid!r} in the last {LAUNCH_DAYS} days")
-    with store.lock():
-        st = state()
-        rec = st["launches"].get(lid) or {}
-        if by is None:
-            if rec.pop("verdict", None) is None:
-                raise FactoryError(f"launch {lid!r} has no verdict")
-        elif only_new and rec.get("verdict"):
-            raise FactoryError(f"launch {lid!r} has a verdict already")
-        else:
-            # only_new is the PM's keep: pmKept stays after any undo, so the PM keeps a launch once
-            st["launches"][lid] = rec = {"at": at, **rec, "verdict": {"by": by, "at": store.iso(now)}, **({"pmKept": store.iso(now)} if only_new else {})}
-        store.write(PM_REL, st)
-    return {"launch": lid, "verdict": rec.get("verdict"), **({"command": ROLLBACK_HINT} if by == "rollback" else {})}
+    product = lid.split(":", 1)[0] if ":" in lid else None
+    gate_ctx = (levels.gate("mark-keep", f"keep:{lid}", product=product, now=now, by=by,
+                            title=f"Mark launch {lid} keep", context=f"Mark launch {lid} as Keep.")
+                if choice == "keep" else contextlib.nullcontext())
+    with gate_ctx:
+        with store.lock():
+            st = state()
+            rec = st["launches"].get(lid) or {}
+            if choice is None:
+                if rec.pop("verdict", None) is None:
+                    raise FactoryError(f"launch {lid!r} has no verdict")
+            elif only_new and rec.get("verdict"):
+                raise FactoryError(f"launch {lid!r} has a verdict already")
+            else:
+                # only_new is the PM's keep: pmKept stays after any undo, so the PM keeps a launch once
+                st["launches"][lid] = rec = {"at": at, **rec, "verdict": {"by": choice, "at": store.iso(now)}, **({"pmKept": store.iso(now)} if only_new else {})}
+            store.write(PM_REL, st)
+    return {"launch": lid, "verdict": rec.get("verdict"), **({"command": ROLLBACK_HINT} if choice == "rollback" else {})}
 
 
 # ---------- lifecycle ----------
@@ -2016,7 +2040,8 @@ def _unit_phase(p, now_items, open_items):
     # still has a unit no open PR carries: the agent builds that one off main meanwhile
     # ponytail: merge asks known by their title, like merges._own_merge_ask; a field of their own if titles drift
     free = ph["merged"] + ph.get("inPR", 0) + ph.get("blocked", 0) < ph["total"]
-    if any(it.get("project") == pid and not (free and MERGE_ASK.match(str(it.get("title") or ""))) for it in open_items):
+    if any(it.get("project") == pid and not it.get("level_key")  # an action level's own ask never blocks the unit
+           and not (free and MERGE_ASK.match(str(it.get("title") or ""))) for it in open_items):
         raise FactoryError(f"project {pid!r} has an open item waiting on the owner")
     return ph, pos
 
@@ -2330,14 +2355,67 @@ def _already_sent(st, kind, target, now, merged=None):
     return at
 
 
-def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=None, cap=None, spend_result=None):
+def _agent_scope(kind, target, r=None):
+    """(product, project) of a PM rule or agent kind and its target, for the level overrides. r: the overview or the
+    rows the target comes from. A source that cannot be read raises: an override must not be skipped silently."""
+    if kind in ("close", "unit", "drift"):
+        return levels.product_for_project(target), target
+    if kind == "roadmap":
+        return target, None
+    if kind == "keep":
+        return (target.split(":", 1)[0] if ":" in target else None), None
+    if kind in ("built", "build"):
+        proto = next((pr for pr in store.protos() if pr.get("id") == target), None) or {}
+        project = proto.get("project")
+        return proto.get("product") or levels.product_for_project(project), project
+    if kind == "unstick":
+        row = next((x for x in (r or {}).get("lifecycle") or [] if x.get("id") == target), None)
+        if not row:
+            row = next(({"product": p.get("product"), "project": p.get("id")} for p in store.projects()
+                        if target in (p.get("id"), p.get("feat"))), None) or store.read(f"features/{target}.json", None)
+        if isinstance(row, dict):
+            return row.get("product") or levels.product_for_project(row.get("project")), row.get("project")
+        prefix = target.split(":", 1)[0]
+        return (prefix if prefix in store.products() else None), None
+    if kind == "prototype":
+        if not target.startswith("support:"):
+            return levels.product_for_project(target), target
+        sig = next((x for x in (r or {}).get("signals") or [] if x.get("id") == target), None) or {}
+        return sig.get("product") or levels.product_for_project(sig.get("project")), sig.get("project")
+    if kind == "fix" and target.startswith("unreleased "):
+        product = target[len("unreleased "):]
+        return (product if product in store.products() else None), None
+    return None, None
+
+
+def _scope_sources(kind, target, now):
+    """The rows _agent_scope needs when the caller has no overview: a stuck feature's or a support signal's project."""
+    if kind == "unstick":
+        return {"lifecycle": [_stuck_row(target, now)]}
+    if kind == "prototype" and target.startswith("support:"):
+        return _read("signals", lambda: signals(now))
+    return None
+
+
+def _refuse_resend(st, kind, target, now):
+    """Refuse a target asked too lately. Returns the project's merged-unit count (`unit` only)."""
+    merged = _unit_merged(target) if kind == "unit" else None
+    if (at := _already_sent(st, kind, target, now, merged)):
+        wait = UNIT_DAYS if kind == "unit" else SENT_DAYS
+        raise FactoryError(f"already sent {store.iso(at)[:10]}: wait {_n(wait, 'day', 'days')}")
+    return merged
+
+
+def send_agent(kind, target, dry=False, now=None, text=None, by="pm", errors=None, cap=None, scope=None, why=None, spend_result=None):
     """Message the dispatcher session to launch an agent on an eligible target. dry: return the text only.
     text: the message the owner previewed; refused (MessageChanged) when the sources now give another one.
     A target is asked once per SENT_DAYS (UNIT_DAYS for `unit`, or sooner once the project's merged-unit count
     rises above the count stored with the prior send). A sent message cannot be unsent: `undo` asks the
     dispatcher to stop the thread.
-    by: "owner" (a click or the CLI) or "pm" (act): only the PM's sends count against the daily cap. cap: with by "pm",
-    CapReached when the PM already sent that many today (counted under the same lock as the claim, so two runs never pass it).
+    by: "pm" (the default: the PM, the CLI, every automatic caller) goes through the action level's gate and counts
+    against the daily cap; "owner" (a click on the page) does neither, and so does a send whose ask the owner approved.
+    cap: with by "pm", CapReached when the PM already sent that many today (counted under the same lock as the claim,
+    so two runs never pass it). scope: (product, project) when the caller resolved it; why: the ask's context.
     errors: the overview's error lists, so a `fix` send does not read every source again. Returns the thread title too."""
     now = now or datetime.now(timezone.utc)
     if kind not in AGENT_KINDS:
@@ -2346,44 +2424,55 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="owner", errors=
         from . import effort
         if effort.is_paused(target):
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
-    budget_warning = _check_budget(kind, target, now, by=by, spend_result=spend_result)
-    title, brief = _agent_brief(kind, target, now, errors)
-    built = (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\", "
-            f"or if you decide not to launch it, run `factory pm declined {kind} {json.dumps(target)} --why \"<one sentence>\"` "
-            f"so the slot is freed. Otherwise give it this brief:\n{brief}\n{AGENT_END}")
+
+    def message():
+        title, brief = _agent_brief(kind, target, now, errors)
+        return title, (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\", "
+                       f"or if you decide not to launch it, run `factory pm declined {kind} {json.dumps(target)} --why \"<one sentence>\"` "
+                       f"so the slot is freed. Otherwise give it this brief:\n{brief}\n{AGENT_END}")
+
     if dry:
-        out = {"kind": kind, "target": target, "text": built}
-        if budget_warning:
+        out = {"kind": kind, "target": target, "text": message()[1]}
+        if (budget_warning := _check_budget(kind, target, now, by=by, spend_result=spend_result)):
             out["warning"] = budget_warning
         return out
-    if budget_warning:
-        sys.stderr.write(f"warning: {budget_warning}\n")
-    if text is not None and text != built:
-        raise MessageChanged("the message changed: preview again")
-    text = built
-    disp = _dispatcher()
-    key = f"{kind}:{target}"
-    wait = UNIT_DAYS if kind == "unit" else SENT_DAYS
-    with store.lock():
-        st = state()
-        merged = _unit_merged(target) if kind == "unit" else None
-        if (at := _already_sent(st, kind, target, now, merged)):
-            raise FactoryError(f"already sent {store.iso(at)[:10]}: wait {_n(wait, 'day', 'days')}")
-        if by == "pm" and cap is not None and _used_today(st, now) >= cap:
-            raise CapReached(_limit(cap))
-        rec = {"at": store.iso(now), "msgId": None, "by": by, "title": title}
-        if merged is not None:
-            rec["merged"] = merged
-        st["sent"][key] = rec
-        store.write(PM_REL, st)
-    try:
-        entry = relay.enqueue_message(disp, text, label=AGENT_LABEL)
-    except Exception:
+    if by != "owner":
+        _refuse_resend(state(), kind, target, now)  # before the gate: no ask for a send that would be refused anyway
+        scope = scope or _agent_scope(kind, target, _scope_sources(kind, target, now))
+    product, project = scope or (None, None)
+    action = levels.PM_AGENT_KIND_TO_ACTION[kind]
+    with levels.gate(action, f"{kind}:{target}", product=product, project=project, now=now, by=by,
+                     title=f"{levels.ACTION_BY_ID[action]['name']}: {target}",
+                     context=why or f"The PM wants to send a {kind} agent for {target}.") as who:
+        # the level gate ran first (off or ask never get here); then the budget: an approved ask runs as the owner
+        budget_warning = _check_budget(kind, target, now, by=who, spend_result=spend_result)
+        if budget_warning:
+            sys.stderr.write(f"warning: {budget_warning}\n")
+        title, built = message()
+        if text is not None and text != built:
+            raise MessageChanged("the message changed: preview again")
+        disp = _dispatcher()
+        key = f"{kind}:{target}"
         with store.lock():
             st = state()
-            st["sent"].pop(key, None)
+            merged = _refuse_resend(st, kind, target, now)
+            if who == "pm" and cap is not None and _used_today(st, now) >= cap:
+                raise CapReached(_limit(cap))
+            rec = {"at": store.iso(now), "msgId": None, "by": who, "title": title}
+            if scope:
+                rec["scope"] = list(scope)
+            if merged is not None:
+                rec["merged"] = merged
+            st["sent"][key] = rec
             store.write(PM_REL, st)
-        raise
+        try:
+            entry = relay.enqueue_message(disp, built, label=AGENT_LABEL)
+        except Exception:
+            with store.lock():
+                st = state()
+                st["sent"].pop(key, None)
+                store.write(PM_REL, st)
+            raise
     with store.lock():
         st = state()
         st["sent"][key] = rec = dict(rec, msgId=entry["id"])
@@ -2503,9 +2592,9 @@ def restart_agent(now=None):
 
 
 def ping_agent(item, gates, acts, now):
-    """After a memo run: one short message to the PM agent, when pm.thread is set, the run filed an item or did, held or has
-    something ready (a quiet day sends nothing), and none went out today (pm.json `pingedOn`, claimed under the lock). Never raises."""
-    if not (item or acts["did"] or acts["held"] or acts["ready"]):
+    """After a memo run: one short message to the PM agent, when pm.thread is set, the run filed an item or did or held
+    something (a quiet day sends nothing), and none went out today (pm.json `pingedOn`, claimed under the lock). Never raises."""
+    if not (item or acts["did"] or acts["held"]):
         return
     today = _day_of(now).isoformat()
     try:
@@ -2521,7 +2610,7 @@ def ping_agent(item, gates, acts, now):
             store.write(PM_REL, st)
         try:
             relay.enqueue_message(thread, f"Morning run done: {_n(gates, 'gate', 'gates')}, {_n(len(acts['did']), 'action', 'actions')}, "
-                                          f"{len(acts['ready'])} ready, {len(acts['held'])} held. Report what you did.", kind=PING_KIND, label="PM")
+                                          f"{len(acts['held'])} held. Report what you did.", kind=PING_KIND, label="PM")
         except Exception:
             with store.lock():  # a failed send must not use up the day
                 st = state()
@@ -2534,7 +2623,7 @@ def ping_agent(item, gates, acts, now):
 
 # ---------- Autonomy: the PM does what can be undone alone; the owner keeps the rest ----------
 
-def plan(r, now, st=None, off=None):
+def plan(r, now, st=None, blocked=None):
     """What the PM may do alone today: a pure function of the overview result r and pm.json. A list of
     {rule, kind, target, title, why}, in AUTO_RULES order. close and built are the cheap cleanups (no agent,
     no cap): close every finished project, mark every validated prototype of a done project built. keep runs
@@ -2544,9 +2633,9 @@ def plan(r, now, st=None, off=None):
     keep also needs readable support signals, a day-7 snapshot with every chip ok, and no keep of that launch before
     (an owner's undo of a keep stays undone). fix needs the error on the run before this one and on an earlier day (st's last run is the one
     record stored for r) and waits SKIP_DAYS after a send.
-    off: the rules to leave out (default: the policy's)."""
+    A candidate its action level does not let run now (off, an ask open or due, held) goes to `blocked` when given:
+    act() files the ask or logs the skip. An approved ask makes its candidate one that runs."""
     st = st or state()
-    off = auto_policy(st)["off"] if off is None else off
     skipped = {k for k, v in st["skipped"].items() if (_ts(v.get("until")) or now) > now}
     errs, out = r["errors"], []
     runs = [x for x in st["runs"] if isinstance(x, dict)]
@@ -2558,11 +2647,15 @@ def plan(r, now, st=None, off=None):
     kept = {k for k, v in st["launches"].items() if isinstance(v, dict) and v.get("pmKept")}
 
     def add(rule, kind, target, title, why):
-        """Append the candidate unless its rule is off or it was undone lately. True when it was appended."""
-        if rule not in off and f"{kind}:{target}" not in skipped:
-            out.append({"rule": rule, "kind": kind, "target": target, "title": title, "why": why})
-            return True
-        return False
+        """True when the candidate may run now (it went to the plan)."""
+        if f"{kind}:{target}" in skipped:
+            return False
+        product, project = _agent_scope(kind, target, r)
+        runs_now = levels.peek(levels.PM_RULE_TO_ACTION[rule], f"{kind}:{target}", product, project, now) in ("allowed", "approved")
+        into = out if runs_now else blocked
+        if into is not None:
+            into.append({"rule": rule, "kind": kind, "target": target, "title": title, "why": why})
+        return runs_now
 
     # the cheap cleanups first, in finding order: close finished projects, mark validated prototypes built
     if not errs["sweep"]:
@@ -2584,7 +2677,7 @@ def plan(r, now, st=None, off=None):
         sent = _ts((st["sent"].get(f"fix:{src['target']}") or {}).get("at"))
         if not src["money"] and src["target"] in again and not (sent and now - sent < timedelta(days=SKIP_DAYS)):
             if add("fix", "fix", src["target"], f"Fix the {src['target']} source", f"Factory cannot read {src['target']}: {_clip(src['msg'], 120)}."):
-                break  # one fix agent per run: the sources that fail together mostly share one cause
+                break  # one fix agent per run (sources that fail together mostly share one cause); a blocked one takes no slot
     if not errs["life"]:
         for x in sorted((x for x in r["lifecycle"] if (x.get("agent") or {}).get("sent", 1) is None), key=lambda x: x["limit"] - x["days"]):
             add("unstick", "unstick", x["id"], f"Unstick {x['title']}: {x['stageName']} for {x['days']} days",
@@ -2604,18 +2697,20 @@ def plan(r, now, st=None, off=None):
 def act(r, now):
     """Do the candidates of plan() alone, in order, and store the result on the run record() just appended:
     `did` [{rule, kind, target, title, why, at, thread | verdictAt}] (thread: the agent's thread title, for undo;
-    verdictAt: the `at` of the verdict a keep wrote, so undo removes only that one), `held`
-    [{rule, kind, target, title, why}] (the candidate could not run: the why says what stopped it) and, with every
-    rule off (propose-only mode), `ready` (what it would do). The PM sends at most `auto.cap` agents per local day
-    (its own, `sent.by` "pm"; send_agent counts them under its lock); keep needs no agent. One failure never stops the loop. Call it only after record(r)."""
+    verdictAt: the `at` of the verdict a keep wrote, so undo removes only that one) and `held`
+    [{rule, kind, target, title, why}] (the candidate could not run: the why says what stopped it). A candidate its
+    action level blocks is in neither: "off" is only logged, "ask" files one `factory ask` and waits.
+    The PM sends at most `auto.cap` agents per local day (its own, `sent.by` "pm"; send_agent counts them under
+    its lock); keep needs no agent. One failure never stops the loop. Call it only after record(r)."""
     st = state()
     pol = auto_policy(st)
-    propose_only = len(pol["off"]) == len(AUTO_RULES)
-    did, held = [], []
-    ready = plan(r, now, st, off=()) if propose_only else []
-    for c in [] if propose_only else plan(r, now, st):
+    did, held, blocked = [], [], []
+    runnable = plan(r, now, st, blocked=blocked)
+    for c in [*runnable, *blocked]:
         try:
-            did.append(_run_candidate(c, r, now, "pm", pol["cap"]))
+            did.append(_run_candidate(c, r, now, pol["cap"]))
+        except levels.ActionBlocked:
+            continue
         except DispatcherOffline as e:
             held.append(dict(_item(c), why=f"{e}: {assign.FIX}"))
         except CapReached as e:
@@ -2633,38 +2728,43 @@ def act(r, now):
                 st["runs"] = [x for x in st["runs"] if x is not prev]
             # merge, never overwrite: what a nudge did, what this run did, and what was sent into this run while act ran
             stored_did = [{k: v for k, v in d.items() if k != "warning"} for d in did]
-            run.update(did=[*_entries(prev, "did"), *stored_did, *_entries(run, "did")], held=held, **({"ready": ready} if propose_only else {}))
+            run.update(did=[*_entries(prev, "did"), *stored_did, *_entries(run, "did")], held=held)
             store.write(PM_REL, st)
-    return {"did": did, "held": held, "ready": ready}
+    return {"did": did, "held": held}
 
 
 def _item(c):
     return {k: c[k] for k in ("rule", "kind", "target", "title", "why")}
 
 
-def _mark_built(proto_id):
+def _mark_built(proto_id, by="pm"):
     """Mark a validated prototype built by its own id (plan's candidate carries no project)."""
     proto = next((pr for pr in store.protos() if pr.get("id") == proto_id), None)
     if not proto:
         raise FactoryError(f"no prototype {proto_id!r} (see: factory proto list)")
-    return mark_built(proto.get("project"), proto_id)
+    return mark_built(proto.get("project"), proto_id, by=by)
 
 
-def _run_candidate(c, r, now, by, cap):
-    """Do one candidate of plan(): the `did` entry {rule, kind, target, title, why, at, thread | verdictAt |
-    closedAt | builtAt}, or the error that stopped it (CapReached, DispatcherOffline, any other). cap: the PM's
-    daily limit, None for the owner's own click; close, built and keep spend no agent and never count against it."""
+def _run_candidate(c, r, now, cap):
+    """Do one candidate of plan() through its action level's gate: the `did` entry {rule, kind, target, title, why, at,
+    thread | verdictAt | closedAt | builtAt}, or the error that stopped it (ActionBlocked, CapReached,
+    DispatcherOffline, any other). cap: the PM's daily limit; close, built and keep spend no agent and never count."""
     item = _item(c)
-    if c["kind"] == "keep":  # verdictAt lets undo remove this verdict and no other
-        item["verdictAt"] = verdict(c["target"], "keep", now=now, only_new=True)["verdict"]["at"]
-    elif c["kind"] == "close":  # closedAt lets undo say whether the owner reopened first
-        item["closedAt"] = close(c["target"], now=now)["closedAt"]
-    elif c["kind"] == "built":
-        item["builtAt"] = _mark_built(c["target"])["date"]
+    action, key = levels.PM_RULE_TO_ACTION[c["rule"]], f"{c['kind']}:{c['target']}"
+    product, project = _agent_scope(c["kind"], c["target"], r)
+    if c["kind"] in ("keep", "close", "built"):
+        with levels.gate(action, key, product=product, project=project, title=c["title"], context=c["why"], now=now) as who:
+            if c["kind"] == "keep":  # verdictAt lets undo remove this verdict and no other
+                item["verdictAt"] = verdict(c["target"], "keep", now=now, only_new=True, by=who)["verdict"]["at"]
+            elif c["kind"] == "close":  # closedAt lets undo say whether the owner reopened first
+                item["closedAt"] = close(c["target"], now=now, by=who)["closedAt"]
+            else:
+                item["builtAt"] = _mark_built(c["target"], by=who)["date"]
     else:
-        if cap is not None and _used_today(state(), now) >= cap:  # before the source read; send_agent's check under the lock stays the authority
+        # before the source read; send_agent's check under the lock stays the authority
+        if _used_today(state(), now) >= cap and levels.peek(action, key, product, project, now) == "allowed":
             raise CapReached(_limit(cap))
-        res = send_agent(c["kind"], c["target"], now=now, by=by, errors=r["errors"], cap=cap)
+        res = send_agent(c["kind"], c["target"], now=now, errors=r["errors"], cap=cap, scope=(product, project), why=c["why"])
         item["thread"] = res["title"]
         if res.get("warning"):
             item["warning"] = res["warning"]
@@ -2688,52 +2788,17 @@ def _newest_run(st, now, create=False):
 
 
 def _unlist(st, now, key, kind, target):
-    """Take one candidate out of the `key` list (held, ready) of every run of today."""
+    """Take one candidate out of the `key` list (held) of every run of today."""
     for run in _today_runs(st, now):
         if key in run:
             run[key] = [x for x in _entries(run, key) if (x["kind"], x["target"]) != (kind, target)]
 
 
 def today_view(st, now):
-    """What Today lists: the `did`, `held` and `ready` of every run recorded today, newest run first, so a `pm sweep` run
+    """What Today lists: the `did` and `held` of every run recorded today, newest run first, so a `pm sweep` run
     (which has none) never empties it; `run` is the newest run of today that has a `did` key (the lead line reads it)."""
     runs = _today_runs(st, now)
-    return {"run": next((x for x in runs if "did" in x), None), **{k: [e for x in runs for e in _entries(x, k)] for k in ("did", "held", "ready")}}
-
-
-def do(kind, target, now=None):
-    """Propose-only mode's Do it: run that one candidate of plan() (as if every rule were on) as the owner's click, so
-    the daily cap does not apply, and move it from `ready` to the day's `did`. Returns the `did` entry."""
-    now = now or datetime.now(timezone.utc)
-    r = serve_payload(now)  # the same data the page shows: a Do it runs what the owner can see
-    c = next((c for c in plan(r, now, state(), off=()) if c["kind"] == kind and c["target"] == target), None)
-    if not c:
-        raise FactoryError(f"{kind} {target} is not something the PM would do now (see: factory pm memo)")
-    e = _run_candidate(c, r, now, "owner", None)
-    with store.lock():
-        st = state()
-        _unlist(st, now, "ready", kind, target)
-        run = _newest_run(st, now, create=True)
-        run["did"] = [*_entries(run, "did"), {k: v for k, v in e.items() if k != "warning"}]
-        store.write(PM_REL, st)
-    return e
-
-
-def skip(kind, target, now=None):
-    """Propose-only mode's Skip: only a current candidate. The PM does not propose it again for SKIP_DAYS days (the store
-    undo uses), and it leaves today's `ready`. Returns the skip record."""
-    now = now or datetime.now(timezone.utc)
-    if kind not in AUTO_RULES or not isinstance(target, str) or not target or len(target) > 200:
-        raise FactoryError(f"kind must be one of {', '.join(AUTO_RULES)}, and a target of 1 to 200 characters is required")
-    if not any(c["kind"] == kind and c["target"] == target for c in plan(serve_payload(now), now, state(), off=())):
-        raise FactoryError(f"{kind} {target} is not something the PM would do now (see: factory pm memo)")
-    rec = {"at": store.iso(now), "until": store.iso(now + timedelta(days=SKIP_DAYS))}
-    with store.lock():
-        st = state()
-        st["skipped"][f"{kind}:{target}"] = rec
-        _unlist(st, now, "ready", kind, target)
-        store.write(PM_REL, st)
-    return rec
+    return {"run": next((x for x in runs if "did" in x), None), **{k: [e for x in runs for e in _entries(x, k)] for k in ("did", "held")}}
 
 
 def declined(kind, target, why, now=None):
@@ -2765,7 +2830,9 @@ def send_as_pm(kind, target, now=None, why=None, spend_result=None):
     the daily cap (CapReached at the limit) and lands in the day's `did` with Undo, like what act did alone. why: what
     the `did` entry says (default: the talk box). Returns send_agent's result."""
     now = now or datetime.now(timezone.utc)
-    r = send_agent(kind, target, now=now, by="pm", cap=auto_policy()["cap"], spend_result=spend_result)
+    r = send_agent(kind, target, now=now, cap=auto_policy()["cap"], why=why, spend_result=spend_result)
+    if r["sent"]["by"] == "owner":
+        why = "You approved it."
     with store.lock():
         st = state()
         run = _newest_run(st, now, create=True)
@@ -2838,12 +2905,12 @@ def _relaunch_text(kind, target, title, raw):
             f'brief on the next pick of `factory quota route`. Title the new thread "{title}{RELAUNCH_SUFFIX}".')
 
 
-def _ask_relaunch(kind, target, title, raw, now, spend_result=None):
+def _ask_relaunch(kind, target, title, raw, now, who="pm", spend_result=None):
     """Claim one relaunch ask (once per agent, under the lock) and send it to the dispatcher. Like a send it
     counts against the daily cap and the product's monthly spend budget; over either or with the dispatcher
     offline nothing is claimed and the next run tries again. Returns the `did` entry (Undo asks the dispatcher
     to stop the new thread)."""
-    budget_warning = _check_budget(kind, target, now, by="pm", spend_result=spend_result)
+    budget_warning = _check_budget(kind, target, now, by=who, spend_result=spend_result)
     if budget_warning:
         sys.stderr.write(f"warning: {budget_warning}\n")
     disp = _dispatcher()
@@ -2852,10 +2919,10 @@ def _ask_relaunch(kind, target, title, raw, now, spend_result=None):
         st = state()
         if not isinstance(st["sent"].get(key), dict) or st["sent"][key].get("relaunchAt"):
             raise FactoryError(f"{kind} {target} was already asked")  # a second run raced the claim
-        if _used_today(st, now) >= (cap := auto_policy(st)["cap"]):
+        if who == "pm" and _used_today(st, now) >= (cap := auto_policy(st)["cap"]):
             raise CapReached(_limit(cap))
         st["sent"][key]["relaunchAt"] = store.iso(now)
-        st["sent"][f"{RELAUNCH_KIND}:{key}"] = {"at": store.iso(now), "msgId": None, "by": "pm",
+        st["sent"][f"{RELAUNCH_KIND}:{key}"] = {"at": store.iso(now), "msgId": None, "by": who,
                                                 "title": title + RELAUNCH_SUFFIX}
         store.write(PM_REL, st)
     try:
@@ -2946,16 +3013,31 @@ def liveness(now=None, dry=False, spend_result=None):
             if reason != "quota":
                 continue  # capacity, timeout or the provider: the supervisor's relaunch, not a mark
             raw = _clip(str((failure or {}).get("message") or "a limit message"), 160)
+            sent = state()["sent"].get(f"{kind}:{target}") or {}
+            product, project = sent.get("scope") or _agent_scope(kind, target)
             if dry:
-                try:
-                    _check_budget(kind, target, now, by="pm", spend_result=spend_result)
-                except BudgetReached as e:
-                    out["lines"].append(f"held\t{kind} {target}\t{e}")
-                    continue
-                out["lines"].append(f"would relaunch\t{kind} {target}\t{title}{RELAUNCH_SUFFIX}")
+                verdict_ = levels.peek("relaunch-agent", tid, product, project, now)
+                if verdict_ in ("allowed", "approved"):
+                    try:
+                        _check_budget(kind, target, now, by="owner" if verdict_ == "approved" else "pm", spend_result=spend_result)
+                    except BudgetReached as e:
+                        out["lines"].append(f"held\t{kind} {target}\t{e}")
+                        continue
+                    out["lines"].append(f"would relaunch\t{kind} {target}\t{title}{RELAUNCH_SUFFIX}")
+                elif verdict_ == "ask":
+                    out["lines"].append(f"would ask\t{kind} {target}\trelaunch-agent requires approval")
+                else:
+                    out["lines"].append(f"skipped\t{kind} {target}\trelaunch-agent is {verdict_}")
                 continue
             try:
-                _ask_relaunch(kind, target, title, raw, now, spend_result=spend_result)
+                # one key per thread, shared with the supervisor's relaunch: one ask, one approval, one relaunch
+                with levels.gate("relaunch-agent", tid, product=product, project=project, now=now,
+                                 title=f"Relaunch stalled agent: {title}",
+                                 context=f'Thread "{title}" ({kind} {target}) died with limit error: {raw}') as who:
+                    _ask_relaunch(kind, target, title, raw, now, who, spend_result=spend_result)
+            except levels.ActionBlocked as e:
+                out["lines"].append(f"ask\t{kind} {target}\t{e.ask_id}" if e.level == "ask"
+                                    else f"skipped\t{kind} {target}\trelaunch-agent is {e.level}")
             except (CapReached, BudgetReached) as e:
                 out["lines"].append(f"held\t{kind} {target}\t{e}")
             except DispatcherOffline as e:
@@ -3089,7 +3171,9 @@ def fill(now=None, dry=False):
 
     pending = pending_for("unit", started) | pending_for("prototype", started_proto)
     working = len(running) + len(pending)
-    free = max(0, pol["busy"] - working)
+    # an ask still waiting on the owner holds a slot: never more open asks than free slots
+    asks = levels.open_asks("send-agent:unit:") | levels.open_asks("prototype-ask:prototype:")
+    free = max(0, pol["busy"] - working - len(asks))
     why = f"Kept {pol['busy']} agents busy: {working} were working."
     sent, lines = [], []
     budget_cache = {}
@@ -3112,23 +3196,45 @@ def fill(now=None, dry=False):
         b_err, b_warn = budget_cache[prod]
         return prod, b_err, b_warn
 
+    asked = []
+
     def send_kind(kind, targets):
+        action = levels.PM_AGENT_KIND_TO_ACTION[kind]
         for target in targets:
-            if len(sent) >= free:
-                return False
-            prod, b_err, b_warn = _fill_budget_err(kind, target)
-            if b_warn:
-                lines.append(f"warning\t{kind} {target}\t{b_warn}")
-            if b_err:
-                lines.append(f"held\t{kind} {target}\t{b_err}")
+            if f"{action}:{kind}:{target}" in asks:
+                lines.append(f"waiting\t{kind} {target}\t{action} waits on its ask")
                 continue
-            unproducted = has_budgets and not prod
-            if dry:  # the checks send_agent makes under its lock, read without it
+            if len(sent) + len(asked) >= free:
+                return False
+            try:
+                verdict_ = levels.peek(action, f"{kind}:{target}", *_agent_scope(kind, target), now=now)
+            except FactoryError as e:
+                lines.append(f"skipped\t{kind} {target}\t{e}")
+                continue
+            prod, unproducted = None, False
+            if verdict_ in ("allowed", "approved"):  # the level gate first: a blocked level never reaches the budget
+                prod, b_err, b_warn = _fill_budget_err(kind, target)
+                if b_warn:
+                    lines.append(f"warning\t{kind} {target}\t{b_warn}")
+                if b_err and verdict_ == "approved":  # the owner approved it: it passes the cap, with the warning
+                    lines.append(f"warning\t{kind} {target}\t{b_err} (allowed: the owner approved it)")
+                elif b_err:
+                    lines.append(f"held\t{kind} {target}\t{b_err}")
+                    continue
+                unproducted = has_budgets and not prod
+            if dry:  # the checks send_agent makes, read without its lock
                 merged = _unit_merged(target) if kind == "unit" else None
                 if (at := _already_sent(st, kind, target, now, merged)):
                     lines.append(f"skipped\t{kind} {target}\talready sent {store.iso(at)[:10]}")
                     continue
-                if _used_today(st, now) + len(sent) >= pol["cap"]:
+                if verdict_ == "ask":
+                    asked.append(target)
+                    lines.append(f"would ask\t{kind} {target}\t{action} requires approval")
+                    continue
+                if verdict_ not in ("allowed", "approved"):
+                    lines.append(f"skipped\t{kind} {target}\t{action} is {verdict_}")
+                    continue
+                if verdict_ == "allowed" and _used_today(st, now) + len(sent) >= pol["cap"]:
                     lines.append(f"held\t{kind} {target}\t{_limit(pol['cap'])}")
                     return True
                 try:
@@ -3146,6 +3252,13 @@ def fill(now=None, dry=False):
             except BudgetReached as e:
                 lines.append(f"held\t{kind} {target}\t{e}")
                 continue
+            except levels.ActionBlocked as e:
+                if e.level == "ask":
+                    asked.append(target)
+                    lines.append(f"ask\t{kind} {target}\t{e.ask_id}")
+                else:
+                    lines.append(f"skipped\t{kind} {target}\t{e}")
+                continue
             except CapReached as e:
                 lines.append(f"held\t{kind} {target}\t{e}")
                 return True
@@ -3162,7 +3275,7 @@ def fill(now=None, dry=False):
         return False
 
     stopped = send_kind("unit", _unit_targets(now, st, on | pending))
-    if not stopped and len(sent) < free and "prototype" not in pol["off"]:
+    if not stopped and len(sent) + len(asked) < free:
         send_kind("prototype", _prototype_targets(now, st, on | pending))
     used = _used_today(state(), now)
     lines = [*watch["lines"], *budget_lines, *lines]
@@ -3513,7 +3626,7 @@ def memo(now=None):
 def run_memo(now=None):
     """The morning run: sweep and record, let the PM act alone (act), then file one inbox action item listing the
     gates (decisions) the owner must decide, and store the page's snapshot (serve_payload) from the pass after
-    acting. Returns (item, acts): acts is {did, held, ready} (empty when the sweep
+    acting. Returns (item, acts): acts is {did, held} (empty when the sweep
     failed and the PM did not act). item is None (nothing filed) on a day with no gate, or while an earlier memo item
     is still open (an open Unstick item does not hold it back). A source that could not be read is never a quiet day:
     the item names it, and so does stderr (the cron log), unless a fix agent sent in the last SENT_DAYS days (and not undone)
@@ -3534,7 +3647,7 @@ def _file_memo(now):
     r = overview(now)
     if not r["errors"]["after"]:
         r["checked"]["launches"] = len(record_checks(r["launches"], now, blind=bool(r["errors"]["sig"] or r.get("supportError"))))
-    acts = {"did": [], "held": [], "ready": []}
+    acts = {"did": [], "held": []}
     if not r["errors"]["sweep"]:  # a failed sweep must not be stored as a run that swept 0 projects
         record(r, acting=True)
         try:

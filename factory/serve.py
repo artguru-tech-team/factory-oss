@@ -376,7 +376,7 @@ def save_features(patch):
                     return 400, {"error": f"repo is required (product {proj['product']!r} has no configured repos)"}
                 else:
                     return 400, {"error": f"repo is required (product {proj['product']!r} has multiple repos)"}
-            rec, _ = feature.create(idea, repo, project)
+            rec, _ = feature.create(idea, repo, project, by="owner")
         except store.FactoryError as e:
             return 400, {"error": str(e)}
     elif action == "retry":
@@ -385,7 +385,7 @@ def save_features(patch):
             return 400, {"error": "id is required"}
         fid = fid.strip()
         try:
-            rec, _ = feature.retry(fid)
+            rec, _ = feature.retry(fid, by="owner")
         except store.FactoryError as e:
             return 400, {"error": str(e)}
         if isinstance(rec, dict) and rec.get("action") == "busy":
@@ -588,7 +588,7 @@ def save_autopilot(patch):
         if not isinstance(pid, str):
             return 400, {"error": "project is required"}
         try:
-            res = autopilot.nudge_project(pid, allow_waiting=patch.get("confirmed") is True)
+            res = autopilot.nudge_project(pid, allow_waiting=patch.get("confirmed") is True, by="owner")
         except store.FactoryError as e:
             return 404, {"error": str(e)}
         return 200, res
@@ -999,7 +999,7 @@ PM_SIGNAL_ACTIONS = ("ignore", "ok", "unhide")
 PM_LAUNCH_ACTIONS = ("verdict", "unverdict", "kit", "told")
 PM_LIFE_ACTIONS = ("unstick",)
 PM_AGENT_ACTIONS = ("send-agent", "restart-agent")
-PM_AUTO_ACTIONS = ("auto", "undo", "do", "skip", "answer", "redate")
+PM_AUTO_ACTIONS = ("auto", "undo", "answer", "redate")
 PM_RM_ACTIONS = ("roadmap-row", "roadmap-all")
 PM_FIT_ACTIONS = ("fit-dismiss", "fit-restore", "fit-ask")
 
@@ -1261,7 +1261,7 @@ def save_pm(patch):
                 return 200, {"ok": True, **pm.kit(lid, patch.get("undo", False))}
             if action == "told":
                 return 200, {"ok": True, **pm.told(lid, patch.get("undo", False))}
-            return 200, {"ok": True, **pm.verdict(lid, by)}
+            return 200, {"ok": True, **pm.verdict(lid, by, by="owner")}
         except pm.KitError as e:
             return 500, {"error": str(e)}
         except store.FactoryError as e:
@@ -1296,7 +1296,7 @@ def save_pm(patch):
         if not dry and not isinstance(text, str):  # the page always sends what it previewed; only the CLI sends unseen
             return 400, {"error": "text must be the previewed message"}
         try:
-            r = pm.send_agent(kind, target, dry, text=text)
+            r = pm.send_agent(kind, target, dry, text=text, by="owner")
         except pm.DispatcherOffline as e:
             return 409, {"error": str(e), "fix": assign.FIX}
         except pm.MessageChanged as e:
@@ -1313,7 +1313,7 @@ def save_pm(patch):
         if cap is not None and type(cap) is not int:
             return 400, {"error": "cap must be a whole number"}
         try:
-            return 200, {"ok": True, **pm.set_auto(on, off, cap)}
+            return 200, {"ok": True, **pm.set_auto(on, off, cap, by="owner")}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
     if action == "undo":
@@ -1327,19 +1327,6 @@ def save_pm(patch):
         except store.FactoryError as e:
             return 400, {"error": str(e)}
         if kind not in ("keep", "close", "built"):  # those three undid nothing a dispatcher delivered
-            relay.trigger_delivery_async()
-        return 200, {"ok": True, **r}
-    if action in ("do", "skip"):
-        kind, target = patch.get("kind"), patch.get("target")
-        if not isinstance(kind, str) or not kind or not isinstance(target, str) or not target:
-            return 400, {"error": "kind and target are required"}
-        try:
-            r = pm.do(kind, target) if action == "do" else pm.skip(kind, target)
-        except pm.DispatcherOffline as e:
-            return 409, {"error": str(e), "fix": assign.FIX}
-        except store.FactoryError as e:
-            return 400, {"error": str(e)}
-        if action == "do" and kind not in ("keep", "close", "built"):  # those three send no agent
             relay.trigger_delivery_async()
         return 200, {"ok": True, **r}
     if action == "redate":
@@ -1376,15 +1363,15 @@ def save_pm(patch):
         return 400, {"error": "project is required"}
     try:
         if action == "close":
-            pm.close(pid, "closed from the page")
+            pm.close(pid, "closed from the page", by="owner")
         elif action == "reopen":
             pm.reopen(pid)
         elif action == "snooze":
             pm.snooze(pid, days)
         elif action == "nudge":
-            return 200, {"ok": True, **pm.nudge(pid)}
+            return 200, {"ok": True, **pm.nudge(pid, by="owner")}
         else:
-            pm.mark_built(pid, patch.get("proto"))
+            pm.mark_built(pid, patch.get("proto"), by="owner")
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 200, {"ok": True}

@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, budget, comms, config, cron, effort, feature, fit, growth, jobs, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
+from . import assign, autopilot, budget, comms, config, cron, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -297,7 +297,7 @@ def pm_unstick(a):
 
 def pm_send_agent(a):
     try:
-        r = pm.send_as_pm(a.kind, a.target) if a.by == "pm" and not a.dry_run else pm.send_agent(a.kind, a.target, a.dry_run, by=a.by)
+        r = pm.send_agent(a.kind, a.target, True) if a.dry_run else pm.send_as_pm(a.kind, a.target)
     except pm.DispatcherOffline as e:
         raise FactoryError(f"{e}: {assign.FIX}")
     if not a.dry_run:
@@ -305,7 +305,7 @@ def pm_send_agent(a):
             relay.send_queued()  # deliver now, like autopilot run
         except Exception as e:  # the message is queued and recorded: report ok, the delivery worker retries
             sys.stderr.write(f"queued; delivery will retry: {e}\n")
-    msg = r["text"] if a.dry_run else f"ok: {a.kind} {a.target} asked: the dispatcher launches the agent " + ("(see What I did on the Today tab to undo)" if a.by == "pm" else "(no undo)")
+    msg = r["text"] if a.dry_run else f"ok: {a.kind} {a.target} asked: the dispatcher launches the agent (see What I did on the Today tab to undo)"
     if r.get("warning"):
         msg += f"\nwarning: {r['warning']}"
     return r, msg
@@ -349,8 +349,7 @@ def pm_approve_roadmap(a):
 def pm_memo(a):
     item, acts = pm.run_memo()
     lines = [f"did\t{x['kind']} {x['target']}\t{x['title']}" for x in acts["did"]] + \
-            [f"held\t{x['kind']} {x['target']}\t{x['title']}: {x['why']}" for x in acts["held"]] + \
-            [f"ready\t{x['kind']} {x['target']}\t{x['title']}" for x in acts["ready"]]
+            [f"held\t{x['kind']} {x['target']}\t{x['title']}: {x['why']}" for x in acts["held"]]
     return item, "\n".join(lines + [item["id"] if item else "nothing to file: no findings, or an earlier pm item is still open"])
 
 
@@ -1904,7 +1903,14 @@ def proto_show(a):
 
 
 def proto_built(a):
-    target = store.mark_proto_built(a.id, count(a.pr))
+    proto = store.find_proto(store.protos(), a.id)
+    if proto is None:
+        raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+    store.validated_proto_target(proto)
+    pr = count(a.pr)
+    with levels.gate("mark-built", f"built:{a.id}", product=proto.get("product"), project=proto.get("project"),
+                     title=f"Mark {a.id} built", context=f"Mark prototype {a.id} as built (PR #{a.pr})."):
+        target = store.mark_proto_built(a.id, pr)
     return target, f"ok: {a.id} v{target['v']} built (PR #{a.pr})"
 
 
@@ -3114,6 +3120,33 @@ def retro_apply(a):
     return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
 
 
+# ---------- levels ----------
+
+def levels_list(a):
+    v = levels.view(product=a.product, project=a.project)
+    lines = []
+    for row in v["actions"]:
+        src = "locked" if row["locked"] else row["source"]
+        lines.append(f"{row['id']}\t{row['level']}\t{src}\t{row['name']}" + (f" ({row['note']})" if row["note"] else ""))
+        lines += [f"  {c['id']}\t{c['level']}\t{c['name']}: {c['note']}" for c in row["sub"]]
+    return v, "\n".join(lines)
+
+
+def _level_scope(a):
+    return f"project {a.project}" if a.project else f"product {a.product}" if a.product else "global"
+
+
+def levels_set(a):
+    r = levels.set_level(a.action, a.level, product=a.product, project=a.project)
+    extra = f"; also tightened: {', '.join(r['tightened'])}" if r.get("tightened") else ""
+    return r, f"ok: {a.action} -> {r['level']} ({_level_scope(a)}{extra})"
+
+
+def levels_reset(a):
+    r = levels.reset_level(a.action, product=a.product, project=a.project)
+    return r, f"ok: {a.action} reset -> {r['level']} ({_level_scope(a)}, source={r['source']})"
+
+
 # ---------- argparse ----------
 
 class Parser(argparse.ArgumentParser):
@@ -3319,11 +3352,11 @@ def parser():
     p = cmd(g, "unstick", pm_unstick, "file one inbox item for a stuck feature (--undo removes the nudge note; no agent starts: see send-agent)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
-    p = cmd(g, "send-agent", pm_send_agent, "ask the dispatcher session to launch an agent for a roadmap card, stuck feature, validated prototype, Support signal or failing source (an owner send has no undo; spends tokens)", write=True)
+    p = cmd(g, "send-agent", pm_send_agent, "ask the dispatcher session to launch an agent for a roadmap card, stuck feature, validated prototype, Support signal or failing source (spends tokens)", write=True)
     p.add_argument("kind", choices=list(pm.AGENT_KINDS))
     p.add_argument("target", help="the product key, feature id, prototype id or signal id the tab listing prints")
     p.add_argument("--dry-run", action="store_true", help="print the message text; send nothing (works with the dispatcher offline)")
-    p.add_argument("--by", choices=["owner", "pm"], default="owner", help="pm: the PM agent's own send (a talk nudge): it counts against the daily cap and shows in What I did with Undo")
+    p.add_argument("--by", choices=["pm"], default="pm", help="the CLI always sends as the PM: through the action level, against the daily cap, listed in What I did with Undo (an owner send is the page's button)")
     p = cmd(g, "propose-roadmap", pm_propose_roadmap, "store an agent's proposed first roadmap for a product with none (3 to 12 rows)", write=True)
     p.add_argument("product")
     p.add_argument("--file", required=True, help='JSON list of {"lane": "now|next|later", "title", "goal", "evidence"}')
@@ -4086,6 +4119,23 @@ def parser():
     p = cmd(sub, "brief", brief_cmd, "print the goal chain for a project")
     p.add_argument("project", help="project id")
     p.add_argument("--unit", type=int, help="focus on unit N in the current phase")
+
+    g = group("levels", "action levels per agent action (global, per product, per project)")
+    p = cmd(g, "list", levels_list, "list the actions and their resolved levels")
+    p.add_argument("--product", help="resolve at product scope")
+    p.add_argument("--project", help="resolve at project scope")
+    p = cmd(g, "set", levels_set, "tighten an action's level at global, product, or project scope (loosening is the owner's, on the dashboard)", write=True)
+    p.add_argument("action", choices=list(levels.ACTION_BY_ID), help="action id")
+    p.add_argument("level", choices=list(levels.LEVELS), help="allowed, ask, or off")
+    m = p.add_mutually_exclusive_group()
+    m.add_argument("--product", help="override for one product")
+    m.add_argument("--project", help="override for one project")
+    p = cmd(g, "reset", levels_reset, "reset an action override or the global level, when that does not loosen it", write=True)
+    p.add_argument("action", choices=list(levels.ACTION_BY_ID), help="action id")
+    m = p.add_mutually_exclusive_group()
+    m.add_argument("--product", help="remove override for one product")
+    m.add_argument("--project", help="remove override for one project")
+
     cmd(sub, "build", build, "render ~/.factory/site/factory.html")
     cmd(sub, "doctor", doctor, "check every source")
     p = cmd(sub, "serve", serve, "serve the page on 127.0.0.1")

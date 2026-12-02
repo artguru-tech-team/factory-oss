@@ -577,7 +577,7 @@ class DriftAgentTest(Base):
 
     def test_a_cap_of_zero_files_the_owners_item(self):
         self.live()
-        pm.set_auto(cap=0)  # the owner turned the PM's sends off: the finding must still reach someone
+        pm.set_auto(cap=0, by="owner")  # the owner turned the PM's sends off: the finding must still reach someone
         out = self.run_at(0)
         self.assertTrue(out["findings"][0]["did"].startswith("inbox"), out["findings"][0])
         self.assertEqual((self.sent, self.ask.call_count), ([], 1))

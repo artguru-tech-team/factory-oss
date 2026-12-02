@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import board, cli, config, fixlane, relay, sources, store
+from factory import board, cli, config, fixlane, levels, relay, sources, store
 from factory.store import FactoryError
 
 NOW = datetime(2026, 11, 4, 12, 0, tzinfo=timezone.utc)
@@ -119,6 +119,24 @@ class FixLaneRunTest(FixLaneTestBase):
         self.assertEqual(self.read_gh_actions(), [])
         state = fixlane.load_state()
         self.assertEqual(state.get("tasks", {}), {})
+
+    def test_the_send_agent_level_gates_a_build_and_an_approval_builds_it_once(self):
+        levels.set_level("send-agent", "ask", product="bk")
+        res, text = fixlane.run(dry=False, now=NOW)
+        self.assertEqual(res["picked"], [])
+        self.assertIn("waiting on ask", text)
+        self.assertEqual(os.listdir(self.tasks_dir), [])
+        [ask] = store.inbox()["items"]
+        self.assertEqual(ask["level_key"], "send-agent:fixlane:o/r#139")
+        dry, _ = fixlane.run(dry=True, now=NOW)
+        self.assertEqual(dry["picked"], [])
+        fixlane.run(dry=False, now=NOW)
+        self.assertEqual(len(store.inbox()["items"]), 1)  # asked once
+        store.write("answers.json", {ask["id"]: {"choice": "approve", "note": "", "at": store.iso(NOW)}})
+        res, _ = fixlane.run(dry=False, now=NOW)
+        self.assertEqual([p["number"] for p in res["picked"]], [139])
+        levels.set_level("send-agent", "off", product="bk")
+        self.assertEqual(fixlane.run(dry=False, now=NOW + timedelta(days=1))[0]["picked"], [])
 
     def test_pick_and_atomic_task_dir_and_src_tar(self):
         res, text = fixlane.run(dry=False, now=NOW)
@@ -392,6 +410,24 @@ class FixLaneCollectTest(FixLaneTestBase):
         task_dir = os.path.join(self.tasks_dir, task_id)
         os.makedirs(task_dir, exist_ok=True)
         return task_id
+
+    def test_the_review_request_waits_for_its_level_and_goes_out_once_approved(self):
+        levels.set_level("send-agent", "ask", product="bk")
+        task_id = self._seed_running_task()
+        with open(os.path.join(self.out_push_dir, f"{task_id}.json.result.json"), "w", encoding="utf-8") as f:
+            json.dump({"pushed": True, "pr": 99, "head_sha": "sha_head_123"}, f)
+        fixlane.collect(now=NOW)
+        self.assertEqual([m for m in relay.load_outbox() if m.get("thread") == "thread-review-loop-42"], [])
+        st = fixlane.load_state()["tasks"][task_id]
+        self.assertEqual((st["state"], st["reviewPending"]), ("pushed", True))
+        comments = [a for a in self.read_gh_actions() if a[:2] == ["issue", "comment"]]
+        fixlane.collect(now=NOW + timedelta(minutes=15))
+        self.assertEqual(len(store.inbox()["items"]), 1)
+        self.assertEqual(len([a for a in self.read_gh_actions() if a[:2] == ["issue", "comment"]]), len(comments))  # no repeat comment
+        store.write("answers.json", {store.inbox()["items"][0]["id"]: {"choice": "approve", "note": "", "at": store.iso(NOW)}})
+        fixlane.collect(now=NOW + timedelta(minutes=30))
+        self.assertEqual(len([m for m in relay.load_outbox() if m.get("thread") == "thread-review-loop-42"]), 1)
+        self.assertFalse(fixlane.load_state()["tasks"][task_id]["reviewPending"])
 
     def test_collect_pushed(self):
         # Item 2 & 3: Validate push result with gh pr view and autopilot relay
@@ -699,6 +735,20 @@ class FixLaneTriageTest(FixLaneTestBase):
         with mock.patch.object(assign, "dispatcher", return_value=dispatcher), \
              mock.patch.object(board, "search_issues", return_value=(self.ISSUES, {}, {"o/r"})):
             return fixlane.triage()
+
+    def test_triage_is_gated_per_product_and_an_off_product_is_left_out(self):
+        levels.set_level("send-agent", "ask", product="bk")
+        res, text = self._triage()
+        self.assertFalse(res["sent"])
+        self.assertEqual(relay.load_outbox(), [])
+        [ask] = store.inbox()["items"]
+        self.assertEqual(ask["level_key"], "send-agent:fixlane-triage:bk")
+        store.write("answers.json", {ask["id"]: {"choice": "approve", "note": "", "at": store.now_iso()}})
+        res, _ = self._triage()
+        self.assertTrue(res["sent"])
+        self.assertEqual(len(relay.load_outbox()), 1)
+        levels.set_level("send-agent", "off", product="bk")
+        self.assertFalse(self._triage()[0]["sent"])
 
     def test_auto_promote_off_sends_nothing(self):
         res, text = self._triage(auto=False)
