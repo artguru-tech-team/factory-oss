@@ -796,9 +796,9 @@ def memo(now=None):
     anchor = _anchor()
     if not anchor:
         return None
-    fix = f"Fix the growth agent's sources: {', '.join(bad)}"
-    title = (_step(dec[0]).split(":")[0] if dec else fix)[:80]
-    steps = ["Open Factory > Growth > Today (1 min)"] + [_step(d)[:200] for d in dec[:4 - bool(bad)]] + ([fix] if bad else [])
+    fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
+    title = (store.strip_links(_step(dec[0])).split(":")[0] if dec else fix)[:80]
+    steps = ["Open Factory > Growth > Today (1 min)"] + [store.strip_links(_step(d))[:200] for d in dec[:4 - bool(bad)]] + ([fix] if bad else [])
     item = store.add_ask_item(anchor, "action", title, "Growth agent memo",
                               "\n".join(f"{n}. {t}" for n, t in enumerate(steps, 1)), [["done", "Done"], ["blocked", "Blocked"]],
                               None, f"{len(dec)} decision(s) waiting, {len(bad)} source(s) failed.", MEMO_SENDER, None)

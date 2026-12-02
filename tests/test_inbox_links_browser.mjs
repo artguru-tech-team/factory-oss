@@ -98,7 +98,7 @@ try {
       && !digestState.text.includes("—")
       && digestState.text.includes("Next: 3 or more tickets, so the PM may start a prototype on its next run.")
       && digestState.text.includes('Next: Covered by roadmap row "Order tracking status".')
-      && digestState.text.includes("Next: no roadmap row matches it yet."),
+      && digestState.text.includes("Next: No roadmap row matches it yet."),
       digestState.text);
     check(`${label} digest scrubs name and neutralizes model markdown link`,
       !digestState.text.includes("Pat Roe")
@@ -119,7 +119,7 @@ try {
       return {
         text: ctx.innerText,
         html: ctx.innerHTML,
-        anchors: [...ctx.querySelectorAll("a")].map(a => ({
+        anchors: [...ctx.querySelectorAll('a:not([href^="#/"])')].map(a => ({
           text: a.textContent,
           href: a.getAttribute("href"),
           title: a.getAttribute("title"),
@@ -134,10 +134,56 @@ try {
 
     const byHref = href => linksState.anchors.find(a => a.href === href);
     const labelled = byHref("https://docs.example.com/releases/checklist");
-    check(`${label} labelled link kept intact and not double-linked`,
+    check(`${label} labelled link kept intact, not double-linked, and carries title`,
       Boolean(labelled) && labelled.text === "Release checklist"
+      && labelled.title === "https://docs.example.com/releases/checklist"
       && linksState.anchors.filter(a => a.href === "https://docs.example.com/releases/checklist").length === 1,
       JSON.stringify(linksState.anchors));
+
+    check(`${label} every link in context has a non-empty title matching href`,
+      linksState.anchors.length > 0 && linksState.anchors.every(a => a.title && a.title === a.href),
+      JSON.stringify(linksState.anchors));
+
+    const spoofUrlA = byHref("https://evil.example/phish");
+    check(`${label} URL-spoofed label replaced by real target`,
+      Boolean(spoofUrlA) && spoofUrlA.text === "evil.example/phish",
+      JSON.stringify(spoofUrlA));
+
+    const spoofDomA = byHref("https://phish.example/steal");
+    check(`${label} domain-spoofed label replaced by real target`,
+      Boolean(spoofDomA) && spoofDomA.text === "phish.example/steal",
+      JSON.stringify(spoofDomA));
+
+    const spoofGhA = byHref("https://github.com/evil/repo/pull/99");
+    const realGhA = byHref("https://github.com/acme/app/pull/77");
+    check(`${label} owner/repo#123 spoof rejected while exact match kept`,
+      Boolean(spoofGhA) && spoofGhA.text === "evil/repo#99"
+      && Boolean(realGhA) && realGhA.text === "acme/app#77",
+      JSON.stringify({ spoofGhA, realGhA }));
+
+    const bidiA = byHref("https://safe.example/path");
+    check(`${label} bidi/format chars stripped from label`,
+      Boolean(bidiA) && bidiA.text === "Safe label"
+      && !bidiA.text.includes("\u202e") && !bidiA.text.includes("\u200b"),
+      JSON.stringify(bidiA));
+
+    check(`${label} credentials URLs and missing-host URLs never become links`,
+      !linksState.anchors.some(a => (a.href || "").includes("user") || (a.href || "").includes("@evil") || (a.href || "").includes("missing-host"))
+      && linksState.text.includes("[Creds](https://user:pass@evil.example/x)")
+      && linksState.text.includes("https:///missing-host"),
+      JSON.stringify(linksState.anchors));
+
+    const hasVisitedRule = await page.evaluate(() => {
+      for (const sheet of document.styleSheets) {
+        try {
+          for (const rule of sheet.cssRules) {
+            if (rule.selectorText && rule.selectorText.includes(".ctx a:visited")) return true;
+          }
+        } catch (_) {}
+      }
+      return false;
+    });
+    check(`${label} .ctx a:visited rule defined`, hasVisitedRule, "missing .ctx a:visited CSS rule");
 
     const ghPr = byHref("https://github.com/acme/app/pull/42");
     check(`${label} bare GitHub PR short form and trailing dot outside`,
@@ -187,6 +233,20 @@ try {
     if (shotsDir) {
       await page.screenshot({ path: path.join(shotsDir, `inbox-links-${shotSuffix}.png`) });
     }
+
+    // 3. Open and verify hostile strings sanitized by store.strip_links produce zero links in renderContext
+    await page.click(`[data-lever="${info.hostileId}"]`);
+    await page.waitForSelector(`[data-form="${info.hostileId}"] .ctx`);
+    const hostileState = await page.evaluate(id => {
+      const ctx = document.querySelector(`[data-form="${id}"] .ctx`);
+      return {
+        text: ctx.innerText,
+        anchorCount: ctx.querySelectorAll('a:not([href^="#/"])').length,
+      };
+    }, info.hostileId);
+    check(`${label} store.strip_links hostile strings produce 0 external <a> elements`,
+      hostileState.anchorCount === 0 && hostileState.text.includes("click here [url]"),
+      JSON.stringify(hostileState));
 
     await page.close();
   }

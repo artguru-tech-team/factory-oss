@@ -316,6 +316,19 @@ class TestSuggestDigest(unittest.TestCase):
         self.assertIn("30 18 * * *", crontab)
         self.assertIn("factory suggestions digest", crontab)
 
+    def test_mask_contacts_strips_glued_urls_and_markdown_links(self):
+        self._add(
+            "alpha",
+            "Idea with foohttps://evil.example/x and [click](https://evil.example/y) and ht\u200btps://evil.example/z",
+            screened=2,
+            created_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        )
+        res, _ = suggest_digest.run(dry=True, now=datetime.now(timezone.utc))
+        ctx = res["context"]
+        self.assertNotIn("http://", ctx.lower())
+        self.assertNotIn("https://", ctx.lower())
+        self.assertNotIn("evil.example", ctx.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

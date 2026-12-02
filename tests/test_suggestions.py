@@ -361,3 +361,11 @@ class TestRound3(unittest.TestCase):
 
     def test_owner_list_escapes_line_separators(self):
         self.assertEqual(cli._one_line("a b c"), "a\\u2028b\\u2029c")
+
+    def test_has_url_catches_glued_scheme(self):
+        self.assertTrue(suggestions._has_url("foohttps://evil.example/x"))
+        self.assertTrue(suggestions._has_url("barhttp://evil.example/y"))
+        self.assertTrue(suggestions._has_url("bazftp://evil.example/z"))
+        self.assertFalse(suggestions._has_url("Just a plain product suggestion"))
+        with suggestions._connect() as conn:
+            self.assertEqual(suggestions.screen_verdict(conn, "acme", "Feature foohttps://evil.example/x please"), 2)

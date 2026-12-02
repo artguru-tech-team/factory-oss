@@ -472,23 +472,25 @@ def ask(pair_id, now=None):
     names = {p["id"]: p.get("name") or p["id"] for p in store.projects()}
     name_a = names.get(pair["a"], pair["a"])
     name_b = names.get(pair["b"], pair["b"])
-    files = pair.get("files") or []
+    files = [store.strip_links(f) for f in (pair.get("files") or [])]
     first_file = files[0] if files else "shared files"
-    reason = pair.get("reason") or (pair.get("why") if pair.get("source") == "plan" else None)
+    raw_reason = pair.get("reason") or (pair.get("why") if pair.get("source") == "plan" else None)
+    reason = store.strip_links(raw_reason) if raw_reason else None
+    clean_a, clean_b = store.strip_links(name_a), store.strip_links(name_b)
     if files:
-        title = f"Reconcile {name_a} and {name_b}: both change {first_file}"
-        context = (f"Fit pair {pair_id}. Open PRs for {name_a} ({pair['a']}) and {name_b} ({pair['b']}) both touch:\n"
+        title = f"Reconcile {clean_a} and {clean_b}: both change {first_file}"
+        context = (f"Fit pair {pair_id}. Open PRs for {clean_a} ({pair['a']}) and {clean_b} ({pair['b']}) both touch:\n"
                    + "\n".join(f"- {f}" for f in files) + (f"\nFrom the plans: {reason}" if reason else ""))
     else:
-        title = f"Reconcile {name_a} and {name_b}: their plans clash"
-        context = f"Fit pair {pair_id}, read from the plans of {name_a} ({pair['a']}) and {name_b} ({pair['b']}): {reason}"
+        title = f"Reconcile {clean_a} and {clean_b}: their plans clash"
+        context = f"Fit pair {pair_id}, read from the plans of {clean_a} ({pair['a']}) and {clean_b} ({pair['b']}): {reason}"
     options = [
-        ["a", f"Change {name_a}'s plan"],
-        ["b", f"Change {name_b}'s plan"],
+        ["a", f"Change {clean_a}'s plan"],
+        ["b", f"Change {clean_b}'s plan"],
         ["c", "Merge both into one plan"],
         [NOT_A_CONFLICT, "Not a conflict"],
     ]
-    why = pair.get("why") or f"Both change {first_file}"
+    why = store.strip_links(pair.get("why")) if pair.get("why") else f"Both change {first_file}"
     at = store.iso(now) if now is not None else None
     try:
         item = store.add_ask_item(

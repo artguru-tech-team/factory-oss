@@ -104,6 +104,7 @@ def _mask_contacts(text: str) -> str:
     text = re.sub(r"(?i)(?:[a-z0-9-]+\.)+\[link\]", "[link]", suggestions._URL_RE.sub("[link]", text))
     # the email pattern is ASCII-only: a non-ASCII name left in front of a masked domain is an email too
     text = re.sub(r"[^\s\"'<>()\[\]]+(?:@\[(?:link|email)\]|\[email\])", "[email]", text)
+    text = store.strip_links(text)
     return _PHONE_RE.sub(_phone_sub, text)
 
 
@@ -187,21 +188,21 @@ def _build_item(groups: list[dict], held: list[dict]) -> tuple[str, str]:
     for idx, g in enumerate(groups, 1):
         id_list = ", ".join(f"#{i}" for i in g["ids"])
         similar = f" · {g['count']} similar" if g["count"] > 1 else ""
-        status = _clean_text(g.get("status") or "under-review", 30)
+        status = store.strip_links(_clean_text(g.get("status") or "under-review", 30))
         text_clean = _clean_text(_mask_contacts(g["first_text"]), TEXT_LIMIT).replace("](", "] (")
-        fit_clean = _clean_text(g["fit"], 160).replace("](", "] (")
+        fit_clean = store.strip_links(_clean_text(g["fit"], 160))
         fit_line = fit_clean if fit_clean.endswith((".", "!", "?")) else f"{fit_clean}."
         blocks.append("\n".join([
-            f"{idx}. {_clean_text(g['product'], 40)} · {id_list}{similar} · status: {status}",
+            f"{idx}. {store.strip_links(_clean_text(g['product'], 40))} · {id_list}{similar} · status: {status}",
             text_clean,
             f"Roadmap fit: {fit_line}",
         ]))
     if held:
         held_lines = ["Held for review (not public yet):"]
         for h in held:
-            h_status = _clean_text(h.get("status") or "under-review", 30)
+            h_status = store.strip_links(_clean_text(h.get("status") or "under-review", 30))
             h_text = _clean_text(_mask_contacts(h["text"]), TEXT_LIMIT).replace("](", "] (")
-            held_lines.append(f"- #{h['id']} {_clean_text(h['product'], 40)} · status: {h_status}: {h_text}")
+            held_lines.append(f"- #{h['id']} {store.strip_links(_clean_text(h['product'], 40))} · status: {h_status}: {h_text}")
         held_lines.append("Review held items with: factory suggestions pass <id> / factory suggestions hide <id>")
         blocks.append("\n".join(held_lines))
     blocks.append("Details: each new suggestion and its status is listed above; run factory suggestions list to inspect all or update status.")

@@ -1043,12 +1043,12 @@ class ReadableDigestTest(Base):
         asks_small = [{"title": "Export billing CSV", "count": 2, "conversation_ids": [1],
                        "summary": "Two admins asked for monthly CSV billing downloads."}]
         item2 = digest.post_digest(asks_small, 10, 7, self.cfg, now=NOW)
-        self.assertIn("Next: no roadmap row matches it yet.", item2["context"])
+        self.assertIn("Next: No roadmap row matches it yet.", item2["context"])
 
         # Prototype rule disabled -> never claims a prototype will start
         store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"off": ["prototype"], "cap": 3}})
         item3 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
-        self.assertIn("Next: no roadmap row matches it yet.", item3["context"])
+        self.assertIn("Next: No roadmap row matches it yet.", item3["context"])
         self.assertNotIn("prototype", item3["context"])
 
         # Prototype already started for this signal
@@ -1093,3 +1093,22 @@ class ReadableDigestTest(Base):
         self.assertNotIn("https://evil.example", item["context"])
         self.assertNotIn("javascript:", item["context"])
         self.assertIn("[Invoice link fails, example 1](https://chat.example.com/app/accounts/1/conversations/1)", item["context"])
+
+    def test_email_re_no_catastrophic_backtracking_and_glued_urls(self):
+        import time
+        t0 = time.monotonic()
+        res = digest.scrub("a" * 20000)
+        self.assertLess(time.monotonic() - t0, 0.2)
+        self.assertEqual(len(res), 20000)
+
+        cleaned = digest._clean_model_text("See foohttps://evil.example/x and ht\u200btps://evil.example/y")
+        self.assertNotIn("http://", cleaned.lower())
+        self.assertNotIn("https://", cleaned.lower())
+        self.assertIn("foo[url]", cleaned)
+
+    def test_ask_next_step_accepts_naive_datetime(self):
+        store.write("roadmap.json", {"sources": {}, "items": []})
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"off": [], "cap": 3}})
+        naive_now = datetime(2026, 12, 2, 10, 0)
+        line = digest._ask_next_step({"title": "Export billing CSV", "count": 4}, 0, naive_now)
+        self.assertEqual(line, "Next: 3 or more tickets, so the PM may start a prototype on its next run.")

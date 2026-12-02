@@ -176,6 +176,8 @@ main{padding:0 16px 96px;min-width:0}
 .as-sess mark{background:rgba(214,235,58,.25);color:var(--paper);border-radius:2px}
 .ctx{margin:0 0 10px;font-size:13px;color:var(--mist);white-space:pre-line;overflow-wrap:anywhere}
 .ctx a{color:var(--fog);text-decoration:underline;text-underline-offset:3px}
+.ctx a:visited{color:var(--lav)}
+.ctx a:hover{color:var(--paper)}
 .opts{display:grid;gap:4px;margin:0 0 10px}
 .opt{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;font-size:13px;color:var(--mist)}
 .opt:hover{background:var(--wash)}
@@ -2703,19 +2705,60 @@ function lmSend(lid,retryId){
       if(!retryId&&lmSessions().some(s=>s.thread===err.itemThread))lmRetarget(l,err.itemThread)})
     .finally(()=>{m.busy=false;lmRedraw()});
 }
-function formatBareUrl(url){
+const _NON_HOST_EXT=new Set(["py","js","ts","tsx","jsx","mjs","cjs","json","md","txt","html","css","scss","yml","yaml","toml","xml","csv","log","svg","png","jpg","jpeg","gif","webp","pdf","zip","gz","sh","bash","rb","go","rs","java","kt","swift","c","h","cpp","hpp","sql","lock"]);
+function parseSafeUrl(raw){
+  if(!raw||typeof raw!=="string")return null;
+  const s=raw.trim();
+  if(!/^https?:\/\/[^/?#\\]/i.test(s)||/^https?:\/\/[^/?#\\]*@/i.test(s))return null;
   try{
-    const u=new URL(url),host=u.hostname.toLowerCase();
-    if(host==="github.com"||host==="www.github.com"){
-      const gm=u.pathname.match(/^\/([^\/]+)\/([^\/]+)\/(?:pull|issues)\/(\d+)(?:\/|$)/);
-      if(gm)return `${gm[1]}/${gm[2]}#${gm[3]}`;
-    }
-    const path=u.pathname==="/"?"":u.pathname;
-    const disp=u.host+path+(u.search||"");
-    return disp.length>48?disp.slice(0,47)+"…":disp;
+    const u=new URL(s);
+    if((u.protocol!=="http:"&&u.protocol!=="https:")||!u.hostname||u.hostname.startsWith(".")||u.username||u.password)return null;
+    if(u.port&&!/^\d+$/.test(u.port))return null;
+    return u;
   }catch(_){
-    return "";
+    return null;
   }
+}
+function formatUrlTarget(u){
+  const host=u.hostname.toLowerCase();
+  if(host==="github.com"||host==="www.github.com"){
+    const gm=u.pathname.match(/^\/([^\/]+)\/([^\/]+)\/(?:pull|issues)\/(\d+)(?:\/|$)/);
+    if(gm)return `${gm[1]}/${gm[2]}#${gm[3]}`;
+  }
+  const path=u.pathname==="/"?"":u.pathname;
+  const disp=u.host+path+(u.search||"");
+  return disp.length>48?disp.slice(0,47)+"…":disp;
+}
+function safeLinkLabel(rawLabel,u){
+  const lbl=String(rawLabel??"").replace(/\p{Cf}/gu,"").replace(/\s+/g," ").trim();
+  const target=formatUrlTarget(u);
+  if(!lbl)return target;
+  const targetHost=u.hostname.toLowerCase().replace(/^www\./,"");
+  const ghMatch=targetHost==="github.com"?u.pathname.match(/^\/([^\/]+)\/([^\/]+)\/(?:pull|issues)\/(\d+)(?:\/|$)/i):null;
+  const ghTarget=ghMatch?`${ghMatch[1]}/${ghMatch[2]}#${ghMatch[3]}`.toLowerCase():"";
+  const refRe=/(?:^|[\s(["'])([a-z0-9._-]+\/[a-z0-9._-]+#\d+)(?=[\s)\]"',.!?;:]|$)/gi;
+  let lblWithoutOkRefs=lbl;
+  for(const m of lbl.matchAll(refRe)){
+    if(!ghTarget||m[1].toLowerCase()!==ghTarget)return target;
+    lblWithoutOkRefs=lblWithoutOkRefs.replace(m[1],"");
+  }
+  const urlRe=/https?:\/\/[^\s<>()]+/gi;
+  for(const m of lbl.matchAll(urlRe)){
+    const cu=parseSafeUrl(m[0].replace(/[.,;:!?]+$/,""));
+    if(!cu)return target;
+    const cHost=cu.hostname.toLowerCase().replace(/^www\./,"");
+    if(cHost!==targetHost)return target;
+    if(cu.pathname.length>1&&cu.pathname!==u.pathname)return target;
+  }
+  const domRe=/(?:^|[\s(["'])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?:(\/[^\s<>()\]"']*))?(?=[:?#\s)\]"',.!]|$)/gi;
+  for(const m of lblWithoutOkRefs.matchAll(domRe)){
+    const dom=m[1].toLowerCase(),tld=dom.split(".").pop();
+    if(_NON_HOST_EXT.has(tld))continue;
+    if(dom.replace(/^www\./,"")!==targetHost)return target;
+    const cPath=m[2]||"";
+    if(cPath.length>1&&cPath!==u.pathname)return target;
+  }
+  return lbl;
 }
 function renderContext(s){
   const t=String(s??""),re=/\[([^\[\]\n\r]+)\]\(([^()\s\n\r]+)\)|(https?:\/\/[^\s<>"'`]+)/gi;
@@ -2723,8 +2766,13 @@ function renderContext(s){
   while((m=re.exec(t))!==null){
     out+=esc(t.slice(last,m.index));
     if(m[1]!==undefined){
-      const url=m[2].trim();
-      out+=isSafeHttpUrl(url)?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>`:esc(m[0]);
+      const rawUrl=m[2].trim(),u=parseSafeUrl(rawUrl);
+      if(u){
+        const href=u.href,lbl=safeLinkLabel(m[1],u);
+        out+=`<a href="${esc(href)}" title="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(lbl)}</a>`;
+      }else{
+        out+=esc(m[0]);
+      }
     }else{
       let url=m[3],trail="";
       while(url.length){
@@ -2736,8 +2784,13 @@ function renderContext(s){
         }
         break;
       }
-      const label=isSafeHttpUrl(url)?formatBareUrl(url):"";
-      out+=label?`<a href="${esc(url)}" title="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>${esc(trail)}`:esc(m[3]);
+      const u=parseSafeUrl(url);
+      if(u){
+        const href=u.href;
+        out+=`<a href="${esc(href)}" title="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(formatUrlTarget(u))}</a>${esc(trail)}`;
+      }else{
+        out+=esc(m[3]);
+      }
     }
     last=re.lastIndex;
   }
@@ -5738,8 +5791,7 @@ let rcPrevProduct = null;
 let rcPrevJobId = null;
 
 function isSafeHttpUrl(url){
-  if(!url || typeof url !== "string") return false;
-  return /^https?:\/\//i.test(url.trim());
+  return Boolean(parseSafeUrl(url));
 }
 
 function rcCopy(text, successMsg = "Copied to clipboard"){

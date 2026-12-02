@@ -82,9 +82,49 @@ def main():
             "Report: https://portal.example.com/reports/weekly/2026-12/summary/export-status-with-a-very-long-path?tab=details&filter=open,\n"
             "Guide: (https://example.org/docs/guide_(v2)).\n"
             "Unsafe: [Bad one](javascript:alert(1)) [Bad two](javascript:void) [Bad three](data:text/html,hi)\n"
+            "Spoof URL: [https://good.example/ok](https://evil.example/phish)\n"
+            "Spoof domain: [trusted.example](https://phish.example/steal)\n"
+            "Spoof GH: [good/repo#12](https://github.com/evil/repo/pull/99)\n"
+            "Real GH: [acme/app#77](https://github.com/acme/app/pull/77)\n"
+            "Bidi: [Safe\u202e \u200blabel](https://safe.example/path)\n"
+            "Creds: [Creds](https://user:pass@evil.example/x) https://user@evil.example/y https://@evil.example/z\n"
+            "Bad host: https:///missing-host [BadHost](https:///missing-host)\n"
             "HTML label: [<b>Bold label</b>](https://example.com/html) <img src=x onerror=alert(1)>"
         ),
         options=[["done", "Done"], ["blocked", "Blocked"]],
+        reco=None,
+        why="",
+        sender="claude",
+        thread=None,
+        at=store.iso(now),
+    )
+
+    hostile_inputs = [
+        "https://evil.example/phish",
+        "http://evil.example/a?x=1",
+        "foohttps://evil.example/x",
+        "barhttp://evil.example/y",
+        "https://user:pass@evil.example/login",
+        "[click here](https://evil.example/x)",
+        "[https://good.example](https://evil.example/x)",
+        "[click](http://evil.example/foo(bar))",
+        "[click](javascript:alert(1))",
+        "[click](  https://evil.example/x )",
+        "prefix](https://evil.example/x)",
+        "ht\u200btps://evil.example/x",
+        "\u202eevil.example/https://evil.example/y",
+        "www.evil.example/phish",
+        "[[nested](https://a.example)](https://b.example)",
+        "h[](javascript:alert(1))ttps://evil.example/glue",
+        "<a href='https://evil.example/html'>click</a>",
+    ]
+    hostile_item = store.add_ask_item(
+        project="support-inbox",
+        kind="action",
+        title=store.strip_links("Sanitized outside text foohttps://evil.example/title"),
+        short="Sanitized hostile strings",
+        context="\n".join(store.strip_links(s) for s in hostile_inputs),
+        options=[["done", "Done"]],
         reco=None,
         why="",
         sender="claude",
@@ -102,6 +142,7 @@ def main():
         "factoryHome": tmp,
         "digestId": digest_item["id"],
         "linksId": links_item["id"],
+        "hostileId": hostile_item["id"],
     }) + "\n")
     sys.stdout.flush()
     try:

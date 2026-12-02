@@ -420,7 +420,11 @@ def ask(dry: bool = False) -> tuple[dict, str]:
                 continue
             clean.append({"repo": row["repo"], "number": pr["number"], "head": pr["head"], "title": pr["title"]})
 
-    lines = [f"{pr['repo']}#{pr['number']} {pr['title'][:70]} (head {pr['head'][:7]})" for pr in clean]
+    lines = [
+        f"[{pr['repo']}#{pr['number']}](https://github.com/{pr['repo']}/pull/{pr['number']}) "
+        f"{store.strip_links(pr['title'])[:70]} (head {pr['head'][:7]})"
+        for pr in clean
+    ]
     out_text = ["ok: " + (f"{len(clean)} review-clean PR(s)" if clean else "no review-clean PRs, nothing filed")]
     out_text.extend(f"error: {e}" for e in errors)
     if not clean:

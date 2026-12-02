@@ -627,9 +627,10 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
     out = []
     if money:
         (svc, s), *rest = money.items()
-        out.append({"kind": "source", "tab": s["tab"], "source": s["target"], "title": f"Top up {svc} credit", "text": _clip(s["msg"], 200),
+        clean_msg = store.strip_links(s["msg"])
+        out.append({"kind": "source", "tab": s["tab"], "source": s["target"], "title": f"Top up {svc} credit", "text": _clip(clean_msg, 200),
                     "meta": f"{svc} is out of credit",
-                    "what": f"Factory cannot read {s['target']}: {_clip(s['msg'], 160)}." + (f" Also blocked by money: {', '.join(k for k, _ in rest)}." if rest else ""),
+                    "what": f"Factory cannot read {s['target']}: {_clip(clean_msg, 160)}." + (f" Also blocked by money: {', '.join(k for k, _ in rest)}." if rest else ""),
                     "why": "A money limit blocks it, so its part of the page and the PM's checks are blind until it is paid.",
                     "reco": f"Top up the {svc} credit, then reload the page (5 min)."})
     launches = {}  # one launch card per product: every failing release of that product is a row on it
@@ -1802,11 +1803,11 @@ def unstick(fid, undo=False, now=None):
             raise FactoryError(f"{fid} was nudged {store.iso(n)[:10]}: wait {NUDGE_DAYS} days or undo it")
         st["nudged"][fid] = rec = {"at": store.iso(now), "stage": r["stageName"], "item": None}
         store.write(PM_REL, st)
-    step = STUCK_DO[r["stageName"]].format(t=r["title"], p=r["project"] or r["title"])
+    step = STUCK_DO[r["stageName"]].format(t=store.strip_links(r["title"]), p=r["project"] or store.strip_links(r["title"]))
     try:
-        item = store.add_ask_item(anchor, "action", _clip(f"Unstick {r['title']}: {r['stageName']} {r['days']} days", 80),
+        item = store.add_ask_item(anchor, "action", _clip(f"Unstick {store.strip_links(r['title'])}: {r['stageName']} {r['days']} days", 80),
                                   "Unstick a feature", f"1. Open Factory > Product manager > Lifecycle (1 min)\n2. {step}",
-                                  [["done", "Done"], ["blocked", "Blocked"]], None, r["note"], UNSTICK_SENDER, None)
+                                  [["done", "Done"], ["blocked", "Blocked"]], None, store.strip_links(r["note"]), UNSTICK_SENDER, None)
     except Exception:
         with store.lock():
             st = state()
@@ -3563,12 +3564,12 @@ def _file_memo(now):
         return None, acts, dec
     warn = " ".join(([f"Could not read: {', '.join(failed)}. The memo may be incomplete."] if failed else [])
                     + [f"being fixed: {t} (agent sent {store.iso(at)[:10]})." for t, at in sorted(fixing.items()) if t in named]) or None
-    steps = ["Open Factory > Product manager > Today (1 min)"] + [f"{d['title']}: {d['text']}"[:200] for d in dec] + ([warn] if warn else [])
+    steps = ["Open Factory > Product manager > Today (1 min)"] + [store.strip_links(f"{d['title']}: {d['text']}")[:200] for d in dec] + ([store.strip_links(warn)] if warn else [])
     if acts["did"]:  # the last step; it names the Today tab, so it replaces the first when the item would pass 5 steps
         steps.append(f"The PM did {_n(len(acts['did']), 'thing', 'things')} alone. See Factory > Product manager > Today.")
         steps = steps[-5:]
-    title = _clip(dec[0]["title"] if len(dec) == 1 else f"{len(dec)} decisions: {dec[0]['title']}", 80) if dec else \
-        _clip(f"Fix the product manager's sources: {', '.join(failed)}", 80)
+    title = _clip(store.strip_links(dec[0]["title"] if len(dec) == 1 else f"{len(dec)} decisions: {dec[0]['title']}"), 80) if dec else \
+        _clip(store.strip_links(f"Fix the product manager's sources: {', '.join(failed)}"), 80)
     # the run's own close targets sit between the findings and the open projects: a memo about closing a
     # project anchors on it (the page draws closed projects), and a hidden finding never wins the anchor
     cands = [f["project"] for f in r["findings"]] + [e["target"] for e in acts["did"] if e.get("kind") == "close" and isinstance(e.get("target"), str)] \

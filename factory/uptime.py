@@ -53,6 +53,22 @@ def _text(v):
     return s if len(s) <= MAX_MSG else s[:MAX_MSG] + " [cut]"
 
 
+def _valid_http_url(raw):
+    """Accept only an http(s) URL with a valid host and no embedded credentials."""
+    if not isinstance(raw, str):
+        return None
+    s = raw.strip()
+    if not s or len(s) > 500 or any(c.isspace() or c in "<>\"'`" for c in s):
+        return None
+    try:
+        p = urllib.parse.urlsplit(s)
+    except ValueError:
+        return None
+    if p.scheme.lower() not in ("http", "https") or not p.hostname or p.username is not None or p.password is not None or "@" in p.netloc:
+        return None
+    return s
+
+
 def _validate_alert(payload):
     """Check the fields the handler uses: heartbeat.status, monitor.id, monitor.name.
     Other fields are read leniently, so a new Kuma field type never loses a page.
@@ -78,17 +94,21 @@ def _validate_alert(payload):
         "name": " ".join(mname.split())[:200],
         "msg": _text(hb.get("msg")) or _text(payload.get("msg")),
         "time": _text(hb.get("time"))[:40],
+        "url": _valid_http_url(mon.get("url")),
     }, None
 
 
-def _alert_context(msg_text, time_str):
-    """Build (short, context) from Kuma's message and timestamp (at most 3 lines)."""
-    lines = [ln.strip() for ln in (msg_text or "").splitlines() if ln.strip()]
+def _alert_context(msg_text, time_str, monitor_url=None):
+    """Build (short, context) from Kuma's message, timestamp, and valid monitor URL (at most 3 lines)."""
+    clean_msg = store.strip_links(msg_text or "")
+    lines = [ln.strip() for ln in clean_msg.splitlines() if ln.strip()]
     first = lines[0] if lines else "Down"
-    short = (f"{first} ({time_str})" if time_str else first)[:120]
-    ctx_lines = lines[:2] if time_str else lines[:3]
-    if time_str:
-        ctx_lines.append(time_str)
+    clean_time = store.strip_links(time_str or "")
+    short = (f"{first} ({clean_time})" if clean_time else first)[:120]
+    tail = " · ".join(x for x in (clean_time, monitor_url or "") if x)
+    ctx_lines = lines[:2] if tail else lines[:3]
+    if tail:
+        ctx_lines.append(tail)
     if not ctx_lines:
         ctx_lines = ["Down"]
     return short, "\n".join(ctx_lines[:3])
@@ -344,9 +364,10 @@ def handle_alert(payload):
         if existing:
             item_id, body = existing["id"], {"ok": True, "item": existing["id"], "deduped": True}
         else:
-            short, context = _alert_context(fields["msg"], fields["time"])
+            mon_url = fields.get("url") or _valid_http_url(config.get("uptime.url"))
+            short, context = _alert_context(fields["msg"], fields["time"], mon_url)
             item_id = store.insert_ask_item(
-                project, "urgent", f"Down: {mname}"[:80], short, context, DOWN_OPTIONS,
+                project, "urgent", f"Down: {store.strip_links(mname)}"[:80], short, context, DOWN_OPTIONS,
                 "a", "fastest way back up", "uptime", thread, extra={"uptime": mid},
             )["id"]
             body = {"ok": True, "item": item_id}

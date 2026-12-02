@@ -93,7 +93,7 @@ AMOUNT_RE = re.compile(
     re.IGNORECASE
 )
 PHONE_RE = re.compile(r'(?:\+\s*|\(\s*\+?\d|\d)(?:[\s().\-]*\d){7,}')
-EMAIL_RE = re.compile(r'[\w.%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}')
+EMAIL_RE = re.compile(r'(?<![\w.%+\-])[\w.%+\-]+@[A-Za-z0-9.\-]{1,253}\.[A-Za-z]{2,24}')
 QUERY_URL_RE = re.compile(r'(?i)(?:https?://|\bwww\.)[^\s]+\?[^\s]*')
 INTRO_NAME_RE = re.compile(r'(?i)(\bmy name is)\s+(?-i:[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\b')
 
@@ -353,18 +353,9 @@ def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-
     return result, cost, hdrs
 
 
-MD_LINK_RE = re.compile(r'\[([^\[\]\n\r]+)\]\(([^()\n\r]*(?:\([^()\n\r]*\)[^()\n\r]*)*)\)')
-
-
 def _clean_model_text(text):
-    """Scrub PII, strip any markdown links written by the model, and replace remaining URLs."""
-    s = scrub(text)
-    s = MD_LINK_RE.sub(
-        lambda m: f"{m.group(1)} [url]" if re.match(r'\s*(?:https?://|www\.)', m.group(2), re.I) else m.group(1),
-        s,
-    )
-    s = re.sub(r'(?i)(?:https?://|\bwww\.)\S+', '[url]', s)
-    return re.sub(r' +', ' ', s.replace('](', '] (')).strip()
+    """Strip markdown/plain links and format chars, then scrub PII."""
+    return scrub(store.strip_links(text))
 
 
 def validate_reply(result, conversation_ids):
@@ -458,6 +449,8 @@ def already_posted_today(cfg, now):
 def _ask_next_step(ask, idx, now):
     """Deterministic, truthful 'what happens next' sentence from factory state, or None if unknown."""
     from . import pm, roadmap
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
     try:
         rows = [i for i in roadmap.items() if i.get("lane") != "done"]
     except Exception:
@@ -465,19 +458,18 @@ def _ask_next_step(ask, idx, now):
     maps = pm.maps_to(ask["title"], rows)
     if maps:
         return f'Next: Covered by roadmap row "{maps[0]["title"]}".'
+    fallback = "Next: No roadmap row matches it yet."
     if idx > 0:
-        return "Next: no roadmap row matches it yet."
+        return fallback
     try:
         st = pm.state()
     except Exception:
         return None
     sid = f"support:{store.iso(now)}"
-    sig_hidden = (st.get("signals") or {}).get(sid)
-    if isinstance(sig_hidden, dict) and ((pm._ts(sig_hidden.get("until")) or now) > now):
-        return "Next: no roadmap row matches it yet."
-    skipped = (st.get("skipped") or {}).get(f"prototype:{sid}")
-    if isinstance(skipped, dict) and ((pm._ts(skipped.get("until")) or now) > now):
-        return "Next: no roadmap row matches it yet."
+    entries = [(st.get("signals") or {}).get(sid), (st.get("skipped") or {}).get(f"prototype:{sid}")]
+    held = any(isinstance(e, dict) and ((pm._ts(e.get("until")) or now) > now) for e in entries)
+    if held:
+        return fallback
     rec = (st.get("sent") or {}).get(f"prototype:{sid}")
     if isinstance(rec, dict) and (at := pm._ts(rec.get("at"))) and now - at < timedelta(days=pm.SENT_DAYS):
         return "Next: A prototype was started for this ask."
@@ -485,7 +477,7 @@ def _ask_next_step(ask, idx, now):
     if "prototype" not in pol["off"] and pol["cap"] > 0 and ask["count"] >= pm.PROTO_MIN_TICKETS:
         return (f"Next: {pm.PROTO_MIN_TICKETS} or more tickets, "
                 "so the PM may start a prototype on its next run.")
-    return "Next: no roadmap row matches it yet."
+    return fallback
 
 
 def post_digest(asks, conversations_count, days, cfg, now=None):
