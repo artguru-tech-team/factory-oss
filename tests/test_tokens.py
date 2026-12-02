@@ -102,6 +102,7 @@ class ModelCostTest(unittest.TestCase):
 
     def test_model_alias(self):
         # claude-haiku-4-5-20251001 should resolve via alias map to claude-haiku-4-5
+        self.assertEqual(tokens.canonical_model("claude/claude-haiku-4-5-20251001-thinking"), "claude-haiku-4-5")
         c = tokens.model_cost("claude-haiku-4-5-20251001", 1_000_000, 1_000_000)
         self.assertAlmostEqual(c, 1.0 + 5.0)
 

@@ -3,13 +3,15 @@ import importlib.util
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, config, effort, feature, fixlane, merges, quota, relay, release, review, sources, store, tokens
+from factory import cli, config, effort, feature, fixlane, merges, quota, relay, release, review, sources, store, t3, tokens
+from tests import datasource_env
 from tests.test_fixlane import NOW, FixLaneTestBase
 
 VALID_SHA = "a" * 40
@@ -827,6 +829,417 @@ class FixlaneDispatchTest(FixLaneTestBase):
         text = relay.load_outbox()[0]["text"]
         self.assertIn("Review plan (money [MONEY LOCKED]", text)
         self.assertIn("factory review plan o/r#99", text)
+
+
+class ReviewEstimateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.env_map = {"FACTORY_HOME": self.tmp.name, **datasource_env(self.tmp.name)}
+        self.env = mock.patch.dict(os.environ, self.env_map)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def _seed_sessions(self, sessions_spec, base_time=None):
+        """Create a T3 sqlite DB and Claude usage scan cache from (tid, title, model, mins, out_tokens, status) rows."""
+        est_cache = store.path(review.ESTIMATES_REL)
+        if os.path.exists(est_cache):
+            os.unlink(est_cache)
+        db_path = self.env_map["FACTORY_T3_DB"]
+        if os.path.exists(db_path):
+            os.unlink(db_path)
+        con = sqlite3.connect(db_path)
+        for table, cols in t3.COLUMNS.items():
+            con.execute(f"create table {table} ({', '.join(cols)})")
+        con.execute("insert into projection_projects values (?,?,?)", ("p1", "/w/app", None))
+
+        models, sess_list, rows_r = [], [], []
+        model_idx, sess_idx = {}, {}
+        t0 = base_time or (datetime.now(timezone.utc) - timedelta(days=5)).replace(microsecond=0)
+        for i, (tid, title, model, mins, out_tokens, status) in enumerate(sessions_spec):
+            start = t0 + timedelta(minutes=i * 30)
+            end = start + timedelta(minutes=mins)
+            sid = f"native-{tid}"
+            con.execute(
+                "insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                (tid, "p1", title, store.iso(start), store.iso(end), None, None, "{}"),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                (
+                    tid,
+                    f"run-{i}",
+                    status,
+                    store.iso(start),
+                    store.iso(end) if status == "completed" else None,
+                    json.dumps({"modelSelection": {"model": model}}),
+                    "claudeAgent",
+                ),
+            )
+            con.execute(
+                "insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": sid}})),
+            )
+            if model not in model_idx:
+                model_idx[model] = len(models)
+                models.append(model)
+            if sid not in sess_idx:
+                sess_idx[sid] = len(sess_list)
+                sess_list.append(sid)
+            rows_r.append([
+                int(end.timestamp() * 1000),
+                model_idx[model],
+                sess_idx[sid],
+                0,
+                0,
+                0,
+                out_tokens,
+                0,
+                f"k-{i}",
+            ])
+        con.commit()
+        con.close()
+
+        usage_path = self.env_map["FACTORY_USAGE_CACHE"]
+        doc = {
+            "version": 17,
+            "models": models,
+            "sessions": sess_list,
+            "files": {"/x/review.jsonl": {"p": "claude", "r": rows_r}},
+            "sources": {},
+            "coveredSince": {},
+        }
+        with open(usage_path, "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+    def test_estimate_fallback_with_fewer_than_five_sessions(self):
+        # 0 sessions -> documented defaults, basis="default"
+        review.routing_set("low", lenses="simplify,spec", rounds=1, models=["simplify=haiku", "spec=sonnet"])
+        low_plan = review.plan("acme/app#10", pr_data=_pr(10, labels=["risk:low"], files=["README.md"]), include_estimate=True)
+        est = low_plan["estimate"]
+        self.assertEqual(est, {"usd": 0.27, "minutes": 2.7, "basis": "default"})
+
+        # 4 opus reviewer sessions + 6 sonnet builder sessions (builders ignored!) -> still < 5, falls back
+        specs = [
+            (f"rev-{i}", f"Adversarial review PR {i}", "claude-opus-4-6", 5.0, 40_000, "completed")
+            for i in range(4)
+        ] + [
+            (f"bld-{i}", f"Fix PR review comments {i}", "claude-sonnet-4-6", 9.0, 200_000, "completed")
+            for i in range(6)
+        ]
+        self._seed_sessions(specs)
+        med_plan = review.plan("acme/app#11", pr_data=_pr(11, labels=["risk:medium"]), include_estimate=True)
+        self.assertEqual(med_plan["estimate"]["basis"], "default")
+        self.assertEqual(med_plan["estimate"]["usd"], 5.44)
+        self.assertEqual(med_plan["estimate"]["minutes"], 11.1)
+
+    def test_estimate_with_enough_sessions_uses_medians_and_never_calls_network(self):
+        # 5 simplifier sessions on sonnet (costs: $0.15, $0.30, $0.30, $0.60, $3.00 -> median $0.30;
+        # durations: 1, 2, 2, 3, 10 -> median 2.0m)
+        # claude-sonnet-4-6 output price is $15/M -> 20_000 output tokens = $0.30
+        sonnet_outs = [10_000, 20_000, 20_000, 40_000, 200_000]
+        sonnet_mins = [1.0, 2.0, 2.0, 3.0, 10.0]
+
+        # 5 reviewer sessions on opus (costs: $0.50, $1.00, $1.00, $1.50, $5.00 -> median $1.00;
+        # durations: 2, 4, 4, 6, 20 -> median 4.0m)
+        # claude-opus-4-6 output price is $25/M -> 40_000 output tokens = $1.00
+        opus_outs = [20_000, 40_000, 40_000, 60_000, 200_000]
+        opus_mins = [2.0, 4.0, 4.0, 6.0, 20.0]
+
+        specs = [
+            (f"sm-{i}", f"Simplify pass PR {i}", "claude-sonnet-4-6", sonnet_mins[i], sonnet_outs[i], "completed")
+            for i in range(5)
+        ] + [
+            (f"rv-{i}", f"Adversarial review PR {i}", "claude-opus-4-6", opus_mins[i], opus_outs[i], "completed")
+            for i in range(5)
+        ] + [
+            # Failed and builder sessions must be excluded from medians
+            ("fail-rv", "Security audit PR 99", "claude-opus-4-6", 99.0, 9_000_000, "failed"),
+            ("bld-1", "Fix PR review comments", "claude-opus-4-6", 88.0, 9_000_000, "completed"),
+            ("unpriced", "Spec compliance check PR 88", "gemini-3.8-flash-high", 5.0, 50_000, "completed"),
+        ]
+        self._seed_sessions(specs)
+
+        # Default uniform-like plan: simplify(sonnet) + 3 reviewer lenses(opus), 3 rounds
+        # usd = 0.30 + 3 * (3 * 1.00) = 9.30; minutes = 2.0 + 3 * 4.0 = 14.0
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("network must not be called")):
+            est = review.estimate({
+                "rounds": 3,
+                "lenses": [
+                    {"lens": "simplify", "model": "sonnet"},
+                    {"lens": "adversarial", "model": "opus"},
+                    {"lens": "coupling", "model": "opus"},
+                    {"lens": "spec", "model": "opus"},
+                ],
+            })
+        self.assertEqual(est, {"usd": 9.3, "minutes": 14.0, "basis": "measured"})
+
+        # Mixed plan: sonnet (>=5) + haiku (<5) -> falls back to default for haiku and sets basis="default"
+        review.routing_set("low", lenses="simplify,spec", rounds=1, models=["simplify=sonnet", "spec=haiku"])
+        p_mixed = review.plan("acme/app#20", pr_data=_pr(20, labels=["risk:low"], files=["README.md"]), include_estimate=True)
+        # simplify(sonnet measured 0.30 / 2.0m) + spec(haiku default 0.05 / 0.9m)
+        self.assertEqual(p_mixed["estimate"], {"usd": 0.35, "minutes": 2.9, "basis": "default"})
+
+    def test_money_plan_costs_more_than_low_and_cli_prints_baseline(self):
+        # Out of the box, money locks all 8 lenses while low runs 4 lenses -> money costs more
+        low_default = review.plan("acme/app#30", pr_data=_pr(30, labels=["risk:low"], files=["docs/a.md"]), include_estimate=True)
+        money_default = review.plan("acme/app#31", pr_data=_pr(31, labels=["risk:low"], files=["billing/pay.py"]), include_estimate=True)
+        self.assertGreater(money_default["estimate"]["usd"], low_default["estimate"]["usd"])
+
+        # Customized low tier vs money tier
+        review.routing_set("low", lenses="simplify,spec", rounds=1, models=["simplify=haiku", "spec=sonnet"])
+        low_custom = review.plan("acme/app#32", pr_data=_pr(32, labels=["risk:low"], files=["docs/a.md"]), include_estimate=True)
+        self.assertGreater(money_default["estimate"]["usd"], low_custom["estimate"]["usd"])
+
+        # Uniform baseline structure
+        base = review.uniform_baseline()
+        self.assertEqual(base["rounds"], 3)
+        self.assertEqual([s["lens"] for s in base["lenses"]], ["simplify", "adversarial", "coupling", "spec"])
+        self.assertEqual(base["estimate"], {"usd": 5.44, "minutes": 11.1, "basis": "default"})
+
+        # CLI: `factory review plan` prints the estimate
+        with mock.patch.object(sources, "gh_json", side_effect=_gh(_pr(32, labels=["risk:low"], files=["docs/a.md"]))):
+            code, out, err = cli_run("review", "plan", "acme/app#32")
+        self.assertEqual(code, 0, err)
+        self.assertIn("estimate: $0.27 (~2.7m, basis: default)", out)
+
+        # CLI: `factory review routing` prints per-tier estimates and uniform baseline
+        code, out, err = cli_run("review", "routing")
+        self.assertEqual(code, 0, err)
+        self.assertIn("$0.27 (~2.7m, default)", out)
+        self.assertIn("$12.40 (~11.1m, default)", out)
+        self.assertIn("uniform\trounds=3 (baseline)\test=$5.44 (~11.1m, default)", out)
+
+        code, out, err = cli_run("review", "routing", "--json")
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertEqual(payload["low"]["estimate"], {"usd": 0.27, "minutes": 2.7, "basis": "default"})
+        self.assertEqual(payload["uniform_baseline"]["estimate"], {"usd": 5.44, "minutes": 11.1, "basis": "default"})
+        self.assertGreater(payload["money"]["estimate"]["usd"], payload["low"]["estimate"]["usd"])
+
+    def test_plan_default_skips_estimate_and_brief_never_computes_it(self):
+        pr = _pr(1, labels=["risk:low"], files=["README.md"])
+        with mock.patch.object(review, "estimate", side_effect=AssertionError("must not estimate")), \
+             mock.patch.object(tokens, "load_events", side_effect=AssertionError("must not load events")), \
+             mock.patch.object(t3, "connect", side_effect=AssertionError("must not open t3")):
+            p = review.plan("acme/app#1", pr_data=pr)
+            self.assertNotIn("estimate", p)
+            summary = review.plan_summary_for_brief("acme/app#1", gh_json=_gh(pr))
+            self.assertIn("Review plan (low", summary)
+
+    def test_estimate_bounds_30d_lookback_and_never_writes_tokens_cache(self):
+        now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+        old_t = now - timedelta(days=45)
+        recent_t = now - timedelta(days=3)
+        # Seed 5 recent sessions ($1.00 / 4m) and 6 old sessions ($99 / 99m)
+        self._seed_sessions(
+            [(f"old-{i}", f"Adversarial review PR {i}", "claude-opus-4-6", 99.0, 3_960_000, "completed") for i in range(6)],
+            base_time=old_t,
+        )
+        # Add 5 recent sessions directly into same DB and usage cache
+        con = sqlite3.connect(self.env_map["FACTORY_T3_DB"])
+        with open(self.env_map["FACTORY_USAGE_CACHE"], encoding="utf-8") as f:
+            doc = json.load(f)
+        m_idx = doc["models"].index("claude-opus-4-6")
+        for i in range(5):
+            tid = f"recent-{i}"
+            sid = f"native-{tid}"
+            start = recent_t + timedelta(minutes=i * 30)
+            end = start + timedelta(minutes=4.0)
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        (tid, "p1", f"Adversarial review recent {i}", store.iso(start), store.iso(end), None, None, "{}"))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        (tid, f"run-rec-{i}", "completed", store.iso(start), store.iso(end),
+                         json.dumps({"modelSelection": {"model": "claude-opus-4-6"}}), "claudeAgent"))
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                        (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": sid}})))
+            doc["sessions"].append(sid)
+            doc["files"]["/x/review.jsonl"]["r"].append([
+                int(end.timestamp() * 1000), m_idx, len(doc["sessions"]) - 1, 0, 0, 0, 40_000, 0, f"k-rec-{i}"
+            ])
+        con.commit()
+        con.close()
+        with open(self.env_map["FACTORY_USAGE_CACHE"], "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+        # Pre-populate tokens-cache.json with a sentinel and verify it is never modified
+        sentinel = {"version": tokens.CACHE_VERSION, "antigravity": {}, "claude": {"since_sec": 999, "mtime": -1, "events": []}}
+        store.write("tokens-cache.json", sentinel)
+        before_bytes = open(store.path("tokens-cache.json"), "rb").read()
+
+        with mock.patch.object(tokens, "load_events", wraps=tokens.load_events) as spy:
+            est = review.estimate({"rounds": 1, "lenses": [{"lens": "adversarial", "model": "opus"}]}, now=now)
+        self.assertGreaterEqual(spy.call_args[0][0], (now - timedelta(days=31)).timestamp())
+        self.assertEqual(est, {"usd": 1.0, "minutes": 4.0, "basis": "measured"})
+        self.assertEqual(open(store.path("tokens-cache.json"), "rb").read(), before_bytes)
+
+    def test_estimate_caches_medians_by_mtime_and_throttles_to_hourly(self):
+        t_base = (datetime.now(timezone.utc) - timedelta(days=2)).replace(microsecond=0)
+        self._seed_sessions(
+            [(f"rv-{i}", f"Adversarial review PR {i}", "claude-opus-4-6", 4.0, 40_000, "completed") for i in range(5)],
+            base_time=t_base,
+        )
+        # Cold run populates review-estimates.json
+        data1, _ = review.routing_summary(now=t_base + timedelta(hours=10))
+        self.assertTrue(os.path.exists(store.path(review.ESTIMATES_REL)))
+        self.assertEqual(data1["medium"]["estimate"]["basis"], "default")  # simplify(sonnet) still default
+        self.assertEqual(data1["uniform_baseline"]["estimate"]["usd"], 9.22)  # 0.22 + 3*3*1.00
+
+        # Warm hit (mtimes unchanged, even 3 hours later): never opens T3 or tokens
+        with mock.patch.object(t3, "connect", side_effect=AssertionError("warm cache should not hit T3")), \
+             mock.patch.object(tokens, "load_events", side_effect=AssertionError("warm cache should not load events")):
+            data2, _ = review.routing_summary(now=t_base + timedelta(hours=13))
+        self.assertEqual(data2["uniform_baseline"]["estimate"], data1["uniform_baseline"]["estimate"])
+
+        # Bump DB mtime within 1 hour of computed_at -> still throttled, no recompute
+        db_p = self.env_map["FACTORY_T3_DB"]
+        os.utime(db_p, (time.time() + 5, time.time() + 5))
+        with mock.patch.object(t3, "connect", side_effect=AssertionError("hourly throttle should skip T3")):
+            data3, _ = review.routing_summary(now=t_base + timedelta(hours=10, minutes=30))
+        self.assertEqual(data3["uniform_baseline"]["estimate"], data1["uniform_baseline"]["estimate"])
+
+        # After 1 hour with changed mtime -> recomputes
+        with mock.patch.object(t3, "connect", wraps=t3.connect) as spy:
+            review.routing_summary(now=t_base + timedelta(hours=11, minutes=5))
+        self.assertEqual(spy.call_count, 1)
+
+    def test_single_lens_attribution_excludes_multi_run_parents_failed_and_outside_window(self):
+        t_base = (datetime.now(timezone.utc) - timedelta(days=3)).replace(microsecond=0)
+        specs = [
+            (f"rv-{i}", f"Adversarial review PR {i}", "claude-opus-4-6", 4.0, 40_000, "completed")
+            for i in range(5)
+        ] + [
+            # Multi-run coordinator (gets 2nd completed run below) -> must be excluded
+            ("coord", "Review gate PR 99", "claude-opus-4-6", 20.0, 500_000, "completed"),
+            # Parent thread with a child thread -> parent must be excluded
+            ("parent-rv", "Coupling review PR 77", "claude-opus-4-6", 50.0, 800_000, "completed"),
+            # Thread with 1 completed + 1 interrupted run -> must be excluded
+            ("half-fail", "Spec compliance PR 66", "claude-opus-4-6", 60.0, 900_000, "completed"),
+        ]
+        self._seed_sessions(specs, base_time=t_base)
+
+        con = sqlite3.connect(self.env_map["FACTORY_T3_DB"])
+        # Give 'coord' a second completed run
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    ("coord", "run-coord-2", "completed", store.iso(t_base + timedelta(hours=5)),
+                     store.iso(t_base + timedelta(hours=5, minutes=30)),
+                     json.dumps({"modelSelection": {"model": "claude-opus-4-6"}}), "claudeAgent"))
+        # Give 'parent-rv' a child thread
+        con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("child-of-parent", "p1", "Helper task", store.iso(t_base), store.iso(t_base + timedelta(minutes=1)),
+                     None, None, json.dumps({"lineage": {"parentThreadId": "parent-rv", "rootThreadId": "parent-rv"}})))
+        # Give 'half-fail' an interrupted run
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    ("half-fail", "run-hf-2", "interrupted", store.iso(t_base + timedelta(hours=6)),
+                     store.iso(t_base + timedelta(hours=6, minutes=10)),
+                     json.dumps({"modelSelection": {"model": "claude-opus-4-6"}}), "claudeAgent"))
+        con.commit()
+        con.close()
+
+        # Add out-of-window events to rv-0..rv-4 (10 minutes after completed_at) -> must NOT be summed
+        with open(self.env_map["FACTORY_USAGE_CACHE"], encoding="utf-8") as f:
+            doc = json.load(f)
+        m_idx = doc["models"].index("claude-opus-4-6")
+        for i in range(5):
+            sid_idx = doc["sessions"].index(f"native-rv-{i}")
+            out_ts = t_base + timedelta(minutes=i * 30 + 14)
+            doc["files"]["/x/review.jsonl"]["r"].append([
+                int(out_ts.timestamp() * 1000), m_idx, sid_idx, 0, 0, 0, 400_000, 0, f"outside-{i}"
+            ])
+        with open(self.env_map["FACTORY_USAGE_CACHE"], "w", encoding="utf-8") as f:
+            json.dump(doc, f)
+
+        est = review.estimate({"rounds": 1, "lenses": [{"lens": "adversarial", "model": "opus"}]})
+        self.assertEqual(est, {"usd": 1.0, "minutes": 4.0, "basis": "measured"})
+
+    def test_zero_cost_events_excluded_from_paid_and_grouped_as_free(self):
+        # 6 zero-cost sessions on paid claude-opus-4-6 must NOT give opus a $0 median
+        specs = [
+            (f"zero-paid-{i}", f"Adversarial review PR {i}", "claude-opus-4-6", 3.0, 0, "completed")
+            for i in range(6)
+        ]
+        self._seed_sessions(specs)
+        paid_est = review.estimate({"rounds": 1, "lenses": [{"lens": "adversarial", "model": "opus"}]})
+        self.assertEqual(paid_est["basis"], "default")
+        self.assertEqual(paid_est["usd"], 0.58)
+
+        # 5 zero-cost OpenCode sessions on a zero-priced model -> separate "free" bucket, basis="free"
+        t0 = (datetime.now(timezone.utc) - timedelta(days=2)).replace(microsecond=0)
+        con = sqlite3.connect(self.env_map["FACTORY_T3_DB"])
+        oc_con = sqlite3.connect(self.env_map["FACTORY_OPENCODE_DB"])
+        oc_con.execute("create table session_v2 (id text)")
+        oc_con.execute("create table session_message (session_id text, time_created integer, data text)")
+        for i in range(5):
+            tid = f"oc-free-{i}"
+            sid = f"oc-sess-{i}"
+            start = t0 + timedelta(minutes=i * 20)
+            end = start + timedelta(minutes=2.0 + i * 0.5)  # 2.0, 2.5, 3.0, 3.5, 4.0 -> median 3.0m
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        (tid, "p1", f"Spec compliance free {i}", store.iso(start), store.iso(end), None, None, "{}"))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        (tid, f"run-oc-{i}", "completed", store.iso(start), store.iso(end),
+                         json.dumps({"modelSelection": {"model": "opencode/big-pickle"}}), "opencode"))
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                        (tid, "opencode", json.dumps({"nativeThreadRef": {"nativeId": sid}})))
+            oc_con.execute("insert into session_v2 values (?)", (sid,))
+            oc_con.execute("insert into session_message values (?,?,?)", (
+                sid, int(end.timestamp() * 1000),
+                json.dumps({"modelID": "big-pickle", "cost": 0, "tokens": {"input": 1000, "output": 500}}),
+            ))
+        con.commit()
+        con.close()
+        oc_con.commit()
+        oc_con.close()
+        if os.path.exists(store.path(review.ESTIMATES_REL)):
+            os.unlink(store.path(review.ESTIMATES_REL))
+
+        free_est = review.estimate({"rounds": 1, "lenses": [{"lens": "spec", "model": "opencode/big-pickle"}]})
+        self.assertEqual(free_est, {"usd": 0.0, "minutes": 3.0, "basis": "free"})
+        suffix_free = review.estimate({"rounds": 1, "lenses": [{"lens": "spec", "model": "deepseek-v4.1-flash-free"}]})
+        self.assertEqual(suffix_free["usd"], 0.0)
+        self.assertEqual(suffix_free["basis"], "free")
+
+    def test_alias_fallback_matches_family_for_versioned_model(self):
+        # 3 claude-sonnet-4-6 + 3 claude-sonnet-5 simplifier sessions (< 5 each, 6 total in sonnet family)
+        specs = [
+            (f"s46-{i}", f"Simplify pass {i}", "claude-sonnet-4-6", 2.0, 20_000, "completed")
+            for i in range(3)
+        ] + [
+            (f"s5-{i}", f"Simplify pass old {i}", "claude-sonnet-5", 4.0, 40_000, "completed")
+            for i in range(3)
+        ]
+        self._seed_sessions(specs)
+        # claude-sonnet-4-6 output = $15/M -> 20k = $0.30; claude-sonnet-5 output = $10/M -> 40k = $0.40
+        # median of [0.30, 0.30, 0.30, 0.40, 0.40, 0.40] = $0.35; median minutes = 3.0
+        est = review.estimate({"rounds": 1, "lenses": [{"lens": "simplify", "model": "claude-sonnet-4-6"}]})
+        self.assertEqual(est, {"usd": 0.35, "minutes": 3.0, "basis": "measured"})
+
+    def test_corrupt_payload_json_does_not_abort_plan(self):
+        self._seed_sessions([(f"rv-{i}", f"Adversarial review {i}", "claude-opus-4-6", 4.0, 40_000, "completed") for i in range(5)])
+        con = sqlite3.connect(self.env_map["FACTORY_T3_DB"])
+        con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("bad-t", "p1", "Adversarial review corrupt", "2026-11-28T10:00:00Z", "2026-11-28T10:05:00Z", None, None, "{bad"))
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    ("bad-t", "bad-r", "completed", "2026-11-28T10:00:00Z", "2026-11-28T10:05:00Z", "{bad", "claudeAgent"))
+        con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                    ("bad-t", "claudeAgent", "{bad"))
+        con.commit()
+        con.close()
+        p = review.plan("acme/app#40", pr_data=_pr(40, labels=["risk:low"]), include_estimate=True)
+        self.assertEqual(p["effective_tier"], "low")
+        self.assertIn("estimate", p)
+
+    def test_separate_simplifier_and_reviewer_buckets(self):
+        # 5 simplifier sessions on sonnet, 0 reviewer sessions on sonnet
+        specs = [
+            (f"sm-{i}", f"Simplify pass {i}", "claude-sonnet-4-6", 2.0, 20_000, "completed")
+            for i in range(5)
+        ]
+        self._seed_sessions(specs)
+        simp_est = review.estimate({"rounds": 1, "lenses": [{"lens": "simplify", "model": "sonnet"}]})
+        rev_est = review.estimate({"rounds": 1, "lenses": [{"lens": "spec", "model": "sonnet"}]})
+        self.assertEqual(simp_est, {"usd": 0.3, "minutes": 2.0, "basis": "measured"})
+        self.assertEqual(rev_est, {"usd": 0.22, "minutes": 1.8, "basis": "default"})
 
 
 if __name__ == "__main__":

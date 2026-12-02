@@ -95,8 +95,29 @@ def check_schema(con):
                             + " (update factory/t3.py COLUMNS and the queries)")
 
 
+def _json_dict(raw):
+    try:
+        val = json.loads(raw or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return val if isinstance(val, dict) else {}
+
+
 def ts(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
+
+
+def utc_ts(s):
+    """A UTC datetime from an ISO string, or None when it is missing or unparsable."""
+    if not isinstance(s, str) or not s.strip():
+        return None
+    try:
+        dt = ts(s.strip())
+    except ValueError:
+        return None
+    if dt and dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
 
 
 def handles(roles, created=None, taken=()):
@@ -148,14 +169,6 @@ def _lineage(info):
     return {k: v for k, v in lin.items() if isinstance(v, str) or k not in ("rootThreadId", "parentThreadId")}
 
 
-def _parse_payload(raw):
-    try:
-        p = json.loads(raw or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return p if isinstance(p, dict) else {}
-
-
 def is_child_thread(tid, thread_info=None):
     """True for subagent threads (delegates and provider subagents also fail autopilot.drivable)."""
     return ((isinstance(tid, str) and tid.startswith("thread:subagent:"))
@@ -189,9 +202,81 @@ def load_threads(con, include_gone=False):
         gone = bool(archived or deleted)
         if gone and not include_gone:
             continue
-        threads[tid] = {"pid": pid, "title": title or "", "created": created, "updated": ts(updated),
-                        "payload": _parse_payload(payload), "gone": gone}
+        threads[tid] = {"pid": pid, "title": title or "", "created": created, "updated": utc_ts(updated),
+                        "payload": _json_dict(payload), "gone": gone}
     return roots, threads
+
+
+def load_projections(con, include_gone=False, with_runs=True):
+    """Load threads and the orchestration projection tables in one pass."""
+    roots, threads = load_threads(con, include_gone=include_gone)
+    native_by_tid, tid_by_native, pt_driver, native_driver, native_seen, native_account = {}, {}, {}, {}, {}, {}
+    pt_cols = {r[1] for r in con.execute("pragma table_info('orchestration_v2_projection_provider_threads')")}
+    inst_col = "p.provider_instance_id" if "provider_instance_id" in pt_cols else "null"
+    pt_rows = con.execute(
+        f"select p.thread_id, p.driver, p.payload_json, t.created_at, p.rowid, {inst_col} "
+        "from orchestration_v2_projection_provider_threads p "
+        "join orchestration_v2_projection_threads t on t.thread_id = p.thread_id"  # a row of a thread that is gone owns nothing
+    ).fetchall()
+    # Deterministic ownership when threads share a nativeId: parent/top-level role first, then oldest thread, then rowid.
+    pt_rows.sort(key=lambda r: (role_of(r[0] or "")[0], r[3] is None, r[3] or "", r[0] or "", r[4]))
+    for tid, driver, payload, _, _, inst in pt_rows:
+        pt_driver.setdefault(tid, driver)
+        session = _json_dict(payload)
+        ref = session.get("nativeThreadRef")
+        nid = ref.get("nativeId") if isinstance(ref, dict) else None
+        if isinstance(nid, str) and nid:
+            native_driver.setdefault(nid, driver)
+            seen = session.get("updatedAt") or session.get("createdAt") or ""
+            if isinstance(seen, str):
+                native_seen[nid] = max(native_seen.get(nid, ""), seen)
+            if tid_by_native.setdefault(nid, tid) != tid:
+                continue
+            if isinstance(inst, str) and inst:
+                native_account.setdefault(nid, inst)
+            if nid not in native_by_tid.get(tid, ()):
+                native_by_tid.setdefault(tid, []).append(nid)
+
+    session_model, ps_driver = {}, {}
+    for tid, model, driver, _ in con.execute(
+            "select thread_id, model, driver, updated_at from orchestration_v2_projection_provider_sessions order by updated_at"):
+        session_model[tid], ps_driver[tid] = model, driver
+
+    runs_by_tid, subagents = {}, {}
+    if with_runs:
+        for tid, run_id, status, req, done, payload, inst in con.execute(
+                "select thread_id, run_id, status, requested_at, completed_at, payload_json, provider_instance_id "
+                "from orchestration_v2_projection_runs order by requested_at"):
+            ms = _json_dict(payload).get("modelSelection")
+            model = ms.get("model") if isinstance(ms, dict) else None
+            runs_by_tid.setdefault(tid, []).append({
+                "run_id": run_id, "status": status,
+                "requested": utc_ts(req), "completed": utc_ts(done),
+                "model": model, "instance": inst,
+            })
+        for tid, status, started, done, payload, driver, inst in con.execute(
+                "select child_thread_id, status, started_at, completed_at, payload_json, driver, provider_instance_id "
+                "from orchestration_v2_projection_subagents"):
+            if tid and tid not in subagents:
+                subagents[tid] = {
+                    "status": status, "requested": utc_ts(started), "completed": utc_ts(done),
+                    "model": _json_dict(payload).get("model"), "instance": inst, "driver": driver,
+                }
+
+    return {
+        "roots": roots,
+        "threads": threads,
+        "native_by_tid": native_by_tid,
+        "tid_by_native": tid_by_native,
+        "pt_driver": pt_driver,
+        "ps_driver": ps_driver,
+        "native_driver": native_driver,
+        "native_seen": native_seen,
+        "native_account": native_account,
+        "session_model": session_model,
+        "runs_by_tid": runs_by_tid,
+        "subagents": subagents,
+    }
 
 
 def thread_ancestors(tid, threads):
@@ -449,32 +534,17 @@ def agents(products, projects, now=None, con=None):
     thread, for token attribution."""
     now = now or datetime.now(timezone.utc)
     con = con or connect()
-    roots, threads = load_threads(con)
-    last_run = {}
-    for tid, run_id, status, req, done, payload, inst in con.execute(
-            "select thread_id, run_id, status, requested_at, completed_at, payload_json, provider_instance_id "
-            "from orchestration_v2_projection_runs order by requested_at"):
-        last_run[tid] = {"run_id": run_id, "status": status, "requested": ts(req), "completed": ts(done),
-                         "model": (json.loads(payload or "{}").get("modelSelection") or {}).get("model"), "instance": inst}
-    session_model, driver_of = {}, {}
-    for tid, model, driver, _ in con.execute(
-            "select thread_id, model, driver, updated_at from orchestration_v2_projection_provider_sessions order by updated_at"):
-        session_model[tid], driver_of[tid] = model, driver
-    native = {}
-    for tid, driver, payload in con.execute(
-            "select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"):
-        driver_of.setdefault(tid, driver)
-        ref = json.loads(payload or "{}").get("nativeThreadRef") or {}
-        if ref.get("nativeId"):
-            native.setdefault(tid, []).append(ref["nativeId"])
+    proj = load_projections(con, include_gone=False, with_runs=True)
+    roots, threads = proj["roots"], proj["threads"]
+    last_run = {tid: runs[-1] for tid, runs in proj["runs_by_tid"].items()}
+    session_model = proj["session_model"]
+    driver_of = {**proj["pt_driver"], **proj["ps_driver"]}
+    native = proj["native_by_tid"]
     # native subagents (Claude's Task tool) have no run rows: their subagent row carries the state
-    for tid, status, started, done, payload, driver, inst in con.execute(
-            "select child_thread_id, status, started_at, completed_at, payload_json, driver, provider_instance_id "
-            "from orchestration_v2_projection_subagents"):
-        if tid and tid not in last_run:
-            last_run[tid] = {"status": status, "requested": ts(started), "completed": ts(done),
-                             "model": json.loads(payload or "{}").get("model"), "instance": inst}
-            driver_of.setdefault(tid, driver)
+    for tid, sub in proj["subagents"].items():
+        if tid not in last_run:
+            last_run[tid] = sub
+            driver_of.setdefault(tid, sub["driver"])
     waiting = {tid for tid, st in con.execute(
         "select thread_id, status from orchestration_v2_projection_runtime_requests") if st not in CLOSED_REQUESTS}
 
@@ -518,7 +588,7 @@ def agents(products, projects, now=None, con=None):
                     "order by ordinal desc limit 1",
                     (tid, run_id)).fetchone()
                 if err_row:
-                    failure = (json.loads(err_row[0] or "{}") or {}).get("failure")
+                    failure = _json_dict(err_row[0]).get("failure")
             reason_key, reset_at = failure_reason(failure)
             if failure is None and run["status"] == "interrupted":  # stopped by hand, no error recorded
                 reason_key = "stopped"
@@ -550,38 +620,19 @@ def refs(items):
 
 def thread_attribution_map(con, products, projects):
     """Map every native session id in T3 to its thread info and handle, for historical token attribution."""
-    roots, threads = load_threads(con, include_gone=True)
+    proj = load_projections(con, include_gone=True, with_runs=False)
+    roots, threads = proj["roots"], proj["threads"]
 
     # live threads get exactly the Agents tab handles; archived and deleted ones pick from what is left
     hcs = handles_for({tid: t for tid, t in threads.items() if not t["gone"]})
     hcs.update(handles_for({tid: t for tid, t in threads.items() if t["gone"]}, hcs.values()))
 
-    driver_of = {}
-    native, native_driver, native_seen = {}, {}, {}
-    native_account = {}
-    pt_cols = {r[1] for r in con.execute("pragma table_info('orchestration_v2_projection_provider_threads')")}
-    if "provider_instance_id" in pt_cols:
-        pt_rows = con.execute(
-            "select thread_id, driver, payload_json, provider_instance_id from orchestration_v2_projection_provider_threads")
-    else:
-        pt_rows = ((tid, drv, pay, None) for tid, drv, pay in con.execute(
-            "select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"))
-    for tid, driver, payload, inst in pt_rows:
-        driver_of.setdefault(tid, driver)
-        session = json.loads(payload or "{}")
-        ref = session.get("nativeThreadRef") or {}
-        if ref.get("nativeId"):
-            nid = ref["nativeId"]
-            native_driver.setdefault(nid, driver)
-            seen = session.get("updatedAt") or session.get("createdAt") or ""
-            native_seen[nid] = max(native_seen.get(nid, ""), seen)
-            # Native subagents share their parent's process/session; prefer the non-subagent parent on collision.
-            if nid not in native or (role_of(native[nid])[0] == "3" and role_of(tid)[0] != "3"):
-                native[nid] = tid
-                if isinstance(inst, str) and inst:
-                    native_account[nid] = inst
-            elif nid not in native_account and isinstance(inst, str) and inst:
-                native_account[nid] = inst
+    driver_of = {**proj["ps_driver"], **proj["pt_driver"]}
+    native = proj["tid_by_native"]
+    native_driver = proj["native_driver"]
+    native_seen = proj["native_seen"]
+    native_account = proj["native_account"]
+    session_model = proj["session_model"]
 
     raw_runs = {}
     for tid, req_at, comp_at, inst in con.execute(
@@ -620,12 +671,6 @@ def thread_attribution_map(con, products, projects):
             "end": comp_dt.timestamp() if comp_dt is not None else None,
             "account": inst,
         })
-
-    session_model = {}
-    for tid, model, driver, _ in con.execute(
-            "select thread_id, model, driver, updated_at from orchestration_v2_projection_provider_sessions order by updated_at"):
-        session_model[tid] = model
-        driver_of.setdefault(tid, driver)
 
     table_prs = {}
     cols = {r[1] for r in con.execute("pragma table_info('projection_thread_pull_requests')")}

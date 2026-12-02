@@ -3164,7 +3164,7 @@ def review_list(a):
 
 def review_plan(a):
     from . import review as review_mod
-    p = review_mod.plan(a.target)
+    p = review_mod.plan(a.target, include_estimate=True)
     return p, review_mod.format_plan(p)
 
 
@@ -3185,8 +3185,7 @@ def review_override(a):
 
 def review_routing_list(a):
     from . import review as review_mod
-    table = review_mod.routing_table()
-    return table, review_mod.format_routing_table(table)
+    return review_mod.routing_summary()
 
 
 def review_routing_set(a):

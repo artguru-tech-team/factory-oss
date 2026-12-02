@@ -16,7 +16,7 @@ import os
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import config, release, store, supervisor
+from . import config, release, store, supervisor, t3
 from .store import FactoryError
 
 WINDOW = timedelta(hours=24)
@@ -198,17 +198,7 @@ REGISTRY = [
 ]
 
 
-def _ts(s):
-    """A UTC datetime from an ISO string, or None when it is missing or unparsable."""
-    if not isinstance(s, str):
-        return None
-    try:
-        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
+_ts = t3.utc_ts
 
 
 # ---------- config extras ----------
@@ -312,8 +302,16 @@ def session_role(session):
         return "builder"
     fix, rev = _FIX_WORD.search(title), _REVIEW_WORDS.search(title)
     # the first word wins ("Fix PR review comments" builds, "Review of fix PR 12" reviews);
-    # "review fixes" is fixing what a review found
-    if fix and (not rev or fix.start() < rev.start() or re.search(r"review[\s-]+fix", title)):
+    # "review ... fixes" (e.g. "review round 1 fixes", "review-fixes") is fixing what a review
+    # found, unless it names a PR ("Review of fix PR 12", "Adversarial review of PR 12 fixes")
+    review_fix = re.search(r"\breview\b(.*)\bfix(?:es|ing)?(?![a-z])", title)
+    names_pr = bool(
+        review_fix and (
+            re.search(r"(?<![a-z])pr(?![a-z])|#\d", review_fix.group(1))
+            or re.match(r"\s+(?:pr(?![a-z])|#\d)", title[review_fix.end():])
+        )
+    )
+    if fix and (not rev or fix.start() < rev.start() or (review_fix and not names_pr)):
         return "builder"
     if "simplif" in title:
         return "simplifier"
