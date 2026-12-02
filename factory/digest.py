@@ -353,9 +353,9 @@ def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-
     return result, cost, hdrs
 
 
-def _clean_model_text(text):
-    """Strip markdown/plain links and format chars, then scrub PII."""
-    return scrub(store.strip_links(text))
+def clean_text(text):
+    """Normalise and scrub PII first, then strip markdown/plain links last so NFKC cannot revive a URL."""
+    return store.strip_links(scrub(text))
 
 
 def validate_reply(result, conversation_ids):
@@ -400,10 +400,10 @@ def validate_reply(result, conversation_ids):
             raise FactoryError("model reply rejected: summary missing or over 300 chars")
 
         validated.append({
-            "title": _clean_model_text(title),
+            "title": clean_text(title),
             "count": count,
             "conversation_ids": cids,
-            "summary": _clean_model_text(summary),
+            "summary": clean_text(summary),
         })
 
     return validated

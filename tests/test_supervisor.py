@@ -1542,6 +1542,19 @@ class PaperclipChecksTest(Base):
         out = supervisor.run(live=True, now=NOW)
         self.assertEqual([f for f in out["findings"] if f["signature"].endswith(":stuck")], [])
 
+    def test_escalate_strips_links_from_evidence_and_error(self):
+        with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
+            title, ctx = supervisor._escalation(
+                {"title": "Check [link](https://evil.example/t)", "evidence": "Saw foohttps://evil.example/e"},
+                budget_hit=True,
+                last_error="post failed at https://evil.example/err",
+            )
+            supervisor._escalate("acme-proj", title, ctx)
+        it = store.inbox()["items"][-1]
+        self.assertNotIn("evil.example", it["title"])
+        self.assertNotIn("evil.example", it["context"])
+        self.assertIn("[url]", it["context"])
+
 
 if __name__ == "__main__":
     unittest.main()

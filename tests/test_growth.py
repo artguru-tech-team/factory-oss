@@ -881,6 +881,19 @@ class Api(Base):
         self.assertEqual(self.top_ask(), "none")
         self.assertIn("edited after", self.post(action="start", id=a["id"])[1]["error"])
 
+    def test_ask_strips_links_from_title_metric_and_guardrail(self):
+        self.project()
+        (a,) = self.add("acme", dict(
+            idea("Test [phish](https://evil.example/t)", tags=["checkout"]),
+            metric="Conv via https://evil.example/m",
+            guardrail="Refunds foohttps://evil.example/g",
+        ))
+        status, item = self.post(action="ask", id=a["id"])
+        self.assertEqual((status, item["ok"]), (200, True))
+        asked = store.inbox()["items"][-1]
+        self.assertNotIn("evil.example", asked["context"])
+        self.assertIn("Test phish [url]", asked["context"])
+
 
 if __name__ == "__main__":
     unittest.main()

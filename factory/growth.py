@@ -444,8 +444,9 @@ def ask(idea_id, now=None):
         project = _anchor()
         if not project:
             raise FactoryError("no open project the page draws to file the question on: set growth.project")
-        why = (f"{idea['title']}. Product {idea['product']}; metric: {_line(idea.get('metric') or 'none set', 200)}; "
-               f"guardrail: {_line(idea.get('guardrail') or 'none set', 200)}. Impact {idea['impact']}, confidence "
+        why = (f"{store.strip_links(idea['title'])}. Product {idea['product']}; "
+               f"metric: {store.strip_links(_line(idea.get('metric') or 'none set', 200))}; "
+               f"guardrail: {store.strip_links(_line(idea.get('guardrail') or 'none set', 200))}. Impact {idea['impact']}, confidence "
                f"{idea['confidence']}, {idea['effort']} agent hours.")
         asked = _fingerprint(idea)
     item = store.add_ask_item(project, "urgent", f"Run the money test {idea_id}?", "Growth agent: money test", why,
@@ -797,8 +798,9 @@ def memo(now=None):
     if not anchor:
         return None
     fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
-    title = (store.strip_links(_step(dec[0])).split(":")[0] if dec else fix)[:80]
-    steps = ["Open Factory > Growth > Today (1 min)"] + [store.strip_links(_step(d))[:200] for d in dec[:4 - bool(bad)]] + ([fix] if bad else [])
+    step_texts = [store.strip_links(_step(d)) for d in dec[:4 - bool(bad)]]
+    title = (step_texts[0].split(":")[0] if step_texts else fix)[:80]
+    steps = ["Open Factory > Growth > Today (1 min)"] + [s[:200] for s in step_texts] + ([fix] if bad else [])
     item = store.add_ask_item(anchor, "action", title, "Growth agent memo",
                               "\n".join(f"{n}. {t}" for n, t in enumerate(steps, 1)), [["done", "Done"], ["blocked", "Blocked"]],
                               None, f"{len(dec)} decision(s) waiting, {len(bad)} source(s) failed.", MEMO_SENDER, None)

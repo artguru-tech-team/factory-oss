@@ -345,7 +345,7 @@ def _review_brief(rec, builder_note=""):
 
 
 def _file_validate_ask(rec):
-    idea_short = store.strip_links(_idea_short(rec["idea"]))
+    idea_short = _idea_short(rec["idea"])
     title = f'Validate the prototype of "{idea_short}"'
     context = (
         f"Prototype {rec['proto_id']} (rev {rec['rev']}) is waiting for review.\n"
@@ -361,7 +361,7 @@ def _file_validate_ask(rec):
 
 
 def _file_merge_ask(rec):
-    idea_short = store.strip_links(_idea_short(rec["idea"]))
+    idea_short = _idea_short(rec["idea"])
     title = f"Merge PR #{rec['pr']}: {idea_short}"
     context = (
         f"PR #{rec['pr']} on {rec['repo']} passed the review loop (factory/review=success).\n"

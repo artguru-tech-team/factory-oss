@@ -947,7 +947,7 @@ def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
     if status == "needs-approval":
         if old_ask:
             _close_ask(old_ask, "superseded by a newer draft")
-        name = store.strip_links(product_name(product))
+        name = product_name(product)
         subject = store.strip_links(draft["subject"]["text"][langs[0]].strip())
         body = store.strip_links(
             " ".join(f"{s['text'][langs[0]].strip()} ({', '.join(f'#{n}' for n in s['prs'])})" for s in sentences)

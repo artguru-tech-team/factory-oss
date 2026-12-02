@@ -295,10 +295,11 @@ _PLAIN_URL_RE = re.compile(r"(?i)(?:https?://|ftp://|\bwww\.)[^\s<>\"'`]+")
 
 
 def strip_links(text):
-    """Neutralize markdown links, bare URLs, and format/bidi characters while keeping readable text."""
+    """Normalise NFKC and drop format/bidi chars first, then neutralise markdown/bare URLs while keeping text."""
     if text is None:
         return ""
-    s = "".join(c for c in str(text) if unicodedata.category(c) != "Cf")
+    s = unicodedata.normalize("NFKC", str(text))
+    s = "".join(c for c in s if unicodedata.category(c) != "Cf")
     s = s.replace("\r\n", "\n").replace("\r", " ")
     for _ in range(5):
         nxt = _MD_LINK_RE.sub(

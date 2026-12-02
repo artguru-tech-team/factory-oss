@@ -1101,7 +1101,10 @@ class ReadableDigestTest(Base):
         self.assertLess(time.monotonic() - t0, 0.2)
         self.assertEqual(len(res), 20000)
 
-        cleaned = digest._clean_model_text("See foohttps://evil.example/x and ht\u200btps://evil.example/y")
+        cleaned = digest.clean_text(
+            "See foohttps://evil.example/x and ht\u200btps://evil.example/y and "
+            "ｈｔｔｐｓ://evil.example/z and ［click］（ｈｔｔｐｓ：／／evil.example/w）"
+        )
         self.assertNotIn("http://", cleaned.lower())
         self.assertNotIn("https://", cleaned.lower())
         self.assertIn("foo[url]", cleaned)

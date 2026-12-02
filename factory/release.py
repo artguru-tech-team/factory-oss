@@ -1408,7 +1408,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     to_queue_relay.append(name)
 
         if not dry and mode == "live" and v.get("verdict") == "wait":
-            wait_reason = store.strip_links("; ".join(v.get("reasons", [])))
+            wait_reason = "; ".join(v.get("reasons", []))
             stall_key = f"{name}:stall#{v['stall']}" if v.get("stall") else None
             if stall_key and stall_key not in state.get("stale_asked", {}):
                 to_ask.append({
