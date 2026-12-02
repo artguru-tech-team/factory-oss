@@ -71,6 +71,7 @@ RELAUNCH_HOLD = timedelta(hours=24)  # a relaunch ask holds the supervisor off t
 RELAUNCH_SUFFIX = " (relaunch)"  # the title a relaunch asks for: the died-twice convention
 AGENT_KINDS = ("roadmap", "unstick", "build", "prototype", "fix", "drift", "unit")
 AUTO_RULES = ("close", "built", "keep", "fix", "unstick", "prototype", "roadmap")  # what the PM may do alone, in plan() order
+PROTO_MIN_TICKETS = 3  # minimum tickets in a Support signal before the PM's prototype rule considers it
 AUTO_CAP, CAP_MAX = 3, 30  # agents the PM may send per local day by default, and the most the owner can set
 BUSY_MAX = 30  # the most agents the PM keeps working (auto.busy, filled by `factory pm fill`); 0, the default, keeps none
 SKIP_DAYS, UNDO_DAYS = 14, 3  # an undone action is not planned again for 14 days; an undo reaches back 3 days
@@ -2591,7 +2592,7 @@ def plan(r, now, st=None, off=None):
                 f"It has been in {x['stageName']} for {x['days']} days, {x['days'] - x['limit']} over the limit of {x['limit']}.")
     if not errs["sig"]:
         for s in sorted((s for s in r["signals"] if s["src"] == "Support" and (s.get("agent") or {}).get("sent", 1) is None
-                         and s["tickets"] >= 3 and not s["maps"]), key=lambda s: -s["tickets"]):
+                         and s["tickets"] >= PROTO_MIN_TICKETS and not s["maps"]), key=lambda s: -s["tickets"]):
             add("prototype", "prototype", s["id"], f"Prototype for: {_clip(s['title'], 50)}",
                 f"{s['tickets']} tickets in the support digest of {s['at'][:10]} ask for it and no roadmap row covers it.")
     if not errs["rm"]:

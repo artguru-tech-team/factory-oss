@@ -314,6 +314,10 @@ class SupportWeeklyTest(unittest.TestCase):
         self.assertNotIn("test@example.com", cleaned)
         self.assertIn("[email]", cleaned)
         self.assertLessEqual(len(cleaned), 60)
+        plain_url_title = "Check https://evil.example/phish and [link](https://evil.example/x)"
+        cleaned_url = support_weekly._clean_title(plain_url_title)
+        self.assertNotIn("https://evil.example", cleaned_url)
+        self.assertIn("[url]", cleaned_url)
 
     def issue(self, number, days_ago, title="A bug", state="open", closed_days_ago=None, labels=("intake",)):
         it = {"number": number, "title": title, "state": state,

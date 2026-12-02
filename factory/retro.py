@@ -64,7 +64,7 @@ def fingerprint(kind: str, title: str) -> str:
 
 def _clean_line(text: str, max_len: int | None = None) -> str:
     s = re.sub(r"[\s\x00-\x1f\x7f]+", " ", str(text or "")).strip()
-    s = digest.scrub(s)
+    s = digest._clean_model_text(s)
     if max_len is not None and len(s) > max_len:
         s = s[:max_len].rstrip()
     return s

@@ -2703,13 +2703,42 @@ function lmSend(lid,retryId){
       if(!retryId&&lmSessions().some(s=>s.thread===err.itemThread))lmRetarget(l,err.itemThread)})
     .finally(()=>{m.busy=false;lmRedraw()});
 }
+function formatBareUrl(url){
+  try{
+    const u=new URL(url),host=u.hostname.toLowerCase();
+    if(host==="github.com"||host==="www.github.com"){
+      const gm=u.pathname.match(/^\/([^\/]+)\/([^\/]+)\/(?:pull|issues)\/(\d+)(?:\/|$)/);
+      if(gm)return `${gm[1]}/${gm[2]}#${gm[3]}`;
+    }
+    const path=u.pathname==="/"?"":u.pathname;
+    const disp=u.host+path+(u.search||"");
+    return disp.length>48?disp.slice(0,47)+"…":disp;
+  }catch(_){
+    return "";
+  }
+}
 function renderContext(s){
-  const t=String(s??""),re=/\[([^\[\]\n\r]+)\]\(([^()\s\n\r]+)\)/g;
+  const t=String(s??""),re=/\[([^\[\]\n\r]+)\]\(([^()\s\n\r]+)\)|(https?:\/\/[^\s<>"'`]+)/gi;
   let out="",last=0,m;
   while((m=re.exec(t))!==null){
     out+=esc(t.slice(last,m.index));
-    const url=m[2].trim();
-    out+=isSafeHttpUrl(url)?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>`:esc(m[0]);
+    if(m[1]!==undefined){
+      const url=m[2].trim();
+      out+=isSafeHttpUrl(url)?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(m[1])}</a>`:esc(m[0]);
+    }else{
+      let url=m[3],trail="";
+      while(url.length){
+        const ch=url[url.length-1];
+        if(".,;:!?".includes(ch)){trail=ch+trail;url=url.slice(0,-1);continue}
+        if(ch===")"||ch==="]"){
+          const op=ch===")"?"(":"[",opens=url.split(op).length-1,closes=url.split(ch).length-1;
+          if(closes>opens){trail=ch+trail;url=url.slice(0,-1);continue}
+        }
+        break;
+      }
+      const label=isSafeHttpUrl(url)?formatBareUrl(url):"";
+      out+=label?`<a href="${esc(url)}" title="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>${esc(trail)}`:esc(m[3]);
+    }
     last=re.lastIndex;
   }
   return out+esc(t.slice(last));

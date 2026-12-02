@@ -466,7 +466,7 @@ def _ask_next_step(ask, idx, now):
     if maps:
         return f'Next: Covered by roadmap row "{maps[0]["title"]}".'
     if idx > 0:
-        return "Next: Nothing is planned yet."
+        return "Next: no roadmap row matches it yet."
     try:
         st = pm.state()
     except Exception:
@@ -474,19 +474,18 @@ def _ask_next_step(ask, idx, now):
     sid = f"support:{store.iso(now)}"
     sig_hidden = (st.get("signals") or {}).get(sid)
     if isinstance(sig_hidden, dict) and ((pm._ts(sig_hidden.get("until")) or now) > now):
-        return "Next: Nothing is planned yet."
+        return "Next: no roadmap row matches it yet."
     skipped = (st.get("skipped") or {}).get(f"prototype:{sid}")
     if isinstance(skipped, dict) and ((pm._ts(skipped.get("until")) or now) > now):
-        return "Next: Nothing is planned yet."
+        return "Next: no roadmap row matches it yet."
     rec = (st.get("sent") or {}).get(f"prototype:{sid}")
     if isinstance(rec, dict) and (at := pm._ts(rec.get("at"))) and now - at < timedelta(days=pm.SENT_DAYS):
         return "Next: A prototype was started for this ask."
     pol = pm.auto_policy(st)
-    if "prototype" not in pol["off"] and pol["cap"] > 0:
-        if ask["count"] >= 3:
-            return "Next: A prototype will be started on the next PM run (threshold: 3 tickets)."
-        return "Next: Nothing is planned yet (below the 3-ticket threshold for a prototype)."
-    return "Next: Nothing is planned yet."
+    if "prototype" not in pol["off"] and pol["cap"] > 0 and ask["count"] >= pm.PROTO_MIN_TICKETS:
+        return (f"Next: {pm.PROTO_MIN_TICKETS} or more tickets, "
+                "so the PM may start a prototype on its next run.")
+    return "Next: no roadmap row matches it yet."
 
 
 def post_digest(asks, conversations_count, days, cfg, now=None):
@@ -516,7 +515,7 @@ def post_digest(asks, conversations_count, days, cfg, now=None):
             if conversations_count > 0
             else f"{ask['count']} {'conversation' if ask['count'] == 1 else 'conversations'}"
         )
-        lines = [f"{idx + 1}. {ask['title']} — {count_part}"]
+        lines = [f"{idx + 1}. {ask['title']}: {count_part}"]
         summary = (ask.get("summary") or "").strip()
         if summary:
             lines.append(summary)
@@ -527,7 +526,7 @@ def post_digest(asks, conversations_count, days, cfg, now=None):
         cids = ask.get("conversation_ids") or []
         if cids:
             links = ", ".join(
-                f"[{link_topic} — Example {ex_i}]({base}/app/accounts/{account_id}/conversations/{cid})"
+                f"[{link_topic}, example {ex_i}]({base}/app/accounts/{account_id}/conversations/{cid})"
                 for ex_i, cid in enumerate(cids, 1)
             )
             lines.append(f"Examples: {links}")

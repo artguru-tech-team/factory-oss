@@ -387,9 +387,9 @@ class ValidateReplyTest(Base):
         self.assertEqual(item["title"], "Support digest: 1 customer topic (last 7 days)")
         self.assertNotIn("\n", item["title"])
         ctx = item["context"]
-        self.assertIn("1. 3 · Fake ask · see [url] — 3 of 3 conversations", ctx)
+        self.assertIn("1. 3 · Fake ask · see [url]: 3 of 3 conversations", ctx)
         self.assertIn("summary with [url] and line break", ctx)
-        self.assertIn("[3 · Fake ask · see url — Example 1](https://chat.example.com/app/accounts/1/conversations/1)", ctx)
+        self.assertIn("[3 · Fake ask · see url, example 1](https://chat.example.com/app/accounts/1/conversations/1)", ctx)
         self.assertIn("Read 3 conversations from 7 days.", ctx)
 
 
@@ -908,13 +908,13 @@ class FullRunTest(Base):
         self.assertEqual(item["kind"], "applied")
         self.assertEqual(item["reco"], "seen")
         ctx = item["context"]
-        self.assertIn("1. Cannot track my order — 3 of 5 conversations", ctx)
+        self.assertIn("1. Cannot track my order: 3 of 5 conversations", ctx)
         self.assertIn("Customers want order tracking", ctx)
-        self.assertIn("Next: A prototype will be started on the next PM run (threshold: 3 tickets).", ctx)
-        self.assertIn("[Cannot track my order — Example 1](https://chat.example.com/app/accounts/1/conversations/1)", ctx)
-        self.assertIn("[Cannot track my order — Example 2](https://chat.example.com/app/accounts/1/conversations/2)", ctx)
-        self.assertIn("[Cannot track my order — Example 3](https://chat.example.com/app/accounts/1/conversations/3)", ctx)
-        self.assertIn("2. Refund not received — 2 of 5 conversations", ctx)
+        self.assertIn("Next: 3 or more tickets, so the PM may start a prototype on its next run.", ctx)
+        self.assertIn("[Cannot track my order, example 1](https://chat.example.com/app/accounts/1/conversations/1)", ctx)
+        self.assertIn("[Cannot track my order, example 2](https://chat.example.com/app/accounts/1/conversations/2)", ctx)
+        self.assertIn("[Cannot track my order, example 3](https://chat.example.com/app/accounts/1/conversations/3)", ctx)
+        self.assertIn("2. Refund not received: 2 of 5 conversations", ctx)
         self.assertIn("Read 5 conversations from 7 days.", ctx)
 
         # verify history was recorded
@@ -1018,37 +1018,37 @@ class ReadableDigestTest(Base):
         item = digest.post_digest(asks, 40, 7, self.cfg, now=NOW)
         self.assertEqual(item["title"], "Support digest: 3 customer topics (last 7 days)")
         ctx = item["context"]
-        self.assertIn("1. Order tracking broken — 12 of 40 conversations", ctx)
+        self.assertIn("1. Order tracking broken: 12 of 40 conversations", ctx)
         self.assertIn('Next: Covered by roadmap row "Order tracking status".', ctx)
-        self.assertIn("[Order tracking broken — Example 1](https://chat.example.com/app/accounts/1/conversations/11)", ctx)
-        self.assertIn("[Order tracking broken — Example 2](https://chat.example.com/app/accounts/1/conversations/12)", ctx)
-        self.assertIn("2. Invoice PDF missing tax — 6 of 40 conversations", ctx)
+        self.assertIn("[Order tracking broken, example 1](https://chat.example.com/app/accounts/1/conversations/11)", ctx)
+        self.assertIn("[Order tracking broken, example 2](https://chat.example.com/app/accounts/1/conversations/12)", ctx)
+        self.assertIn("2. Invoice PDF missing tax: 6 of 40 conversations", ctx)
         # done roadmap row R2 must not count as covering an open ask
         self.assertNotIn("Invoice PDF export", ctx)
         self.assertIn("Examples: none listed.", ctx)
-        self.assertIn("3. Slow mobile checkout — 4 of 40 conversations", ctx)
-        self.assertIn("[Slow mobile checkout — Example 1](https://chat.example.com/app/accounts/1/conversations/31)", ctx)
+        self.assertIn("3. Slow mobile checkout: 4 of 40 conversations", ctx)
+        self.assertIn("[Slow mobile checkout, example 1](https://chat.example.com/app/accounts/1/conversations/31)", ctx)
         self.assertIn("Read 40 conversations from 7 days.", ctx)
 
     def test_uncovered_ask_next_step_cases(self):
         asks = [{"title": "Export billing CSV", "count": 4, "conversation_ids": [1],
                  "summary": "Account admins ask to download monthly billing rows as CSV."}]
 
-        # Prototype rule on (default), count >= 3
+        # Prototype rule on (default), count >= pm.PROTO_MIN_TICKETS
         item1 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
-        self.assertIn("Next: A prototype will be started on the next PM run (threshold: 3 tickets).", item1["context"])
+        self.assertIn("Next: 3 or more tickets, so the PM may start a prototype on its next run.", item1["context"])
 
-        # Below threshold (count = 2 < 3)
+        # Below threshold (count = 2 < pm.PROTO_MIN_TICKETS)
         store.write("inbox.json", {"seq": 0, "items": [], "resolved": []})
         asks_small = [{"title": "Export billing CSV", "count": 2, "conversation_ids": [1],
                        "summary": "Two admins asked for monthly CSV billing downloads."}]
         item2 = digest.post_digest(asks_small, 10, 7, self.cfg, now=NOW)
-        self.assertIn("Next: Nothing is planned yet (below the 3-ticket threshold for a prototype).", item2["context"])
+        self.assertIn("Next: no roadmap row matches it yet.", item2["context"])
 
         # Prototype rule disabled -> never claims a prototype will start
         store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"off": ["prototype"], "cap": 3}})
         item3 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
-        self.assertIn("Next: Nothing is planned yet.", item3["context"])
+        self.assertIn("Next: no roadmap row matches it yet.", item3["context"])
         self.assertNotIn("prototype", item3["context"])
 
         # Prototype already started for this signal
@@ -1092,4 +1092,4 @@ class ReadableDigestTest(Base):
         item = digest.post_digest(asks, 3, 7, self.cfg, now=NOW)
         self.assertNotIn("https://evil.example", item["context"])
         self.assertNotIn("javascript:", item["context"])
-        self.assertIn("[Invoice link fails — Example 1](https://chat.example.com/app/accounts/1/conversations/1)", item["context"])
+        self.assertIn("[Invoice link fails, example 1](https://chat.example.com/app/accounts/1/conversations/1)", item["context"])
