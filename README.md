@@ -742,9 +742,9 @@ factory retro run --last 20 --dry-run
 
 ### Weekly schedule
 
-Add this line to `deploy/crontab.txt` and sync it with `factory cron sync` (for example, Mondays at 08:30):
+`deploy/crontab.txt` runs it on Mondays at 08:30, server time, over the last 100 runs. Until `retro.runs_log` is set, the job fails and the supervisor reports it: do the setup above, or put `#off` in front of the line:
 ```cron
-30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run >> $HOME/.factory/retro.log 2>&1 # factory-retro
+30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run --last 100 >> $HOME/.factory/retro.log 2>&1 # factory-retro
 ```
 
 ## Events
