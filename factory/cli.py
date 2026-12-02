@@ -2635,7 +2635,7 @@ def release_queue_today(a):
         lines.append("merges today: (none)")
     agents = res.get("agents", [])
     if agents:
-        a_str = ", ".join(f"{ag['repo_pr'] or ag['job']} ({ag['job']})" if 'repo_pr' in ag else ag['job'] for ag in agents)
+        a_str = ", ".join(f"{ag['repo_pr'] or ag['job']} ({ag['job']})" if "repo_pr" in ag else f"{ag['job']} ({' '.join(str(ag['reason']).split())})" if ag.get("reason") else ag["job"] for ag in agents)
         lines.append(f"agents: {a_str}")
     else:
         lines.append("agents: (none)")

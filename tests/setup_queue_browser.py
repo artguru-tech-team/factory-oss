@@ -290,7 +290,24 @@ def setup_temp_factory():
     }
     release.save_release(rel)
 
+    def mock_base_ci(repo, br):
+        if "app" in repo:
+            return {
+                "state": "red",
+                "branch": br,
+                "failing": ["ci"],
+                "commit": "abc1234",
+                "commit_url": "https://github.com/acme/app/commit/abc1234",
+                "since_commit": "abc1234",
+                "since_at": "2026-11-09T12:00:00Z",
+                "since_url": "https://github.com/acme/app/commit/abc1234",
+                "since_at_least": False,
+                "reason": "ci failing on abc1234",
+            }
+        return {"state": "green", "branch": br, "failing": [], "reason": ""}
+
     with mock.patch.object(queue, "open_prs", side_effect=mock_open_prs), \
+         mock.patch.object(queue, "base_ci", side_effect=mock_base_ci), \
          mock.patch.object(release, "unreleased_prs", side_effect=mock_unreleased):
         snapshot, _ = queue.queue(now=now)
 

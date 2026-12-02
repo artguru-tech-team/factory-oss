@@ -1169,6 +1169,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
  :is(.dq,.dq-panel) .tk.ask .t::before{content:"needs your OK · ";color:var(--lav)}
  :is(.dq,.dq-panel) .blk{grid-column:2/-1;border-left:.5px solid var(--graphite);padding:10px 12px;display:flex;gap:8px;align-items:center;color:var(--mist);font-size:12px}
  :is(.dq,.dq-panel) .blk svg{flex:none}
+ :is(.dq,.dq-panel) .blk span{min-width:0;overflow-wrap:anywhere} :is(.dq,.dq-panel) :is(.blk,.dq-prop) a{color:var(--paper);text-decoration:underline;text-underline-offset:2px}
  :is(.dq,.dq-panel) .grp{margin-bottom:8px}
  :is(.dq,.dq-panel) .gh{display:flex;align-items:center;gap:8px;padding:6px 12px;background:var(--obsidian);border-radius:6px;cursor:pointer;border:0;width:100%;text-align:left;color:var(--mist);font-size:13px}
  :is(.dq,.dq-panel) .gh .n{color:var(--fog)} :is(.dq,.dq-panel) .gh .caret{transition:transform .15s ease-out;color:var(--ash)} :is(.dq,.dq-panel) .gh[aria-expanded=false] .caret{transform:rotate(-90deg)}
@@ -5732,6 +5733,19 @@ function loadQueueFromServer(onDone){
     });
 }
 
+function dqBase(p, pInfo){ return (pInfo && pInfo.base_ci && pInfo.base_ci.branch) || dqMeta(p).base || (p === "factory" ? "main" : "develop"); }
+function dqCiState(pInfo){ const t = (pInfo && pInfo.train) || {}; return (pInfo && pInfo.base_ci && pInfo.base_ci.state) || t.ci_state || (t.blocked ? "red" : "green"); }
+function dqRedHtml(b, ci, fb){
+  if (!ci || !ci.commit) return esc(fb || `${b} CI is red`);
+  const lnk = (u, s) => isSafeHttpUrl(u) ? `<a href="${esc(u)}" target="_blank" rel="noopener" class="mono">${esc(s)}</a>` : `<span class="mono">${esc(s)}</span>`;
+  const tm = ci.since_at ? esc(String(ci.since_at).slice(0, 16).replace("T", " ")) + " UTC" : "", diff = ci.since_commit && ci.since_commit !== ci.commit;
+  const sinceWord = ci.since_at_least ? "since at least" : "since";
+  return `${esc((ci.failing && ci.failing.length) ? ci.failing.join(", ") : "CI")} failing on ${lnk(ci.commit_url, String(ci.commit).slice(0, 7))}${(diff || tm) ? ` (${sinceWord} ${[tm, diff ? "on " + lnk(ci.since_url, String(ci.since_commit).slice(0, 7)) : ""].filter(Boolean).join(" ")})` : ""}`;
+}
+function dqUnkDetail(b, t, ci){
+  return String((ci && ci.detail) || (t && t.detail) || (t && t.reason) || (ci && ci.reason) || "no finished push checks").trim();
+}
+
 function viewDevelopQueue(prod, sec="pipeline"){
   const pill = prod || "all";
   const isList = sec === "list";
@@ -5758,7 +5772,7 @@ function viewDevelopQueue(prod, sec="pipeline"){
 
   const failedProds = prods.filter(p => q.products[p] && q.products[p].error);
   const mon = prods.filter(p => (!dqFilters.product || p === dqFilters.product) && todayIdx !== null && q.products[p] && q.products[p].train && !q.products[p].train.blocked && q.products[p].train.days && q.products[p].train.days[todayIdx] && q.products[p].train.days[todayIdx].length);
-  const nYou = vis.filter(p => p.c.group === "you" || (p.c.status === "feat" && p.day)).length;
+  const nYou = vis.filter(p => p.c.group === "you" || p.c.status === "stale" || (p.c.status === "feat" && p.day)).length;
   const nAgents = vis.filter(p => p.agent_today).length;
   const ageTxt = dqSnapshotAge(q.at);
 
@@ -5797,11 +5811,13 @@ function viewDevelopQueue(prod, sec="pipeline"){
       const pInfo = q.products[prod] || {};
       const t = pInfo.train || {};
       const P = pInfo.pipe || { dev: [] };
-      if (pInfo.error) return `<div class="tr"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div><div class="blk">${DQ_ICON.stale}Not read today (${esc(pInfo.error)}).</div></div>`;
-      if (t.blocked) return `<div class="tr"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div><div class="blk">${DQ_ICON.red}<span><b style="color:var(--paper);font-weight:510">Blocked: develop CI is red.</b> ${esc(t.reason || "develop CI is red")}. A fix agent works on develop first; nothing merges until it is green.</span></div></div>`;
+      const br = dqBase(prod, pInfo), st = dqCiState(pInfo), ci = pInfo.base_ci || {};
+      if (pInfo.error) return `<div class="tr"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div><div class="blk">${DQ_ICON.stale}<span>Not read today (${esc(pInfo.error)}).</span></div></div>`;
+      if (st === "unknown") { const u = dqUnkDetail(br, t, ci); return `<div class="tr"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div><div class="blk">${DQ_ICON.stale}<span><b style="color:var(--paper);font-weight:510">${esc(br)} CI not read${u ? "" : "."}</b>${u ? ` (${esc(u)}).` : ""} No merge is planned and no fix agent is sent.</span></div></div>`; }
+      if (t.blocked) return `<div class="tr"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div><div class="blk">${DQ_ICON.red}<span><b style="color:var(--paper);font-weight:510">Blocked: ${esc(br)} CI is red.</b> ${dqRedHtml(br, ci, t.reason)}. A fix agent works on ${esc(br)} first; nothing merges until it is green.</span></div></div>`;
       return `<div class="tr"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div>${(t.days || [[],[],[],[]]).map((d, i) => {
         const dv = i === todayIdx && P.dev ? P.dev.length : 0;
-        const head = dv ? `<button class="tk" data-st="dev" data-pr="${esc(prod)}" ${T(`PRs already merged to ${prod === "factory" ? "main" : "develop"} and awaiting the next release.`)}><span class="mono">dev</span><span class="t">${dv} already on ${prod === "factory" ? "main" : "develop"}</span></button>` : "";
+        const head = dv ? `<button class="tk" data-st="dev" data-pr="${esc(prod)}" ${T(`PRs already merged to ${br} and awaiting the next release.`)}><span class="mono">dev</span><span class="t">${dv} already on ${esc(br)}</span></button>` : "";
         let itemsHtml = "";
         if (i === 2) {
           const bots = d.filter(item => item.kind === "bot");
@@ -5820,7 +5836,7 @@ function viewDevelopQueue(prod, sec="pipeline"){
   </section>`;
 
   const groupsHtml = DQ_GROUPS.map(([g, label, desc]) => {
-    const rs = vis.filter(p => (g === "held" ? ["hold", "closed"].includes(p.c.status) : p.c.group === g && !["hold", "closed"].includes(p.c.status)))
+    const rs = vis.filter(p => (g === "held" ? ["hold", "closed"].includes(p.c.status) : (p.c.status === "stale" ? "you" : p.c.group) === g && !["hold", "closed"].includes(p.c.status)))
       .sort((a, b) => prods.indexOf(a.p) - prods.indexOf(b.p) || dqAge(a.upd) - dqAge(b.upd));
     if (!rs.length) return "";
     const col = Boolean(dqFilters.collapsed[g]);
@@ -5852,13 +5868,13 @@ function dqPipeRow(prod, all, q){
   const rs = all.filter(p => p.p === prod && !p.bot && p.c.group !== "release");
   const t = pInfo.train || {};
   const ready = rs.filter(p => p.c.group === "ready").length;
-  const you = rs.filter(p => p.c.group === "you" || p.c.status === "feat").length;
+  const you = rs.filter(p => p.c.group === "you" || p.c.status === "stale" || p.c.status === "feat").length;
   const dev = P.dev || [];
   const old = dev.length ? Math.max(...dev.map(p => dqAge(p.mergedAt))) : 0;
-  const red = Boolean(t.blocked);
-  const devCls = P.error ? "bad" : red ? "bad" : (dev.length > 10 || old > 3) ? "amber" : dev.length ? "" : "idle";
-  const devLabel = prod === "factory" ? "on main" : "on develop";
-  const devText = P.error ? "read error" : red ? "develop CI red" : dev.length ? `unreleased · oldest ${old}d` : "in sync with main";
+  const ci = pInfo.base_ci || {}, st = dqCiState(pInfo), br = dqBase(prod, pInfo), red = st === "red", unk = st === "unknown";
+  const devCls = P.error ? "bad" : red ? "bad" : unk ? "amber" : (dev.length > 10 || old > 3) ? "amber" : dev.length ? "" : "idle";
+  const devLabel = `on ${br}`;
+  const devText = P.error ? "read error" : red ? esc(`${br} CI red${(ci.failing && ci.failing.length) ? ": " + ci.failing.join(", ") : ""}`) : unk ? `${esc(br)} CI not read` : dev.length ? `unreleased · oldest ${old}d` : "in sync with main";
   const devNum = P.error ? "not read" : `${dev.length}`;
 
   const h = P.health;
@@ -5883,7 +5899,7 @@ function dqPipeRow(prod, all, q){
 
   return `<div class="prw"><div class="tp"><b>${esc(prod)}</b><span>${esc(dqMeta(prod).flow_label || "")}</span></div>
   <button class="st" data-st="open" data-pr="${esc(prod)}" ${T(`${rs.length} open non-bot PRs (${ready} ready, ${you} waiting on you). Click to jump to the list.`)}><span class="n">${rs.length}<small>open PRs</small></span><span class="s">${ready} ready · ${you} need you</span></button>
-  <button class="st ${devCls}" data-st="dev" data-pr="${esc(prod)}" ${T(`PRs merged to ${devLabel} awaiting release. Click for details.`)}><span class="n">${devNum}<small>${devLabel}</small></span><span class="s">${devText}</span></button>
+  <button class="st ${devCls}" data-st="dev" data-pr="${esc(prod)}" ${T(`PRs merged to ${devLabel} awaiting release. Click for details.`)}><span class="n">${devNum}<small>${esc(devLabel)}</small></span><span class="s">${devText}</span></button>
   <button class="st ${relPR ? "" : "idle"}" data-st="rel" data-pr="${esc(prod)}" ${T("Active release PR currently in flight. Click for details.")}><span class="n">${relPR ? `<span class="mono" style="font-size:16px">#${relPR.number}</span>` : "none"}<small>${relPR ? "release PR" : "in flight"}</small></span><span class="s">${relPR ? esc(relPR.title || "in flight") : "no release PR open"}</span></button>
   <button class="st ${hCls}" data-st="prod" data-pr="${esc(prod)}" ${T("Days since last production deploy and today's smoke check state.")}><span class="n">${pAt ? pDays + "d" : "—"}<small>since release</small></span><span class="s"><span class="hd" style="background:${hDot}"></span> ${hText}</span></button></div>`;
 }
@@ -5910,9 +5926,10 @@ function openDqStage(prod, st){
       title = `${esc(prod)}: develop not read`;
       body = `<div class="dq-prop"><div class="k">Error reading unreleased PRs</div><p>${esc(P.error)}</p></div>`;
     } else {
-      const dev = P.dev || [];
-      title = `${esc(prod)}: ${dev.length} ${prod === "factory" ? "merged, not deployed" : "merged on develop, not released"}`;
-      body = `<div class="dq-prop"><div class="k">Release manager will</div><p>${t.blocked ? "Fix develop CI first; nothing ships until it is green." : dev.length > 10 ? `Ship them in the next release. ${dev.length} PRs is a big batch: if the watch fails it cannot name one PR, so it splits by risk (fixes first).` : "Ship them in the next release."}</p></div><ul class="plist">${[...dev].sort((a,b)=>(b.mergedAt||"").localeCompare(a.mergedAt||"")).map(p=>`<li><span class="mono">#${p.number}</span><span>${esc(p.title||"")}</span><span class="a mono" ${Tf("Days since this PR merged.")}>${dqAge(p.mergedAt)}d</span></li>`).join("")}</ul>`;
+      const dev = P.dev || [], ci = pInfo.base_ci || {}, ciSt = dqCiState(pInfo), br = dqBase(prod, pInfo), unkWhy = dqUnkDetail(br, t, ci);
+      title = `${esc(prod)}: ${dev.length} ${br === "main" ? "merged, not deployed" : `merged on ${esc(br)}, not released`}`;
+      const note = ciSt === "red" ? `${dqRedHtml(br, ci, t.reason)}. Fix ${esc(br)} CI first; nothing ships until it is green.` : ciSt === "unknown" ? `${esc(br)} CI not read${unkWhy ? ` (${esc(unkWhy)})` : ""}. No merge is planned and no fix agent is sent.` : dev.length > 10 ? `Ship them in the next release. ${dev.length} PRs is a big batch: if the watch fails it cannot name one PR, so it splits by risk (fixes first).` : "Ship them in the next release.";
+      body = `<div class="dq-prop"><div class="k">Release manager will</div><p>${note}</p></div><ul class="plist">${[...dev].sort((a,b)=>(b.mergedAt||"").localeCompare(a.mergedAt||"")).map(p=>`<li><span class="mono">#${p.number}</span><span>${esc(p.title||"")}</span><span class="a mono" ${Tf("Days since this PR merged.")}>${dqAge(p.mergedAt)}d</span></li>`).join("")}</ul>`;
     }
   } else if(st === "rel"){
     const relPR = (P.rel || [])[0] || null;
@@ -5951,16 +5968,17 @@ function openDqPanel(k){
   dqSel = (p.repo || p.p) + "#" + p.n;
   const c = p.c || {};
   const gh = `https://github.com/${p.repo}/pull/${p.n}`;
-  const wantBranch = p.p === "factory" ? "main" : "develop";
+  const wantBranch = dqBase(p.p, (q.products || {})[p.p]);
   const isHeldOrClosed = c.group === "held" || c.status === "hold" || c.status === "closed";
+  const isStale = c.status === "stale";
   const primary = isHeldOrClosed
     ? ["unhold", "Unhold"]
     : c.status === "feat"
-    ? ["ok", "OK to merge " + (p.day || "")]
-    : c.group === "you" && c.status === "stale"
+    ? ["ok", "OK to merge " + esc(p.day || "")]
+    : isStale
     ? ["close", "Close PR"]
     : c.group === "you" && c.status === "base"
-    ? ["retarget", "Retarget to " + wantBranch]
+    ? ["retarget", "Retarget to " + esc(wantBranch)]
     : c.group === "fix" && !p.agent_today
     ? ["agent", "Send agent now"]
     : ["front", "Merge first"];
@@ -5968,7 +5986,7 @@ function openDqPanel(k){
   if (isHeldOrClosed) {
     allActs.unshift(["unhold", "Unhold"]);
   }
-  const secondary = allActs.filter(a => a[0] !== primary[0] && (isHeldOrClosed ? a[0] !== "hold" : true));
+  const secondary = allActs.filter(a => a[0] !== primary[0] && (isHeldOrClosed ? a[0] !== "hold" : true) && (isStale ? a[0] !== "agent" : true));
   const isReleaseGroup = c.group === "release";
   const actsHtml = isReleaseGroup ? "" : `<div class="acts"><button class="btn pri" data-a="${primary[0]}">${primary[1]}</button>${secondary.map(a => `<button class="btn" data-a="${a[0]}">${a[1]}</button>`).join("")}</div>`;
 

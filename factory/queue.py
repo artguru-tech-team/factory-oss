@@ -2,6 +2,7 @@
 import re
 import time
 from datetime import datetime
+from urllib.parse import quote, urlsplit
 
 from . import config, release, review_trust, sources, store
 from .store import FactoryError
@@ -73,6 +74,8 @@ OPEN_PRS_QUERY = """query($owner: String!, $name: String!, $cursor: String) {
 }"""
 
 BAD_CONCLUSIONS = {"FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE"}
+_RUNS_JQ = "{workflow_runs: [(.workflow_runs // [])[] | {id, workflow_id, name, path, head_sha, status, conclusion, created_at, html_url}]}"
+_SKIP_CONCLUSIONS = {"", "cancelled", "skipped", "neutral", "stale"}
 MAJOR_BUMP_RE = re.compile(r"from\s+v?(\d+)(?:\.\S*)?\s+to\s+v?(\d+)\b", re.IGNORECASE)
 FEAT_RE = re.compile(r"^feat", re.IGNORECASE)
 DOCS_RE = re.compile(r"^docs", re.IGNORECASE)
@@ -89,11 +92,100 @@ def _split_repo(repo_str: str) -> tuple[str, str]:
 
 
 def wanted_base(product: dict) -> str:
-    """The base the queue merges onto: the product's own base (default main)
-    on the factory flow, develop everywhere else."""
+    """The base the queue merges onto: the product's own base (default main on
+    the factory flow, develop everywhere else)."""
     if product.get("flow") == "factory":
-        return product.get("base", "main")
-    return "develop"
+        return product.get("base") or "main"
+    return product.get("base") or "develop"
+
+
+def _clean_gh_text(text: str | None, limit: int = 80) -> str:
+    """Sanitize untrusted GitHub text: strip links, collapse to one line, cut to limit."""
+    s = store.strip_links(text or "")
+    s = "".join(ch if ord(ch) >= 32 and ord(ch) != 127 else " " for ch in s)
+    return " ".join(s.split())[:limit].strip()
+
+
+def _safe_gh_url(url: str | None) -> str:
+    u = url.strip() if isinstance(url, str) else ""
+    p = urlsplit(u) if u and not any(ch.isspace() for ch in u) else None
+    return u if p and p.scheme in ("http", "https") and p.netloc and "@" not in p.netloc else ""
+
+
+def _commit_link(repo: str, sha: str, raw_url: str | None = None) -> str:
+    return _safe_gh_url(raw_url) or (f"https://github.com/{repo}/commit/{sha}" if repo and sha else "")
+
+
+def _run_key(r: dict) -> tuple[str, int]:
+    rid = r.get("id")
+    return (r.get("created_at") or "", rid if isinstance(rid, int) else int(rid) if isinstance(rid, str) and rid.isdigit() else 0)
+
+
+def _red_reason(failing: list[str], sha: str, c_url: str, s_sha: str, s_at: str, since_at_least: bool) -> str:
+    since_word = "since at least" if since_at_least else "since"
+    bits = ([f"{s_at[:16].replace('T', ' ')} UTC"] if s_at else []) + ([f"on {s_sha[:7]}"] if s_sha and s_sha != sha else [])
+    return f"{', '.join(failing) or 'CI'} failing on {sha[:7] or '?'}" + (f" ({since_word} {' '.join(bits)})" if bits else "") + (f" {c_url}" if c_url else "")
+
+
+def base_ci(repo: str, branch: str) -> dict:
+    """Judge a base branch's own CI from push workflow runs and head commit statuses.
+
+    ponytail: a deleted workflow whose last run failed stays red until it leaves the
+    last 100 push runs; the page names the workflow, so a person can see it.
+    """
+    def _unk(detail: str, reason: str | None = None) -> dict:
+        d = _clean_gh_text(detail) or "unknown"
+        return {"state": "unknown", "branch": branch, "failing": [], "detail": d, "reason": reason or f"{branch} CI not read ({d})"}
+    try:
+        runs_res = sources.gh_json("api", "-X", "GET", f"repos/{repo}/actions/runs", "-f", f"branch={branch}", "-f", "event=push", "-f", "per_page=100", "--jq", _RUNS_JQ)
+        status_res = sources.gh_json("api", f"repos/{repo}/commits/{quote(branch, safe='')}/status")
+    except Exception as e:
+        msg = _clean_gh_text(str(e)) or "gh error"
+        return _unk(msg, f"{branch} CI not read: {msg}")
+    if not isinstance(runs_res, dict) or not isinstance(status_res, dict) or (runs_res.get("workflow_runs") is not None and not isinstance(runs_res.get("workflow_runs"), list)):
+        return _unk("invalid response")
+
+    by_wf: dict[str, list[dict]] = {}
+    for r in sorted((x for x in (runs_res.get("workflow_runs") or ()) if isinstance(x, dict)), key=_run_key, reverse=True):
+        if (r.get("status") or "").lower() == "completed" and (r.get("conclusion") or "").lower() not in _SKIP_CONCLUSIONS:
+            wf_key = str(r["workflow_id"]) if r.get("workflow_id") is not None else (r.get("path") or r.get("name") or str(r.get("id") or ""))
+            by_wf.setdefault(wf_key, []).append(r)
+
+    red_wfs, green_wfs = [], []
+    for wf_runs in by_wf.values():
+        if (wf_runs[0].get("conclusion") or "").lower() == "success":
+            green_wfs.append(wf_runs[0])
+            continue
+        first_ok = next((i for i, x in enumerate(wf_runs[1:], 1) if (x.get("conclusion") or "").lower() == "success"), None)
+        since_run = wf_runs[first_ok - 1] if first_ok is not None else wf_runs[-1]
+        red_wfs.append((wf_runs[0], since_run, first_ok is not None))
+
+    statuses = status_res.get("statuses") if isinstance(status_res.get("statuses"), list) else []
+    red_st = [s for s in statuses if isinstance(s, dict) and (s.get("state") or "").lower() in ("failure", "error")]
+    green_st = any(isinstance(s, dict) and (s.get("state") or "").lower() == "success" for s in statuses)
+
+    if red_wfs or red_st:
+        red_wfs.sort(key=lambda x: _run_key(x[0]), reverse=True)
+        failing = list(dict.fromkeys([_clean_gh_text(h.get("name") or h.get("path")) or "workflow" for h, _, _ in red_wfs] + [_clean_gh_text(s.get("context")) or "status" for s in red_st]))
+        if red_wfs:
+            latest = red_wfs[0][0]
+            _, oldest, saw_green = min(red_wfs, key=lambda x: _run_key(x[1]))
+            sha = latest.get("head_sha") or ""
+            c_url = _commit_link(repo, sha, latest.get("html_url"))
+            s_sha, s_at = oldest.get("head_sha") or sha, oldest.get("created_at") or ""
+            s_url, since_at_least = _commit_link(repo, s_sha, oldest.get("html_url")), not saw_green
+        else:
+            sha = status_res.get("sha") or ""
+            c_url = _commit_link(repo, sha, red_st[0].get("target_url"))
+            s_sha, s_at, s_url, since_at_least = sha, "", c_url, False
+        return {"state": "red", "branch": branch, "failing": failing, "commit": sha, "commit_url": c_url,
+                "since_commit": s_sha, "since_at": s_at, "since_url": s_url, "since_at_least": since_at_least,
+                "reason": _red_reason(failing, sha, c_url, s_sha, s_at, since_at_least)}
+    if green_wfs or green_st:
+        latest_g = max(green_wfs, key=_run_key) if green_wfs else None
+        sha = (latest_g.get("head_sha") if latest_g else status_res.get("sha")) or ""
+        return {"state": "green", "branch": branch, "failing": [], "commit": sha, "commit_url": _commit_link(repo, sha, latest_g.get("html_url") if latest_g else None), "reason": ""}
+    return _unk("no finished push checks")
 
 
 def paused_or_held(data: dict, prod_name: str) -> str:
@@ -117,6 +209,7 @@ def is_bot_login(login: str | None) -> bool:
 
 
 def open_prs(product: dict) -> list[dict]:
+    """Read the open PRs of a product's repository via GraphQL."""
     repo = product.get("repo", "")
     owner, name = _split_repo(repo)
     trusted_creators = config.review_creators(repo)
@@ -243,14 +336,6 @@ def open_prs(product: dict) -> list[dict]:
     return prs
 
 
-def dev_red(prs: list[dict]) -> bool:
-    bot_dev_prs = [p for p in prs if p.get("is_bot") and p.get("baseRefName") == "develop"]
-    if len(bot_dev_prs) < 5:
-        return False
-    failing_count = sum(1 for p in bot_dev_prs if p.get("failing_contexts", 0) > 0 or p.get("mergeable") == "CONFLICTING")
-    return (failing_count / len(bot_dev_prs)) > 0.80
-
-
 def classify(
     pr: dict,
     product_dict: dict,
@@ -278,7 +363,7 @@ def classify(
             "does": "wait",
         }
 
-    # Wanted base: if flow is "factory", base is product's "base" (defaults to main); else "develop"
+    # Wanted base: product's own base (main for factory, develop otherwise)
     flow = product_dict.get("flow")
     wanted = wanted_base(product_dict)
 
@@ -309,15 +394,19 @@ def classify(
 
     # 2. Bot, red or conflicting: dependabot/bot PR with failing checks or conflicts
     if is_bot and (failing_contexts > 0 or mergeable == "CONFLICTING"):
-        why = "failing checks or conflicts on bot PR"
+        why, status = "failing checks or conflicts on bot PR", "red" if failing_contexts > 0 else "conf"
         if is_dev_red:
-            why = "develop is red; waiting for develop fix"
-            does = "wait for develop fix"
+            why, does = f"{wanted} is red; waiting for {wanted} fix", f"wait for {wanted} fix"
         else:
-            does = "wait for Dependabot rebase"
+            bot_ref = pr.get("createdAt") or updated_at_str
+            bot_age = (now_utc - _parse_utc(bot_ref)).total_seconds() / 86400.0 if bot_ref else 0.0
+            if bot_age > 30:
+                why, does, status = f"bot PR {int(bot_age)}d old (Dependabot stops rebasing after 30d)", "stale: needs a new PR", "stale"
+            else:
+                does = "wait for Dependabot rebase" if mergeable == "CONFLICTING" else "failing CI: needs fix or close"
         return {
             "group": "fix",
-            "status": "red" if failing_contexts > 0 else "conf",
+            "status": status,
             "why": why,
             "does": does,
         }
@@ -366,8 +455,8 @@ def classify(
     # 7. Red CI: failing checks
     if failing_contexts > 0:
         if is_dev_red:
-            why = "failing checks (develop is red)"
-            does = "wait for develop fix"
+            why = f"failing checks ({wanted} is red)"
+            does = f"wait for {wanted} fix"
         else:
             why = f"{failing_contexts} failing check(s)"
             does = "fix agent"
@@ -454,15 +543,15 @@ def train(
     today_tunis_date,
     is_dev_red: bool,
     repo: str = "",
+    base_ci: dict | None = None,
 ) -> dict:
-    if is_dev_red:
-        return {
-            "blocked": True,
-            "reason": "develop is red: 5+ bot PRs with >80% failing",
-            "develop_agent": True,
-            "days": [[], [], [], []],
-            "left": 0,
-        }
+    ci_state = (base_ci or {}).get("state")
+    if is_dev_red or ci_state in ("red", "unknown"):
+        is_red = is_dev_red or ci_state == "red"
+        return {"blocked": True, "ci_state": "red" if is_red else "unknown",
+                "reason": (base_ci or {}).get("reason") or ("develop CI is red" if is_red else "develop CI not read"),
+                "develop_agent": is_red, "days": [[], [], [], []], "left": 0,
+                **({"detail": base_ci["detail"]} if (base_ci or {}).get("detail") else {})}
 
     # Filter out held PRs
     active_prs = [p for p in classified_prs if p.get("classification", {}).get("group") != "held"]
@@ -587,12 +676,14 @@ def reclassify(product: str, now: datetime | None = None, _data: dict | None = N
         if not snap or not isinstance(snap.get("products"), dict):
             return {}
         prod_snap = snap["products"].get(product)
-        if not prod_snap:
-            return {}
+        if not prod_snap or prod_snap.get("error"):
+            return prod_snap or {}
 
-        stored_prs = prod_snap.get("prs", [])
-        overrides = data.get("queue_actions", {})
-        is_dev_red = dev_red(stored_prs)
+        stored_prs, overrides = prod_snap.get("prs", []), data.get("queue_actions", {})
+        bci, br = prod_snap.get("base_ci"), wanted_base(prod_cfg)
+        base_ci_val = bci if isinstance(bci, dict) and bci.get("state") in ("green", "red", "unknown") else {
+            "state": "unknown", "branch": br, "failing": [], "detail": "no snapshot CI", "reason": f"{br} CI not read (no snapshot CI)"}
+        is_dev_red = base_ci_val.get("state") == "red"
 
         classified = []
         for p in stored_prs:
@@ -608,8 +699,9 @@ def reclassify(product: str, now: datetime | None = None, _data: dict | None = N
         # the train belongs to the week the snapshot was read in (the view labels it from `at`)
         snap_at = prod_snap.get("at") or snap.get("at")
         plan_day = _parse_utc(snap_at).astimezone(TUNIS).date() if snap_at else today_tunis
-        train_res = train(classified, overrides, plan_day, is_dev_red, repo=repo)
+        train_res = train(classified, overrides, plan_day, is_dev_red, repo=repo, base_ci=base_ci_val)
 
+        prod_snap["base_ci"] = base_ci_val
         prod_snap["prs"] = classified
         prod_snap["train"] = train_res
         return prod_snap
@@ -729,10 +821,12 @@ def queue(
         error_msg = None
         prs_list = []
         train_res = {}
+        bci = None
 
         try:
             raw_prs = open_prs(prod_cfg)
-            is_dev_red = dev_red(raw_prs)
+            bci = base_ci(repo, wanted_base(prod_cfg))
+            is_dev_red = bci.get("state") == "red"
 
             classified = []
             for p in raw_prs:
@@ -746,7 +840,7 @@ def queue(
 
             # a red develop gets one fix agent of its own, out of the day's 3
             assign_agents(classified, overrides, repo, today_tunis.isoformat(), slots=2 if is_dev_red else 3)
-            train_res = train(classified, overrides, today_tunis, is_dev_red, repo=repo)
+            train_res = train(classified, overrides, today_tunis, is_dev_red, repo=repo, base_ci=bci)
             prs_list = classified
         except Exception as e:
             error_msg = str(e)
@@ -804,6 +898,8 @@ def queue(
             "pipe": pipe,
             "error": error_msg,
         }
+        if bci is not None:
+            products_out[name]["base_ci"] = bci
 
         # Format text output per product
         lines.append(f"product: {name} ({repo})")
@@ -813,7 +909,8 @@ def queue(
             # Train summary
             days_labels = ["Mon", "Tue", "Wed", "Thu"]
             if train_res.get("blocked"):
-                lines.append(f"  train: BLOCKED ({train_res.get('reason')})")
+                tag = "UNKNOWN" if train_res.get("ci_state") == "unknown" else "BLOCKED"
+                lines.append(f"  train: {tag} ({train_res.get('reason')})")
             else:
                 train_days = train_res.get("days", [[], [], [], []])
                 for idx, day_prs in enumerate(train_days):
@@ -858,15 +955,6 @@ def queue(
 
 RECHECK_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    ref(qualifiedName: "refs/heads/develop") {
-      target {
-        ... on Commit {
-          statusCheckRollup {
-            state
-          }
-        }
-      }
-    }
     pullRequest(number: $number) {
       number
       title
@@ -1033,7 +1121,21 @@ def today(product: str, now: datetime | None = None) -> dict:
                 })
         agents.extend(pr_agents)
         if dev_fix_slot:
-            agents.append({"job": "develop-fix"})
+            bci = prod_snap.get("base_ci") if isinstance(prod_snap.get("base_ci"), dict) else {}
+            dag: dict = {"job": "develop-fix"}
+            if bci.get("state") == "red":
+                failing = [nm for f in (bci.get("failing") or ()) if (nm := _clean_gh_text(f))]
+                for k in ("branch", "commit", "commit_url", "since_commit", "since_at", "since_url"):
+                    if v := bci.get(k):
+                        dag[k] = _clean_gh_text(v) if k == "branch" else (_safe_gh_url(v) if k.endswith("_url") else str(v))
+                if failing:
+                    dag["failing"] = failing
+                r_txt = _red_reason(failing, dag.get("commit", ""), dag.get("commit_url", ""), dag.get("since_commit", ""), dag.get("since_at", ""), bool(bci.get("since_at_least"))) if (dag.get("commit") or failing) else _clean_gh_text(bci.get("reason"))
+                if r_txt:
+                    dag["reason"] = r_txt
+            elif train_data.get("reason"):
+                dag["reason"] = _clean_gh_text(train_data["reason"])
+            agents.append(dag)
 
     # Pending actions: for queue_actions flags retarget/close not yet applied
     actions_data = data.get("queue_actions") or {}
@@ -1124,6 +1226,7 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
         return False, f"PR {canonical_repo}#{number} is not on today's merge list", ""
 
     owner, name = _split_repo(canonical_repo)
+    wanted = wanted_base(prod_cfg)
 
     res = None
     pr = None
@@ -1170,17 +1273,11 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
         # CI and review were read from a different commit than the head: never vouch for it
         return False, "head moved while reading checks, retry", head_sha
 
-    dev_ref = repo_data.get("ref")
-    if not dev_ref:
-        return False, "develop CI not green: missing ref", head_sha
-    dev_target = dev_ref.get("target") if isinstance(dev_ref, dict) else None
-    dev_rollup = dev_target.get("statusCheckRollup") if isinstance(dev_target, dict) else None
-    dev_state = dev_rollup.get("state") if isinstance(dev_rollup, dict) else None
-    if not dev_state:
-        return False, "develop CI not green: empty", head_sha
-    dev_state_str = str(dev_state).upper()
-    if dev_state_str != "SUCCESS":
-        return False, f"develop CI not green: {dev_state_str}", head_sha
+    bci = base_ci(canonical_repo, wanted)
+    if bci["state"] != "green":
+        if bci["state"] == "red":
+            return False, f"{wanted} CI is red: {bci['reason']}", head_sha
+        return False, bci.get("reason") or f"{wanted} CI not read", head_sha
 
     # 1. PR open
     state = (pr.get("state") or "").upper()
@@ -1189,8 +1286,8 @@ def recheck(repo_pr: str, now: datetime | None = None) -> tuple[bool, str, str]:
 
     # 2. Base is develop
     base_ref = pr.get("baseRefName", "")
-    if base_ref != "develop":
-        return False, f"base is {base_ref}, not develop", head_sha
+    if base_ref != wanted:
+        return False, f"base is {base_ref}, not {wanted}", head_sha
 
     # 3. Not draft
     if pr.get("isDraft"):
