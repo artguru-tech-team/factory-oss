@@ -12,6 +12,15 @@ SCOPES = ("global", "products", "projects")
 SKIP_DAYS = 14  # "Not now", or an ask closed without an answer, holds the action this long
 APPROVAL_DAYS = 7  # an approval nothing used within this long is stale: ask again (covers a weekend between runs)
 SKIPS_REL = "levels-skips.json"  # {"<action>:<target>": day}: one levels.skipped event per target per day
+EARNED_REL = "levels-earned.json"  # {events, downgrades, dismissed}: earned autonomy history and alerts
+EARNED_AUTONOMY = {
+    "window_days": 30,
+    "min_approved": 14,
+    "max_declined": 0,
+    "max_undone": 0,
+    "max_incidents": 0,
+    "dismiss_days": 30,
+}
 SENDER = "levels"
 
 GROUPS = (
@@ -324,16 +333,62 @@ def _tighten_children(pol, action, lvl, product=None):
     return tightened
 
 
-def _change(mutate, by):
+def _scope_info(product=None, project=None):
+    """Return (scope_type, scope_id, scope_key) for global, product, or project scope."""
+    if project:
+        return "project", project, f"project:{project}"
+    if product:
+        return "product", product, f"product:{product}"
+    return "global", None, "global"
+
+
+def _earned_read():
+    """Normalized earned-autonomy history {events, downgrades, dismissed} from EARNED_REL."""
+    raw = store.read(EARNED_REL, {})
+    if not isinstance(raw, dict):
+        return {"events": [], "downgrades": {}, "dismissed": {}}
+    return {
+        "events": [e for e in raw.get("events", []) if isinstance(e, dict)],
+        "downgrades": {k: dict(v) for k, v in raw.get("downgrades", {}).items() if isinstance(v, dict)}
+        if isinstance(raw.get("downgrades"), dict) else {},
+        "dismissed": {k: dict(v) for k, v in raw.get("dismissed", {}).items() if isinstance(v, dict)}
+        if isinstance(raw.get("dismissed"), dict) else {},
+    }
+
+
+def _ack_earned_locked(action, product=None, project=None):
+    """Acknowledge any active downgrade and clear dismissal when an action moves to allowed. Caller holds store.lock()."""
+    earned = _earned_read()
+    key = f"{_scope_info(product, project)[2]}::{action}"
+    changed = False
+    if key in earned["downgrades"] and not earned["downgrades"][key].get("ack"):
+        earned["downgrades"][key]["ack"] = True
+        changed = True
+    if key in earned["dismissed"]:
+        earned["dismissed"].pop(key, None)
+        changed = True
+    if changed:
+        store.write(EARNED_REL, earned)
+
+
+def _change_locked(mutate, by):
+    """Apply mutate(policy) while holding store.lock(), refusing non-owner loosening."""
+    cfg = config.load()
+    old, new = load(cfg), load(cfg)
+    mutate(new)
+    refuse_loosening(old, new, by)
+    cfg["levels"] = {"global": new["global"], **{k: {s: m for s, m in new[k].items() if m} for k in SCOPES[1:]},
+                     "migrated": True}
+    store.write(config.CONFIG_REL, cfg)
+    return new
+
+
+def _change(mutate, by, on_stored=None):
     """Apply mutate(policy) under store.lock(), refusing a loosening that is not the owner's, and store the result."""
     with store.lock():
-        cfg = config.load()
-        old, new = load(cfg), load(cfg)
-        mutate(new)
-        refuse_loosening(old, new, by)
-        cfg["levels"] = {"global": new["global"], **{k: {s: m for s, m in new[k].items() if m} for k in SCOPES[1:]},
-                         "migrated": True}
-        store.write(config.CONFIG_REL, cfg)
+        new = _change_locked(mutate, by)
+        if on_stored is not None:
+            on_stored(new)
     return new
 
 
@@ -368,7 +423,11 @@ def set_level(action, lvl, product=None, project=None, by="pm"):
             if by != "owner":
                 tightened.extend(_tighten_children(pol, action, lvl))
 
-    res = resolve(action, product=product, project=project, pol=_change(mutate, by))
+    def after(_pol):
+        if lvl == "allowed":
+            _ack_earned_locked(action, product=product, project=project)
+
+    res = resolve(action, product=product, project=project, pol=_change(mutate, by, on_stored=after))
     if tightened:
         res["tightened"] = tightened
     return res
@@ -387,7 +446,11 @@ def reset_level(action, product=None, project=None, by="pm"):
         else:
             pol["global"][action] = act["default"]
 
-    return resolve(action, product=product, project=project, pol=_change(mutate, by))
+    def after(pol):
+        if resolve(action, product=product, project=project, pol=pol)["level"] == "allowed":
+            _ack_earned_locked(action, product=product, project=project)
+
+    return resolve(action, product=product, project=project, pol=_change(mutate, by, on_stored=after))
 
 
 def reset_all(product=None, project=None, by="pm"):
@@ -399,7 +462,12 @@ def reset_all(product=None, project=None, by="pm"):
     def mutate(pol):
         pol["projects" if project else "products"].pop(project or product, None)
 
-    _change(mutate, by)
+    def after(pol):
+        for aid in UNLOCKED:
+            if resolve(aid, product=product, project=project, pol=pol)["level"] == "allowed":
+                _ack_earned_locked(aid, product=product, project=project)
+
+    _change(mutate, by, on_stored=after)
 
 
 def set_pm_rules(on=(), off=(), by="pm"):
@@ -415,6 +483,348 @@ def set_pm_rules(on=(), off=(), by="pm"):
     _change(mutate, by)
 
 
+def _pm_did_action(kind):
+    if kind == "keep":
+        return "mark-keep"
+    if kind == "close":
+        return "close-project"
+    if kind == "built":
+        return "mark-built"
+    if kind == "relaunch":
+        return "relaunch-agent"
+    return PM_AGENT_KIND_TO_ACTION.get(kind)
+
+
+def _record_trouble(kind, action, reason, *, product=None, project=None, target=None, now=None):
+    """Record an undo or incident for action, and auto-downgrade to 'ask' when it was 'allowed'."""
+    act = validate_action(action)
+    now = now or datetime.now(timezone.utc)
+    if project and product is None:
+        product = product_for_project(project)
+    known_prods = store.products()
+    known_projs = {p["id"] for p in store.projects()}
+    if project and project not in known_projs:
+        project = None
+    if product and known_prods and product not in known_prods:
+        product = None
+
+    stamp = store.iso(now)
+    prune_before = now - timedelta(days=EARNED_AUTONOMY["window_days"] * 2)
+    downgraded = False
+    down_scope = None
+
+    with store.lock():
+        earned = _earned_read()
+        events = [e for e in earned["events"] if (ts := _when(e.get("at"))) is None or ts >= prune_before]
+        event = {
+            "kind": kind,
+            "action": action,
+            "product": product,
+            "project": project,
+            "target": target,
+            "reason": str(reason or ""),
+            "at": stamp,
+        }
+        events.append(event)
+        earned["events"] = events
+
+        pol = load()
+        res = resolve(action, product=product, project=project, pol=pol)
+        if res["level"] == "allowed" and not act["locked"]:
+            src = res["source"]
+            if src == "project" and project:
+                down_type, down_id, down_key = "project", project, f"project:{project}"
+            elif src == "product" and product:
+                down_type, down_id, down_key = "product", product, f"product:{product}"
+            else:
+                down_type, down_id, down_key = "global", None, "global"
+
+            def mutate(p):
+                if down_type == "project":
+                    own = p["projects"].get(down_id, {})
+                    for c in _children(action):
+                        _tighten_one(own, c, "ask")
+                    p["projects"].setdefault(down_id, {})[action] = "ask"
+                elif down_type == "product":
+                    _tighten_children(p, action, "ask", product=down_id)
+                    p["products"].setdefault(down_id, {})[action] = "ask"
+                else:
+                    p["global"][action] = "ask"
+                    _tighten_children(p, action, "ask")
+
+            _change_locked(mutate, "pm")
+            earned["downgrades"][f"{down_key}::{action}"] = {
+                "action": action,
+                "scope": {"type": down_type, "id": down_id},
+                "at": stamp,
+                "reason": str(reason or f"Auto-downgraded from Allowed to Ask first after {kind}."),
+                "trigger": kind,
+                "ack": False,
+            }
+            event["downgraded"] = True
+            downgraded = True
+            down_scope = {"type": down_type, "id": down_id}
+
+        store.write(EARNED_REL, earned)
+
+    if downgraded:
+        store.emit("levels.downgraded", action=action, trigger=kind, reason=str(reason or ""),
+                   product=down_scope["id"] if down_scope["type"] == "product" else product,
+                   project=down_scope["id"] if down_scope["type"] == "project" else project)
+    else:
+        store.emit(f"levels.{kind}", action=action, reason=str(reason or ""), product=product, project=project)
+    return {"downgraded": downgraded, "action": action, "scope": down_scope}
+
+
+def record_undo(action, reason, *, product=None, project=None, target=None, now=None):
+    """Record an owner Undo for action and auto-downgrade to 'ask' when the action was 'allowed'."""
+    return _record_trouble("undo", action, reason, product=product, project=project, target=target, now=now)
+
+
+def record_incident(action, reason, *, product=None, project=None, target=None, now=None):
+    """Record a failure/incident caused by action and auto-downgrade to 'ask' when the action was 'allowed'."""
+    return _record_trouble("incident", action, reason, product=product, project=project, target=target, now=now)
+
+
+def dismiss_upgrade(action, product=None, project=None, now=None):
+    """Dismiss an earned-autonomy upgrade suggestion at this scope for EARNED_AUTONOMY['dismiss_days'] days."""
+    act = validate_action(action)
+    _validate_scope(product, project)
+    if act["locked"]:
+        raise FactoryError(f"action {action!r} is locked at 'ask': {act['lockWhy']}")
+    now = now or datetime.now(timezone.utc)
+    scope_type, scope_id, scope_key = _scope_info(product, project)
+    with store.lock():
+        earned = _earned_read()
+        earned["dismissed"][f"{scope_key}::{action}"] = {
+            "action": action,
+            "scope": {"type": scope_type, "id": scope_id},
+            "at": store.iso(now),
+        }
+        store.write(EARNED_REL, earned)
+    return {"action": action, "scope": {"type": scope_type, "id": scope_id}, "dismissedAt": store.iso(now)}
+
+
+def ack_downgrade(action, product=None, project=None):
+    """Acknowledge a downgrade alert and keep the action at Ask first."""
+    act = validate_action(action)
+    _validate_scope(product, project)
+    if act["locked"]:
+        raise FactoryError(f"action {action!r} is locked at 'ask': {act['lockWhy']}")
+    scope_type, scope_id, scope_key = _scope_info(product, project)
+    with store.lock():
+        earned = _earned_read()
+        k = f"{scope_key}::{action}"
+        if k in earned["downgrades"]:
+            earned["downgrades"][k]["ack"] = True
+            store.write(EARNED_REL, earned)
+    return {"action": action, "scope": {"type": scope_type, "id": scope_id}, "ack": True}
+
+
+def _ask_scope(item, proj_to_prod):
+    """(product, project) scope of an inbox ask item."""
+    if "level_product" in item or "level_project" in item:
+        proj = item.get("level_project")
+        prod = item.get("level_product") or (proj_to_prod.get(proj) if proj else None)
+        return prod, proj
+    proj = item.get("project")
+    return (proj_to_prod[proj], proj) if proj in proj_to_prod else (None, None)
+
+
+def earned_autonomy(pol=None, now=None):
+    """Compute 30-day track records, owner-only upgrade suggestions, and active auto-downgrades per scope.
+    Never modifies levels: upgrade suggestions only surface to the owner on the dashboard."""
+    now = now or datetime.now(timezone.utc)
+    pol = load() if pol is None else pol
+    window_start = now - timedelta(days=EARNED_AUTONOMY["window_days"])
+    dismiss_cutoff = now - timedelta(days=EARNED_AUTONOMY["dismiss_days"])
+
+    products = store.products()
+    projects = store.projects()
+    proj_to_prod = {p["id"]: p.get("product") for p in projects}
+    prod_ids = sorted({*products, *pol["products"]})
+    proj_ids = sorted({p["id"] for p in projects} | set(pol["projects"]))
+
+    def blank_stats():
+        return {aid: {"approved": 0, "declined": 0, "undone": 0, "incidents": 0,
+                      "bar": EARNED_AUTONOMY["min_approved"]} for aid in ACTION_BY_ID}
+
+    stats_global = blank_stats()
+    stats_prods = {pid: blank_stats() for pid in prod_ids}
+    stats_projs = {xid: blank_stats() for xid in proj_ids}
+
+    def bump(aid, bucket, prod, proj):
+        stats_global[aid][bucket] += 1
+        if prod and prod in stats_prods:
+            stats_prods[prod][aid][bucket] += 1
+        if proj and proj in stats_projs:
+            stats_projs[proj][aid][bucket] += 1
+
+    seen_app_global = set()
+    seen_app_prods = {pid: set() for pid in prod_ids}
+    seen_app_projs = {xid: set() for xid in proj_ids}
+
+    def bump_approved(aid, tgt, prod, proj):
+        if (aid, tgt) not in seen_app_global:
+            seen_app_global.add((aid, tgt))
+            stats_global[aid]["approved"] += 1
+        if prod and prod in stats_prods and (aid, tgt) not in seen_app_prods[prod]:
+            seen_app_prods[prod].add((aid, tgt))
+            stats_prods[prod][aid]["approved"] += 1
+        if proj and proj in stats_projs and (aid, tgt) not in seen_app_projs[proj]:
+            seen_app_projs[proj].add((aid, tgt))
+            stats_projs[proj][aid]["approved"] += 1
+
+    box = store.inbox()
+    answers = store.read("answers.json", {})
+    if not isinstance(answers, dict):
+        answers = {}
+    for items in (box.get("items", []), box.get("resolved", [])):
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            aid = item.get("level_action")
+            if aid not in ACTION_BY_ID:
+                continue
+            ans = _answer(item, answers)
+            choice = ans.get("choice")
+            if choice == "approve":
+                ts = _when(ans.get("at") or item.get("resolvedAt") or item.get("at"))
+                if ts is None or ts < window_start:
+                    continue
+                if not item.get("level_used") and (now - ts) >= timedelta(days=APPROVAL_DAYS):
+                    continue  # approval expired unused
+                prod, proj = _ask_scope(item, proj_to_prod)
+                lk = str(item.get("level_key") or "")
+                tgt = lk[len(aid) + 1:] if lk.startswith(f"{aid}:") else (lk or item.get("id"))
+                bump_approved(aid, tgt, prod, proj)
+            elif choice:
+                ts = _when(ans.get("at") or item.get("resolvedAt") or item.get("at"))
+                if ts is None or ts < window_start:
+                    continue
+                prod, proj = _ask_scope(item, proj_to_prod)
+                bump(aid, "declined", prod, proj)
+
+    earned = _earned_read()
+    seen_undos = set()
+    for ev in earned["events"]:
+        aid, kind = ev.get("action"), ev.get("kind")
+        if aid not in ACTION_BY_ID or kind not in ("undo", "incident"):
+            continue
+        ts = _when(ev.get("at"))
+        if ts is None or ts < window_start:
+            continue
+        prod, proj = ev.get("product"), ev.get("project")
+        if proj and prod is None:
+            prod = proj_to_prod.get(proj)
+        bump(aid, "undone" if kind == "undo" else "incidents", prod, proj)
+        if kind == "undo":
+            seen_undos.add((aid, ev.get("target"), ev.get("at")))
+
+    from . import pm
+    try:
+        st = pm.state()
+    except Exception:
+        st = None
+    if isinstance(st, dict):
+        for run in st.get("runs") or []:
+            if not isinstance(run, dict):
+                continue
+            for e in pm._entries(run, "did"):
+                try:
+                    undone_at = e.get("undone")
+                    if not undone_at:
+                        continue
+                    ts = _when(undone_at)
+                    if ts is None or ts < window_start:
+                        continue
+                    kind, target = e.get("kind"), e.get("target")
+                    aid = _pm_did_action(kind)
+                    if aid not in ACTION_BY_ID or (aid, target, undone_at) in seen_undos:
+                        continue
+                    prod, proj = _pm_entry_scope(pm, st, e, kind, target)
+                    if proj and prod is None:
+                        prod = proj_to_prod.get(proj)
+                    bump(aid, "undone", prod, proj)
+                    seen_undos.add((aid, target, undone_at))
+                except Exception:
+                    continue
+
+    def scope_view(scope_type, scope_id, scope_key, sc_stats):
+        prod = scope_id if scope_type == "product" else (proj_to_prod.get(scope_id) if scope_type == "project" else None)
+        proj = scope_id if scope_type == "project" else None
+        downs = []
+        for drec in earned["downgrades"].values():
+            sc = drec.get("scope") or {}
+            if sc.get("type") != scope_type or sc.get("id") != scope_id or drec.get("ack"):
+                continue
+            aid = drec.get("action")
+            if aid not in ACTION_BY_ID or ACTION_BY_ID[aid]["locked"]:
+                continue
+            if resolve(aid, product=prod, project=proj, pol=pol)["level"] != "ask":
+                continue
+            downs.append({
+                "action": aid,
+                "at": drec.get("at") or "",
+                "reason": drec.get("reason") or "",
+                "trigger": drec.get("trigger") or "undo",
+            })
+        down_ids = {d["action"] for d in downs}
+        ups = []
+        for aid, act in ACTION_BY_ID.items():
+            if act["locked"] or aid in down_ids:
+                continue
+            if resolve(aid, product=prod, project=proj, pol=pol)["level"] != "ask":
+                continue
+            if (parent := act.get("parent")) and resolve(parent, product=prod, project=proj, pol=pol)["level"] != "allowed":
+                continue
+            st_row = sc_stats[aid]
+            if not (
+                st_row["approved"] >= EARNED_AUTONOMY["min_approved"]
+                and st_row["declined"] <= EARNED_AUTONOMY["max_declined"]
+                and st_row["undone"] <= EARNED_AUTONOMY["max_undone"]
+                and st_row["incidents"] <= EARNED_AUTONOMY["max_incidents"]
+            ):
+                continue
+            dis = earned["dismissed"].get(f"{scope_key}::{aid}")
+            if dis and (d_ts := _when(dis.get("at"))) and d_ts >= dismiss_cutoff:
+                continue
+            ups.append({
+                "action": aid,
+                "from": "ask",
+                "to": "allowed",
+                "approved": st_row["approved"],
+                "declined": st_row["declined"],
+                "undone": st_row["undone"],
+                "incidents": st_row["incidents"],
+                "reason": (f"{st_row['approved']} approved, {st_row['declined']} declined, "
+                           f"{st_row['undone']} undone in {EARNED_AUTONOMY['window_days']} days."),
+            })
+        return {"stats": sc_stats, "upgrades": ups, "downgrades": downs}
+
+    return {
+        "thresholds": dict(EARNED_AUTONOMY),
+        "scopes": {
+            "global": scope_view("global", None, "global", stats_global),
+            "products": {pid: scope_view("product", pid, f"product:{pid}", stats_prods[pid]) for pid in prod_ids},
+            "projects": {xid: scope_view("project", xid, f"project:{xid}", stats_projs[xid]) for xid in proj_ids},
+        },
+    }
+
+
+def _pm_entry_scope(pm_mod, st, e, kind, target):
+    """Resolve (product, project) for a pm.json did entry using stored scope before pm._agent_scope."""
+    sent = st.get("sent") if isinstance(st.get("sent"), dict) else {}
+    sent_as = kind
+    if kind == pm_mod.RELAUNCH_KIND:  # scope it as the send it relaunched: sent key relaunch:<kind>:<target>
+        sent_as = next((p[1] for k in sent if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
+    sent_rec = sent.get(f"{sent_as}:{target}")
+    scope = e.get("scope") or (sent_rec.get("scope") if isinstance(sent_rec, dict) else None)
+    if isinstance(scope, (list, tuple)) and len(scope) == 2:
+        return scope[0], scope[1]
+    return pm_mod._agent_scope(sent_as, target)
+
+
 def _pm_summary():
     """For the levels page: the PM's caps and today's use, and what it did alone that can still be undone
     (pm.UNDO_DAYS days), newest first. An unreadable pm.json is said so, not shown as defaults."""
@@ -426,6 +836,11 @@ def _pm_summary():
         return {"pm": None, "did": [], "pmError": str(e)}
     auto = pm.auto_view(st, now)
     since = now - timedelta(days=pm.UNDO_DAYS)
+    earned = _earned_read()
+    down_undos = {(ev.get("action"), ev.get("target"), ev.get("at"))
+                  for ev in earned["events"] if ev.get("kind") == "undo" and ev.get("downgraded")}
+    down_alerts = {(d.get("action"), d.get("at"))
+                   for d in earned["downgrades"].values() if d.get("trigger") == "undo"}
     did = []
     for run in reversed(st["runs"]):
         if not isinstance(run, dict) or (pm._ts(run.get("at")) or since) < since:  # what pm.undo accepts
@@ -434,17 +849,17 @@ def _pm_summary():
             kind, target = e.get("kind"), e["target"]
             if not isinstance(kind, str) or not isinstance(e.get("title"), str):
                 continue
-            sent_as = kind
-            if kind == pm.RELAUNCH_KIND:  # scope it as the send it relaunched: sent key relaunch:<kind>:<target>
-                sent_as = next((p[1] for k in st["sent"] if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
-            product, project = pm._agent_scope(sent_as, target)
+            product, project = _pm_entry_scope(pm, st, e, kind, target)
+            aid = _pm_did_action(kind)
+            undone = e.get("undone")
+            triggered = bool(undone and aid and ((aid, target, undone) in down_undos or (aid, undone) in down_alerts))
             did.append({"kind": kind, "target": target, "title": e["title"], "why": str(e.get("why") or ""),
-                        "at": e.get("at") or run.get("at") or "", "thread": e.get("thread"), "undone": e.get("undone"),
-                        "product": product, "project": project})
+                        "at": e.get("at") or run.get("at") or "", "thread": e.get("thread"), "undone": undone,
+                        "triggeredDowngrade": triggered, "product": product, "project": project})
     return {"pm": {k: auto[k] for k in ("cap", "busy", "usedToday")}, "did": did, "pmError": None}
 
 
-def view(product=None, project=None):
+def view(product=None, project=None, now=None):
     """Resolved view of the catalogue at the given scope; an internal action sits under its parent row (`sub`)."""
     _validate_scope(product, project)
     if project and product is None:
@@ -463,15 +878,20 @@ def view(product=None, project=None):
                        "note": f"{c['desc']} Never looser than {act['name']}."} for c in INTERNAL if c["parent"] == act["id"]]
         rows.append(row)
     scope_type = "project" if project else "product" if product else "global"
+    earned_all = earned_autonomy(pol=pol, now=now)
+    earned_scope = (earned_all["scopes"]["projects"].get(project) if project
+                    else earned_all["scopes"]["products"].get(product) if product
+                    else earned_all["scopes"]["global"])
     return {
         "scope": {"type": scope_type, "product": product, "project": project},
         "groups": [dict(g) for g in GROUPS],
         "actions": rows,
         "counts": counts,
+        "earned": {"thresholds": earned_all["thresholds"], **(earned_scope or {"stats": {}, "upgrades": [], "downgrades": []})},
     }
 
 
-def data(warnings=None):
+def data(warnings=None, now=None):
     """Build-time data block for the owner dashboard (never included in public_view)."""
     catalogue = [{**a, "note": _note(a)} for a in ACTIONS]
     try:
@@ -494,6 +914,7 @@ def data(warnings=None):
                 "products": {pid: at(product=pid) for pid in sorted(products)},
                 "projects": {p["id"]: at(product=p.get("product"), project=p["id"]) for p in projects},
             },
+            "earned": earned_autonomy(pol=pol, now=now),
             **_pm_summary(),
             "error": None,
         }
@@ -508,6 +929,7 @@ def data(warnings=None):
             "global": {a: "ask" for a in ACTION_IDS},  # an unreadable policy never shows as allowed
             "overrides": {"products": {}, "projects": {}},
             "resolved": {"global": {}, "products": {}, "projects": {}},
+            "earned": None,
             "pm": None,
             "did": [],
             "pmError": None,
@@ -635,7 +1057,9 @@ def check_in(action, target, *, project=None, product=None, title=None, context=
             f"you ran yourself needs running again). Not now holds it for {SKIP_DAYS} days.".strip(),
             [["approve", "Approve"], ["notnow", "Not now"]], None,
             f"The level of {action} is ask first.", SENDER, None, at=store.iso(now),
-            extra={"level_key": key, "level_action": action})
+            extra={"level_key": key, "level_action": action,
+                   **({"level_product": product} if product is not None else {}),
+                   **({"level_project": project} if project is not None else {})})
         return "ask", item["id"]
 
 

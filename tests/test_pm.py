@@ -3267,6 +3267,7 @@ class Auto(Base):
         self.mocks["enqueue_message"].side_effect = again
         pm.undo("roadmap", "acme", self.T)
         self.assertEqual((len(seen), len(self.sent)), (1, 2))  # the PM's agent, then one stop message
+        pm.set_auto(on=["roadmap"], by="owner")  # undo auto-downgraded draft-roadmap to ask; re-enable for the retry test
         # a send that fails leaves the entry undoable and writes no skip
         self.go(self.T + timedelta(days=15))
         self.mocks["enqueue_message"].side_effect = OSError("disk full")
@@ -3584,6 +3585,7 @@ class Auto(Base):
         self.assertIn("already undone", err)
         self.assertNotEqual(run("pm", "undo", "bogus", "x")[0], 0)
         self.assertEqual(run("pm", "undo", "roadmap", "beta")[0], 1)  # nothing done alone for it
+        pm.set_auto(on=["roadmap"], by="owner")  # undo auto-downgraded draft-roadmap to ask; re-enable for the skip-expiry check
         self.go(self.T + timedelta(days=15))  # the skip ended: the PM asks again, then the dispatcher goes offline
         self.mocks["dispatcher"].return_value = None
         code, _, err = run("pm", "undo", "roadmap", "acme")

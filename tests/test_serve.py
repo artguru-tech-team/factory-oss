@@ -631,6 +631,18 @@ class ServerTest(unittest.TestCase):
             code, out = self.req("/api/levels" + k, {"action": "set", "id": "merge-pr", "level": "allowed", **scope})
             self.assertEqual(code, 400, scope)
             self.assertEqual(levels.level("merge-pr", **scope), "ask")
+        for locked_act in ("dismiss-upgrade", "ack-downgrade"):
+            code, out = self.req("/api/levels" + k, {"action": locked_act, "id": "merge-pr"})
+            self.assertEqual(code, 400)
+            self.assertIn("Locked", json.loads(out)["error"])
+
+        # dismiss-upgrade and ack-downgrade work for unlocked actions and return fresh earned data
+        code, out = self.req("/api/levels" + k, {"action": "dismiss-upgrade", "id": "rollback-release"})
+        self.assertEqual(code, 200)
+        self.assertIn("earned", json.loads(out)["levels"])
+        code, out = self.req("/api/levels" + k, {"action": "ack-downgrade", "id": "rollback-release"})
+        self.assertEqual(code, 200)
+        self.assertIn("earned", json.loads(out)["levels"])
 
     def test_comms_api(self):
         k = "?k=" + self.key

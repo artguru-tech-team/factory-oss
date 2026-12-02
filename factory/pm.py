@@ -1640,6 +1640,9 @@ def verdict(lid, choice, now=None, only_new=False, by="pm"):
                 # only_new is the PM's keep: pmKept stays after any undo, so the PM keeps a launch once
                 st["launches"][lid] = rec = {"at": at, **rec, "verdict": {"by": choice, "at": store.iso(now)}, **({"pmKept": store.iso(now)} if only_new else {})}
             store.write(PM_REL, st)
+    if choice == "rollback" and rec.get("pmKept"):
+        levels.record_incident("mark-keep", f"Launch {lid} was rolled back after PM marked Keep.",
+                               product=product, target=lid, now=now)
     return {"launch": lid, "verdict": rec.get("verdict"), **({"command": ROLLBACK_HINT} if choice == "rollback" else {})}
 
 
@@ -3297,14 +3300,40 @@ def _did(st, kind, target, now):
     raise FactoryError(f"the PM did nothing alone for {kind} {target} in the last {UNDO_DAYS} days (see: factory pm memo)")
 
 
+def _record_undo_level(kind, target, entry, st, now):
+    """Record an owner undo in levels and auto-downgrade the action to 'ask' when it was 'allowed'."""
+    sent_as = kind
+    if kind == RELAUNCH_KIND:
+        sent_as = next((p[1] for k in st.get("sent", {}) if len(p := k.split(":", 2)) == 3 and p[0] == kind and p[2] == target), kind)
+        action = "relaunch-agent"
+    elif kind == "keep":
+        action = "mark-keep"
+    elif kind == "close":
+        action = "close-project"
+    elif kind == "built":
+        action = "mark-built"
+    else:
+        action = levels.PM_AGENT_KIND_TO_ACTION.get(kind, "send-agent")
+    scope = entry.get("scope") or (st.get("sent", {}).get(f"{sent_as}:{target}") or {}).get("scope")
+    if isinstance(scope, (list, tuple)) and len(scope) == 2:
+        product, project = scope[0], scope[1]
+    else:
+        try:
+            product, project = _agent_scope(sent_as, target)
+        except Exception:
+            product, project = None, None
+    label = entry.get("title") or f"{kind} {target}"
+    levels.record_undo(action, f"Owner undid {label}.", product=product, project=project, target=target, now=now)
+
+
 def undo(kind, target, now=None):
     """Undo something the PM did alone. keep: remove the verdict the PM wrote (not one the owner set since).
     close: reopen the project; built: the version goes back to validated (nothing either way when the owner
     changed it first: the error says so, nothing is claimed). An agent kind: ask the dispatcher to stop its
     thread and close the PR unmerged (DispatcherOffline when it is offline: nothing is recorded). The entry is
     claimed (`undone`) under the lock before anything is sent, so a double click sends one message; a failed
-    send clears the claim. The action is not planned again for SKIP_DAYS days. Returns the entry
-    (keep: with `removed`, whether the verdict was removed)."""
+    send clears the claim. The action is not planned again for SKIP_DAYS days, and an Allowed action is
+    auto-downgraded to Ask first. Returns the entry (keep: with `removed`, whether the verdict was removed)."""
     now = now or datetime.now(timezone.utc)
     stamp = store.iso(now)
     skip = {"at": stamp, "until": store.iso(now + timedelta(days=SKIP_DAYS))}
@@ -3321,6 +3350,7 @@ def undo(kind, target, now=None):
             entry["undone"] = stamp
             st["skipped"][f"{kind}:{target}"] = skip
             store.write(PM_REL, st)
+        _record_undo_level(kind, target, entry, st, now)
         return dict(entry, reopened=kind == "close", unmarked=kind == "built")
     with store.lock():
         st = state()
@@ -3335,6 +3365,7 @@ def undo(kind, target, now=None):
             st["skipped"][f"{kind}:{target}"] = skip
         store.write(PM_REL, st)
     if kind == "keep":
+        _record_undo_level(kind, target, claim, st, now)
         return dict(claim, removed=removed)  # False: the owner set another verdict since, and it stays
     try:
         disp = _dispatcher()
@@ -3355,6 +3386,7 @@ def undo(kind, target, now=None):
         st = state()
         st["skipped"][f"{kind}:{target}"] = skip
         store.write(PM_REL, st)
+    _record_undo_level(kind, target, claim, st, now)
     return claim
 
 

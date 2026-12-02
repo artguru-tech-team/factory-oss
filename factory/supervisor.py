@@ -830,6 +830,21 @@ def _relaunch_product(action, tid, title):
     return None
 
 
+def _record_relaunch_incident(f, action, now=None):
+    """Record an incident on relaunch-agent when a relaunched thread dies again."""
+    orig = f.get("action") or {}
+    tid = action.get("thread") or orig.get("thread")
+    title = action.get("relaunch_title") or orig.get("title") or action.get("title") or ""
+    reason = f.get("reason") or "unknown"
+    project = action.get("project") or orig.get("project") or (store.thread_links().get(tid) if tid else None) or config.get("supervisor.project")
+    try:
+        prod = _relaunch_product(orig if orig.get("product") else action, tid, title)
+    except Exception:
+        prod = None
+    levels.record_incident("relaunch-agent", f"Relaunched agent died again: {title} ({reason}).",
+                           product=prod, project=project, target=tid, now=now)
+
+
 def perform(f, action, budget_hit=False, now=None, last_error=None):
     """Do one action (live only). Returns (result, counts against the budget); raises on failure."""
     kind = action["kind"]
@@ -842,9 +857,6 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         tid = action.get("thread")
         reason = f.get("reason") or "unknown"
         project = action.get("project") or store.thread_links().get(tid) or config.get("supervisor.project")
-        if title.strip().endswith("(relaunch)"):
-            item_id = _escalate(project, f"An agent died twice: {title}. Reason: {reason}.", f"Reason: {reason}.")
-            return f"inbox {item_id}", True
         disp = assign.dispatcher()
         if not disp:
             item_id = _escalate(project, f"Dispatcher offline for {title}", f'The agent thread "{title}" ({tid}) died: {reason}.')
@@ -913,7 +925,13 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
     if kind == "escalate":
         esc = ((action["title"], action["context"]) if action.get("title") and action.get("context")
                else _escalation(f, budget_hit, last_error, action.get("agent_at")))
-        return "inbox " + _escalate(action.get("project"), *esc), True
+        item_id = _escalate(action.get("project"), *esc)
+        if action.get("dead_twice") and not action.get("dead_twice_recorded"):
+            try:  # the inbox item is filed: a failed level write must not file it again next run
+                _record_relaunch_incident(f, action, now=now)
+            except Exception as e:
+                print(f"supervisor: could not record the relaunch incident: {e}", file=sys.stderr)
+        return "inbox " + item_id, True
     return "recorded", False  # rerun, infra, record: v1 records only
 
 
@@ -983,9 +1001,11 @@ def _decide(rec, f, now):
         title = act.get("title") or ""
         tid = act.get("thread")
         reason = f.get("reason") or "unknown"
-        project = store.thread_links().get(tid) or config.get("supervisor.project")
+        project = act.get("project") or store.thread_links().get(tid) or config.get("supervisor.project")
         if title.strip().endswith("(relaunch)"):
             return {"kind": "escalate", "project": project, "dead_twice": True,
+                    "dead_twice_recorded": bool(rec.get("dead_twice_recorded")),
+                    "thread": tid, "relaunch_title": title, "product": act.get("product"),
                     "title": f"An agent died twice: {title}. Reason: {reason}.",
                     "context": f"Reason: {reason}."}, False
         if not assign.dispatcher():
@@ -1096,6 +1116,8 @@ def run(live=None, now=None, ctx=None):
                                 rec["status"] = "open"  # the hand-over worked: a later escalation can file a new item
                     if action["kind"] == "escalate" or row["did"].startswith("inbox "):
                         rec["status"], rec["escalated_at"] = "escalated", iso
+                        if action.get("dead_twice"):
+                            rec["dead_twice_recorded"] = True
                         if row["did"].startswith("inbox "):
                             rec["escalated_item"] = row["did"][len("inbox "):]
                         evs.append(("finding.escalated", sig, f["severity"], f["action"].get("project")))

@@ -714,10 +714,11 @@ def save_effort(patch):
 
 
 def save_levels(patch):
-    """POST /api/levels: {action: set, id, level} | {action: reset, id} | {action: reset-all}, each with an optional
-    product or project scope, or {action: caps[, cap][, busy]}. A locked action is refused whatever the verb. This is
-    the owner's page, so every write is by="owner": the one way to loosen a level or raise a cap (the CLI only
-    tightens). Returns (status, {ok, levels: the fresh page block})."""
+    """POST /api/levels: {action: set, id, level} | {action: reset, id} | {action: reset-all} |
+    {action: dismiss-upgrade, id} | {action: ack-downgrade, id}, each with an optional product or project scope,
+    or {action: caps[, cap][, busy]}. A locked action is refused whatever the verb. This is the owner's page, so
+    every write is by="owner": the one way to loosen a level or raise a cap (the CLI only tightens). Returns
+    (status, {ok, levels: the fresh page block})."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
     action = patch.get("action")
@@ -725,14 +726,18 @@ def save_levels(patch):
     if any(v is not None and not isinstance(v, str) for v in scope.values()):
         return 400, {"error": "product and project must be strings"}
     try:
-        if action in ("set", "reset"):
+        if action in ("set", "reset", "dismiss-upgrade", "ack-downgrade"):
             act = levels.validate_action(patch.get("id"))
             if act["locked"]:
                 return 400, {"error": act["lockWhy"]}
             if action == "set":
                 levels.set_level(act["id"], patch.get("level"), by="owner", **scope)
-            else:
+            elif action == "reset":
                 levels.reset_level(act["id"], by="owner", **scope)
+            elif action == "dismiss-upgrade":
+                levels.dismiss_upgrade(act["id"], **scope)
+            else:
+                levels.ack_downgrade(act["id"], **scope)
         elif action == "reset-all":
             levels.reset_all(by="owner", **scope)
         elif action == "caps":
@@ -740,7 +745,7 @@ def save_levels(patch):
                 return 400, {"error": "cap or busy is required"}
             pm.set_auto(cap=patch.get("cap"), busy=patch.get("busy"), by="owner")
         else:
-            return 400, {"error": "action must be one of set, reset, reset-all, caps"}
+            return 400, {"error": "action must be one of set, reset, reset-all, caps, dismiss-upgrade, ack-downgrade"}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 200, {"ok": True, "levels": levels.data()}
