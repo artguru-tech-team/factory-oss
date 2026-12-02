@@ -436,6 +436,10 @@ class ReviewRoutingTest(unittest.TestCase):
         for model in ("sonet", "opencode/glm-5.3"):
             with self.assertRaisesRegex(store.FactoryError, "unknown model"):
                 review.routing_set("low", models=[f"spec={model}"])
+        with self.assertRaisesRegex(store.FactoryError, "unknown lens"):
+            review.routing_update("low", picked={"nope": "banana"})
+        with self.assertRaisesRegex(store.FactoryError, "lenses: choose at least one"):
+            review.routing_update("low", enabled=set(), picked={"spec": "banana"})
         self.assertEqual(config.get("review.routing.low")["rounds"], 4)
 
     def test_migration_or_auth_path_needs_at_least_high(self):

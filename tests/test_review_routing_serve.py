@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -212,6 +213,123 @@ class CacheTest(RoutingBase):
         calls = store.read(build.ROUTING_CACHE, {})["acme/app#1"]["calls"]
         files = next(v for k, v in calls.items() if "/files" in k)
         self.assertTrue(all(set(f) <= {"filename", "previous_filename"} for f in files))
+
+    def _make_entry(self, repo, pr_fixture, at, stale=False):
+        gh = fake_gh({pr_fixture["number"]: pr_fixture})
+        with mock.patch.object(sources, "gh_json", side_effect=gh):
+            _, calls = build._fetch_plan(repo, pr_fixture["number"])
+        return {"key": [pr_fixture["headRefOid"], "t0"], "at": at, "calls": calls, "stale": stale}
+
+    def test_plan_for_two_cached_spellings_picks_newest_non_stale_and_stricter_on_tie(self):
+        now = time.time()
+        low = _pr(1, "Low", labels=["risk:low"], files=["docs/a.md"])
+        high = _pr(1, "High", labels=["risk:high"], files=["src/a.py"])
+        money = _pr(1, "Money", files=["payouts/pay.py"])
+        with mock.patch.object(sources, "gh_json", side_effect=AssertionError("gh must not run")):
+            # newer non-stale beats older non-stale
+            store.write(build.ROUTING_CACHE, {
+                "Acme/App#1": self._make_entry("Acme/App", low, now - 200),
+                "acme/app#1": self._make_entry("acme/app", money, now - 60),
+            })
+            self.assertEqual(build.plan_for("acme/app", 1)["tier"], "money")
+            # non-stale beats newer stale
+            store.write(build.ROUTING_CACHE, {
+                "Acme/App#1": self._make_entry("Acme/App", low, now - 10, stale=True),
+                "acme/app#1": self._make_entry("acme/app", high, now - 60, stale=False),
+            })
+            self.assertEqual(build.plan_for("Acme/App", 1)["tier"], "high")
+            # tie on freshness -> stricter tier wins even against exact casing
+            store.write(build.ROUTING_CACHE, {
+                "acme/app#1": self._make_entry("acme/app", low, now - 60),
+                "Acme/App#1": self._make_entry("Acme/App", money, now - 60),
+            })
+            got = build.plan_for("acme/app", 1)
+            self.assertEqual((got["tier"], got["locked"], got["stale"]), ("money", True, False))
+
+    def test_plan_for_refreshes_stale_and_expired_and_fails_towards_money(self):
+        now = time.time()
+        low = _pr(1, "Low", labels=["risk:low"], files=["docs/a.md"], sha="1" * 40)
+        money = _pr(1, "Money", files=["payouts/pay.py"], sha="1" * 40)
+        # stale entry refreshes from live gh
+        store.write(build.ROUTING_CACHE, {"acme/app#1": self._make_entry("acme/app", low, now - 60, stale=True)})
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh({1: money})):
+            got = build.plan_for("acme/app", 1)
+        self.assertEqual((got["tier"], got["locked"], got["stale"]), ("money", True, False))
+        # expired entry refreshes from live gh
+        store.write(build.ROUTING_CACHE, {"acme/app#1": self._make_entry("acme/app", low, now - build.ROUTING_TTL - 10)})
+        with mock.patch.object(sources, "gh_json", side_effect=fake_gh({1: money})):
+            got = build.plan_for("acme/app", 1)
+        self.assertEqual((got["tier"], got["locked"], got["stale"]), ("money", True, False))
+
+        def fail_files_with_sha(sha):
+            def call(*args):
+                if args[:2] == ("pr", "view"):
+                    return dict(_pr(1, "PR", sha=sha), changedFiles=1)
+                raise FactoryError("gh: HTTP 502")
+            return call
+
+        # live read fails: reuse cached plan when within TTL and current head SHA matches
+        store.write(build.ROUTING_CACHE, {"acme/app#1": self._make_entry("acme/app", low, now - 60, stale=True)})
+        with mock.patch.object(sources, "gh_json", side_effect=fail_files_with_sha("1" * 40)):
+            got = build.plan_for("acme/app", 1)
+        self.assertEqual((got["tier"], got["locked"], got["stale"], got["ghError"]), ("low", False, True, None))
+
+        # live read fails and head SHA changed -> strictest plan
+        with mock.patch.object(sources, "gh_json", side_effect=fail_files_with_sha("2" * 40)):
+            got = build.plan_for("acme/app", 1)
+        self.assertTrue(got["tier"] == "money" and got["locked"] and got["ghError"])
+
+        # live read fails and pr view itself unreachable (head SHA unknown) -> strictest plan
+        with mock.patch.object(sources, "gh_json", side_effect=FactoryError("gh: HTTP 502")):
+            got = build.plan_for("acme/app", 1)
+        self.assertTrue(got["tier"] == "money" and got["locked"] and got["ghError"])
+
+        # live read fails and cached entry is older than TTL even with matching SHA -> strictest plan
+        store.write(build.ROUTING_CACHE, {"acme/app#1": self._make_entry("acme/app", low, now - build.ROUTING_TTL - 10)})
+        with mock.patch.object(sources, "gh_json", side_effect=fail_files_with_sha("1" * 40)):
+            got = build.plan_for("acme/app", 1)
+        self.assertTrue(got["tier"] == "money" and got["locked"] and got["ghError"])
+
+    def test_routing_plan_refreshes_stale_and_locks_expired_or_new_sha_on_gh_failure(self):
+        gh = self.prs_gh(1)
+        self.build(gh)
+        now = time.time()
+        cache = store.read(build.ROUTING_CACHE, {})
+        cache["acme/app#1"]["stale"] = True
+        store.write(build.ROUTING_CACHE, cache)
+        # stale entry refreshes on next build even when key matches
+        refreshed = self.build(fake_gh({1: _pr(1, "PR 1", files=["payouts/pay.py"], sha=cache["acme/app#1"]["key"][0])}))
+        self.assertEqual((refreshed["prs"][0]["tier"], refreshed["prs"][0]["stale"]), ("money", False))
+
+        def fail_pr_view(sha):
+            def call(*args):
+                if args[:2] == ("pr", "list"):
+                    return [{"number": 1, "title": "PR 1", "headRefOid": sha, "isDraft": False,
+                             "updatedAt": "t_changed", "url": "https://github.com/acme/app/pull/1"}]
+                raise FactoryError("gh: HTTP 502")
+            return call
+
+        # expired cache + gh failure -> strictest plan, dropped from cache
+        low = _pr(1, "PR 1", labels=["risk:low"], files=["docs/a.md"], sha="1" * 40)
+        store.write(build.ROUTING_CACHE, {"acme/app#1": self._make_entry("acme/app", low, now - build.ROUTING_TTL - 10)})
+        d_exp = self.build(fail_pr_view("1" * 40))
+        self.assertTrue(d_exp["prs"][0]["tier"] == "money" and d_exp["prs"][0]["locked"] and d_exp["prs"][0]["ghError"])
+
+        # new head SHA + gh failure -> strictest plan, dropped from cache
+        store.write(build.ROUTING_CACHE, {"acme/app#1": self._make_entry("acme/app", low, now - 60)})
+        d_sha = self.build(fail_pr_view("2" * 40))
+        self.assertTrue(d_sha["prs"][0]["tier"] == "money" and d_sha["prs"][0]["locked"] and d_sha["prs"][0]["ghError"])
+
+    def test_corrupt_or_non_object_cache_behaves_like_empty_in_every_reader(self):
+        for payload in ("{not json", '["not", "a", "dict"]', '{"acme/app#1": "bad", "acme/app#2": {"calls": "bad"}}'):
+            store.write_text(build.ROUTING_CACHE, payload)
+            self.assertEqual(build.cached_plans(), {})
+            with mock.patch.object(sources, "gh_json", side_effect=fake_gh()):
+                p = build.plan_for("acme/app", 7)
+                d = build.review_routing_data(PRODUCTS, [])
+            self.assertEqual(p["tier"], "low")
+            self.assertIsNone(d["error"])
+            self.assertEqual(len(d["prs"]), 2)
 
 
 class EndpointTest(RoutingBase):

@@ -380,11 +380,11 @@ def routing_update(tier, enabled=None, rounds=None, picked=None):
         raise FactoryError(f"tier: must be one of {', '.join(TIERS)}")
     if enabled is None and rounds is None and not picked:
         raise FactoryError("pass at least one of --lenses, --rounds, or --model")
-    picked = {lens: _validate_model(model, f"model.{lens}") for lens, model in (picked or {}).items()}
     if enabled is not None and not (enabled and enabled <= set(PLAN_LENSES)):
         raise FactoryError(f"lenses: choose at least one of {', '.join(PLAN_LENSES)}")
-    if not set(picked) <= set(PLAN_LENSES):
+    if not set(picked or {}) <= set(PLAN_LENSES):
         raise FactoryError(f"model: unknown lens; choose from {', '.join(PLAN_LENSES)}")
+    picked = {lens: _validate_model(model, f"model.{lens}") for lens, model in (picked or {}).items()}
     if rounds is not None:
         _check_rounds(rounds, "rounds")
     if tier == "money":
