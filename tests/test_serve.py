@@ -14,7 +14,7 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, release, serve, store, supervisor
+from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor
 
 
 class ServerTest(unittest.TestCase):
@@ -545,6 +545,92 @@ class ServerTest(unittest.TestCase):
         body = json.loads(out)
         self.assertEqual((code, body["configuredLive"], supervisor.is_live()), (200, False, False))
         self.assertEqual(config.get("supervisor.live"), False)
+
+    def test_levels_api(self):
+        k = "?k=" + self.key
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["product", "set", "web", "--name", "Web", "--repo", "acme/web"]), 0)
+        body = {"action": "set", "id": "open-pr", "level": "ask"}
+        self.assertEqual(self.req("/api/levels", body)[0], 403)
+        self.assertEqual(self.req("/api/levels" + k, body, headers={"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.req("/api/levels" + k, raw=b"{}", headers={"Content-Type": "text/plain"})[0], 415)
+        for bad in ("not a dict", {}, {"action": "fly"}, {"action": "set", "id": "nope", "level": "ask"},
+                    {"action": "set", "id": "open-pr"}, {"action": "set", "id": "open-pr", "level": "always"},
+                    {**body, "product": "nope"}, {**body, "project": 3}, {**body, "product": 0},
+                    {"action": "reset-all"}, {"action": "caps"}, {"action": "caps", "cap": "5"}, {"action": "caps", "busy": 31}):
+            self.assertEqual(self.req("/api/levels" + k, bad)[0], 400, bad)
+        self.assertNotIn("levels", config.load(), "a refused request writes nothing")
+
+        # a locked action is refused whatever the verb or scope
+        for bad in ({"action": "set", "id": "merge-pr", "level": "allowed"}, {"action": "set", "id": "deploy-prod", "level": "ask"},
+                    {"action": "set", "id": "spend-money", "level": "off", "product": "web"}, {"action": "reset", "id": "merge-pr"}):
+            code, out = self.req("/api/levels" + k, bad)
+            self.assertEqual(code, 400, bad)
+            self.assertIn("Locked", json.loads(out)["error"])
+        self.assertEqual(levels.level("merge-pr"), "ask")
+
+        # GET is the same block, fresh, behind the same key
+        self.assertEqual(self.req("/api/levels")[0], 403)
+        code, out = self.req("/api/levels" + k)
+        self.assertEqual((code, len(json.loads(out)["actions"])), (200, 18))
+
+        # global set, product override, reset; the answer is the fresh levels block
+        code, out = self.req("/api/levels" + k, body)
+        self.assertEqual((code, json.loads(out)["levels"]["global"]["open-pr"]), (200, "ask"))
+        code, out = self.req("/api/levels" + k, {"action": "set", "id": "open-pr", "level": "off", "product": "web"})
+        self.assertEqual((code, json.loads(out)["levels"]["resolved"]["products"]["web"]["open-pr"]["source"]), (200, "product"))
+        self.assertEqual((levels.level("open-pr"), levels.level("open-pr", product="web")), ("ask", "off"))
+        code, out = self.req("/api/levels" + k, {"action": "reset", "id": "open-pr", "product": "web"})
+        self.assertEqual((code, json.loads(out)["levels"]["overrides"]["products"]), (200, {}))
+        self.assertEqual(levels.level("open-pr", product="web"), "ask")
+        self.req("/api/levels" + k, {"action": "set", "id": "open-pr", "level": "off", "product": "web"})
+        self.req("/api/levels" + k, {"action": "set", "id": "mark-keep", "level": "off", "product": "web"})
+        code, out = self.req("/api/levels" + k, {"action": "reset-all", "product": "web"})
+        self.assertEqual((code, json.loads(out)["levels"]["overrides"]["products"]), (200, {}))
+
+        # the PM caps, one or both
+        code, out = self.req("/api/levels" + k, {"action": "caps", "cap": 5})
+        self.assertEqual((code, json.loads(out)["levels"]["pm"]["cap"]), (200, 5))
+        code, out = self.req("/api/levels" + k, {"action": "caps", "busy": 2})
+        self.assertEqual((json.loads(out)["levels"]["pm"]["cap"], json.loads(out)["levels"]["pm"]["busy"]), (5, 2))
+
+    def test_the_page_loosens_a_level_at_every_scope_and_the_cli_cannot(self):
+        k = "?k=" + self.key
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["product", "set", "web", "--name", "Web", "--repo", "acme/web"]), 0)
+            self.assertEqual(cli.main(["project", "add", "p1", "--product", "web", "--kind", "build", "--name", "One"]), 0)
+        err = io.StringIO()
+
+        def cli_set(*argv):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                return cli.main(["levels", "set", "send-agent", *argv])
+
+        def page(body):
+            code, out = self.req("/api/levels" + k, {"action": "set", "id": "send-agent", **body})
+            return code, json.loads(out)
+
+        for scope in ({}, {"product": "web"}, {"project": "p1"}):
+            flag = [f"--{n}={v}" for n, v in scope.items()]
+            self.assertEqual(cli_set("off", *flag), 0, scope)  # tightening is the CLI's
+            self.assertEqual(page({"level": "allowed", **scope})[0], 200, scope)  # loosening is the page's
+            self.assertEqual(levels.level("send-agent", **scope), "allowed", scope)
+            err.truncate(0), err.seek(0)
+            self.assertEqual(cli_set("off", *flag), 0, scope)
+            self.assertEqual(cli_set("allowed", *flag), 1, "the CLI cannot loosen it back")
+            self.assertIn("loosens", err.getvalue())
+            self.assertEqual(levels.level("send-agent", **scope), "off", scope)
+            self.assertEqual(page({"level": "allowed", **scope})[0], 200, scope)
+        # resetting an override and raising the PM cap are loosening too: the page does it, the CLI does not
+        self.assertEqual(page({"level": "off", "product": "web"})[0], 200)
+        code, out = self.req("/api/levels" + k, {"action": "reset", "id": "send-agent", "product": "web"})
+        self.assertEqual((code, levels.resolve("send-agent", product="web")["source"]), (200, "global"))
+        self.assertEqual(self.req("/api/levels" + k, {"action": "caps", "cap": 30})[0], 200)
+        self.assertEqual(self.req("/api/levels" + k, {"action": "caps", "cap": 12, "busy": 4})[0], 200)
+        # a locked action stays refused at every scope
+        for scope in ({}, {"product": "web"}, {"project": "p1"}):
+            code, out = self.req("/api/levels" + k, {"action": "set", "id": "merge-pr", "level": "allowed", **scope})
+            self.assertEqual(code, 400, scope)
+            self.assertEqual(levels.level("merge-pr", **scope), "ask")
 
     def test_comms_api(self):
         k = "?k=" + self.key

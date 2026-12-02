@@ -2031,6 +2031,135 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .ff-dlg .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
 .toast.ff-toast{display:flex;gap:10px;align-items:center}
 /* --- End Features --- */
+
+/* --- Settings > Policies > Action levels --- */
+.lvl-view{max-width:1240px;min-width:0}
+.lvl-page-head{margin:16px 0 12px;display:flex;align-items:flex-end;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.lvl-lede{font-size:14px;color:var(--mist);max-width:74ch;margin:0;line-height:1.45}
+.lvl-lede b{color:var(--paper);font-weight:510}
+.lvl-summary-strip{display:grid;grid-template-columns:1fr;gap:8px;margin:0 0 14px}
+@media (min-width:860px){.lvl-summary-strip{grid-template-columns:1.25fr 1fr}}
+.lvl-sum-card{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:11px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;min-width:0}
+.lvl-sum-card .k{font-size:11.5px;color:var(--fog)}
+.lvl-sum-card .v{font:510 14px/1.3 var(--mono);color:var(--paper);margin-top:2px}
+.lvl-sum-card .subv{font-size:12px;color:var(--fog);margin-top:2px}
+.lvl-tag{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:4px;background:var(--wash);color:var(--fog);font-size:11.5px;white-space:nowrap}
+.lvl-tag.mono{font-family:var(--mono);font-size:11px}
+.lvl-tag.lock{background:rgba(235,87,87,.12);color:#f5a3a3;border:1px solid rgba(235,87,87,.28)}
+.lvl-tag.ovr{background:rgba(228,242,34,.11);color:var(--lime);border:1px solid rgba(228,242,34,.32)}
+.lvl-tag.up{background:rgba(2,184,204,.13);color:#6fe0ee;border:1px solid rgba(2,184,204,.32)}
+.lvl-tag.inh{background:var(--wash2);color:var(--ash);border:1px solid var(--graphite)}
+.lvl-err-box{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px rgba(235,87,87,.55);padding:16px 18px;margin:0 0 16px}
+.lvl-err-title{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:510;color:var(--red);margin-bottom:6px}
+.lvl-err-desc{font-size:13px;line-height:1.5;color:var(--mist);margin:0 0 12px;max-width:76ch}
+.lvl-err-code{font:12px var(--mono);color:#f5a3a3;background:rgba(235,87,87,.09);padding:7px 10px;border-radius:6px;margin:0 0 4px;overflow-wrap:anywhere}
+.lvl-scope-bar{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:10px 12px;margin:0 0 14px;display:grid;gap:10px}
+.lvl-scope-row{display:flex;align-items:center;gap:8px 10px;flex-wrap:wrap}
+.lvl-scope-lbl{font-size:12px;color:var(--fog);white-space:nowrap}
+.lvl-scope-seg{display:inline-flex;gap:3px;padding:2px;border-radius:7px;background:var(--void);box-shadow:inset 0 0 0 1px var(--graphite);flex-wrap:wrap;max-width:100%}
+.lvl-scope-seg button{height:26px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--fog);font-size:12px;cursor:pointer;white-space:nowrap}
+.lvl-scope-seg button:hover:not(:disabled){color:var(--mist)}
+.lvl-scope-seg button[aria-pressed=true]{background:var(--obsidian);color:var(--paper);box-shadow:inset 0 0 0 1px var(--smoke);font-weight:510}
+.lvl-scope-seg button:disabled{opacity:.42;cursor:not-allowed}
+.lvl-select-sm{height:30px;padding:0 26px 0 9px;border-radius:6px;border:1px solid var(--graphite);background:var(--obsidian);color:var(--paper);font-size:12.5px;cursor:pointer;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'%3E%3Cpath d='M2 3.5l3 3 3-3' fill='none' stroke='%238a8f98' stroke-width='1.3' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;max-width:100%;min-width:0}
+.lvl-select-sm:hover:not(:disabled){border-color:var(--smoke);background-color:var(--wash)}
+.lvl-select-sm:disabled{opacity:.42;cursor:not-allowed}
+.lvl-scope-meta{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lvl-view .linkbtn{text-decoration:underline;text-underline-offset:3px}
+.lvl-view .linkbtn:disabled{opacity:.42;cursor:not-allowed}
+@media(max-width:720px){
+  .lvl-scope-meta{margin-left:0;width:100%}
+  .lvl-scope-seg button{min-height:30px;padding:0 8px;font-size:11.5px}
+}
+.lvl-scope-jumps{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-top:8px;border-top:.5px solid var(--graphite);font-size:12px;color:var(--fog)}
+.lvl-jump-chip{height:24px;padding:0 8px;border-radius:9999px;border:1px solid var(--graphite);background:var(--obsidian);color:var(--mist);font-size:11.5px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;max-width:100%}
+.lvl-jump-chip:hover:not(:disabled){border-color:var(--smoke);color:var(--paper);background:var(--wash)}
+.lvl-jump-chip.active{border-color:rgba(228,242,34,.45);color:var(--lime);background:rgba(228,242,34,.08)}
+.lvl-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 10px}
+.lvl-filter-row{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;max-width:100%}
+.lvl-search-wrap{position:relative;flex:1 1 200px;max-width:280px;margin-left:auto}
+.lvl-search-in{width:100%;height:30px;padding:0 10px;border-radius:6px;border:1px solid var(--graphite);background:var(--carbon);color:var(--paper);font-size:12.5px}
+.lvl-search-in:focus{outline:none;border-color:var(--mist)}
+.lvl-search-in::placeholder{color:var(--ash)}
+@media(max-width:720px){.lvl-search-wrap{margin-left:0;max-width:none;width:100%}}
+.lvl-grp-stack{display:grid;gap:14px}
+.lvl-act-panel{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden;min-width:0}
+.lvl-act-head{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;padding:11px 14px;background:var(--obsidian);border-bottom:.5px solid var(--graphite);flex-wrap:wrap}
+.lvl-act-head-l{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.lvl-act-dot{width:8px;height:8px;border-radius:50%;flex:none}
+.lvl-act-title{font-size:13px;font-weight:510;color:var(--paper)}
+.lvl-act-desc{font-size:12px;color:var(--fog)}
+.lvl-act-row{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:12px 14px;border-top:.5px solid var(--graphite);align-items:center;min-width:0}
+.lvl-act-row:first-of-type{border-top:0}
+.lvl-act-row.is-ovr{background:linear-gradient(90deg,rgba(228,242,34,.04),transparent 55%)}
+.lvl-act-row.is-locked{background:linear-gradient(90deg,rgba(235,87,87,.03),transparent 50%)}
+@media (min-width:980px){.lvl-act-row{grid-template-columns:minmax(260px,1fr) auto;gap:14px}}
+.lvl-act-info{min-width:0}
+.lvl-act-name-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.lvl-act-name{font-size:13.5px;font-weight:510;color:var(--paper)}
+.lvl-act-sub{font-size:12px;color:var(--fog);margin-top:2px;line-height:1.4;overflow-wrap:anywhere}
+.lvl-lock-why{font-size:11.5px;color:#f5a3a3;margin-top:3px;line-height:1.4}
+.lvl-act-ctrl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-start}
+@media (min-width:980px){.lvl-act-ctrl{justify-content:flex-end}}
+.lvl-seg{display:inline-flex;padding:2px;border-radius:7px;background:var(--void);box-shadow:inset 0 0 0 1px var(--graphite);max-width:100%}
+.lvl-btn{height:26px;padding:0 9px;border:0;border-radius:5px;background:transparent;color:var(--fog);font-size:12px;cursor:pointer;white-space:nowrap;transition:background .12s,color .12s}
+.lvl-btn:hover:not(:disabled){color:var(--paper)}
+.lvl-btn:disabled{opacity:.38;cursor:not-allowed}
+.lvl-btn[aria-checked=true][data-lvl="allowed"]{background:rgba(39,166,68,.2);color:#7ee094;box-shadow:inset 0 0 0 1px rgba(39,166,68,.45);font-weight:510}
+.lvl-btn[aria-checked=true][data-lvl="ask"]{background:rgba(242,153,74,.16);color:#f6bd8a;box-shadow:inset 0 0 0 1px rgba(242,153,74,.42);font-weight:510}
+.lvl-btn[aria-checked=true][data-lvl="off"]{background:var(--obsidian);color:var(--mist);box-shadow:inset 0 0 0 1px var(--smoke);font-weight:510}
+.lvl-btn.locked-on[aria-checked=true][data-lvl="ask"]{background:rgba(235,87,87,.16);color:#f5a3a3;box-shadow:inset 0 0 0 1px rgba(235,87,87,.42)}
+@media(max-width:720px){.lvl-btn{min-height:32px;padding:0 10px}}
+.lvl-caps-card h2{font-size:14px;color:var(--paper);margin:0}
+.lvl-caps-card{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:14px 16px;margin-top:18px;display:grid;gap:14px}
+.lvl-caps-grid{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:860px){.lvl-caps-grid{grid-template-columns:1fr 1fr}}
+.lvl-cap-box{background:var(--obsidian);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:12px 14px;display:grid;gap:8px;min-width:0}
+.lvl-cap-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.lvl-cap-top .nm{font-size:13px;font-weight:510;color:var(--paper)}
+.lvl-cap-val{font:510 14px var(--mono);color:var(--lime)}
+.lvl-cap-val.off{color:var(--fog)}
+.lvl-slider-row{display:flex;align-items:center;gap:10px}
+.lvl-slider{flex:1;min-width:0;-webkit-appearance:none;appearance:none;height:5px;border-radius:999px;background:var(--graphite);outline:none;cursor:pointer}
+.lvl-slider:disabled{opacity:.45;cursor:not-allowed}
+.lvl-slider::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:16px;height:16px;border-radius:50%;background:var(--paper);border:2px solid var(--void);box-shadow:0 0 0 1px var(--smoke);cursor:pointer}
+.lvl-slider::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--paper);border:2px solid var(--void);box-shadow:0 0 0 1px var(--smoke);cursor:pointer}
+.lvl-cap-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--fog);flex-wrap:wrap}
+.lvl-cap-warn{font-size:12px;color:var(--orange);background:rgba(242,153,74,.08);border:1px solid rgba(242,153,74,.3);border-radius:7px;padding:7px 10px}
+.lvl-logs-grid{display:grid;grid-template-columns:1fr;gap:16px;margin-top:20px;align-items:start}
+@media(min-width:1040px){.lvl-logs-grid{grid-template-columns:1.1fr 1fr}}
+.lvl-sec-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;flex-wrap:wrap}
+.lvl-sec-h h2{font-size:14px;color:var(--paper);margin:0}
+.lvl-log-panel{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden;min-width:0}
+.lvl-log-li{padding:12px 14px;border-top:.5px solid var(--graphite);display:grid;gap:6px;min-width:0}
+.lvl-log-li:first-child{border-top:0}
+.lvl-log-li.undone{opacity:.58}
+.lvl-log-li.undone .lvl-log-title{text-decoration:line-through;color:var(--fog)}
+.lvl-log-li.changed{background:linear-gradient(90deg,rgba(2,184,204,.04),transparent 55%)}
+.lvl-log-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.lvl-log-left{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1}
+.lvl-log-ic{width:26px;height:26px;border-radius:7px;display:grid;place-items:center;font:600 11.5px var(--mono);background:var(--obsidian);border:1px solid var(--graphite);flex:none;color:var(--lime)}
+.lvl-log-ic.def{color:var(--teal)}
+.lvl-log-ic.mark{color:var(--green)}
+.lvl-log-ic.fix{color:var(--orange)}
+.lvl-log-title{font-size:13px;font-weight:510;color:var(--paper);line-height:1.35;overflow-wrap:anywhere}
+.lvl-log-meta{font-size:11.5px;color:var(--fog);margin-top:2px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.lvl-log-why{font-size:12px;color:var(--mist);line-height:1.4;padding-left:36px;overflow-wrap:anywhere}
+.lvl-log-foot{padding-left:36px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--fog);overflow-wrap:anywhere}
+@media(max-width:480px){.lvl-log-why,.lvl-log-foot{padding-left:0}}
+.lvl-chg-box{margin-top:6px;padding:10px 11px;border-radius:8px;background:var(--obsidian);border:1px solid var(--smoke);display:grid;gap:8px}
+.lvl-chg-opts{display:grid;gap:5px}
+.lvl-chg-opt{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--carbon);border:1px solid var(--graphite);font-size:12.5px;cursor:pointer}
+.lvl-chg-opt:has(input:checked){border-color:var(--mist);color:var(--paper);background:var(--wash)}
+.lvl-chg-note{width:100%;min-height:52px;resize:vertical;padding:7px 9px;border-radius:6px;border:1px solid var(--graphite);background:var(--void);color:var(--paper);font-size:12.5px}
+.lvl-chg-note:focus{outline:none;border-color:var(--mist)}
+.lvl-empty-box{padding:28px 18px;text-align:center;display:grid;gap:6px;justify-items:center}
+.lvl-empty-ico{width:34px;height:34px;border-radius:9999px;background:var(--wash);display:grid;place-items:center;color:var(--fog)}
+.lvl-empty-box h3{font-size:13.5px;color:var(--paper)}
+.lvl-empty-box p{margin:0;max-width:42ch;font-size:12.5px;color:var(--fog);line-height:1.45}
+.lvl-act-row.is-sub{padding-left:32px;border-left:2px solid var(--smoke)}
+.lvl-tag.note{color:var(--fog);font-style:italic}
+/* --- End Action levels --- */
 </style>
 </head>
 <body>
@@ -7435,6 +7564,10 @@ const pmDay=iso=>new Date(iso).toLocaleDateString("en-GB",{weekday:"short",day:"
 // a reply older than the latest request is dropped
 const pmRefresh=()=>{const n=++pmSeq;return pmFetch("api/pm").then(b=>{if(n!==pmSeq)return;DATA.pm={...b,decisions:DATA.pm.decisions};render()})};
 function pmPatchLocal(body,r){
+  if(body&&body.action==="undo"&&Array.isArray(DATA.levels?.did)){
+    const le=DATA.levels.did.find(x=>x.kind===body.kind&&x.target===body.target&&!x.undone);
+    if(le)le.undone=(r&&r.undone)||new Date().toISOString();
+  }
   if(!DATA.pm||!body)return;
   const d=DATA.pm,a=body.action;
   if(a==="answer"){
@@ -7709,7 +7842,7 @@ function viewPmToday(d){
    ${pmStageGrid(d)}
    <div class="pm-h2"><h2>The numbers</h2></div><p class="pm-lead">Click one to open its tab. ${measuredLbl("PM sweep & daily run log")}</p><div class="pm-sum" style="margin-top:0">${tiles}</div>
    <div class="pm-h2"><h2>Sources the PM reads</h2></div><div class="card" style="padding:6px 14px">${pmSources(d,did)}</div>
-   <div class="pm-h2" id="pm-rules"><h2>What the PM may do alone</h2></div><p class="pm-lead">Everything it does alone can be undone, and it shows up in "What I did" with an Undo button. Anything that reaches production, money, a merge, the Now priority or a customer email always waits for you.</p><div class="card" style="padding:6px 14px">${pmRules(d)}</div>`;
+   <div class="pm-h2" id="pm-rules"><h2>What the PM may do alone</h2></div><p class="pm-lead">Everything it does alone can be undone, and it shows up in "What I did" with an Undo button. Anything that reaches production, money, a merge, the Now priority or a customer email always waits for you. <a href="${hrefOf(route.product,"settings","policies","levels")}" style="text-decoration:underline;text-underline-offset:3px">Manage all action levels &amp; scopes in Settings</a>.</p><div class="card" style="padding:6px 14px">${pmRules(d)}</div>`;
 }
 const pmFail=e=>toast(e.message+(e.body&&e.body.fix?". Fix: "+e.body.fix:""),false,true);
 // one owner click that posts, then patches local state; key keeps a double click from sending twice
@@ -8267,6 +8400,15 @@ function viewPmSweep(d){
 }
 function viewPm(){
   if(pmTab==="feat")return viewPmFeat();
+  if(pmTab==="rules"){
+    const lvHref=hrefOf(route.product,"settings","policies","levels");
+    return `<div class="box" style="margin-top:16px"><h2>What the PM may do alone</h2>
+      <p class="fog" style="font-size:13px;margin:6px 0 0">It is set in one place, Settings &gt; Policies &gt; Action levels: a level per action, product and project overrides, the locked actions and the PM caps.</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
+        <a class="btn primary sm" href="${lvHref}">Open Action levels</a>
+        <a class="btn sm" href="${hrefOf(route.product,"agents","pm","run")}">Back to Runs and chat</a>
+      </div></div>`;
+  }
   const d=DATA.pm||{};
   if(pmError)return `<div class="pm-err"><span>Could not run the sweep: ${esc(pmError)}</span><button class="btn" type="button" data-pm-run>Retry</button></div>`;
   if(pmLoading||!d.findings)return `<div class="pm-head"><div><div class="pm-lede">Sweeping…</div></div></div>${skelBox("Sweeping")}`;
@@ -8274,8 +8416,7 @@ function viewPm(){
   const se=d.supportError?`<div class="pm-err"><span>Support did not answer (${esc(d.supportError.error)}). Support signals are from ${d.supportError.from?pmDay(d.supportError.from):"no earlier run"}; projects, roadmap and the inbox are fresh.</span></div>`:"";
   const errs=d.errors?(pmTab==="brief"?[].concat(...Object.values(d.errors)):d.errors[pmTab]||[]):[];
   const be=[...new Set(errs)].map(e=>`<div class="pm-err"><span>Could not read ${esc(e)}. This part of the page is left out until it is fixed.</span></div>`).join("");
-  const pmRulesBlock=d=>`<div class="pm-h2" id="pm-rules"><h2>What the PM may do alone</h2></div><p class="pm-lead">Everything it does alone can be undone, and it shows up in "What I did" with an Undo button. Anything that reaches production, money, a merge, the Now priority or a customer email always waits for you.</p><div class="card" style="padding:6px 14px">${pmRules(d)}</div>`;
-  return (pmTab==="brief"?pmTalkBox(d)+`<div id="pmTalkVeil" class="pm-veil${pmTalkBig?" on":""}" data-pm-big-close></div>`:"")+tabs+se+be+(pmTab==="rules"?pmRulesBlock(d):pmTab==="life"?viewPmLife(d):pmTab==="prio"?viewPmPrio(d):pmTab==="sig"?viewPmSig(d):pmTab==="after"?viewPmAfter(d):pmTab==="rm"?viewPmRm(d):pmTab==="sweep"?viewPmSweep(d):viewPmToday(d));
+  return (pmTab==="brief"?pmTalkBox(d)+`<div id="pmTalkVeil" class="pm-veil${pmTalkBig?" on":""}" data-pm-big-close></div>`:"")+tabs+se+be+(pmTab==="life"?viewPmLife(d):pmTab==="prio"?viewPmPrio(d):pmTab==="sig"?viewPmSig(d):pmTab==="after"?viewPmAfter(d):pmTab==="rm"?viewPmRm(d):pmTab==="sweep"?viewPmSweep(d):viewPmToday(d));
 }
 document.addEventListener("input",e=>{const t=e.target.closest("[data-pm-draft]");if(t)pmDraft[t.dataset.pmDraft]=t.value});
 document.addEventListener("input",e=>{if(e.target.id==="pm-askq"){pmTalkDraft=e.target.value;pmTalkGrow(e.target);const b=e.target.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=pmTalk.sending||!pmTalkDraft.trim()}});
@@ -8652,7 +8793,7 @@ const GROUPS={
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
  health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
- settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies","planned",[["levels","Action levels","planned"],["review","Review routing","planned"]]],["coverage","Coverage"]]}
+ settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies",0,[["levels","Action levels"],["review","Review routing","planned"]]],["coverage","Coverage"]]}
 };
 const navGroups=()=>Object.keys(GROUPS).filter(k=>!GROUPS[k].hidden);
 const tabDef=(g,t)=>GROUPS[g].tabs.find(x=>x[0]===t);
@@ -8714,6 +8855,7 @@ function navView(r){
     case "health/jobs":return "jobs";
     case "health/uptime":return "uptime";
     case "settings/general":return "settings";
+    case "settings/policies":return r.sec==="levels"?"levels":"";
     case "settings/coverage":return "coverage";
     default:return "";
   }
@@ -8772,6 +8914,159 @@ function viewWaiting(){
   const banners=`${ageMin>15?`<div class="banner warn">Data is ${ageMin} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}`;
   return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${filt}<div style="margin-top:8px">${inbox(p,false)}</div>`;
 }
+/* --- Settings > Policies > Action levels --- */
+const LV_LBL={allowed:"Allowed",ask:"Ask first",off:"Off"};
+const LV_COLOR={read:"var(--teal)",repo:"var(--iris)",external:"var(--lav)",irreversible:"var(--red)"};
+let lvLoaded=false,lvLoading=false,lvLoadErr="",lvBusy=false,lvSeq=0,lvFilter="all",lvSearch="";
+// the picked scope outlives the 5-minute reload, so a click never lands on another scope than the one in view
+let lvScope={type:"global"};
+try{lvScope=JSON.parse(sessionStorage.getItem("factory.lvScope"))||lvScope}catch(_){/* storage blocked: start on global */}
+/* the products or projects a scope can name: a closed project only while it still has overrides */
+const lvIds=type=>type==="product"?Object.keys(DATA.products):DATA.projects.filter(p=>!p.closedAt||DATA.levels?.overrides.projects[p.id]).map(p=>p.id);
+const lvName=(type,id)=>(type==="product"?DATA.products[id]?.name:proj(id)?.name)||id;
+/* the scope in view: a stored id that is gone falls back to the first one, no id at all to global */
+function lvCur(){
+  const type=["product","project"].includes(lvScope.type)?lvScope.type:"global";
+  const ids=type==="global"?[]:lvIds(type),id=ids.includes(lvScope[type])?lvScope[type]:ids[0];
+  return id?{type,id}:{type:"global",id:""};
+}
+function lvSetScope(type,id){
+  lvScope={...lvScope,type};if(id)lvScope[type]=id;
+  if(type==="global"&&lvFilter==="overrides")lvFilter="all";
+  try{sessionStorage.setItem("factory.lvScope",JSON.stringify(lvScope))}catch(_){/* kept in memory only */}
+}
+function lvEff(lv,sc,a){
+  const map=sc.type==="global"?lv.resolved.global:lv.resolved[sc.type+"s"]?.[sc.id];
+  const r=map?.[a.id]||{level:lv.global[a.id],source:"global"};
+  return {a,level:r.level,override:!a.locked&&sc.type!=="global"&&lv.overrides[sc.type+"s"][sc.id]?.[a.id]!==undefined};
+}
+/* what the scope gets without its own override: [level, where from] */
+function lvParent(lv,sc,aid){
+  const pid=sc.type==="project"?proj(sc.id)?.product:null,own=pid&&lv.overrides.products[pid]?.[aid];
+  return own?[own,lvName("product",pid)]:[lv.resolved.global[aid]?.level||lv.global[aid],"Global default"];
+}
+function loadLevelsFromServer(){
+  const seq=++lvSeq;lvLoading=true;
+  pmFetch("api/levels").then(b=>{if(seq!==lvSeq)return;DATA.levels=b;lvLoadErr=""},e=>{if(seq===lvSeq)lvLoadErr=e.message})
+    .finally(()=>{if(seq!==lvSeq)return;lvLoading=false;if(route.view==="levels")renderPreservingDraft()});
+}
+// one write at a time, so an older answer never lands over a newer one; a load still in flight is dropped
+function lvWrite(body,msg){
+  if(lvBusy)return;
+  const key=document.activeElement?.dataset?.lvk;
+  const done=()=>{renderPreservingDraft();if(key)document.querySelector(`[data-lvk="${key}"]`)?.focus()};
+  lvBusy=true;lvSeq++;lvLoading=false;renderPreservingDraft();
+  pmPostTo("api/levels",body).then(b=>{DATA.levels=b.levels;toast(msg)}).catch(e=>toast("Not saved: "+e.message,false,true)).finally(()=>{lvBusy=false;done()});
+}
+const lvCapText=(k,v)=>k==="cap"?(v?v+" / day":"0 (paused)"):(v?v+" working":"0 (off)");
+function lvRow(lv,sc,e,ro){
+  const a=e.a,sub=Boolean(a.parent),note=a.note||(a.enforced===false?"not enforced yet":"");
+  let badge="";
+  if(a.locked)badge=`<span class="lvl-tag lock">Locked · Ask first</span>`;
+  else if(sc.type==="global"){
+    const parts=["product","project"].map(t=>[Object.values(lv.overrides[t+"s"]).filter(m=>m[a.id]).length,t]).filter(x=>x[0]).map(x=>x.join(" "));
+    if(parts.length)badge=`<span class="lvl-tag ovr" ${Tf("Products and projects with their own level for this action.")}>${parts.join(", ")} override</span>`;
+  }else badge=e.override?`<span class="lvl-tag ovr">Override</span><button type="button" class="linkbtn" data-lv-reset="${esc(a.id)}" data-lvk="reset:${esc(a.id)}" ${ro?"disabled":""}>Reset</button>`
+    :`<span class="lvl-tag inh" ${T("No level of its own here: it follows the wider scope.")}>Inherited (${esc(lvParent(lv,sc,a.id)[1])})</span>`;
+  const seg=Object.entries(LV_LBL).map(([k,l])=>`<button type="button" class="lvl-btn${a.locked?" locked-on":""}" role="radio" aria-checked="${e.level===k}" data-lvl="${k}" data-lv-set="${esc(a.id)}" data-lvk="set:${esc(a.id)}:${k}" ${ro||a.locked?"disabled":""} ${a.locked?T(a.lockWhy):""}>${l}</button>`).join("");
+  return `<div class="lvl-act-row${e.override?" is-ovr":""}${a.locked?" is-locked":""}${sub?" is-sub":""}" data-lv-row="${esc(a.id)}">
+    <div class="lvl-act-info"><div class="lvl-act-name-line"><span class="lvl-act-name" ${T(a.desc)}>${esc(a.name)}</span><span class="lvl-tag mono" ${T("Code check that reads this level.")}>${esc(a.hook)}</span>${note?`<span class="lvl-tag note" data-lv-note ${T(a.note?"This flow decides what runs. The level here does not replace it.":"No code check reads this level yet: changing it has no effect for now.")}>${esc(note)}</span>`:""}${badge}</div>
+      <div class="lvl-act-sub" ${T("What this action does.")}>${esc(a.desc)}${sub?` Never looser than ${esc(lv.actions.find(x=>x.id===a.parent)?.name||a.parent)}.`:""}</div>${a.locked?`<div class="lvl-lock-why">${esc(a.lockWhy)}</div>`:""}</div>
+    <div class="lvl-act-ctrl"><div class="lvl-seg" role="radiogroup" aria-label="${esc(a.name)} level${a.locked?" (locked)":""}">${seg}</div></div></div>`;
+}
+function lvCaps(lv,ro){
+  if(!lv.pm)return `<section class="lvl-caps-card" aria-label="PM throughput caps"><h2>PM throughput caps</h2><div class="lvl-err-code" ${T("Why the caps cannot be read.")}>${esc(lv.pmError||"No PM state to show.")}</div></section>`;
+  const {cap,busy,usedToday}=lv.pm;
+  const box=(k,v,name,foot,def)=>`<div class="lvl-cap-box"><div class="lvl-cap-top"><span class="nm">${name}</span><span class="lvl-cap-val${v?"":" off"}" id="lv-${k}-val" ${Tf(name+": the saved limit.")}>${lvCapText(k,v)}</span></div>
+    <div class="lvl-slider-row" ${T("Drag to set a limit from 0 to 30. It saves when you let go.")}><span class="mono fog">0</span><input class="lvl-slider" id="lv${k==="cap"?"Cap":"Busy"}" type="range" min="0" max="30" step="1" value="${v}" data-lv-cap="${k}" data-lvk="cap:${k}" aria-label="${name}" ${ro?"disabled":""}><span class="mono fog">30</span></div>
+    <div class="lvl-cap-foot"><span>${foot}</span><span class="mono" ${T("Value used when none is set.")}>Default ${def}</span></div></div>`;
+  return `<section class="lvl-caps-card" aria-label="PM throughput caps">
+    <div class="lvl-sec-h"><div><h2>PM throughput caps</h2><div class="fog" style="font-size:12px">One limit for every scope. Your own agent sends do not count.</div></div><span class="lvl-tag mono" ${Tf("Agents the PM sent on its own today, against the daily cap.")}>Today: ${usedToday} / ${cap}</span></div>
+    <div class="lvl-caps-grid">${box("cap",cap,"Agents per day","Above this limit, planned sends go to Held back.",3)}${box("busy",busy,"Busy target (agents kept working)",`Filled by <span class="mono">factory pm fill</span>, Now projects first.`,0)}</div>
+    ${cap>0&&busy>cap?`<div class="lvl-cap-warn" ${Tf("pm fill counts against the daily cap.")}>Busy target (${busy}) is higher than Agents per day (${cap}). <span class="mono">pm fill</span> stops sending once ${cap} agents are sent today.</div>`:""}</section>`;
+}
+const lvEmpty=(title,text)=>`<div class="lvl-empty-box"><h3>${title}</h3><p ${T(title+".")}>${text}</p></div>`;
+function lvDid(lv,sc,ro){
+  const seen=new Set();  // pm.undo takes the newest entry of a kind and target, so only that one gets the button
+  const rows=(lv.did||[]).map(e=>{const k=e.kind+":"+e.target,newest=!seen.has(k);seen.add(k);return {...e,newest}}).filter(e=>sc.type==="global"||e[sc.type]===sc.id);
+  const li=e=>{const ic=PM_IC[e.kind]||["agent","A"],where=[e.product&&lvName("product",e.product),e.project&&lvName("project",e.project)].filter(Boolean).join(" / ")||e.target;
+    return `<div class="lvl-log-li${e.undone?" undone":""}" data-lv-did="${esc(e.kind)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic ${ic[0]==="agent"?"":ic[0]}">${ic[1]}</div><div style="min-width:0">
+      <div class="lvl-log-title" ${T("What the PM did on its own.")}>${esc(pmPast(e))}</div><div class="lvl-log-meta" ${T("Where, and how long ago.")}><span class="mono">${esc(where)}</span><span>·</span><span>${e.at?ago(e.at)+" ago":"time unknown"}</span></div></div></div>
+      ${e.undone?`<span class="lvl-tag">Undone</span>`:e.newest?`<button class="btn sm" type="button" data-pm-did-undo="${esc(e.kind)}" data-t="${esc(e.target)}" ${ro||pmBusy.has("did:"+e.kind+":"+e.target)?"disabled":""}>Undo</button>`:""}</div>
+      <div class="lvl-log-why" ${T("Reason the PM chose this action.")}>Why: ${esc(e.why)}</div>${e.thread?`<div class="lvl-log-foot" ${T("T3 thread the agent was sent to.")}>Thread: ${esc(e.thread)}</div>`:""}</div>`};
+  return `<section aria-label="What agents did alone"><div class="lvl-sec-h"><h2>What agents did alone <span class="ct" ${Tf("PM actions in this scope that can still be undone or were.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px" ${T("The PM keeps an action undoable for 3 days.")}>Undo works for 3 days</span></div>
+    <div class="lvl-log-panel">${lv.pmError?lvEmpty("The log cannot be read",esc(lv.pmError)):rows.length?rows.map(li).join(""):lvEmpty("Nothing done alone yet","What the PM does on its own in this scope shows here with an Undo button.")}</div></section>`;
+}
+/* choices agents applied instead of waiting: open Inbox items, changed through the Inbox's own form */
+function lvDefaults(sc){
+  const rows=DATA.levers.filter(l=>l.applied&&(sc.type==="global"||(sc.type==="project"?l.project:proj(l.project)?.product)===sc.id));
+  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco;
+    return `<div class="lvl-log-li${changed?" changed":""}" data-lv-default="${esc(l.id)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic def">D</div><div style="min-width:0">
+      <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${changed?"Changed by owner":a?"Kept by owner":"Default kept"}</span></div></div></div>
+      <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
+      ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("Your note to the agent.")}>Your note: ${esc(a.note)}</div>`:""}
+      ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
+        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit">Save answer</button><span class="msg">${signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
+  return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>
+    <div class="lvl-log-panel">${rows.length?rows.map(li).join(""):lvEmpty("No default choices recorded","When an agent picks a reversible default instead of asking, it shows here with Change.")}</div></section>`;
+}
+function viewLevels(){
+  const lv=DATA.levels,err=lvLoadErr||(lv&&lv.error)||"";
+  const banner=err?`<div class="lvl-err-box" role="alert"><div class="lvl-err-title">Could not read the action levels</div><p class="lvl-err-desc">The controls are read-only, so an older view never overwrites newer rules.</p><div class="lvl-err-code" ${T("The error as reported.")}>${esc(err)}</div><button class="btn primary sm" type="button" data-lv-retry style="margin-top:8px">Retry</button></div>`:"";
+  if(!lv||!lv.actions)return banner||skelBox("Loading action levels");
+  const sc=lvCur(),ro=Boolean(err)||lvBusy,dis=ro?"disabled":"";
+  const effs=lv.actions.map(a=>lvEff(lv,sc,a)),count=k=>effs.filter(e=>e.level===k).length,ovr=effs.filter(e=>e.override).length;
+  const scopeText=sc.type==="global"?"Global default":(sc.type==="product"?"Product":"Project")+" · "+lvName(sc.type,sc.id);
+  const summary=`<div class="lvl-summary-strip"><div class="lvl-sum-card"><div><div class="k" ${T("Scope the counts are for.")}>Policy mix · ${esc(scopeText)}</div><div class="v" ${Tf("Actions at each level in this scope.")}>${count("allowed")} Allowed · ${count("ask")} Ask first · ${count("off")} Off</div><div class="subv" ${Tf("Locked actions stay at Ask first in every scope.")}>${effs.filter(e=>e.a.locked).length} actions locked at Ask first</div></div></div>
+    <div class="lvl-sum-card"><div><div class="k">PM daily cap and busy target</div>${lv.pm?`<div class="v" ${Tf("Agents sent today against the daily cap, and how many the PM keeps working.")}>${lv.pm.usedToday} / ${lv.pm.cap} agents today · ${lv.pm.busy} busy</div><div class="subv">${lv.pm.busy?"pm fill keeps agents working":"Background pm fill is off"}</div>`:`<div class="subv">Not readable</div>`}</div></div></div>`;
+  const ids=sc.type==="global"?[]:lvIds(sc.type);
+  const select=ids.length?`<select class="lvl-select-sm" id="lvScopeId" data-lvk="scope-id" aria-label="Select ${sc.type}">${ids.map(id=>`<option value="${esc(id)}" ${id===sc.id?"selected":""}>${esc(sc.type==="project"?lvName("product",proj(id).product)+" / "+lvName("project",id):lvName("product",id))}</option>`).join("")}</select>`:"";
+  const jumps=["product","project"].flatMap(t=>Object.entries(lv.overrides[t+"s"]).filter(([id])=>lvIds(t).includes(id)).map(([id,m])=>[t,id,Object.keys(m).length]));
+  const scopeBar=`<div class="lvl-scope-bar"><div class="lvl-scope-row"><span class="lvl-scope-lbl">Scope</span><div class="lvl-scope-seg" role="group" aria-label="Policy scope">${[["global","Global default"],["product","Product"],["project","Project"]].map(([k,l])=>`<button type="button" data-lv-scope="${k}" data-lvk="scope:${k}" aria-pressed="${sc.type===k}" ${k!=="global"&&!lvIds(k).length?"disabled":""}>${l}</button>`).join("")}</div>${select}
+    <div class="lvl-scope-meta">${sc.type==="global"?`<span class="fog" style="font-size:12px">Applies wherever a product or project has no override</span>`:`<span class="lvl-tag ${ovr?"ovr":"inh"}" ${Tf("Actions with their own level in this scope.")}>${ovr?ovr+(ovr===1?" override":" overrides"):"All inherited"}</span>${ovr?`<button type="button" class="linkbtn" data-lv-reset-all data-lvk="reset-all" ${dis}>Reset all to inherited</button>`:""}`}</div></div>
+    ${jumps.length?`<div class="lvl-scope-jumps"><span>Active overrides:</span>${jumps.map(([t,id,n])=>`<button type="button" class="lvl-jump-chip${sc.type===t&&sc.id===id?" active":""}" data-lv-jump="${t}" data-id="${esc(id)}" ${T("Show this scope and its overrides.")}>${esc(lvName(t,id))} (${n})</button>`).join("")}</div>`:""}</div>`;
+  const pills=[["all","All",effs.length],["allowed","Allowed",count("allowed")],["ask","Ask first",count("ask")],["off","Off",count("off")],...(sc.type==="global"?[]:[["overrides","Overrides",ovr]])];
+  const toolbar=`<div class="lvl-toolbar"><div class="lvl-filter-row">${pills.map(([k,l,c])=>`<button type="button" class="pill" data-lv-filter="${k}" data-lvk="filter:${k}" aria-current="${lvFilter===k}" ${T("Show these actions.")}>${l} <span class="ct">${c}</span></button>`).join("")}</div>
+    <div class="lvl-search-wrap"><input class="lvl-search-in" id="lvSearch" type="search" value="${esc(lvSearch)}" placeholder="Filter actions or hooks…" aria-label="Filter actions"></div></div>`;
+  const q=lvSearch.trim().toLowerCase();
+  const shown=effs.filter(e=>(lvFilter==="all"||(lvFilter==="overrides"?e.override:e.level===lvFilter))&&(!q||(e.a.name+" "+e.a.desc+" "+e.a.hook).toLowerCase().includes(q)));
+  const groups=lv.groups.map(g=>{const rows=shown.filter(e=>e.a.group===g.id);
+    return rows.length?`<section class="lvl-act-panel" data-lv-group="${esc(g.id)}" aria-label="${esc(g.title)}"><div class="lvl-act-head"><div class="lvl-act-head-l"><span class="lvl-act-dot" style="background:${LV_COLOR[g.id]||"var(--fog)"}"></span><span class="lvl-act-title">${esc(g.title)}</span><span class="lvl-act-desc" ${T("What this group covers.")}>${esc(g.desc)}</span></div><span class="lvl-tag mono" ${Tf("Actions shown in this group.")}>${rows.length}</span></div>${rows.map(e=>lvRow(lv,sc,e,ro)+(lv.internal||[]).filter(i=>i.parent===e.a.id).map(i=>lvRow(lv,sc,lvEff(lv,sc,i),ro)).join("")).join("")}</section>`:""}).join("");
+  return `<div class="lvl-view"><div class="lvl-page-head"><p class="lvl-lede"><b>Autonomy control in one place.</b> Allowed runs alone, Ask first waits in your Inbox, Off is skipped. Merges, the Now priority, production deploys, customer emails and money always ask first.</p></div>
+    ${banner}${summary}${scopeBar}${toolbar}
+    <div class="lvl-grp-stack">${groups||`<div class="lvl-act-panel">${lvEmpty("No matching actions","Clear the filter or the search.")}</div>`}</div>
+    ${lvCaps(lv,ro)}<div class="lvl-logs-grid">${lvDid(lv,sc,ro)}${lvDefaults(sc)}</div></div>`;
+}
+document.addEventListener("click",e=>{
+  if(route.view!=="levels")return;
+  let x;
+  if(x=e.target.closest("[data-lv-set]")){
+    const id=x.dataset.lvSet,lvl=x.dataset.lvl,lv=DATA.levels,sc=lvCur(),a=[...lv.actions,...(lv.internal||[])].find(a=>a.id===id);
+    if(!a||a.locked||lvEff(lv,sc,a).level===lvl)return;
+    // picking what the wider scope already gives drops the override instead of pinning a copy of it
+    const inherit=sc.type!=="global"&&lvParent(lv,sc,id)[0]===lvl,scope=sc.type==="global"?{}:{[sc.type]:sc.id};
+    lvWrite(inherit?{action:"reset",id,...scope}:{action:"set",id,level:lvl,...scope},`${a.name}: ${LV_LBL[lvl]}`);return;
+  }
+  if(x=e.target.closest("[data-lv-reset]")){const sc=lvCur();lvWrite({action:"reset",id:x.dataset.lvReset,[sc.type]:sc.id},"Back to the inherited level");return}
+  if(e.target.closest("[data-lv-reset-all]")){const sc=lvCur();lvWrite({action:"reset-all",[sc.type]:sc.id},"Every override of this scope is cleared");return}
+  if(x=e.target.closest("[data-lv-scope]")){lvSetScope(x.dataset.lvScope);renderPreservingDraft();return}
+  if(x=e.target.closest("[data-lv-jump]")){lvSetScope(x.dataset.lvJump,x.dataset.id);renderPreservingDraft();return}
+  if(x=e.target.closest("[data-lv-filter]")){lvFilter=x.dataset.lvFilter;renderPreservingDraft();return}
+  if(e.target.closest("[data-lv-retry]"))loadLevelsFromServer();
+});
+document.addEventListener("change",e=>{
+  if(e.target.id==="lvScopeId"){lvSetScope(lvCur().type,e.target.value);renderPreservingDraft();return}
+  const k=e.target.dataset?.lvCap;
+  if(k)lvWrite({action:"caps",[k]:+e.target.value},(k==="cap"?"Agents per day: ":"Busy target: ")+e.target.value);
+});
+document.addEventListener("input",e=>{
+  const k=e.target.dataset?.lvCap;
+  if(k){$(`#lv-${k}-val`).textContent=lvCapText(k,+e.target.value);return}
+  if(e.target.id!=="lvSearch")return;
+  const pos=e.target.selectionStart;lvSearch=e.target.value;renderPreservingDraft();
+  const n=$("#lvSearch");if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(_){}}
+});
+/* --- End Action levels --- */
 /* marked tabs: title, mark badge, one sentence of what the page will do */
 const STUB_WHAT={
  "projects/sprint/effort":"Dials agent effort per feature, from the per-project split the dispatcher already reads.",
@@ -8782,8 +9077,6 @@ const STUB_WHAT={
  "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
  "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it.",
  "settings/team":"Who is on the team, their accounts and what each may reach.",
- "settings/policies":"The rules the factory follows before it acts.",
- "settings/policies/levels":"Which actions need your approval, sorted by how much they can change.",
  "settings/policies/review":"How review lenses and models are picked for a pull request by its risk."};
 const STUB_INFO={
  "projects/sprint/effort":{terms:["effort dial","sprint board","sprint"],protoTerms:["effort dial"],why:"Adjust agents per project against your daily review capacity."},
@@ -8794,8 +9087,6 @@ const STUB_INFO={
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
  "settings/general/oss":{terms:["open source","oss"],protoTerms:["open source"],why:"Package a synthetic-data quickstart and secret-free setup export."},
  "settings/team":{terms:["team"],protoTerms:["team"],why:"Support multiple reviewers, per-project owners, and notification rules."},
- "settings/policies":{terms:["action levels","review routing","policies"],protoTerms:["policies"],why:"Enforce action approval rules and risk-based review routing in code."},
- "settings/policies/levels":{terms:["action levels","policies"],protoTerms:["action levels"],why:"Turn approval rules into explicit per-write checks."},
  "settings/policies/review":{terms:["review routing"],protoTerms:["review routing"],why:"Spend review effort where the risk is."}
 };
 function stubMatchText(hay,term){
@@ -9030,6 +9321,7 @@ const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 
  sliders:'<path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>'};
 Object.assign(ICON,ICON_NAV);
 const HOW_TO_READ={
+ "settings/policies/levels":"One level per agent action: Allowed runs alone, Ask first files an Inbox question, Off skips it. A product or project can override the global default; Reset removes the override. Locked rows cannot change. Below: the PM caps, what agents did alone (Undo) and the choices applied by default (Change).",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
  "projects/cards":"All projects for the selected product, sorted with items waiting on you and off-track projects first. The burn-up at the top sums scope (grey) and merged units (purple) across build projects, with weekly merged bars underneath. Click any card to open its drawer.",
@@ -9063,7 +9355,7 @@ const HOW_TO_READ={
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
  "agents/supervisor":"Supervisor heartbeat, findings raised when plans disagree with facts, job health, and host disk and memory usage. Live mode sends nudges and relaunches; Dry run only records what it would do.",
  "agents/pm/run":"Chat directly with the PM agent and review today's morning memo: gates needing you, undoable actions taken alone, items held back by the daily cap, and product stage counts.",
- "agents/pm/rules":"Which actions the PM agent may take alone (all reversible with Undo) and which always wait for you, plus the daily agent-launch cap.",
+ "agents/pm/rules":"What the PM agent may do alone is set on Settings > Policies > Action levels; this tab links there.",
  "agents/growth/today":"The growth agent's morning memo: decisions waiting on you, source warnings, and any reversible test it started within limits.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
  "agents/growth/steer":"Weights for the growth scoring formula (impact^a × confidence^b / effort^c), the 1.5× focus product, standing exclusion rules, and money tags that always require your approval.",
@@ -9183,6 +9475,7 @@ function render(){
     :route.view==="jobs"?viewJobs()
     :route.view==="uptime"?viewUptime()
     :route.view==="settings"?viewSettingsGeneral(route)
+    :route.view==="levels"?viewLevels()
     :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")
     :route.view==="skills"?viewSkills(effProd)
@@ -9228,6 +9521,7 @@ function render(){
   if(route.view==="pm")pmTalkScrolled();
   pmTalkSyncModal();
   if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
+  if(route.view==="levels"&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
   if(route.view==="automation"&&autoTab==="develop-queue"&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
@@ -9468,7 +9762,7 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}

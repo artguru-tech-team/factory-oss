@@ -693,6 +693,37 @@ class FeatureLevelsIntegrationTest(LevelsBase):
             fake_runner.launch.assert_called_once()
 
 
+class PageDataTest(LevelsBase):
+    def test_pm_caps_and_what_the_pm_did_alone_with_scope(self):
+        now = datetime.now(timezone.utc)
+        did = lambda kind, target, at, **kw: {"kind": kind, "target": target, "title": f"{kind} {target}", "why": "w", "at": store.iso(at), **kw}
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"cap": 6, "busy": 2},
+                                "sent": {"unit:p1": {"by": "pm", "at": store.iso(now)}, "relaunch:unit:p2": {"by": "pm", "at": store.iso(now)}},
+                                "runs": [{"at": store.iso(now - timedelta(days=9)), "did": [did("close", "p2", now - timedelta(days=9))]},
+                                         {"at": store.iso(now), "did": [did("unit", "p1", now, thread="T1"), did("relaunch", "p2", now),
+                                                                        did("roadmap", "acme-api", now), "junk"]}]})
+        d = levels.data()
+        self.assertEqual(d["pm"], {"cap": 6, "busy": 2, "usedToday": 2})
+        self.assertEqual([(e["kind"], e["product"], e["project"]) for e in d["did"]],
+                         [("roadmap", "acme-api", None), ("relaunch", "acme-api", "p2"), ("unit", "acme-web", "p1")],
+                         "newest first, past the undo window dropped")
+        self.assertIsNone(d["pmError"])
+
+    def test_unreadable_pm_state_says_so_and_keeps_the_levels(self):
+        self.assertEqual(run_cli("levels", "set", "open-pr", "ask")[0], 0)  # the policy is migrated and stored
+        store.write_text("pm.json", "{not json")
+        d = levels.data()
+        self.assertEqual((d["pm"], d["did"], d["error"]), (None, [], None))
+        self.assertIn("pm.json", d["pmError"])
+        self.assertEqual(d["global"]["open-pr"], "ask")
+
+    def test_unreadable_pm_state_before_the_migration_is_an_error_not_defaults(self):
+        store.write_text("pm.json", "{not json")
+        d = levels.data()
+        self.assertIn("pm.json", d["error"])
+        self.assertEqual(set(d["global"].values()), {"ask"}, "an unreadable policy never shows as allowed")
+
+
 class CliAndBuildLevelsTest(LevelsBase):
     def test_cli_levels_and_pm_auto(self):
         code, data, err = run_cli("levels", "list")
