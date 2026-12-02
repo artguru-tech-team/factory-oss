@@ -3659,7 +3659,7 @@ function prUseBackendTotals() {
   const pc = DATA.prCosts;
   return prCostState.period === "30d" && prCostState.dedupeClosedByPr && !prHasActiveFilter() && Boolean(pc?.summary?.truncated);
 }
-function prTotalsFromBackend(s, unknownIssues = 0) {
+function prTotalsFromBackend(s) {
   const tk = s?.tokens || {};
   const input = tk.in || 0, output = tk.out || 0, cacheWrite = tk.cache_write || 0, cacheRead = tk.cache || 0;
   const promptDenom = input + cacheRead + cacheWrite;
@@ -3678,7 +3678,7 @@ function prTotalsFromBackend(s, unknownIssues = 0) {
     costedPrs: s?.costedPrCount || 0,
     partialPrs: s?.partialPrCount || 0,
     unknownPrs: s?.unknownPrCount || 0,
-    unknownIssues: s?.unknownIssueCount ?? unknownIssues,
+    unknownIssues: s?.unknownIssueCount || 0,
     issues: s?.issueCount || 0,
     dedupedIssues: s?.rolledUpIssueCount || 0,
     avgPr: s?.avgUsd ?? null
@@ -3870,9 +3870,8 @@ function renderPrModelsCell(it) {
 function renderPrTable(list) {
   const sorted = prSortItems(list);
   const visiblePrKeys = new Set(sorted.filter(x => x.kind === "pr").map(x => `${String(x.repo || "").toLowerCase()}#${x.number}`));
-  const sliceTotals = prComputeTotals(sorted);
   const useBackend = prUseBackendTotals();
-  const t = useBackend ? prTotalsFromBackend(DATA.prCosts?.summary || {}, sliceTotals.unknownIssues) : sliceTotals;
+  const t = useBackend ? prTotalsFromBackend(DATA.prCosts?.summary || {}) : prComputeTotals(sorted);
   const trunc = Boolean(DATA.prCosts?.summary?.truncated && prCostState.period === "30d");
   if (!sorted.length) {
     return `<div class="box"><p class="fog" style="margin:0;font-size:13px">No items match the current filter. <button type="button" class="linkbtn" id="prCostResetFilters">Reset filters</button></p></div>`;
