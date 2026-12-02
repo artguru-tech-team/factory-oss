@@ -75,7 +75,7 @@ try {
   check(await noteOf("send-agent") === "", "an enforced action has no note");
   check(await page.locator("#main .stub-card").count() === 0, "the Planned stub is gone");
   check(await page.locator('[data-gtab="policies"] .mk').count() === 0 && await page.locator('[data-gsub="levels"] .mk').count() === 0, "Policies and Action levels carry no mark");
-  check(await page.locator('[data-gsub="review"] .mk').count() === 1, "Review routing stays marked");
+  check(await page.locator('[data-gsub="review"] .mk').count() === 0, "Review routing carries no mark");
 
   // Earned autonomy at 1280px: summary card, 30d track record, upgrade banner, alerts filter, accept click
   const earnCard = page.locator("[data-lv-earn-summary]");
