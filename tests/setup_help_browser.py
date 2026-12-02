@@ -65,7 +65,7 @@ def seed_t3_db(db_path):
         con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
                     (tid, pid, title, updated, updated, None, None, json.dumps({"model": model})))
         con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
-                    (tid, f"run-{tid}", status, updated, updated,
+                    (tid, f"run-{tid}", status, ago(days=3), updated,
                      json.dumps({"modelSelection": {"model": model}, **({"error": err} if err else {})}), inst))
         con.execute("insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
                     (tid, model, "claudeAgent", updated))

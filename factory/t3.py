@@ -578,8 +578,10 @@ def thread_attribution_map(con, products, projects):
             # Native subagents share their parent's process/session; prefer the non-subagent parent on collision.
             if nid not in native or (role_of(native[nid])[0] == "3" and role_of(tid)[0] != "3"):
                 native[nid] = tid
-            if isinstance(inst, str) and inst:
-                native_account.setdefault(nid, inst)
+                if isinstance(inst, str) and inst:
+                    native_account[nid] = inst
+            elif nid not in native_account and isinstance(inst, str) and inst:
+                native_account[nid] = inst
 
     raw_runs = {}
     for tid, req_at, comp_at, inst in con.execute(
@@ -656,7 +658,6 @@ def thread_attribution_map(con, products, projects):
             "via": via,
             "product": product,
             "project": project,
-            "product": product,
             "branch": payload.get("branch") or "",
             "task": t.get("title") or "",
             "account": direct_acct or None,

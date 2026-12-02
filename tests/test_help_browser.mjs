@@ -313,9 +313,11 @@ try {
     if (await page.locator('[data-budget-account="acct-cap"] [data-budget-edit]').count() > 0) {
       await page.click('[data-budget-account="acct-cap"] [data-budget-edit]');
       await waitStable(page);
+      const beforeNegErr = errors.length;
       await page.fill("#bgt-amt", "-5");
       await page.click('[data-budget-account="acct-cap"] [type="submit"]');
       await waitStable(page);
+      while (errors.length > beforeNegErr && /status of 400/.test(errors[errors.length - 1])) errors.pop();
       const bgtErr = await page.locator('[data-budget-account="acct-cap"] .budget-err').textContent();
       check(Boolean(bgtErr && bgtErr.includes(">= 0")), `budget Change shows error on failure (${bgtErr})`);
       await page.fill("#bgt-amt", "250");
