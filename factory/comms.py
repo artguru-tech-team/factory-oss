@@ -1,6 +1,7 @@
 """Release comms: changelog generation, due jobs, truth validation, approval routing, and send recording."""
 import copy
 import re
+import sys
 from datetime import date, datetime, timedelta, timezone
 
 from . import queue, release, sources, store
@@ -10,6 +11,7 @@ COMMS_REL = "comms.json"
 
 DEFAULT_COMMS = {
     "changelogs": {},
+    "changelog_failures": {},
     "jobs": {},
     "since": {},
     "deferred": {},
@@ -85,6 +87,7 @@ def pr_facts(repo: str, numbers: list[int]) -> dict[int, dict]:
     title
     body
     url
+    mergedAt
     author {{
       login
       __typename
@@ -146,10 +149,47 @@ def pr_facts(repo: str, numbers: list[int]) -> dict[int, dict]:
             "body": pr_data.get("body") or "",
             "labels": labels,
             "url": pr_data.get("url") or "",
+            "mergedAt": pr_data.get("mergedAt") or "",
             "author": author_login,
             "is_bot": is_bot,
         }
     return out
+
+
+_LEADING_TAGS_RE = re.compile(r"^(?:\[[^\]]+\]\s*)+")
+_CONV_PREFIX_RE = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*(?:\([^)]*\))?!?\s*:\s*")
+_TRAILING_TAG_RE = re.compile(
+    r"\s*\((?:(?:refs?\s+|[\w.-]+)?#\d+|FEAT-\d+[^)]*|(?:Phase\s+\d+(?:\s*,\s*|\s+|$))?(?:Unit\s+[\d./&\s]+|U\d+[a-z]?|P\d+(?:\.\d+)?))\)\s*$",
+    re.IGNORECASE,
+)
+
+
+def clean_pr_title(title: str) -> str:
+    """Strip tool tags, conventional prefixes, and trailing PR/unit/feature tags for fallback display."""
+    t = _LEADING_TAGS_RE.sub("", (title or "").strip()).strip()
+    t = _CONV_PREFIX_RE.sub("", t).strip()
+    t = _LEADING_TAGS_RE.sub("", t).strip()
+    while True:
+        nxt = _TRAILING_TAG_RE.sub("", t).strip()
+        if nxt == t:
+            break
+        t = nxt
+    return (t[0].upper() + t[1:]) if t else ""
+
+
+def display_group(product: str, item: dict, rel_data: dict | None = None) -> str:
+    """Group for Changelog display: comms products keep a stored group; others and unsynced/coming items map PR title prefix."""
+    if item.get("unreadable") or item.get("reason") == "PR could not be read":
+        return "internal"
+    stored_group = item.get("group")
+    if stored_group and comms_cfg(product, rel_data) is not None:
+        return stored_group
+    title = _LEADING_TAGS_RE.sub("", (item.get("title") or "").strip()).strip()
+    m = re.match(r"^([a-zA-Z0-9_-]+)(?:\([^)]*\))?!?\s*:", title)
+    prefix = m.group(1).lower() if m else None
+    if prefix in INTERNAL_PREFIXES:
+        return "internal"
+    return {"feat": "new", "fix": "fixed"}.get(prefix, "improved")
 
 
 def classify(product: str, fact: dict) -> dict:
@@ -239,11 +279,47 @@ def changelog_markdown(entry_data: dict, titles: bool = False) -> str:
     return "\n".join(md_lines)
 
 
+_PR_URL_REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/\d+$", re.IGNORECASE)
+
+
+def _moved_products(products: dict, journal: list, changelogs_map: dict) -> set[str]:
+    """Products whose journal or stored changelogs reference a repo other than their current repo."""
+    seen: dict[str, set[str]] = {}
+    for e in (journal if isinstance(journal, list) else []):
+        if isinstance(e, dict) and isinstance(e.get("product"), str) and isinstance(e.get("repo"), str) and e["repo"]:
+            seen.setdefault(e["product"], set()).add(e["repo"].lower())
+    for cl in (changelogs_map.values() if isinstance(changelogs_map, dict) else []):
+        if not isinstance(cl, dict) or not isinstance(cl.get("product"), str):
+            continue
+        p = cl["product"]
+        if isinstance(cl.get("repo"), str) and cl["repo"]:
+            seen.setdefault(p, set()).add(cl["repo"].lower())
+        for it in (cl.get("items") if isinstance(cl.get("items"), list) else []):
+            if not isinstance(it, dict):
+                continue
+            r = it.get("repo") if isinstance(it.get("repo"), str) else ""
+            if not r and isinstance(it.get("url"), str):
+                m = _PR_URL_REPO_RE.match(it["url"].strip())
+                r = m.group(1) if m else ""
+            if r:
+                seen.setdefault(p, set()).add(r.lower())
+    moved: set[str] = set()
+    for p, repos in seen.items():
+        cfg = products.get(p) if isinstance(products, dict) else None
+        cur = (cfg.get("repo") or "").lower() if isinstance(cfg, dict) and isinstance(cfg.get("repo"), str) else ""
+        if repos - ({cur} if cur else set()):
+            moved.add(p)
+    return moved
+
+
 def changelog(product: str, at: str | None = None, titles: bool = False, refresh: bool = False) -> tuple[dict, str]:
     """Generate or retrieve stored changelog for latest (or specified at) shipped release."""
     rel_data = release.release()
     journal = rel_data.get("journal", [])
-    shipped_events = [e for e in journal if e.get("product") == product and e.get("event") == "shipped"]
+    shipped_events = [
+        e for e in journal
+        if isinstance(e, dict) and e.get("product") == product and e.get("event") == "shipped"
+    ]
     if not shipped_events:
         raise FactoryError(f"no shipped release found for {product}")
 
@@ -262,7 +338,11 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
 
     same_day_events = []
     for e in shipped_events:
-        e_dt = release._parse_utc(e["at"]).astimezone(release.TUNIS)
+        e_at = e.get("at")
+        e_parsed = release._try_parse_utc(e_at) if isinstance(e_at, str) else None
+        if e_parsed is None:
+            continue
+        e_dt = e_parsed.astimezone(release.TUNIS)
         if e_dt.date() == entry_tunis_date:
             same_day_events.append((e_dt, e))
     same_day_events.sort(key=lambda x: x[0])
@@ -272,7 +352,8 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
 
     with store.lock():
         c_data = comms()
-        stored = c_data.get("changelogs", {}).get(f"{product}@{entry_at}")
+        changelogs_map = c_data.get("changelogs", {})
+        stored = changelogs_map.get(f"{product}@{entry_at}")
 
     if stored and not refresh:
         entry_data = stored
@@ -283,8 +364,16 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
                 if it.get("n") is not None and it.get("copy"):
                     existing_copies[it["n"]] = it["copy"]
 
-        repo = rel_data.get("products", {}).get(product, {}).get("repo", "")
-        prs = entry.get("prs") or []
+        entry_repo = entry.get("repo") if isinstance(entry.get("repo"), str) else ""
+        stored_repo = stored.get("repo") if isinstance(stored, dict) and isinstance(stored.get("repo"), str) else ""
+        if entry_repo or stored_repo:
+            repo = entry_repo or stored_repo
+        elif product in _moved_products(rel_data.get("products", {}), journal, changelogs_map):
+            repo = ""
+        else:
+            repo = rel_data.get("products", {}).get(product, {}).get("repo", "")
+        raw_prs = entry.get("prs")
+        prs = [n for n in raw_prs if type(n) is int and n > 0] if isinstance(raw_prs, list) else []
         facts = pr_facts(repo, prs) if (repo and prs) else {}
 
         items = []
@@ -305,6 +394,12 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
                 "reason": c["reason"],
                 "body": fact.get("body") or "",
             }
+            if repo:
+                item_data["repo"] = repo
+            if fact.get("mergedAt"):
+                item_data["mergedAt"] = fact["mergedAt"]
+            if fact.get("unreadable"):
+                item_data["unreadable"] = True
             if n in existing_copies:
                 item_data["copy"] = existing_copies[n]
             items.append(item_data)
@@ -313,6 +408,7 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
             "product": product,
             "at": entry_at,
             "sha": entry.get("sha", ""),
+            "repo": repo,
             "label": label,
             "items": items,
         }
@@ -1160,6 +1256,93 @@ def relay_off(rel_data: dict, product: str) -> str | None:
     return None
 
 
+DEFAULT_SYNC_CAP = 10
+
+
+def sync_changelogs(
+    now: datetime | None = None,
+    rel_data: dict | None = None,
+    max_calls: int = DEFAULT_SYNC_CAP,
+) -> dict:
+    """Store missing changelog entries for all released products (newest first, capped GitHub calls).
+
+    Never sets `since`, never creates comms jobs, and keeps non-comms products internal (`user: false`).
+    """
+    now_utc = release._now_utc(now)
+    rel = release.release() if rel_data is None else rel_data
+    products = rel.get("products") if isinstance(rel.get("products"), dict) else {}
+    journal = rel.get("journal") if isinstance(rel.get("journal"), list) else []
+
+    with store.lock():
+        c_data = comms()
+        changelogs_map = c_data.get("changelogs", {})
+        existing = set(changelogs_map.keys())
+        failures = copy.deepcopy(c_data.get("changelog_failures", {}))
+
+    moved_prods = _moved_products(products, journal, changelogs_map)
+    stored: list[str] = []
+    errors: dict[str, str] = {}
+    new_failures: dict[str, dict] = {}
+    cleared_failures: list[str] = []
+    calls = 0
+
+    for e in reversed(journal):
+        if not isinstance(e, dict) or e.get("event") != "shipped":
+            continue
+        prod = e.get("product")
+        at = e.get("at")
+        if not isinstance(prod, str) or prod not in products or not isinstance(at, str) or not at:
+            continue
+        at_dt = release._try_parse_utc(at)
+        if at_dt is None or at_dt > now_utc:
+            continue
+        key = f"{prod}@{at}"
+        if key in existing:
+            continue
+        fail_info = failures.get(key)
+        if isinstance(fail_info, dict) and isinstance(fail_info.get("next_try"), str):
+            next_dt = release._try_parse_utc(fail_info["next_try"])
+            if next_dt is not None and now_utc < next_dt:
+                continue
+        e_repo = e.get("repo") if isinstance(e.get("repo"), str) else ""
+        if not e_repo and prod in moved_prods:
+            continue
+        prod_cfg = products.get(prod) if isinstance(products.get(prod), dict) else {}
+        prod_repo = prod_cfg.get("repo", "") if isinstance(prod_cfg.get("repo"), str) else ""
+        repo = e_repo or prod_repo
+        raw_prs = e.get("prs")
+        prs = [n for n in raw_prs if type(n) is int and n > 0] if isinstance(raw_prs, list) else []
+        needs_gh = bool(prs and repo)
+        if needs_gh and calls >= max_calls:
+            break
+        if needs_gh:
+            calls += 1
+        try:
+            changelog(prod, at=at)
+            existing.add(key)
+            stored.append(key)
+            if key in failures:
+                cleared_failures.append(key)
+        except Exception as err:
+            errors[key] = str(err)
+            prev = failures.get(key)
+            prev_cnt = prev.get("count", 0) if isinstance(prev, dict) and type(prev.get("count")) is int and prev["count"] > 0 else 0
+            cnt = prev_cnt + 1
+            delay_h = min(24, 1 << (cnt - 1))
+            new_failures[key] = {"count": cnt, "next_try": store.iso(now_utc + timedelta(hours=delay_h))}
+
+    if new_failures or cleared_failures:
+        with store.lock():
+            c_data = comms()
+            cf = c_data.setdefault("changelog_failures", {})
+            for k in cleared_failures:
+                cf.pop(k, None)
+            cf.update(new_failures)
+            save_comms(c_data)
+
+    return {"stored": stored, "calls": calls, "errors": errors}
+
+
 def relay(now: datetime | None = None) -> dict:
     """Relay due comms jobs to release threads for live, configured products (deduped per Tunis day)."""
     from . import relay as relay_mod
@@ -1259,4 +1442,8 @@ def relay(now: datetime | None = None) -> dict:
 
         out[product] = {"relayed": [j["id"] for j in jobs_to_relay], "skipped": None, "error": None}
 
+    try:
+        sync_changelogs(now=now_utc, rel_data=rel_data)
+    except Exception as err:  # changelog storage must never fail a relay run
+        print(f"comms.relay: changelog sync failed: {err}", file=sys.stderr)
     return out

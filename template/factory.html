@@ -2232,6 +2232,120 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .lvl-act-row.is-sub{padding-left:32px;border-left:2px solid var(--smoke)}
 .lvl-tag.note{color:var(--fog);font-style:italic}
 /* --- End Action levels --- */
+
+/* --- Changelog & Home Strip --- */
+.cnt.lime{background:var(--lime);color:var(--void);font-weight:600}
+.badge.new{color:#7ee094;background:rgba(39,166,68,.14)}
+.badge.fixed{color:#a5b4fc;background:rgba(99,102,241,.16)}
+.badge.improved{color:#6fe0ee;background:rgba(2,184,204,.14)}
+.badge.internal{color:var(--fog);background:var(--wash)}
+.badge.big{color:var(--lime);background:rgba(228,242,34,.12)}
+.badge.rb{color:#fca5a5;background:rgba(235,87,87,.16)}
+.badge.live{color:#86efac;background:rgba(39,166,68,.18)}
+.badge.warn{color:#f6bd8a;background:rgba(242,153,74,.14)}
+.cl-pulse{width:7px;height:7px;border-radius:50%;background:var(--green);position:relative;display:inline-block;flex:none}
+.cl-pulse::after{content:"";position:absolute;inset:-3px;border-radius:50%;border:1.5px solid var(--green);opacity:.7;animation:clPulseRing 1.6s ease-out infinite}
+@keyframes clPulseRing{0%{transform:scale(.8);opacity:.85}100%{transform:scale(1.9);opacity:0}}
+.cl .pdot,.wn-strip .pdot,#costDrawer.cl-dw .pdot{width:8px;height:8px;border-radius:50%;flex:none;display:inline-block}
+.cl{max-width:1160px}
+.cl .unread-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0 0;padding:10px 14px;border-radius:10px;background:rgba(228,242,34,.055);box-shadow:inset 0 0 0 1px rgba(228,242,34,.28);font-size:12.5px;color:var(--mist)}
+.cl .unread-bar b{color:var(--paper);font-weight:510}
+.cl .unread-bar .right{margin-left:auto;display:flex;gap:8px;align-items:center}
+.status-panel{margin:14px 0 0;background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden}
+.status-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:var(--obsidian);border-bottom:.5px solid var(--graphite);font-size:12px;color:var(--fog)}
+.status-head b{color:var(--paper);font-weight:510;font-size:13px}
+.st-row{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border-top:.5px solid var(--graphite);font-size:13px;line-height:1.45}
+.st-row:first-of-type{border-top:0}
+.st-row.is-live{background:linear-gradient(90deg,rgba(39,166,68,.08),transparent 60%)}
+.st-row.is-rb{background:linear-gradient(90deg,rgba(235,87,87,.07),transparent 60%)}
+.st-prod{display:inline-flex;align-items:center;gap:7px;min-width:124px;flex:none;font-weight:510;color:var(--paper);background:none;border:0;padding:0;cursor:pointer;text-align:left}
+.st-prod:hover{color:var(--lime)}
+.st-txt{flex:1;min-width:0;color:var(--mist)}
+.st-wait{background:none;border:0;padding:0;color:var(--fog);font-size:12.5px;cursor:pointer;text-decoration:underline;text-underline-offset:3px}
+.st-wait:hover{color:var(--paper)}
+@media (max-width:680px){.st-row{flex-direction:column;gap:4px}.st-prod{min-width:0}}
+.cl-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+.chips-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cl-toolbar .pill .ct{opacity:.72}
+.cl-toolbar .pill[aria-current=true] .ct{opacity:.85}
+.cl .srch-wrap{flex:1 1 210px;max-width:280px;margin-left:auto}
+@media (max-width:760px){.cl .srch-wrap{margin-left:0;max-width:none;flex:1 1 100%}}
+.range-box{margin:8px 0 12px;padding:12px 14px;border-radius:10px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--smoke);display:grid;gap:10px}
+.range-row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;font-size:12px;color:var(--fog)}
+.range-row label{display:inline-flex;align-items:center;gap:6px}
+.range-in{height:28px;padding:0 8px;border-radius:6px;border:1px solid var(--graphite);background:var(--void);color:var(--paper);font-size:12px;font-family:var(--mono)}
+.range-pre{margin:0;padding:10px 12px;border-radius:8px;background:var(--void);border:1px solid var(--graphite);font:12px/1.5 var(--mono);color:var(--mist);max-height:180px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.cl-seg{display:inline-flex;align-items:center;gap:4px;padding:3px;border-radius:8px;background:var(--obsidian);border:1px solid var(--graphite)}
+.cl-seg-btn{height:22px;padding:0 7px;border-radius:5px;border:0;background:transparent;color:var(--fog);font-size:11px;cursor:pointer;white-space:nowrap}
+.cl-seg-btn:hover{color:var(--paper)}
+.cl-seg-btn[aria-pressed=true]{background:var(--wash);color:var(--paper);font-weight:510}
+.day-grp{margin-top:20px}
+.day-h{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:12px;font-weight:510;color:var(--fog);text-transform:uppercase;letter-spacing:.04em}
+.day-h .ct{font-family:var(--mono);color:var(--ash);text-transform:none;letter-spacing:0}
+.rel-stack{display:grid;gap:10px}
+.cl-card{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden;transition:box-shadow .12s}
+.cl-card.is-unread{box-shadow:inset 3px 0 0 var(--lime),inset 0 0 0 1px var(--graphite)}
+.cl-card.is-rb{box-shadow:inset 3px 0 0 var(--red),inset 0 0 0 1px rgba(235,87,87,.35)}
+.cl-card.is-live{box-shadow:inset 3px 0 0 var(--green),inset 0 0 0 1px rgba(39,166,68,.38)}
+.cl-card-h{display:flex;align-items:center;gap:8px 10px;padding:10px 14px;background:var(--obsidian);border-bottom:.5px solid var(--graphite);flex-wrap:wrap}
+.cl-prod{display:inline-flex;align-items:center;gap:7px;font-weight:510;font-size:13.5px;color:var(--paper)}
+.cl-time{font:11.5px var(--mono);color:var(--fog)}
+.cl-count{font:11.5px var(--mono);color:var(--ash)}
+.cl-card-acts{margin-left:auto;display:flex;align-items:center;gap:6px}
+.cl-note{padding:8px 14px;font-size:12px;color:var(--fog);background:var(--wash2);border-bottom:.5px solid var(--graphite);display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.cl-note.rb{background:rgba(235,87,87,.07);color:#f5b4b4}
+.cl-note.err{background:rgba(242,153,74,.08);color:#f6bd8a}
+.cl-note a{color:inherit;text-decoration:underline;text-underline-offset:3px}
+.cl-list{display:grid}
+.cl-item{display:flex;align-items:flex-start;gap:10px;width:100%;padding:10px 14px;background:none;border:0;border-top:.5px solid var(--graphite);text-align:left;cursor:pointer;transition:background .1s}
+.cl-item:first-child{border-top:0}
+.cl-item:hover{background:var(--wash2)}
+.cl-item.is-big{background:linear-gradient(90deg,rgba(228,242,34,.045),transparent 55%)}
+.cl-item.is-big:hover{background:linear-gradient(90deg,rgba(228,242,34,.08),transparent 60%)}
+.cl-lbl{flex:none;margin-top:1px}
+.cl-body{flex:1;min-width:0}
+.cl-sent{font-size:13.5px;line-height:1.45;color:var(--bone);overflow-wrap:anywhere}
+.cl-item.is-big .cl-sent{color:var(--paper);font-weight:500}
+.cl-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:3px;font-size:11px;color:var(--ash)}
+.draft-tag{font:10.5px var(--mono);color:var(--fog);border:1px solid var(--graphite);border-radius:4px;padding:0 5px;height:17px;display:inline-flex;align-items:center}
+.cl-chev{flex:none;color:var(--ash);margin-top:3px}
+.cl-item:hover .cl-chev{color:var(--mist)}
+.cl-fold{display:flex;align-items:center;gap:7px;width:100%;padding:8px 14px;background:var(--wash2);border:0;border-top:.5px solid var(--graphite);color:var(--fog);font-size:12px;cursor:pointer;text-align:left}
+.cl-fold:hover{background:var(--wash);color:var(--mist)}
+.cl-internal-wrap{border-top:.5px solid var(--graphite);background:rgba(0,0,0,.18)}
+.cn-stack{display:grid;gap:14px;margin-top:12px}
+.cn-why{padding:10px 14px;font-size:12.5px;line-height:1.5;color:var(--mist);background:rgba(242,153,74,.06);border-bottom:.5px solid var(--graphite);display:flex;align-items:flex-start;gap:8px}
+.cn-why.ok{background:rgba(39,166,68,.06);color:var(--fog)}
+.wn-strip{margin:14px 0 16px;background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);overflow:hidden}
+.wn-head{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--obsidian);border-bottom:.5px solid var(--graphite);flex-wrap:wrap}
+.wn-head h2{margin:0;font-size:13px;color:var(--paper)}
+.wn-head .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+.wn-grid{display:grid;grid-template-columns:1fr;gap:0}
+@media (min-width:860px){.wn-grid{grid-template-columns:1.1fr 1fr}}
+.wn-col{padding:10px 14px}
+.wn-col + .wn-col{border-top:.5px solid var(--graphite)}
+@media (min-width:860px){.wn-col + .wn-col{border-top:0;border-left:.5px solid var(--graphite)}}
+.wn-subh{font-size:11px;font-weight:510;text-transform:uppercase;letter-spacing:.04em;color:var(--ash);margin:0 0 8px}
+.wn-prod-line{display:flex;align-items:baseline;gap:8px;padding:4px 0;font-size:12.5px;line-height:1.4}
+.wn-pick{display:flex;align-items:flex-start;gap:8px;width:100%;padding:6px 8px;margin:0 -8px;border-radius:6px;background:none;border:0;text-align:left;cursor:pointer;font-size:12.5px;color:var(--mist)}
+.wn-pick:hover{background:var(--wash)}
+#costDrawer.cl-dw{width:min(540px,calc(100vw - 260px))}
+#costDrawer.cl-dw .dw-body{padding:18px 20px 28px}
+#costDrawer.cl-dw .dw-slide{display:grid;gap:16px;align-content:start}
+#costDrawer.cl-dw .dw-sent{font-size:17px;font-weight:510;color:var(--paper);line-height:1.4;margin:0}
+#costDrawer.cl-dw .dw-fr{padding:9px 12px;border-radius:8px;background:var(--carbon);border:1px solid var(--graphite);font-size:12.5px;color:var(--fog);line-height:1.45}
+#costDrawer.cl-dw .dw-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#costDrawer.cl-dw .dw-kv{background:var(--carbon);border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);padding:10px 12px}
+#costDrawer.cl-dw .dw-kv .k{font-size:11px;color:var(--ash);margin-bottom:3px}
+#costDrawer.cl-dw .dw-kv .v{font-size:12.5px;color:var(--paper);overflow-wrap:anywhere}
+#costDrawer.cl-dw .dw-pr{background:var(--carbon);border-radius:10px;box-shadow:inset 0 0 0 1px var(--graphite);padding:12px 14px;display:grid;gap:6px}
+#costDrawer.cl-dw .dw-pr-link{display:inline-flex;align-items:center;gap:6px;font:12.5px var(--mono);color:var(--lime)}
+#costDrawer.cl-dw .dw-pr-link:hover{text-decoration:underline}
+@media (max-width:720px){
+  #costDrawer.cl-dw{width:100vw;max-width:100vw;height:88dvh}
+  #costDrawer.cl-dw .dw-body{padding:14px 16px 32px}
+  #costDrawer.cl-dw .dw-grid{grid-template-columns:1fr}
+}
 </style>
 </head>
 <body>
@@ -4468,7 +4582,11 @@ function paintCostDrawer(it, idx, totalLen) {
 }
 function closeCostDrawer() {
   const dlg = $("#costDrawer");
-  if (dlg && dlg.open) dlg.close();
+  if (dlg) {
+    dlg.classList.remove("cl-dw");
+    if (dlg.open) dlg.close();
+  }
+  clState.drawerKey = null;
   if (prCostState.selectedId) {
     prCostState.selectedId = null;
     render();
@@ -4477,6 +4595,15 @@ function closeCostDrawer() {
 function syncCostDrawer() {
   const dlg = $("#costDrawer");
   if (!dlg) return;
+  const inClView = (route.view === "automation" && autoTab === "changelog") || route.view === "waiting";
+  if (inClView && clState.drawerKey) {
+    const idx = clState.drawerList.findIndex(x => x.key === clState.drawerKey);
+    if (idx < 0) { dlg.classList.remove("cl-dw"); if (dlg.open) dlg.close(); clState.drawerKey = null; return; }
+    dlg.classList.add("cl-dw");
+    paintClDrawer(clState.drawerList[idx], idx, clState.drawerList.length);
+    return;
+  }
+  dlg.classList.remove("cl-dw");
   const inCostView = route.view === "tokens" && (route.tab === "cost" || route.sec === "by-pr");
   if (!inCostView || !prCostState.selectedId) {
     if (dlg.open) dlg.close();
@@ -4494,6 +4621,7 @@ function syncCostDrawer() {
   paintCostDrawer(it, idx, sorted.length);
 }
 function stepCostDrawer(delta) {
+  if (clState.drawerKey) { stepClDrawer(delta); return; }
   const sorted = prCurrentSortedList();
   const idx = sorted.findIndex(x => x.id === prCostState.selectedId);
   if (idx >= 0 && sorted[idx + delta]) openCostDrawer(sorted[idx + delta].id);
@@ -5005,8 +5133,857 @@ const apStateOf=thread=>{const a=(DATA.agents||[]).find(x=>x.thread===thread)||(
 const apEveryOpts=(sel,withOff)=>(withOff?`<option value="0" ${sel===0?"selected":""}>Off</option>`:"")+AP_EVERY.map(h=>`<option value="${h}" ${h===sel?"selected":""}>Every ${h} hour${h>1?"s":""}</option>`).join("");
 const apPlural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
 
+/* --- Changelog & Home What's New --- */
+const CL_SEEN_KEY = "fac_changelog_last_seen_v1";
+const CL_GROUP = { new: ["New", "new"], fixed: ["Fixed", "fixed"], improved: ["Improved", "improved"], internal: ["Internal", "internal"] };
+const CL_FMT_DAY = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Tunis", year: "numeric", month: "2-digit", day: "2-digit" });
+const CL_FMT_HM = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Tunis", hour: "2-digit", minute: "2-digit", hour12: false });
+const CL_FMT_DAY_LBL = new Intl.DateTimeFormat("en-GB", { timeZone: "Africa/Tunis", weekday: "short", day: "numeric", month: "short" });
+const clState = { prod: "all", search: "", unreadOnly: false, rangeOpen: false, from: "", to: "", fmt: "telegram", openInt: {}, drawerKey: null, drawerList: [] };
+let clData = null, clLoaded = false, clLoading = false, clError = null, clMemSeen = null;
+
+function clGetSeen() {
+  if (clMemSeen !== null) return clMemSeen;
+  try {
+    const v = localStorage.getItem(CL_SEEN_KEY);
+    if (v) { clMemSeen = v; return v; }
+  } catch {}
+  return "";
+}
+function clSetSeen(iso) {
+  clMemSeen = iso || (clData && clData.generatedAt) || new Date().toISOString();
+  try { localStorage.setItem(CL_SEEN_KEY, clMemSeen); } catch {}
+}
+function clInitSeen(nowIso) {
+  if (clGetSeen()) return;
+  clSetSeen(nowIso || new Date().toISOString());
+}
+function clSafeUrl(u) {
+  return isSafeHttpUrl(u) && /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/(pull|issues)\/\d+$/i.test(u.trim()) ? u.trim() : "";
+}
+function clTunisYmd(iso) {
+  if (!iso) return "";
+  try { return CL_FMT_DAY.format(new Date(iso)); } catch { return String(iso).slice(0, 10); }
+}
+function clTunisHm(iso) {
+  if (!iso) return "";
+  try { return CL_FMT_HM.format(new Date(iso)); } catch { return ""; }
+}
+function clTunisDayLabel(ymd) {
+  if (!ymd) return "";
+  const refIso = (clData && clData.generatedAt) || new Date().toISOString();
+  const refMs = new Date(refIso).getTime();
+  const today = clTunisYmd(refIso);
+  const yest = clTunisYmd(new Date(refMs - 86400000).toISOString());
+  try {
+    const d = new Date(ymd + "T12:00:00Z");
+    const lbl = CL_FMT_DAY_LBL.format(d).replace(/,/g, "");
+    if (ymd === today) return `Today · ${lbl}`;
+    if (ymd === yest) return `Yesterday · ${lbl}`;
+    return lbl;
+  } catch { return ymd; }
+}
+function clTunisRelDayTime(iso) {
+  if (!iso) return "—";
+  const refIso = (clData && clData.generatedAt) || new Date().toISOString();
+  const refMs = new Date(refIso).getTime();
+  const ymd = clTunisYmd(iso);
+  const today = clTunisYmd(refIso);
+  const yest = clTunisYmd(new Date(refMs - 86400000).toISOString());
+  const hmStr = clTunisHm(iso);
+  if (ymd === today) return `today at ${hmStr}`;
+  if (ymd === yest) return `yesterday at ${hmStr}`;
+  try { return `${CL_FMT_DAY_LBL.format(new Date(iso)).replace(/,/g, "")} at ${hmStr}`; } catch { return `${ymd} ${hmStr}`; }
+}
+function clDurBetween(a, b) {
+  if (!a || !b) return "";
+  const diffM = Math.max(0, Math.round((new Date(b).getTime() - new Date(a).getTime()) / 60000));
+  if (diffM < 60) return `${diffM}m later`;
+  const h = Math.floor(diffM / 60), m = diffM % 60;
+  if (h < 48) return m ? `${h}h ${m}m later` : `${h}h later`;
+  return `${Math.round(h / 24)}d later`;
+}
+function clIsUnread(rel) {
+  if (!rel || rel.status === "unreadable" || !rel.at) return false;
+  const seen = clGetSeen();
+  if (!seen) return false;
+  return new Date(rel.at).getTime() > new Date(seen).getTime();
+}
+function clUnreadRels() {
+  if (!clData || !Array.isArray(clData.releases)) return [];
+  return clData.releases.filter(clIsUnread);
+}
+function clComingTotal() {
+  if (!clData || !clData.comingNext) return 0;
+  return Object.values(clData.comingNext).reduce((s, c) => s + ((c && c.items) ? c.items.length : 0), 0);
+}
+function clSyncSideBadge() {
+  const btn = document.querySelector('#side [data-group="ship"]');
+  if (!btn) return;
+  const old = btn.querySelector("#sideUnreadCnt");
+  const n = clUnreadRels().length;
+  if (n > 0) {
+    const tip = `${n} unread release${n === 1 ? "" : "s"} in Ship > Changelog.`;
+    if (old) {
+      old.textContent = String(n);
+      old.setAttribute("data-tip", tip);
+    } else {
+      const sp = document.createElement("span");
+      sp.className = "cnt lime";
+      sp.id = "sideUnreadCnt";
+      sp.setAttribute("data-tip", tip);
+      sp.textContent = String(n);
+      btn.appendChild(sp);
+    }
+  } else if (old) {
+    old.remove();
+  }
+}
+function loadChangelogFromServer(onDone) {
+  clLoading = true; clError = null;
+  if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
+  fetch("api/changelog" + Q)
+    .then(r => r.ok ? r.json() : r.json().catch(() => ({})).then(b => { throw new Error(b.error || ("HTTP " + r.status)); }))
+    .then(data => {
+      clLoading = false; clLoaded = true; clData = data;
+      if (Array.isArray(data.products)) data.products = data.products.map(p => ({ ...p, color: clColor(p.color) }));
+      clError = data && data.error ? data.error : null;
+      clInitSeen(data && data.generatedAt);
+      if (!clState.to && data && data.generatedAt) {
+        const refMs = new Date(data.generatedAt).getTime() || Date.now();
+        clState.to = clTunisYmd(data.generatedAt);
+        clState.from = clTunisYmd(new Date(refMs - 14 * 864e5).toISOString());
+      }
+      if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
+      else clSyncSideBadge();
+      if (onDone) onDone();
+    })
+    .catch(err => {
+      clLoading = false; clLoaded = true; clError = err.message || "Failed to load changelog";
+      if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
+    });
+}
+const CL_RB_FAILED = "Rollback failed, still live, releases paused";
+function clIsRb(r) { return r.status === "rolled-back" || r.status === "rollback-failed"; }
+function clRbWord(r) { return r.status === "rollback-failed" ? CL_RB_FAILED : "Rolled back"; }
+function clColor(c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#8a8f98"; }
+function clProdMeta(pid) {
+  const p = (clData && clData.products || []).find(x => x.id === pid);
+  if (p) return { ...p, color: clColor(p.color) };
+  const dp = DATA.products && DATA.products[pid];
+  return { id: pid, name: (dp && dp.name) || pid, color: clColor(dp && dp.color), short: (dp && dp.short) || pid.slice(0, 3).toUpperCase(), hold: false };
+}
+function clGrpBadge(g) {
+  const [lbl, cls] = CL_GROUP[g] || CL_GROUP.improved;
+  return `<span class="badge ${cls}">${lbl}</span>`;
+}
+function clMatchesSearch(rel, item, q) {
+  if (!q) return true;
+  const hay = [
+    clProdMeta(rel.product).name,
+    rel.product,
+    rel.note || "",
+    item.sentence,
+    item.title,
+    "#" + item.n,
+    item.project ? item.project.name : "",
+    item.group
+  ].join(" ").toLowerCase();
+  return hay.includes(q);
+}
+// what "nothing waits" may claim: the list of merged changes is read once or twice a day, not live
+function clNoneWait(readAt) {
+  if (!readAt) return "Waiting changes not read yet";
+  const ref = new Date((clData && clData.generatedAt) || Date.now()).getTime();
+  return ref - new Date(readAt).getTime() < 3600000 ? "All changes live" : `None waiting ${clTunisRelDayTime(readAt)}`;
+}
+function productSummaryData(prodId, releases) {
+  const p = clProdMeta(prodId);
+  const pRels = releases.filter(r => r.product === prodId);
+  const rolling = pRels.find(r => r.status === "rolling-out");
+  const shipped = pRels.find(r => r.status === "shipped" && ((r.items || []).length === 0 || (r.items || []).some(it => it.live !== false)));
+  const latestAll = pRels[0];
+  const cn = (clData && clData.comingNext || {})[prodId] || { items: [] };
+  const waitCount = (cn.items || []).length;
+
+  let livePart = "";
+  if (!shipped && !rolling && !latestAll) {
+    livePart = "No release yet.";
+  } else if (shipped) {
+    const cnt = (shipped.items || []).filter(it => it.live !== false).length;
+    livePart = `Released ${clTunisRelDayTime(shipped.at)}, ${cnt} ${cnt === 1 ? "change" : "changes"}.`;
+  }
+
+  let goingPart = "";
+  let kind = "idle";
+  if (rolling) {
+    kind = "rolling";
+    const first = (rolling.items || [])[0];
+    goingPart = `Going out now: ${first ? first.sentence : "deploy in progress"}`;
+  } else if (latestAll && latestAll.status === "rollback-failed") {
+    kind = "rb-failed";
+    goingPart = `${CL_RB_FAILED} (${clTunisRelDayTime(latestAll.at)}).`;
+  } else if (latestAll && latestAll.status === "stale-rollout") {
+    kind = "stale";
+    goingPart = `Started ${clTunisRelDayTime(latestAll.startedAt || latestAll.at)}, no result recorded.`;
+  } else if (latestAll && latestAll.status === "rolled-back") {
+    kind = "rolled-back";
+    const first = (latestAll.items || [])[0];
+    const relandTxt = latestAll.relandedAt ? " · back in the next release" : "";
+    goingPart = `Rolled back ${clTunisRelDayTime(latestAll.at)}: ${first ? first.sentence : "last rollout"}${relandTxt}`;
+  } else if (latestAll && latestAll.status === "unreadable") {
+    kind = "unreadable";
+    goingPart = "Latest release changelog could not be read.";
+  } else if (p.hold || cn.hold) {
+    kind = "rolled-back";
+    goingPart = "On hold.";
+  }
+
+  return { p, livePart, goingPart, kind, waitCount, onHold: Boolean(p.hold || cn.hold), cnError: cn.error || "", readAt: cn.readAt || "" };
+}
+function renderStatusStrip(releases) {
+  const prods = clData.products || [];
+  if (!prods.length) return "";
+  const updatedHm = clData.generatedAt ? clTunisHm(clData.generatedAt) : "";
+  const rows = prods.map(p => {
+    const s = productSummaryData(p.id, releases);
+    const rowCls = s.kind === "rolling" ? "is-live" : (s.kind === "rolled-back" || s.kind === "rb-failed") ? "is-rb" : "";
+    const pill = s.kind === "rolling"
+      ? `<span class="badge live"><span class="cl-pulse"></span>Rolling out</span>`
+      : s.kind === "rolled-back"
+      ? `<span class="badge rb">${s.onHold ? "Rolled back · on hold" : "Rolled back"}</span>`
+      : s.kind === "rb-failed"
+      ? `<span class="badge rb">Rollback failed · still live</span>`
+      : s.kind === "stale"
+      ? `<span class="badge warn">No result recorded</span>`
+      : s.kind === "unreadable"
+      ? `<span class="badge warn">Unreadable</span>`
+      : "";
+    const waitHtml = s.waitCount > 0
+      ? `<button type="button" class="st-wait" data-cl-goto-coming="${esc(p.id)}" ${T("Open Coming next filtered to " + p.name + ".")}>${s.waitCount} ${s.waitCount === 1 ? "change waits" : "changes wait"}</button>`
+      : s.cnError
+      ? `<span class="fog" style="font-size:12.5px">Queue unreadable</span>`
+      : `<span class="fog" style="font-size:12.5px">${esc(clNoneWait(s.readAt))}</span>`;
+    return `<div class="st-row ${rowCls}">
+      <button type="button" class="st-prod" data-cl-prod="${esc(p.id)}" title="Filter timeline to ${esc(p.name)}">
+        <span class="pdot" style="background:${esc(p.color)}"></span>
+        <span>${esc(p.name)}</span>
+      </button>
+      <div class="st-txt">
+        <span ${Tf("Latest shipped release and change count in Africa/Tunis.")}>${esc(s.livePart)}</span>
+        ${pill}
+        ${s.goingPart ? `<span style="color:var(--paper)" ${Tf("Current rollout or rollback event in Africa/Tunis.")}>${esc(s.goingPart)}</span>` : ""}
+        <span> · ${waitHtml}</span>
+      </div>
+    </div>`;
+  }).join("");
+
+  return `<section class="status-panel" aria-label="Live status per product">
+    <div class="status-head">
+      <span ${Tf("All changelog times are shown in Africa/Tunis (UTC+1).")}><b>What is live and what is going out</b> · Tunis time (UTC+1)</span>
+      ${updatedHm ? `<span class="mono" style="font-size:11px;white-space:nowrap;flex:none" ${Tf("Last changelog snapshot time in Africa/Tunis.")}>Updated ${esc(updatedHm)}</span>` : ""}
+    </div>
+    ${rows}
+  </section>`;
+}
+function formatReleaseCopy(rel, fmt) {
+  const p = clProdMeta(rel.product);
+  const when = `${clTunisDayLabel(clTunisYmd(rel.at))} ${clTunisHm(rel.at)} Tunis`;
+  const readable = (rel.items || []).filter(it => !it.repoMismatch);
+  const vis = readable.filter(it => it.group !== "internal");
+  const intl = readable.filter(it => it.group === "internal");
+  const tagMap = { new: "New", fixed: "Fixed", improved: "Improved", internal: "Internal" };
+  if (fmt === "email") {
+    const lines = [`Subject: ${p.name} — Release (${when})`, ""];
+    if (clIsRb(rel)) lines.push(`[${clRbWord(rel).toUpperCase()}]`, "");
+    if (rel.pendingSync) {
+      lines.push(`- Details for ${(rel.items || []).length} ${(rel.items || []).length === 1 ? "change" : "changes"} are still being read.`);
+    } else {
+      for (const it of vis) lines.push(`- [${tagMap[it.group] || "Improved"}] ${it.sentence}`);
+      if (intl.length) lines.push(`- (${intl.length} internal ${intl.length === 1 ? "change" : "changes"})`);
+    }
+    return lines.join("\n");
+  }
+  const head = `${p.name} — ${when}${clIsRb(rel) ? ` [${clRbWord(rel).toUpperCase()}]` : ""}`;
+  const lines = [head];
+  if (rel.pendingSync) {
+    lines.push(`• Details for ${(rel.items || []).length} ${(rel.items || []).length === 1 ? "change" : "changes"} are still being read.`);
+  } else {
+    for (const it of vis) lines.push(`• ${tagMap[it.group] || "Improved"}: ${it.sentence}`);
+    if (intl.length) lines.push(`• ${intl.length} internal ${intl.length === 1 ? "change" : "changes"}`);
+  }
+  return lines.join("\n");
+}
+function buildRangeCopyText(releases) {
+  const from = clState.from || "0000-00-00";
+  const to = clState.to || "9999-99-99";
+  const matching = releases.filter(r => {
+    if (r.status === "unreadable") return false;
+    const ymd = clTunisYmd(r.at);
+    if (ymd < from || ymd > to) return false;
+    if (clState.prod !== "all" && r.product !== clState.prod) return false;
+    return true;
+  });
+  if (!matching.length) return "No releases in this date range.";
+  if (clState.fmt === "email") {
+    const prodLbl = clState.prod === "all" ? "All products" : clProdMeta(clState.prod).name;
+    const out = [`Subject: Factory Changelog — ${prodLbl} (${from} to ${to})`, ""];
+    for (const r of matching) {
+      const p = clProdMeta(r.product);
+      out.push(`## ${p.name} (${clTunisYmd(r.at)} ${clTunisHm(r.at)} Tunis)${clIsRb(r) ? ` — ${clRbWord(r).toUpperCase()}` : ""}`);
+      if (r.pendingSync) {
+        out.push(`- Details for ${(r.items || []).length} ${(r.items || []).length === 1 ? "change" : "changes"} are still being read.`);
+      } else {
+        const readable = (r.items || []).filter(x => !x.repoMismatch);
+        for (const it of readable.filter(x => x.group !== "internal")) {
+          out.push(`- ${String(it.group || "improved").toUpperCase()}: ${it.sentence}`);
+        }
+        const ic = readable.filter(x => x.group === "internal").length;
+        if (ic) out.push(`- + ${ic} internal ${ic === 1 ? "change" : "changes"}`);
+      }
+      out.push("");
+    }
+    return out.join("\n").trim();
+  }
+  const out = [`Changelog (${from} → ${to})`, ""];
+  for (const r of matching) {
+    out.push(formatReleaseCopy(r, "telegram"));
+    out.push("");
+  }
+  return out.join("\n").trim();
+}
+function renderItemRow(item, ctx) {
+  const bigCls = item.big ? "is-big" : "";
+  const draftTag = item.draft ? `<span class="draft-tag">not reviewed</span>` : "";
+  const bigTag = item.big ? `<span class="badge big">Major</span>` : "";
+  const projTag = item.project ? `<span ${T("Linked factory project.")}>${esc(item.project.name)}</span>` : "";
+  const metaBits = [bigTag, draftTag, projTag].filter(Boolean).join(`<span aria-hidden="true">·</span>`);
+
+  return `<button type="button" class="cl-item ${bigCls}" data-cl-open="${esc(ctx.key)}">
+    <span class="cl-lbl">${clGrpBadge(item.group)}</span>
+    <span class="cl-body">
+      <div class="cl-sent" ${T("Change summary (reviewed copy or cleaned PR title).")}>${esc(item.sentence)}</div>
+      <div class="cl-meta">
+        <span class="mono" ${T("Pull request number.")}>#${item.n}</span>
+        ${metaBits ? `<span aria-hidden="true">·</span>${metaBits}` : ""}
+      </div>
+    </span>
+    <svg class="cl-chev" width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 3l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>`;
+}
+function renderReleaseCard(rel, q, drawerCollector) {
+  const p = clProdMeta(rel.product);
+  const unread = clIsUnread(rel);
+  const allItems = q ? (rel.items || []).filter(it => clMatchesSearch(rel, it, q)) : (rel.items || []);
+  const mismatch = allItems.filter(it => it.repoMismatch);
+  const normal = allItems.filter(it => !it.repoMismatch);
+  const visible = rel.pendingSync ? [] : normal.filter(it => it.group !== "internal");
+  const internal = rel.pendingSync ? [] : normal.filter(it => it.group === "internal");
+  const isExpanded = !!clState.openInt[rel.id] || (!!q && internal.length > 0 && visible.length === 0);
+
+  const cardCls = [
+    "cl-card",
+    unread ? "is-unread" : "",
+    clIsRb(rel) ? "is-rb" : "",
+    rel.status === "rolling-out" ? "is-live" : ""
+  ].filter(Boolean).join(" ");
+
+  let statusPill = "";
+  if (rel.status === "rolling-out") {
+    statusPill = `<span class="badge live"><span class="cl-pulse"></span>Going out now</span>`;
+  } else if (clIsRb(rel)) {
+    statusPill = `<span class="badge rb">${esc(clRbWord(rel))}</span>`;
+  } else if (rel.status === "stale-rollout") {
+    statusPill = `<span class="badge warn">No result recorded</span>`;
+  } else if (rel.status === "unreadable") {
+    statusPill = `<span class="badge warn">Changelog unreadable</span>`;
+  } else if (unread) {
+    statusPill = `<span class="badge" style="color:var(--lime);background:rgba(228,242,34,.12)">New since last visit</span>`;
+  }
+
+  let noteBar = "";
+  if (rel.status === "stale-rollout") {
+    noteBar = `<div class="cl-note err"><span>Started ${esc(clTunisRelDayTime(rel.startedAt || rel.at))}, no result recorded.</span></div>`;
+  } else if (clIsRb(rel)) {
+    const issUrl = clSafeUrl(rel.issueUrl);
+    const relandTxt = rel.relandedAt ? ` · back in the next release (${clTunisRelDayTime(rel.relandedAt)})` : "";
+    noteBar = `<div class="cl-note rb">
+      <span ${Tf("Rollback time in Africa/Tunis.")}>${esc(clRbWord(rel))} at ${esc(clTunisHm(rel.at))} Tunis${esc(relandTxt)}.</span>
+      ${issUrl ? `<a href="${esc(issUrl)}" target="_blank" rel="noopener">See rollback issue ↗</a>` : ""}
+    </div>`;
+  } else if (rel.status === "unreadable") {
+    noteBar = `<div class="cl-note err">
+      <span ${Tf("Error reading release changelog.")}>${esc(rel.note || "Could not fetch PR titles from GitHub.")}</span>
+      <button type="button" class="btn sm" data-cl-retry style="margin-left:auto">Retry</button>
+    </div>`;
+  } else if (rel.pendingSync) {
+    const cnt = (rel.items || []).length;
+    noteBar = `<div class="cl-note">
+      <span ${Tf("Changelog details for this release are still being synced.")}>Details for ${cnt} ${cnt === 1 ? "change" : "changes"} are still being read.</span>
+    </div>`;
+  } else if (normal.some(it => it.unreadable)) {
+    const unrNums = normal.filter(it => it.unreadable).map(it => `#${it.n}`).join(", ");
+    noteBar = `<div class="cl-note err">
+      <span ${Tf("Pull request details could not be read from GitHub.")}>Note: ${esc(unrNums)} in this release could not be read.</span>
+    </div>`;
+  } else if (rel.note) {
+    noteBar = `<div class="cl-note"><span ${Tf("Note recorded on this release event.")}>${esc(rel.note)}</span></div>`;
+  } else if (rel.status === "shipped" && !allItems.length) {
+    noteBar = `<div class="cl-note"><span>Release recorded (no PRs attached).</span></div>`;
+  }
+
+  const visHtml = visible.map(it => {
+    const idx = drawerCollector.length;
+    const key = `${rel.id}:${it.n}:${idx}`;
+    drawerCollector.push({ key, item: it, rel, status: rel.status });
+    return renderItemRow(it, { key });
+  }).join("");
+
+  const mismatchHtml = (!rel.pendingSync && mismatch.length > 0)
+    ? `<div class="cl-note"><span ${Tf("Entries from a previous repository cannot be read here.")}>${mismatch.length} older ${mismatch.length === 1 ? "change" : "changes"}: details not available</span></div>`
+    : "";
+
+  const intHtml = isExpanded ? `<div class="cl-internal-wrap">${internal.map(it => {
+    const idx = drawerCollector.length;
+    const key = `${rel.id}:${it.n}:${idx}`;
+    drawerCollector.push({ key, item: it, rel, status: rel.status });
+    return renderItemRow(it, { key });
+  }).join("")}</div>` : "";
+
+  const foldBtn = internal.length > 0
+    ? `<button type="button" class="cl-fold" data-cl-int="${esc(rel.id)}" aria-expanded="${isExpanded}">
+        <span>${isExpanded ? "▾" : "▸"}</span>
+        <span ${T("Toggle internal or tooling changes for this release.")}>${internal.length} internal ${internal.length === 1 ? "change" : "changes"}</span>
+      </button>`
+    : "";
+
+  const totalCount = (rel.items || []).length;
+  const canCopy = !rel.pendingSync && (visible.length > 0 || internal.length > 0);
+  return `<article class="${cardCls}">
+    <div class="cl-card-h">
+      <span class="cl-prod"><span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.name)}</span>
+      <span class="cl-time" ${Tf("Release time in Africa/Tunis.")}>${esc(clTunisHm(rel.at))} Tunis</span>
+      <span class="cl-count" ${Tf("Total pull requests in this release.")}>${totalCount} ${totalCount === 1 ? "change" : "changes"}</span>
+      ${statusPill}
+      ${canCopy ? `<div class="cl-card-acts"><button type="button" class="btn sm" data-cl-copy-rel="${esc(rel.id)}" title="Copy release notes">Copy</button></div>` : ""}
+    </div>
+    ${noteBar}
+    ${visHtml ? `<div class="cl-list">${visHtml}</div>` : ""}
+    ${mismatchHtml}
+    ${foldBtn}
+    ${intHtml}
+  </article>`;
+}
+function renderTimeline(releases) {
+  const drawerCollector = [];
+  const q = clState.search.trim().toLowerCase();
+  const prods = clData.products || [];
+
+  const counts = { all: releases.length };
+  for (const p of prods) {
+    counts[p.id] = releases.filter(r => r.product === p.id).length;
+  }
+
+  const unreadCount = releases.filter(clIsUnread).length;
+  const lastSeen = clGetSeen();
+  const unreadBanner = unreadCount > 0
+    ? `<div class="unread-bar">
+        <span class="pdot" style="background:var(--lime)"></span>
+        <span ${Tf("Releases shipped or rolled back after your last visit.")}><b>${unreadCount} ${unreadCount === 1 ? "release" : "releases"}</b> since your last visit (${esc(clTunisRelDayTime(lastSeen))})</span>
+        <div class="right">
+          <button type="button" class="btn sm" data-cl-seen>Mark all as seen</button>
+        </div>
+      </div>`
+    : `<div class="unread-bar" style="background:var(--wash2);box-shadow:inset 0 0 0 1px var(--graphite)">
+        <span class="fog">All caught up · nothing new since your last visit.</span>
+      </div>`;
+
+  const chips = [
+    `<button type="button" class="pill" data-cl-prod="all" aria-current="${clState.prod === "all"}" ${T("Show releases for all products.")}>All <span class="ct">${counts.all}</span></button>`,
+    ...prods.map(p =>
+      `<button type="button" class="pill" data-cl-prod="${esc(p.id)}" aria-current="${clState.prod === p.id}" ${T("Filter timeline to " + p.name + ".")}>
+        <span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.name)} <span class="ct">${counts[p.id] || 0}</span>
+      </button>`
+    )
+  ].join("");
+
+  const toolbar = `<div class="cl-toolbar">
+    <div class="chips-row">${chips}</div>
+    <button type="button" class="pill" data-cl-unread aria-current="${clState.unreadOnly}" ${T("Show only releases since your last visit.")}>Unread <span class="ct">${unreadCount}</span></button>
+    <button type="button" class="btn sm" data-cl-range-toggle aria-expanded="${clState.rangeOpen}">Copy range</button>
+    <div class="srch-wrap">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg>
+      <input type="search" id="clSearch" placeholder="Search changes, #PR, project…" value="${esc(clState.search)}" aria-label="Search changelog">
+      ${clState.search ? `<button type="button" class="srch-clr" data-cl-clear-search aria-label="Clear search"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>` : ""}
+    </div>
+  </div>`;
+
+  const rangeBox = clState.rangeOpen ? `<div class="range-box">
+    <div class="range-row">
+      <label>From <input type="date" class="range-in" id="clFrom" value="${esc(clState.from)}" ${Tf("Start date in Africa/Tunis.")}></label>
+      <label>To <input type="date" class="range-in" id="clTo" value="${esc(clState.to)}" ${Tf("End date in Africa/Tunis.")}></label>
+      <div class="cl-seg" role="group" aria-label="Copy format">
+        <button type="button" class="cl-seg-btn" data-cl-fmt="telegram" aria-pressed="${clState.fmt === "telegram"}">Telegram</button>
+        <button type="button" class="cl-seg-btn" data-cl-fmt="email" aria-pressed="${clState.fmt === "email"}">Email</button>
+      </div>
+      <button type="button" class="btn primary sm" data-cl-copy-range style="margin-left:auto">Copy text</button>
+    </div>
+    <pre class="range-pre" id="clRangePre" ${Tf("Formatted shipped notes for the chosen date range.")}>${esc(buildRangeCopyText(releases))}</pre>
+  </div>` : "";
+
+  const filtered = releases.filter(r => {
+    if (clState.prod !== "all" && r.product !== clState.prod) return false;
+    if (clState.unreadOnly && !clIsUnread(r)) return false;
+    if (q) {
+      if (r.status === "unreadable" && (r.note || "").toLowerCase().includes(q)) return true;
+      if (clProdMeta(r.product).name.toLowerCase().includes(q)) return true;
+      return (r.items || []).some(it => clMatchesSearch(r, it, q));
+    }
+    return true;
+  });
+
+  let bodyHtml = "";
+  if (!releases.length) {
+    bodyHtml = `<div class="empty-box">
+      <h3>No releases yet</h3>
+      <p>Once the first release ships to production, its plain-language changelog will appear here automatically.</p>
+    </div>`;
+  } else if (!filtered.length && clState.prod !== "all" && !q && !clState.unreadOnly && (counts[clState.prod] || 0) === 0) {
+    const pName = clProdMeta(clState.prod).name;
+    bodyHtml = `<div class="empty-box">
+      <h3>No releases yet for ${esc(pName)}</h3>
+      <p>Once the first release ships to production, its plain-language changelog will appear here automatically.</p>
+      <button type="button" class="btn sm" data-cl-goto-coming="${esc(clState.prod)}">See waiting changes</button>
+    </div>`;
+  } else if (!filtered.length) {
+    bodyHtml = `<div class="empty-box">
+      <h3>No matching releases</h3>
+      <p>${q ? `Nothing in the changelog matches "${esc(clState.search)}".` : "Try switching off the Unread filter or picking All products."}</p>
+      <button type="button" class="btn sm" data-cl-clear>Reset filters</button>
+    </div>`;
+  } else {
+    const groups = new Map();
+    for (const r of filtered) {
+      const ymd = clTunisYmd(r.at);
+      if (!groups.has(ymd)) groups.set(ymd, []);
+      groups.get(ymd).push(r);
+    }
+    bodyHtml = [...groups.entries()].map(([ymd, rels]) => `
+      <section class="day-grp">
+        <h2 class="day-h" ${Tf("Release day in Africa/Tunis.")}>${esc(clTunisDayLabel(ymd))} <span class="ct">${rels.length} ${rels.length === 1 ? "release" : "releases"}</span></h2>
+        <div class="rel-stack">${rels.map(r => renderReleaseCard(r, q, drawerCollector)).join("")}</div>
+      </section>
+    `).join("");
+  }
+
+  clState.drawerList = drawerCollector;
+  return renderStatusStrip(releases) + unreadBanner + toolbar + rangeBox + bodyHtml;
+}
+function renderComingNext() {
+  const drawerCollector = [];
+  const prods = clData.products || [];
+  const totalWait = clComingTotal();
+
+  const chips = [
+    `<button type="button" class="pill" data-cl-prod="all" aria-current="${clState.prod === "all"}" ${T("Show waiting changes for all products.")}>All <span class="ct">${totalWait}</span></button>`,
+    ...prods.map(p => {
+      const c = ((clData.comingNext || {})[p.id]?.items || []).length;
+      return `<button type="button" class="pill" data-cl-prod="${esc(p.id)}" aria-current="${clState.prod === p.id}" ${T("Filter waiting changes to " + p.name + ".")}>
+        <span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.name)} <span class="ct">${c}</span>
+      </button>`;
+    })
+  ].join("");
+
+  const q = clState.search.trim().toLowerCase();
+  const toolbar = `<div class="cl-toolbar">
+    <div class="chips-row">${chips}</div>
+    <div class="srch-wrap">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14" stroke-linecap="round"/></svg>
+      <input type="search" id="clSearch" placeholder="Search waiting changes…" value="${esc(clState.search)}" aria-label="Search waiting changes">
+      ${clState.search ? `<button type="button" class="srch-clr" data-cl-clear-search aria-label="Clear search"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>` : ""}
+    </div>
+  </div>`;
+
+  const shownProds = prods.filter(p => clState.prod === "all" || clState.prod === p.id);
+  const cards = shownProds.map(p => {
+    const cn = (clData.comingNext || {})[p.id] || { items: [], waitReason: "", hold: false, holdIssueUrl: "" };
+    const fakeRel = { product: p.id, note: cn.waitReason || "", status: "waiting", at: null };
+    const items = q ? (cn.items || []).filter(it => clMatchesSearch(fakeRel, it, q)) : (cn.items || []);
+    const vis = items.filter(it => it.group !== "internal");
+    const intl = items.filter(it => it.group === "internal");
+    const foldKey = "cn-" + p.id;
+    const isExp = !!clState.openInt[foldKey] || (!!q && intl.length > 0 && vis.length === 0);
+
+    const visHtml = vis.map(it => {
+      const idx = drawerCollector.length;
+      const key = `cn-${p.id}-${it.n}-${idx}`;
+      drawerCollector.push({ key, item: it, rel: fakeRel, status: "waiting" });
+      return renderItemRow(it, { key });
+    }).join("");
+
+    const intHtml = isExp ? `<div class="cl-internal-wrap">${intl.map(it => {
+      const idx = drawerCollector.length;
+      const key = `cn-${p.id}-${it.n}-${idx}`;
+      drawerCollector.push({ key, item: it, rel: fakeRel, status: "waiting" });
+      return renderItemRow(it, { key });
+    }).join("")}</div>` : "";
+
+    const foldBtn = intl.length > 0
+      ? `<button type="button" class="cl-fold" data-cl-int="${esc(foldKey)}" aria-expanded="${isExp}">
+          <span>${isExp ? "▾" : "▸"}</span>
+          <span ${T("Toggle internal waiting changes for this product.")}>${intl.length} internal ${intl.length === 1 ? "change" : "changes"}</span>
+        </button>`
+      : "";
+
+    const emptyRow = items.length === 0
+      ? `<div style="padding:14px;font-size:12.5px;color:var(--fog)">${q ? "No waiting changes match this search." : esc(clNoneWait(cn.readAt)) + "."}</div>`
+      : "";
+
+    const holdUrl = clSafeUrl(cn.holdIssueUrl);
+    return `<article class="cl-card${cn.hold ? " is-rb" : ""}">
+      <div class="cl-card-h">
+        <span class="cl-prod"><span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.name)}</span>
+        <span class="cl-count" ${Tf("Merged pull requests waiting for production.")}>${items.length} ${items.length === 1 ? "change waits" : "changes wait"}</span>
+        ${cn.hold ? `<span class="badge rb">On hold</span>` : items.length ? `<span class="badge warn">Waiting for release</span>` : `<span class="badge new">Up to date</span>`}
+        ${items.length ? `<div class="cl-card-acts"><button type="button" class="btn sm" data-cl-copy-cn="${esc(p.id)}">Copy</button></div>` : ""}
+      </div>
+      <div class="cn-why ${items.length === 0 && !cn.hold ? "ok" : ""}">
+        <span style="font-weight:510;color:var(--paper);flex:none">${items.length === 0 && !cn.hold ? "Status:" : "Why it waits:"}</span>
+        <span ${Tf("Release hold or window reason.")}>${esc(cn.waitReason || "No merged PRs waiting.")}${holdUrl ? ` <a href="${esc(holdUrl)}" target="_blank" rel="noopener" style="color:var(--paper);text-decoration:underline;text-underline-offset:3px">See rollback issue ↗</a>` : ""}</span>
+      </div>
+      <div class="cl-list">${visHtml}${emptyRow}</div>
+      ${foldBtn}${intHtml}
+    </article>`;
+  }).join("");
+
+  clState.drawerList = drawerCollector;
+  return toolbar + `<div class="cn-stack">${cards}</div>`;
+}
+function openClDrawer(key) {
+  const idx = clState.drawerList.findIndex(x => x.key === key);
+  if (idx < 0) return;
+  clState.drawerKey = key;
+  const dlg = $("#costDrawer");
+  if (dlg) dlg.classList.add("cl-dw");
+  paintClDrawer(clState.drawerList[idx], idx, clState.drawerList.length);
+  if (dlg && !dlg.open) dlg.showModal();
+}
+function stepClDrawer(delta) {
+  const idx = clState.drawerList.findIndex(x => x.key === clState.drawerKey);
+  if (idx >= 0 && clState.drawerList[idx + delta]) openClDrawer(clState.drawerList[idx + delta].key);
+}
+function paintClDrawer(entry, idx, total) {
+  const { item, rel } = entry;
+  let status = entry.status;
+  const p = clProdMeta(rel.product);
+  const titleEl = $("#costDwTitle"), posEl = $("#costDwPos"), prevBtn = $("#costDwPrev"), nextBtn = $("#costDwNext");
+  if (titleEl) { titleEl.textContent = `${p.name} · #${item.n}`; titleEl.dataset.tip = "Selected change product and PR number."; }
+  if (posEl) posEl.textContent = `${idx + 1} / ${total}`;
+  if (prevBtn) prevBtn.disabled = idx <= 0;
+  if (nextBtn) nextBtn.disabled = idx >= total - 1;
+
+  if (status === "shipped" && item.live === false) status = "rolled-back";
+  const rbFailed = rel.status === "rollback-failed";
+  const prodBadge = status === "waiting"
+    ? `<span class="badge warn">Waiting for production</span>`
+    : status === "rolling-out"
+    ? `<span class="badge live"><span class="cl-pulse"></span>Going out now</span>`
+    : status === "stale-rollout"
+    ? `<span class="badge warn">No result recorded</span>`
+    : status === "rolled-back" || status === "rollback-failed"
+    ? `<span class="badge rb">${esc(status === "rollback-failed" ? CL_RB_FAILED : "Rolled back")}</span>`
+    : `<span class="badge new">Live in production</span>`;
+
+  const revBadge = item.draft
+    ? `<span class="draft-tag">not reviewed</span>`
+    : `<span class="badge">Reviewed copy</span>`;
+
+  const prodTime = status === "waiting"
+    ? "Not in production yet"
+    : status === "rolling-out"
+    ? `Started ${clTunisRelDayTime(rel.startedAt || rel.at)}`
+    : status === "stale-rollout"
+    ? `Started ${clTunisRelDayTime(rel.startedAt || rel.at)}, no result recorded`
+    : status === "rollback-failed"
+    ? `${CL_RB_FAILED} (${clTunisRelDayTime(rel.at)})`
+    : status === "rolled-back"
+    ? `Rolled back ${clTunisRelDayTime(rel.at)}${rel.relandedAt ? ` · back in next release` : ""}`
+    : `${clTunisRelDayTime(rel.at)}${item.mergedAt ? ` · ${clDurBetween(item.mergedAt, rel.at)}` : ""}`;
+
+  const mergedTime = item.mergedAt ? clTunisRelDayTime(item.mergedAt) : "Not recorded";
+  const prUrl = clSafeUrl(item.url);
+  const langs = Object.entries(item.copies || {});
+  const langBoxes = langs.map(([l, txt]) => `<div class="dw-fr"><b style="color:var(--mist);font-weight:510">${esc(l.toUpperCase())}:</b> ${esc(txt)}</div>`).join("");
+
+  $("#costDwSlide").innerHTML = `
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+      <span class="badge"><span class="pdot" style="background:${esc(p.color)}"></span>${esc(p.name)}</span>
+      ${clGrpBadge(item.group)}
+      ${item.big ? `<span class="badge big">Major</span>` : ""}
+      ${prodBadge}
+      ${revBadge}
+    </div>
+    <p class="dw-sent">${esc(item.sentence)}</p>
+    ${langBoxes}
+    <div class="dw-grid">
+      <div class="dw-kv"><div class="k">Merged</div><div class="v" ${Tf("PR merge time in Africa/Tunis.")}>${esc(mergedTime)}</div></div>
+      <div class="dw-kv"><div class="k">Production</div><div class="v" ${Tf("Production event time in Africa/Tunis.")}>${esc(prodTime)}</div></div>
+      <div class="dw-kv"><div class="k">Project</div><div class="v">${esc(item.project ? item.project.name : "Standalone")}</div></div>
+      <div class="dw-kv"><div class="k">Group</div><div class="v" style="text-transform:capitalize">${esc(item.group)}</div></div>
+      ${typeof rel.sha === "string" && rel.sha ? `<div class="dw-kv"><div class="k">Commit</div><div class="v mono" ${Tf("Deployed git commit short SHA.")}>${esc(rel.sha.slice(0, 7))}</div></div>` : ""}
+    </div>
+    <div class="dw-pr">
+      <div style="font-size:11px;color:var(--ash)">Pull request</div>
+      ${prUrl ? `<a class="dw-pr-link" href="${esc(prUrl)}" target="_blank" rel="noopener">${esc(item.repo)}#${item.n} ↗</a>` : `<span class="mono" style="font-size:12.5px;color:var(--fog)">#${item.n}${item.repoMismatch ? " (repo changed)" : ""}</span>`}
+      <div style="font-size:12px;color:var(--fog)">${esc(item.title || "Title unavailable (repo changed)")}</div>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button type="button" class="btn sm" data-cl-copy-one="${esc(`${p.name}: ${item.sentence}`)}">Copy sentence</button>
+    </div>
+  `;
+}
+function handleClClick(e) {
+  const t = e.target;
+  if (t.closest("[data-cl-retry]")) { clLoaded = false; loadChangelogFromServer(); return true; }
+  const p = t.closest("[data-cl-prod]"); if (p) { clState.prod = p.dataset.clProd; render(); return true; }
+  const gc = t.closest("[data-cl-goto-coming]");
+  if (gc) {
+    clState.prod = gc.dataset.clGotoComing || "all";
+    location.hash = hrefOf(route.product, "ship", "changelog", "coming");
+    return true;
+  }
+  if (t.closest("[data-cl-unread]")) { clState.unreadOnly = !clState.unreadOnly; render(); return true; }
+  if (t.closest("[data-cl-seen]")) { clSetSeen(); clState.unreadOnly = false; render(); return true; }
+  if (t.closest("[data-cl-range-toggle]")) { clState.rangeOpen = !clState.rangeOpen; render(); return true; }
+  const f = t.closest("[data-cl-fmt]"); if (f) { clState.fmt = f.dataset.clFmt; render(); return true; }
+  if (t.closest("[data-cl-copy-range]")) { rcCopy(buildRangeCopyText(clData && clData.releases || []), "Copied date range"); return true; }
+  const cr = t.closest("[data-cl-copy-rel]");
+  if (cr) {
+    const r = (clData && clData.releases || []).find(x => x.id === cr.dataset.clCopyRel);
+    if (r) rcCopy(formatReleaseCopy(r, clState.fmt), `Copied ${clProdMeta(r.product).name} release`);
+    return true;
+  }
+  const ccn = t.closest("[data-cl-copy-cn]");
+  if (ccn) {
+    const prod = clProdMeta(ccn.dataset.clCopyCn);
+    const cn = (clData && clData.comingNext || {})[prod.id];
+    if (cn) {
+      const lines = [`${prod.name} — Coming next (${(cn.items || []).length})`, `Why it waits: ${cn.waitReason || ""}`, ""];
+      for (const it of (cn.items || []).filter(x => x.group !== "internal")) lines.push(`• ${it.group}: ${it.sentence}`);
+      rcCopy(lines.join("\n"), `Copied ${prod.name} waiting list`);
+    }
+    return true;
+  }
+  const co = t.closest("[data-cl-copy-one]"); if (co) { rcCopy(co.dataset.clCopyOne, "Copied change sentence"); return true; }
+  const ci = t.closest("[data-cl-int]"); if (ci) { const id = ci.dataset.clInt; clState.openInt[id] = !clState.openInt[id]; render(); return true; }
+  if (t.closest("[data-cl-clear-search]")) { clState.search = ""; render(); return true; }
+  if (t.closest("[data-cl-clear]")) { clState.prod = "all"; clState.search = ""; clState.unreadOnly = false; render(); return true; }
+  const o = t.closest("[data-cl-open]"); if (o) { openClDrawer(o.dataset.clOpen); return true; }
+  return false;
+}
+function viewChangelog(sec) {
+  if (clError || (clData && clData.error)) return `<div class="empty-box"><h3>Could not read changelog</h3><p>${esc(clError || clData.error)}</p><button type="button" class="btn sm" data-cl-retry>Retry</button></div>`;
+  if (!clData) return skelBox("Loading releases and plain-language notes…");
+  const commsWarn = clData.commsError ? `<div class="banner warn">Comms data unreadable (${esc(clData.commsError)}) — showing release journal entries only.</div>` : "";
+  const content = sec === "coming" ? renderComingNext() : renderTimeline(clData.releases || []);
+  return commsWarn + content;
+}
+function viewHomeWhatsNew() {
+  if (clError || (clData && clData.error)) {
+    return `<section class="wn-strip" aria-label="What's new"><div class="wn-head"><h2>What's new</h2><div class="right"><button type="button" class="btn sm" data-cl-retry>Retry</button></div></div><div style="padding:12px 14px;font-size:12.5px;color:var(--fog)">${esc(clError || clData.error)}</div></section>`;
+  }
+  if (!clData) {
+    return `<section class="wn-strip" aria-label="What's new"><div class="wn-head"><h2>What's new</h2><div class="right"><a class="btn sm" href="#${hrefOf(route.product, "ship", "changelog", "timeline")}">Open Changelog →</a></div></div><div style="padding:12px 14px;font-size:12.5px;color:var(--fog)">Loading latest releases…</div></section>`;
+  }
+  const releases = clData.releases || [];
+  const prods = clData.products || [];
+  const drawerCollector = [];
+  const unreadCount = releases.filter(clIsUnread).length;
+
+  // Pick one newest non-internal shipped change per product first, then fill up to 5 from remaining newest
+  const candidates = [];
+  for (const r of releases) {
+    if (r.status !== "shipped" || r.pendingSync) continue;
+    for (const it of (r.items || [])) {
+      if (it.group !== "internal" && !it.unreadable && !it.repoMismatch && it.live !== false) {
+        candidates.push({ rel: r, item: it });
+      }
+    }
+  }
+  const seenProds = new Set();
+  const picks = [];
+  const usedIdx = new Set();
+  for (let i = 0; i < candidates.length && picks.length < 5; i++) {
+    const pid = candidates[i].rel.product;
+    if (!seenProds.has(pid)) {
+      seenProds.add(pid);
+      usedIdx.add(i);
+      picks.push(candidates[i]);
+    }
+  }
+  for (let i = 0; i < candidates.length && picks.length < 5; i++) {
+    if (!usedIdx.has(i)) picks.push(candidates[i]);
+  }
+
+  const prodLines = prods.map(p => {
+    const s = productSummaryData(p.id, releases);
+    const pill = s.kind === "rolling"
+      ? `<span class="badge live"><span class="cl-pulse"></span>Rolling out</span>`
+      : s.kind === "rolled-back"
+      ? `<span class="badge rb">Rolled back</span>`
+      : s.kind === "rb-failed"
+      ? `<span class="badge rb">Rollback failed · still live</span>`
+      : s.kind === "stale"
+      ? `<span class="badge warn">No result recorded</span>`
+      : "";
+    const waitTxt = s.waitCount
+      ? `<span class="fog" ${Tf("Merged PRs waiting for the next release.")}>${s.waitCount} wait</span>`
+      : `<span class="fog">${s.cnError ? "queue unreadable" : esc(clNoneWait(s.readAt).toLowerCase())}</span>`;
+    return `<div class="wn-prod-line">
+      <span class="pdot" style="background:${esc(p.color)};margin-top:5px"></span>
+      <span><b style="color:var(--paper);font-weight:510">${esc(p.name)}:</b> <span ${Tf("Latest shipped release and change count.")}>${esc(s.livePart)}</span> ${pill} ${s.goingPart ? `<span style="color:var(--paper)" ${Tf("Current rollout or rollback event.")}>${esc(s.goingPart)}</span> ` : ""}${waitTxt}</span>
+    </div>`;
+  }).join("");
+
+  const pickHtml = picks.length ? picks.map(({ rel, item }) => {
+    const p = clProdMeta(rel.product);
+    const idx = drawerCollector.length;
+    const key = `hm-${rel.id}-${item.n}-${idx}`;
+    drawerCollector.push({ key, item, rel, status: rel.status });
+    return `<button type="button" class="wn-pick" data-cl-open="${esc(key)}">
+      <span class="pdot" style="background:${esc(p.color)};margin-top:5px"></span>
+      <span style="flex:1;min-width:0">
+        <span style="color:var(--paper)" ${T("Summary of shipped change.")}>${esc(item.sentence)}</span>
+        <span class="fog" style="display:block;font-size:11px;margin-top:1px" ${T("Product and release time in Africa/Tunis.")}>${esc(p.name)} · ${esc(clTunisRelDayTime(rel.at))}</span>
+      </span>
+    </button>`;
+  }).join("") : `<div style="font-size:12.5px;color:var(--fog)">No shipped changes yet.</div>`;
+
+  clState.drawerList = drawerCollector;
+  return `<section class="wn-strip" aria-label="What's new">
+    <div class="wn-head">
+      <h2>What's new</h2>
+      ${unreadCount ? `<span class="badge" style="color:var(--lime);background:rgba(228,242,34,.12)" ${Tf("Releases since your last visit.")}>${unreadCount} new since last visit</span>` : `<span class="badge">All caught up</span>`}
+      <div class="right">
+        ${unreadCount ? `<button type="button" class="btn sm" data-cl-seen>Mark seen</button>` : ""}
+        <a class="btn sm" href="#${hrefOf(route.product, "ship", "changelog", "timeline")}">Open Changelog →</a>
+      </div>
+    </div>
+    <div class="wn-grid">
+      <div class="wn-col">
+        <div class="wn-subh">Live &amp; rolling out</div>
+        ${prodLines}
+      </div>
+      <div class="wn-col">
+        <div class="wn-subh">Latest shipped changes</div>
+        ${pickHtml}
+      </div>
+    </div>
+  </section>`;
+}
+
 function viewAutomation(prod){ // the nav sub-tab sets autoTab
-  return (autoTab==='releases' ? '<div class="rl">'+viewReleases(route.sec||'products')+'</div>' : autoTab==='develop-queue' ? '<div class="dq">'+viewDevelopQueue(prod, route.sec||'pipeline')+'</div>' : autoTab==='release-comms' ? '<div class="rc">'+viewReleaseComms(prod)+'</div>' : autoTab==='board' ? viewBoard(prod) : autoTab==='supervisor' ? viewSupervisorTab() : viewAutopilotTab(prod));
+  return (autoTab==='changelog' ? '<div class="cl">'+viewChangelog(route.sec||'timeline')+'</div>' : autoTab==='releases' ? '<div class="rl">'+viewReleases(route.sec||'products')+'</div>' : autoTab==='develop-queue' ? '<div class="dq">'+viewDevelopQueue(prod, route.sec||'pipeline')+'</div>' : autoTab==='release-comms' ? '<div class="rc">'+viewReleaseComms(prod)+'</div>' : autoTab==='board' ? viewBoard(prod) : autoTab==='supervisor' ? viewSupervisorTab() : viewAutopilotTab(prod));
 }
 
 /* --- Supervisor (Automation) View --- */
@@ -9022,7 +9999,7 @@ const mkBadge=(k,inBtn=false)=>k?`<span class="mk mk-${k}"${inBtn?"":" "+Tf(MK_T
 const GROUPS={
  inbox:{label:"Inbox",icon:"inbox",global:true,tabs:[["waiting","Waiting"],["history","History"]]},
  projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
- ship:{label:"Ship",icon:"ship",prod:true,tabs:[["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
+ ship:{label:"Ship",icon:"ship",prod:true,tabs:[["changelog","Changelog",0,[["timeline","Timeline"],["coming","Coming next"]]],["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
  health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
@@ -9049,6 +10026,7 @@ function navSyncState(r){
   else if(key==="agents/growth"){grTab=r.sec||"today";grOpen={};}
   else if(key==="agents/support"){soTab=r.sec||"content";soTabPicked=true;soTouched.clear();}
   else if(key==="agents/roles")ogView=r.sec==="timeline"?"tl":"org";
+  else if(key==="ship/changelog")autoTab="changelog";
   else if(key==="ship/intake")autoTab="board";
   else if(key==="ship/prs")autoTab="develop-queue";
   else if(key==="ship/release")autoTab="releases";
@@ -9073,7 +10051,7 @@ function navView(r){
     case "projects/board":return (r.sec==="drafts"||r.sec==="signals")?"pm":"roadmap";
     case "projects/lifecycle":return "pm";
     case "projects/prototypes":return "prototypes";
-    case "ship/intake":case "ship/prs":case "ship/release":case "ship/comms":return "automation";
+    case "ship/changelog":case "ship/intake":case "ship/prs":case "ship/release":case "ship/comms":return "automation";
     case "ship/day":return "pm";
     case "projects/sprint":return r.sec==="priority"?"pm":r.sec==="fit"?"fit":"sprint";
     case "agents/sessions":return "agents";
@@ -9133,7 +10111,7 @@ function parse(){
 }
 function routeKey(r){return [r.product,r.group,r.tab,r.sec,r.id].join("|")}
 /* tabs whose view lists every product: the product switcher is hidden there */
-const ALL_PRODUCT_VIEWS=new Set(["projects/board/drafts","projects/board/signals","projects/lifecycle","projects/sprint/priority","ship/release","ship/day"]);
+const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","projects/board/signals","projects/lifecycle","projects/sprint/priority","ship/release","ship/day"]);
 /* nav clicks drop the open answer: ask first, like opening another item does */
 const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
 /* the product picked last outside the Inbox, so a visit to the Inbox does not reset it */
@@ -9145,7 +10123,7 @@ function viewWaiting(){
   const p=prodOK(route.product)?route.product:"all"; // the product filter lives in the URL
   const filt=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px">${keys.map(k=>`<button type="button" class="pill" aria-current="${p===k}" data-inbox-prod="${k}" ${T(`Filter Inbox items to ${k==="all"?"all products":DATA.products[k].name}.`)}>${k==="all"?"All products":esc(DATA.products[k].name)} <span class="mono" style="opacity:.75">${waitingOnYou(k)}</span></button>`).join("")}</div>`;
   const banners=`${ageMin>15?`<div class="banner warn">Data is ${ageMin} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}`;
-  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${filt}<div style="margin-top:8px">${inbox(p,false)}</div>`;
+  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<div style="margin-top:8px">${inbox(p,false)}</div>`;
 }
 /* --- Settings > Policies > Action levels --- */
 const LV_LBL={allowed:"Allowed",ask:"Ask first",off:"Off"};
@@ -9752,6 +10730,8 @@ const HOW_TO_READ={
  "projects/sprint/board":"Each column shows where a build project is, from Proto to Done (this week). Hover or focus a column title to read the rule that places cards there; open a card for its burn-up and pace. Velocity and forecasts use the last 7 days of merged units.",
  "projects/sprint/priority":"The PM's proposed ranking for each Now lane, ordered by support tickets, current rank, and money or security risk. Move shows how many places a row would shift; nothing changes until you approve.",
  "projects/sprint/fit":"Pairs of open build features in the same product whose open pull requests change at least one same file. A file 4 or more open features change is listed as shared and not paired. Ask agent to reconcile files one Inbox Decision; Not a conflict, on the page or as the answer, hides the pair for good.",
+ "ship/changelog/timeline":"What each product actually shipped to production, newest first. Filter by product, search, open any change, or copy a date range for users.",
+ "ship/changelog/coming":"Merged pull requests waiting for production and why each product is waiting.",
  "ship/intake/queue":"Issues flowing from intake through triage, build, review, and merge. Filter by product or source, or toggle Only stuck; click any card for its full timeline and actions.",
  "ship/intake/rules":"The intake board with auto-promote rules expanded. Auto-promote lets triage send clear bugs straight to builders up to the daily cap while leaving you outliers and merges.",
  "ship/prs/pipeline":"Live status of open PRs, commits waiting on develop, releasing PRs, and production health per product, followed by this week's Mon–Thu release train. Red cells mean CI is red or production checks are failing; click any cell for details.",
@@ -9861,11 +10841,12 @@ function render(){
     ogSel=null;$("#ogDrawer").classList.remove("on");$("#ogVeil").classList.remove("on");
   }
   const G=GROUPS[route.group],keys=[...Object.keys(DATA.products),"all"];
-  const cur=k=>route.product===k?'aria-current="page"':"",waitAll=waitingOnYou("all");
+  const cur=k=>route.product===k?'aria-current="page"':"",waitAll=waitingOnYou("all"),clUnread=clUnreadRels().length;
   const badge=waitAll?`<span class="cnt" ${T(waitAll+" item"+(waitAll===1?"":"s")+" waiting on you across all products.")}>${waitAll}</span>`:"";
+  const shipBadge=clUnread?`<span class="cnt lime" id="sideUnreadCnt" ${T(clUnread+" unread release"+(clUnread===1?"":"s")+" in Ship > Changelog.")}>${clUnread}</span>`:"";
   const gtip={inbox:"Everything that waits on you, in one list.",projects:"Projects, board lanes, lifecycle, prototypes, sprint.",ship:"Intake, PRs, release, comms and day 7/30 checks.",agents:"Sessions, roles, skills and the agent lanes.",usage:"Tokens, quota, spend, cost per PR and metrics.",health:"Jobs, uptime, servers and incidents.",settings:"Team, policies, access, office and the Coverage table."};
   $("#side").innerHTML=`<div class="brand"><svg width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>Factory</div>
-   ${navGroups().map(k=>`<button class="nav" data-group="${k}" aria-current="${route.group===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="inbox"?badge:""}</button>`).join("")}
+   ${navGroups().map(k=>`<button class="nav" data-group="${k}" aria-current="${route.group===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="inbox"?badge:k==="ship"?shipBadge:""}</button>`).join("")}
    <div class="sp"></div>
    <button class="nav" data-group="settings" aria-current="${route.group==="settings"?"page":"false"}" ${T(gtip.settings)}>${ic("sliders")}Settings</button>
    <div class="foot" ${Tf("UTC date and time when factory build generated this dashboard.")}>Built ${DATA.builtAt.slice(5,10)} ${hm(DATA.builtAt)} UTC</div>`;
@@ -9877,7 +10858,7 @@ function render(){
   $("#subtitle").textContent=td[1]+(sd?` · ${sd[1]}`:"");
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${route.tab===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[2]?" "+MK_TIP[t[2]]:""))}>${t[1]}${t[2]?mkBadge(t[2],true):""}</button>`).join("")}</div></div>`;
   const ss=secsOf(route.group,route.tab);
-  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:s[0]==="by-pr"&&route.group==="usage"&&route.tab==="tokens"?`<span class="ct">${prCostCount()}</span>`:""}${s[2]?mkBadge(s[2],true):""}</button>`).join("")}</div>`:"";
+  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:s[0]==="by-pr"&&route.group==="usage"&&route.tab==="tokens"?`<span class="ct">${prCostCount()}</span>`:s[0]==="timeline"&&route.group==="ship"&&route.tab==="changelog"&&clData?`<span class="ct">${(clData.releases||[]).length}</span>`:s[0]==="coming"&&route.group==="ship"&&route.tab==="changelog"&&clData?`<span class="ct">${clComingTotal()}</span>`:""}${s[2]?mkBadge(s[2],true):""}</button>`).join("")}</div>`:"";
   const hKey=howKey(route),hOff=hKey?isHowOff(hKey):true,isSp=hKey==="projects/sprint/board";
   const howBanner=(hKey&&!hOff)?`<div class="banner how-banner${isSp?" sprint-how":""}" data-how-key="${esc(hKey)}"><span><b style="color:var(--paper)">How to read this page.</b> ${esc(HOW_TO_READ[hKey])}</span><button class="btn sm" type="button" data-how-off="${esc(hKey)}"${isSp?' data-sprint-how="off"':""} style="margin-left:auto" ${T("Hide this help. You can bring it back from the header link.")}>Got it</button></div>`:"";
   const hBtn=$("#howRestoreBtn");
@@ -9945,6 +10926,7 @@ function render(){
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
   if(route.view==="automation"&&autoTab==="develop-queue"&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
+  if(!clLoaded&&!clLoading&&location.protocol!=="file:"){loadChangelogFromServer();}
   if(route.view==="automation"&&autoTab==="release-comms"&&!commsLoaded){commsLoaded=true;loadCommsFromServer();}
   if(((route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs")&&!svLoaded){svLoaded=true;loadSupervisorFromServer();}
   if(route.view==="routing"&&!RR.loaded)loadRoutingFromServer();
@@ -10154,8 +11136,8 @@ $("#boardDwClose").onclick=closeBoardDrawer;
 $("#costDrawer").addEventListener("cancel",e=>{e.preventDefault();closeCostDrawer()});
 $("#costDrawer").addEventListener("click",e=>{if(e.target.id==="costDrawer")closeCostDrawer()});
 $("#costDwClose").onclick=closeCostDrawer;$("#costDwPrev").onclick=()=>stepCostDrawer(-1);$("#costDwNext").onclick=()=>stepCostDrawer(1);
-document.addEventListener("input",e=>{if(e.target&&e.target.id==="prCostSearch"){const pos=e.target.selectionStart;prCostState.search=e.target.value;render();const el=document.getElementById("prCostSearch");if(el){el.focus();if(pos!=null)try{el.setSelectionRange(pos,pos)}catch{}}}});
-document.addEventListener("change",e=>{if(!e.target)return;if(e.target.id==="prCostDedupe"){prCostState.dedupeClosedByPr=!!e.target.checked;render()}else if(e.target.id==="prMobileSort"){prCostState.sortKey=e.target.value||"cost";prCostState.sortDir="desc";render()}});
+document.addEventListener("input",e=>{if(!e.target)return;if(e.target.id==="prCostSearch"){const pos=e.target.selectionStart;prCostState.search=e.target.value;render();const el=document.getElementById("prCostSearch");if(el){el.focus();if(pos!=null)try{el.setSelectionRange(pos,pos)}catch{}}}else if(e.target.id==="clSearch"){const pos=e.target.selectionStart;clState.search=e.target.value;render();const el=document.getElementById("clSearch");if(el){el.focus();if(pos!=null)try{el.setSelectionRange(pos,pos)}catch{}}}else if(e.target.id==="clFrom"||e.target.id==="clTo"){clState[e.target.id==="clFrom"?"from":"to"]=e.target.value;const pre=document.getElementById("clRangePre");if(pre)pre.textContent=buildRangeCopyText(clData&&clData.releases||[])}});
+document.addEventListener("change",e=>{if(!e.target)return;if(e.target.id==="prCostDedupe"){prCostState.dedupeClosedByPr=!!e.target.checked;render()}else if(e.target.id==="prMobileSort"){prCostState.sortKey=e.target.value||"cost";prCostState.sortDir="desc";render()}else if(e.target.id==="clFrom"){clState.from=e.target.value;render()}else if(e.target.id==="clTo"){clState.to=e.target.value;render()}});
 document.addEventListener("keydown",e=>{
   if(e.key==="Enter"&&e.target.matches?.(".card[data-open]")){location.hash=cardHref(route.product,e.target.dataset.open);return}
   if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("[data-sv-card]")){e.preventDefault();e.target.click();return}
@@ -10183,7 +11165,8 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -10310,6 +11293,7 @@ document.addEventListener("click",e=>{
   const rlr=e.target.closest("[data-rl-retry]");if(rlr){loadReleaseFromServer();return}
   for(const a of ["pause","resume","unhold"]){const b=e.target.closest("[data-rl-"+a+"]");if(b&&!b.disabled){releasePost(a,b.dataset["rl"+a[0].toUpperCase()+a.slice(1)]);return}}
   const rcr=e.target.closest("[data-rc-retry]");if(rcr){loadCommsFromServer();return}
+  if(handleClClick(e))return;
   const sg=e.target.closest("[data-st]");if(sg){openDqStage(sg.dataset.pr,sg.dataset.st);return}
   const c=e.target.closest(".chip");if(c){dqFilters.product=c.dataset.p||null;render();return}
   const g=e.target.closest(".gh");if(g){dqFilters.collapsed[g.dataset.g]=!dqFilters.collapsed[g.dataset.g];render();return}

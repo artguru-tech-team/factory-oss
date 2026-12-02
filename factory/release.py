@@ -813,6 +813,10 @@ def record(
                     if j_entry.get("product") == product and j_entry.get("event") == "held":
                         held_prs.update(j_entry.get("prs") or [])
             prs_list = [p for p in prs_list if p not in held_prs]
+        # PR numbers mean nothing without their repo once a product moves: an entry about a shipped release
+        # (rollback, reland) has that release's repo, everything else the product's repo of today
+        undone = next((e for e in reversed(data["journal"]) if event not in ("started", "shipped") and e.get("product") == product
+                       and e.get("event") == "shipped" and set(e.get("prs") or ()) & set(prs_list)), None)
         entry = {
             "at": iso,
             "product": product,
@@ -820,6 +824,7 @@ def record(
             "prs": prs_list,
             "sha": sha,
             "note": note or "",
+            "repo": undone.get("repo", "") if undone else data["products"][product].get("repo", ""),
         }
         if event == "rolled-back":
             data["holds"][product] = {"since": iso, "issue": note or ""}
