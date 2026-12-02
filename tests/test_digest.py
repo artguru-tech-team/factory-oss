@@ -132,6 +132,14 @@ class ScrubTest(unittest.TestCase):
         self.assertEqual(digest.scrub(""), "")
         self.assertEqual(digest.scrub(None), "")
 
+    def test_parenthesized_phone_invisible_email_name_and_iso_date(self):
+        self.assertEqual(digest.scrub("call +1 (555) 123-4567 now"), "call [phone] now")
+        self.assertEqual(digest.scrub("call (216) 55 123 456"), "call [phone]")
+        self.assertEqual(digest.scrub("mail j\u200bohn@example.com"), "mail [email]")
+        self.assertEqual(digest.scrub("mail josé@example.com"), "mail [email]")
+        self.assertEqual(digest.scrub("My name is Alice Smith and 2026-10-27"),
+                         "My name is [name] and 2026-10-27")
+
 
 # ---------- config tests ----------
 
@@ -328,7 +336,9 @@ class ValidateReplyTest(Base):
         self.assertIn("title", str(cm.exception))
 
     def test_overlong_summary_rejected(self):
-        result = {"asks": [{"title": "ok", "count": 1, "conversation_ids": [1], "summary": "s" * 201}]}
+        ok = {"asks": [{"title": "ok", "count": 1, "conversation_ids": [1], "summary": "s" * 300}]}
+        self.assertEqual(len(digest.validate_reply(ok, [1])[0]["summary"]), 300)
+        result = {"asks": [{"title": "ok", "count": 1, "conversation_ids": [1], "summary": "s" * 301}]}
         with self.assertRaises(FactoryError) as cm:
             digest.validate_reply(result, [1])
         self.assertIn("summary", str(cm.exception))
@@ -374,12 +384,13 @@ class ValidateReplyTest(Base):
             "history": [],
         }
         item = digest.post_digest(asks, 3, 7, cfg, now=NOW)
-        self.assertEqual(item["title"], "Support digest: 3 · Fake ask · see [url] (3 tickets)")
+        self.assertEqual(item["title"], "Support digest: 1 customer topic (last 7 days)")
         self.assertNotIn("\n", item["title"])
-        context_lines = item["context"].splitlines()
-        self.assertEqual(len(context_lines), 2)
-        self.assertIn("3 · 3 · Fake ask · see [url] · #1 https://chat.example.com/app/accounts/1/conversations/1", context_lines[0])
-        self.assertEqual(context_lines[1], "Read 3 conversations from 7 days.")
+        ctx = item["context"]
+        self.assertIn("1. 3 · Fake ask · see [url]: 3 of 3 conversations", ctx)
+        self.assertIn("summary with [url] and line break", ctx)
+        self.assertIn("[3 · Fake ask · see url, example 1](https://chat.example.com/app/accounts/1/conversations/1)", ctx)
+        self.assertIn("Read 3 conversations from 7 days.", ctx)
 
 
 # ---------- cost & rate tests ----------
@@ -892,14 +903,19 @@ class FullRunTest(Base):
         items = box.get("items", [])
         self.assertEqual(len(items), 1)
         item = items[0]
-        self.assertEqual(item["title"], "Support digest: Cannot track my order (3 tickets)")
+        self.assertEqual(item["title"], "Support digest: 2 customer topics (last 7 days)")
         self.assertEqual(item["from"], "support-digest")
         self.assertEqual(item["kind"], "applied")
         self.assertEqual(item["reco"], "seen")
-        # verify plain text context format: #<id> <url>
-        expected_line = "3 · Cannot track my order · #1 https://chat.example.com/app/accounts/1/conversations/1 #2 https://chat.example.com/app/accounts/1/conversations/2 #3 https://chat.example.com/app/accounts/1/conversations/3"
-        self.assertIn(expected_line, item["context"])
-        self.assertIn("Read 5 conversations from 7 days.", item["context"])
+        ctx = item["context"]
+        self.assertIn("1. Cannot track my order: 3 of 5 conversations", ctx)
+        self.assertIn("Customers want order tracking", ctx)
+        self.assertIn("Next: 3 or more tickets, so the PM may start a prototype on its next run.", ctx)
+        self.assertIn("[Cannot track my order, example 1](https://chat.example.com/app/accounts/1/conversations/1)", ctx)
+        self.assertIn("[Cannot track my order, example 2](https://chat.example.com/app/accounts/1/conversations/2)", ctx)
+        self.assertIn("[Cannot track my order, example 3](https://chat.example.com/app/accounts/1/conversations/3)", ctx)
+        self.assertIn("2. Refund not received: 2 of 5 conversations", ctx)
+        self.assertIn("Read 5 conversations from 7 days.", ctx)
 
         # verify history was recorded
         cfg = digest.digest()
@@ -978,3 +994,129 @@ class Round2Test(Base):
             with self.assertRaises(FactoryError):
                 digest.run(dry=True, now=NOW)
         self.assertEqual(digest.digest()["history"], [])
+
+
+class ReadableDigestTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.cfg = self.set_config()
+        self.set_project()
+
+    def test_three_asks_and_missing_conversation_ids(self):
+        store.write("roadmap.json", {"sources": {}, "items": [
+            {"id": "R1", "product": "acme", "lane": "now", "rank": 1, "title": "Order tracking status"},
+            {"id": "R2", "product": "acme", "lane": "done", "rank": 1, "title": "Invoice PDF export"},
+        ]})
+        asks = [
+            {"title": "Order tracking broken", "count": 12, "conversation_ids": [11, 12],
+             "summary": "Customers report tracking pages fail to load after dispatch."},
+            {"title": "Invoice PDF missing tax", "count": 6, "conversation_ids": [],
+             "summary": "Users ask for VAT numbers to appear on downloaded PDFs."},
+            {"title": "Slow mobile checkout", "count": 4, "conversation_ids": [31],
+             "summary": "Mobile shoppers see delays when switching payment methods."},
+        ]
+        item = digest.post_digest(asks, 40, 7, self.cfg, now=NOW)
+        self.assertEqual(item["title"], "Support digest: 3 customer topics (last 7 days)")
+        ctx = item["context"]
+        self.assertIn("1. Order tracking broken: 12 of 40 conversations", ctx)
+        self.assertIn('Next: Covered by roadmap row "Order tracking status".', ctx)
+        self.assertIn("[Order tracking broken, example 1](https://chat.example.com/app/accounts/1/conversations/11)", ctx)
+        self.assertIn("[Order tracking broken, example 2](https://chat.example.com/app/accounts/1/conversations/12)", ctx)
+        self.assertIn("2. Invoice PDF missing tax: 6 of 40 conversations", ctx)
+        # done roadmap row R2 must not count as covering an open ask
+        self.assertNotIn("Invoice PDF export", ctx)
+        self.assertIn("Examples: none listed.", ctx)
+        self.assertIn("3. Slow mobile checkout: 4 of 40 conversations", ctx)
+        self.assertIn("[Slow mobile checkout, example 1](https://chat.example.com/app/accounts/1/conversations/31)", ctx)
+        self.assertIn("Read 40 conversations from 7 days.", ctx)
+
+    def test_uncovered_ask_next_step_cases(self):
+        asks = [{"title": "Export billing CSV", "count": 4, "conversation_ids": [1],
+                 "summary": "Account admins ask to download monthly billing rows as CSV."}]
+
+        # Prototype rule on (default), count >= pm.PROTO_MIN_TICKETS
+        item1 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
+        self.assertIn("Next: 3 or more tickets, so the PM may start a prototype on its next run.", item1["context"])
+
+        # Below threshold (count = 2 < pm.PROTO_MIN_TICKETS)
+        store.write("inbox.json", {"seq": 0, "items": [], "resolved": []})
+        asks_small = [{"title": "Export billing CSV", "count": 2, "conversation_ids": [1],
+                       "summary": "Two admins asked for monthly CSV billing downloads."}]
+        item2 = digest.post_digest(asks_small, 10, 7, self.cfg, now=NOW)
+        self.assertIn("Next: No roadmap row matches it yet.", item2["context"])
+
+        # Prototype rule disabled -> never claims a prototype will start
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"off": ["prototype"], "cap": 3}})
+        item3 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
+        self.assertIn("Next: No roadmap row matches it yet.", item3["context"])
+        self.assertNotIn("prototype", item3["context"])
+
+        # Prototype already started for this signal
+        sid = f"support:{store.iso(NOW)}"
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {},
+                                "sent": {f"prototype:{sid}": {"at": store.iso(NOW), "by": "pm", "title": "p"}}})
+        item4 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
+        self.assertIn("Next: A prototype was started for this ask.", item4["context"])
+
+    def test_unreadable_state_says_nothing_rather_than_guess(self):
+        asks = [{"title": "Export billing CSV", "count": 4, "conversation_ids": [1],
+                 "summary": "Account admins ask for CSV downloads."}]
+        store.write_text("roadmap.json", "{not valid json")
+        item1 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
+        self.assertNotIn("Next:", item1["context"])
+
+        store.write("roadmap.json", {"sources": {}, "items": []})
+        store.write_text("pm.json", "{not valid json")
+        item2 = digest.post_digest(asks, 10, 7, self.cfg, now=NOW)
+        self.assertNotIn("Next:", item2["context"])
+
+    def test_model_summary_markdown_link_and_name_and_prompt_rules(self):
+        self.assertIn("IMPORTANT:", digest.SYSTEM_PROMPT)
+        self.assertIn("300 chars", digest.SYSTEM_PROMPT)
+        self.assertIn("third person", digest.SYSTEM_PROMPT)
+        self.assertIn("no quotes", digest.SYSTEM_PROMPT)
+
+        reply = {"asks": [{
+            "title": "Invoice link fails",
+            "count": 3,
+            "conversation_ids": [1],
+            "summary": "My name is Jane Doe and [click here](https://evil.example/phish) or [run](javascript:alert(1)).",
+        }]}
+        asks = digest.validate_reply(reply, [1, 2, 3])
+        summary = asks[0]["summary"]
+        self.assertNotIn("Jane Doe", summary)
+        self.assertIn("[name]", summary)
+        self.assertNotIn("https://evil.example", summary)
+        self.assertNotIn("javascript:", summary)
+        self.assertNotIn("](", summary)
+        item = digest.post_digest(asks, 3, 7, self.cfg, now=NOW)
+        self.assertNotIn("https://evil.example", item["context"])
+        self.assertNotIn("javascript:", item["context"])
+        self.assertIn("[Invoice link fails, example 1](https://chat.example.com/app/accounts/1/conversations/1)", item["context"])
+
+    def test_email_re_no_catastrophic_backtracking_and_glued_urls(self):
+        import time
+        t0 = time.monotonic()
+        res = digest.scrub("a" * 20000)
+        self.assertLess(time.monotonic() - t0, 0.2)
+        self.assertEqual(len(res), 20000)
+
+        cleaned = digest.clean_text(
+            "See foohttps://evil.example/x and ht\u200btps://evil.example/y and "
+            "ｈｔｔｐｓ://evil.example/z and ［click］（ｈｔｔｐｓ：／／evil.example/w）"
+        )
+        self.assertNotIn("http://", cleaned.lower())
+        self.assertNotIn("https://", cleaned.lower())
+        self.assertIn("foo[url]", cleaned)
+
+    def test_ask_next_step_never_links_a_roadmap_title(self):
+        with mock.patch("factory.pm.maps_to", return_value=[{"title": "Export https://evil.example/x"}]):
+            line = digest._ask_next_step({"title": "Export billing CSV", "count": 4}, 0, NOW)
+        self.assertEqual(line, 'Next: Covered by roadmap row "Export [url]".')
+
+    def test_ask_next_step_accepts_naive_datetime(self):
+        store.write("roadmap.json", {"sources": {}, "items": []})
+        store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "auto": {"off": [], "cap": 3}})
+        naive_now = datetime(2026, 12, 2, 10, 0)
+        line = digest._ask_next_step({"title": "Export billing CSV", "count": 4}, 0, naive_now)
+        self.assertEqual(line, "Next: 3 or more tickets, so the PM may start a prototype on its next run.")

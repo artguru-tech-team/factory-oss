@@ -18,7 +18,7 @@ from .store import FactoryError
 SENDER = "suggest-digest"
 CFG_PREFIX = "office.suggestDigest"
 MAX_FIRST_LOOK = 20
-TEXT_LIMIT = 80
+TEXT_LIMIT = 300
 TITLE_LIMIT = 79
 JACCARD_THRESHOLD = 0.5
 
@@ -67,14 +67,20 @@ def already_posted_today(now: datetime) -> bool:
 
 
 def _clean_text(text: str | None, limit: int | None = TEXT_LIMIT) -> str:
-    """Keep untrusted text as plain single-line text, newlines -> spaces, cut to limit."""
+    """Keep untrusted text as plain single-line text, newlines -> spaces, clipped at a word boundary."""
     out = []
     for c in text or "":
         if c in ("\r", "\n", "\u2028", "\u2029"):
             out.append(" ")
         elif unicodedata.category(c) not in ("Cc", "Cf"):
             out.append(c)
-    return re.sub(r" +", " ", "".join(out)).strip()[:limit]
+    cleaned = re.sub(r" +", " ", "".join(out)).strip()
+    if limit is None or len(cleaned) <= limit:
+        return cleaned
+    if limit <= 3:
+        return cleaned[:limit]
+    cut = cleaned[:limit - 3].rsplit(" ", 1)[0].rstrip(" ,:;")
+    return (cut if cut and " " in cleaned[:limit] else cleaned[:limit - 3]) + "..."
 
 
 _PHONE_RE = re.compile(r"(?:\+?\d[\s().-]*){8,}")
@@ -98,6 +104,7 @@ def _mask_contacts(text: str) -> str:
     text = re.sub(r"(?i)(?:[a-z0-9-]+\.)+\[link\]", "[link]", suggestions._URL_RE.sub("[link]", text))
     # the email pattern is ASCII-only: a non-ASCII name left in front of a masked domain is an email too
     text = re.sub(r"[^\s\"'<>()\[\]]+(?:@\[(?:link|email)\]|\[email\])", "[email]", text)
+    text = store.strip_links(text)
     return _PHONE_RE.sub(_phone_sub, text)
 
 
@@ -125,7 +132,7 @@ def _jaccard(a: frozenset[str], b: frozenset[str]) -> float:
 
 
 def _fetch_new_ideas(last_id: int | None, now: datetime) -> list[dict]:
-    """Fetch screened 1 (passed) and 2 (held) ideas in the window, in id order. Never reads email/ip_hash."""
+    """Fetch visible (hidden=0), screened 1 (passed) and 2 (held) ideas in the window, in id order. Never reads email/ip_hash."""
     if not os.path.exists(store.path("suggestions.db")):
         return []
     where, arg = (("id > ?", last_id) if last_id is not None
@@ -133,7 +140,7 @@ def _fetch_new_ideas(last_id: int | None, now: datetime) -> list[dict]:
     with contextlib.closing(suggestions._connect()) as conn:
         rows = conn.execute(
             "SELECT id, product, text, status, created_at, screened "
-            f"FROM ideas WHERE {where} AND screened IN (1, 2) ORDER BY id ASC",
+            f"FROM ideas WHERE {where} AND screened IN (1, 2) AND COALESCE(hidden, 0) = 0 ORDER BY id ASC",
             (arg,),
         ).fetchall()
     return [dict(r) for r in rows]
@@ -150,7 +157,8 @@ def group_ideas(passed: list[dict]) -> list[dict]:
             g["ids"].append(idea["id"])
         else:
             groups.append({"product": prod, "count": 1, "first_id": idea["id"],
-                           "first_text": idea["text"], "tokens": toks, "ids": [idea["id"]]})
+                           "first_text": idea["text"], "status": idea.get("status") or "under-review",
+                           "tokens": toks, "ids": [idea["id"]]})
     groups.sort(key=lambda g: (-g["count"], g["first_id"]))
     return groups
 
@@ -173,19 +181,32 @@ def _build_item(groups: list[dict], held: list[dict]) -> tuple[str, str]:
     total = sum(g["count"] for g in groups) + len(held)
     noun = "suggestion" if total == 1 else "suggestions"
     suffix = f" ({len(held)} held)" if held else ""
-    title = f"Read {total} new office {noun}{suffix}"[:TITLE_LIMIT]
-    lines = [
-        f'{_clean_text(g["product"], 40)} · {g["count"]} · "{_clean_text(_mask_contacts(g["first_text"]))}" · {g["fit"]}'
-        for g in groups
-    ]
+    title = f"Read {total} new office {noun}{suffix}"
+    if len(title) > TITLE_LIMIT:
+        title = f"Read {total} new office {noun}"[:TITLE_LIMIT]
+    blocks = []
+    for idx, g in enumerate(groups, 1):
+        id_list = ", ".join(f"#{i}" for i in g["ids"])
+        similar = f" · {g['count']} similar" if g["count"] > 1 else ""
+        status = _clean_text(g.get("status") or "under-review", 30)
+        text_clean = _clean_text(_mask_contacts(g["first_text"]), TEXT_LIMIT)
+        fit_clean = store.strip_links(_clean_text(g["fit"], 160))
+        fit_line = fit_clean if fit_clean.endswith((".", "!", "?")) else f"{fit_clean}."
+        blocks.append("\n".join([
+            f"{idx}. {_clean_text(g['product'], 40)} · {id_list}{similar} · status: {status}",
+            text_clean,
+            f"Roadmap fit: {fit_line}",
+        ]))
     if held:
-        if lines:
-            lines.append("")
-        lines.append("Held:")
+        held_lines = ["Held for review (not public yet):"]
         for h in held:
-            lines.append(f'#{h["id"]} {_clean_text(h["product"], 40)} "{_clean_text(_mask_contacts(h["text"]))}"')
-        lines.append("factory suggestions pass <id> / factory suggestions hide <id>")
-    return title, "\n".join(lines)
+            h_status = _clean_text(h.get("status") or "under-review", 30)
+            h_text = _clean_text(_mask_contacts(h["text"]), TEXT_LIMIT)
+            held_lines.append(f"- #{h['id']} {_clean_text(h['product'], 40)} · status: {h_status}: {h_text}")
+        held_lines.append("Review held items with: factory suggestions pass <id> / factory suggestions hide <id>")
+        blocks.append("\n".join(held_lines))
+    blocks.append("Details: each new suggestion and its status is listed above; run factory suggestions list to inspect all or update status.")
+    return title, "\n\n".join(blocks)
 
 
 def _run_once(dry: bool, now: datetime) -> tuple[dict, str]:

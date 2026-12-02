@@ -81,9 +81,15 @@ class TestSuggestDigest(unittest.TestCase):
         self.assertLess(len(item["title"]), 80)
 
         ctx = item["context"]
-        self.assertIn('alpha · 2 · "Add dark mode toggle to settings" · Close to a planned item: Dark mode', ctx)
-        self.assertIn('alpha · 1 · "Export monthly invoices as CSV" · fit unknown', ctx)
-        self.assertIn('beta · 1 · "Add dark mode toggle to settings" · fit unknown', ctx)
+        self.assertIn("1. alpha · #1, #2 · 2 similar · status: under-review", ctx)
+        self.assertIn("Add dark mode toggle to settings", ctx)
+        self.assertIn("Roadmap fit: Close to a planned item: Dark mode.", ctx)
+        self.assertIn("2. alpha · #3 · status: under-review", ctx)
+        self.assertIn("Export monthly invoices as CSV", ctx)
+        self.assertIn("Roadmap fit: fit unknown.", ctx)
+        self.assertIn("3. beta · #4 · status: under-review", ctx)
+        self.assertIn("factory suggestions list", ctx)
+        self.assertNotIn("projects/suggestions", ctx)
         self.assertNotIn("Pending idea", ctx)
         self.assertNotIn("Very old idea", ctx)
         self.assertIn("ok:", text)
@@ -99,8 +105,8 @@ class TestSuggestDigest(unittest.TestCase):
         item = store.inbox()["items"][0]
         self.assertEqual(item["title"], "Read 2 new office suggestions (1 held)")
         ctx = item["context"]
-        self.assertIn("Held:", ctx)
-        self.assertIn(f'#{held_id} beta "Visit [link] for details on new pricing"', ctx)
+        self.assertIn("Held for review (not public yet):", ctx)
+        self.assertIn(f"- #{held_id} beta · status: under-review: Visit [link] for details on new pricing", ctx)
         self.assertIn("factory suggestions pass <id> / factory suggestions hide <id>", ctx)
 
     def test_nothing_new_posts_nothing(self):
@@ -211,10 +217,39 @@ class TestSuggestDigest(unittest.TestCase):
         self.assertNotIn("private-user@example.com", blob)
         self.assertNotIn("held-user@example.com", blob)
         self.assertNotIn("secret-ip-hash", blob)
-        self.assertIn("Line one Line two " + ("x" * 62) + '"', item["context"])
-        self.assertNotIn("x" * 63, item["context"])
-        self.assertIn("Held line second line " + ("y" * 58) + '"', item["context"])
-        self.assertNotIn("y" * 59, item["context"])
+        self.assertIn("Line one Line two " + ("x" * 100), item["context"])
+        self.assertIn("Held line second line " + ("y" * 100), item["context"])
+
+    def test_word_boundary_clip_and_hidden_suggestions_skipped(self):
+        long_words = " ".join(["feature"] * 60)  # > 300 chars with word boundaries
+        vis_id = self._add("alpha", long_words, screened=1, created_at=NOW - timedelta(hours=2))
+        hid_id = self._add("alpha", "Secret hidden suggestion should never appear", screened=1, created_at=NOW - timedelta(hours=1))
+        hid_held_id = self._add("beta", "Hidden held suggestion", screened=2, created_at=NOW - timedelta(hours=1))
+        suggestions.hide(hid_id)
+        suggestions.hide(hid_held_id)
+
+        with mock.patch.object(suggest_look, "first_look", return_value={"fit": "Not on the public roadmap yet."}):
+            summary, _ = suggest_digest.run(now=NOW)
+        self.assertTrue(summary["posted"])
+        self.assertEqual(summary["count"], 1)
+        ctx = store.inbox()["items"][0]["context"]
+        self.assertIn(f"#{vis_id}", ctx)
+        self.assertIn("feature...", ctx)
+        self.assertNotIn("featur...", ctx)
+        self.assertNotIn("Secret hidden suggestion", ctx)
+        self.assertNotIn("Hidden held suggestion", ctx)
+
+    def test_only_hidden_suggestions_produce_no_item(self):
+        hid1 = self._add("alpha", "Hidden passed idea", screened=1, created_at=NOW - timedelta(hours=1))
+        hid2 = self._add("beta", "Hidden held idea", screened=2, created_at=NOW - timedelta(hours=1))
+        suggestions.hide(hid1)
+        suggestions.hide(hid2)
+        with mock.patch.object(suggest_look, "first_look") as fl:
+            summary, text = suggest_digest.run(now=NOW)
+        fl.assert_not_called()
+        self.assertFalse(summary["posted"])
+        self.assertEqual(text, "no new suggestions")
+        self.assertEqual(store.inbox()["items"], [])
 
     def test_project_unset_or_missing_fails_before_first_look_and_writes_nothing(self):
         self._add("alpha", "Add dark mode toggle to settings", screened=1, created_at=NOW - timedelta(hours=1))
@@ -280,6 +315,19 @@ class TestSuggestDigest(unittest.TestCase):
         self.assertIn("# factory-suggest-digest", crontab)
         self.assertIn("30 18 * * *", crontab)
         self.assertIn("factory suggestions digest", crontab)
+
+    def test_mask_contacts_strips_glued_urls_and_markdown_links(self):
+        self._add(
+            "alpha",
+            "Idea with foohttps://evil.example/x and [click](https://evil.example/y) and ht\u200btps://evil.example/z",
+            screened=2,
+            created_at=datetime.now(timezone.utc) - timedelta(hours=1),
+        )
+        res, _ = suggest_digest.run(dry=True, now=datetime.now(timezone.utc))
+        ctx = res["context"]
+        self.assertNotIn("http://", ctx.lower())
+        self.assertNotIn("https://", ctx.lower())
+        self.assertNotIn("evil.example", ctx.lower())
 
 
 if __name__ == "__main__":

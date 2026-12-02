@@ -948,8 +948,10 @@ def save_draft(job_id: str, draft, now: datetime | None = None) -> dict:
         if old_ask:
             _close_ask(old_ask, "superseded by a newer draft")
         name = product_name(product)
-        subject = draft["subject"]["text"][langs[0]].strip()
-        body = " ".join(f"{s['text'][langs[0]].strip()} ({', '.join(f'#{n}' for n in s['prs'])})" for s in sentences)
+        subject = store.strip_links(draft["subject"]["text"][langs[0]].strip())
+        body = store.strip_links(
+            " ".join(f"{s['text'][langs[0]].strip()} ({', '.join(f'#{n}' for n in s['prs'])})" for s in sentences)
+        )
         media = "brag video" if video else "static card"
         ask_id = store.add_ask_item(
             project="fac-release-mgr", kind="applied",

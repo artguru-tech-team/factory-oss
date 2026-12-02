@@ -104,7 +104,7 @@ def _clean_text(text, max_len=TEXT_MAX, multiline=False):
         out = " ".join(_drop_format_chars(intake._one_line(text)).split())
     if not out:
         return ""
-    out = re.sub(r"(?i)\b(?:https?://|www\.)\S+", "[url]", digest.scrub(out))
+    out = digest.clean_text(out)
     out = out.replace("@", "@\u200b")[:max_len].strip()
     if out.endswith("@"):
         out = out[:-1].rstrip()

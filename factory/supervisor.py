@@ -750,7 +750,7 @@ def _escalate(project, title, context):
     project = project or config.get("supervisor.project")
     if not project:
         raise FactoryError("no project to file the inbox item under: set config supervisor.project")
-    return store.add_ask_item(project, "urgent", title, "Supervisor", context,
+    return store.add_ask_item(project, "urgent", store.strip_links(title), "Supervisor", store.strip_links(context),
                               [["seen", "Seen, I will handle it"], ["mute", "Mute it (factory supervise mute)"]],
                               "seen", "The supervisor found a gap between the plan and the facts.", SENDER, None)["id"]
 

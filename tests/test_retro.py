@@ -252,6 +252,12 @@ class RetroRunTest(RetroBase):
         self.assertEqual(cm.call_count, 2)
         self.assertIn("integer", err)
 
+    def test_clean_line_strips_urls_and_markdown_links(self):
+        cleaned = retro._clean_line("See https://evil.example/phish and [here](https://evil.example/x)")
+        self.assertNotIn("https://evil.example", cleaned)
+        self.assertNotIn("](", cleaned)
+        self.assertIn("[url]", cleaned)
+
     def test_live_run_saves_retro_and_files_one_ask_with_exact_options(self):
         rows = [
             {"date": f"2026-11-{10 + i:02d}", "project": "app-a", "task": f"t{i}", "model": "m1", "private": False, "verdict": "redo", "note": f"n{i}"}

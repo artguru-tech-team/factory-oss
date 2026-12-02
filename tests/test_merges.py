@@ -195,9 +195,9 @@ class MergesTest(unittest.TestCase):
             ["b", "Not today"],
         ])
         self.assertEqual(item["context"].splitlines(), [
-            "acme/app#1 fix: one (head aaaaaa1)",
-            "acme/app#2 fix: two (head bbbbbb2)",
-            f"acme/app#3 {long_title[:70]} (head cccccc3)",
+            "[acme/app#1](https://github.com/acme/app/pull/1) fix: one (head aaaaaa1)",
+            "[acme/app#2](https://github.com/acme/app/pull/2) fix: two (head bbbbbb2)",
+            f"[acme/app#3](https://github.com/acme/app/pull/3) {long_title[:70]} (head cccccc3)",
         ])
 
         batches = store.read("merges.json", {})
@@ -604,7 +604,7 @@ class MergesTest(unittest.TestCase):
         self.assertEqual([(p["repo"], p["number"]) for p in obj["prs"]], [("acme/app", 1), ("acme/other", 8)])
         item = store.inbox()["items"][0]
         self.assertEqual(item["project"], "custom-run")
-        self.assertEqual(item["context"].splitlines()[1], "acme/other#8 fix: eight (head hhhhhh8)")
+        self.assertEqual(item["context"].splitlines()[1], "[acme/other#8](https://github.com/acme/other/pull/8) fix: eight (head hhhhhh8)")
 
         self.answer("a1", "a")
         check = FakeGH(prs={("acme/app", 1): pr_node(1, head="aaaaaa1"),
@@ -748,6 +748,18 @@ class MergesTest(unittest.TestCase):
         mock_run.assert_not_called()
         res = store.read("merges.json", {})[obj["filed"]]["results"][0]["result"]
         self.assertIn("re-run the review", res.lower())
+
+    def test_hostile_pr_title_links_are_stripped(self):
+        self._setup()
+        fake = FakeGH(listings={
+            "acme/app": [pr_node(9, "fix: [evil](https://evil.example/x) foohttps://evil.example/y", "aaaaaa9")],
+        })
+        code, obj, err = self.ask(fake)
+        self.assertEqual(code, 0, err)
+        item = store.inbox()["items"][0]
+        self.assertIn("[acme/app#9](https://github.com/acme/app/pull/9)", item["context"])
+        self.assertNotIn("evil.example", item["context"])
+        self.assertIn("[url]", item["context"])
 
 
 if __name__ == "__main__":

@@ -176,6 +176,10 @@ main{padding:0 16px 96px;min-width:0}
 .as-sess mark{background:rgba(214,235,58,.25);color:var(--paper);border-radius:2px}
 .ctx{margin:0 0 10px;font-size:13px;color:var(--mist);white-space:pre-wrap;overflow-wrap:anywhere}
 .ctx a{color:var(--fog);text-decoration:underline;text-underline-offset:3px}
+.ctx a:visited{color:var(--lav)}
+.ctx a:hover{color:var(--paper)}
+.ctx a .lnk-host{color:var(--ash)}
+.ctx a:hover .lnk-host{color:var(--fog)}
 .opts{display:grid;gap:4px;margin:0 0 10px}
 .opt{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);cursor:pointer;font-size:13px;color:var(--mist)}
 .opt:hover{background:var(--wash)}
@@ -2857,6 +2861,72 @@ function lmSend(lid,retryId){
       if(!retryId&&lmSessions().some(s=>s.thread===err.itemThread))lmRetarget(l,err.itemThread)})
     .finally(()=>{m.busy=false;lmRedraw()});
 }
+function parseSafeUrl(raw){
+  if(!raw||typeof raw!=="string")return null;
+  const s=raw.trim();
+  if(!/^https?:\/\/[^/?#\\]/i.test(s)||/^https?:\/\/[^/?#\\]*@/i.test(s))return null;
+  try{
+    const u=new URL(s);
+    if((u.protocol!=="http:"&&u.protocol!=="https:")||!u.hostname||u.hostname.startsWith(".")||u.username||u.password)return null;
+    if(u.port&&!/^\d+$/.test(u.port))return null;
+    return u;
+  }catch(_){
+    return null;
+  }
+}
+function ghRef(u){
+  const host=u.hostname.toLowerCase();
+  if(host!=="github.com"&&host!=="www.github.com")return "";
+  const gm=u.pathname.match(/^\/([^\/]+)\/([^\/]+)\/(?:pull|issues)\/(\d+)(?:\/|$)/);
+  return gm?`${gm[1]}/${gm[2]}#${gm[3]}`:"";
+}
+function formatBareUrl(u){
+  const gh=ghRef(u);
+  if(gh)return gh;
+  const path=u.pathname==="/"?"":u.pathname;
+  const disp=u.host+path+(u.search||"");
+  return disp.length>48?disp.slice(0,47)+"…":disp;
+}
+function renderContext(s){
+  const t=String(s??""),re=/\[([^\[\]\n\r]+)\]\(([^()\s\n\r]+)\)|(https?:\/\/[^\s<>"'`]+)/gi;
+  let out="",last=0,m;
+  while((m=re.exec(t))!==null){
+    out+=esc(t.slice(last,m.index));
+    if(m[1]!==undefined){
+      const u=parseSafeUrl(m[2].trim());
+      if(u){
+        const href=u.href,short=ghRef(u)||u.host,lbl=String(m[1]).replace(/\p{Cf}/gu,"").replace(/\s+/g," ").trim();
+        let inner;
+        if(!lbl)inner=esc(short);
+        else if(lbl.toLowerCase()===short.toLowerCase())inner=esc(lbl);
+        else inner=`${esc(lbl)} <span class="lnk-host">(${esc(short)})</span>`;
+        out+=`<a href="${esc(href)}" title="${esc(href)}" target="_blank" rel="noopener noreferrer">${inner}</a>`;
+      }else{
+        out+=esc(m[0]);
+      }
+    }else{
+      let url=m[3],trail="";
+      while(url.length){
+        const ch=url[url.length-1];
+        if(".,;:!?".includes(ch)){trail=ch+trail;url=url.slice(0,-1);continue}
+        if(ch===")"||ch==="]"){
+          const op=ch===")"?"(":"[",opens=url.split(op).length-1,closes=url.split(ch).length-1;
+          if(closes>opens){trail=ch+trail;url=url.slice(0,-1);continue}
+        }
+        break;
+      }
+      const u=parseSafeUrl(url);
+      if(u){
+        const href=u.href;
+        out+=`<a href="${esc(href)}" title="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(formatBareUrl(u))}</a>${esc(trail)}`;
+      }else{
+        out+=esc(m[3]);
+      }
+    }
+    last=re.lastIndex;
+  }
+  return out+esc(t.slice(last));
+}
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
@@ -2868,7 +2938,7 @@ function leverRow(l){
     ${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
-    <p class="ctx">${esc(l.context)} <a href="#/p/${p.id}">Open project</a></p>
+    <p class="ctx">${renderContext(l.context)} <a href="#/p/${p.id}">Open project</a></p>
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
@@ -5852,8 +5922,7 @@ let rcPrevProduct = null;
 let rcPrevJobId = null;
 
 function isSafeHttpUrl(url){
-  if(!url || typeof url !== "string") return false;
-  return /^https?:\/\//i.test(url.trim());
+  return Boolean(parseSafeUrl(url));
 }
 
 function rcCopy(text, successMsg = "Copied to clipboard"){

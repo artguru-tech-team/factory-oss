@@ -72,6 +72,7 @@ RELAUNCH_HOLD = timedelta(hours=24)  # a relaunch ask holds the supervisor off t
 RELAUNCH_SUFFIX = " (relaunch)"  # the title a relaunch asks for: the died-twice convention
 AGENT_KINDS = ("roadmap", "unstick", "build", "prototype", "fix", "drift", "unit")
 AUTO_RULES = ("close", "built", "keep", "fix", "unstick", "prototype", "roadmap")  # what the PM may do alone, in plan() order
+PROTO_MIN_TICKETS = 3  # minimum tickets in a Support signal before the PM's prototype rule considers it
 AUTO_CAP, CAP_MAX = 3, 30  # agents the PM may send per local day by default, and the most the owner can set
 BUSY_MAX = 30  # the most agents the PM keeps working (auto.busy, filled by `factory pm fill`); 0, the default, keeps none
 SKIP_DAYS, UNDO_DAYS = levels.SKIP_DAYS, 3  # an undone action is not planned again for 14 days; an undo reaches back 3 days
@@ -651,9 +652,10 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
     out = []
     if money:
         (svc, s), *rest = money.items()
-        out.append({"kind": "source", "tab": s["tab"], "source": s["target"], "title": f"Top up {svc} credit", "text": _clip(s["msg"], 200),
+        clean_msg = store.strip_links(s["msg"])
+        out.append({"kind": "source", "tab": s["tab"], "source": s["target"], "title": f"Top up {svc} credit", "text": _clip(clean_msg, 200),
                     "meta": f"{svc} is out of credit",
-                    "what": f"Factory cannot read {s['target']}: {_clip(s['msg'], 160)}." + (f" Also blocked by money: {', '.join(k for k, _ in rest)}." if rest else ""),
+                    "what": f"Factory cannot read {s['target']}: {_clip(clean_msg, 160)}." + (f" Also blocked by money: {', '.join(k for k, _ in rest)}." if rest else ""),
                     "why": "A money limit blocks it, so its part of the page and the PM's checks are blind until it is paid.",
                     "reco": f"Top up the {svc} credit, then reload the page (5 min)."})
     launches = {}  # one launch card per product: every failing release of that product is a row on it
@@ -1893,7 +1895,8 @@ def unstick(fid, undo=False, now=None):
             raise FactoryError(f"{fid} was nudged {store.iso(n)[:10]}: wait {NUDGE_DAYS} days or undo it")
         st["nudged"][fid] = rec = {"at": store.iso(now), "stage": r["stageName"], "item": None}
         store.write(PM_REL, st)
-    step = STUCK_DO[r["stageName"]].format(t=r["title"], p=r["project"] or r["title"])
+    title = store.strip_links(r["title"])  # a roadmap title can come from outside text
+    step = STUCK_DO[r["stageName"]].format(t=title, p=r["project"] or title)
     try:
         item = store.add_ask_item(anchor, "action", _clip(f"Unstick {r['title']}: {r['stageName']} {r['days']} days", 80),
                                   "Unstick a feature", f"1. Open Factory > Product manager > Lifecycle (1 min)\n2. {step}",
@@ -2752,7 +2755,7 @@ def plan(r, now, st=None, blocked=None):
                 f"It has been in {x['stageName']} for {x['days']} days, {x['days'] - x['limit']} over the limit of {x['limit']}.")
     if not errs["sig"]:
         for s in sorted((s for s in r["signals"] if s["src"] == "Support" and (s.get("agent") or {}).get("sent", 1) is None
-                         and s["tickets"] >= 3 and not s["maps"]), key=lambda s: -s["tickets"]):
+                         and s["tickets"] >= PROTO_MIN_TICKETS and not s["maps"]), key=lambda s: -s["tickets"]):
             add("prototype", "prototype", s["id"], f"Prototype for: {_clip(s['title'], 50)}",
                 f"{s['tickets']} tickets in the support digest of {s['at'][:10]} ask for it and no roadmap row covers it.")
     if not errs["rm"]:
@@ -3772,7 +3775,7 @@ def _file_memo(now):
         return None, acts, dec
     warn = " ".join(([f"Could not read: {', '.join(failed)}. The memo may be incomplete."] if failed else [])
                     + [f"being fixed: {t} (agent sent {store.iso(at)[:10]})." for t, at in sorted(fixing.items()) if t in named]) or None
-    steps = ["Open Factory > Product manager > Today (1 min)"] + [f"{d['title']}: {d['text']}"[:200] for d in dec] + ([warn] if warn else [])
+    steps = ["Open Factory > Product manager > Today (1 min)"] + [store.strip_links(f"{d['title']}: {d['text']}")[:200] for d in dec] + ([store.strip_links(warn)] if warn else [])
     if acts["did"]:  # the last step; it names the Today tab, so it replaces the first when the item would pass 5 steps
         steps.append(f"The PM did {_n(len(acts['did']), 'thing', 'things')} alone. See Factory > Product manager > Today.")
         steps = steps[-5:]

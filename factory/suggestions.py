@@ -29,7 +29,7 @@ _TLDS = (
 # ("x dot com" is left out: it held plain prose such as "a dot in the UI")
 _DOT = r"(?:\.|\[\.\]|\(\.\)|\{\.\}|\uFF0E|\u3002)"
 _URL_RE = re.compile(
-    r"(?i)\b(?:https?://|ftp://|www\.)\S+"
+    r"(?i)(?:https?://|ftp://|\bwww\.)\S+"
     r"|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?" + _DOT + r"(?:" + _TLDS + r")\b(?:/[^\s]*)?"
 )
 _EMAIL_RE = re.compile(r"(?i)\b[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}\b")

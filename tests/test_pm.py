@@ -1783,6 +1783,22 @@ class Phase4(Base):
         item = next(i for i in store.inbox()["items"] if i["id"] == iid)
         self.assertEqual(item["context"].splitlines()[1], "2. Post an update or a plan for slow (2 min)")
 
+    def test_unstick_and_memo_never_link_outside_text(self):
+        self.project("fine")
+        row = {"stageName": "Roadmap", "title": "Pay https://evil.example/x", "project": None, "days": 9, "note": "n"}
+        with mock.patch.object(pm, "_stuck_row", return_value=row):
+            pm.unstick("roadmap-row", now=self.T)
+        self.assertNotIn("evil.example", store.inbox()["items"][0]["context"])
+        self.assertIn("Pay [url]", store.inbox()["items"][0]["context"])
+        self.digest(self.run_entry(1, "Withdrawals locked (9 tickets)"), enabled=True, project="fine")
+        r = pm.overview(self.T)
+        self.assertTrue(r["decisions"])
+        r["decisions"][0]["text"] = "See [this](https://evil.example/y)"
+        with mock.patch.object(pm, "overview", return_value=r):
+            item = pm.memo(self.T)
+        self.assertIn("See this [url]", item["context"])
+        self.assertNotIn("evil.example", item["context"])
+
     def test_two_unsticks_at_once_file_one_item(self):
         import threading
         self.stuck_review()

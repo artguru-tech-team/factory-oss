@@ -474,7 +474,14 @@ def ask(pair_id, now=None):
     name_b = names.get(pair["b"], pair["b"])
     files = pair.get("files") or []
     first_file = files[0] if files else "shared files"
-    reason = pair.get("reason") or (pair.get("why") if pair.get("source") == "plan" else None)
+    why_raw = pair.get("why")
+    why = store.strip_links(why_raw) if why_raw else f"Both change {first_file}"
+    if pair.get("reason"):
+        reason = store.strip_links(pair["reason"])
+    elif pair.get("source") == "plan":
+        reason = why if why_raw else None
+    else:
+        reason = None
     if files:
         title = f"Reconcile {name_a} and {name_b}: both change {first_file}"
         context = (f"Fit pair {pair_id}. Open PRs for {name_a} ({pair['a']}) and {name_b} ({pair['b']}) both touch:\n"
@@ -488,7 +495,6 @@ def ask(pair_id, now=None):
         ["c", "Merge both into one plan"],
         [NOT_A_CONFLICT, "Not a conflict"],
     ]
-    why = pair.get("why") or f"Both change {first_file}"
     at = store.iso(now) if now is not None else None
     try:
         item = store.add_ask_item(

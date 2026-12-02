@@ -2059,3 +2059,16 @@ class CommsBundleTest(unittest.TestCase):
             comms.save_draft("f-app-5", self._draft([5]), now=self.MON)
         self.assertIn("#6", str(ctx.exception))
         self.assertEqual(store.inbox()["items"], [])
+
+    def test_save_draft_sanitizes_links_in_inbox_item(self):
+        self._big(5)
+        self._ship([5], "2026-11-16T09:00:00Z")
+        d = self._draft([5])
+        d["subject"]["text"]["en"] = "New build with [click](https://evil.example/s) ready"
+        d["sentences"][0]["text"]["en"] = "Shipped fast lookup foohttps://evil.example/b today."
+        comms.save_draft("f-app-5", d, now=self.MON)
+        item = store.inbox()["items"][0]
+        self.assertNotIn("evil.example", item["title"])
+        self.assertNotIn("evil.example", item["context"])
+        self.assertIn("New build with click [url] ready", item["title"])
+        self.assertIn("Shipped fast lookup foo[url] today.", item["context"])

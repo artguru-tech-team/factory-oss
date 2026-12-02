@@ -40,9 +40,9 @@ def _posted_in_inbox(now):
 
 def _clean_title(title):
     """Untrusted issue text: collapsed to one line, control and format characters (a bidi override
-    could reverse the rest of the line) dropped, scrubbed, cut to 60 characters, @ defused."""
+    could reverse the rest of the line) dropped, PII and URLs scrubbed, cut to 60 characters, @ defused."""
     line = "".join(c for c in intake._one_line(title) if unicodedata.category(c) not in ("Cc", "Cf", "Zl", "Zp"))
-    return digest.scrub(line).replace("@", "@​")[:60]
+    return digest.clean_text(line).replace("@", "@​")[:60]
 
 
 def _issue_source(issue):

@@ -8,6 +8,7 @@ import re
 import secrets
 import sys
 import tempfile
+import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -288,6 +289,34 @@ def rotate_key():
 
 
 # ---------- products and projects ----------
+
+_MD_LINK_RE = re.compile(r"\[([^\[\]\r\n]*)\]\(([^()\r\n]*(?:\([^()\r\n]*\)[^()\r\n]*)*)\)")
+_PLAIN_URL_RE = re.compile(r"(?i)(?:https?://|ftp://|\bwww\.)[^\s<>\"'`]+")
+
+
+def strip_links(text):
+    """Normalise NFKC and drop format/bidi chars first, then neutralise markdown/bare URLs while keeping text."""
+    if text is None:
+        return ""
+    s = unicodedata.normalize("NFKC", str(text))
+    s = "".join(c for c in s if unicodedata.category(c) != "Cf")
+    s = s.replace("\r\n", "\n").replace("\r", " ")
+    for _ in range(5):
+        nxt = _MD_LINK_RE.sub(
+            lambda m: (
+                (f"{m.group(1).strip()} [url]" if m.group(1).strip() else "[url]")
+                if re.match(r"\s*(?:https?://|ftp://|www\.|//)", m.group(2), re.I)
+                else m.group(1)
+            ),
+            s,
+        )
+        if nxt == s:
+            break
+        s = nxt
+    s = _PLAIN_URL_RE.sub("[url]", s)
+    s = re.sub(r"\]\s*\(", "] (", s)
+    return "\n".join(re.sub(r"[ \t]+", " ", ln).strip() for ln in s.split("\n")).strip()
+
 
 def inbox():
     return read("inbox.json", {"seq": 0, "items": [], "resolved": []})
