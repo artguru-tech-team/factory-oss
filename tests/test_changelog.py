@@ -468,6 +468,23 @@ class ChangelogTest(unittest.TestCase):
             release.save_release(r)
         self.assertEqual([r["status"] for r in self._api()["releases"] if r["product"] == "tools"], ["stale-rollout"])
 
+    def test_a_rollback_after_a_repo_move_marks_the_change_not_live(self):
+        t0 = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
+        release.record("tools", "shipped", prs=[5], sha="a", now=t0)
+        data = release.release()
+        data["journal"][-1]["repo"] = "acme/old-tools"
+        release.save_release(data)
+        release.record("tools", "shipped", prs=[5], sha="b", now=t0 + timedelta(days=1))
+        release.record("tools", "rolled-back", prs=[5], now=t0 + timedelta(days=2))
+        self.assertEqual(release.release()["journal"][-1]["repo"], release.release()["products"]["tools"]["repo"])
+        for strip in (False, True):  # today's entry, and one written before entries had a repo
+            if strip:
+                data = release.release()
+                data["journal"][-1].pop("repo")
+                release.save_release(data)
+            live = {r["sha"]: r["items"][0]["live"] for r in serve.changelog_data()["releases"] if r["status"] == "shipped" and r["product"] == "tools"}
+            self.assertEqual(live, {"a": True, "b": False}, strip)
+
     def test_sync_failure_is_remembered_backs_off_and_does_not_block_older(self):
         t0 = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
         release.record("tools", "shipped", prs=[101], sha="old", now=t0)

@@ -820,9 +820,8 @@ def record(
             "prs": prs_list,
             "sha": sha,
             "note": note or "",
+            "repo": data["products"][product].get("repo", ""),  # PR numbers mean nothing without it once a product moves repo
         }
-        if event == "shipped":
-            entry["repo"] = data["products"][product].get("repo", "")
         if event == "rolled-back":
             data["holds"][product] = {"since": iso, "issue": note or ""}
         elif event == "rollback-failed":

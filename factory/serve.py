@@ -1373,11 +1373,12 @@ def changelog_data() -> dict:
                             last_ship[key] = dt
                 elif ev == "rolled-back":
                     r_repo = (e["repo"] or ("" if has_other_repo else prod_repo)).lower()
-                    if r_repo:
-                        for n in e["prs"]:
-                            key = (r_repo, n)
-                            if key not in last_rb or dt > last_rb[key]:
-                                last_rb[key] = dt
+                    for n in e["prs"]:
+                        # an older entry has no repo: the release that shipped this number last is the one it undid
+                        key = (r_repo, n) if r_repo else max((k for k in last_ship if k[1] == n), key=last_ship.get, default=("", n))
+                        for k in {key, ("", n)}:
+                            if k not in last_rb or dt > last_rb[k]:
+                                last_rb[k] = dt
 
             prod_rels = []
             known_pr_items: dict[tuple[str, int], dict] = {}
@@ -1417,13 +1418,9 @@ def changelog_data() -> dict:
                             items = _resolve_items(prs, rel_repo)
                             pending_sync = bool(prs and rel_repo)
                         for built in items:
-                            if built["repo"]:
-                                key = (built["repo"].lower(), built["n"])
-                                rb_dt = last_rb.get(key)
-                                ship_dt = last_ship.get(key)
-                                built["live"] = not (rb_dt is not None and rb_dt >= e["dt"] and not (ship_dt is not None and ship_dt > rb_dt))
-                            else:
-                                built["live"] = True
+                            key = ((built["repo"] or "").lower(), built["n"])  # unknown repo: any rollback of this number counts
+                            rb_dt, ship_dt = last_rb.get(key), last_ship.get(key)
+                            built["live"] = not (rb_dt is not None and rb_dt >= e["dt"] and not (ship_dt is not None and ship_dt > rb_dt))
                         prod_rels.append(_rel_entry(
                             prod, "shipped", at,
                             started_at=started_at, sha=e["sha"], note=e["note"],
