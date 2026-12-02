@@ -17,7 +17,8 @@ CONTEXT = 'factory/review'
 REPO_FLAG = re.compile(r'^(?:--repo|-[A-Za-z]*R)(=?)(.*)$')  # -R x, -Rx, -R=x, -sR x, --repo x, --repo=x
 # a command that changes the repo gh resolves (cd, GH_REPO) must name the repo explicitly
 REPO_SHIFT = re.compile(r'(?:^|[\s;&|(])(?:cd|pushd)\s|\bGH_REPO=|\bGH_HOST=')
-BASE_RE = re.compile(r'(?:^|[\s(\[,;|])base[:=]\s*([^\s)\],;|]+)')
+# git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
+BASE_RE = re.compile(r'(?:^|[\s(\[,;|])base[:=]\s*(\S+)')
 
 
 def reviewed_base(desc):
@@ -25,7 +26,7 @@ def reviewed_base(desc):
     if not isinstance(desc, str) or not desc:
         return None
     m = BASE_RE.search(desc)
-    return m.group(1) if m else None
+    return re.sub(r"[;,|)\]]$", "", m.group(1)) if m else None
 
 
 def repo_flag(words, k):

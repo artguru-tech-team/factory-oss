@@ -301,6 +301,10 @@ class ReviewTrustTest(unittest.TestCase):
         self.assertIsNone(review_trust.reviewed_base("rebase: done"))
         self.assertEqual(review_trust.reviewed_base("base:feat/stack; clean: 0 nits"), "feat/stack")
         self.assertEqual(review_trust.reviewed_base("clean (base=main)"), "main")
+        # git allows ; , | in a ref: only the writer's trailing separator is dropped
+        self.assertEqual(review_trust.reviewed_base("base:feat;part2; clean: 0 nits"), "feat;part2")
+        self.assertIsNotNone(review_trust.base_mismatch_reason("base:feat;part2; clean", "feat"))
+        self.assertIsNone(review_trust.base_mismatch_reason("base:feat;part2; clean", "feat;part2"))
         self.assertIsNone(review_trust.base_mismatch_reason("base:main; clean: 0 nits", "main"))
         self.assertIn(
             "re-run the review",

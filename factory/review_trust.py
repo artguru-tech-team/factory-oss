@@ -8,7 +8,8 @@ REFUSAL_REASON = "factory/review is not from the CI review run for this head"
 _RUN_URL_RE = re.compile(
     r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/actions/runs/([1-9][0-9]*)"
 )
-_BASE_DESC_RE = re.compile(r"(?:^|[\s(\[,;|])base[:=]\s*([^\s)\],;|]+)")
+# git refs hold no whitespace but may hold ; , | ) ]: read to the next space, then drop the writer's one trailing ;
+_BASE_DESC_RE = re.compile(r"(?:^|[\s(\[,;|])base[:=]\s*(\S+)")
 
 
 def reviewed_base(description):
@@ -16,7 +17,7 @@ def reviewed_base(description):
     if not isinstance(description, str) or not description:
         return None
     m = _BASE_DESC_RE.search(description)
-    return m.group(1) if m else None
+    return re.sub(r"[;,|)\]]$", "", m.group(1)) if m else None
 
 
 def base_mismatch_reason(description, current_base):
