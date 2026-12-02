@@ -503,15 +503,25 @@ class TestSuggestServe(unittest.TestCase):
 
     def test_fix1_idea_rate_limit_race(self):
         """Fix 1: 40 parallel POSTs from one IP create exactly 5 ideas."""
+        salt_path = store.path(".suggest-salt")
+        if os.path.exists(salt_path):
+            os.remove(salt_path)
+        orig_token_hex = suggestions.stdlib_secrets.token_hex
+        def slow_token_hex(n):
+            time.sleep(0.25)
+            return orig_token_hex(n)
+        barrier = threading.Barrier(40)
         results = []
         def one(i):
+            barrier.wait(timeout=5)
             results.append(self.post("/suggest/idea", {"product": "acme", "text": f"Parallel idea number {i:03d} here"},
                                      {"CF-Connecting-IP": "198.51.100.7"})[0])
         threads = [threading.Thread(target=one, args=(i,)) for i in range(40)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join()
+        with mock.patch.object(suggestions.stdlib_secrets, "token_hex", side_effect=slow_token_hex):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
         self.assertEqual(results.count(201), 5, results)
         self.assertEqual(results.count(429), 35, results)
         self.assertEqual(len(suggestions.list_ideas()), 5)
