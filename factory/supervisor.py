@@ -623,10 +623,51 @@ def check_budgets(ctx):
     return out
 
 
+def check_relay(ctx):
+    """Undelivered relay items that could not be rerouted (dispatcher target or no live target)."""
+    try:
+        items = relay.load_outbox()
+    except Exception:
+        return []
+    dispatcher = config.get("assign.dispatcher")
+    try:
+        open_items = {it["id"]: it for it in store.inbox().get("items", []) if isinstance(it, dict) and "id" in it}
+    except Exception:
+        open_items = {}
+    out = []
+    by_id = {it["id"]: it for it in items if isinstance(it, dict) and "id" in it}
+    answers = store.read("answers.json", {})
+    for it in items:
+        if not isinstance(it, dict) or it.get("state") != "undelivered":
+            continue
+        if it.get("reroutedAt"):  # handed to the dispatcher: a finding only when that message never left either
+            sent = by_id.get(it.get("rerouteId")) or {}
+            if sent.get("state") not in ("failed", "stale") or not relay._is_current_answer(it, open_items, answers):
+                continue
+        tid = it.get("thread")
+        is_disp = bool(dispatcher and tid == dispatcher)
+        is_answer = it.get("kind") not in relay.MESSAGE_KINDS
+        item_id = relay._extract_item_id(it) if is_answer else None
+        open_item = open_items.get(item_id) if item_id else None
+        if not is_disp and not open_item:
+            continue
+        proj = (open_item or {}).get("project") or config.get("supervisor.project")
+        err = it.get("lastError") or "run ended without starting"
+        if is_disp:
+            title = f"dispatcher failed to open for {it.get('id')}"
+            ev = f"dispatcher thread {tid} failed without starting: {err}"
+        else:
+            title = f"answer {item_id} undelivered"
+            ev = f"outbox {it.get('id')} could not be delivered or rerouted: {err}"
+        act = {"kind": "escalate", **({"project": proj} if proj else {})}
+        out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
+    return out
+
+
 CHECKS = (("release", check_release), ("health", check_health), ("vps", check_vps), ("jobs", check_jobs),
           ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage),
           ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions),
-          ("budgets", check_budgets))
+          ("budgets", check_budgets), ("relay", check_relay))
 
 
 # ---------- loading the facts the checks read ----------

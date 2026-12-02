@@ -383,6 +383,8 @@ def _map_event(e, role_by_thread=None, role_by_hc=None):
         return out
     if typ == "relay.failed":
         return [{"agent": "relay", "kind": "relay.failed", "text": str(e.get("error") or e.get("item") or "")}]
+    if typ == "relay.undelivered":
+        return [{"agent": "relay", "kind": "relay.undelivered", "text": str(e.get("error") or e.get("item") or "")}]
     if typ == "relay.stale":
         return [{"agent": "relay", "kind": "relay.stale",
                  "text": f"answer {e.get('item')} went stale before delivery"}]
@@ -494,7 +496,7 @@ def _status(a, acts, now, beats):
         return "ok", None
     newest = acts[0]["at"] if acts else None
     # its last run errored, from the events
-    if acts and acts[0]["kind"] in ("relay.failed", "relay.stale"):
+    if acts and acts[0]["kind"] in ("relay.failed", "relay.stale", "relay.undelivered"):
         return "failing", str(acts[0].get("text") or "its last delivery failed")
     # its last run errored, from a state file (digest, support sweep, error sweep)
     err = _last_run_error(a["id"], now)

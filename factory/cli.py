@@ -666,8 +666,8 @@ def ask(a):
     text(a.title, "--title")
     if a.sender and not HC.match(a.sender):
         raise FactoryError(f"bad --from {a.sender!r}: an agent handle, 2 to 8 letters or digits")
-    if a.sender == "scan":
-        raise FactoryError("--from scan is reserved for `factory chatscan`")
+    if a.sender and a.sender.lower() in relay.SENDER_ROUTING:
+        raise FactoryError(f"--from {a.sender} is reserved for factory")
     opts = [parse_option(o) for o in a.option or []]
     if a.kind == "action" and not opts:
         opts = [["done", "Done"], ["blocked", "Blocked"]]
@@ -1312,15 +1312,21 @@ def relay_list(a):
     from . import relay
     relay.confirm_sent()
     items = relay.load_outbox()
-    text = "\n".join(f"{x['id']}\t{x['thread']}\t{x['state']}\t{x['tries']}" for x in items) or "no relay items"
+    text = "\n".join(
+        f"{x['id']}\t{x['thread']}\t{x['state']}\t{x['tries']}"
+        + (f"\t{x['lastError']}" if x.get("state") == "undelivered" and x.get("lastError") else "")
+        for x in items
+    ) or "no relay items"
     return items, text
 
 
 def relay_retry(a):
     res = relay.send_queued()
+    u = res.get("undelivered", 0)
     if not res["webhook"]:
-        return res, "not configured"
-    return res, f"ok: {res['sent']} sent, {res['failed']} failed, {res['queued']} queued"
+        return res, (f"not configured ({u} undelivered)" if u else "not configured")
+    extra = f", {u} undelivered" if u else ""
+    return res, f"ok: {res['sent']} sent, {res['failed']} failed, {res['queued']} queued{extra}"
 
 
 # ---------- events ----------

@@ -51,6 +51,12 @@ def save_answers(patch):
         return 400, {"error": "expected {id: {choice, note}}"}
     now = store.now_iso()
     relay_queue = []
+    close_threadless = []
+    try:  # where a note on an item with no thread goes reads T3: before the lock, which every writer waits on
+        routes = {it["id"]: relay.threadless_route(it) for it in store.inbox().get("items", [])
+                  if isinstance(it, dict) and it.get("id") in patch and not it.get("thread")}
+    except store.FactoryError:
+        routes = {}
     with store.lock():
         box = store.inbox()
         items = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
@@ -80,14 +86,27 @@ def save_answers(patch):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if it.get("thread"):
-                relay_queue.append((it, v["choice"], note, now))
+                relay_queue.append((it, v["choice"], note, now, None, None, None))
+            elif note.strip():
+                action, target_thread, route_reason, last_err = routes.get(k) or relay.threadless_route(it)
+                if action != "skip":
+                    relay_queue.append((it, v["choice"], note, now, target_thread, route_reason, last_err))
+            else:
+                close_threadless.append(k)
         store.write("answers.json", data)
+        for cid in close_threadless:
+            try:
+                relay.close_threadless_entries(cid, now)
+            except Exception as e:
+                sys.stderr.write(f"relay close failed: {e}\n")
         enqueued_any = False
         if relay_queue:
-            for it, choice, note, at in relay_queue:
+            for it, choice, note, at, target_thread, route_reason, last_err in relay_queue:
                 try:
-                    relay.enqueue(it, choice, note, at)
-                    enqueued_any = True
+                    entry = relay.enqueue(it, choice, note, at, thread=target_thread,
+                                          route_reason=route_reason, last_error=last_err)
+                    if not isinstance(entry, dict) or entry.get("state") == "queued":
+                        enqueued_any = True
                 except Exception as e:
                     sys.stderr.write(f"relay enqueue failed: {e}\n")
     if enqueued_any:
@@ -163,7 +182,7 @@ def save_message(patch):
             outbox = relay.load_outbox()
             target = next((x for x in outbox if x.get("id") == retry_id), None)
             # only a finished attempt can be retried: retrying one in flight would send it twice
-            if not target or target.get("state") not in ("failed", "stale", "queued"):
+            if not target or target.get("state") not in ("failed", "stale", "queued", "undelivered"):
                 return 400, {"error": "message is being sent or already sent"}
             target["state"] = "queued"
             target["tries"] = 0
@@ -172,6 +191,8 @@ def save_message(patch):
             target["bodyId"] = f"{target['id']}-r{target['sends']}"
             target.pop("lastError", None)
             target.pop("claimedAt", None)
+            target.pop("undeliveredAt", None)
+            target.pop("undeliveredQueuedRunId", None)
             store.write(relay.RELAY_REL, outbox)
         relay.trigger_delivery_async()
         return 200, entry
@@ -227,7 +248,16 @@ def link_item(item_id, thread):
         store.write("inbox.json", box)
         ans = store.read("answers.json", {}).get(item_id)
         if isinstance(ans, dict) and ans.get("choice"):
-            relay.enqueue(it, ans["choice"], ans.get("note") or "", ans.get("at") or store.now_iso())
+            ans_at = ans.get("at")
+            already_routed = any(
+                x.get("itemId") == item_id
+                and x.get("thread")
+                and x.get("state") != "stale"
+                and (not ans_at or x.get("at") == ans_at)
+                for x in relay.load_outbox()
+            )
+            if not already_routed:
+                relay.enqueue(it, ans["choice"], ans.get("note") or "", ans_at or store.now_iso())
         return thread
 
 

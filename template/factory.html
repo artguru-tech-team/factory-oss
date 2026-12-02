@@ -2853,7 +2853,7 @@ const msgUrl=t=>"api/messages"+(Q?Q+"&thread=":"?thread=")+encodeURIComponent(t)
 const LM={};  // lever id -> {q, pick (thread), link, text, sent: [relay entries], err}
 const lmState=id=>LM[id]||(LM[id]={q:"",pick:null,link:true,text:"",sent:[],err:"",busy:false});
 const lmSessions=()=>DATA.agents.filter(a=>a.canReceive&&a.thread).map(a=>({thread:a.thread,hc:a.hc,title:a.task||a.who||"",state:a.state,project:a.project}));
-function lmBadge(m){const st=m.state;return st==="delivered"?`<span class="msg-badge delivered">Delivered</span>`:st==="sent"?`<span class="msg-badge sent">Sent</span>`:st==="failed"||st==="stale"?`<span class="msg-badge failed">${st==="stale"?"Stale":"Failed"}</span>`:`<span class="msg-badge queued">Queued</span>`}
+function lmBadge(m){const st=m.state;return st==="delivered"?`<span class="msg-badge delivered">Delivered</span>`:st==="sent"?`<span class="msg-badge sent">Sent</span>`:!st||st==="queued"||st==="sending"?`<span class="msg-badge queued">Queued</span>`:`<span class="msg-badge failed">${esc(st==="stale"?"Stale":st==="undelivered"?"Undelivered":st==="failed"?"Failed":st)}</span>`}
 function leverMsg(l){
   const m=lmState(l.id),all=lmSessions(),hcOf=t=>(all.find(s=>s.thread===t)||{}).hc||t;
   let h=`<div class="ib-msg" data-lm="${l.id}"><h3>Message the session</h3>`;
@@ -2869,7 +2869,7 @@ function leverMsg(l){
   h+=`<textarea data-lm-text="${l.id}" maxlength="2000" aria-label="Message ${esc(to)} about ${esc(l.id)}" placeholder="Message ${esc(to)} about ${esc(l.id)}" ${on?"":"disabled"}>${esc(m.text)}</textarea>
    <div class="row"><span class="fog" style="font-size:11px">Sent as a message that quotes ${esc(l.id)}. Wakes the agent if idle.</span><button class="btn primary" type="button" data-lm-send="${l.id}" style="margin-left:auto" ${on&&m.text.trim()&&!m.busy?"":"disabled"}>${m.busy?"Sending…":"Send to "+esc(to)}</button></div>`;
   if(m.err)h+=`<div class="as-note err">${esc(m.err)}</div>`;
-  if(m.sent.length)h+=`<div class="msg-thread-list">${m.sent.map(e=>`<div class="msg-item ${e.state==="failed"||e.state==="stale"?"failed":""}"><div class="msg-item-top"><span class="msg-sender">You → ${esc(hcOf(e.thread))}</span>${lmBadge(e)}<span class="msg-time">${hm(e.at)} UTC</span></div><div class="msg-body">${esc(e.raw||e.text)}</div>${e.state==="failed"?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(e.lastError||"the T3 relay could not deliver it.")}</span><button class="btn sm" type="button" data-lm-retry="${l.id}" data-lm-id="${esc(e.id)}">Retry</button></div>`:""}</div>`).join("")}</div>`;
+  if(m.sent.length)h+=`<div class="msg-thread-list">${m.sent.map(e=>`<div class="msg-item ${e.state==="failed"||e.state==="stale"||e.state==="undelivered"?"failed":""}"><div class="msg-item-top"><span class="msg-sender">You → ${esc(hcOf(e.thread))}</span>${lmBadge(e)}<span class="msg-time">${hm(e.at)} UTC</span></div><div class="msg-body">${esc(e.raw||e.text)}</div>${e.state==="failed"||e.state==="undelivered"?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(e.lastError||"the T3 relay could not deliver it.")}</span><button class="btn sm" type="button" data-lm-retry="${l.id}" data-lm-id="${esc(e.id)}">Retry</button></div>`:""}</div>`).join("")}</div>`;
   return h+`</div>`;
 }
 // redraw for a status change; when the owner is typing in a message block, focus stays there
@@ -2877,10 +2877,10 @@ function lmRedraw(){const a=document.activeElement,box=a?.closest?.("[data-lm]")
   if(box&&a.matches("input,textarea"))lmRefocus(a.matches("[data-lm-text]")?`[data-lm-text="${box.dataset.lm}"]`:`[data-lmq="${box.dataset.lm}"]`,a);
   else renderPreservingDraft()}
 function lmPoll(entry,n){
-  if(n>20||["delivered","stale","failed"].includes(entry.state))return;
+  if(n>20||["delivered","stale","failed","undelivered"].includes(entry.state))return;
   setTimeout(()=>fetch(msgUrl(entry.thread)).then(r=>r.ok?r.json():Promise.reject()).then(list=>{
     const m=list.find(x=>x.id===entry.id);if(!m)return;const was=entry.state;Object.assign(entry,m);
-    if(m.state==="failed"&&was!=="failed")entry.failedAt=Date.now();
+    if((m.state==="failed"||m.state==="undelivered")&&was!==m.state)entry.failedAt=Date.now();
     if(m.state!==was)lmRedraw();
     lmPoll(entry,n+1);
   }).catch(()=>{}),1500);
@@ -3148,13 +3148,17 @@ function renderThread(a){
       const isDelivered=m.state==="delivered";
       const isSent=m.state==="sent";
       const isStale=m.state==="stale";
-      const isFailed=m.state==="failed"||Boolean(m.lastError&&!isDelivered);
-      const badge=isFailed?`<span class="msg-badge failed" ${Tf("Message delivery failed or thread went stale.")}><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11.5h.01"/></svg>${isStale?'Stale':'Failed'}</span>`:
+      const isUndelivered=m.state==="undelivered";
+      const isQueued=!m.state||m.state==="queued"||m.state==="sending";
+      const isFailed=m.state==="failed"||isUndelivered||Boolean(m.lastError&&!isDelivered);
+      const failLbl=isUndelivered?"Undelivered":isStale?"Stale":(m.state==="failed"||m.lastError)?"Failed":m.state;
+      const badge=isFailed?`<span class="msg-badge failed" ${Tf("Message delivery failed or thread went stale.")}><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11.5h.01"/></svg>${esc(failLbl)}</span>`:
         isDelivered?`<span class="msg-badge delivered" ${Tf("Seen in the session")}><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M1.5 8.5l3 3 5.5-6M6.5 11.5l3 3 5.5-6"/></svg>Delivered</span>`:
         isSent?`<span class="msg-badge sent" ${Tf("T3 accepted")}><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8.5l3.5 3.5 6.5-7"/></svg>Sent</span>`:
         isStale?`<span class="msg-badge failed" ${Tf("Thread stopped before delivery.")}>Stale</span>`:
-        `<span class="msg-badge queued" ${Tf("Waiting in relay queue.")}>${cellLoader("sm")}Queued</span>`;
-      return `<div class="msg-item ${isAns?'decision':''} ${isFailed||isStale?'failed':''}" data-msg-id="${esc(m.id)}">
+        isQueued?`<span class="msg-badge queued" ${Tf("Waiting in relay queue.")}>${cellLoader("sm")}Queued</span>`:
+        `<span class="msg-badge failed" ${Tf("Unknown delivery state.")}>${esc(m.state)}</span>`;
+      return `<div class="msg-item ${isAns?'decision':''} ${isFailed||isStale||(!isDelivered&&!isSent&&!isQueued)?'failed':''}" data-msg-id="${esc(m.id)}">
         <div class="msg-item-top">
           ${isAns?`<span class="msg-badge decision-tag"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5.4 8.2l1.7 1.7 3.5-3.6" stroke-linecap="round"/></svg>Decision answered</span>${m.itemId?`<span class="mono" style="font-size:11px;color:var(--mist);font-weight:510">${esc(m.itemId)}</span>`:''}`:`<span class="msg-sender"><svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="5.5" r="2.5"/><path d="M3 13.5c.8-2.6 2.7-3.8 5-3.8s4.2 1.2 5 3.8"/></svg>${m.kind==="uptime"?"Factory · uptime":"Owner"}</span>`}
           ${badge}
@@ -3162,7 +3166,7 @@ function renderThread(a){
         </div>
         <div class="msg-body" ${isAns?'style="font-weight:510;color:var(--paper)"':''}>${esc(m.raw||m.text)}</div>
         ${m.note?`<div class="msg-note">${esc(m.note)}</div>`:''}
-        ${isFailed?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(m.lastError)}</span>${!isStale?`<button class="btn sm" type="button" data-retry-msg="${esc(m.id)}" data-retry-agent="${esc(a.hc)}"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2 6M2 2v4h4"/></svg>Retry</button>`:''}</div>`:''}
+        ${isFailed&&m.lastError?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(m.lastError)}</span>${!isStale?`<button class="btn sm" type="button" data-retry-msg="${esc(m.id)}" data-retry-agent="${esc(a.hc)}"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2 6M2 2v4h4"/></svg>Retry</button>`:''}</div>`:''}
       </div>`;
     }).join("")}</div>`;
   }
@@ -3394,7 +3398,7 @@ let ogView="org",ogSel=null,ogFilter="all",ogTk="all",ogExplain=false;
 try{ogExplain=localStorage.getItem("org-explain")==="1"}catch(_){}
 const OG=()=>DATA.org||{agents:[],actions:[],error:null};
 const OG_ST={ok:"Working",late:"Late",failing:"Failing"};
-const OG_KIND={answered:["update","Answered"],update:["update","Update"],ask:["ask","Asked you"],"finding.opened":["finding","Finding opened"],"finding.resolved":["update","Finding closed"],"finding.escalated":["ask","Escalated to you"],nudge:["nudge","Nudge"],deliver:["deliver","Delivered answer"],"relay.failed":["fail","Delivery failed"],"relay.stale":["fail","Delivery stale"],run:["run","Scheduled run"],fail:["fail","Run failed"]};
+const OG_KIND={answered:["update","Answered"],update:["update","Update"],ask:["ask","Asked you"],"finding.opened":["finding","Finding opened"],"finding.resolved":["update","Finding closed"],"finding.escalated":["ask","Escalated to you"],nudge:["nudge","Nudge"],deliver:["deliver","Delivered answer"],"relay.failed":["fail","Delivery failed"],"relay.stale":["fail","Delivery stale"],"relay.undelivered":["fail","Not delivered"],run:["run","Scheduled run"],fail:["fail","Run failed"]};
 const ogActs=id=>OG().actions.filter(x=>x.agent===id),ogAsk=x=>OG_KIND[x.kind]?.[0]==="ask";
 const ogById=()=>Object.fromEntries(OG().agents.map(a=>[a.id,a]));
 const ogDotCls=st=>st==="failing"?"failing":st==="late"?"late":"";
@@ -8110,7 +8114,7 @@ const pmTalkItems=()=>{
 };
 const pmTalkLast=()=>{const l=pmTalkItems();return l[l.length-1]||null};
 // waiting for the PM: the newest item is the owner's message and no reply came after it
-const pmTalkWaiting=()=>{const m=pmTalkLast();return !!m&&m.kind==="pm-talk"&&m.state!=="failed"&&m.state!=="stale"&&m.state!=="fail-post"};
+const pmTalkWaiting=()=>{const m=pmTalkLast();return !!m&&m.kind==="pm-talk"&&m.state!=="failed"&&m.state!=="stale"&&m.state!=="undelivered"&&m.state!=="fail-post"};
 const pmTalkLate=m=>Date.now()-Date.parse(m.at)>=PM_TALK_GIVE_UP;
 const pmTalkWait=()=>{const m=pmTalkLast();return (pmTalkWaiting()&&!pmTalkLate(m))||(pmTalk.restarted&&pmTalk.live===false&&Date.now()-pmTalk.restartedAt<PM_TALK_GIVE_UP)};
 // the message list keeps its place when it is redrawn, and follows the newest message when the owner was at the bottom
@@ -8414,7 +8418,7 @@ function pmTalkRestart(){
 function pmTalkRunRow(m,ctx){
   const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?)?$/i);
   const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · ")):pmTalkInline(txt,ctx);
-  const fail=(m.state==="failed"||m.state==="stale")?` · <span class="fail">not sent · <button type="button" data-pm-retry="${esc(m.id)}">Retry</button></span>`:"";
+  const fail=(m.state==="failed"||m.state==="stale"||m.state==="undelivered")?` · <span class="fail">not sent · <button type="button" data-pm-retry="${esc(m.id)}">Retry</button></span>`:"";
   return `<div class="pm-ev" ${Tf("Morning PM run notice.")}><span class="t">${esc(pmTalkTime(m.at))}</span><b>Morning run</b><span>${body}</span> · <a class="pm-ref pr" href="${esc(hrefOf(route.product,"agents","pm","run"))}" data-pm-see-today ${T("Scroll to Today's PM memo")}>see Today</a>${fail}</div>`;
 }
 function pmTalkBox(d){
@@ -8435,7 +8439,7 @@ function pmTalkBox(d){
     if(dLbl&&dLbl!==day){msgsHtml+=`<div class="pm-day" ${Tf("Date of these PM chat messages.")}>${esc(dLbl)}</div>`;day=dLbl;prev=null}
     if(m.kind==="pm-ping"||m.kind==="pm-run"){msgsHtml+=pmTalkRunRow(m,ctx);prev=m;continue}
     const isMe=m.kind==="pm-talk",cont=prev&&prev.kind===m.kind&&(new Date(m.at)-new Date(prev.at))<5*60e3;
-    const wait=m===last&&pmTalkWaiting(),failed=isMe&&(m.state==="failed"||m.state==="stale"||m.state==="fail-post");
+    const wait=m===last&&pmTalkWaiting(),failed=isMe&&(m.state==="failed"||m.state==="stale"||m.state==="undelivered"||m.state==="fail-post");
     let meta="";
     if(isMe){
       if(failed){
@@ -8444,7 +8448,7 @@ function pmTalkBox(d){
       }else if(wait){
         meta=pmTalkLate(m)?'<span class="late">no answer yet: the PM may be busy</span>':"sent · waiting for the PM";
       }else{
-        meta=esc({queued:"sending",sending:"sending",sent:"delivered",delivered:"read"}[m.state]||m.state||"read");
+        meta=esc({queued:"sending",sending:"sending",sent:"delivered",delivered:"read"}[m.state]||m.state||"unknown");
       }
     }else{
       meta="PM";
@@ -9955,7 +9959,7 @@ const apGoalDirty=()=>{
 };
 // a failed message holds the reload for 5 minutes after it failed, long enough to retry; a picked session alone never holds it
 const LM_FAIL_HOLD=300e3;
-const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>e.state==="failed"&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
+const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft();  // an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
@@ -10016,7 +10020,7 @@ function assignPoll(entry,n){
   if(!assignOpen()||AS.entry!==entry||n>10)return;
   fetch(msgUrl(entry.thread)).then(r=>r.ok?r.json():Promise.reject()).then(list=>{
     const m=list.find(x=>x.id===entry.id);if(!m||AS.entry!==entry)return;
-    if(m.state==="failed"||m.state==="stale"){AS.err=m.lastError||"the T3 relay could not deliver it.";AS.phase="failed";paintAssign();return}
+    if(m.state==="failed"||m.state==="stale"||m.state==="undelivered"){AS.err=m.lastError||"the T3 relay could not deliver it.";AS.phase="failed";paintAssign();return}
     Object.assign(entry,m);paintAssign();
     if(!asSent(m.state))setTimeout(()=>assignPoll(entry,n+1),1000);
   }).catch(()=>{});
