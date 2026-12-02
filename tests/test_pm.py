@@ -272,7 +272,7 @@ class Memo(Base):
         self.assertEqual(obj["title"], "2 decisions: 1 project is past the due date")
 
     def test_item_anchors_on_a_project_the_page_can_draw(self):
-        self.project("hidden", createdAt=iso(20), phases=[])  # a build with no phases is hidden from the page
+        self.project("hidden", createdAt=iso(20), kind="loop", exps=[])  # a loop with no target is hidden from the page
         self.project("shown", [phase("A", 2, 2)])
         item = pm.memo(NOW)
         self.assertEqual(item["project"], "shown")
@@ -1212,8 +1212,8 @@ class Phase4(Base):
         pm.record(pm.overview(self.T))
         self.assertEqual(store.read("pm.json", None)["stages"], {})  # a failed read starts no clock
 
-    def stuck_review(self, phases=None):
-        self.project("rev", [phase("One", 1, 4)] if phases is None else phases, prs=["acme/app#50"], createdAt=self.ago(20))
+    def stuck_review(self, phases=None, kind="build"):
+        self.project("rev", [phase("One", 1, 4)] if phases is None else phases, kind=kind, prs=["acme/app#50"], createdAt=self.ago(20))
         self.touch("rev", 5, "PR up")
 
     def test_unstick_and_undo_through_the_api(self):
@@ -1272,7 +1272,7 @@ class Phase4(Base):
         self.assertEqual(len(errors), 1)
 
     def test_unstick_never_files_on_a_project_the_page_cannot_draw(self):
-        self.stuck_review(phases=[])  # PRs but no phases: the build skips it
+        self.stuck_review(kind="loop")  # PRs but a loop with no target: the build skips it
         self.project("drawn", createdAt=self.ago(1))
         iid = pm.unstick("rev")["item"]
         item = next(i for i in store.inbox()["items"] if i["id"] == iid)

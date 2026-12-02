@@ -63,7 +63,7 @@ def seed():
     save_proj("disputes", "Audit log: who changed what", [phase("Build", 2, 4, day(5))])
     save_proj("healthy", "Gift cards for shops", [phase("Build", 5, 14, day(10))])
     save_proj("kyc-lock", "Lock SSO: require SSO for admins", [phase("Build", 1, 4, day(20))])
-    save_proj("empty-proj", "Empty project for new feature", [phase("Build", 0, 2, day(25))])
+    save_proj("empty-proj", "Empty project for new feature", [])  # a new project with no plan yet is still shown
 
     store.write_text(
         "protos/acme-f1-export-audit-log-as-csv/v1.html",

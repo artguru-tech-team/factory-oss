@@ -229,11 +229,9 @@ class StateTest(unittest.TestCase):
         self.assertEqual(store.find_project("rev")["lastActive"], row["at"])
 
     def test_inbox_round_trip(self):
-        self.ok("project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "DS")
-        self.assertIn("not on the page yet", self.fails("ask", "--project", "ds", "--kind", "action", "--title", "x"))
-        self.ok("plan", "phase", "ds", "A", "--total", "0", "--start", "2026-10-01", "--due", "2026-10-10")
-        self.assertIn("0 units", self.fails("ask", "--project", "ds", "--kind", "action", "--title", "x"))
-        self.ok("plan", "phase", "ds", "A", "--total", "1", "--start", "2026-10-01", "--due", "2026-10-10")
+        self.ok("project", "add", "lp", "--product", "bk", "--kind", "loop", "--name", "Loop")
+        self.assertIn("not on the page yet", self.fails("ask", "--project", "lp", "--kind", "action", "--title", "x"))
+        self.ok("project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "DS")  # no plan yet: shown
         item = self.ok("ask", "--project", "ds", "--kind", "urgent", "--title", "Which price?", "--option", "a=Higher",
                        "--option", "b=Store", "--reco", "b", "--why", "Money", "--from", "2O11")
         self.assertEqual(item["id"], "d1")

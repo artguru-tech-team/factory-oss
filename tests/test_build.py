@@ -40,9 +40,9 @@ class CollectTest(unittest.TestCase):
         store.write("inbox.json", {"seq": 2, "resolved": [], "items": [
             {"id": "d1", "project": "b", "kind": "urgent", "title": "Q", "at": "2026-10-27T10:00:00Z",
              "options": [["a", "A"], ["b", "B"]], "reco": "a"},
-            {"id": "d2", "project": "empty", "kind": "urgent", "title": "Lost", "at": "2026-10-27T10:00:00Z",
+            {"id": "d2", "project": "lp", "kind": "urgent", "title": "Lost", "at": "2026-10-27T10:00:00Z",
              "options": [["a", "A"], ["b", "B"]], "reco": "a"}]})
-        agents = [{"hc": "2ABC", "product": "bk", "project": "empty", "provider": "Claude", "state": "running"}]
+        agents = [{"hc": "2ABC", "product": "bk", "project": "lp", "provider": "Claude", "state": "running"}]
         files = {"f1": {"p": "claude", "r": [[int(NOW.timestamp() * 1000) - 1000, 0, 0, 500, 0, 0, 0]]}}
         # the token view reads the usage cache file itself: give it this fixture, never the machine's real one
         usage = os.path.join(self.tmp.name, "usage-scan-cache.json")
@@ -67,8 +67,9 @@ class CollectTest(unittest.TestCase):
 
     def test_collect(self):
         d = build.collect(NOW)
-        self.assertEqual(sorted(p["id"] for p in d["projects"]), ["b", "run"])
-        self.assertTrue(any(w.startswith("empty: no phases") for w in d["warnings"]))
+        # a build with no phases yet is drawn ("no plan yet"); the loop with no target stays hidden
+        self.assertEqual(sorted(p["id"] for p in d["projects"]), ["b", "empty", "run"])
+        self.assertEqual(next(p for p in d["projects"] if p["id"] == "empty")["phases"], [])
         self.assertTrue(any(w.startswith("lp: no baseline or target") for w in d["warnings"]))
         self.assertTrue(any("inbox d2" in w for w in d["warnings"]))
         self.assertTrue(any("'queued' is unknown (2 run(s))" in w for w in d["warnings"]))

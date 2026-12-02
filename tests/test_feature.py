@@ -144,8 +144,8 @@ class FeatureTest(unittest.TestCase):
         return res["id"]
 
     def test_create_validation_and_cwd_signature(self):
-        # Hidden project refused (no phases)
-        self.ok("project", "add", "hidden-p", "--product", "app", "--kind", "build", "--name", "Hidden")
+        # Hidden project refused (a loop with no baseline or target)
+        self.ok("project", "add", "hidden-p", "--product", "app", "--kind", "loop", "--name", "Hidden")
         err = self.fails("feature", "Add search", "--repo", "acme/app", "--project", "hidden-p")
         self.assertIn("hidden", err)
 

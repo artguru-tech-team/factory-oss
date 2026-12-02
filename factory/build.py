@@ -26,7 +26,7 @@ FUTURE_SLACK = timedelta(minutes=5)
 def manual_series(p, today):
     """Daily [scope, merged] from the snapshots `factory plan` records, carried forward, from the
     earlier of the first phase start and today (the page plots it from the same day)."""
-    start = min(date.fromisoformat(min(ph["start"] for ph in p["phases"])), today)
+    start = min([date.fromisoformat(ph["start"]) for ph in p.get("phases") or []] + [today])
     hist = sorted(p.get("history", {}).items())
     # before the first snapshot nothing was recorded as merged; the scope is the first one recorded
     series, cur = [], [hist[0][1][0], 0] if hist else [0, 0]

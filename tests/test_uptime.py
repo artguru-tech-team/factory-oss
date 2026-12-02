@@ -58,7 +58,7 @@ class UptimeAlertTest(unittest.TestCase):
         self.assertEqual(store.inbox()["items"], [])
 
     def test_project_hidden_from_the_page_returns_503(self):
-        store.save_project({"id": "acme-new", "product": "acme", "name": "New", "kind": "build", "phases": []})
+        store.save_project({"id": "acme-new", "product": "acme", "name": "New", "kind": "loop", "exps": []})
         config.set_value("uptime.project", "acme-new")
         code, body = uptime.handle_alert(_kuma_payload(status=0, monitor_id=1))
         self.assertEqual(code, 503)
