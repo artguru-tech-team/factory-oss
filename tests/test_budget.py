@@ -1380,9 +1380,26 @@ class AccountBudgetTests(unittest.TestCase):
         answers[ask_id] = {"choice": "approve", "note": "", "at": store.iso(NOW + timedelta(minutes=1))}
         store.write("answers.json", answers)
         with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
-             mock.patch.object(board, "search_issues", return_value=(intake_issues, {}, set())):
+             mock.patch.object(board, "search_issues", return_value=(intake_issues, {}, set())), \
+             contextlib.redirect_stderr(io.StringIO()) as err:
             res_ok, _ = fixlane.triage(now=NOW + timedelta(minutes=2))
             self.assertTrue(res_ok["sent"])
+        self.assertIn("allowed: the owner approved it", err.getvalue())
+
+        # an approved product is sent, an allowed one is held by the cap: the answer names what was not sent
+        with open(rules_path, "w", encoding="utf-8") as f:
+            json.dump({"repos": {"acme/web": {"product": "acme", "level": 2}, "acme/shop": {"product": "shop", "level": 2}}}, f)
+        two = intake_issues + [dict(intake_issues[0], number=100, repository_url="https://api.github.com/repos/acme/shop")]
+
+        @contextlib.contextmanager
+        def gate(action, target, product=None, **kw):
+            yield "owner" if product == "acme" else "pm"
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(board, "search_issues", return_value=(two, {}, set())), \
+             mock.patch.object(levels, "gate", gate), contextlib.redirect_stderr(io.StringIO()):
+            res_mix, msg_mix = fixlane.triage(now=NOW + timedelta(minutes=3))
+        self.assertEqual((res_mix["sent"], res_mix["count"], res_mix.get("held")), (True, 1, True))
+        self.assertIn(budget.accounts_cap_message(), msg_mix)
 
         # 2. uptime.escalate: ask blocks before budget check; owner approval passes account budget cap
         config.set_value("uptime.project", "acme-one")
@@ -1410,8 +1427,10 @@ class AccountBudgetTests(unittest.TestCase):
         with mock.patch.object(assign, "dispatcher", return_value="t-disp"):
             dry_app = uptime.escalate(now=NOW + timedelta(minutes=2), dry=True)
             self.assertTrue(dry_app[0].get("would"))
-            live_app = uptime.escalate(now=NOW + timedelta(minutes=2), dry=False)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                live_app = uptime.escalate(now=NOW + timedelta(minutes=2), dry=False)
             self.assertTrue(live_app[0]["sent"])
+            self.assertIn("allowed: the owner approved it", err.getvalue())
 
         # 3. supervisor.perform(relaunch): ask blocks before budget check; owner approval passes account budget cap
         f_sup = {"title": 'agent thread "Next unit on acme-one" died', "reason": "capacity"}

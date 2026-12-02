@@ -1,6 +1,7 @@
 """Uptime Kuma webhook receiver and status-page reader."""
 import json
 import os
+import sys
 import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -323,12 +324,13 @@ def _escalate(now, dry):
                              title=f"Send an agent for down monitor {row['name']}" if kind == "dispatch"
                              else f"Ask the incident report for {row['name']}",
                              context=f"Uptime inbox item {row['item']}.") as who:
-                if who != "owner":
-                    if acct_block is _unset:
-                        acct_block = budget.accounts_block_reason(now=now)
-                    if acct_block:
+                if acct_block is _unset:
+                    acct_block = budget.accounts_block_reason(now=now)
+                if acct_block:
+                    if who != "owner":
                         row["error"] = acct_block
                         continue
+                    sys.stderr.write(f"warning: {acct_block} (allowed: the owner approved it)\n")
                 msg_id, row["error"] = _send(disp, text, ref)
                 if row["error"]:
                     raise store.FactoryError(row["error"])  # hand an approval back

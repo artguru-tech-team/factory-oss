@@ -912,9 +912,11 @@ def triage(now=None):
             allowed.add(product)
             if who == "owner":
                 approved.add(product)
-        if allowed - approved:  # the level gate ran first; only check account budgets for non-owner-approved products
-            acct_block = budget.accounts_block_reason(now=now)
-            if acct_block:
+        acct_block = budget.accounts_block_reason(now=now) if allowed else None  # the level gate ran first
+        if acct_block:
+            if approved:
+                sys.stderr.write(f"warning: {acct_block} (allowed: the owner approved it)\n")
+            if allowed - approved:
                 held_reason = acct_block
                 allowed = approved
         intake = [i for i in intake if scopes[i["repo"]] in allowed]
@@ -926,7 +928,9 @@ def triage(now=None):
         if held_reason:
             return {"sent": False, "held": True, "blocked": blocked}, "; ".join([*blocked, held_reason])
         return {"sent": False, "blocked": blocked}, "; ".join(blocked)
-    return {"sent": True, "count": len(intake)}, f"triage asked for {len(intake)} intake issue(s)"
+    left = [*blocked, *([held_reason] if held_reason else [])]  # the products this run did not send
+    return ({"sent": True, "count": len(intake), **({"held": True} if held_reason else {}), **({"blocked": blocked} if blocked else {})},
+            "; ".join([f"triage asked for {len(intake)} intake issue(s)", *left]))
 
 
 def status():
