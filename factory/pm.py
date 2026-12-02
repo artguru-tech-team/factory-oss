@@ -2015,23 +2015,33 @@ def _target_product(kind, target):
 
 
 def _check_budget(kind, target, now, by="owner", spent_map=None, spend_result=None):
-    """Enforce per-product 100% monthly spend cap. Raises BudgetReached for automated sends;
+    """Enforce per-product and per-account 100% monthly spend caps. Raises BudgetReached for automated sends;
     returns a warning string (or None) for owner override or budget read errors."""
+    warns = []
     try:
         prod = _target_product(kind, target)
-        if not prod:
-            return None
-        st = budget.check_product(prod, now=now, spent_map=spent_map, spend_result=spend_result)
+        if prod:
+            st = budget.check_product(prod, now=now, spent_map=spent_map, spend_result=spend_result)
+            warns.extend(st.get("warnings") or [])
+            if st["over"]:
+                msg = budget.cap_message(prod)
+                if by != "owner":
+                    raise BudgetReached(msg)
+                warns.insert(0, f"{msg} (allowed for owner; at {round(st['pct'])}% of {budget.fmt_usd(st['monthlyUsd'])} USD)")
+        if budget.configured_account_budgets():
+            acct_st = budget.check_accounts(now=now, spend_result=spend_result)
+            for w in acct_st.get("warnings") or []:
+                if w not in warns:
+                    warns.append(w)
+            if acct_st["allOver"]:
+                msg = budget.accounts_cap_message()
+                if by != "owner":
+                    raise BudgetReached(msg)
+                warns.append(f"{msg} (allowed for owner)")
     except BudgetReached:
         raise
     except Exception as e:
-        return f"budget check failed ({kind} {target}): {e or type(e).__name__}"
-    warns = list(st.get("warnings") or [])
-    if st["over"]:
-        msg = budget.cap_message(prod)
-        if by != "owner":
-            raise BudgetReached(msg)
-        warns.insert(0, f"{msg} (allowed for owner; at {round(st['pct'])}% of {budget.fmt_usd(st['monthlyUsd'])} USD)")
+        warns.append(f"budget check failed ({kind} {target}): {e or type(e).__name__}")
     return "; ".join(warns) if warns else None
 
 
@@ -3035,12 +3045,16 @@ def liveness(now=None, dry=False, spend_result=None):
         return out  # nothing the PM started is starting: no T3 read at all
     if spend_result is None:
         try:
-            if budget.configured_budgets():
+            has_prod = bool(budget.configured_budgets())
+            has_acct = bool(budget.configured_account_budgets())
+            if has_prod or has_acct:
                 spend_result = budget.mtd_spend_by_product(now=now)
                 for w in spend_result.get("warnings") or []:
                     out["lines"].append(f"warning\tbudget\t{w}")
-                if (spend_result.get("unattributedUsd") or 0) > 0:
+                if has_prod and (spend_result.get("unattributedUsd") or 0) > 0:
                     out["lines"].append(f"note\tbudget\t{spend_result['unattributedUsd']:.2f} USD this month not attributed to a product")
+                if has_acct and (spend_result.get("accountUnattributedUsd") or 0) > 0:
+                    out["lines"].append(f"note\tbudget\t{spend_result['accountUnattributedUsd']:.2f} USD this month not attributed to an account")
         except Exception as e:
             out["lines"].append(f"warning\tbudget\tbudget check failed: {e or type(e).__name__}")
     try:
@@ -3185,20 +3199,25 @@ def fill(now=None, dry=False):
     pol = auto_policy(st)
     budget_lines = []
     has_budgets = False
+    has_acct_budgets = False
     spend_res = None
     try:
         has_budgets = bool(budget.configured_budgets())
+        has_acct_budgets = bool(budget.configured_account_budgets())
     except Exception as e:
         budget_lines.append(f"warning\tbudget\tbudget config unreadable: {e or type(e).__name__}")
-    if has_budgets and (pol["busy"] or _watched(st, now)):
+    if (has_budgets or has_acct_budgets) and (pol["busy"] or _watched(st, now)):
         try:
             spend_res = budget.mtd_spend_by_product(now=now)
             for w in spend_res.get("warnings") or []:
                 budget_lines.append(f"warning\tbudget\t{w}")
-            if (spend_res.get("unattributedUsd") or 0) > 0:
+            if has_budgets and (spend_res.get("unattributedUsd") or 0) > 0:
                 budget_lines.append(f"note\tbudget\t{spend_res['unattributedUsd']:.2f} USD this month not attributed to a product")
+            if has_acct_budgets and (spend_res.get("accountUnattributedUsd") or 0) > 0:
+                budget_lines.append(f"note\tbudget\t{spend_res['accountUnattributedUsd']:.2f} USD this month not attributed to an account")
         except Exception as e:
-            spend_res = {"byProduct": {}, "unattributedUsd": 0.0, "warnings": [f"budget check failed: {e or type(e).__name__}"]}
+            spend_res = {"byProduct": {}, "byAccount": {}, "unattributedUsd": 0.0, "accountUnattributedUsd": 0.0,
+                         "warnings": [f"budget check failed: {e or type(e).__name__}"]}
             budget_lines.append(f"warning\tbudget\tbudget check failed: {e or type(e).__name__}")
     watch = liveness(now, dry=dry, spend_result=spend_res)
     if not pol["busy"]:
@@ -3248,24 +3267,36 @@ def fill(now=None, dry=False):
     why = f"Kept {pol['busy']} agents busy: {working} were working."
     sent, lines = [], []
     budget_cache = {}
+    acct_err = None
+    acct_warn = None
+    if has_acct_budgets:
+        try:
+            acct_st = budget.check_accounts(now=now, spend_result=spend_res)
+            if acct_st["allOver"]:
+                acct_err = budget.accounts_cap_message()
+        except Exception as e:
+            acct_warn = f"account budget check failed: {e or type(e).__name__}"
 
     def _fill_budget_err(kind, target_id):
-        if not has_budgets:
+        if not (has_budgets or has_acct_budgets):
             return None, None, None
-        try:
-            prod = _target_product(kind, target_id)
-        except Exception as e:
-            return None, None, f"budget target check failed for {kind} {target_id}: {e or type(e).__name__}"
-        if not prod:
-            return None, None, None
-        if prod not in budget_cache:
+        prod = None
+        b_err, b_warn = None, acct_warn
+        if has_budgets:
             try:
-                st_b = budget.check_product(prod, now=now, spend_result=spend_res)
-                budget_cache[prod] = (budget.cap_message(prod) if st_b["over"] else None, None)
+                prod = _target_product(kind, target_id)
             except Exception as e:
-                budget_cache[prod] = (None, f"budget check failed for {prod}: {e or type(e).__name__}")
-        b_err, b_warn = budget_cache[prod]
-        return prod, b_err, b_warn
+                return None, acct_err, f"budget target check failed for {kind} {target_id}: {e or type(e).__name__}"
+            if prod:
+                if prod not in budget_cache:
+                    try:
+                        st_b = budget.check_product(prod, now=now, spend_result=spend_res)
+                        budget_cache[prod] = (budget.cap_message(prod) if st_b["over"] else None, None)
+                    except Exception as e:
+                        budget_cache[prod] = (None, f"budget check failed for {prod}: {e or type(e).__name__}")
+                b_err, p_warn = budget_cache[prod]
+                b_warn = "; ".join(w for w in (p_warn, acct_warn) if w) or None
+        return prod, b_err or acct_err, b_warn
 
     asked = []
 

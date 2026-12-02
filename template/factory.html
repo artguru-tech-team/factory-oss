@@ -568,6 +568,7 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .skel-box{background:var(--carbon);border-radius:12px;box-shadow:inset 0 0 0 1px var(--graphite);padding:24px 16px;margin-top:16px;display:grid;place-items:center;min-height:110px}
 
 .budget-rows{display:flex;flex-direction:column;gap:10px;margin-top:8px}
+.budget-sub{font-size:11px;font-weight:510;color:var(--fog);text-transform:uppercase;letter-spacing:.04em;margin:12px 0 6px}
 .budget-row{display:flex;flex-direction:column;gap:6px;padding:10px 12px;border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite)}
 .budget-row.warn{box-shadow:inset 0 0 0 1px rgba(242,153,74,.38)}
 .budget-row.cap{box-shadow:inset 0 0 0 1px rgba(235,87,87,.45)}
@@ -3603,9 +3604,14 @@ function viewTokens(prod,sec="by-day"){
   const renderBudgetsBlock=(prodFilter)=>{
     const raw=(DATA.productBudgets||[]).filter(b=>prodFilter==="all"||b.product===prodFilter);
     const unattr=Number(DATA.productBudgetUnattributedUsd||0);
-    if(!raw.length&&!(prodFilter==="all"&&unattr>0))return "";
-    const month=raw[0]?.month||"";
-    const rowsHtml=raw.map(b=>{
+    const acctRaw=prodFilter==="all"?(DATA.accountBudgets||[]):[];
+    const acctUnattr=prodFilter==="all"?Number(DATA.accountBudgetUnattributedUsd||0):0;
+    if(!raw.length&&!acctRaw.length&&!(prodFilter==="all"&&(unattr>0||acctUnattr>0)))return "";
+    const month=raw[0]?.month||acctRaw[0]?.month||"";
+    const renderRows=(items,kind)=>items.map(b=>{
+      const isAcct=kind==="account";
+      const idVal=isAcct?b.account:b.product;
+      const attr=isAcct?`data-budget-account="${esc(idVal)}"`:`data-budget-product="${esc(idVal)}"`;
       const hasCap=b.monthlyUsd!=null&&b.monthlyUsd>0;
       const pct=hasCap&&b.pct!=null?b.pct:null;
       const status=b.status||(hasCap?(pct>=100?"cap":pct>=80?"warn":"ok"):"unbounded");
@@ -3614,29 +3620,38 @@ function viewTokens(prod,sec="by-day"){
       const capStr=hasCap?fmtCost(b.monthlyUsd):"No limit";
       const pctStr=pct!=null?`${Math.round(pct)}%`:"";
       const tagLabel=status==="cap"?"100% cap reached":status==="warn"?"80%+ warning":status==="ok"?"Within budget":"No limit";
-      const tagTip=status==="cap"?"Monthly budget reached: automated agent dispatch is blocked until raised with factory budget set."
+      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with factory budget set.")
         :status==="warn"?"At or above 80% of monthly budget: warning issued."
         :status==="ok"?"Under 80% of monthly budget."
         :"No monthly budget set (no dispatch limit).";
-      const barTip=hasCap?`${esc(b.name||b.product)}: ${mtdStr} of ${capStr} (${pctStr}) in ${esc(b.month||month)}.`:`${esc(b.name||b.product)}: ${mtdStr} spent month-to-date with no monthly cap.`;
-      return `<div class="budget-row ${esc(status)}" data-budget-product="${esc(b.product)}" data-budget-status="${esc(status)}">
+      const nameTip=isAcct?` ${Tf(`Worker account id: ${idVal}`)}`:"";
+      const mtdTip=isAcct?"Estimated month-to-date USD spend for this worker account.":"Estimated month-to-date USD spend for this product.";
+      const capTip=hasCap?(isAcct?"Configured monthly spend budget in USD for this worker account.":"Configured monthly spend budget in USD."):(isAcct?"No monthly budget configured (set via factory budget set --account).":"No monthly budget configured (set via factory budget set).");
+      const barTip=hasCap?`${esc(b.name||idVal)}: ${mtdStr} of ${capStr} (${pctStr}) in ${esc(b.month||month)}.`:`${esc(b.name||idVal)}: ${mtdStr} spent month-to-date with no monthly cap.`;
+      return `<div class="budget-row ${esc(status)}" ${attr} data-budget-status="${esc(status)}">
         <div class="budget-hd">
-          <span class="budget-name">${esc(b.name||b.product)}</span>
+          <span class="budget-name"${nameTip}>${esc(b.name||idVal)}</span>
           <span class="budget-tag ${esc(status)}" ${Tf(tagTip)}>${tagLabel}</span>
           <div class="budget-nums">
-            <span ${Tf("Estimated month-to-date USD spend for this product.")}>${mtdStr}</span>
+            <span ${Tf(mtdTip)}>${mtdStr}</span>
             <span class="fog">/</span>
-            <span class="${hasCap?"":"fog"}" ${Tf(hasCap?"Configured monthly spend budget in USD.":"No monthly budget configured (set via factory budget set).")}>${capStr}</span>
+            <span class="${hasCap?"":"fog"}" ${Tf(capTip)}>${capStr}</span>
             ${pctStr?`<span class="fog" ${Tf("Share of monthly budget used month-to-date.")}>(${pctStr})</span>`:""}
           </div>
         </div>
         <span class="budget-bar ${esc(status)}" ${Tf(barTip)}><i style="width:${widthPct.toFixed(1)}%"></i></span>
       </div>`;
     }).join("");
-    const unattrHtml=unattr>0?`<p class="fog" style="font-size:12px;margin:8px 0 0" data-budget-unattributed ${Tf("Estimated month-to-date USD spend from token events that could not be attributed to any product (for example sessions outside product workspaces or when T3 is unreadable).")}>${unattr.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})} USD this month not attributed to a product</p>`:"";
+    const rowsHtml=renderRows(raw,"product");
+    const acctRowsHtml=renderRows(acctRaw,"account");
+    const unattrHtml=prodFilter==="all"&&unattr>0?`<p class="fog" style="font-size:12px;margin:8px 0 0" data-budget-unattributed ${Tf("Estimated month-to-date USD spend from token events that could not be attributed to any product (for example sessions outside product workspaces or when T3 is unreadable).")}>${unattr.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})} USD this month not attributed to a product</p>`:"";
+    const acctUnattrHtml=prodFilter==="all"&&acctUnattr>0?`<p class="fog" style="font-size:12px;margin:8px 0 0" data-budget-account-unattributed ${Tf("Estimated month-to-date USD spend from token events with no worker account (for example CLI sessions outside T3 or when T3 is unreadable).")}>${acctUnattr.toLocaleString("en-US",{minimumFractionDigits:2,maximumFractionDigits:2})} USD this month not attributed to an account</p>`:"";
+    const showSubheads=acctRaw.length>0||acctUnattr>0;
+    const prodSection=(raw.length||unattrHtml)?`${showSubheads?`<div class="budget-sub">Products</div>`:""}${raw.length?`<div class="budget-rows">${rowsHtml}</div>`:""}${unattrHtml}`:"";
+    const acctSection=(acctRaw.length||acctUnattrHtml)?`<div class="budget-sub">Worker accounts</div>${acctRaw.length?`<div class="budget-rows">${acctRowsHtml}</div>`:""}${acctUnattrHtml}`:"";
     return `<div class="box" style="margin-top:16px" data-budget-section>
       <h2>Monthly budgets ${month?`<span class="ct" ${Tf("Current UTC month for monthly budget tracking.")}>${esc(month)}</span>`:""}${estimatedLbl("month-to-date token cost vs configured monthly USD cap")}</h2>
-      ${raw.length?`<div class="budget-rows">${rowsHtml}</div>`:""}${unattrHtml}
+      ${prodSection}${acctSection}
     </div>`;
   };
 
@@ -9683,7 +9698,7 @@ const HOW_TO_READ={
  "usage/tokens/sources":"Where token counts are read from (Claude cache, Antigravity protobufs, OpenCode SQLite) and any telemetry warnings or unattributed sessions.",
  "usage/quota/accounts":"Remaining quota per account and model family, plus recent quota errors caught from runs. Green has quota, amber is low, red is out, and grey is unknown; click any cell to override by hand.",
  "usage/quota/dispatcher":"Live simulation of which account and model family the dispatcher would pick next, and why other routes are skipped. Toggle the checkboxes to test Claude-only or private-code constraints.",
- "usage/spend":"Estimated USD and EUR spend for the selected window across projects or agents, plus month-to-date spend against per-product monthly budgets (orange warning at 80%, red dispatch cap at 100%).",
+ "usage/spend":"Estimated USD and EUR spend for the selected window across projects or agents, plus month-to-date spend against per-product and per-account monthly budgets (orange warning at 80%, red dispatch cap at 100%).",
  "usage/cost":"Merged PRs and closed issues joined with linked T3 builder and reviewer sessions. Click any row to inspect session telemetry and model pricing. PRs without a linked T3 session show cost unknown.",
  "health/jobs":"Scheduled cron jobs, their max age or expected window, last run time, and support digest daily spend vs cap. Amber means late and red means failing.",
  "health/uptime":"Uptime monitors per product from Uptime Kuma, plus recent down and recovery alerts filed to the Inbox. Green is up, red is down, amber is pending, and grey is maintenance.",

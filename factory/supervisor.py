@@ -562,20 +562,27 @@ def check_stuck_sessions(ctx):
     return out
 
 
+def _budget_extra(unattr, warns, kind_label):
+    parts = []
+    if unattr > 0:
+        parts.append(f"{unattr:.2f} USD this month not attributed to {kind_label}")
+    if warns:
+        parts.append(f"read warnings: {'; '.join(warns)}")
+    return ("; " + "; ".join(parts)) if parts else ""
+
+
 def check_budgets(ctx):
-    """Per-product monthly spend budget check: one finding per product per month from 80%."""
+    """Per-product and per-account monthly spend budget check: one finding per target per month from 80%."""
     out = []
     proj_map = ctx.get("budget_projects") or {}
     meta = ctx.get("budget_meta") or {}
     unattr = meta.get("unattributedUsd") or 0.0
     warns = meta.get("warnings") or []
+    acct_meta = ctx.get("account_budget_meta") or {}
+    acct_unattr = acct_meta.get("unattributedUsd") or 0.0
+    acct_warns = acct_meta.get("warnings") or []
     month_default = budget.month_bounds(ctx.get("now"))[0]
-    extra_parts = []
-    if unattr > 0:
-        extra_parts.append(f"{unattr:.2f} USD this month not attributed to a product")
-    if warns:
-        extra_parts.append(f"read warnings: {'; '.join(warns)}")
-    extra = ("; " + "; ".join(extra_parts)) if extra_parts else ""
+    extra = _budget_extra(unattr, warns, "a product")
     for b in ctx.get("budgets") or []:
         limit = b.get("monthlyUsd")
         pct = b.get("pct")
@@ -588,11 +595,30 @@ def check_budgets(ctx):
         evidence = f"month-to-date spend ${b.get('mtdUsd', 0.0):.2f} / ${limit:.2f} USD ({month}){extra}"
         out.append(finding(f"budget:{prod}:{month}", sev, title, evidence,
                            {"kind": "escalate", "project": proj_map.get(prod)}))
-    if warns and not out:
-        first_proj = next((p for p in proj_map.values() if p), None)
-        ev = "; ".join(warns) + (f"; {unattr:.2f} USD this month not attributed to a product" if unattr > 0 else "")
+    acct_extra = _budget_extra(acct_unattr, acct_warns, "an account")
+    acct_proj = config.get("supervisor.project") or next((p for p in proj_map.values() if p), None)
+    for b in ctx.get("account_budgets") or []:
+        limit = b.get("monthlyUsd")
+        pct = b.get("pct")
+        if limit is None or pct is None or pct < budget.WARN_PCT:
+            continue
+        acct = b["account"]
+        month = b.get("month") or month_default
+        sev = "crit" if pct >= budget.CAP_PCT else "warn"
+        title = budget.warn_message(acct, pct, limit)
+        evidence = f"month-to-date spend ${b.get('mtdUsd', 0.0):.2f} / ${limit:.2f} USD ({month}){acct_extra}"
+        out.append(finding(f"budget:account:{acct}:{month}", sev, title, evidence,
+                           {"kind": "escalate", "project": acct_proj}))
+    all_warns = list(dict.fromkeys([*warns, *acct_warns]))
+    if all_warns and not out:
+        first_proj = next((p for p in proj_map.values() if p), None) or acct_proj
+        ev_parts = list(all_warns)
+        if unattr > 0:
+            ev_parts.append(f"{unattr:.2f} USD this month not attributed to a product")
+        if acct_unattr > 0:
+            ev_parts.append(f"{acct_unattr:.2f} USD this month not attributed to an account")
         out.append(finding(f"budget:read-error:{month_default}", "warn",
-                           f"budget spend read error ({month_default})", ev,
+                           f"budget spend read error ({month_default})", "; ".join(ev_parts),
                            {"kind": "escalate", "project": first_proj}))
     return out
 
@@ -651,11 +677,17 @@ def load_ctx(now):
     for p in sorted(all_projects, key=lambda x: (bool(x.get("closedAt")), bool(x.get("parked")))):
         budget_projects.setdefault(p.get("product"), p["id"])
     budget_meta = {}
+    acct_budget_meta = {}
     try:
         budgets = budget.status_all(now=now, projects=all_projects, skip_spend_if_unconfigured=True, meta=budget_meta)
     except Exception as e:
         budgets = []
         budget_meta = {"unattributedUsd": 0.0, "warnings": [f"budget check failed: {e or type(e).__name__}"]}
+    try:
+        account_budgets = budget.status_accounts(now=now, skip_spend_if_unconfigured=True, meta=acct_budget_meta)
+    except Exception as e:
+        account_budgets = []
+        acct_budget_meta = {"unattributedUsd": 0.0, "warnings": [f"account budget check failed: {e or type(e).__name__}"]}
     return {
         "release": rel, "queue_today": queue_today, "now": now, "jobs": logs, "mtimes": mtimes,
         "job_runs": jobs.load(),
@@ -670,6 +702,8 @@ def load_ctx(now):
         "budgets": budgets,
         "budget_projects": budget_projects,
         "budget_meta": budget_meta,
+        "account_budgets": account_budgets,
+        "account_budget_meta": acct_budget_meta,
     }
 
 
@@ -881,6 +915,14 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
                             if who != "owner":
                                 return f"deferred: {budget.cap_message(prod)}", False
                             sys.stderr.write(f"warning: {budget.cap_message(prod)} (allowed: the owner approved it)\n")
+                    if budget.configured_account_budgets():
+                        st_a = budget.check_accounts(now=now)
+                        for w in st_a.get("warnings") or []:
+                            sys.stderr.write(f"warning: {w}\n")
+                        if st_a["allOver"]:
+                            if who != "owner":
+                                return f"deferred: {budget.accounts_cap_message()}", False
+                            sys.stderr.write(f"warning: {budget.accounts_cap_message()} (allowed: the owner approved it)\n")
                 except Exception as e:
                     sys.stderr.write(f"warning: budget check failed for relaunch {tid}: {e or type(e).__name__}\n")
                 relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")

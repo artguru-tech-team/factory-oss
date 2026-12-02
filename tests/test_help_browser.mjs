@@ -269,21 +269,45 @@ try {
     check(spendLbls.length > 0 && spendLbls.every(t => t === "Estimated"), `spend labels are all Estimated (${spendLbls.join(",")})`);
     const spendBudgets = await page.evaluate(() => {
       const text = document.querySelector("#main")?.textContent || "";
-      const rows = [...document.querySelectorAll("#main [data-budget-product]")].map(r => ({
-        product: r.dataset.budgetProduct,
+      const mapRow = (r, key) => ({
+        id: r.dataset[key],
         status: r.dataset.budgetStatus,
         barBg: getComputedStyle(r.querySelector(".budget-bar i")).backgroundColor,
         barTip: r.querySelector(".budget-bar")?.getAttribute("data-tip") || "",
-      }));
+        numTips: [...r.querySelectorAll(".budget-nums [data-tip]")].map(el => el.getAttribute("data-tip") || ""),
+        numsCount: [...r.querySelectorAll(".budget-nums span")].filter(el => /\d/.test(el.textContent || "")).length,
+      });
+      const rows = [...document.querySelectorAll("#main [data-budget-product]")].map(r => mapRow(r, "budgetProduct"));
+      const accountRows = [...document.querySelectorAll("#main [data-budget-account]")].map(r => mapRow(r, "budgetAccount"));
       const cs = getComputedStyle(document.documentElement);
-      return { text, rows, green: cs.getPropertyValue("--green").trim(), orange: cs.getPropertyValue("--orange").trim(), red: cs.getPropertyValue("--red").trim() };
+      return { text, rows, accountRows, green: cs.getPropertyValue("--green").trim(), orange: cs.getPropertyValue("--orange").trim(), red: cs.getPropertyValue("--red").trim() };
     });
     check(!spendBudgets.text.includes("are planned"), "spend tab removed planned budgets note");
-    const byProd = Object.fromEntries(spendBudgets.rows.map(r => [r.product, r]));
+    const byProd = Object.fromEntries(spendBudgets.rows.map(r => [r.id, r]));
     check(byProd.acme?.status === "ok" && byProd.beta?.status === "warn" && byProd.delta?.status === "cap",
       `spend budget statuses ok/warn/cap (${JSON.stringify(spendBudgets.rows)})`);
     check(byProd.beta?.barBg !== byProd.acme?.barBg && byProd.delta?.barBg !== byProd.beta?.barBg && byProd.delta?.barTip.length > 0,
       `spend budget bars use distinct status colours and tooltips (${JSON.stringify(spendBudgets.rows)})`);
+    const byAcct = Object.fromEntries(spendBudgets.accountRows.map(r => [r.id, r]));
+    check(byAcct["acct-ok"]?.status === "ok" && byAcct["acct-warn"]?.status === "warn" && byAcct["acct-cap"]?.status === "cap",
+      `account budget statuses ok/warn/cap (${JSON.stringify(spendBudgets.accountRows)})`);
+    check(byAcct["acct-warn"]?.barBg !== byAcct["acct-ok"]?.barBg && byAcct["acct-cap"]?.barBg !== byAcct["acct-warn"]?.barBg && byAcct["acct-cap"]?.barTip.length > 0,
+      `account budget bars use distinct status colours and tooltips (${JSON.stringify(spendBudgets.accountRows)})`);
+    check(spendBudgets.accountRows.every(r => r.numTips.length === r.numsCount && r.numTips.every(t => t.length > 0)),
+      `account budget numbers all have tooltips (${JSON.stringify(spendBudgets.accountRows)})`);
+    if (process.env.ACCOUNT_BUDGET_SHOT) {
+      fs.mkdirSync(path.dirname(process.env.ACCOUNT_BUDGET_SHOT), { recursive: true });
+      await page.locator("#main [data-budget-section]").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: process.env.ACCOUNT_BUDGET_SHOT, fullPage: true });
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await waitStable(page);
+    const spend390 = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth - window.innerWidth,
+      acctCount: document.querySelectorAll("#main [data-budget-account]").length,
+    }));
+    check(spend390.acctCount === 3 && spend390.overflow <= 0, `account budgets at 390px render cleanly without horizontal overflow (${JSON.stringify(spend390)})`);
+    await page.setViewportSize({ width: 1280, height: 900 });
 
     // lifecycle stage dots: named, not one tab stop each
     await page.goto(url + "#/all/projects/lifecycle/stages", { waitUntil: "networkidle" });

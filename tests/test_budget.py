@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import assign, autopilot, budget, build, cli, config, digest, feature, levels, pm, relay, roadmap, runner, serve, store, supervisor, t3, tokens
+from factory import assign, autopilot, budget, build, cli, config, digest, feature, levels, pm, quota, relay, roadmap, runner, serve, store, supervisor, t3, tokens
 from tests import datasource_env
 
 NOW = datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)
@@ -776,6 +776,315 @@ class BudgetTests(unittest.TestCase):
             self.assertIn(cap_msg, retried_pr.get("warning", ""))
             self.assertIn(cap_msg, err_retry_pr.getvalue())
             self.assertNotIn("warning", store.read(f"features/{fid}.json", {}))
+
+
+class AccountBudgetTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db_path = os.path.join(self.tmp.name, "statev2.sqlite")
+        self.env_patch = datasource_env(self.tmp.name, FACTORY_T3_DB=self.db_path)
+        self.saved_env = {k: os.environ.get(k) for k in ("FACTORY_HOME", *self.env_patch)}
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        os.environ.update(self.env_patch)
+        self.addCleanup(self._restore_env)
+        os.makedirs(os.environ["FACTORY_T3_CACHE_DIR"], exist_ok=True)
+        pm._pr_state_cache.clear()
+        self.addCleanup(pm._pr_state_cache.clear)
+
+        store.write("products.json", {
+            "acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/web"], "run_labels": []},
+            "beta": {"name": "Beta", "workspaces": ["/w/beta"], "repos": ["beta/app"], "run_labels": []},
+        })
+        store.save_project({
+            "id": "acme-one", "product": "acme", "kind": "build", "name": "Acme One",
+            "feat": "R1", "prio": 1, "next": [], "prs": [], "match": [],
+            "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "scopes": [], "added": 0, "history": {},
+        })
+        store.save_project({
+            "id": "beta-one", "product": "beta", "kind": "build", "name": "Beta One",
+            "feat": "R2", "prio": 1, "next": [], "prs": [], "match": [],
+            "createdAt": store.iso(NOW - timedelta(days=2)),
+            "phases": [{"name": "P1", "merged": 1, "inPR": 0, "blocked": 0, "total": 4, "start": "2026-12-01", "due": DUE}],
+            "scopes": [], "added": 0, "history": {},
+        })
+        self._seed_t3_with_accounts()
+        self._write_quota_account("acct_1", "Ag-1", gemini_used=10.0)
+        self._write_quota_account("acct_2", "Ag-2", gemini_used=30.0)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [])
+
+    def _restore_env(self):
+        for k, v in self.saved_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def _seed_t3_with_accounts(self):
+        con = sqlite3.connect(self.db_path)
+        for table, cols in t3.COLUMNS.items():
+            con.execute(f"create table {table} ({', '.join(cols)})")
+        con.execute("insert into projection_projects values (?,?,?)", ("p-acme", "/w/acme", None))
+        con.execute("insert into projection_projects values (?,?,?)", ("p-beta", "/w/beta", None))
+        for tid, pid, title, inst in (
+            ("t-a1", "p-acme", "Build acme-one", "acct_1"),
+            ("t-a2", "p-beta", "Build beta-one", "acct_2"),
+            ("t-noacct", "p-acme", "No account thread", None),
+        ):
+            updated = store.iso(NOW - timedelta(hours=1))
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        (tid, pid, title, updated, updated, None, None, json.dumps({"model": "claude-opus-4-6"})))
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                        (tid, "antigravity", json.dumps({"nativeThreadRef": {"nativeId": tid}})))
+            con.execute("insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
+                        (tid, "claude-opus-4-6", "antigravity", updated))
+            if inst:
+                con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                            (tid, f"run-{tid}", "completed", updated, updated, json.dumps({"modelSelection": {"model": "claude-opus-4-6"}}), inst))
+        con.commit()
+        con.close()
+
+    def _write_quota_account(self, aid, name, gemini_used=10.0, driver="antigravity", checked=None):
+        checked_at = checked or store.iso(NOW)
+        data = {
+            "instanceId": aid,
+            "displayName": name,
+            "driver": driver,
+            "enabled": True,
+            "usageLimits": {
+                "checkedAt": checked_at,
+                "windows": [{"label": "Gemini · Weekly", "usedPercent": gemini_used,
+                             "resetsAt": store.iso(NOW + timedelta(days=3))}],
+            },
+        }
+        with open(os.path.join(os.environ["FACTORY_T3_CACHE_DIR"], f"{aid}.json"), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def test_cli_account_budget_set_show_list_and_tighten_only(self):
+        # Unknown account refused
+        code, _, err = run_cli("budget", "set", "--account", "unknown-acct", "--monthly", "50")
+        self.assertNotEqual(code, 0)
+        self.assertIn("unknown account", err)
+
+        # Both or neither target refused
+        for bad in (["budget", "set", "--monthly", "50"],
+                    ["budget", "set", "acme", "--account", "acct_1", "--monthly", "50"],
+                    ["budget", "set", "--account", "acct_1", "--monthly", "-5"]):
+            code, _, err = run_cli(*bad)
+            self.assertNotEqual(code, 0)
+            self.assertIn("error:", err)
+
+        # Setting a first cap from CLI is allowed
+        code, data, err = run_cli("budget", "set", "--account", "acct_1", "--monthly", "100")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data, {"account": "acct_1", "monthlyUsd": 100.0})
+        self.assertEqual(budget.get_account_monthly("acct_1"), 100.0)
+
+        # Lowering an existing cap from CLI is allowed
+        code, data2, err = run_cli("budget", "set", "--account", "acct_1", "--monthly", "60")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(data2, {"account": "acct_1", "monthlyUsd": 60.0})
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Raising an existing cap from CLI is refused (agents only tighten)
+        code, _, err = run_cli("budget", "set", "--account", "acct_1", "--monthly", "80")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the owner can raise or remove", err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Removing an existing cap (--monthly 0) from CLI is refused
+        code, _, err = run_cli("budget", "set", "--account", "acct_1", "--monthly", "0")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only the owner can raise or remove", err)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 60.0)
+
+        # Owner in Python CAN raise and CAN clear
+        self.assertEqual(budget.set_account_monthly("acct_1", 150.0, by="owner"), 150.0)
+        self.assertEqual(budget.get_account_monthly("acct_1"), 150.0)
+
+        # show and list work for accounts (text and JSON)
+        code, show_row, err = run_cli("budget", "show", "--account", "acct_1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(show_row["account"], "acct_1")
+        self.assertEqual(show_row["monthlyUsd"], 150.0)
+
+        code, show_txt, err = run_cli_text("budget", "show", "--account", "acct_1")
+        self.assertEqual(code, 0, err)
+        self.assertIn("acct_1", show_txt)
+        self.assertIn("$150.00", show_txt)
+
+        code, list_txt, err = run_cli_text("budget", "list")
+        self.assertEqual(code, 0, err)
+        self.assertIn("acct_1", list_txt)
+        self.assertIn("acct_2", list_txt)
+
+        code, acct_rows, err = run_cli("budget", "list", "--accounts")
+        self.assertEqual(code, 0, err)
+        self.assertEqual({r["account"] for r in acct_rows}, {"acct_1", "acct_2"})
+
+        # Owner clears acct_1
+        self.assertIsNone(budget.set_account_monthly("acct_1", 0, by="owner"))
+        self.assertIsNone(budget.get_account_monthly("acct_1"))
+
+    def test_account_mtd_spend_counting_and_unattributed(self):
+        prev_month = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", prev_month, 100_000_000, 0),                    # $500 Nov -> ignored
+            ("t-a1", NOW - timedelta(days=1), 20_000_000, 2_560_000), # $164 -> acct_1
+            ("t-a2", NOW - timedelta(hours=2), 4_000_000, 0),         # $20 -> acct_2
+            ("t-noacct", NOW - timedelta(hours=1), 10_000_000, 0),    # $50 -> no account
+            ("t-outside-t3", NOW - timedelta(hours=1), 2_000_000, 0), # $10 -> no account
+        ])
+        spent = budget.mtd_spend_by_account(now=NOW)
+        self.assertEqual(spent["byAccount"]["acct_1"], 164.0)
+        self.assertEqual(spent["byAccount"]["acct_2"], 20.0)
+        self.assertEqual(spent["unattributedUsd"], 60.0)
+
+        code, out_txt, _ = run_cli_text("budget", "list", "--accounts")
+        self.assertEqual(code, 0)
+        self.assertIn("60.00 USD this month not attributed to an account", out_txt)
+
+        code, show_txt, _ = run_cli_text("budget", "show", "--account", "acct_1")
+        self.assertEqual(code, 0)
+        self.assertIn("60.00 USD this month not attributed to an account", show_txt)
+
+    def test_account_80_pct_supervisor_finding_once_per_month(self):
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        # $164 of $200 = 82%, plus $50 unattributed
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 2_560_000),
+            ("t-noacct", NOW - timedelta(hours=1), 10_000_000, 0),
+        ])
+        with mock.patch.object(supervisor.shutil, "disk_usage", return_value=mock.Mock(used=1, total=10)), \
+             mock.patch.object(supervisor, "_mem_pct", return_value=20.0), \
+             mock.patch.object(supervisor, "CHECKS", (("budgets", supervisor.check_budgets),)):
+            r1 = supervisor.run(live=True, now=NOW)
+            self.assertEqual(len(r1["findings"]), 1)
+            self.assertTrue(r1["findings"][0]["did"].startswith("inbox "))
+            items = store.inbox()["items"]
+            self.assertEqual(len(items), 1)
+            self.assertEqual(items[0]["title"], "acct_1 at 82% of its 200 USD budget")
+            self.assertIn("50.00 USD this month not attributed to an account", items[0]["context"])
+
+            # Second run in same month is quiet
+            r2 = supervisor.run(live=True, now=NOW + timedelta(hours=6))
+            self.assertEqual(r2["findings"][0]["did"], "quiet")
+            self.assertEqual(len(store.inbox()["items"]), 1)
+
+    def test_account_100_pct_quota_route_skips_not_error(self):
+        # acct_1 has more quota (90% left) than acct_2 (70% left), but acct_1 is over 100% spend ($210 / $200)
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        budget.set_account_monthly("acct_2", 200.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 4_400_000), # $210 -> 105%
+            ("t-a2", NOW - timedelta(hours=2), 4_000_000, 0),          # $20 -> 10%
+        ])
+        b = quota.board(now=NOW, private=True)
+        r = b["route"]
+        self.assertIsNotNone(r["pick"])
+        self.assertEqual(r["pick"]["id"], "acct_2")
+        self.assertEqual(r["later"], [])
+        self.assertTrue(any(s["label"] == "Ag-1 / Gemini" and "monthly budget reached" in s["why"] for s in r["skipped"]))
+        self.assertEqual(quota.free("gemini", now=NOW), ["acct_2"])
+
+        # Dispatch still succeeds because acct_2 is under budget
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": "m1"})[1]):
+            res = pm.send_agent("unit", "acme-one", now=NOW, by="pm")
+        self.assertEqual(res["title"], "Next unit on acme-one")
+        self.assertEqual(len(sent_msgs), 1)
+
+    def test_all_accounts_over_holds_dispatch_and_owner_passes_with_warning(self):
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        budget.set_account_monthly("acct_2", 20.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 4_400_000), # $210 / $200 = 105%
+            ("t-a2", NOW - timedelta(hours=2), 4_000_000, 0),          # $20 / $20 = 100%
+        ])
+        # Quota route returns no pick (all accounts skipped for budget)
+        r = quota.board(now=NOW, private=True)["route"]
+        self.assertIsNone(r["pick"])
+        self.assertEqual(r["open"], 0)
+        orig_board = quota.board
+        with mock.patch.object(quota, "board", side_effect=lambda **kw: orig_board(now=NOW, **kw)):
+            code, _, err = run_cli("quota", "route", "--private")
+            self.assertNotEqual(code, 0)
+            self.assertIn("over budget", err)
+
+        sent_msgs = []
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), \
+             mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": f"m-{len(sent_msgs)}"})[1]), \
+             mock.patch.object(autopilot, "agent_rows", return_value={}):
+            # Automated sends held with clear reason
+            with self.assertRaises(pm.BudgetReached) as ctx:
+                pm.send_agent("unit", "acme-one", now=NOW, by="pm")
+            self.assertIn("every worker account reached its monthly budget", str(ctx.exception))
+            with self.assertRaises(pm.BudgetReached):
+                pm.send_as_pm("unit", "acme-one", now=NOW)
+            self.assertEqual(sent_msgs, [])
+
+            # pm.fill holds dry & live
+            pm.set_auto(busy=2, cap=10)
+            dry_res = pm.fill(now=NOW, dry=True)
+            self.assertEqual(dry_res["sent"], [])
+            self.assertTrue(any("held\tunit acme-one\tevery worker account reached its monthly budget" in ln for ln in dry_res["lines"]))
+            live_res = pm.fill(now=NOW, dry=False)
+            self.assertEqual(live_res["sent"], [])
+            self.assertEqual(sent_msgs, [])
+
+            # supervisor relaunch defers
+            f = {"title": 'agent thread "Next unit on acme-one" died', "reason": "capacity"}
+            sup_res, counted = supervisor.perform(f, {"kind": "relaunch", "thread": "t-a1", "title": "Next unit on acme-one"}, now=NOW)
+            self.assertFalse(counted)
+            self.assertIn("every worker account reached its monthly budget", sup_res)
+
+            # Owner send passes the cap with a warning
+            dry_owner = pm.send_agent("unit", "acme-one", dry=True, now=NOW, by="owner")
+            self.assertIn("every worker account reached its monthly budget", dry_owner.get("warning", ""))
+            err_buf = io.StringIO()
+            with contextlib.redirect_stderr(err_buf):
+                owner_res = pm.send_agent("unit", "acme-one", now=NOW, by="owner")
+            self.assertEqual(owner_res["title"], "Next unit on acme-one")
+            self.assertIn("every worker account reached its monthly budget", owner_res.get("warning", ""))
+            self.assertIn("every worker account reached its monthly budget", err_buf.getvalue())
+            self.assertEqual(len(sent_msgs), 1)
+
+    def test_build_collect_includes_account_budgets_and_public_view_drops(self):
+        budget.set_account_monthly("acct_1", 200.0, by="owner")
+        write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
+            ("t-a1", NOW - timedelta(hours=2), 20_000_000, 2_560_000), # $164 = 82%
+            ("t-noacct", NOW - timedelta(hours=1), 4_000_000, 0),      # $20 unattributed
+        ])
+        with mock.patch.object(tokens, "load_events", wraps=tokens.load_events) as spy_load, \
+             mock.patch.object(build.sources, "prs_for", return_value={}), \
+             mock.patch.object(build.sources, "stale_phases", return_value=[]), \
+             mock.patch.object(build.sources, "run_lane", return_value=([], [])), \
+             mock.patch.object(build, "board_data", return_value={"cards": []}), \
+             mock.patch.object(build, "autopilot_data", return_value={}), \
+             mock.patch.object(build, "digest_data", return_value={}), \
+             mock.patch.object(build, "uptime_data", return_value={}), \
+             mock.patch.object(build, "skills_data", return_value=[]), \
+             mock.patch.object(build, "features_data", return_value=[]), \
+             mock.patch.object(build, "roadmap_data", return_value={"items": [], "sources": {}}), \
+             mock.patch.object(build, "supervisor_data", return_value={}), \
+             mock.patch.object(build.pm, "sweep", return_value={"total": 0}):
+            d = build.collect(now=NOW)
+        self.assertEqual(spy_load.call_count, 1)
+        by_acct = {b["account"]: b for b in d["accountBudgets"]}
+        self.assertEqual(by_acct["acct_1"]["mtdUsd"], 164.0)
+        self.assertEqual(by_acct["acct_1"]["monthlyUsd"], 200.0)
+        self.assertEqual(by_acct["acct_1"]["pct"], 82.0)
+        self.assertEqual(by_acct["acct_1"]["status"], "warn")
+        self.assertEqual(by_acct["acct_2"]["status"], "unbounded")
+        self.assertEqual(d["accountBudgetUnattributedUsd"], 20.0)
+
+        config.set_value("office.publicProducts", json.dumps(["acme"]), as_json=True)
+        pub = build.public_view(d)
+        self.assertNotIn("accountBudgets", pub)
+        self.assertNotIn("accountBudgetUnattributedUsd", pub)
 
 
 if __name__ == "__main__":
