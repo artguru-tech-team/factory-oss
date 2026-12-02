@@ -8,7 +8,7 @@ systemd user timers.
 
 ## What the audit found
 
-- **30 factory lines**: 27 installed (24 timed jobs and the 3 `@reboot` watchdogs) plus the 3
+- **31 factory lines**: 28 installed (25 timed jobs and the 3 `@reboot` watchdogs) plus the 3
   support lines, which are `#off` until the owner says go. Every installed line runs through
   `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
   the `#off` lines carry the wrapper too, so they turn on already recording.
