@@ -576,7 +576,48 @@ class CostPrsLinkingAndRollupTest(unittest.TestCase):
         res = _costs([_pr(1)])
         self.assertIsNone(res["summary"]["avgUsd"])
         self.assertEqual(res["summary"]["unknownPrCount"], 1)
+        self.assertEqual(res["summary"]["unknownIssueCount"], 0)
         self.assertFalse(res["rows"][0]["partial"])
+
+    def test_unknown_issue_count_and_rollup_dedupe(self):
+        # PR #1: unknown, closes #11 (rolled up -> not double-counted in unknownIssueCount)
+        # PR #2: costed, merged before window, closes #12 (not rolled up -> counted)
+        # Issue #13: unlinked unknown issue, oldest so it falls past limit=3
+        # Issue #14: standalone priced issue -> not unknown
+        prs = [_pr(1, ago=timedelta(hours=1), body="Closes #11"),
+               _pr(2, ago=timedelta(days=40), body="Closes #12"),
+               _pr(3, ago=timedelta(hours=2))]
+        issues = [_issue(11, ago=timedelta(hours=3)),
+                  _issue(12, ago=timedelta(hours=4)),
+                  _issue(13, ago=timedelta(days=5)),
+                  _issue(14, ago=timedelta(hours=5))]
+        threads = {
+            "s3": _thread("t3", pullRequests=[_pr_link("acme/acme-web", 3)]),
+            "s14": _thread("t14", task="Triage #14", linkedIssues=[_issue_link("acme/acme-web", 14)]),
+        }
+        events = [_ev("s3", "claude-sonnet-4-6", 1_000_000, 0),
+                  _ev("s14", "claude-haiku-4-5", 1_000_000, 0)]
+        res = _costs(prs, issues, events, threads, limit=3)
+        self.assertTrue(res["summary"]["truncated"])
+        self.assertNotIn("issue-acme/acme-web-13", [r["id"] for r in res["rows"]])
+        self.assertEqual(res["summary"]["unknownPrCount"], 1)
+        self.assertEqual(res["summary"]["rolledUpIssueCount"], 1)
+        self.assertEqual(res["summary"]["unknownIssueCount"], 2)  # #12 and #13; #11 rolled into PR #1
+        proj_web = next(p for p in res["projects"] if p["id"] == "acme-web")
+        self.assertEqual(proj_web["unknownIssueCount"], 2)
+
+        # With double-count avoidance off (rolledUp=False), rolled-up unknown issues count too
+        zero_roles = dict.fromkeys(tokens._ROLES, 0.0)
+        zero_tok = {k: 0.0 for k, _ in tokens._TOKEN_FIELDS}
+        base = {"_usd": 0.0, "_roles": zero_roles, "_tokens": zero_tok, "unknown": True, "partial": False}
+        rows_on = [
+            {**base, "kind": "pr", "rolledUp": False},
+            {**base, "kind": "issue", "rolledUp": True},
+            {**base, "kind": "issue", "rolledUp": False},
+        ]
+        rows_off = [{**r, "rolledUp": False} for r in rows_on]
+        self.assertEqual(tokens._totals(rows_on)["unknownIssueCount"], 1)
+        self.assertEqual(tokens._totals(rows_off)["unknownIssueCount"], 2)
 
     def test_fetch_pr_issue_history_caches_and_serves_stale_reads(self):
         calls, down = [], set()

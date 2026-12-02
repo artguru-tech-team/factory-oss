@@ -1440,6 +1440,7 @@ def _totals(rows):
         "unknownPrCount": sum(r["unknown"] for r in prs),
         "issueCount": len(issues),
         "rolledUpIssueCount": sum(r["rolledUp"] for r in issues),
+        "unknownIssueCount": sum(r["unknown"] for r in issues if not r["rolledUp"]),
         "avgUsd": round(sum(r["_usd"] for r in full) / len(full), 2) if full else None,
     }
 

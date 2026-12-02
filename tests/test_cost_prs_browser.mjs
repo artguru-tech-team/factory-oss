@@ -302,15 +302,16 @@ async function run() {
         costedPrCount: 240,
         partialPrCount: 5,
         unknownPrCount: 5,
+        unknownIssueCount: 2,
         issueCount: 30,
         rolledUpIssueCount: 10,
         avgUsd: 4.0,
         tokens: { in: 1000000, out: 500000, cache_write: 200000, cache: 800000, total: 1700000 }
       };
       DATA.prCosts.projects = DATA.prCosts.projects.map(p => {
-        if (p.id === "acme-web") return { ...p, totalUsd: 600.0, builderUsd: 450.0, reviewerUsd: 150.0, triageUsd: 0, prCount: 150, issueCount: 20, costedPrCount: 145, partialPrCount: 5, unknownPrCount: 0, avgUsd: 4.14 };
-        if (p.id === "acme-api") return { ...p, totalUsd: 357.49, builderUsd: 220.0, reviewerUsd: 100.0, triageUsd: 37.49, prCount: 95, issueCount: 9, costedPrCount: 90, partialPrCount: 0, unknownPrCount: 5, avgUsd: 3.97 };
-        return { ...p, totalUsd: 42.5, builderUsd: 30.0, reviewerUsd: 0, triageUsd: 12.5, prCount: 5, issueCount: 1, costedPrCount: 5, partialPrCount: 0, unknownPrCount: 0, avgUsd: 8.5 };
+        if (p.id === "acme-web") return { ...p, totalUsd: 600.0, builderUsd: 450.0, reviewerUsd: 150.0, triageUsd: 0, prCount: 150, issueCount: 20, costedPrCount: 145, partialPrCount: 5, unknownPrCount: 0, unknownIssueCount: 1, avgUsd: 4.14 };
+        if (p.id === "acme-api") return { ...p, totalUsd: 357.49, builderUsd: 220.0, reviewerUsd: 100.0, triageUsd: 37.49, prCount: 95, issueCount: 9, costedPrCount: 90, partialPrCount: 0, unknownPrCount: 5, unknownIssueCount: 1, avgUsd: 3.97 };
+        return { ...p, totalUsd: 42.5, builderUsd: 30.0, reviewerUsd: 0, triageUsd: 12.5, prCount: 5, issueCount: 1, costedPrCount: 5, partialPrCount: 0, unknownPrCount: 0, unknownIssueCount: 0, avgUsd: 8.5 };
       });
       DATA.prCosts.rows = DATA.prCosts.rows.filter(r => r.project !== "beta-cli");
       render();
@@ -318,8 +319,16 @@ async function run() {
     await page.click('[data-pc-period="30d"]');
     const kpiTruncUnfiltered = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
     const footTruncUnfiltered = await page.locator("table.pc-tbl tfoot td").last().innerText();
+    const footTruncUnknown = await page.locator("table.pc-tbl tfoot").innerText();
     ok(kpiTruncUnfiltered === "$999.99" && footTruncUnfiltered === "$999.99",
       `Unfiltered truncated 30d uses backend totals in KPI & footer (${kpiTruncUnfiltered} / ${footTruncUnfiltered})`);
+    ok(footTruncUnknown.includes("7 cost unknown excluded"),
+      `Unfiltered truncated 30d footer includes unknown issues outside the slice (${footTruncUnknown.trim()})`);
+    await page.click("#prCostDedupe");
+    const footTruncDedupeOff = await page.locator("table.pc-tbl tfoot").innerText();
+    ok(footTruncDedupeOff.includes("1 cost unknown excluded"),
+      `Truncated 30d with double-count avoidance off falls back to slice unknown count (${footTruncDedupeOff.trim()})`);
+    await page.click("#prCostDedupe");
     ok((await page.locator("#prCostTruncNote").count()) === 0, "No filter-slice warning shown when unfiltered 30d uses backend totals");
 
     await page.click('[data-pc-proj="acme-web"]');
