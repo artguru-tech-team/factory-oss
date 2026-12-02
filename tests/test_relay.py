@@ -586,7 +586,8 @@ class RelayTest(unittest.TestCase):
                  "--option", "a=First", "--option", "b=Second", "--thread", "t-same-sec")
 
         same_timestamp = "2026-10-29T12:00:00Z"
-        with mock.patch("factory.store.now_iso", return_value=same_timestamp):
+        with mock.patch("factory.store.now_iso", return_value=same_timestamp), \
+             mock.patch("factory.relay.trigger_delivery_async"):
             # First save: choice 'a'
             code1, _ = serve.save_answers({"d1": {"choice": "a", "note": "first note"}})
             self.assertEqual(code1, 200)
