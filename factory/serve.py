@@ -24,7 +24,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, uptime
+from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -777,6 +777,50 @@ def save_quota(patch):
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 400, {"error": "action is set or clear"}
+
+
+def save_budget(patch):
+    """POST /api/budget: {action: "set", product | account, monthly} or {action: "clear", product | account}.
+    Owner dashboard action (by="owner"): sets, raises, lowers, or clears product and worker account monthly caps.
+    Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action = patch.get("action")
+    if action not in ("set", "clear"):
+        return 400, {"error": "action must be set or clear"}
+    product, account = patch.get("product"), patch.get("account")
+    if (product is not None and not isinstance(product, str)) or (account is not None and not isinstance(account, str)):
+        return 400, {"error": "product and account must be strings"}
+    product = product.strip() if isinstance(product, str) and product.strip() else None
+    account = account.strip() if isinstance(account, str) and account.strip() else None
+    if bool(product) == bool(account):
+        return 400, {"error": "pass either product or account, not both"}
+    try:
+        if action == "set":
+            monthly = patch.get("monthly")
+            if monthly is None:
+                return 400, {"error": "monthly is required"}
+            val = (budget.set_account_monthly(account, monthly, by="owner")
+                   if account else budget.set_monthly(product, monthly, by="owner"))
+        else:
+            val = (budget.set_account_monthly(account, 0, by="owner")
+                   if account else budget.set_monthly(product, 0, by="owner"))
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    pmeta, ameta = {}, {}
+    out = {
+        "ok": True,
+        "monthlyUsd": val,
+        "productBudgets": budget.status_all(meta=pmeta),
+        "productBudgetUnattributedUsd": pmeta.get("unattributedUsd", 0.0),
+        "accountBudgets": budget.status_accounts(meta=ameta),
+        "accountBudgetUnattributedUsd": ameta.get("unattributedUsd", 0.0),
+    }
+    if account:
+        out["account"] = account
+    else:
+        out["product"] = product
+    return 200, out
 
 
 ROADMAP_FIELDS = ("id", "lane", "before", "id_in", "id_out", "product", "title", "due", "note", "project")
@@ -1873,7 +1917,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/budget", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -1904,6 +1948,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_autopilot(patch))
         elif p == "/api/board":
             self._json(*save_board(patch))
+        elif p == "/api/budget":
+            self._json(*save_budget(patch))
         elif p == "/api/quota":
             self._json(*save_quota(patch))
         elif p == "/api/roadmap":

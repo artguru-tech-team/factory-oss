@@ -264,9 +264,41 @@ def free_map(rows):
     return {fam: [r["id"] for r in _most_left(rows, fam)] for fam in FAMILIES}
 
 
+def _over_budget_reasons(rows=None, now=None, account_budgets=None):
+    """{account_id: skip_reason} for worker accounts at or above 100% of their monthly USD budget."""
+    if account_budgets is not None:
+        out = {}
+        for aid, v in account_budgets.items():
+            if v is True:
+                out[aid] = "monthly budget reached"
+            elif isinstance(v, str) and v:
+                out[aid] = v
+            elif isinstance(v, dict) and v.get("over"):
+                mtd, cap = v.get("mtdUsd"), v.get("monthlyUsd")
+                if mtd is not None and cap is not None:
+                    out[aid] = f"monthly budget reached (${mtd:.2f} / ${cap:.2f} USD)"
+                else:
+                    out[aid] = "monthly budget reached"
+        return out
+    try:
+        from . import budget
+        if not budget.configured_account_budgets():
+            return {}
+        worker_rows = [r for r in rows if isinstance(r, dict) and r.get("id") != FREE_ID] if rows is not None else None
+        res = budget.check_accounts(now=now, accounts=worker_rows)
+        out = {}
+        for aid, info in (res.get("overAccounts") or {}).items():
+            out[aid] = f"monthly budget reached (${info['mtdUsd']:.2f} / ${info['monthlyUsd']:.2f} USD)"
+        return out
+    except Exception:
+        return {}
+
+
 def free(family, now=None):
-    """The ids of the accounts with this family free, most left first."""
-    return free_map(accounts(now))[family]
+    """The ids of the accounts with this family free and under monthly budget, most left first."""
+    rows = accounts(now)
+    over = _over_budget_reasons(rows=rows, now=now)
+    return [aid for aid in free_map(rows)[family] if aid not in over]
 
 
 def report(rows):
@@ -321,14 +353,16 @@ def _status(r, cell):
     return "low" if cell["left"] < LOW_UNDER else "ok"
 
 
-def route(rows, needs_claude=False, private=False):
+def route(rows, needs_claude=False, private=False, account_budgets=None, now=None):
     """The launch order for one task: {pick, later, skipped, open, total}.
 
     pick and later are routes {id, family, label, left, status}, best first; skipped are {label, why};
     open is how many routes this task can use, of total. A route is
     skipped when the task needs a Claude model it does not have, when the task has private code and the
-    route is a free model, when it is out, when its reading is stale (unknown is never assumed open), or
-    when under LOW_UNDER percent is left. Most left first within a rank."""
+    route is a free model, when it is out, when its reading is stale (unknown is never assumed open),
+    when under LOW_UNDER percent is left, or when the account reached 100% of its monthly spend budget.
+    Most left first within a rank."""
+    over_reasons = _over_budget_reasons(rows=rows, now=now, account_budgets=account_budgets)
     cands = []
     for r in rows:
         for fam, cell in r["families"].items():
@@ -351,11 +385,24 @@ def route(rows, needs_claude=False, private=False):
             why = "quota unknown, not assumed open"
         elif st == "low":
             why = f"under {LOW_UNDER:g}% left, kept for small tasks"
+        elif r["id"] in over_reasons:
+            why = over_reasons[r["id"]]
         if why:
             skipped.append({"label": label, "why": why})
         else:
             ok.append({"id": r["id"], "family": fam, "label": label, "left": cell["left"], "status": st})
     return {"pick": ok[0] if ok else None, "later": ok[1:], "skipped": skipped, "open": len(ok), "total": len(cands)}
+
+
+def free_route_usable(now=None, private=False):
+    """True when quota.board would consider opencode-free open (ignores spend budgets so check_accounts never recurses)."""
+    if private:
+        return False
+    now = now or datetime.now(timezone.utc)
+    row = {"id": FREE_ID, "name": FREE_NAME, "driver": "opencode", "checkedAt": None, "stale": False,
+           "families": {"all": {"left": None, "window": "no meter, rate limited per request", "resetsAt": None, "out": False, "source": "none"}}}
+    _apply_marks([row], _read_marks()["marks"], now)
+    return _status(row, row["families"]["all"]) in ("free", "ok")
 
 
 def board(now=None, needs_claude=False, private=False):
@@ -371,4 +418,4 @@ def board(now=None, needs_claude=False, private=False):
         for cell in r["families"].values():
             cell["status"] = _status(r, cell)
     recent = [e for e in reversed(m["errors"]) if (t := _ts(e.get("at"))) and now - t <= timedelta(hours=24)]
-    return {"builtAt": iso(now), "accounts": rows, "route": route(rows, needs_claude, private), "errors": recent}
+    return {"builtAt": iso(now), "accounts": rows, "route": route(rows, needs_claude, private, now=now), "errors": recent}

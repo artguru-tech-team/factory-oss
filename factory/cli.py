@@ -1383,30 +1383,112 @@ def tokens_cost(a):
 # ---------- budgets ----------
 
 def budget_set(a):
+    if a.product and a.account:
+        raise FactoryError("pass either a product or --account, not both")
+    if not a.product and not a.account:
+        raise FactoryError("pass a product key or --account <id>")
+    if a.account:
+        val = budget.set_account_monthly(a.account, a.monthly, by="cli")
+        if val is None:
+            return {"account": a.account, "monthlyUsd": None}, f"ok: {a.account} monthly budget cleared (no limit)"
+        return {"account": a.account, "monthlyUsd": val}, f"ok: {a.account} monthly budget set to ${budget.fmt_usd(val)} USD"
     val = budget.set_monthly(a.product, a.monthly)
     if val is None:
         return {"product": a.product, "monthlyUsd": None}, f"ok: {a.product} monthly budget cleared (no limit)"
     return {"product": a.product, "monthlyUsd": val}, f"ok: {a.product} monthly budget set to ${budget.fmt_usd(val)} USD"
 
 
-def budget_list(a):
-    meta = {}
-    rows = budget.status_all(now=datetime.now(timezone.utc), meta=meta)
-    for w in meta.get("warnings") or []:
-        sys.stderr.write(f"warning: {w}\n")
-    if not rows:
-        extra = [f"warning: {w}" for w in (meta.get("warnings") or [])]
-        return [], "\n".join(["no products", *extra]) if extra else "no products"
-    hdr = f"{'Product':<16} {'Budget/mo':<12} {'MTD Spend':<12} {'Used':<8} {'Status'}"
+def _format_budget_rows(label_hdr, id_key, rows):
+    """Format monthly budget status rows as a fixed-width text table."""
+    width = max(16, *(len(str(r[id_key])) for r in rows)) + 2
+    hdr = f"{label_hdr:<{width}} {'Budget/mo':<12} {'MTD Spend':<12} {'Used':<8} {'Status'}"
     lines = [hdr, "-" * len(hdr)]
     for r in rows:
         cap = f"${r['monthlyUsd']:.2f}" if r["monthlyUsd"] is not None else "no limit"
         mtd = f"${r['mtdUsd']:.2f}"
         pct = f"{r['pct']:.0f}%" if r["pct"] is not None else "—"
-        lines.append(f"{r['product']:<16} {cap:<12} {mtd:<12} {pct:<8} {r['status']}")
+        lines.append(f"{r[id_key]:<{width}} {cap:<12} {mtd:<12} {pct:<8} {r['status']}")
+    return lines
+
+
+def budget_show(a):
+    if a.product and a.account:
+        raise FactoryError("pass either a product or --account, not both")
+    if not a.product and not a.account:
+        raise FactoryError("pass a product key or --account <id>")
+    now = datetime.now(timezone.utc)
+    meta = {}
+    if a.account:
+        rows = budget.status_accounts(now=now, meta=meta)
+        row = next((r for r in rows if r["account"] == a.account), None)
+        if row is None:
+            raise FactoryError(f"unknown account {a.account!r} (see: factory quota)")
+        lines = _format_budget_rows("Account", "account", [row])
+        unattr_label = "an account"
+    else:
+        rows = budget.status_all(now=now, meta=meta)
+        row = next((r for r in rows if r["product"] == a.product), None)
+        if row is None:
+            raise FactoryError(f"unknown product {a.product!r} (see: factory product list)")
+        lines = _format_budget_rows("Product", "product", [row])
+        unattr_label = "a product"
+    for w in meta.get("warnings") or []:
+        sys.stderr.write(f"warning: {w}\n")
+    if (meta.get("unattributedUsd") or 0) > 0:
+        lines.append(f"\n{meta['unattributedUsd']:.2f} USD this month not attributed to {unattr_label}")
+    for w in meta.get("warnings") or []:
+        lines.append(f"warning: {w}")
+    return row, "\n".join(lines)
+
+
+def budget_list(a):
+    now = datetime.now(timezone.utc)
+    acct_only = bool(getattr(a, "accounts", False) or getattr(a, "account", None))
+    if acct_only:
+        acct_meta = {}
+        acct_rows = budget.status_accounts(now=now, meta=acct_meta)
+        if getattr(a, "account", None):
+            acct_rows = [r for r in acct_rows if r["account"] == a.account]
+            if not acct_rows:
+                raise FactoryError(f"unknown account {a.account!r} (see: factory quota)")
+        for w in acct_meta.get("warnings") or []:
+            sys.stderr.write(f"warning: {w}\n")
+        if not acct_rows:
+            lines = ["no accounts"]
+            if (acct_meta.get("unattributedUsd") or 0) > 0:
+                lines.append(f"{acct_meta['unattributedUsd']:.2f} USD this month not attributed to an account")
+            for w in acct_meta.get("warnings") or []:
+                lines.append(f"warning: {w}")
+            return [], "\n".join(lines)
+        lines = _format_budget_rows("Account", "account", acct_rows)
+        if (acct_meta.get("unattributedUsd") or 0) > 0:
+            lines.append(f"\n{acct_meta['unattributedUsd']:.2f} USD this month not attributed to an account")
+        for w in acct_meta.get("warnings") or []:
+            lines.append(f"warning: {w}")
+        return acct_rows, "\n".join(lines)
+
+    meta = {}
+    acct_meta = {}
+    rows = budget.status_all(now=now, meta=meta)
+    acct_rows = budget.status_accounts(now=now, meta=acct_meta)
+    all_warns = list(dict.fromkeys([*(meta.get("warnings") or []), *(acct_meta.get("warnings") or [])]))
+    for w in all_warns:
+        sys.stderr.write(f"warning: {w}\n")
+    if not rows and not acct_rows:
+        extra = [f"warning: {w}" for w in all_warns]
+        if (acct_meta.get("unattributedUsd") or 0) > 0:
+            extra.insert(0, f"{acct_meta['unattributedUsd']:.2f} USD this month not attributed to an account")
+        return [], "\n".join(["no products", *extra]) if extra else "no products"
+    lines = _format_budget_rows("Product", "product", rows) if rows else ["no products"]
     if (meta.get("unattributedUsd") or 0) > 0:
         lines.append(f"\n{meta['unattributedUsd']:.2f} USD this month not attributed to a product")
-    for w in meta.get("warnings") or []:
+    if acct_rows or (acct_meta.get("unattributedUsd") or 0) > 0:
+        lines.append("")
+        if acct_rows:
+            lines.extend(_format_budget_rows("Account", "account", acct_rows))
+        if (acct_meta.get("unattributedUsd") or 0) > 0:
+            lines.append(f"\n{acct_meta['unattributedUsd']:.2f} USD this month not attributed to an account")
+    for w in all_warns:
         lines.append(f"warning: {w}")
     return rows, "\n".join(lines)
 
@@ -1822,6 +1904,8 @@ def quota_show(a):
     if a.action == "route":
         r = quota.board(needs_claude=a.needs_claude, private=a.private)["route"]
         if not r["pick"]:  # nothing on stdout: an empty answer is the exit code, never a route
+            if any("budget" in (s.get("why") or "") for s in r.get("skipped") or []):
+                raise FactoryError("nothing can run: every route is out, unknown, low, or over budget (`factory quota` has the table)")
             raise FactoryError("nothing can run: every route is out, unknown or low (`factory quota` has the table)")
         return r, "\n".join(f"{x['id']}\t{x['family']}\t{x['label']}" for x in [r["pick"]] + r["later"])
     rows = quota.accounts()
@@ -1832,10 +1916,14 @@ def quota_show(a):
             raise FactoryError(f"--model places Antigravity models only (gemini-*, claude-*, gpt-*); use --free for {a.model}")
         rows = [r for r in rows if r["driver"] == "antigravity"]
     if fam:
-        ids = quota.free_map(rows)[fam]
+        over = quota._over_budget_reasons(rows=rows)
+        ids = [aid for aid in quota.free_map(rows)[fam] if aid not in over]
         if not ids:  # nothing on stdout: an empty answer is the exit code, never an id
             raise FactoryError(f"no account has {fam} quota free ({quota.cache_dir()})")
-        return quota.report(rows), "\n".join(ids)
+        rep = quota.report(rows)
+        if over:
+            rep["free"] = {f: [aid for aid in lst if aid not in over] for f, lst in rep["free"].items()}
+        return rep, "\n".join(ids)
     return quota.report(rows), quota.table(rows)
 
 
@@ -4047,11 +4135,17 @@ def parser():
     p = cmd(g, "cost", tokens_cost, "cost accounting: token spend joined with PRs, plan units, and goals")
     p.add_argument("--project", help="filter by project ID")
 
-    g = group("budget", "monthly spend budgets per product")
-    p = cmd(g, "set", budget_set, "set or clear a product's monthly spend budget in USD", write=True)
-    p.add_argument("product", help="product key")
+    g = group("budget", "monthly spend budgets per product and per worker account")
+    p = cmd(g, "set", budget_set, "set or clear a product or worker account monthly spend budget in USD", write=True)
+    p.add_argument("product", nargs="?", help="product key")
+    p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
     p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (0 clears)")
-    cmd(g, "list", budget_list, "list monthly spend budgets and month-to-date spend per product")
+    p = cmd(g, "show", budget_show, "show monthly spend budget and month-to-date spend for a product or --account")
+    p.add_argument("product", nargs="?", help="product key")
+    p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
+    p = cmd(g, "list", budget_list, "list monthly spend budgets and month-to-date spend per product and worker account")
+    p.add_argument("--accounts", action="store_true", help="list worker account budgets only")
+    p.add_argument("--account", help="filter to one worker account id")
 
     g = group("cost", "cost accounting per PR, issue, and project")
     p = cmd(g, "prs", cost_prs, "cost per merged PR and closed issue, linked to T3 sessions")

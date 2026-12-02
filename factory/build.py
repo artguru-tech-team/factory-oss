@@ -795,7 +795,15 @@ def collect(now=None):
     except Exception as e:
         warnings.append(f"product budgets: {e}")
         product_budgets = []
-    for w in budget_meta.get("warnings") or []:
+    acct_budget_meta = {}
+    try:
+        account_budgets = budget.status_accounts(
+            now=now, events=all_events,
+            session_to_thread=session_to_thread, meta=acct_budget_meta)
+    except Exception as e:
+        warnings.append(f"account budgets: {e}")
+        account_budgets = []
+    for w in [*(budget_meta.get("warnings") or []), *(acct_budget_meta.get("warnings") or [])]:
         if w not in warnings:
             warnings.append(w)
         if w not in token_warnings:
@@ -875,6 +883,8 @@ def collect(now=None):
         "productBudgets": product_budgets,
         "productBudgetUnattributedUsd": budget_meta.get("unattributedUsd", 0.0),
         "prCosts": pr_costs,
+        "accountBudgets": account_budgets,
+        "accountBudgetUnattributedUsd": acct_budget_meta.get("unattributedUsd", 0.0),
         "skills": skills_data(now, warnings),
         "protos": protos, "protoError": proto_error,
         "features": features_data(now, warnings),
@@ -925,7 +935,10 @@ def public_view(data):
     if not allowed:
         data.setdefault("warnings", []).append(
             "public office feed: no public products; set them with factory config set office.publicProducts '[\"key\", ...]' --as-json")
-    out = {k: v for k, v in data.items() if k not in ("t3", "levels", "productBudgets", "productBudgetUnattributedUsd", "prCosts", "reviewRouting")}
+    out = {k: v for k, v in data.items() if k not in (
+        "t3", "levels", "productBudgets", "productBudgetUnattributedUsd",
+        "prCosts", "reviewRouting", "accountBudgets", "accountBudgetUnattributedUsd",
+    )}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
     return out
 

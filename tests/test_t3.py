@@ -156,6 +156,33 @@ class T3Test(unittest.TestCase):
         self.assertTrue(all(hcs[t] == h for t, h in live.items()))
         self.assertEqual(hcs["t27"], "17CF0")
 
+    def test_attribution_parent_account_wins_shared_session(self):
+        fixture(self.db)
+        with sqlite3.connect(self.db) as con:
+            con.execute("alter table orchestration_v2_projection_provider_threads add column provider_instance_id text")
+            for tid, root in (("thread:provider:claudeAgent:sub-first", "parent-second"), ("parent-second", "parent-second"),
+                              ("parent-first", "parent-first"), ("thread:provider:claudeAgent:sub-second", "parent-first")):
+                con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                            (tid, "p1", tid, "2026-10-27T13:00:00Z", "2026-10-27T13:00:00Z", None, None,
+                             json.dumps({"lineage": {"rootThreadId": root}})))
+            # subagent row inserted before its parent sharing the same nativeId
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?,?)",
+                        ("thread:provider:claudeAgent:sub-first", "claudeAgent",
+                         json.dumps({"nativeThreadRef": {"nativeId": "nat-shared-1"}}), "acct-sub"))
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?,?)",
+                        ("parent-second", "claudeAgent",
+                         json.dumps({"nativeThreadRef": {"nativeId": "nat-shared-1"}}), "acct-parent"))
+            # parent row inserted before its subagent sharing the same nativeId
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?,?)",
+                        ("parent-first", "claudeAgent",
+                         json.dumps({"nativeThreadRef": {"nativeId": "nat-shared-2"}}), "acct-parent"))
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?,?)",
+                        ("thread:provider:claudeAgent:sub-second", "claudeAgent",
+                         json.dumps({"nativeThreadRef": {"nativeId": "nat-shared-2"}}), "acct-sub"))
+        mapped, _ = t3.thread_attribution_map(t3.connect(self.db), PRODUCTS, PROJECTS)
+        self.assertEqual((mapped["nat-shared-1"]["thread"], mapped["nat-shared-1"]["account"]), ("parent-second", "acct-parent"))
+        self.assertEqual((mapped["nat-shared-2"]["thread"], mapped["nat-shared-2"]["account"]), ("parent-first", "acct-parent"))
+
     def test_schema_change_fails_loudly(self):
         fixture(self.db)
         with sqlite3.connect(self.db) as con:

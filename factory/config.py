@@ -129,11 +129,13 @@ def _prune_empty(cfg, parts):
 
 def _apply_change(key, parts, val, hist, cfg=None, by="set", loosen=False):
     """Apply one config write and append a bounded history entry; caller holds store.lock() and passes validated hist.
-    A write under `levels` that makes any action level looser is refused unless loosen (the owner's page): the CLI,
-    which agents run too, and an undo only tighten."""
+    A write under `levels` that makes any action level looser, or under `budget.accounts` that raises or removes any
+    account cap, is refused unless loosen (the owner's page): the CLI, which agents run too, and an undo only tighten."""
     if cfg is None:
         cfg = load()
-    before = copy.deepcopy(cfg) if parts[0] == "levels" and not loosen else None
+    need_levels = parts[0] == "levels"
+    need_budget = parts == ["budget"] or parts[:2] == ["budget", "accounts"]
+    before = copy.deepcopy(cfg) if not loosen and (need_levels or need_budget) else None
     old_raw = _get_in(cfg, parts, _MISSING)
     old_set = old_raw is not _MISSING
     old = copy.deepcopy(old_raw) if old_set else None
@@ -164,8 +166,12 @@ def _apply_change(key, parts, val, hist, cfg=None, by="set", loosen=False):
         cur[parts[-1]] = new_val
 
     if before is not None:
-        from . import levels  # late: levels imports this module
-        levels.refuse_loosening(levels.load(before), levels.load(cfg), "pm")
+        if need_levels:
+            from . import levels  # late: levels imports this module
+            levels.refuse_loosening(levels.load(before), levels.load(cfg), "pm")
+        if need_budget:
+            from . import budget  # late: budget imports this module
+            budget.refuse_loosening(before, cfg, by=by)
     store.write(CONFIG_REL, cfg)
     entry = {
         "key": key,
@@ -200,14 +206,14 @@ def set_value(key, val_str, as_json=False, by="set"):
     return entry["new"]
 
 
-def update(key, fn, by="update"):
+def update(key, fn, by="update", loosen=False):
     """Read-modify-write one dotted key under a single store.lock() and record it in the config history:
     fn(current value, or None when unset) returns the new one. fn runs inside the lock, which is not reentrant."""
     parts = _validate_key(key)
     with store.lock():
         hist = _load_history()
         new = fn(_get_in(load(), parts, None))
-        return _apply_change(key, parts, new, hist, by=by)["new"]
+        return _apply_change(key, parts, new, hist, by=by, loosen=loosen)["new"]
 
 
 def history(key=None):

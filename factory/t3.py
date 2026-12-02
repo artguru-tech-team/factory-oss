@@ -506,7 +506,8 @@ def agents(products, projects, now=None, con=None):
                "updated": iso(t["updated"]) if t["updated"] else None,
                "tokens": None, "task": t["title"], "branch": (t.get("payload") or {}).get("branch") or "",
                "thread": tid,
-               "parent": parent_hc}
+               "parent": parent_hc,
+               "account": run.get("instance") or None}
         if state == "failed":
             run_id = run.get("run_id")
             failure = None
@@ -557,8 +558,15 @@ def thread_attribution_map(con, products, projects):
 
     driver_of = {}
     native, native_driver, native_seen = {}, {}, {}
-    for tid, driver, payload in con.execute(
-            "select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"):
+    native_account = {}
+    pt_cols = {r[1] for r in con.execute("pragma table_info('orchestration_v2_projection_provider_threads')")}
+    if "provider_instance_id" in pt_cols:
+        pt_rows = con.execute(
+            "select thread_id, driver, payload_json, provider_instance_id from orchestration_v2_projection_provider_threads")
+    else:
+        pt_rows = ((tid, drv, pay, None) for tid, drv, pay in con.execute(
+            "select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"))
+    for tid, driver, payload, inst in pt_rows:
         driver_of.setdefault(tid, driver)
         session = json.loads(payload or "{}")
         ref = session.get("nativeThreadRef") or {}
@@ -570,6 +578,48 @@ def thread_attribution_map(con, products, projects):
             # Native subagents share their parent's process/session; prefer the non-subagent parent on collision.
             if nid not in native or (role_of(native[nid])[0] == "3" and role_of(tid)[0] != "3"):
                 native[nid] = tid
+                if isinstance(inst, str) and inst:
+                    native_account[nid] = inst
+            elif nid not in native_account and isinstance(inst, str) and inst:
+                native_account[nid] = inst
+
+    raw_runs = {}
+    for tid, req_at, comp_at, inst in con.execute(
+            "select thread_id, requested_at, completed_at, provider_instance_id "
+            "from orchestration_v2_projection_runs order by requested_at"):
+        req_dt = ts(req_at)
+        if req_dt is None:
+            continue
+        comp_dt = ts(comp_at)
+        raw_runs.setdefault(tid, []).append([
+            req_dt.timestamp(),
+            comp_dt.timestamp() if comp_dt is not None else None,
+            inst if isinstance(inst, str) and inst else None,
+        ])
+    run_windows = {}
+    for tid, wins in raw_runs.items():
+        out_wins = []
+        for i, (start_t, end_t, inst) in enumerate(wins):
+            if end_t is None and i + 1 < len(wins):
+                end_t = wins[i + 1][0]
+            if inst:
+                out_wins.append({"start": start_t, "end": end_t, "account": inst})
+        if out_wins:
+            run_windows[tid] = out_wins
+    for tid, started_at, comp_at, inst in con.execute(
+            "select child_thread_id, started_at, completed_at, provider_instance_id "
+            "from orchestration_v2_projection_subagents order by started_at"):
+        if not tid or tid in run_windows or not (isinstance(inst, str) and inst):
+            continue
+        start_dt = ts(started_at)
+        if start_dt is None:
+            continue
+        comp_dt = ts(comp_at)
+        run_windows.setdefault(tid, []).append({
+            "start": start_dt.timestamp(),
+            "end": comp_dt.timestamp() if comp_dt is not None else None,
+            "account": inst,
+        })
 
     session_model = {}
     for tid, model, driver, _ in con.execute(
@@ -598,6 +648,7 @@ def thread_attribution_map(con, products, projects):
         product = thread_product(t, threads, roots, products) or (proj_product.get(project) if project else None)
         lineage = _lineage(t)
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
+        direct_acct = native_account.get(nid)
         mapped[nid] = {
             "thread": tid,
             "hc": hc,
@@ -607,9 +658,10 @@ def thread_attribution_map(con, products, projects):
             "via": via,
             "product": product,
             "project": project,
-            "product": product,
             "branch": payload.get("branch") or "",
             "task": t.get("title") or "",
+            "account": direct_acct or None,
+            **({"accountWindows": run_windows[tid]} if not direct_acct and tid in run_windows else {}),
             "parent": hcs.get(parent_tid) if parent_tid else None,
             "parentThread": parent_tid or None,
             "created": t["created"],

@@ -162,24 +162,37 @@ def _work_repo(fid):
 
 
 def _check_budget(product, now=None, allow_over=False):
-    """Enforce per-product 100% monthly budget on automated feature transitions.
+    """Enforce per-product and per-account 100% monthly budgets on automated feature transitions.
     Returns cap_message when blocked, or a warning string when allow_over=True (also logged to stderr)."""
-    if not product:
-        return None
+    warns = []
+    if product:
+        try:
+            st = budget.check_product(product, now=now)
+            warns.extend(st.get("warnings") or [])
+            if st.get("over"):
+                msg = budget.cap_message(product)
+                if not allow_over:
+                    for w in warns:
+                        sys.stderr.write(f"warning: {w}\n")
+                    return msg
+                warns.insert(0, f"{msg} (allowed for owner; at {round(st['pct'])}% of {budget.fmt_usd(st['monthlyUsd'])} USD)")
+        except Exception as e:
+            warns.append(f"budget check failed ({product}): {e or type(e).__name__}")
     try:
-        st = budget.check_product(product, now=now)
+        if budget.configured_account_budgets():
+            acct_st = budget.check_accounts(now=now)
+            for w in acct_st.get("warnings") or []:
+                if w not in warns:
+                    warns.append(w)
+            if acct_st.get("allOver"):
+                msg = budget.accounts_cap_message()
+                if not allow_over:
+                    for w in warns:
+                        sys.stderr.write(f"warning: {w}\n")
+                    return msg
+                warns.append(f"{msg} (allowed for owner)")
     except Exception as e:
-        warn = f"budget check failed ({product}): {e or type(e).__name__}"
-        sys.stderr.write(f"warning: {warn}\n")
-        return warn if allow_over else None
-    warns = list(st.get("warnings") or [])
-    if st.get("over"):
-        msg = budget.cap_message(product)
-        if not allow_over:
-            for w in warns:
-                sys.stderr.write(f"warning: {w}\n")
-            return msg
-        warns.insert(0, f"{msg} (allowed for owner; at {round(st['pct'])}% of {budget.fmt_usd(st['monthlyUsd'])} USD)")
+        warns.append(f"account budget check failed: {e or type(e).__name__}")
     if not warns:
         return None
     warn = "; ".join(warns)

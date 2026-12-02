@@ -61,12 +61,12 @@ def seed_t3_db(db_path):
     con.execute("insert into projection_projects values (?,?,?)", ("p-beta", "/w/beta", None))
     con.execute("insert into projection_projects values (?,?,?)", ("p-delta", "/w/delta", None))
 
-    def add_thread(tid, pid, title, status, updated, waiting=False, err=None, model="claude-opus-4-6"):
+    def add_thread(tid, pid, title, status, updated, waiting=False, err=None, model="claude-opus-4-6", inst="acct-ok"):
         con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
                     (tid, pid, title, updated, updated, None, None, json.dumps({"model": model})))
         con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
-                    (tid, f"run-{tid}", status, updated, updated,
-                     json.dumps({"modelSelection": {"model": model}, **({"error": err} if err else {})}), "claudeAgent"))
+                    (tid, f"run-{tid}", status, ago(days=3), updated,
+                     json.dumps({"modelSelection": {"model": model}, **({"error": err} if err else {})}), inst))
         con.execute("insert into orchestration_v2_projection_provider_sessions values (?,?,?,?)",
                     (tid, model, "claudeAgent", updated))
         con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
@@ -74,10 +74,10 @@ def seed_t3_db(db_path):
         if waiting:
             con.execute("insert into orchestration_v2_projection_runtime_requests values (?,?)", (tid, "pending"))
 
-    add_thread("t-build", "p-acme", "Build acme-build webhooks", "running", ago(minutes=15), model="claude-opus-4-6")
-    add_thread("t-rev", "p-acme", "Review acme-rev PR", "running", ago(hours=1), waiting=True, model="claude-sonnet-4-6")
-    add_thread("t-fail", "p-beta", "Fix beta-shipped deploy", "failed", ago(hours=2), err="test run exited 1")
-    add_thread("t-quota", "p-delta", "Refactor delta-flow cache", "failed", ago(hours=3), err="rate limit exceeded 429")
+    add_thread("t-build", "p-acme", "Build acme-build webhooks", "running", ago(minutes=15), model="claude-opus-4-6", inst="acct-ok")
+    add_thread("t-rev", "p-acme", "Review acme-rev PR", "running", ago(hours=1), waiting=True, model="claude-sonnet-4-6", inst="acct-ok")
+    add_thread("t-fail", "p-beta", "Fix beta-shipped deploy", "failed", ago(hours=2), err="test run exited 1", inst="acct-warn")
+    add_thread("t-quota", "p-delta", "Refactor delta-flow cache", "failed", ago(hours=3), err="rate limit exceeded 429", inst="acct-cap")
     con.commit()
     con.close()
 
@@ -119,7 +119,28 @@ def seed_skills(skills_dir):
         f.write("---\nname: sample-check\ndescription: Run sample verification checks on builds.\n---\n")
 
 
+def seed_quota_caches(cache_dir):
+    os.makedirs(cache_dir, exist_ok=True)
+    checked = ago(minutes=2)
+    resets = store.iso(NOW + timedelta(days=3))
+    for aid, name, driver, used in (
+        ("acct-ok", "Worker 1", "antigravity", 20.0),
+        ("acct-warn", "Worker 2", "antigravity", 40.0),
+        ("acct-cap", "Worker 3", "claudeAgent", 60.0),
+    ):
+        label = "Weekly" if driver == "claudeAgent" else "Gemini · Weekly"
+        with open(os.path.join(cache_dir, f"{aid}.json"), "w", encoding="utf-8") as f:
+            json.dump({
+                "instanceId": aid,
+                "displayName": name,
+                "driver": driver,
+                "enabled": True,
+                "usageLimits": {"checkedAt": checked, "windows": [{"label": label, "usedPercent": used, "resetsAt": resets}]},
+            }, f)
+
+
 def seed(temp_dir, env):
+    seed_quota_caches(env["FACTORY_T3_CACHE_DIR"])
     store.write("products.json", {
         "acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/web"], "run_labels": ["acme:bug"]},
         "beta": {"name": "Beta", "workspaces": ["/w/beta"], "repos": ["beta/app"], "run_labels": []},
@@ -128,6 +149,9 @@ def seed(temp_dir, env):
     budget.set_monthly("acme", 20.0)
     budget.set_monthly("beta", 1.0)
     budget.set_monthly("delta", 1.0)
+    budget.set_account_monthly("acct-ok", 20.0, by="owner", now=NOW)
+    budget.set_account_monthly("acct-warn", 1.0, by="owner", now=NOW)
+    budget.set_account_monthly("acct-cap", 1.0, by="owner", now=NOW)
 
     # Acme covers every sprint column + loop + run
     save_proj("acme-proto", "acme", "Usage metering flow", [phase("Design", 0, 6, -4, 10)],

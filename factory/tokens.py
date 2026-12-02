@@ -775,6 +775,7 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
                     "model": r_info.get("model", "") if r_info else "",
                     "via": r_info.get("via", "") if r_info else "",
                     "project": r_info.get("project") if r_info else None,
+                    "account": r_info.get("account") if r_info else None,
                     "parent": parent_hc,
                     "parentThread": rows_by_hc.get(parent_hc, {}).get("thread") if parent_hc else None,
                 }
