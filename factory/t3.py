@@ -510,6 +510,21 @@ def agents(products, projects, now=None, con=None):
     return rows, sessions
 
 
+def refs(items):
+    """Pull request and issue references as unique (repo in lower case, number) pairs. Reads T3's
+    pull request links ({repository, number}), its GitHub issue links ({tracker: "github",
+    scope: "owner/repo", key: "185"}) and plain (repo, number) pairs."""
+    out = {}
+    for it in items or ():
+        if isinstance(it, dict) and "tracker" in it:
+            it = (it.get("scope"), it.get("key")) if it["tracker"] == "github" else None
+        elif isinstance(it, dict):
+            it = (it.get("repository"), it.get("number"))
+        if it and it[0] and str(it[1]).isdigit():
+            out[(str(it[0]).lower(), int(it[1]))] = None
+    return list(out)
+
+
 def thread_attribution_map(con, products, projects):
     """Map every native session id in T3 to its thread info and handle, for historical token attribution."""
     roots, threads = load_threads(con, include_gone=True)
@@ -519,19 +534,32 @@ def thread_attribution_map(con, products, projects):
     hcs.update(handles_for({tid: t for tid, t in threads.items() if t["gone"]}, hcs.values()))
 
     driver_of = {}
-    native = {}
+    native, native_driver, native_seen = {}, {}, {}
     for tid, driver, payload in con.execute(
             "select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"):
         driver_of.setdefault(tid, driver)
-        ref = json.loads(payload or "{}").get("nativeThreadRef") or {}
+        session = json.loads(payload or "{}")
+        ref = session.get("nativeThreadRef") or {}
         if ref.get("nativeId"):
-            native.setdefault(ref["nativeId"], tid)
+            nid = ref["nativeId"]
+            native_driver.setdefault(nid, driver)
+            seen = session.get("updatedAt") or session.get("createdAt") or ""
+            native_seen[nid] = max(native_seen.get(nid, ""), seen)
+            # Native subagents share their parent's process/session; prefer the non-subagent parent on collision.
+            if nid not in native or (role_of(native[nid])[0] == "3" and role_of(tid)[0] != "3"):
+                native[nid] = tid
 
     session_model = {}
     for tid, model, driver, _ in con.execute(
             "select thread_id, model, driver, updated_at from orchestration_v2_projection_provider_sessions order by updated_at"):
         session_model[tid] = model
         driver_of.setdefault(tid, driver)
+
+    table_prs = {}
+    cols = {r[1] for r in con.execute("pragma table_info('projection_thread_pull_requests')")}
+    if {"thread_id", "repository", "number"} <= cols:
+        for tid, repo, num in con.execute("select thread_id, repository, number from projection_thread_pull_requests"):
+            table_prs.setdefault(tid, []).append((repo, num))
 
     mapped = {}
     links, own = store.thread_links(), store.autopilot_links()
@@ -541,11 +569,12 @@ def thread_attribution_map(con, products, projects):
         if not t:
             continue
         _, who, via = role_of(tid)
-        driver = driver_of.get(tid)
+        driver = native_driver.get(nid) or driver_of.get(tid)  # one thread can switch providers
         hc = hcs.get(tid)
+        payload = t.get("payload") or {}
         project = thread_project(tid, t, threads, roots, products, projects, links, own)
         product = thread_product(t, threads, roots, products) or (proj_product.get(project) if project else None)
-        lineage = (t.get("payload") or {}).get("lineage") or {}
+        lineage = payload.get("lineage") or {}
         parent_tid = lineage.get("parentThreadId") or lineage.get("rootThreadId")
         mapped[nid] = {
             "thread": tid,
@@ -556,8 +585,16 @@ def thread_attribution_map(con, products, projects):
             "via": via,
             "product": product,
             "project": project,
+            "product": product,
+            "branch": payload.get("branch") or "",
+            "task": t.get("title") or "",
             "parent": hcs.get(parent_tid) if parent_tid else None,
             "parentThread": parent_tid or None,
+            "created": t["created"],
+            "sessionSeen": native_seen.get(nid) or None,  # this session id's last activity
+            "pullRequests": refs(table_prs.get(tid, []) + (payload.get("pullRequests") or [])),
+            "branchPullRequests": refs([payload.get("branchPullRequest")]),
+            "linkedIssues": refs(payload.get("issues")),
         }
     return mapped, hcs
 

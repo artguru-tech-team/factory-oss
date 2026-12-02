@@ -1412,6 +1412,86 @@ def budget_list(a):
     return rows, "\n".join(lines)
 
 
+# ---------- cost per PR ----------
+
+def cost_prs(a):
+    now = datetime.now(timezone.utc)
+    try:
+        projects = store.projects()
+    except Exception:
+        projects = []
+
+    project_id = None
+    if getattr(a, "project", None):
+        matched = [p for p in projects if p["id"] == a.project or p.get("name") == a.project]
+        if not matched:
+            raise FactoryError(f"project {a.project!r} not found")
+        project_id = matched[0]["id"]
+
+    products = store.products()
+    warnings = []
+    data = tokens.compute_pr_costs(
+        projects, products=products, window=a.window, project=project_id, now=now, warnings=warnings,
+    )
+
+    s = data["summary"]
+
+    def money(v):
+        return f"${v:.2f}" if v is not None else "—"
+
+    lines = [
+        f"Cost per PR & issue ({s['window']}): ${s['totalUsd']:.2f} (€{s['totalEur']:.2f})"
+        f" · {s['costedPrCount']}/{s['prCount']} PRs costed ({s['partialPrCount']} partial, {s['unknownPrCount']} unknown)"
+        f" · {s['issueCount']} issues · avg/PR {money(s['avgUsd'])}",
+        f"Sessions on these rows: ${s['linkedSessionsUsd']:.2f} over 30d · on the rows ${s['totalUsd']:.2f}"
+        f" · outside the list ${s['outsideListUsd']:.2f} (open PRs, other windows or projects)",
+        f"Spend in window{', all projects' if project_id else ''}: ${s['allUsd']:.2f}"
+        f" · linked to merged PRs and closed issues ${s['linkedUsd']:.2f}"
+        f" · unattributed ${s['unattributedUsd']:.2f}",
+    ]
+    lines.extend(f"warning: {w}" for w in warnings)
+
+    if data["rows"]:
+        hdr = f"{'Item':<26} {'Project':<18} {'Roles (B/R/T)':<22} {'Link':<7} {'Tokens':<8} {'Cost':<56} {'Title'}"
+        lines.extend(["", hdr, "-" * len(hdr)])
+        for r in data["rows"]:
+            tag = f"{'PR' if r['kind'] == 'pr' else 'Iss'} {r['repo'].split('/')[-1]}#{r['number']}"
+            proj_lbl = r.get("project") or "—"
+            if r["unknown"]:
+                roles_lbl = link_lbl = tok_lbl = "—"
+                cost_lbl = f"cost unknown ({r['reason']})"
+            else:
+                ru = r["roleUsd"]
+                roles_lbl = f"${ru['builder']:.2f}/${ru['reviewer']:.2f}/${ru['triage']:.2f}"
+                link_lbl = r.get("linkedBy") or "—"
+                tok_lbl = tokens.format_token_volume(r["tokens"]["total"])
+                cost_lbl = f"${r['totalUsd']:.2f}"
+                if r["partial"]:
+                    cost_lbl += f" partial ({r['reason']})"
+                if r["shared"]:
+                    cost_lbl += " shared"
+            if r.get("inclPr"):
+                cost_lbl += f" (incl. {r['inclPr']})"
+            title = (r.get("title") or "").replace("\n", " ")[:50]
+            lines.append(f"{tag:<26} {proj_lbl:<18} {roles_lbl:<22} {link_lbl:<7} {tok_lbl:<8} {cost_lbl:<56} {title}")
+        if s["truncated"]:
+            lines.append(f"{len(data['rows'])} of {s['count']} rows shown; totals cover all of them")
+    else:
+        lines.append("no merged PRs or closed issues in window")
+
+    if data["projects"]:
+        phdr = (f"{'Project':<20} {'PRs':<6} {'Costed':<7} {'Partial':<8} {'Issues':<7} {'Items':<12} "
+                f"{'Spend':<12} {'Avg/PR'}")
+        lines.extend(["", phdr, "-" * len(phdr)])
+        for p in data["projects"]:
+            lines.append(
+                f"{p['id']:<20} {p['prCount']:<6} {p['costedPrCount']:<7} {p['partialPrCount']:<8} {p['issueCount']:<7} "
+                f"{money(p['totalUsd']):<12} {money(p['projectSpendUsd']):<12} {money(p['avgUsd'])}"
+            )
+
+    return data, "\n".join(lines)
+
+
 # ---------- telemetry (SigNoz OTLP traces) ----------
 
 def telemetry_status(a):
@@ -3939,6 +4019,11 @@ def parser():
     p.add_argument("product", help="product key")
     p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (0 clears)")
     cmd(g, "list", budget_list, "list monthly spend budgets and month-to-date spend per product")
+
+    g = group("cost", "cost accounting per PR, issue, and project")
+    p = cmd(g, "prs", cost_prs, "cost per merged PR and closed issue, linked to T3 sessions")
+    p.add_argument("--window", default="7d", choices=("24h", "7d", "30d"), help="merge/close window (default: 7d)")
+    p.add_argument("--project", help="filter by project ID")
 
     g = group("telemetry", "OTLP trace telemetry and SigNoz integration")
     cmd(g, "status", telemetry_status, "show SigNoz OTLP traces exporter configuration status")
