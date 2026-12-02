@@ -1650,6 +1650,12 @@ def _latest(stamps, now):
 _pr_state_cache = {}
 
 
+def _valid_repo(val):
+    """Normalized `owner/repo` slug, or '' when empty, non-string, malformed, or ending with `.git`."""
+    repo = sources.norm_repo(val)
+    return repo if repo and sources.PR_REF.match(f"{repo}#1") and not repo.endswith(".git") else ""
+
+
 def _parse_ref(ref, product, src):
     """Parse a project PR ref into (release_products_tuple, repo_lower, number, valid).
     Malformed numeric refs stay unknown (not foreign shipped); non-numeric ones raise ValueError."""
@@ -1660,14 +1666,10 @@ def _parse_ref(ref, product, src):
         return (), s, 0, False
     raw_repo, n = m.group(1), int(m.group(2))
     if raw_repo:
-        repo = sources.norm_repo(raw_repo)
-        if repo.endswith(".git"):
-            return (), s, n, False
-        return src["repos"].get(repo, ()), repo, n, True
-    repo = sources.norm_repo((src["rel"]["products"].get(product) or {}).get("repo"))
-    if not repo or not sources.PR_REF.match(f"{repo}#{n}") or repo.endswith(".git"):
-        return (), s, n, False
-    return src["repos"].get(repo, (product,)), repo, n, True
+        repo = _valid_repo(raw_repo)
+        return (src["repos"].get(repo, ()), repo, n, True) if repo else ((), s, n, False)
+    repo = _valid_repo((src["rel"]["products"].get(product) or {}).get("repo"))
+    return (src["repos"].get(repo, (product,)), repo, n, True) if repo else ((), s, n, False)
 
 
 def _shipped_outside_release(k, repo, n, merged_at_str, src):
@@ -1714,12 +1716,12 @@ def _reached(title, product, p, row, src, now, unread):
         ks, repo, n, valid = key
         if not valid:
             state_of[key] = None
-        elif any(n in src["shipped"].get(k, ()) for k in ks):
-            state_of[key] = "shipped"
         elif waiting := [src["merged"][k][n] for k in ks if n in src["merged"].get(k, ())]:
             state_of[key] = "merged"
             if ts := [t for t in waiting if t]:
                 merged_at[key] = max(ts, key=lambda s: _ts(s) or now)
+        elif any(n in src["shipped"].get(k, ()) for k in ks):
+            state_of[key] = "shipped"
         else:
             st, m = sources.pr_state(repo, n, cache=_pr_state_cache, merged=src.get("prs_merged"),
                                      merged_at=src.get("prs_merged_at"), normalized=True)
@@ -1781,7 +1783,7 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
     st = _guarded(errs, "pm.json", state, None) or {"stages": {}, "nudged": {}, "launches": {}, "sent": {}}
     repos = {}
     for k, cfg in rel["products"].items():
-        if isinstance(cfg, dict) and (repo := sources.norm_repo(cfg.get("repo"))) and sources.PR_REF.match(f"{repo}#1") and not repo.endswith(".git"):
+        if isinstance(cfg, dict) and (repo := _valid_repo(cfg.get("repo"))):
             repos.setdefault(repo, []).append(k)
     src = {"sigs": sigs, "rel": rel, "rel_ok": rel_ok, "launches": st["launches"],
            "protos": _guarded(errs, "protos.json", store.protos, []),

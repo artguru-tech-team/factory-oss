@@ -96,20 +96,20 @@ def norm_repo(val):
     return val.strip().lower() if isinstance(val, str) else ""
 
 
-def _merged_prs():
+def _read_cache(rel):
     try:
-        data = store.read(MERGED_PRS_REL, {})
+        data = store.read(rel, {})
         return data if isinstance(data, dict) else {}
     except FactoryError:  # only a cache: a bad file means reading GitHub again, never a broken build
         return {}
 
 
+def _merged_prs():
+    return _read_cache(MERGED_PRS_REL)
+
+
 def _merged_at():
-    try:
-        data = store.read(MERGED_AT_REL, {})
-        return data if isinstance(data, dict) else {}
-    except FactoryError:
-        return {}
+    return _read_cache(MERGED_AT_REL)
 
 
 def _has_time(v):
@@ -134,6 +134,12 @@ def norm_cache(mapping):
     return out
 
 
+def _resolved_cache(mapping, loader, normalized):
+    if mapping is None:
+        return norm_cache(loader())
+    return mapping if normalized else norm_cache(mapping)
+
+
 def _write_merged(entries, times):
     with store.lock("prs-merged.lock"):  # its own lock: `factory plan phase` calls this under the state lock
         store.write(MERGED_PRS_REL, {**_merged_prs(), **entries})
@@ -142,15 +148,10 @@ def _write_merged(entries, times):
 
 def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None, normalized=False):
     """Check a PR's state from the merged cache or GitHub: returns (state, mergedAt)."""
-    key = pr_key(f"{repo}#{n}", None)
-    ckey = key.lower()
-    if cache is not None:
-        if ckey in cache:
-            return cache[ckey]
-        if key in cache:
-            return cache[key]
-    merged_map = (merged if normalized else norm_cache(merged)) if merged is not None else norm_cache(_merged_prs())
-    cached = merged_map.get(ckey)
+    ckey = pr_key(f"{repo}#{n}", None).lower()
+    if cache is not None and ckey in cache:
+        return cache[ckey]
+    cached = _resolved_cache(merged, _merged_prs, normalized).get(ckey)
     if cached and (isinstance(cached, list) and len(cached) >= 3 and cached[2] == "Merged"
                    or isinstance(cached, dict) and cached.get("state") == "MERGED"):
         if isinstance(cached, dict):
@@ -158,7 +159,7 @@ def pr_state(repo, n, cache=None, merged=None, persist=True, merged_at=None, nor
         else:
             m = cached[3] if len(cached) > 3 else None
         if m is None:
-            at_map = (merged_at if normalized else norm_cache(merged_at)) if merged_at is not None else norm_cache(_merged_at())
+            at_map = _resolved_cache(merged_at, _merged_at, normalized)
             if ckey in at_map:
                 m = at_map[ckey]
         res = ("merged", m)
@@ -210,9 +211,12 @@ def prs_for(keys, warnings):
             if k in out:
                 continue
             ck = k.lower()
-            if ck in merged:
-                v = merged[ck]
-                out[k] = [v.get("title") or "", "none", "Merged"] if isinstance(v, dict) else v[:3]
+            v = merged.get(ck)
+            if isinstance(v, list) and len(v) >= 3:
+                out[k] = v[:3]
+                continue
+            if isinstance(v, dict) and v.get("state") == "MERGED":
+                out[k] = [v.get("title") or "", "none", "Merged"]
                 continue
             try:
                 p = gh_json("pr", "view", str(n), "--repo", repo, "--json", PR_FIELDS)

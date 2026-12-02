@@ -1370,8 +1370,16 @@ class Phase4(Base):
         self.assertEqual((r["sh2"]["stageName"], r["sh2"]["stuck"]), ("Develop", True))
         self.assertEqual((r["sh-sp"]["stageName"], r["sh-sp"]["stuck"]), ("Develop", True))
 
-        # Shipped in one product leaves Develop; failed read in one product with neither listing it stays unknown
+        # Shipped in one product while still waiting in the other's unreleased list stays Develop
         store.write("release.json", dict(store.read("release.json", None), shipped_prs={"acme": [91]}))
+        with mock.patch("factory.release.unreleased_prs", side_effect=lambda cfg, **kw: (
+            ([{"number": 91, "title": "w1", "mergedAt": self.ago(6)}], "sha", []) if cfg["repo"] == " acme/app " else ([], "sha", [])
+        )):
+            pm._unreleased_cache.clear()
+            r_wait_other = self.rows(self.T)["sh1"]
+        self.assertEqual((r_wait_other["stageName"], r_wait_other["stuck"]), ("Develop", True))
+
+        # Shipped in one product with the other's read failing leaves Develop; unshipped with a failed read stays unknown
         self.project("sh-gone", [], prs=["acme/app#94"], createdAt=self.ago(20))
 
         def fake_fail_eu(cfg, **kw):
@@ -1420,6 +1428,230 @@ class Phase4(Base):
             r_unrel = {x["id"]: x for x in pm.lifecycle([], [], self.T, errs)}
         self.assertEqual((r_unrel["sh-gone"]["stageName"], r_unrel["sh-gone"]["unread"], r_unrel["sh-gone"]["stuck"]),
                          ("Build", True, False))
+
+    def _run_random_oracle(self, cases, seed=20261202):
+        import random
+        rng = random.Random(seed)
+        now = self.T
+        t_now = now.timestamp()
+        repo_pool = ["acme/app", "Acme/App", " acme/app ", "acme/api", "ACME/API"]
+        foreign_pool = ["other/lib", "Other/Lib", "ext/svc"]
+        all_repos = ["acme/app", "acme/api", "other/lib", "ext/svc"]
+        prod_names = ["p1", "p2", "p3"]
+        store.write("roadmap.json", {"items": [], "sources": {}})
+        store.write("protos.json", [])
+        store.write("comms.json", {"jobs": {}})
+        store.write("products.json", {pid: {"name": pid, "workspaces": [], "repos": ["acme/app"], "run_labels": []} for pid in prod_names})
+        mismatches, prev_rel = [], None
+        state = {"products": {}, "raw_unrel": {}, "gh_map": {}}
+
+        def fake_unrel(cfg, **kw):
+            for pid, pcfg in state["products"].items():
+                if pcfg is cfg:
+                    st_kind, _, unm, waiting = state["raw_unrel"][pid]
+                    if st_kind == "error":
+                        raise store.FactoryError("gh failed")
+                    return ([{"number": num, "title": f"p{num}", "mergedAt": m_at} for num, m_at in waiting],
+                            "sha", ["c1"] if unm else [])
+            return ([], "sha", [])
+
+        def fake_gh(*args):
+            repo_arg = args[args.index("--repo") + 1].lower()
+            n_arg = int(args[2])
+            ans = state["gh_map"].get(f"{repo_arg}#{n_arg}")
+            if ans is None:
+                raise store.FactoryError("gh failed")
+            return ans
+
+        with mock.patch("factory.release.unreleased_prs", side_effect=fake_unrel), \
+             mock.patch("factory.release.par", lambda fn, items: [fn(i) for i in items]), \
+             mock.patch("factory.sources.gh_json", side_effect=fake_gh), \
+             mock.patch("factory.pm.time.time", return_value=t_now):
+            for case_idx in range(cases):
+                n_prods = rng.randint(1, 3)
+                products, raw_unrel, shipped_prs = {}, {}, {}
+                for pid in prod_names[:n_prods]:
+                    raw_repo = rng.choice(repo_pool)
+                    products[pid] = {"repo": raw_repo, "flow": "pr", "base": "develop", "head": "main",
+                                     "thread": None, "red_paths": [], "project": "p", "mode": "live", "checks": []}
+                    shipped_prs[pid] = [n for n in range(1, 8) if rng.random() < 0.25]
+                    status = rng.choices(["ok", "fail", "old", "too_old_fail", "unmapped"], weights=[5, 2, 2, 1, 1])[0]
+                    if status == "fail":
+                        raw_unrel[pid] = ("error", None, False, [])
+                    elif status == "too_old_fail":
+                        waiting = [(n, self.ago(rng.choice([1, 6])) if rng.random() < 0.8 else None)
+                                   for n in range(1, 8) if rng.random() < 0.25]
+                        raw_unrel[pid] = ("too_old_fail", t_now - 7200, False, waiting)
+                    else:
+                        read_ts = t_now - (300 if status == "old" else 10)
+                        waiting = [(n, self.ago(rng.choice([1, 6])) if rng.random() < 0.8 else None)
+                                   for n in range(1, 8) if rng.random() < 0.25]
+                        raw_unrel[pid] = ("ok", read_ts, status == "unmapped", waiting)
+
+                rel = {"products": products, "shipped_prs": shipped_prs, "journal": []}
+                store.write("release.json", rel)
+
+                merged_disk, at_disk, gh_map = {}, {}, {}
+                for r in all_repos:
+                    for n in range(1, 8):
+                        ck = f"{r}#{n}"
+                        disk_key = rng.choice([ck, ck.title()])
+                        kind = rng.choice(["old3", "old_dict", "new4", "new_undated", "open", "closed", "gh_err", "gh_merged_fresh", "gh_merged_old", "gh_undated"])
+                        if kind == "old3":
+                            merged_disk[disk_key] = [f"t{n}", "pass", "Merged"]
+                            if rng.random() < 0.2:
+                                at_disk[ck] = self.ago(2)
+                        elif kind == "old_dict":
+                            merged_disk[disk_key] = {"state": "MERGED"}
+                        elif kind == "new4":
+                            merged_disk[disk_key] = [f"t{n}", "none", "Merged"]
+                            at_disk[disk_key] = self.ago(2) if rng.random() < 0.5 else store.iso(now - timedelta(seconds=30))
+                        elif kind == "new_undated":
+                            merged_disk[disk_key] = [f"t{n}", "none", "Merged"]
+                            at_disk[disk_key] = None
+                        elif kind == "open":
+                            gh_map[ck] = {"state": "OPEN"}
+                        elif kind == "closed":
+                            gh_map[ck] = {"state": "CLOSED"}
+                        elif kind == "gh_merged_fresh":
+                            gh_map[ck] = {"state": "MERGED", "mergedAt": store.iso(now - timedelta(seconds=30)), "title": "m"}
+                        elif kind == "gh_merged_old":
+                            gh_map[ck] = {"state": "MERGED", "mergedAt": self.ago(2), "title": "m"}
+                        elif kind == "gh_undated":
+                            gh_map[ck] = {"state": "MERGED", "title": "m"}
+                store.write("prs-merged.json", merged_disk)
+                store.write("prs-merged-at.json", at_disk)
+
+                proj_prod = rng.choice(prod_names[:n_prods])
+                if prev_rel and prev_rel != store.project_rel(proj_prod, "rnd"):
+                    p_old = store.path(prev_rel)
+                    if os.path.exists(p_old):
+                        os.unlink(p_old)
+                prev_rel = store.project_rel(proj_prod, "rnd")
+                refs = []
+                for _ in range(rng.randint(1, 4)):
+                    n = rng.randint(1, 7)
+                    if rng.random() < 0.15:
+                        refs.append(str(n))
+                    else:
+                        r_choice = rng.choice(all_repos + foreign_pool)
+                        if rng.random() < 0.4:
+                            r_choice = r_choice.title()
+                        refs.append(f"{r_choice}#{n}")
+                store.save_project({
+                    "id": "rnd", "product": proj_prod, "kind": "build", "name": "Rnd", "feat": "",
+                    "prio": None, "next": [], "prs": refs, "match": [], "createdAt": self.ago(2),
+                    "phases": [], "scopes": [], "added": 0, "history": {},
+                })
+
+                state["products"], state["raw_unrel"], state["gh_map"] = products, raw_unrel, gh_map
+                pm._unreleased_cache.clear()
+                pm._retry_at.clear()
+                pm._pr_state_cache.clear()
+                for pid, (st_kind, r_ts, unm, waiting) in raw_unrel.items():
+                    r_norm = products[pid]["repo"].strip().lower()
+                    ckey = (store.home(), pid, r_norm)
+                    if st_kind in ("ok", "too_old_fail"):
+                        prs_list = [{"number": num, "title": f"p{num}", "mergedAt": m_at} for num, m_at in waiting]
+                        pm._unreleased_cache[ckey] = (r_ts, {"prs": prs_list, "unmapped": unm}, None)
+                        if st_kind == "too_old_fail":
+                            pm._retry_at[(id(pm._unreleased_cache), ckey)] = (t_now + 60, "gh: stale refresh failed")
+
+                # Independent oracle written from the spec rule
+                norm_to_prods = {}
+                for pid, pcfg in products.items():
+                    norm_to_prods.setdefault(pcfg["repo"].strip().lower(), []).append(pid)
+
+                m_norm, at_norm = {}, {}
+                for k, v in merged_disk.items():
+                    lk = k.lower()
+                    has_t = (isinstance(v, list) and len(v) > 3 and v[3] is not None) or (isinstance(v, dict) and bool(v.get("mergedAt")))
+                    if lk not in m_norm or has_t:
+                        m_norm[lk] = v
+                for k, v in at_disk.items():
+                    lk = k.lower()
+                    if lk not in at_norm or (v is not None and at_norm[lk] is None):
+                        at_norm[lk] = v
+
+                outcomes = []
+                for ref in refs:
+                    if "#" in ref:
+                        r_part, _, n_part = ref.partition("#")
+                        r_norm, n_val = r_part.strip().lower(), int(n_part)
+                    else:
+                        r_norm, n_val = products[proj_prod]["repo"].strip().lower(), int(ref)
+                    ks = norm_to_prods.get(r_norm, [])
+                    # Rule: waiting in any product's unreleased list (after shipped_prs filter) comes BEFORE shipped_prs
+                    if any(raw_unrel[k][0] == "ok" and n_val not in shipped_prs[k]
+                           and any(num == n_val for num, _ in raw_unrel[k][3]) for k in ks):
+                        outcomes.append("waiting")
+                    elif any(n_val in shipped_prs[k] for k in ks):
+                        outcomes.append("done")
+                    else:
+                        ck = f"{r_norm}#{n_val}"
+                        if ck in m_norm:
+                            ent = m_norm[ck]
+                            st_str = "merged"
+                            m_str = ent[3] if isinstance(ent, list) and len(ent) > 3 else (ent.get("mergedAt") if isinstance(ent, dict) else None)
+                            if m_str is None and ck in at_norm:
+                                m_str = at_norm[ck]
+                            is_old = (ck not in at_norm) and (
+                                (isinstance(ent, list) and len(ent) == 3)
+                                or (isinstance(ent, dict) and not ent.get("mergedAt"))
+                            )
+                        elif ck in gh_map:
+                            g = gh_map[ck]
+                            st_str = g["state"].lower()
+                            m_str = g.get("mergedAt")
+                            is_old = False
+                        else:
+                            st_str, m_str, is_old = None, None, False
+
+                        if st_str == "open":
+                            outcomes.append("open")
+                        elif st_str == "closed":
+                            outcomes.append("closed")
+                        elif st_str == "merged":
+                            if not ks:
+                                outcomes.append("done")
+                            elif any(raw_unrel[k][0] != "ok" for k in ks):
+                                outcomes.append("unknown")
+                            else:
+                                all_clean = all(
+                                    (not raw_unrel[k][2])
+                                    and (
+                                        (m_str is not None and datetime.fromtimestamp(raw_unrel[k][1], timezone.utc).replace(microsecond=0)
+                                         > datetime.fromisoformat(m_str.replace("Z", "+00:00")))
+                                        or is_old
+                                    )
+                                    for k in ks
+                                )
+                                outcomes.append("done" if all_clean else "waiting")
+                        else:
+                            if ks and all(raw_unrel[k][0] == "ok" for k in ks):
+                                outcomes.append("open")
+                            else:
+                                outcomes.append("unknown")
+
+                exp_unread = any(o == "unknown" for o in outcomes)
+                if any(o in ("open", "closed", "unknown") for o in outcomes):
+                    exp_stage = "Review" if "open" in outcomes else "Build"
+                elif any(o == "waiting" for o in outcomes):
+                    exp_stage = "Develop"
+                else:
+                    exp_stage = "Prod"
+
+                unrel_rows = pm.unreleased(rel)
+                got_row = pm.lifecycle([], unrel_rows, now, [], rel=rel)[0]
+                got = (got_row["stageName"], got_row["unread"])
+                exp = (exp_stage, exp_unread)
+                if got != exp:
+                    mismatches.append((case_idx, seed, got, exp, products, raw_unrel, shipped_prs, refs))
+        return mismatches
+
+    def test_random_lifecycle_matches_rule_oracle(self):
+        mismatches = self._run_random_oracle(500, seed=20261202)
+        self.assertEqual(mismatches, [], f"seed={20261202} first mismatch: {mismatches[:1]}")
 
     def test_legacy_cached_entries_leave_develop_and_fresh_undated_stays_develop(self):
         self.project("leg3", [], prs=["acme/app#60"], createdAt=self.ago(20))

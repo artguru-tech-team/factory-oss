@@ -701,6 +701,12 @@ class MergedPrCacheTest(unittest.TestCase):
         store.write(sources.MERGED_PRS_REL, {"Acme/App#5": ["a", "pass", "Merged"], "acme/app#5": ["b", "pass", "Merged"]})
         store.write(sources.MERGED_AT_REL, {"Acme/App#5": "2026-11-21T10:00:00Z", "acme/app#5": None})
         self.assertEqual(sources.pr_state("acme/app", 5), ("merged", "2026-11-21T10:00:00Z"))
+        # Null or scalar cached values in prs-merged.json are skipped instead of crashing prs_for
+        store.write(sources.MERGED_PRS_REL, {"acme/app#6": None, "acme/app#7": "bad", "acme/app#8": 42, "acme/app#9": ["short"]})
+        gh_bad = lambda *a: [] if a[:2] == ("pr", "list") else {"number": int(a[2]), "title": "ok", "state": "MERGED", "isDraft": False}
+        with mock.patch.object(sources, "gh_json", gh_bad):
+            got = sources.prs_for(["acme/app#6", "acme/app#7", "acme/app#8", "acme/app#9"], [])
+        self.assertEqual(got, {f"acme/app#{n}": ["ok", "none", "Merged"] for n in (6, 7, 8, 9)})
 
 
 class FeaturesDataTest(unittest.TestCase):
