@@ -312,7 +312,7 @@ class ChangelogTest(unittest.TestCase):
             }
             comms.save_comms(c)
 
-        release.record("web", "started", prs=[20], now=t5)
+        release.record("web", "started", prs=[20], now=datetime.now(timezone.utc) - timedelta(hours=1))
         release.record("tools", "shipped", prs=[30], sha="t30", now=t5)
 
         code, out = self.req(f"/api/changelog?k={self.key}")
@@ -425,6 +425,154 @@ class ChangelogTest(unittest.TestCase):
         app_ship2 = [x for x in data2["releases"] if x["product"] == "app" and x["status"] == "shipped" or (x["product"] == "app" and x["status"] == "unreadable")][0]
         self.assertEqual(app_ship2["status"], "unreadable")
         self.assertEqual(len(data2["products"]), 3)
+
+    # ---- review round 1 ----
+    def _journal(self, *events):
+        with store.lock():
+            r = release.release()
+            r["journal"].extend(events)
+            release.save_release(r)
+
+    def _api(self):
+        code, out = self.req(f"/api/changelog?k={self.key}")
+        self.assertEqual(code, 200)
+        return json.loads(out)
+
+    def test_rolled_back_change_is_not_live(self):
+        t = lambda d, h: store.iso(datetime(2026, 11, d, h, 0, tzinfo=timezone.utc))
+        self._journal(
+            {"at": t(10, 9), "product": "tools", "event": "shipped", "prs": [1, 2], "sha": "a", "repo": "acme/tools"},
+            {"at": t(11, 9), "product": "tools", "event": "rolled-back", "prs": [1], "sha": "a", "repo": "acme/tools", "note": ""},
+            {"at": t(12, 9), "product": "tools", "event": "shipped", "prs": [3], "sha": "b", "repo": "acme/tools"},
+        )
+        rels = {r["at"]: r for r in self._api()["releases"] if r["product"] == "tools"}
+        live = {it["n"]: it["live"] for r in rels.values() if r["status"] == "shipped" for it in r["items"]}
+        self.assertEqual(live, {1: False, 2: True, 3: True})
+
+    def test_rollback_failed_keeps_its_own_status(self):
+        self._journal(
+            {"at": "2026-11-10T09:00:00Z", "product": "tools", "event": "shipped", "prs": [1], "sha": "a", "repo": "acme/tools"},
+            {"at": "2026-11-11T09:00:00Z", "product": "tools", "event": "rollback-failed", "prs": [1], "sha": "a", "repo": "acme/tools", "note": ""},
+        )
+        rels = [r for r in self._api()["releases"] if r["product"] == "tools"]
+        self.assertEqual(rels[0]["status"], "rollback-failed")
+        self.assertEqual(rels[1]["items"][0]["live"], True)
+
+    def test_started_without_end_is_going_out_only_for_six_hours(self):
+        now = datetime.now(timezone.utc)
+        self._journal({"at": store.iso(now - timedelta(hours=2)), "product": "tools", "event": "started", "prs": [], "repo": "acme/tools"})
+        self.assertEqual([r["status"] for r in self._api()["releases"] if r["product"] == "tools"], ["rolling-out"])
+        with store.lock():
+            r = release.release()
+            r["journal"][-1]["at"] = store.iso(now - timedelta(hours=7))
+            release.save_release(r)
+        self.assertEqual([r["status"] for r in self._api()["releases"] if r["product"] == "tools"], ["stale-rollout"])
+
+    def test_sync_failure_is_remembered_backs_off_and_does_not_block_older(self):
+        t0 = datetime(2026, 11, 10, 9, 0, tzinfo=timezone.utc)
+        release.record("tools", "shipped", prs=[101], sha="old", now=t0)
+        release.record("tools", "shipped", prs=[102], sha="new", now=t0 + timedelta(days=1))
+        now = t0 + timedelta(days=5)
+        ok = {"number": 101, "title": "feat: ok", "body": "", "url": "https://github.com/acme/tools/pull/101",
+              "author": {"login": "a", "__typename": "User"}, "labels": {"nodes": []}}
+        bad_key = f"tools@{store.iso(t0 + timedelta(days=1))}"
+        gh = mock.Mock(side_effect=self._mock_gh_repos({"acme/tools": {101: ok}}))
+        real = comms.changelog
+
+        def flaky(prod, at=None, **kw):
+            if at == store.iso(t0 + timedelta(days=1)):
+                raise RuntimeError("boom /secret/path")
+            return real(prod, at=at, **kw)
+        with mock.patch("factory.sources.gh_json", gh), mock.patch("factory.comms.changelog", side_effect=flaky) as ch:
+            res = comms.sync_changelogs(now=now, max_calls=1)
+            self.assertEqual(len(res["stored"]), 1)  # the failure did not use the cap, the older one was stored
+            f = comms.comms()["changelog_failures"][bad_key]
+            self.assertEqual(f["count"], 1)
+            self.assertEqual(f["next_try"], store.iso(now + timedelta(hours=1)))
+            n = ch.call_count
+            comms.sync_changelogs(now=now + timedelta(minutes=30), max_calls=5)
+            self.assertEqual(ch.call_count, n)  # still backing off
+            comms.sync_changelogs(now=now + timedelta(hours=1, minutes=1), max_calls=5)
+            f = comms.comms()["changelog_failures"][bad_key]
+            self.assertEqual((f["count"], f["next_try"]), (2, store.iso(now + timedelta(hours=1, minutes=1) + timedelta(hours=2))))
+            for i in range(12):
+                comms.sync_changelogs(now=now + timedelta(days=2 + i), max_calls=5)
+            f = comms.comms()["changelog_failures"][bad_key]
+            self.assertEqual(datetime.fromisoformat(f["next_try"].replace("Z", "+00:00")) - (now + timedelta(days=13)), timedelta(hours=24))
+
+    def test_malformed_journal_entries_never_stop_sync_or_relay(self):
+        self._journal("junk", {"at": 123, "product": "tools", "event": "shipped", "prs": "x"},
+                      {"at": "nope", "product": "tools", "event": "shipped", "prs": [1]},
+                      {"at": "2026-11-10T09:00:00Z", "product": "tools", "event": "shipped", "prs": [], "repo": 7})
+        before = copy.deepcopy(comms.comms())
+        res = comms.sync_changelogs(now=datetime(2026, 12, 1, tzinfo=timezone.utc))
+        self.assertEqual(res["errors"], {})
+        after = comms.comms()
+        for k in ("since", "jobs"):
+            self.assertEqual(before[k], after[k])
+        comms.relay(now=datetime(2026, 12, 1, tzinfo=timezone.utc))  # must not raise
+
+    def test_repo_move_lookups_keyed_by_repo_and_number(self):
+        with store.lock():
+            r = release.release()
+            r["products"]["tools"]["repo"] = "acme/tools-new"
+            r["queue"] = {"at": store.iso(datetime.now(timezone.utc)), "products": {"tools": {"pipe": {"dev": [
+                {"number": 10, "title": "feat: NEW repo title", "mergedAt": "2026-11-20T07:00:00Z", "repo": "acme/tools-new"}], "rel": []}}}}
+            release.save_release(r)
+        old_key = "tools@2026-11-10T09:00:00Z"
+        with store.lock():
+            c = comms.comms()
+            c["changelogs"][old_key] = {"product": "tools", "at": "2026-11-10T09:00:00Z", "repo": "acme/tools", "sha": "a",
+                                        "items": [{"n": 10, "title": "feat: OLD repo title", "repo": "acme/tools", "group": "internal"}]}
+            comms.save_comms(c)
+        self._journal(
+            {"at": "2026-11-10T09:00:00Z", "product": "tools", "event": "shipped", "prs": [10], "sha": "a", "repo": "acme/tools"},
+            {"at": "2026-11-11T09:00:00Z", "product": "tools", "event": "shipped", "prs": [10], "sha": "b"},  # no repo, no stored entry
+            {"at": "2026-11-21T09:00:00Z", "product": "tools", "event": "rolled-back", "prs": [10], "sha": "c", "repo": "acme/tools-new"},
+        )
+        rels = {r["at"]: r for r in self._api()["releases"] if r["product"] == "tools"}
+        orphan = rels["2026-11-11T09:00:00Z"]["items"][0]
+        self.assertEqual((orphan["url"], orphan["title"]), ("", ""))
+        rb = rels["2026-11-21T09:00:00Z"]["items"][0]
+        self.assertEqual(rb["repo"], "acme/tools-new")
+        self.assertNotIn("OLD", rb["title"])
+        self.assertEqual(rels["2026-11-10T09:00:00Z"]["items"][0]["title"], "feat: OLD repo title")
+
+    def test_bad_data_in_one_entry_hides_nothing(self):
+        self._journal(
+            {"at": 123, "product": "tools", "event": "shipped", "prs": [1]},
+            {"at": "2026-11-10T09:00:00Z", "product": "tools", "event": "shipped", "prs": "x", "note": 5, "sha": 7, "repo": ["a"]},
+            {"at": "2026-11-12T09:00:00Z", "product": "tools", "event": "shipped", "prs": [4], "sha": "ok", "repo": "acme/tools"},
+        )
+        with store.lock():
+            c = comms.comms()
+            c["changelogs"]["tools@2026-11-10T09:00:00Z"] = {"product": "tools", "at": "2026-11-10T09:00:00Z", "items": "bad"}
+            comms.save_comms(c)
+        data = self._api()
+        self.assertEqual(len(data["products"]), 3)
+        ats = [r["at"] for r in data["releases"] if r["product"] == "tools" and r["status"] == "shipped"]
+        self.assertIn("2026-11-12T09:00:00Z", ats)
+
+    def test_errors_sent_to_the_page_are_fixed_sentences(self):
+        with open(store.path("comms.json"), "w", encoding="utf-8") as f:
+            f.write("{corrupt json")
+        data = self._api()
+        self.assertEqual(data["commsError"], "The changelog notes could not be read.")
+        with open(store.path("release.json"), "w", encoding="utf-8") as f:
+            f.write("{corrupt json")
+        data = self._api()
+        self.assertEqual(data["error"], "The release journal could not be read.")
+        self.assertNotIn(self.tmp.name, json.dumps(data))
+
+    def test_product_color_must_be_hex_else_palette(self):
+        with store.lock():
+            r = release.release()
+            r["products"]["app"]["color"] = "red;background:url(x)"
+            r["products"]["web"]["color"] = "#AbCdEf"
+            release.save_release(r)
+        cols = {p["id"]: p["color"] for p in self._api()["products"]}
+        self.assertIn(cols["app"], serve._CL_PALETTE)
+        self.assertEqual(cols["web"], "#AbCdEf")
 
 
 if __name__ == "__main__":

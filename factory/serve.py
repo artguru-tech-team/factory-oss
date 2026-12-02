@@ -1127,15 +1127,23 @@ _GH_ISSUE_URL_RE = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.
 _CL_PALETTE = ("#4670cf", "#8b5cf6", "#02b8cc", "#f2994a", "#e4f222", "#27a644")
 
 
-def _safe_gh_pr_url(repo: str, n) -> str:
-    if isinstance(repo, str) and release._REPO_RE.fullmatch(repo) and type(n) is int and n > 0:
-        return f"https://github.com/{repo}/pull/{n}"
-    return ""
-
-
 def _pr_url_repo(url) -> str | None:
     m = _GH_PR_URL_RE.match(str(url or "").strip())
     return m.group(1) if m else None
+
+
+def _rel_entry(
+    prod: str, status: str, at: str, *,
+    id: str | None = None, started_at: str | None = None, relanded_at: str | None = None,
+    reland_note: str = "", sha: str = "", note: str = "", issue_url: str = "",
+    items: list | None = None, pending_sync: bool = False,
+) -> dict:
+    return {
+        "id": id or f"rel-{prod}-{at}", "product": prod, "status": status,
+        "at": at, "startedAt": started_at, "relandedAt": relanded_at, "relandNote": reland_note,
+        "sha": sha, "note": note, "issueUrl": issue_url,
+        "items": items if items is not None else [], "pendingSync": pending_sync,
+    }
 
 
 def _wait_reason(rel: dict, prod: str, prod_name: str, p_cfg: dict, ps: dict, pipe: dict, today_tunis, dev_prs: list) -> tuple[str, bool, str | None, str]:
@@ -1178,36 +1186,102 @@ def _wait_reason(rel: dict, prod: str, prod_name: str, p_cfg: dict, ps: dict, pi
 
 def changelog_data() -> dict:
     """GET /api/changelog: read-only timeline, per-product status, and merged-not-in-prod items."""
-    now_iso = store.now_iso()
+    now_utc = datetime.now(timezone.utc)
+    now_iso = store.iso(now_utc)
     try:
         rel = release.release()
     except Exception as e:
-        return {"generatedAt": now_iso, "error": str(e), "products": [], "releases": [], "comingNext": {}}
+        print(f"changelog: failed to read release.json: {e}", file=sys.stderr)
+        return {"generatedAt": now_iso, "error": "The release journal could not be read.", "products": [], "releases": [], "comingNext": {}}
 
     comms_err = None
     changelogs = {}
+    seen_repos: dict[str, set[str]] = {}
     try:
         raw_cl = comms.comms().get("changelogs", {})
         if isinstance(raw_cl, dict):
-            changelogs = raw_cl
+            for k, cl in raw_cl.items():
+                if not isinstance(k, str) or not isinstance(cl, dict):
+                    continue
+                cl_at = cl.get("at")
+                if not isinstance(cl_at, str) or release._try_parse_utc(cl_at) is None:
+                    continue
+                cl_prod = cl.get("product") if isinstance(cl.get("product"), str) else ""
+                cl_repo = cl.get("repo") if isinstance(cl.get("repo"), str) else ""
+                if cl_prod and cl_repo:
+                    seen_repos.setdefault(cl_prod, set()).add(cl_repo.lower())
+                clean_items = []
+                for it in (cl.get("items") if isinstance(cl.get("items"), list) else []):
+                    if not isinstance(it, dict) or type(it.get("n")) is not int or it["n"] <= 0:
+                        continue
+                    it_repo = it.get("repo") if isinstance(it.get("repo"), str) else ""
+                    it_url = it.get("url") if isinstance(it.get("url"), str) else ""
+                    url_repo = _pr_url_repo(it_url) or ""
+                    if cl_prod and (it_repo or url_repo):
+                        seen_repos.setdefault(cl_prod, set()).add((it_repo or url_repo).lower())
+                    clean_items.append({
+                        "n": it["n"],
+                        "title": it["title"] if isinstance(it.get("title"), str) else "",
+                        "repo": it_repo,
+                        "url": it_url,
+                        "group": it["group"] if isinstance(it.get("group"), str) else "",
+                        "big": bool(it.get("big")),
+                        "mergedAt": it["mergedAt"] if isinstance(it.get("mergedAt"), str) else None,
+                        "copy": it["copy"] if isinstance(it.get("copy"), dict) else {},
+                        "unreadable": bool(it.get("unreadable")),
+                        "reason": it["reason"] if isinstance(it.get("reason"), str) else "",
+                    })
+                changelogs[k] = {
+                    "product": cl_prod,
+                    "at": cl_at,
+                    "repo": cl_repo,
+                    "sha": cl["sha"] if isinstance(cl.get("sha"), str) else "",
+                    "items": clean_items,
+                }
     except Exception as e:
-        comms_err = str(e)
+        print(f"changelog: failed to read comms.json: {e}", file=sys.stderr)
+        comms_err = "The changelog notes could not be read."
 
     proj_by_pr = {}
     try:
         for p in store.projects():
-            if isinstance(p, dict) and p.get("id"):
-                info = {"id": p["id"], "name": p.get("name") or p["id"]}
-                for ref in p.get("prs") or []:
+            if isinstance(p, dict) and isinstance(p.get("id"), str) and p["id"]:
+                p_name = p.get("name") if isinstance(p.get("name"), str) and p["name"] else p["id"]
+                info = {"id": p["id"], "name": p_name}
+                for ref in (p.get("prs") if isinstance(p.get("prs"), list) else []):
                     if isinstance(ref, str) and "#" in ref:
                         proj_by_pr[ref.lower()] = info
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"changelog: failed to read projects.json: {e}", file=sys.stderr)
 
-    today_tunis = datetime.now(timezone.utc).astimezone(queue.TUNIS).date()
+    today_tunis = now_utc.astimezone(queue.TUNIS).date()
     snap = rel.get("queue") if isinstance(rel.get("queue"), dict) else {}
     snap_prods = snap.get("products") if isinstance(snap.get("products"), dict) else {}
-    journal = rel.get("journal") if isinstance(rel.get("journal"), list) else []
+
+    journal_by_prod: dict[str, list[dict]] = {}
+    for e in (rel.get("journal") if isinstance(rel.get("journal"), list) else []):
+        if not isinstance(e, dict):
+            continue
+        prod, ev, at = e.get("product"), e.get("event"), e.get("at")
+        if not isinstance(prod, str) or not prod or not isinstance(ev, str) or not isinstance(at, str) or not at:
+            continue
+        dt = release._try_parse_utc(at)
+        if dt is None:
+            continue
+        e_repo = e.get("repo") if isinstance(e.get("repo"), str) else ""
+        if e_repo:
+            seen_repos.setdefault(prod, set()).add(e_repo.lower())
+        raw_prs = e.get("prs")
+        prs = [n for n in raw_prs if type(n) is int and n > 0] if isinstance(raw_prs, list) else []
+        journal_by_prod.setdefault(prod, []).append({
+            "event": ev,
+            "at": at,
+            "dt": dt,
+            "prs": prs,
+            "repo": e_repo,
+            "sha": e["sha"] if isinstance(e.get("sha"), str) else "",
+            "note": e["note"] if isinstance(e.get("note"), str) else "",
+        })
 
     products_out = []
     releases_out = []
@@ -1216,8 +1290,9 @@ def changelog_data() -> dict:
     holds = rel.get("holds") if isinstance(rel.get("holds"), dict) else {}
     for idx, (prod, p_cfg) in enumerate((rel.get("products") or {}).items()):
         meta = _product_meta(prod, p_cfg)
-        color = meta["color"] or _CL_PALETTE[idx % len(_CL_PALETTE)]
-        prod_repo = p_cfg.get("repo") or ""
+        raw_color = meta["color"] if isinstance(meta["color"], str) else ""
+        color = raw_color if release._HEX.match(raw_color) else _CL_PALETTE[idx % len(_CL_PALETTE)]
+        prod_repo = p_cfg.get("repo") if isinstance(p_cfg.get("repo"), str) else ""
         has_comms = comms.comms_cfg(prod, rel) is not None
         products_out.append({
             "id": prod, "name": meta["name"], "color": color, "short": meta["short"],
@@ -1231,18 +1306,25 @@ def changelog_data() -> dict:
             ps = snap_prods.get(prod) if isinstance(snap_prods.get(prod), dict) else {}
             raw_pipe = ps.get("pipe") if isinstance(ps.get("pipe"), dict) else {}
             pipe = queue.live_pipe(rel, prod, raw_pipe, today_tunis, ps.get("at") or snap.get("at"))
+            has_other_repo = bool(seen_repos.get(prod, set()) - ({prod_repo.lower()} if prod_repo else set()))
 
             q_lookup = {}
             for src_list in (ps.get("prs") or [], pipe.get("dev") or [], pipe.get("rel") or []):
                 for pr in src_list:
-                    if isinstance(pr, dict) and isinstance(pr.get("number"), int):
-                        q_lookup.setdefault(pr["number"], pr)
+                    if isinstance(pr, dict) and type(pr.get("number")) is int and pr["number"] > 0:
+                        q_repo = (pr.get("repo") if isinstance(pr.get("repo"), str) else "") or _pr_url_repo(pr.get("url")) or prod_repo
+                        if q_repo:
+                            q_lookup.setdefault((q_repo.lower(), pr["number"]), pr)
 
             def _build_item(n, raw_it=None, fallback_repo=""):
                 raw_it = raw_it if isinstance(raw_it, dict) else {}
                 stored_repo = raw_it.get("repo") or _pr_url_repo(raw_it.get("url"))
-                known_repo = fallback_repo or stored_repo or prod_repo
-                mismatch = bool(stored_repo and known_repo and stored_repo.lower() != known_repo.lower())
+                known_repo = fallback_repo or stored_repo or ("" if has_other_repo else prod_repo)
+                mismatch = bool(
+                    (not stored_repo and not fallback_repo)
+                    or (stored_repo and known_repo and stored_repo.lower() != known_repo.lower())
+                    or (stored_repo and not fallback_repo and prod_repo and stored_repo.lower() != prod_repo.lower())
+                )
                 if mismatch:
                     return {
                         "n": n, "repo": "", "url": "", "title": "", "sentence": f"PR #{n}",
@@ -1251,126 +1333,147 @@ def changelog_data() -> dict:
                     }
                 item_repo = stored_repo or known_repo
                 is_unreadable = bool(raw_it.get("unreadable") or raw_it.get("reason") == "PR could not be read")
-                q_pr = q_lookup.get(n) or {}
-                raw_title = raw_it.get("title") or q_pr.get("title") or f"PR #{n}"
+                q_pr = q_lookup.get((item_repo.lower(), n)) or {} if item_repo else {}
+                raw_title = (raw_it.get("title") or "") or (q_pr.get("title") if isinstance(q_pr.get("title"), str) else "") or f"PR #{n}"
                 raw_copy = raw_it.get("copy") if (isinstance(raw_it.get("copy"), dict) and not is_unreadable) else {}
                 primary = (raw_copy.get(first_lang) or "").strip() if isinstance(raw_copy.get(first_lang), str) else ""
                 others = {k: v.strip() for k, v in raw_copy.items()
                           if k != first_lang and isinstance(v, str) and v.strip()}
                 sentence = primary or (f"PR #{n} (could not be read)" if is_unreadable else (comms.clean_pr_title(raw_title) or f"PR #{n}"))
                 grp = comms.display_group(prod, {**raw_it, "title": raw_title, "unreadable": is_unreadable}, rel)
+                pr_url = f"https://github.com/{item_repo}/pull/{n}" if (release._REPO_RE.fullmatch(item_repo) and type(n) is int and n > 0) else ""
+                merged_at = raw_it.get("mergedAt") or (q_pr.get("mergedAt") if isinstance(q_pr.get("mergedAt"), str) else None)
                 return {
                     "n": n,
                     "repo": item_repo,
-                    "url": _safe_gh_pr_url(item_repo, n),
+                    "url": pr_url,
                     "title": raw_title,
                     "sentence": sentence,
                     "copies": others,
                     "draft": not bool(primary),
                     "group": grp,
                     "big": bool(raw_it.get("big")) if cfg else False,
-                    "mergedAt": raw_it.get("mergedAt") or q_pr.get("mergedAt") or None,
+                    "mergedAt": merged_at,
                     "project": proj_by_pr.get(f"{item_repo}#{n}".lower()) if item_repo else None,
                     "unreadable": is_unreadable,
                     "repoMismatch": False,
                 }
 
+            prod_journal = journal_by_prod.get(prod, [])
+            last_rb: dict[tuple[str, int], datetime] = {}
+            last_ship: dict[tuple[str, int], datetime] = {}
+            for e in prod_journal:
+                ev, dt = e["event"], e["dt"]
+                if ev == "shipped":
+                    cl = changelogs.get(f"{prod}@{e['at']}")
+                    r_repo = ((cl["repo"] if cl else "") or e["repo"] or ("" if has_other_repo else prod_repo)).lower()
+                    entries = [((it["repo"] or _pr_url_repo(it["url"]) or r_repo).lower(), it["n"]) for it in cl["items"]] if cl else [(r_repo, n) for n in e["prs"]]
+                    for key in entries:
+                        if key[0] and (key not in last_ship or dt > last_ship[key]):
+                            last_ship[key] = dt
+                elif ev == "rolled-back":
+                    r_repo = (e["repo"] or ("" if has_other_repo else prod_repo)).lower()
+                    if r_repo:
+                        for n in e["prs"]:
+                            key = (r_repo, n)
+                            if key not in last_rb or dt > last_rb[key]:
+                                last_rb[key] = dt
+
             prod_rels = []
-            known_pr_items = {}
+            known_pr_items: dict[tuple[str, int], dict] = {}
             started_ev = None
 
-            for e in journal:
-                if not isinstance(e, dict) or e.get("product") != prod:
-                    continue
-                ev, at = e.get("event"), e.get("at")
-                if not at:
-                    continue
+            def _resolve_items(prs, repo):
+                key_repo = repo.lower() if repo else ""
+                return [
+                    dict(known_pr_items[(key_repo, n)]) if (key_repo, n) in known_pr_items else _build_item(n, None, repo)
+                    for n in prs
+                ]
+
+            for e in prod_journal:
+                ev, at = e["event"], e["at"]
                 if ev == "started":
                     started_ev = e
                 elif ev in ("shipped", "rolled-back", "rollback-failed"):
-                    started_at = started_ev.get("at") if started_ev else None
+                    started_at = started_ev["at"] if started_ev else None
                     started_ev = None
-                    prs = [n for n in (e.get("prs") or []) if isinstance(n, int)]
+                    prs = e["prs"]
                     if ev == "shipped":
                         cl = changelogs.get(f"{prod}@{at}")
-                        cl = cl if isinstance(cl, dict) else None
-                        rel_repo = (cl.get("repo") if cl else None) or e.get("repo") or prod_repo
+                        rel_repo = (cl["repo"] if cl else "") or e["repo"] or ("" if has_other_repo else prod_repo)
                         if comms_err and not cl:
-                            prod_rels.append({
-                                "id": f"rel-{prod}-{at}", "product": prod, "status": "unreadable",
-                                "at": at, "startedAt": started_at, "relandedAt": None, "relandNote": "",
-                                "sha": e.get("sha"), "note": f"Could not read comms.json: {comms_err}",
-                                "issueUrl": "", "items": [], "pendingSync": False,
-                            })
+                            prod_rels.append(_rel_entry(
+                                prod, "unreadable", at,
+                                started_at=started_at, sha=e["sha"], note=comms_err,
+                            ))
                             continue
                         if cl:
-                            items = [_build_item(it.get("n"), it, rel_repo)
-                                     for it in (cl.get("items") or []) if isinstance(it, dict) and isinstance(it.get("n"), int)]
+                            items = [_build_item(it["n"], it, rel_repo) for it in cl["items"]]
                             for built in items:
-                                if not built["repoMismatch"] and not built["unreadable"]:
-                                    known_pr_items[built["n"]] = built
+                                if not built["repoMismatch"] and not built["unreadable"] and built["repo"]:
+                                    known_pr_items[(built["repo"].lower(), built["n"])] = built
                             pending_sync = False
                         else:
-                            items = [_build_item(n, None, rel_repo) for n in prs]
-                            pending_sync = bool(prs)
-                        prod_rels.append({
-                            "id": f"rel-{prod}-{at}", "product": prod, "status": "shipped",
-                            "at": at, "startedAt": started_at, "relandedAt": None, "relandNote": "",
-                            "sha": e.get("sha"), "note": e.get("note") or "", "issueUrl": "",
-                            "items": items, "pendingSync": pending_sync,
-                        })
+                            items = _resolve_items(prs, rel_repo)
+                            pending_sync = bool(prs and rel_repo)
+                        for built in items:
+                            if built["repo"]:
+                                key = (built["repo"].lower(), built["n"])
+                                rb_dt = last_rb.get(key)
+                                ship_dt = last_ship.get(key)
+                                built["live"] = not (rb_dt is not None and rb_dt >= e["dt"] and not (ship_dt is not None and ship_dt > rb_dt))
+                            else:
+                                built["live"] = True
+                        prod_rels.append(_rel_entry(
+                            prod, "shipped", at,
+                            started_at=started_at, sha=e["sha"], note=e["note"],
+                            items=items, pending_sync=pending_sync,
+                        ))
                     else:
-                        rel_repo = e.get("repo") or prod_repo
-                        items = [dict(known_pr_items[n]) if n in known_pr_items else _build_item(n, None, rel_repo) for n in prs]
-                        raw_note = e.get("note") or ""
-                        m_iss = _GH_ISSUE_URL_RE.search(raw_note)
-                        prod_rels.append({
-                            "id": f"rel-{prod}-{at}", "product": prod, "status": "rolled-back",
-                            "at": at, "startedAt": started_at, "relandedAt": None, "relandNote": "",
-                            "sha": e.get("sha"),
-                            "note": raw_note or ("Rollback failed — releases paused." if ev == "rollback-failed" else ""),
-                            "issueUrl": m_iss.group(0) if m_iss else "",
-                            "rollbackFailed": ev == "rollback-failed",
-                            "items": items, "pendingSync": False,
-                        })
+                        rel_repo = e["repo"] or ("" if has_other_repo else prod_repo)
+                        items = _resolve_items(prs, rel_repo)
+                        m_iss = _GH_ISSUE_URL_RE.search(e["note"])
+                        prod_rels.append(_rel_entry(
+                            prod, ev, at,
+                            started_at=started_at, sha=e["sha"], note=e["note"],
+                            issue_url=m_iss.group(0) if m_iss else "", items=items,
+                        ))
                 elif ev == "relanded":
-                    reland_prs = {n for n in (e.get("prs") or []) if isinstance(n, int)}
-                    target = None
+                    reland_prs = set(e["prs"])
                     for prev in reversed(prod_rels):
                         if prev["status"] == "rolled-back":
                             if not reland_prs or ({it["n"] for it in prev["items"]} & reland_prs):
-                                target = prev
+                                prev["relandedAt"] = at
+                                prev["relandNote"] = e["note"]
                                 break
-                    if target:
-                        target["relandedAt"] = at
-                        target["relandNote"] = e.get("note") or ""
 
             if started_ev:
-                s_prs = [n for n in (started_ev.get("prs") or []) if isinstance(n, int)]
-                s_repo = started_ev.get("repo") or prod_repo
-                s_items = [dict(known_pr_items[n]) if n in known_pr_items else _build_item(n, None, s_repo) for n in s_prs]
-                prod_rels.append({
-                    "id": f"rel-{prod}-{started_ev['at']}", "product": prod, "status": "rolling-out",
-                    "at": started_ev["at"], "startedAt": started_ev["at"], "relandedAt": None, "relandNote": "",
-                    "sha": started_ev.get("sha"),
-                    "note": started_ev.get("note") or "Deploying and watching error monitors",
-                    "issueUrl": "", "items": s_items, "pendingSync": False,
-                })
+                s_repo = started_ev["repo"] or ("" if has_other_repo else prod_repo)
+                s_items = _resolve_items(started_ev["prs"], s_repo)
+                is_fresh = (now_utc - started_ev["dt"]) <= timedelta(hours=6)
+                s_status = "rolling-out" if is_fresh else "stale-rollout"
+                s_note = started_ev["note"] or ("Deploying and watching error monitors" if is_fresh else "")
+                prod_rels.append(_rel_entry(
+                    prod, s_status, started_ev["at"],
+                    started_at=started_ev["at"], sha=started_ev["sha"], note=s_note, items=s_items,
+                ))
 
             releases_out.extend(prod_rels)
-            dev_prs = [p for p in (pipe.get("dev") or []) if isinstance(p, dict) and isinstance(p.get("number"), int)]
+            dev_prs = [p for p in (pipe.get("dev") or []) if isinstance(p, dict) and type(p.get("number")) is int and p["number"] > 0]
             wait_why, is_hold, cn_err, hold_url = _wait_reason(rel, prod, meta["name"], p_cfg, ps, pipe, today_tunis, dev_prs)
-            cn_items = [_build_item(p["number"], {"title": p.get("title") or "", "mergedAt": p.get("mergedAt")}, prod_repo)
-                        for p in sorted(dev_prs, key=lambda x: x.get("mergedAt") or "", reverse=True)]
+            cn_items = [_build_item(p["number"], {"title": p.get("title") if isinstance(p.get("title"), str) else "", "mergedAt": p.get("mergedAt") if isinstance(p.get("mergedAt"), str) else None}, prod_repo)
+                        for p in sorted(dev_prs, key=lambda x: x.get("mergedAt") if isinstance(x.get("mergedAt"), str) else "", reverse=True)]
             coming_out[prod] = {"items": cn_items, "waitReason": wait_why, "hold": is_hold, "holdIssueUrl": hold_url, "error": cn_err}
         except Exception as err:
-            releases_out.append({
-                "id": f"rel-{prod}-err", "product": prod, "status": "unreadable",
-                "at": now_iso, "startedAt": None, "relandedAt": None, "relandNote": "",
-                "sha": None, "note": f"Could not read changelog for {meta['name']}: {err}",
-                "issueUrl": "", "items": [], "pendingSync": False,
-            })
-            coming_out[prod] = {"items": [], "waitReason": f"Could not read status: {err}", "hold": False, "holdIssueUrl": "", "error": str(err)}
+            print(f"changelog: failed to build data for {prod}: {err}", file=sys.stderr)
+            releases_out.append(_rel_entry(
+                prod, "unreadable", now_iso,
+                id=f"rel-{prod}-err", note=f"Could not read changelog for {meta['name']}.",
+            ))
+            coming_out[prod] = {
+                "items": [], "waitReason": f"Could not read status for {meta['name']}.",
+                "hold": False, "holdIssueUrl": "", "error": f"Could not read status for {meta['name']}.",
+            }
 
     releases_out.sort(key=lambda r: r.get("at") or "", reverse=True)
     return {

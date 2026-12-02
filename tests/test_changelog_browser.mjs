@@ -187,6 +187,82 @@ async function runMain() {
     ok(true, "Retry recovers to timeline");
     await page.unroute("**/api/changelog*");
 
+    // 7b. Review round 1: the page never says something false about what is live (mocked payloads)
+    const mkItem = (n, sentence, extra = {}) => ({
+      n, repo: "acme/app", url: `https://github.com/acme/app/pull/${n}`, title: sentence, sentence, copies: {},
+      draft: false, group: "new", big: false, mergedAt: "2026-11-10T07:00:00Z", project: null,
+      unreadable: false, repoMismatch: false, live: true, ...extra,
+    });
+    const mkRel = (id, status, at, items, extra = {}) => ({
+      id, product: "app", status, at, startedAt: null, relandedAt: null, relandNote: "", sha: "abcdef123",
+      note: "", issueUrl: "", items, pendingSync: false, ...extra,
+    });
+    const mkData = (releases, color = "#4670cf") => ({
+      generatedAt: new Date().toISOString(), error: null, commsError: null,
+      products: [{ id: "app", name: "Acme App", color, short: "APP", hold: false, hasComms: false, flowLabel: "" }],
+      releases, comingNext: { app: { items: [], waitReason: "", hold: false, holdIssueUrl: "", error: null } },
+    });
+    let custom = null;
+    await page.route("**/api/changelog*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(custom) }));
+    const load = async (data, hash = "") => {
+      custom = data;
+      await page.goto(srv.info.url + hash, { waitUntil: "networkidle" });
+      await page.reload({ waitUntil: "networkidle" });
+    };
+
+    // point 1: a rolled-back change is not in "Latest shipped changes" and its drawer says Rolled back
+    await load(mkData([mkRel("r2", "shipped", "2026-11-12T09:00:00Z", [mkItem(1, "Gone sentence", { live: false }), mkItem(2, "Still live sentence")])]));
+    await page.waitForSelector(".wn-strip");
+    let wn = await page.locator(".wn-strip").innerText();
+    ok(wn.includes("Still live sentence") && !wn.includes("Gone sentence"), "rolled-back change not under Latest shipped changes");
+    await page.goto(srv.info.url + "#/all/ship/changelog/timeline", { waitUntil: "networkidle" });
+    await page.locator(".cl-item", { hasText: "Gone sentence" }).first().click();
+    await page.waitForSelector("#costDrawer[open]");
+    let dw = await page.locator("#costDrawer").innerText();
+    ok(dw.includes("Rolled back") && !dw.includes("Live in production"), "drawer of a rolled-back change says Rolled back");
+    await page.keyboard.press("Escape");
+
+    // point 2: failed rollback says so everywhere
+    const FAILED = "Rollback failed, still live, releases paused";
+    const failedData = mkData([
+      mkRel("r2", "rollback-failed", "2026-11-11T09:00:00Z", [mkItem(5, "Bad one")]),
+      mkRel("r1", "shipped", "2026-11-10T09:00:00Z", [mkItem(5, "Bad one")]),
+    ]);
+    await load(failedData);
+    await page.waitForSelector(".wn-strip");
+    wn = await page.locator(".wn-strip").innerText();
+    ok(wn.includes("Rollback failed") && !/Rolled back/.test(wn), "Home strip says Rollback failed, not Rolled back ");
+    await page.goto(srv.info.url + "#/all/ship/changelog/timeline", { waitUntil: "networkidle" });
+    await page.waitForSelector(".st-row");
+    const strip = await page.locator(".status-panel").innerText();
+    ok(strip.includes(FAILED) && !/Rolled back/.test(strip), "status box says rollback failed, still live");
+    ok((await page.locator(".cl-card").first().innerText()).includes(FAILED), "release card says rollback failed, still live");
+    const copy = await page.evaluate((r) => formatReleaseCopy(r, "email") + formatReleaseCopy(r, "plain"), failedData.releases[0]);
+    ok(copy.toUpperCase().includes(FAILED.toUpperCase()) && !/ROLLED BACK/.test(copy), "copied text says rollback failed");
+    await page.goto(srv.info.url, { waitUntil: "networkidle" });
+    await page.evaluate((d) => { clData = d; }, failedData);
+    ok(await page.evaluate((d) => { clState.drawerList = []; const o = [{ item: d.releases[0].items[0], rel: d.releases[0], status: "rollback-failed" }]; clState.drawerList = o; paintClDrawer(o[0], 0, 1); return $("#costDwSlide").innerText.includes("Rollback failed, still live"); }, failedData), "drawer says rollback failed, still live");
+
+    // point 3: a started event with no end
+    const staleData = mkData([mkRel("s1", "stale-rollout", "2026-11-09T09:00:00Z", [mkItem(7, "Maybe")], { startedAt: "2026-11-09T09:00:00Z" })]);
+    await load(staleData, "#/all/ship/changelog/timeline");
+    await page.waitForSelector(".st-row");
+    const st = (await page.locator(".status-panel").innerText()) + (await page.locator(".cl-card").first().innerText());
+    ok(/no result recorded/i.test(st) && !st.includes("Going out now") && !st.includes("Rolling out"), "stale start says no result recorded, not green");
+    ok((await page.locator(".badge.live").count()) === 0, "stale start has no green badge");
+
+    // points 6 and 8: odd data stays on the page, bad colour never reaches style
+    const oddData = mkData([mkRel("o1", "shipped", "2026-11-12T09:00:00Z", [mkItem(9, "Odd")], { sha: 123 })], "red;background:url(x)");
+    errs.length = 0;
+    await load(oddData, "#/all/ship/changelog/timeline");
+    await page.waitForSelector(".cl-card");
+    await page.locator(".cl-item").first().click();
+    await page.waitForSelector("#costDrawer[open]");
+    ok(errs.length === 0, "numeric sha does not break the drawer " + errs.join("; "));
+    await page.keyboard.press("Escape");
+    ok(!(await page.locator("#main").innerHTML()).includes("url(x)"), "invalid product colour is not put in a style");
+    await page.unroute("**/api/changelog*");
+
     // 8. Empty state (no releases yet)
     await page.goto(`${emptySrv.info.url}#/all/ship/changelog/timeline`, { waitUntil: "networkidle" });
     await page.waitForSelector(".empty-box");

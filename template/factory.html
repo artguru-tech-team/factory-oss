@@ -5242,6 +5242,7 @@ function loadChangelogFromServer(onDone) {
     .then(r => r.ok ? r.json() : r.json().catch(() => ({})).then(b => { throw new Error(b.error || ("HTTP " + r.status)); }))
     .then(data => {
       clLoading = false; clLoaded = true; clData = data;
+      if (Array.isArray(data.products)) data.products = data.products.map(p => ({ ...p, color: clColor(p.color) }));
       clError = data && data.error ? data.error : null;
       clInitSeen(data && data.generatedAt);
       if (!clState.to && data && data.generatedAt) {
@@ -5258,11 +5259,15 @@ function loadChangelogFromServer(onDone) {
       if ((route.view === "automation" && autoTab === "changelog") || route.view === "waiting") render();
     });
 }
+const CL_RB_FAILED = "Rollback failed, still live, releases paused";
+function clIsRb(r) { return r.status === "rolled-back" || r.status === "rollback-failed"; }
+function clRbWord(r) { return r.status === "rollback-failed" ? CL_RB_FAILED : "Rolled back"; }
+function clColor(c) { return typeof c === "string" && /^#[0-9a-fA-F]{6}$/.test(c) ? c : "#8a8f98"; }
 function clProdMeta(pid) {
   const p = (clData && clData.products || []).find(x => x.id === pid);
-  if (p) return p;
+  if (p) return { ...p, color: clColor(p.color) };
   const dp = DATA.products && DATA.products[pid];
-  return { id: pid, name: (dp && dp.name) || pid, color: (dp && dp.color) || "#8a8f98", short: (dp && dp.short) || pid.slice(0, 3).toUpperCase(), hold: false };
+  return { id: pid, name: (dp && dp.name) || pid, color: clColor(dp && dp.color), short: (dp && dp.short) || pid.slice(0, 3).toUpperCase(), hold: false };
 }
 function clGrpBadge(g) {
   const [lbl, cls] = CL_GROUP[g] || CL_GROUP.improved;
@@ -5286,7 +5291,7 @@ function productSummaryData(prodId, releases) {
   const p = clProdMeta(prodId);
   const pRels = releases.filter(r => r.product === prodId);
   const rolling = pRels.find(r => r.status === "rolling-out");
-  const shipped = pRels.find(r => r.status === "shipped");
+  const shipped = pRels.find(r => r.status === "shipped" && ((r.items || []).length === 0 || (r.items || []).some(it => it.live !== false)));
   const latestAll = pRels[0];
   const cn = (clData && clData.comingNext || {})[prodId] || { items: [] };
   const waitCount = (cn.items || []).length;
@@ -5295,7 +5300,7 @@ function productSummaryData(prodId, releases) {
   if (!shipped && !rolling && !latestAll) {
     livePart = "No release yet.";
   } else if (shipped) {
-    const cnt = (shipped.items || []).length;
+    const cnt = (shipped.items || []).filter(it => it.live !== false).length;
     livePart = `Released ${clTunisRelDayTime(shipped.at)}, ${cnt} ${cnt === 1 ? "change" : "changes"}.`;
   }
 
@@ -5305,6 +5310,12 @@ function productSummaryData(prodId, releases) {
     kind = "rolling";
     const first = (rolling.items || [])[0];
     goingPart = `Going out now: ${first ? first.sentence : "deploy in progress"}`;
+  } else if (latestAll && latestAll.status === "rollback-failed") {
+    kind = "rb-failed";
+    goingPart = `${CL_RB_FAILED} (${clTunisRelDayTime(latestAll.at)}).`;
+  } else if (latestAll && latestAll.status === "stale-rollout") {
+    kind = "stale";
+    goingPart = `Started ${clTunisRelDayTime(latestAll.startedAt || latestAll.at)}, no result recorded.`;
   } else if (latestAll && latestAll.status === "rolled-back") {
     kind = "rolled-back";
     const first = (latestAll.items || [])[0];
@@ -5326,11 +5337,15 @@ function renderStatusStrip(releases) {
   const updatedHm = clData.generatedAt ? clTunisHm(clData.generatedAt) : "";
   const rows = prods.map(p => {
     const s = productSummaryData(p.id, releases);
-    const rowCls = s.kind === "rolling" ? "is-live" : s.kind === "rolled-back" ? "is-rb" : "";
+    const rowCls = s.kind === "rolling" ? "is-live" : (s.kind === "rolled-back" || s.kind === "rb-failed") ? "is-rb" : "";
     const pill = s.kind === "rolling"
       ? `<span class="badge live"><span class="cl-pulse"></span>Rolling out</span>`
       : s.kind === "rolled-back"
       ? `<span class="badge rb">${s.onHold ? "Rolled back · on hold" : "Rolled back"}</span>`
+      : s.kind === "rb-failed"
+      ? `<span class="badge rb">Rollback failed · still live</span>`
+      : s.kind === "stale"
+      ? `<span class="badge warn">No result recorded</span>`
       : s.kind === "unreadable"
       ? `<span class="badge warn">Unreadable</span>`
       : "";
@@ -5370,7 +5385,7 @@ function formatReleaseCopy(rel, fmt) {
   const tagMap = { new: "New", fixed: "Fixed", improved: "Improved", internal: "Internal" };
   if (fmt === "email") {
     const lines = [`Subject: ${p.name} — Release (${when})`, ""];
-    if (rel.status === "rolled-back") lines.push("[ROLLED BACK]", "");
+    if (clIsRb(rel)) lines.push(`[${clRbWord(rel).toUpperCase()}]`, "");
     if (rel.pendingSync) {
       lines.push(`- Details for ${(rel.items || []).length} ${(rel.items || []).length === 1 ? "change" : "changes"} are still being read.`);
     } else {
@@ -5379,7 +5394,7 @@ function formatReleaseCopy(rel, fmt) {
     }
     return lines.join("\n");
   }
-  const head = `${p.name} — ${when}${rel.status === "rolled-back" ? " [ROLLED BACK]" : ""}`;
+  const head = `${p.name} — ${when}${clIsRb(rel) ? ` [${clRbWord(rel).toUpperCase()}]` : ""}`;
   const lines = [head];
   if (rel.pendingSync) {
     lines.push(`• Details for ${(rel.items || []).length} ${(rel.items || []).length === 1 ? "change" : "changes"} are still being read.`);
@@ -5400,12 +5415,12 @@ function buildRangeCopyText(releases) {
     return true;
   });
   if (!matching.length) return "No releases in this date range.";
-  if (clState.rangeFormat === "email" || clState.fmt === "email") {
+  if (clState.fmt === "email") {
     const prodLbl = clState.prod === "all" ? "All products" : clProdMeta(clState.prod).name;
     const out = [`Subject: Factory Changelog — ${prodLbl} (${from} to ${to})`, ""];
     for (const r of matching) {
       const p = clProdMeta(r.product);
-      out.push(`## ${p.name} (${clTunisYmd(r.at)} ${clTunisHm(r.at)} Tunis)${r.status === "rolled-back" ? " — ROLLED BACK" : ""}`);
+      out.push(`## ${p.name} (${clTunisYmd(r.at)} ${clTunisHm(r.at)} Tunis)${clIsRb(r) ? ` — ${clRbWord(r).toUpperCase()}` : ""}`);
       if (r.pendingSync) {
         out.push(`- Details for ${(r.items || []).length} ${(r.items || []).length === 1 ? "change" : "changes"} are still being read.`);
       } else {
@@ -5459,15 +5474,17 @@ function renderReleaseCard(rel, q, drawerCollector) {
   const cardCls = [
     "cl-card",
     unread ? "is-unread" : "",
-    rel.status === "rolled-back" ? "is-rb" : "",
+    clIsRb(rel) ? "is-rb" : "",
     rel.status === "rolling-out" ? "is-live" : ""
   ].filter(Boolean).join(" ");
 
   let statusPill = "";
   if (rel.status === "rolling-out") {
     statusPill = `<span class="badge live"><span class="cl-pulse"></span>Going out now</span>`;
-  } else if (rel.status === "rolled-back") {
-    statusPill = `<span class="badge rb">${rel.rollbackFailed ? "Rollback failed" : "Rolled back"}</span>`;
+  } else if (clIsRb(rel)) {
+    statusPill = `<span class="badge rb">${esc(clRbWord(rel))}</span>`;
+  } else if (rel.status === "stale-rollout") {
+    statusPill = `<span class="badge warn">No result recorded</span>`;
   } else if (rel.status === "unreadable") {
     statusPill = `<span class="badge warn">Changelog unreadable</span>`;
   } else if (unread) {
@@ -5475,11 +5492,13 @@ function renderReleaseCard(rel, q, drawerCollector) {
   }
 
   let noteBar = "";
-  if (rel.status === "rolled-back") {
+  if (rel.status === "stale-rollout") {
+    noteBar = `<div class="cl-note err"><span>Started ${esc(clTunisRelDayTime(rel.startedAt || rel.at))}, no result recorded.</span></div>`;
+  } else if (clIsRb(rel)) {
     const issUrl = clSafeUrl(rel.issueUrl);
     const relandTxt = rel.relandedAt ? ` · back in the next release (${clTunisRelDayTime(rel.relandedAt)})` : "";
     noteBar = `<div class="cl-note rb">
-      <span ${Tf("Rollback time in Africa/Tunis.")}>${rel.rollbackFailed ? "Rollback failed" : "Rolled back"} at ${esc(clTunisHm(rel.at))} Tunis${esc(relandTxt)}.</span>
+      <span ${Tf("Rollback time in Africa/Tunis.")}>${esc(clRbWord(rel))} at ${esc(clTunisHm(rel.at))} Tunis${esc(relandTxt)}.</span>
       ${issUrl ? `<a href="${esc(issUrl)}" target="_blank" rel="noopener">See rollback issue ↗</a>` : ""}
     </div>`;
   } else if (rel.status === "unreadable") {
@@ -5744,7 +5763,8 @@ function stepClDrawer(delta) {
   if (idx >= 0 && clState.drawerList[idx + delta]) openClDrawer(clState.drawerList[idx + delta].key);
 }
 function paintClDrawer(entry, idx, total) {
-  const { item, rel, status } = entry;
+  const { item, rel } = entry;
+  let status = entry.status;
   const p = clProdMeta(rel.product);
   const titleEl = $("#costDwTitle"), posEl = $("#costDwPos"), prevBtn = $("#costDwPrev"), nextBtn = $("#costDwNext");
   if (titleEl) { titleEl.textContent = `${p.name} · #${item.n}`; titleEl.dataset.tip = "Selected change product and PR number."; }
@@ -5752,12 +5772,16 @@ function paintClDrawer(entry, idx, total) {
   if (prevBtn) prevBtn.disabled = idx <= 0;
   if (nextBtn) nextBtn.disabled = idx >= total - 1;
 
+  if (status === "shipped" && item.live === false) status = "rolled-back";
+  const rbFailed = rel.status === "rollback-failed";
   const prodBadge = status === "waiting"
     ? `<span class="badge warn">Waiting for production</span>`
     : status === "rolling-out"
     ? `<span class="badge live"><span class="cl-pulse"></span>Going out now</span>`
-    : status === "rolled-back"
-    ? `<span class="badge rb">${rel.rollbackFailed ? "Rollback failed" : "Rolled back"}</span>`
+    : status === "stale-rollout"
+    ? `<span class="badge warn">No result recorded</span>`
+    : status === "rolled-back" || status === "rollback-failed"
+    ? `<span class="badge rb">${esc(status === "rollback-failed" ? CL_RB_FAILED : "Rolled back")}</span>`
     : `<span class="badge new">Live in production</span>`;
 
   const revBadge = item.draft
@@ -5768,6 +5792,10 @@ function paintClDrawer(entry, idx, total) {
     ? "Not in production yet"
     : status === "rolling-out"
     ? `Started ${clTunisRelDayTime(rel.startedAt || rel.at)}`
+    : status === "stale-rollout"
+    ? `Started ${clTunisRelDayTime(rel.startedAt || rel.at)}, no result recorded`
+    : status === "rollback-failed"
+    ? `${CL_RB_FAILED} (${clTunisRelDayTime(rel.at)})`
     : status === "rolled-back"
     ? `Rolled back ${clTunisRelDayTime(rel.at)}${rel.relandedAt ? ` · back in next release` : ""}`
     : `${clTunisRelDayTime(rel.at)}${item.mergedAt ? ` · ${clDurBetween(item.mergedAt, rel.at)}` : ""}`;
@@ -5792,7 +5820,7 @@ function paintClDrawer(entry, idx, total) {
       <div class="dw-kv"><div class="k">Production</div><div class="v" ${Tf("Production event time in Africa/Tunis.")}>${esc(prodTime)}</div></div>
       <div class="dw-kv"><div class="k">Project</div><div class="v">${esc(item.project ? item.project.name : "Standalone")}</div></div>
       <div class="dw-kv"><div class="k">Group</div><div class="v" style="text-transform:capitalize">${esc(item.group)}</div></div>
-      ${rel.sha ? `<div class="dw-kv"><div class="k">Commit</div><div class="v mono" ${Tf("Deployed git commit short SHA.")}>${esc(rel.sha.slice(0, 7))}</div></div>` : ""}
+      ${typeof rel.sha === "string" && rel.sha ? `<div class="dw-kv"><div class="k">Commit</div><div class="v mono" ${Tf("Deployed git commit short SHA.")}>${esc(rel.sha.slice(0, 7))}</div></div>` : ""}
     </div>
     <div class="dw-pr">
       <div style="font-size:11px;color:var(--ash)">Pull request</div>
@@ -5867,7 +5895,7 @@ function viewHomeWhatsNew() {
   for (const r of releases) {
     if (r.status !== "shipped" || r.pendingSync) continue;
     for (const it of (r.items || [])) {
-      if (it.group !== "internal" && !it.unreadable && !it.repoMismatch) {
+      if (it.group !== "internal" && !it.unreadable && !it.repoMismatch && it.live !== false) {
         candidates.push({ rel: r, item: it });
       }
     }
@@ -5893,6 +5921,10 @@ function viewHomeWhatsNew() {
       ? `<span class="badge live"><span class="cl-pulse"></span>Rolling out</span>`
       : s.kind === "rolled-back"
       ? `<span class="badge rb">Rolled back</span>`
+      : s.kind === "rb-failed"
+      ? `<span class="badge rb">Rollback failed · still live</span>`
+      : s.kind === "stale"
+      ? `<span class="badge warn">No result recorded</span>`
       : "";
     const waitTxt = s.waitCount
       ? `<span class="fog" ${Tf("Merged PRs waiting for the next release.")}>${s.waitCount} wait</span>`
