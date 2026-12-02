@@ -931,7 +931,10 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
                else _escalation(f, budget_hit, last_error, action.get("agent_at")))
         item_id = _escalate(action.get("project"), *esc)
         if action.get("dead_twice") and not action.get("dead_twice_recorded"):
-            _record_relaunch_incident(f, action, now=now)
+            try:  # the inbox item is filed: a failed level write must not file it again next run
+                _record_relaunch_incident(f, action, now=now)
+            except Exception as e:
+                print(f"supervisor: could not record the relaunch incident: {e}", file=sys.stderr)
         return "inbox " + item_id, True
     return "recorded", False  # rerun, infra, record: v1 records only
 
