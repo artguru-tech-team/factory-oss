@@ -2480,7 +2480,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
         route = team.MACHINE_ROUTE if m_push else p
-        if route not in POST_ROUTES:
+        if route not in POST_ROUTES or p == team.MACHINE_ROUTE:  # the placeholder itself is not a path
             return self._json(404, {"error": "not found"})
         # the one role check every write passes, before the body is read
         if why := team.refusal(self.who, route):

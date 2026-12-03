@@ -123,6 +123,9 @@ class RouteTest(Base):
     def test_no_other_write_verb(self):
         self.assertEqual(sorted(n for n in vars(serve.Handler) if n.startswith("do_")), ["do_GET", "do_POST"])
 
+    def test_the_machine_route_placeholder_is_not_a_path(self):
+        self.assertEqual(self.local(team.MACHINE_ROUTE, {"x": 1})[0], 404)
+
     def test_a_route_without_a_rule_is_refused_for_everyone(self):
         called = []
         with mock.patch.dict(serve.POST_ROUTES, {"/api/new": lambda h, b: (called.append(1), (200, {}))[1]}):
