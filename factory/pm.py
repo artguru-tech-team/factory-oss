@@ -2146,10 +2146,28 @@ def _blocking_inbox_item(p, ph, open_items):
                  and not (free and MERGE_ASK.match(str(it.get("title") or "")))), None)
 
 
+def _building(p):
+    """True once a unit of p is merged or in a PR: a prototype that still waits is then for a later part."""
+    return any(ph["merged"] or ph.get("inPR") for ph in p.get("phases") or [])
+
+
+def _unvalidated_proto(p, protos, links):
+    """Why the first unit of p may not start yet, or None: its prototype waits for the owner or was sent back, and none
+    of its versions was ever validated."""
+    mine = [pr for pr in protos if proto_in(pr, p, links)]
+    if any(v.get("status") in ("validated", "built") for pr in mine for v in pr["versions"]):
+        return None
+    for kind, status, why in (("waiting_owner", "waiting", "waits for the owner to validate or send it back"),
+                              ("proto_sent_back", "sent-back", "was sent back: no unit before a version is validated")):
+        if pr := next((pr for pr in mine if pr["versions"][0].get("status") == status), None):
+            return {"kind": kind, "why": f"prototype {pr['id']} v{pr['versions'][0]['v']} {why}"}
+    return None
+
+
 def _unit_phase(p, now_items, open_items):
     """(the first unfinished phase, the project's place: its Now row's rank, or after every Now row) of an eligible
     `unit` target, or a FactoryError naming why it is not: closed, parked, not a build project, no phase with units left,
-    or the owner is the blocker (an open item on that project)."""
+    or the owner is the blocker (an open item on that project, or a prototype nobody validated)."""
     pid = p["id"]
     if p.get("closedAt"):
         raise FactoryError(f"project {pid!r} is closed")
@@ -2168,6 +2186,9 @@ def _unit_phase(p, now_items, open_items):
     # ponytail: merge asks known by their title, like merges._own_merge_ask; a field of their own if titles drift
     if _blocking_inbox_item(p, ph, open_items):
         raise FactoryError(f"project {pid!r} has an open item waiting on the owner")
+    if not _building(p) and (held := _unvalidated_proto(p, _read("protos.json", store.protos),
+                                                        _read("thread-projects.json", store.thread_links))):
+        raise FactoryError(held["why"])
     return ph, pos
 
 
@@ -3433,7 +3454,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     rule_off, effort_paused, snoozed, held_open_thread (an agent is on it: busy), complete (every unit merged),
     stopped (somebody stopped its agent in the last STOP_HOLD), waiting_owner (an owner item, with itemId, or a waiting
     prototype, without), proto_feature (a running feature owns its sent-back or validated prototype), proto_thread (a
-    thread got that decision less than SENT_DAYS ago), protos_unreadable (no prototype agent is sent blind), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
+    thread got that decision less than SENT_DAYS ago), proto_sent_back (no unit before a version is validated), protos_unreadable (no prototype agent and no first unit is sent blind), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
     empty-slot reasons all read. busy: the project ids an agent holds."""
     from . import effort
     open_items = store.inbox()["items"] if open_items is None else open_items
@@ -3458,8 +3479,8 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
             reason = {"kind": "held_open_thread", "why": "held by an open thread"}
         elif until := stopped_until(st, pid, now):
             reason = {"kind": "stopped", "why": _hold_text(until)}
-        elif kind == "prototype" and unread:
-            reason = {"kind": "protos_unreadable", "why": f"no prototype agent is sent: cannot read {'; '.join(unread)}"}
+        elif unread and not _building(p):
+            reason = {"kind": "protos_unreadable", "why": f"no agent is sent before its first merged unit: cannot read {'; '.join(unread)}"}
         elif kind == "prototype" and (held := _proto_reason(now, st, p, protos, links)):
             reason = held
         elif kind == "unit" and (ph := _first_unfinished_phase(p)) is None:
@@ -3467,6 +3488,8 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
         elif kind == "unit" and (it := _blocking_inbox_item(p, ph, open_items)):
             reason = {"kind": "waiting_owner", "itemId": it["id"],
                       "why": f"waiting on owner item {it['id']} ({_clip(it.get('title') or '', 60)})"}
+        elif kind == "unit" and not _building(p) and (held := _unvalidated_proto(p, protos, links)):
+            reason = held
         elif (sk := st["skipped"].get(key)) and isinstance(sk, dict) and live(sk.get("until")):
             reason = {"kind": "skipped", "why": f"skipped until {str(sk.get('until') or '')[:10]}"}
         elif (at := _already_sent(st, kind, pid, now, _unit_merged(pid) if kind == "unit" else None)):

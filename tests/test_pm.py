@@ -4366,6 +4366,26 @@ class Fill(Base):
         code, _, err = run("control", "status")
         self.assertEqual(code, 0, err)
 
+    def test_no_first_unit_before_the_prototype_is_validated(self):
+        pm.set_auto(busy=1, cap=30, by="owner")
+        def fill_of(merged, *versions, in_pr=0):
+            self.project("bare", [dict(phase("One", merged, 4), inPR=in_pr)])
+            store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "bare", "versions": [
+                {"v": len(versions) - i, "status": st, "date": self.ago(1)} for i, st in enumerate(versions)]}])
+            return pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"]
+        for status, kind in (("waiting", "waiting_owner"), ("sent-back", "proto_sent_back")):
+            k, held = fill_of(0, status, "superseded")
+            self.assertEqual((k, held["kind"]), ("unit", kind))
+            self.assertIn("acme-panel v2", held["why"])
+            self.assertEqual(pm.fill(self.T)["sent"], [])
+            with self.assertRaisesRegex(store.FactoryError, "acme-panel v2"):  # the owner's or the CLI's send too
+                pm.send_agent("unit", "bare", now=self.T, by="owner")
+            self.assertEqual(fill_of(1, status), ("unit", None))  # already being built: this one is for a later part
+            self.assertEqual(fill_of(0, status, in_pr=1), ("unit", None))
+            self.assertEqual(fill_of(0, status, "validated"), ("unit", None))
+        self.assertEqual(fill_of(0, "validated"), ("unit", None))
+        self.assertEqual(self.sent, [])
+
     def handed(self, thread="t-proto", days=1, status="sent-back"):
         self.protos(status, handed={"thread": thread, "at": self.ago(days)})
 
@@ -4540,6 +4560,7 @@ class Fill(Base):
             self.assertEqual(self.reason()["kind"], "protos_unreadable")
             with self.assertRaisesRegex(store.FactoryError, "could not read"):
                 pm._agent_brief("prototype", "bare", self.T)
+            self.assertIn("planned", str(r["sent"]))  # being built: goes on
         v = pm.control_view(self.T)
         self.assertIn("protos_unreadable", [x["kind"] for x in v["emptyReasons"]])
         self.assertNotIn("prototype:bare", [q["key"] for q in v["queue"]])
