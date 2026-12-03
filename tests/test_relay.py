@@ -1771,6 +1771,19 @@ class RelayTest(unittest.TestCase):
             (f,) = supervisor.check_relay(ctx)
             self.assertEqual(f["signature"], f"relay:{first['id']}:undelivered")
             self.assertIn("answer the item again", f["evidence"])  # no retry is left: promise none
+            with store.lock():  # skipped as the dispatcher's own, and the dispatcher has changed since
+                ob = relay.load_outbox()
+                x = next(x for x in ob if x["id"] == first["id"])
+                saved = {k: x.pop(k) for k in ("reroutedAt", "rerouteId")}
+                x["rerouteSkipped"] = "dispatcher target"
+                relay._save_outbox(ob)
+            self.assertIn("answer the item again", supervisor.check_relay(ctx)[0]["evidence"])
+            with store.lock():
+                ob = relay.load_outbox()
+                x = next(x for x in ob if x["id"] == first["id"])
+                x.pop("rerouteSkipped")
+                x.update(saved)
+                relay._save_outbox(ob)
             with store.lock():
                 ob = relay.load_outbox()
                 next(x for x in ob if x["id"] == reroute["id"])["state"] = "queued"
