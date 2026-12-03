@@ -366,7 +366,8 @@ def save_proto(patch):
         else:
             text = f"Prototype {name} v{v}: sent back: {reason}"
     try:
-        if f := feature.owner_of(pid):
+        f = feature.owner_of(pid)
+        if f and (f.get("at") or 0) <= 2:  # later stages never read the prototype again
             # the feature pipeline reads the decision and starts the next agent itself: a message would start a second one
             waits = feature_waits(f)
             why = f"feature {f['id']} takes it from here" + (f" when {waits}" if waits else "")
@@ -384,6 +385,8 @@ def save_proto(patch):
                     "reaches you: pass it on to whoever continues that work.")
         if failed:
             text += f"\nIts {failed}."
+        if f:
+            text += f"\nFeature {f['id']} is past the prototype stage and does not read this decision."
         if to != thread:
             now = datetime.now(timezone.utc)
             if any(pm._guarded([], "fill", lambda: pm.fill_continues(pm.state(), i, now), False) for i in ids):

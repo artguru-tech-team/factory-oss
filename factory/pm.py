@@ -6,6 +6,7 @@ release manager's read). A project is `closed` once its work is done; closed pro
 page's lists. Snoozes, hidden signals and rejected moves live in pm.json.
 """
 import contextlib
+import functools
 import hashlib
 import json
 import math
@@ -2268,9 +2269,9 @@ def _agent_brief(kind, target, now, errors=None):
         if not pr:
             raise FactoryError(f"no validated prototype {target!r} to build (see: factory pm sweep)")
         v = pr["versions"][0]
-        feature = pr.get("feature") or target
+        label = pr.get("feature") or target  # not `feature`: that is the module
         return f"Build prototype {target}", (
-            f"Build the UI of prototype {target} ({_data(feature)} v{v['v']}, validated {str(v.get('date') or '')[:10]}) "
+            f"Build the UI of prototype {target} ({_data(label)} v{v['v']}, validated {str(v.get('date') or '')[:10]}) "
             f"for project {f['project']}. Follow the validated prototype (`factory proto` shows it). Open a PR. Run the review loop. "
             "Mark it built with `factory proto built` only after the merge.")
     if not target.startswith("support:") and (p := next((p for p in store.projects() if p["id"] == target), None)):
@@ -2288,7 +2289,12 @@ def _agent_brief(kind, target, now, errors=None):
         if mine := _open_protos(p, _read("protos.json", store.protos), _read("thread-projects.json", store.thread_links)):
             if (v := mine[0]["versions"][0])["status"] == "waiting":
                 raise FactoryError(f"prototype {mine[0]['id']} v{v['v']} waits for the owner: validate it or send it back first")
-            return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0])
+            if f := feature.owner_of(mine[0]["id"]):
+                raise FactoryError(f"prototype {mine[0]['id']} belongs to running feature {f['id']}: no second agent")
+            also = "".join(f" Also sent back on this project, handle it too: prototype {x['id']} v{x['versions'][0]['v']}, "
+                           f"reason {_data(x['versions'][0].get('sent_back_reason'))}." for x in mine[1:]
+                           if x["versions"][0]["status"] == "sent-back" and not feature.owner_of(x["id"]))
+            return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0]) + also
         return f"{PROTO_TITLE}{target}", (
             f"Project {target} ({_data(p.get('name'))}) has no plan: write a one-page problem brief, "
             "build a functional prototype as one self-contained HTML file, register it with `factory proto add`, "
@@ -3417,7 +3423,7 @@ def can_continue(st, tid):
     return relay.is_thread_live(tid)
 
 
-def _proto_reason(now, st, p, protos, links):
+def _proto_reason(now, st, p, protos, links, recs):
     """Why p gets no prototype agent because of a prototype it has, or None. A waiting one waits for the owner; a
     decided one is its running feature's, else that of the thread that got the decision (the version's `handed`), for
     SENT_DAYS while that thread can take it."""
@@ -3426,8 +3432,8 @@ def _proto_reason(now, st, p, protos, links):
         name = f"prototype {pr['id']} v{v['v']}"
         if v["status"] == "waiting":
             return {"kind": "waiting_owner", "why": f"waiting on the owner to validate or send back {name}"}
-        if f := feature.owner_of(pr["id"]):
-            return {"kind": "proto_feature", "feature": f["id"], "why": f"{name} is {v['status']}: feature {f['id']} continues it"}
+        if f := feature.owner_of(pr["id"], recs=recs()):
+            return {"kind": "proto_feature", "feature": f["id"], "why": f"{name} is {v['status']}: its feature {f['id']} is still running"}
         handed = v.get("handed") if isinstance(v.get("handed"), dict) else {}
         tid, at = handed.get("thread"), _ts(handed.get("at"))
         if at and now - at < timedelta(days=SENT_DAYS) and can_continue(st, tid) is not False:
@@ -3462,6 +3468,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     unread = []
     protos = _guarded(unread, "protos.json", store.protos, None)
     links = _guarded(unread, "thread-projects.json", store.thread_links, None)
+    recs = functools.cache(feature._list_features)  # read once, and only when a decided prototype asks
     out = {}
     for p in projects:
         pid = p["id"]
@@ -3481,7 +3488,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
             reason = {"kind": "stopped", "why": _hold_text(until)}
         elif unread and not _building(p):
             reason = {"kind": "protos_unreadable", "why": f"no agent is sent before its first merged unit: cannot read {'; '.join(unread)}"}
-        elif kind == "prototype" and (held := _proto_reason(now, st, p, protos, links)):
+        elif kind == "prototype" and (held := _proto_reason(now, st, p, protos, links, recs)):
             reason = held
         elif kind == "unit" and (ph := _first_unfinished_phase(p)) is None:
             reason = {"kind": "complete", "why": "every unit is merged"}

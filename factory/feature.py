@@ -118,10 +118,10 @@ def _list_features(project=None):
     return out
 
 
-def owner_of(pid, failed=False):
+def owner_of(pid, failed=False, recs=None):
     """The unfinished feature prototype pid belongs to, or None: its proto_id, or at stage 1 the id its prototyper is
     asked to register. A failed feature owns nothing: failed=True looks among those instead. Skips a malformed record."""
-    for rec in _list_features():
+    for rec in _list_features() if recs is None else recs:
         try:
             at = rec.get("at") or 0
             if at < 7 and rec.get("cur") != "done" and (rec.get("cur") == "fail") == failed and (
@@ -652,10 +652,10 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
         ask_item = _file_validate_ask(rec)
         updated = _move(
             fid, now_dt, now_iso,
-            "ask dismissed; filed again", "validated",
+            (said := "ask dismissed; filed again" if ask_id else "new version waiting; ask filed"), "validated",
             ask_id=ask_item["id"],
         )
-        return _advance_result(updated, "asked", f"ask dismissed; filed again ({ask_item['id']})")
+        return _advance_result(updated, "asked", f"{said} ({ask_item['id']})")
 
     return _advance_result(rec, "none", f"waiting on prototype validation ({status})")
 

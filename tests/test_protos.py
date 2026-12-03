@@ -373,6 +373,16 @@ class ProtoServeTest(unittest.TestCase):
             v = store.protos()[0]["versions"][0]
             self.assertEqual((v["status"], "handed" in v), ("validated", False))
 
+    def test_a_feature_past_the_prototype_stage_does_not_swallow_the_note(self):
+        self._add()
+        store.write("features/f1.json", {"id": "f1", "idea": "x", "product": "shop", "project": "p", "at": 3, "cur": "run",
+                                         "proto_id": "shop-pay-link"})
+        with mock.patch.object(serve, "proto_route", return_value=("t-x", "the agent", [])), \
+             mock.patch("factory.relay.enqueue_message") as q, mock.patch("factory.relay.trigger_delivery_async"):
+            code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "sendback", "reason": "too dense"})
+        self.assertTrue(body["delivered"])
+        self.assertIn("too dense", q.call_args[0][1])
+
     def test_relay_failure_keeps_decision_and_says_so(self):
         self._add(thread="thread-1")
         with mock.patch("factory.relay.enqueue_message", side_effect=store.FactoryError("outbox corrupt")), \

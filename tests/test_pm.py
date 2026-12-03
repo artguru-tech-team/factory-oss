@@ -4353,6 +4353,13 @@ class Fill(Base):
     def reason(self):
         return pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"][1]
 
+    def test_the_continue_brief_names_every_sent_back_prototype(self):
+        self.bare()
+        v = lambda status, days: [{"v": 1, "status": status, "date": self.ago(days), "sent_back_reason": "too dense"}]
+        store.write("protos.json", [{"id": "acme-old", "product": "acme", "project": "bare", "versions": v("sent-back", 5)},
+                                    {"id": "acme-new", "product": "acme", "project": "bare", "versions": v("validated", 1)}])
+        self.assertIn("handle it too: prototype acme-old v1", pm._agent_brief("prototype", "bare", self.T)[1])
+
     def test_a_waiting_prototype_waits_for_the_owner(self):
         self.bare()
         self.protos("waiting")
@@ -4365,6 +4372,13 @@ class Fill(Base):
         self.assertEqual((v["queue"], self.sent), ([], []))
         code, _, err = run("control", "status")
         self.assertEqual(code, 0, err)
+
+    def test_no_second_agent_is_sent_for_a_running_features_prototype_even_by_the_owner(self):
+        self.bare()
+        self.protos("sent-back")
+        store.write("features/f1.json", {"id": "f1", "idea": "x", "product": "acme", "project": "bare", "at": 2, "cur": "run", "proto_id": "acme-panel"})
+        with self.assertRaisesRegex(store.FactoryError, "running feature f1"):
+            pm.send_agent("prototype", "bare", now=self.T, by="owner")
 
     def test_no_first_unit_before_the_prototype_is_validated(self):
         pm.set_auto(busy=1, cap=30, by="owner")
@@ -4430,7 +4444,7 @@ class Fill(Base):
             self.assertEqual(pm.fill(self.T)["sent"], [], (at, status))
             r = self.reason()
             self.assertEqual((r["kind"], r["feature"]), ("proto_feature", "f1"))
-            self.assertIn("feature f1 continues it", r["why"])
+            self.assertIn("feature f1 is still running", r["why"])
         self.assertEqual(self.sent, [])
         self.feat(1, proto_id=None)  # the owner decides before the feature has read the version
         self.protos("waiting", thread=None, pid="acme-f1-panel")
