@@ -332,7 +332,7 @@ class TestControlActions(ControlTestBase):
         with self.assertRaisesRegex(FactoryError, "out of quota"):
             pm.control_relaunch("t-dead", "worker-2", now=NOW)
         # Unverified (stale >6h) account refused with reason
-        with self.assertRaisesRegex(FactoryError, "unverified"):
+        with self.assertRaisesRegex(FactoryError, "not checked for over 6 hours"):
             pm.control_relaunch("t-dead", "worker-3", now=NOW)
         # Unknown account refused
         with self.assertRaisesRegex(FactoryError, "unknown account"):
@@ -1120,6 +1120,37 @@ class TestThreadRecord(ControlTestBase):
         self.assertNotIn("pausedAll", build.public_view({"products": {}, "autopilot": {"paused": False, "pausedAll": True}})["autopilot"])
 
 
+class TestControlTabFields(ControlTestBase):
+    def test_an_over_budget_account_says_so_and_is_never_recommended(self):
+        now = datetime.now(timezone.utc)
+        _seed_quota(self.cache, now=now)
+        self.add_project("p1")
+        self.add_thread("t-1", "Next unit on p1", updated=now - timedelta(hours=3), requested=now - timedelta(hours=4), instance="worker-3")
+        self.assertEqual(pm.control_view(now)["agents"][0]["recommendedAccountId"], "worker-1")
+        budget.set_account_monthly("worker-1", 100.0, by="owner")
+        spend = {"byProduct": {}, "byAccount": {"worker-1": 150.0}, "unattributedUsd": 0.0, "accountUnattributedUsd": 0.0, "warnings": []}
+        with mock.patch("factory.budget.mtd_spend", return_value=spend):
+            view = pm.control_view(now)
+        accts = {a["id"]: a for a in view["accounts"]}
+        self.assertEqual((accts["worker-1"]["budgetWhy"], accts["claude-1"]["budgetWhy"]), ("Over its monthly budget", ""))
+        self.assertNotEqual(view["agents"][0]["recommendedAccountId"], "worker-1")
+        self.assertRegex(accts["worker-2"]["why"], r"^Out of quota until \d{1,2} \w{3} \d\d:\d\d UTC$")
+        self.assertEqual(accts["worker-3"]["why"], "Quota not checked for over 6 hours")
+
+    def test_a_row_names_the_autopilot_a_stop_pauses_and_a_relaunch_already_asked(self):
+        now = datetime.now(timezone.utc)
+        _seed_quota(self.cache, now=now)
+        self.add_project("p1")
+        self.add_thread("t-1", "Next unit on p1", updated=now, requested=now)
+        self.add_thread("t-2", "Next unit on p1", updated=now, requested=now)
+        store.save_autopilot({"paused": False, "pausedAt": None, "daily_cap": 12,
+                              "projects": {"p1": autopilot.make_entry("t-1", goal="g", enabled=True)}})
+        pm.control_relaunch("t-2", "worker-1", by="owner", now=now)
+        rows = {a["thread"]: a for a in pm.control_view(now)["agents"] if a["thread"]}
+        self.assertEqual((rows["t-1"]["stopPauses"], rows["t-2"]["stopPauses"]), (["p1"], []))  # on autopilot through t-1 only
+        self.assertEqual((rows["t-1"]["relaunchRefused"], rows["t-2"]["relaunchRefused"]), (False, True))
+
+
 class TestControlBudgets(ControlTestBase):
     """Relaunch, message and fill-now against a product cap and an account cap, for the page and the CLI."""
 
@@ -1175,7 +1206,7 @@ class TestControlBudgets(ControlTestBase):
         budget.set_account_monthly("worker-1", 100.0, by="owner")
         with self._spend(account=150.0):
             # one capped account of several: fill picks no account, so only the sends that name it are refused
-            self._check_caps(now, "worker-1 reached its monthly budget", fill_held=False)
+            self._check_caps(now, "worker-1 has used its monthly budget", fill_held=False)
 
     def test_level_comes_before_the_budget_and_an_approved_ask_passes_it(self):
         now = self._setup()

@@ -9,7 +9,7 @@
 //
 // Usage: PLAYWRIGHT=<path to playwright/index.mjs> node tests/test_control_browser.mjs
 
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -68,7 +68,7 @@ try {
     check(t.includes("Live office status") && t.includes("1\nof 6") || /1\s*of 6/.test(t), `${w}: live strip working of target`);
     check(t.includes("Waiting on you") && t.includes("Stalled (2h+)") && t.includes("Idle"), `${w}: live strip tiles present`);
     check(t.includes("Why 5 free slots are empty"), `${w}: why-empty header shown`);
-    check(t.includes("p-wait") && t.includes("d45") && t.includes("oss reached its monthly budget"), `${w}: why-empty reasons shown`);
+    check(t.includes("p-wait") && t.includes("d45") && t.includes("oss has used its monthly budget"), `${w}: why-empty reasons shown`);
 
     // Quota warning banner & stalled/quota agent rows
     check(t.includes("Account quota constraints active") && t.includes("Worker-2"), `${w}: quota warning banner`);
@@ -83,7 +83,7 @@ try {
     check(quotaTxt.includes("Quota blocked") && quotaTxt.includes("Relaunch on Worker-1"), `${w}: quota row details & recommendation`);
 
     // Budget block: banner, queue row and agent row, where the level block shows
-    const budgetMsg = "oss reached its monthly budget";
+    const budgetMsg = "oss has used its monthly budget";
     await page.waitForSelector("[data-ctrl-budget-banner]");
     check((await page.locator("[data-ctrl-budget-banner]").innerText()).includes(budgetMsg), `${w}: budget banner`);
     check((await page.locator('[data-ctrl-lvl-block="queue"]').allInnerTexts()).some(x => x.includes(budgetMsg)), `${w}: queue row budget block`);
@@ -183,7 +183,7 @@ try {
     });
     t = await text();
     check(await page.locator("[data-ctrl-levels-banner]").isVisible(), `${w}: levels banner shown when blocked`);
-    check(t.includes("send-agent: Ask first") && t.includes("relaunch-agent: Off"), `${w}: levels banner names blocked levels`);
+    check(t.includes("Send an agent: Ask first") && t.includes("Relaunch a stalled agent: Off"), `${w}: levels banner names blocked levels`);
     check(t.includes("send-agent is Ask first") && t.includes("relaunch-agent is Off"), `${w}: row/queue/reason level-block text shown`);
     const noOverflowLvl = await page.evaluate(() => document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth + 1);
     check(noOverflowLvl, `${w}: no horizontal scroll with level-block notices`);
@@ -232,21 +232,21 @@ try {
     check(postBodies.at(-1)?.action === "stop" && postBodies.at(-1)?.by === "owner", "Stop POST includes by='owner'");
     await page.waitForTimeout(200);
     const runTextAfterStop = await page.locator('[data-ctrl-agent="t-run"]').innerText();
-    check(runTextAfterStop.includes("AP paused"), "Stop pauses autopilot on project");
+    check(runTextAfterStop.includes("Autopilot paused"), "Stop pauses autopilot on project");
 
-    // Resume AP (owner-only action) & verify persistence across reload
+    // Resume autopilot (owner-only action) & verify persistence across reload
     const resumeApResp = page.waitForResponse(r => r.url().includes("/api/control") && r.request().method() === "POST");
     await page.locator('[data-ctrl-agent="t-run"] [data-ctrl-act="toggle-proj-ap"]').click();
     check((await resumeApResp).status() === 200 && postBodies.at(-1)?.action === "resume-autopilot" && postBodies.at(-1)?.by === "owner",
-      "Resume AP sends resume-autopilot with by='owner'");
+      "Resume autopilot sends resume-autopilot with by='owner'");
     await page.reload({ waitUntil: "networkidle" });
     await page.waitForSelector('[data-ctrl-agent="t-run"]');
-    check(!(await page.locator('[data-ctrl-agent="t-run"]').innerText()).includes("AP paused"), "Resume AP persists across reload");
+    check(!(await page.locator('[data-ctrl-agent="t-run"]').innerText()).includes("Autopilot paused"), "Resume autopilot persists across reload");
 
-    // Pause AP is disabled for a project that is not on autopilot (the server would 404)
+    // Pause autopilot is disabled for a project that is not on autopilot (the server would 404)
     const apWait = page.locator('[data-ctrl-agent="t-wait"] [data-ctrl-act="toggle-proj-ap"]');
     check(await apWait.isDisabled() && (await apWait.getAttribute("data-tip") || "").includes("not on autopilot"),
-      "Pause AP disabled with a reason for a project not on autopilot");
+      "Pause autopilot disabled with a reason for a project not on autopilot");
 
     // 2b. Relaunch picker: refuses out-of-quota (worker-2), unverified (worker-3), and free-for-private (opencode-free);
     // allows eligible (claude-1) even when daily cap is exhausted (owner relaunch past cap!)
@@ -257,7 +257,7 @@ try {
     const w3Btn = page.locator('#ctrlRelaunchDlg [data-acct="worker-3"]');
     const freeBtn = page.locator('#ctrlRelaunchDlg [data-acct="opencode-free"]');
     check(await w2Btn.isDisabled() && (await w2Btn.innerText()).includes("Out of quota"), "Relaunch picker disables out-of-quota account with reason");
-    check(await w3Btn.isDisabled() && (await w3Btn.innerText()).includes("Unverified"), "Relaunch picker disables unverified account with reason");
+    check(await w3Btn.isDisabled() && (await w3Btn.innerText()).includes("not checked for over 6 hours"), "Relaunch picker disables unverified account with reason");
     check(await freeBtn.isDisabled() && (await freeBtn.innerText()).includes("Private repository"), "Relaunch picker disables free tier for private repo");
     check((await page.locator("#ctrlRelaunchDlg").innerText()).includes("bypasses the daily cap"), "Relaunch modal notes owner bypasses daily cap");
 
@@ -407,9 +407,75 @@ try {
     await page.locator('[data-ctrl-steer-input="t-idle"]').fill("Wrap up and open a draft PR");
     await page.locator('[data-ctrl-act="send-steer"]').click();
     await page.waitForSelector("#toast.toast-warn");
-    check((await page.locator("#toast").innerText()).includes("oss reached its monthly budget"), "owner message toast shows the budget warning");
+    check((await page.locator("#toast").innerText()).includes("oss has used its monthly budget"), "owner message toast shows the budget warning");
 
     check(errors.length === 0, `interactive flow console/page errors: ${errors.join("; ")}`);
+    await page.close();
+  }
+  // ---- 3. Round 3 review: hidden draft, over-budget account, Stop wording, stopped and relaunched rows, nits ----
+  {
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    // T3 shows t-run interrupted, as after the dispatcher obeyed the Stop above
+    execFileSync("python3", ["-c",
+      "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(\"update orchestration_v2_projection_runs set status='interrupted' where thread_id='t-run'\"); c.commit()",
+      path.join(info.factoryHome, "statev2.sqlite")]);
+    await page.goto(info.url + "#/all/agents/control", { waitUntil: "networkidle" });
+    await page.waitForSelector('[data-ctrl-agent="t-run"]');
+    const row = id => page.locator(`[data-ctrl-agent="${id}"]`);
+
+    const stopped = await row("t-run").innerText();
+    check(stopped.includes("Stopped by you"), "a stopped thread says Stopped by you");
+    check(await row("t-run").locator('[data-ctrl-act="open-relaunch"]').isEnabled() && await row("t-run").locator('[data-ctrl-act="quick-relaunch"]').count() === 1,
+      "a stopped thread offers Relaunch");
+    check((await row("t-stalled").innerText()).includes("Relaunch asked") && await row("t-stalled").locator('[data-ctrl-act="open-relaunch"]').isDisabled(),
+      "a relaunched thread says so and takes no second relaunch");
+
+    let asked = "";
+    page.once("dialog", d => { asked = d.message(); d.dismiss(); });
+    await row("t-wait").locator('[data-ctrl-act="stop"]').click();
+    check(asked.includes("Stop p-wait (") && asked.includes('task "Next unit on p-wait"') && asked.includes("Open PRs stay open.") && !asked.includes("Autopilot"),
+      `Stop confirmation names the agent and promises no autopilot pause: ${asked}`);
+    await page.evaluate(() => { DATA.control.agents.find(a => a.id === "t-wait").stopPauses = ["p-wait"]; render(); });
+    page.once("dialog", d => { asked = d.message(); d.dismiss(); });
+    await row("t-wait").locator('[data-ctrl-act="stop"]').click();
+    check(asked.endsWith("Autopilot for p-wait is paused too."), `Stop confirmation says when autopilot is paused: ${asked}`);
+
+    // an over-budget account: said, never recommended, still pickable; Enter keeps focus on it
+    await page.evaluate(() => {
+      for (const a of DATA.control.accounts) if (a.id === "claude-1") { a.budgetWhy = "Over its monthly budget"; a.left = 99; }
+      DATA.control.agents.find(a => a.id === "t-quota").recommendedAccountId = "claude-1";
+      render();
+    });
+    await row("t-quota").locator('[data-ctrl-act="open-relaunch"]').click();
+    const over = page.locator('#ctrlRelaunchDlg [data-acct="claude-1"]');
+    const overText = await over.innerText();
+    check(overText.includes("Over its monthly budget. You can still pick it.") && !overText.includes("Recommended") && await over.isEnabled(),
+      `over-budget account says so, is not recommended, stays pickable: ${overText}`);
+    await over.focus();
+    await page.keyboard.press("Enter");
+    check(await page.evaluate(() => document.activeElement?.dataset?.acct) === "claude-1", "focus stays on the picked account");
+    await page.locator('#ctrlRelaunchDlg [data-ctrl-act="close-modal"]').first().click();
+
+    // a half-written message holds the reload even when a filter or another tab hides it
+    await row("t-wait").locator('[data-ctrl-act="toggle-steer"]').first().click();
+    await page.locator('[data-ctrl-steer-input="t-wait"]').fill("half written");
+    check(await page.evaluate(() => hasMsgDraft()), "open draft holds the reload");
+    await page.locator('[data-ctrl-filter="done"]').click();
+    check(await page.locator('[data-ctrl-steer-input="t-wait"]').count() === 0 && await page.evaluate(() => hasMsgDraft()), "a draft the filter hid still holds the reload");
+    await page.evaluate(() => { location.hash = "#/all/agents/sessions"; });
+    await page.waitForTimeout(150);
+    check(await page.evaluate(() => hasMsgDraft()), "a draft left on another tab still holds the reload");
+    await page.evaluate(() => { location.hash = "#/all/agents/control"; ctrlFilter = "all"; ctrlOpenSteerId = null; ctrlSteerDrafts = {}; });
+    await page.waitForSelector("[data-ctrl-agent]");
+
+    const cut = await page.locator(".ctrl-stat-sub").evaluateAll(els => els.filter(e => e.scrollWidth > e.clientWidth).map(e => e.textContent));
+    check(cut.length === 0, `390: tile subtitles are whole: ${cut.join("; ")}`);
+    await page.evaluate(() => { DATA.control.emptyReasons = []; DATA.control.counts.freeSlots = 2; DATA.control.pausedAll = true; render(); });
+    check((await page.locator("#main").innerText()).includes("Fill now is off: Resume all automation first."), "empty-slot fallback does not ask for a disabled button");
+    check((await page.evaluate(() => ctrlErrText({ name: "TimeoutError", message: "signal timed out" }, "x"))).startsWith("No answer after 15 s."), "a timeout says what to do");
+    check(errors.length === 0, `round 3 page errors: ${errors.join("; ")}`);
     await page.close();
   }
 } finally {
