@@ -9912,7 +9912,7 @@ function pmAgentNow(kind,target,why){
 function pmDidUndo(kind,target){
   const key="did:"+kind+":"+target;if(pmBusy.has(key))return;
   pmBusy.add(key);render();
-  pmPost({action:"undo",kind,target}).then(r=>{pmPatchLocal({action:"undo",kind,target},r);if(route.view==="levels")loadLevelsFromServer();toast(kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):kind==="nudge"?(r.dropped?"Undone: the nudge was dropped before it left":"The nudge was already sent. No new one for 14 days"):kind==="redate"?(r.restored?"Undone: the old date is back":"The date was changed since: it stays"):kind==="close"?"Undone: the project is open again":kind==="built"?"Undone: the prototype is back to validated":"Undone: the dispatcher is asked to stop the agent")})
+  pmPost({action:"undo",kind,target}).then(r=>{pmPatchLocal({action:"undo",kind,target},r);if(route.view==="levels")loadLevelsFromServer();toast(kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):kind==="nudge"?(r.dropped?"Undone: the nudge was dropped before it left":"The nudge had already left the queue. No new one for 14 days"):kind==="redate"?(r.restored?"Undone: the old date is back":"The date was changed since: it stays"):kind==="close"?"Undone: the project is open again":kind==="built"?"Undone: the prototype is back to validated":"Undone: the dispatcher is asked to stop the agent")})
     .catch(pmFail).finally(()=>{pmBusy.delete(key);render()});
 }
 function pmRule(body,key,msg){

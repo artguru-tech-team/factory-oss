@@ -322,6 +322,10 @@ def record(result, acting=False):
                             **{r["id"]: old if (old := st["stages"].get(r["id"])) and old.get("stage") == r["stageName"]
                                else {"stage": r["stageName"], "at": result["at"]}
                                for r in result["lifecycle"] if r["stageName"] and r["id"] not in frozen}}
+            for fid, seen in st["stages"].items():
+                rec = st["sent"].get(f"unstick:{fid}")
+                if rec and fid not in frozen and rec.get("stage") not in (None, seen.get("stage")):
+                    rec.pop("stage")
         st["nudged"] = {k: v for k, v in st["nudged"].items() if at - (_ts(v.get("at")) or at) < timedelta(days=NUDGE_DAYS)}
         store.write(PM_REL, st)
 
@@ -504,6 +508,14 @@ def _nudged_at(f, rec, outbox, now):
     return min((at for s, m in sent if (at := _ts(s)) and at <= now and _arrived(m, at, now) and not _moved(moved, at)), default=None)
 
 
+def _retrying(f, rec, outbox, now):
+    """A nudge to this quiet project is still queued and one before it never arrived, since the project last moved."""
+    sent = [(m, at) for m in outbox if (m.get("id") == rec.get("msgId") or f.get("thread") and m.get("kind") == "autopilot"
+            and m.get("thread") == f["thread"]) and (at := _ts(m.get("at"))) and not _moved(_ts(f.get("touched")), at)]
+    return any(m.get("state") in ("queued", "sending") and _arrived(m, at, now) for m, at in sent) \
+        and bool(rec.get("lost") or any(not _arrived(m, at, now) for m, at in sent))
+
+
 LOST = "the last nudge did not arrive"
 RESENT = "the last nudge did not arrive; a new one is queued"
 LOST_TWICE = "The last 2 nudges never reached its session."
@@ -525,7 +537,7 @@ def _chores(findings, st, now):
             gone = _dead(rec, outbox, now)
             if at := _nudged_at(f, rec, outbox, now):
                 stuck = now - at >= timedelta(days=NUDGE_DAYS)
-                resent = rec.get("lost") and not stuck and (_msg(rec, outbox) or {}).get("state") in ("queued", "sending")
+                resent = not stuck and _retrying(f, rec, outbox, now)
                 yield "nudge", pid, f, f"Nudged on {_day(at)} and nothing moved since." if stuck else None, stuck, RESENT if resent else None
             elif gone and rec.get("lost"):
                 yield "nudge", pid, f, LOST_TWICE, True, None
@@ -940,7 +952,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                 f"{f['title']}: phase {target.partition(':')[2]} is late again"
             card(f["group"], f"{rule}:{target}", f["id"], title, why, again, snooze_it)
     for x in life:
-        if x.get("spent"):
+        if x.get("spent") and not ((_ts((st.get("snoozed") or {}).get(x["project"])) or now) > now):
             card("feature", f"unstick:{x['id']}", None, f"{x['title']} is still in {x['stageName']} after an agent", x["spent"],
                  "The PM sends one agent per stage, so it sends no other here.",
                  "Open Lifecycle to see what blocks it; Send agent there asks for another (2 min).", tab="life")
@@ -2152,7 +2164,7 @@ def _stuck_row(fid, now):
 
 
 def _validation_ask(r):
-    """(prototype id, short, title, context, options) asking the owner to validate a stuck feature's waiting prototype."""
+    """([prototype id, version], short, title, context, options) asking the owner to validate a stuck feature's waiting prototype."""
     words = _words(r["title"])
     mine = [(x, x["versions"][0]) for x in store.protos() if x["versions"][0].get("status") == "waiting"
             and ((x.get("project") and x.get("project") == r["project"]) or
@@ -2164,7 +2176,7 @@ def _validation_ask(r):
     base, rel = config.get("site.url"), v.get("file") or f"protos/{x['id']}/v{v['v']}.html"
     link = f"[{label}]({base.rstrip('/')}/{rel}?t={store.proto_token(rel)})" if isinstance(base, str) and base.strip() \
         else f"{label} in Factory > Prototypes ({x['id']})"
-    return (x["id"], "Validate prototype", f"Validate the prototype of {store.strip_links(r['title'])}",
+    return ([x["id"], v["v"]], "Validate prototype", f"Validate the prototype of {store.strip_links(r['title'])}",
             f"Open the prototype: {link}\nValidate it or send it back there. The factory reads the verdict from the prototype.",
             [["a", "Validated in Prototypes"], ["b", "Sent back"]])
 
@@ -5162,10 +5174,11 @@ def _open_memo():
         # an unstick question with a thread is resolved by that agent, once it acted on the answer
         mine = [it for it in box["items"] if it.get("from") == MEMO_SENDER or (it.get("from") == UNSTICK_SENDER and not it.get("thread"))]
         over = [it for it in mine if it["id"] in answers]
-        # a validation question is over once its prototype no longer waits for a verdict, answered here or not
-        asks = [it for it in box["items"] if it.get("from") == UNSTICK_SENDER and it.get("proto") and it not in over]
+        # an unanswered validation question is over once that version no longer waits for a verdict; an answered one is
+        # its agent's, so a note still on its way arrives
+        asks = [it for it in box["items"] if it.get("from") == UNSTICK_SENDER and it.get("proto") and it["id"] not in answers]
         if asks:  # protos.json unreadable: they stay open
-            waiting = _guarded([], "protos.json", lambda: {x["id"] for x in store.protos() if x["versions"][0].get("status") == "waiting"}, None)
+            waiting = _guarded([], "protos.json", lambda: [[x["id"], x["versions"][0]["v"]] for x in store.protos() if x["versions"][0].get("status") == "waiting"], None)
             over += [] if waiting is None else [it for it in asks if it["proto"] not in waiting]
         for it in over:
             box["items"].remove(it)

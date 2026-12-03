@@ -5741,6 +5741,22 @@ class Chores(Base):
                         relay.send_queued(now=at)
         self.lost_twice(deliver)
 
+    def test_autopilots_own_nudges_that_never_arrive_do_not_hide_a_quiet_project(self):
+        self.quiet()
+        relay.set_webhook("http://127.0.0.1:9/x")
+        seen = []
+        for hour in range(0, 10 * 24, 3):  # autopilot queues its next nudge as soon as the relay gave up on the last one
+            at = NOW + timedelta(hours=hour)
+            with relay_clock(at), mock.patch("factory.autopilot.deliverable", return_value=True), \
+                    mock.patch("factory.relay.urlopen", side_effect=OSError("refused")):
+                autopilot.run(now=at)
+                relay.send_queued(now=at)
+                if hour % 24 == 0:
+                    pm.run_memo(at)
+                    seen.append([d["key"] for d in pm.overview(at)["decisions"]])
+        self.assertEqual(seen[0], [])  # the first nudge may still arrive
+        self.assertTrue(all(len(day) == 1 and day[0] in ("sweep:quiet", "stalled:nudge:hush") for day in seen[2:]), seen)
+
     def test_a_dead_nudge_the_relay_pruned_is_sent_again_when_the_session_is_back(self):  # S1
         self.quiet()
         self.go()
@@ -6116,6 +6132,24 @@ class Unstick(Base):
         pm._open_memo()
         self.assertEqual((self.open_questions(), [i["id"] for i in store.inbox()["resolved"]]), ([], [item]))
 
+    def test_an_answered_validation_question_stays_until_its_agent_is_done(self):
+        self.proto()
+        item = pm.unstick("shape", now=self.T)["item"]
+        store.write("answers.json", {item: {"choice": "b", "note": "add the empty state", "at": store.iso(self.T)}})
+        self.assertEqual(serve.save_proto({"id": "acme-shape", "action": "sendback", "v": 2, "reason": "again"})[0], 200)
+        pm._open_memo()  # the note may still be on its way: the relay drops an answer whose item is resolved
+        self.assertEqual(self.open_questions(), [item])
+
+    def test_a_new_prototype_version_closes_the_question_on_the_old_one(self):
+        self.proto()
+        item = pm.unstick("shape", now=self.T)["item"]
+        protos = store.protos()
+        protos[0]["versions"][0]["status"] = "sent-back"
+        protos[0]["versions"].insert(0, {"v": 3, "status": "waiting", "date": store.iso(self.T), "file": "protos/acme-shape/v3.html"})
+        store.write("protos.json", protos)
+        pm._open_memo()
+        self.assertEqual((self.open_questions(), [i["id"] for i in store.inbox()["resolved"]]), ([], [item]))
+
     def test_an_answered_question_nobody_resolved_stops_holding_after_three_days(self):  # S2
         self.proto()
         item = pm.unstick("shape", now=self.T)["item"]
@@ -6179,6 +6213,28 @@ class Unstick(Base):
             seen = self.runs(12, start=21)
         self.assertEqual(seen, [(2, [])] * 3 + [(3, [])] * pm.SENT_DAYS + [(3, ["stalled:unstick:dev"])] * (9 - pm.SENT_DAYS))
         self.assertEqual(pm.state()["sent"]["unstick:dev"]["stage"], "Prod")
+
+    def test_a_stage_it_left_and_came_back_to_gets_a_new_agent(self):
+        self.review()
+        pm.set_auto(off=[r for r in pm.AUTO_RULES if r != "unstick"])
+        rec = {"at": self.ago(30), "msgId": "m", "by": "pm", "title": "Unstick rev", "stage": "Review"}
+        store.write("pm.json", dict(pm.state(), sent={"unstick:rev": rec}))
+        r = pm.overview(self.T)
+        self.assertIsNotNone(r["lifecycle"][0]["spent"])
+        pm.record(dict(r, lifecycle=[dict(r["lifecycle"][0], stageName="Develop")]))  # one run saw it in another stage
+        self.assertNotIn("stage", pm.state()["sent"]["unstick:rev"])
+        r = pm.overview(self.T)
+        self.assertIsNone(r["lifecycle"][0]["spent"])
+        self.assertIn(("unstick", "rev"), [(c["kind"], c["target"]) for c in pm.plan(r, self.T)])
+
+    def test_a_snoozed_project_shows_no_stalled_feature_card(self):
+        self.review()
+        rec = {"at": self.ago(pm.SENT_DAYS), "msgId": "m", "by": "pm", "title": "Unstick rev", "stage": "Review"}
+        store.write("pm.json", dict(pm.state(), sent={"unstick:rev": rec}))
+        stalled = lambda: [d["key"] for d in pm.overview(self.T)["decisions"] if d["kind"] == "stalled"]
+        self.assertEqual(stalled(), ["stalled:unstick:rev"])
+        pm.snooze("rev", 5, now=self.T)
+        self.assertEqual(stalled(), [])
 
     def test_a_sent_record_without_a_stage_behaves_as_before(self):
         self.review()

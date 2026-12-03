@@ -497,7 +497,7 @@ def pm_undo(a):
     done = {"keep": lambda r: "verdict removed" if r["removed"] else "the owner's verdict stays",
             "close": lambda r: "project reopened",
             "built": lambda r: "prototype back to validated",
-            "nudge": lambda r: "the queued message was dropped" if r["dropped"] else "the nudge was already sent",
+            "nudge": lambda r: "the queued message was dropped" if r["dropped"] else "the nudge had already left the queue",
             "redate": lambda r: "the old due date is back" if r["restored"] else "the date was changed since: it stays"}.get(a.kind, lambda r: "the dispatcher was asked to stop the thread")
     return r, f"ok: {a.kind} {a.target} undone: {done(r)}; the PM leaves it alone for {pm.SKIP_DAYS} days"
 
