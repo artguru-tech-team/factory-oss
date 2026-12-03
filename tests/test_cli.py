@@ -93,6 +93,7 @@ class StateTest(unittest.TestCase):
         self.ok(*add, "--no-project")
         self.ok(*add)
         self.ok("proto", "link", "bk-checkout", "--project", "core")
+        self.assertIn("factory proto link bk-checkout --no-project", self.fails(*add, "--no-project"))
         self.ok("proto", "link", "bk-checkout", "--no-project")
         shown = self.ok("proto", "show", "bk-checkout")
         self.assertEqual((shown["project"], shown["no_project"]), (None, True))

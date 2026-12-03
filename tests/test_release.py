@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, queue, release, sources, store
+from factory import cli, queue, release, sources, store, serve
 from factory.store import FactoryError
 
 
@@ -2139,9 +2139,13 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertIn("[org/acme#42](https://github.com/org/acme/pull/42)", item["context"])
         self.assertNotIn("evil.example", item["context"])
 
-        # updated in place
+        # the same list is updated in place
+        [same] = self._plan_red_ci(prs, self.mon + timedelta(days=1))
+        self.assertEqual(same["id"], item["id"])
+        # a new list is a new item
         [again] = self._plan_red_ci(prs + [make_pr(44, "2026-10-27T11:00:00Z")], self.mon + timedelta(days=1))
-        self.assertEqual((again["id"], again["title"]), (item["id"], "Ship or hold 3 waiting PRs on acme"))
+        self.assertEqual(again["title"], "Ship or hold 3 waiting PRs on acme")
+        item = again
 
         # closes by itself once they ship
         self.assertEqual(self._plan_red_ci([], self.mon + timedelta(days=2)), [])
@@ -2167,6 +2171,24 @@ class ReleasePlanTest(unittest.TestCase):
         release.save_release(state)
         release.pause("acme")
         self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(minutes=5)), [])
+
+    def test_an_answer_given_on_an_older_list_is_refused(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        [seen] = self._plan_red_ci(prs)
+        [now] = self._plan_red_ci(prs + [make_pr(43, "2026-10-27T11:00:00Z")], self.mon + timedelta(days=1))
+        self.assertNotEqual(now["id"], seen["id"])
+        code, body = serve.save_answers({seen["id"]: {"choice": "hold", "note": ""}})
+        self.assertEqual((code, body["error"]), (409, "already handled"))
+
+    def test_a_product_switched_to_shadow_closes_its_waiting_item(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self.assertEqual(len(self._plan_red_ci(prs)), 1)
+        state = release.release()
+        state["products"]["acme"]["mode"] = "shadow"
+        release.save_release(state)
+        self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(days=1)), [])
 
     def test_waiting_item_options_name_the_prs(self):
         self._waiting_setup()

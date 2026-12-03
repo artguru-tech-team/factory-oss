@@ -8,7 +8,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import build, cli, config, fixlane, jobs, pm, relay, store, supervisor, t3
+from factory import build, cli, config, fixlane, jobs, pm, relay, store, supervisor, t3, levels
 from factory.store import FactoryError
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
@@ -1054,6 +1054,29 @@ class WatchAgentsTest(Base):
         self.assertIn("An agent died: Intake triage", item["title"])
         self.assertIn("no worker route is open", item["context"])
         self.assertEqual(relay.load_outbox(), [])
+
+    def test_a_relaunch_that_turned_into_an_ask_is_sent_when_approved(self):
+        worker = self._deferred()
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        later = NOW + timedelta(hours=60)
+        worker(10, later)
+        with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
+            supervisor.run(live=True, now=later)
+            supervisor.run(live=True, now=later + timedelta(minutes=5))
+            [item] = [i for i in store.inbox()["items"] if i.get("level_key") == "relaunch-agent:t-child"]
+            self.assertEqual(store.read("supervisor.json", {})["findings"]["agent:t-child:dead"]["status"], "open")
+            store.write("answers.json", {item["id"]: {"choice": "approve", "at": store.iso(later + timedelta(hours=1))}})
+            supervisor.run(live=True, now=later + timedelta(hours=2))
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_a_muted_deferred_relaunch_comes_back_when_the_mute_ends(self):
+        worker = self._deferred()
+        supervisor.mute("agent:t-child:dead", 72, now=NOW)
+        supervisor.run(live=True, now=NOW + timedelta(hours=60))
+        later = NOW + timedelta(hours=80)
+        worker(10, later)
+        supervisor.run(live=True, now=later)
+        self.assertEqual(len(relay.load_outbox()), 1)
 
     def test_a_deferred_relaunch_of_a_stopped_thread_is_never_sent(self):
         worker = self._deferred()

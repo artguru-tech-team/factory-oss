@@ -1316,11 +1316,12 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
 
 
 def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: str, today) -> None:
-    """The product's one "waiting PRs" item (#78): updated in place, closed when nothing waits or the release is
-    paused or held. prs None = GitHub was not read. The caller holds store.lock() and saves state."""
+    """The product's one "waiting PRs" item (#78): closed when nothing waits or the release is paused, held or not
+    live. A changed PR list files it again under a new id, so an answer given on the older list is refused.
+    prs None = GitHub was not read. The caller holds store.lock() and saves state."""
     prod = state["products"][name]
     paused = state.get("paused") or {}
-    halted = bool(paused.get(name) or paused.get("*") or name in (state.get("holds") or {}))
+    halted = bool(prod.get("mode") != "live" or paused.get(name) or paused.get("*") or name in (state.get("holds") or {}))
     if prs is None and not halted:
         return
     stale = []
@@ -1373,9 +1374,11 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
     nums = ", ".join(f"#{pr['number']}" for _, _, pr in stale)  # in the labels: the relayed answer carries one
     options = [["wait", f"Keep them all waiting for the next release window: {nums}"],
                ["hold", f"Hold some: add the no-release label to the PRs my note names (no note: all of {nums})"]]
-    if mine:
+    if mine and mine["options"] != options:  # never rewrite the options under the owner: "hold" means the listed PRs
+        store.close_item(mine["id"])
+    if mine and mine["options"] == options:
         box = store.inbox()  # close_item rewrote it
-        next(it for it in box["items"] if it["id"] == mine["id"]).update(title=title, context=context, options=options)
+        next(it for it in box["items"] if it["id"] == mine["id"]).update(title=title, context=context)
         store.write("inbox.json", box)
     else:
         store.insert_ask_item(
@@ -1416,8 +1419,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         today_stored = state.get("verdicts", {}).get(today_tunis, {}).get(name)
         if today_stored and (today_stored.get("relayed") is True or today_stored.get("queue_relayed")):
             computed_verdicts[name] = today_stored
-            if not dry and prod_cfg.get("mode") == "live":
-                waiting[name] = (None, today_stored)  # a pause or hold set since the relay still closes the item
+            if not dry:
+                waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
             continue
 
         if name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
@@ -1481,7 +1484,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
 
         mode = prod_cfg.get("mode")
         thread = prod_cfg.get("thread")
-        if not dry and mode == "live":
+        if not dry:
             waiting[name] = (prs if read_ok else None, v)
         if not dry and mode == "live" and thread:
             if v.get("ship"):
