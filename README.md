@@ -813,7 +813,7 @@ Cron runs on server time (CET/CEST); in summer the 07:30 run is 06:30 Tunis.
 
 ### Commands
 
-- `factory release plan [--only P] [--dry-run]` — evaluate unreleased PRs and compute verdicts (`ship-all`, `cherry-pick`, `solo-red`, `wait`). In live mode, relays actionable plans to product release threads.
+- `factory release plan [--only P] [--dry-run]` — evaluate unreleased PRs and compute verdicts (`ship-all`, `cherry-pick`, `solo-red`, `wait`). In live mode, relays actionable plans to product release threads. Pull requests that waited more than 3 working days in a live product share one inbox item per product (since when, why, links), updated in place while unanswered, closed when nothing waits, and never open while the product is paused or on hold. Its `hold` answer applies the `no-release` label to the pull requests the note names, or to all listed.
 - `factory release status [product] [--json]` — print release pause state, active holds, today's verdict, mode, journal, project, and lastStarted. Returns `{"paused": bool, "hold": {...}|null, "verdict": {"verdict": str, "ship": [...], "held": [...], "reasons": [...], "score": str, "baseSha": str|null}|null, "mode": "shadow"|"live"|null, "journal": [...], "project": str|null, "lastStarted": {...}|null}`.
 - `factory release record <product> started|shipped|rolled-back|rollback-failed|held [--pr N ...] [--sha S] [--note TEXT]` — record a release lifecycle event. `rolled-back` sets a 24-hour hold; `rollback-failed` pauses the product.
 - `factory release check <product> [--json]` — run health and signal checks for a product. Exits 0 on success, 3 on check failure, 1 on bad config.
