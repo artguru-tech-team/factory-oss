@@ -509,13 +509,16 @@ def _nudged_at(f, rec, outbox, now):
 
 
 def _retrying(f, rec, outbox, now):
-    """A nudge to this quiet project is still queued and one before it never arrived, since the project last moved."""
+    """A nudge to this quiet project is still queued and the newest one before it never arrived, since the project last moved."""
     sent = [(m, at) for m in outbox if (m.get("id") == rec.get("msgId") or f.get("thread") and m.get("kind") == "autopilot"
-            and m.get("thread") == f["thread"]) and (at := _ts(m.get("at"))) and not _moved(_ts(f.get("touched")), at)]
-    return any(m.get("state") in ("queued", "sending") and _arrived(m, at, now) for m, at in sent) \
-        and bool(rec.get("lost") or any(not _arrived(m, at, now) for m, at in sent))
+            and m.get("thread") == f["thread"]) and m.get("lastError") != UNDONE
+            and (at := _ts(m.get("at"))) and not _moved(_ts(f.get("touched")), at)]
+    done = [_arrived(m, at, now) for m, at in sorted(sent, key=lambda x: x[1])
+            if not (m.get("state") in ("queued", "sending") and _arrived(m, at, now))]
+    return len(done) < len(sent) and (not done[-1] if done else bool(rec.get("lost")))
 
 
+UNDONE = "the owner undid the nudge"  # a dropped message: the owner's choice, not a lost delivery
 LOST = "the last nudge did not arrive"
 RESENT = "the last nudge did not arrive; a new one is queued"
 LOST_TWICE = "The last 2 nudges never reached its session."
@@ -4858,7 +4861,7 @@ def undo(kind, target, now=None):
                 _put_back(st, f"redate:{target}", e.get("before"))
             store.write(PM_REL, st)
         if kind == "nudge":
-            out["dropped"] = relay.drop(claim.get("msgId"), "the owner undid the nudge")
+            out["dropped"] = relay.drop(claim.get("msgId"), UNDONE)
             if out["dropped"]:  # it never reached the session: nothing to wait for
                 with store.lock():
                     st = state()

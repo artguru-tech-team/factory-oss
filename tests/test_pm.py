@@ -5757,6 +5757,16 @@ class Chores(Base):
         self.assertEqual(seen[0], [])  # the first nudge may still arrive
         self.assertTrue(all(len(day) == 1 and day[0] in ("sweep:quiet", "stalled:nudge:hush") for day in seen[2:]), seen)
 
+    def test_the_newest_finished_nudge_says_whether_the_last_one_arrived(self):
+        self.quiet()
+        def outbox(*msgs):
+            store.write("relay.json", [{"id": f"m{i}", "kind": "autopilot", "thread": "t-hush", "state": state, "lastError": err,
+                                        "at": store.iso(NOW - timedelta(hours=h))} for i, (h, state, err) in enumerate(msgs)])
+            return [(d["key"], d["rows"][0]["note"]) for d in pm.overview(NOW)["decisions"]]
+        self.assertEqual(outbox((60, "stale", "expired"), (1, "queued", None)), [("sweep:quiet", pm.RESENT)])
+        self.assertEqual(outbox((60, "stale", "expired"), (30, "delivered", None), (1, "queued", None)), [])  # a later one arrived
+        self.assertEqual(outbox((60, "stale", pm.UNDONE), (1, "queued", None)), [])  # the owner dropped it: nothing was lost
+
     def test_a_dead_nudge_the_relay_pruned_is_sent_again_when_the_session_is_back(self):  # S1
         self.quiet()
         self.go()
