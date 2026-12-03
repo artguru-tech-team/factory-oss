@@ -1007,6 +1007,11 @@ def open_asks(prefix):
             if isinstance(it, dict) and str(it.get("level_key", "")).startswith(prefix) and not _answer(it, answers)}
 
 
+def ask_live(key, now):
+    """True while the newest ask under key still waits on the owner, or is approved and not used yet."""
+    return _ask_state(*_newest(key), now) in ("waiting", "approved")
+
+
 def log_skip(action, target, why, product=None, project=None, now=None):
     """Record a skipped autonomous action (level 'off') in the event log, once per target per day."""
     validate_action(action)

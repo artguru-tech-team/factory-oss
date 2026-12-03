@@ -210,8 +210,8 @@ def check_agents(ctx):
                     t_proj_prod = {p["id"]: p.get("product") for p in t_projects}
                 except Exception:
                     t_products, t_projects, t_links, t_own, t_proj_prod = {}, [], {}, {}, {}
-                # a deferred relaunch stays watched past 48 h, until it is sent or the owner hears of it
-                deferred = {s for s, r in state()["findings"].items() if r.get("status") == "open" and r.get("deferred_since")}
+                # past 48 h a thread stays watched while its relaunch is deferred or its ask is live, muted or not
+                held = {s: r for s, r in state()["findings"].items() if r.get("status") in ("open", "muted")}
                 relaunches = {}  # base title -> creation times of its "(relaunch)" threads
                 for v in every.values():
                     title = (v.get("title") or "").strip()
@@ -228,8 +228,12 @@ def check_agents(ctx):
                     created_dt = t3.ts(t.get("created"))
                     if created_dt and any(c and c > created_dt for c in relaunches.get((t.get("title") or "").strip(), [])):
                         continue  # relaunched already: a "(relaunch)" of this title created after this thread
-                    if not created_dt or ((now - created_dt) > timedelta(hours=48) and f"agent:{tid}:dead" not in deferred):
+                    if not created_dt:
                         continue
+                    if (now - created_dt) > timedelta(hours=48):
+                        rec = held.get(f"agent:{tid}:dead")
+                        if not rec or not (rec.get("deferred_since") or levels.ask_live(f"relaunch-agent:{tid}", now)):
+                            continue
                     mark = pm.thread_record(pm_st, tid) if pm_st else None
                     if mark and mark.get("via") != SENDER and pm.held_from_auto(mark, now):
                         continue  # somebody stopped or relaunched it (the supervisor's own relaunch stays quiet in _decide)
@@ -1199,8 +1203,11 @@ def run(live=None, now=None, ctx=None):
                 if rec["status"] == "resolved":
                     evs.append(("finding.opened", sig, f["severity"], f["action"].get("project")))
                 rec["opened_at"] = iso  # a new episode: an agent asked in an earlier one does not count
+                if rec["status"] == "muted" and rec.get("deferred_since"):
+                    rec["deferred_since"] = iso  # the relaunch is still owed: keep the thread watched
+                else:
+                    rec.pop("deferred_since", None)
                 rec["status"] = "open"
-                rec.pop("deferred_since", None)
                 rec.pop("fails", None)  # a reopened finding starts with a clean failure count
             rec.update(last_seen=iso, severity=f["severity"], title=f["title"], evidence=f["evidence"], check=f["check"], action=f["action"])
             row = {"signature": sig, "severity": f["severity"], "status": rec["status"], "action": f["action"]["kind"]}

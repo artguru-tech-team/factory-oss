@@ -40,6 +40,10 @@ OWN_ASK = re.compile(
 NOT_WAITING = re.compile(r"(don't|do not|doesn't|no) need (a |an |any )?\w* ?from you|nothing\b[^.?!\n;:]{0,60}?\b(waits|is waiting) on you\b|"
                          r"nothing (to do|needed) (for|from) you", re.I)
 INBOX_ID = re.compile(r"\b[ad]\d{1,5}\b")
+# "Your answer on d12 is applied" acknowledges an earlier answer: those words alone ask nothing (#7). Only these
+# wordings count: "your answer on d12 is missing" is a question.
+_REF = r"your (?:answer|decision|call) (?:on|to) [ad]\d{1,5}\b"
+ACK = re.compile(rf"\b(?:(?:applied|recorded) {_REF}|{_REF} (?:is|was|has been) (?:now )?(?:applied|recorded)\b)", re.I)
 MIN_IDLE = 10 * 60  # give the owner time to answer in the session before the question goes to the inbox
 ACTIVE = ("running", "starting", "queued", "waiting")
 MAX_AGE = 7 * 86400
@@ -155,7 +159,9 @@ def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     if not (dt := t3.ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
         return "asked less than 10 minutes ago", None, None
     tail = text[-600:]
-    if not tail or not ASKS.search(tail) or NOT_WAITING.search(tail):
+    rest = ACK.sub("", tail)
+    asks = ASKS.search(tail) and (rest == tail or ASKS.search(rest) or OWN_ASK.search(rest))
+    if not asks or NOT_WAITING.search(tail):
         return "does not end on a question", None, None
     if OTHER_SESSION.search(tail) and not OWN_ASK.search(tail):
         return "reports on other sessions, asks nothing", None, None

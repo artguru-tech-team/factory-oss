@@ -2052,6 +2052,9 @@ def proto_add(a):
             raise FactoryError(f"{pid} belongs to project {proto['project']}: move it with "
                                f"`factory proto link {pid} --project {a.project}`")
         proto["project"] = proto.get("project") or a.project or None
+        if a.no_project and proto["project"]:
+            raise FactoryError(f"{pid} belongs to project {proto['project']}: unlink it with "
+                               f"`factory proto link {pid} --no-project`")
         if a.project:
             proto.pop("no_project", None)
         if a.no_project:
