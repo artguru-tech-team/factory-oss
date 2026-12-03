@@ -118,11 +118,11 @@ def _accounts_from_cfg(cfg, strict=True):
 
 
 def _caps(cfg, strict):
-    """{(kind, id): (config key, raw cap)} for every product and worker account budget in a full config object."""
+    """{(kind, id): raw cap} for every product and worker account budget in a full config object."""
     b = cfg.get("budget") if isinstance(cfg, dict) else None
-    out = {("product", k): (f"budget.{k}.monthly", v.get("monthly"))
+    out = {("product", k): v.get("monthly")
            for k, v in (b.items() if isinstance(b, dict) else ()) if k != "accounts" and isinstance(v, dict)}
-    out.update({("account", k): (f"budget.accounts.{k}", v) for k, v in _accounts_from_cfg(cfg, strict).items()})
+    out.update({("account", k): v for k, v in _accounts_from_cfg(cfg, strict).items()})
     return out
 
 
@@ -131,9 +131,9 @@ def refuse_loosening(old_cfg, new_cfg, by="cli"):
     if by == "owner":
         return
     old_caps, new_caps = _caps(old_cfg, strict=False), _caps(new_cfg, strict=True)
-    for (kind, name), (_, raw) in sorted(old_caps.items()):
+    for (kind, name), raw in sorted(old_caps.items()):
         old_lim = _positive_usd(raw)
-        new_lim = _positive_usd(new_caps.get((kind, name), (None, None))[1])
+        new_lim = _positive_usd(new_caps.get((kind, name)))
         if old_lim is None:
             continue
         if new_lim is None:
