@@ -1768,7 +1768,26 @@ class RelayTest(unittest.TestCase):
                 ob = relay.load_outbox()
                 next(x for x in ob if x["id"] == reroute["id"])["state"] = "failed"
                 relay._save_outbox(ob)
-            self.assertEqual([f["signature"] for f in supervisor.check_relay(ctx)], [f"relay:{first['id']}:undelivered"])
+            (f,) = supervisor.check_relay(ctx)
+            self.assertEqual(f["signature"], f"relay:{first['id']}:undelivered")
+            self.assertIn("answer the item again", f["evidence"])  # no retry is left: promise none
+            with store.lock():  # skipped as the dispatcher's own, and the dispatcher has changed since
+                ob = relay.load_outbox()
+                x = next(x for x in ob if x["id"] == first["id"])
+                saved = {k: x.pop(k) for k in ("reroutedAt", "rerouteId")}
+                x["rerouteSkipped"] = "dispatcher target"
+                relay._save_outbox(ob)
+            self.assertIn("answer the item again", supervisor.check_relay(ctx)[0]["evidence"])
+            current = store.read("answers.json", {})
+            store.write("answers.json", {item["id"]: {"choice": "a", "note": "again", "at": store.iso(t0 + timedelta(seconds=1))}})
+            self.assertEqual(supervisor.check_relay(ctx), [])  # answered again: the old failure says nothing
+            store.write("answers.json", current)
+            with store.lock():
+                ob = relay.load_outbox()
+                x = next(x for x in ob if x["id"] == first["id"])
+                x.pop("rerouteSkipped")
+                x.update(saved)
+                relay._save_outbox(ob)
             with store.lock():
                 ob = relay.load_outbox()
                 next(x for x in ob if x["id"] == reroute["id"])["state"] = "queued"
@@ -1878,21 +1897,56 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(code, 200)
         self.assertEqual(relay.load_outbox(), [])
 
-        # Unclassified non-handle sender stays undelivered (never routed to an agent) and surfaces in check_relay
+        # A sender from outside this repo (a cron script's) is no gate of ours: its note goes to the project's agent
         unk = store.add_ask_item("ds", "action", "Unknown gate", "Why", "ctx",
-                                 [["ok", "OK"]], None, "why", "future-gate", None)
+                                 [["ok", "OK"]], None, "why", "jobmiss", None)
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), \
              mock.patch("factory.relay.trigger_delivery_async"):
             code, _ = serve.save_answers({unk["id"]: {"choice": "ok", "note": "please check"}})
             self.assertEqual(code, 200)
         ob = relay.load_outbox()
         self.assertEqual(len(ob), 1)
-        self.assertEqual(ob[0]["state"], "undelivered")
-        self.assertIsNone(ob[0]["thread"])
-        self.assertIn("unclassified", ob[0]["lastError"])
+        self.assertEqual((ob[0]["state"], ob[0]["thread"]), ("queued", "t-auto"))
+        self.assertIn("please check", ob[0]["text"])
+
+        # nobody is there to take it: the card shows the owner's own words, no internal ids
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
+            serve.save_answers({unk["id"]: {"choice": "ok", "note": "do it yourself"}})
         from factory import supervisor
-        findings = supervisor.check_relay({})
-        self.assertTrue(any(unk["id"] in f["title"] for f in findings))
+        f = next(f for f in supervisor.check_relay({}) if "Unknown gate" in f["title"])
+        self.assertEqual(f["title"], "Your answer reached no agent: Unknown gate")
+        self.assertIn('You answered "OK" and wrote: "do it yourself".', f["evidence"])
+        self.assertNotIn("outbox", f["evidence"])
+        # it waits longer than the 7 days other entries are kept, and an entry of an older version has a bare text
+        with store.lock():
+            ob = relay.load_outbox()
+            next(x for x in ob if relay._waits_for_agent(x)).update(
+                undeliveredAt="2020-01-01T00:00:00Z", text="old text without a reason")
+            relay._save_outbox(ob)
+        self.assertTrue(any(relay._waits_for_agent(x) for x in relay.load_outbox()))
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):  # an agent is there again: it goes out once, by itself
+            relay.retry_threadless()
+            relay.retry_threadless()
+        again = [x for x in relay.load_outbox() if x.get("itemId") == unk["id"] and x["state"] == "queued"]
+        self.assertEqual([x["thread"] for x in again], ["t-auto"])
+        self.assertIn("do it yourself", again[0]["text"])
+        self.assertIn("project ds's live autopilot thread", again[0]["text"])
+        self.assertIn(f"The answer dates from {again[0]['at']}", again[0]["text"])
+        self.assertIn("gives no approval for a merge, deploy, spend or customer message", again[0]["text"])
+        self.assertEqual([f for f in supervisor.check_relay({}) if "Unknown gate" in f["title"]], [])
+
+        # the item is resolved while its answer waits: the entry ends as stale and is never sent
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
+            serve.save_answers({unk["id"]: {"choice": "ok", "note": "third"}})
+        with store.lock():
+            box = store.inbox()
+            box["items"] = [x for x in box["items"] if x["id"] != unk["id"]]
+            store.write("inbox.json", box)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.retry_threadless()
+        self.assertEqual({x["state"] for x in relay.load_outbox() if x.get("itemId") == unk["id"]}, {"stale"})
 
         # Safety disclaimer included when a threadless note IS routed
         note_item = store.add_ask_item("ds", "action", "Memo", "Why", "ctx",

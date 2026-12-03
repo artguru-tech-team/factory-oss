@@ -86,11 +86,11 @@ def save_answers(patch):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if it.get("thread"):
-                relay_queue.append((it, v["choice"], note, now, None, None, None))
+                relay_queue.append((it, v["choice"], note, now, None, None))
             elif note.strip():
-                action, target_thread, route_reason, last_err = routes.get(k) or relay.threadless_route(it)
+                action, target_thread, route_reason = routes.get(k) or relay.threadless_route(it)
                 if action != "skip":
-                    relay_queue.append((it, v["choice"], note, now, target_thread, route_reason, last_err))
+                    relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
             else:
                 close_threadless.append(k)
         store.write("answers.json", data)
@@ -101,10 +101,10 @@ def save_answers(patch):
                 sys.stderr.write(f"relay close failed: {e}\n")
         enqueued_any = False
         if relay_queue:
-            for it, choice, note, at, target_thread, route_reason, last_err in relay_queue:
+            for it, choice, note, at, target_thread, route_reason in relay_queue:
                 try:
                     entry = relay.enqueue(it, choice, note, at, thread=target_thread,
-                                          route_reason=route_reason, last_error=last_err)
+                                          route_reason=route_reason)
                     if not isinstance(entry, dict) or entry.get("state") == "queued":
                         enqueued_any = True
                 except Exception as e:

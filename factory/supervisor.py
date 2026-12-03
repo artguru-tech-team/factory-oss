@@ -657,16 +657,21 @@ def check_relay(ctx):
         is_answer = it.get("kind") not in relay.MESSAGE_KINDS
         item_id = relay._extract_item_id(it) if is_answer else None
         open_item = open_items.get(item_id) if item_id else None
-        if not is_disp and not open_item:
-            continue
+        if not is_disp and not (open_item and relay._is_current_answer(it, open_items, answers)):
+            continue  # the item is closed, or the owner answered it again since
         proj = (open_item or {}).get("project") or config.get("supervisor.project")
         err = it.get("lastError") or "run ended without starting"
         if is_disp:
             title = f"dispatcher failed to open for {it.get('id')}"
             ev = f"dispatcher thread {tid} failed without starting: {err}"
         else:
-            title = f"answer {item_id} undelivered"
-            ev = f"outbox {it.get('id')} could not be delivered or rerouted: {err}"
+            ans = answers.get(item_id) or {}
+            label = next((o[1] for o in open_item.get("options") or [] if o[0] == ans.get("choice")), ans.get("choice") or "")
+            title = f"Your answer reached no agent: {open_item.get('title')}"[:120]
+            ev = (f'You answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
+                  + (". It is saved and goes out by itself once an agent is there" if relay._waits_for_agent(it)
+                     else ". It is saved, but the delivery failed: answer the item again, with a note, to send it")
+                  + f". Now: {err}.")
         act = {"kind": "escalate", **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
