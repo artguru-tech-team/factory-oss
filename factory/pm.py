@@ -2060,7 +2060,7 @@ def _check_budget(kind, target, now, by="owner", spent_map=None, spend_result=No
                     raise BudgetReached(msg)
                 warns.append(f"{msg} (allowed for owner)")
             elif acct_chk:
-                msg = f"{account} reached its monthly budget: pick another account or raise it with factory budget set"
+                msg = f"{account} has used its monthly budget. Pick another account, raise it with `factory budget set` or wait for next month."
                 if (account_by or by) != "owner":
                     raise BudgetReached(msg)
                 warns.append(f"{msg} (allowed for owner; at {round(acct_chk['pct'])}% of {budget.fmt_usd(acct_chk['monthlyUsd'])} USD)")
@@ -3668,6 +3668,14 @@ def _fmt_dur(delta):
     return f"{days}d {rh}h" if rh else f"{days}d"
 
 
+def _quota_until(stamp):
+    """" until 3 Dec 14:32 UTC" for a quota reset stamp, "" without one."""
+    if not (at := _ts(stamp)):
+        return ""
+    at = at.astimezone(timezone.utc)
+    return f" until {_day(at)} {at:%H:%M} UTC"
+
+
 def _account_summary(acct):
     """Best-family summary of a quota.board account for Control's Relaunch picker and route hints."""
     drv = quota._driver(acct)
@@ -3679,9 +3687,9 @@ def _account_summary(acct):
     status = "unverified" if raw_st == "unknown" else raw_st
     why = ""
     if status == "out":
-        why = "Out of quota" + (f" (until {pick_cell['resetsAt']})" if pick_cell.get("resetsAt") else "")
+        why = "Out of quota" + _quota_until(pick_cell.get("resetsAt"))
     elif status == "unverified":
-        why = f"Unverified reading (stale >{int(quota.STALE_AFTER.total_seconds() // 3600)}h)"
+        why = f"Quota not checked for over {int(quota.STALE_AFTER.total_seconds() // 3600)} hours"
     return {
         "id": acct["id"],
         "name": acct.get("name") or acct["id"],
@@ -3691,6 +3699,7 @@ def _account_summary(acct):
         "status": status,
         "resetsAt": pick_cell.get("resetsAt"),
         "why": why,
+        "budgetWhy": "",
         "privateOk": acct["id"] != quota.FREE_ID,
         "families": fams,
     }
@@ -3704,6 +3713,9 @@ def _control_accounts(now, spend=None):
     except Exception:
         return [], {}, None
     summaries = [_account_summary(a) for a in bd.get("accounts") or []]
+    for a in summaries:
+        if a["id"] in (over or {}):
+            a["budgetWhy"] = "Over its monthly budget"
     pick, hint = (bd.get("route") or {}).get("pick"), None
     if pick and any(a["status"] in ("ok", "low", "free") for a in summaries):
         hint = f"{pick['label']}{f' ({pick['left']:g}% left)' if pick.get('left') is not None else ' (free)'}"
@@ -3930,6 +3942,13 @@ def _empty_reasons(now, st, pol, rows, snap, status, open_items, inbox_threads, 
     return reasons
 
 
+def _ap_flags(ap_entry):
+    return {
+        "autopilotPaused": False if ap_entry is None else not ap_entry.get("enabled", True),
+        "autopilotEnrolled": ap_entry is not None,
+    }
+
+
 def control_view(now=None, prs=None, events=None, session_to_thread=None):
     """Everything the Agents > Control view needs: counts, why-empty reasons, agent rows, fill queue, accounts."""
     now = now or datetime.now(timezone.utc)
@@ -4027,7 +4046,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
 
         rec_acct = None
         if eff_state in ("stalled", "quota", "stopped"):
-            open_accts = [a for a in accounts if a["id"] != acct_id and a["status"] in ("ok", "low", "free")]
+            open_accts = [a for a in accounts if a["id"] != acct_id and a["status"] in ("ok", "low", "free") and not a["budgetWhy"]]
             open_accts.sort(key=lambda a: -(a["left"] if a["left"] is not None else -1))
             rec_acct = open_accts[0]["id"] if open_accts else None
 
@@ -4058,12 +4077,14 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
             "silentFor": _fmt_dur(timedelta(minutes=silent_min)),
             "lastOutput": last_out or "",
             "pr": _pr_badge_for_project(proj, products, prs),
-            "autopilotPaused": (not ap_entry.get("enabled", True)) if ap_entry else False,
+            **_ap_flags(ap_entry),
             "recommendedAccountId": rec_acct,
             "relaunchBlocked": relaunch_blk["why"] if relaunch_blk else None,
             "messageBlocked": msg_blk["why"] if msg_blk else None,
             "marked": {k: mark.get(k) for k in ("act", "at", "by")} if mark else None,
             "stopHolds": _works_on(tid, r.get("task"), ap_projects),  # the project a stop keeps free of new agents for STOP_HOLD
+            "relaunchRefused": bool(mark and mark.get("act") == RELAUNCHED and _thread_refusal(mark, RELAUNCHED, "owner", now)),
+            "stopPauses": [p for p, e in ap_projects.items() if e.get("thread") == tid and e.get("enabled")],
         })
 
     # Include pending dispatches not yet in T3 rows as "starting"
@@ -4096,7 +4117,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
                 "silentFor": "just now",
                 "lastOutput": "Dispatched; waiting for thread to start.",
                 "pr": _pr_badge_for_project(proj, products, prs),
-                "autopilotPaused": (not ap_entry.get("enabled", True)) if ap_entry else False,
+                **_ap_flags(ap_entry),
                 "recommendedAccountId": None,
             })
 
@@ -4121,7 +4142,8 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
                                      products, projects_by_id, accounts, hint, spend)
     ctrl_levels = {aid: levels.resolve(aid)["level"] for aid in ("send-agent", "relaunch-agent", "prototype-ask")}
     return {**head, "error": None, "counts": counts, "emptyReasons": empty_reasons,
-            "agents": agents, "queue": queue_items, "accounts": accounts, "levels": ctrl_levels}
+            "agents": agents, "queue": queue_items, "accounts": accounts, "levels": ctrl_levels,
+            "levelNames": {aid: levels.ACTION_BY_ID[aid]["name"] for aid in ctrl_levels}}
 
 
 def _thread_project_scope(tid, row, title="", products=None, projects=None):
@@ -4229,7 +4251,7 @@ def _pick_relaunch_account(account, family=None, private=False, now=None):
             raise FactoryError(f"account {aid!r} has no {family!r} family")
         if cell.get("status") == "out":
             raise FactoryError(f"account {aid!r} ({family}) is out of quota"
-                               + (f" until {cell['resetsAt']}" if cell.get("resetsAt") else ""))
+                               + _quota_until(cell.get("resetsAt")))
         if cell.get("status") == "unknown":
             raise FactoryError(f"account {aid!r} ({family}) quota is unverified (stale reading >6h)")
         return acct, family

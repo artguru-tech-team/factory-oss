@@ -582,8 +582,8 @@ def warn_message(product, pct, monthly_usd):
 
 
 def cap_message(product):
-    """100% dispatch cap error: '<product> reached its monthly budget: raise it with factory budget set'."""
-    return f"{product} reached its monthly budget: raise it with factory budget set"
+    """100% dispatch cap error: what happened and what the owner can do."""
+    return f"{product} has used its monthly budget. Raise it with `factory budget set` or wait for next month."
 
 
 def accounts_cap_message():

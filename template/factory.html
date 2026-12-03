@@ -2347,6 +2347,161 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
   #costDrawer.cl-dw .dw-body{padding:14px 16px 32px}
   #costDrawer.cl-dw .dw-grid{grid-template-columns:1fr}
 }
+/* --- Agents > Control View --- */
+.ctrl-wrap{display:grid;gap:14px;margin-top:14px;min-width:0}
+.ctrl-wrap .box{margin-top:0;margin-bottom:0}
+.ctrl-wrap .banner{margin:0;padding:11px 14px;border-radius:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ctrl-banner-main{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1 1 260px}
+.ctrl-banner-title{color:var(--paper);font-weight:510}
+.ctrl-banner-sub{color:var(--mist);font-size:12.5px;margin-top:2px;overflow-wrap:anywhere}
+.ctrl-banner-sub code{font:12px var(--mono);background:var(--wash);padding:2px 6px;border-radius:4px;color:var(--paper);border:1px solid var(--line)}
+.ctrl-banner-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ctrl-wrap .btn.sm{height:26px;padding:0 9px;font-size:12px}
+.ctrl-wrap .btn.xs{height:24px;padding:0 8px;font-size:11.5px}
+.ctrl-wrap .btn.rec-btn,.badge.ctrl-rec{background:rgba(228,242,34,.12);border:1px solid rgba(228,242,34,.45);color:var(--lime);font-weight:510}
+.ctrl-wrap .btn.rec-btn:hover:not(:disabled){background:rgba(228,242,34,.2);border-color:var(--lime);color:var(--lime)}
+.ctrl-wrap .btn.active{background:var(--wash);border-color:var(--mist);color:var(--paper)}
+.ctrl-strip-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.ctrl-strip-head h2{font-size:13px;color:var(--mist);display:flex;gap:8px;align-items:center;margin:0}
+.ctrl-strip-head h2 .ct{font:400 12px var(--mono);color:var(--fog)}
+.ctrl-strip-head .right{margin-left:auto;font:12px var(--mono);color:var(--fog)}
+.ctrl-strip-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ctrl-stat-tile{background:var(--obsidian);border:1px solid var(--graphite);border-radius:9px;padding:10px 12px;min-width:0;display:flex;flex-direction:column;gap:4px}
+.ctrl-stat-tile.warn{border-color:rgba(242,153,74,.45);background:rgba(242,153,74,.04)}
+.ctrl-stat-tile.alert{border-color:rgba(235,87,87,.45);background:rgba(235,87,87,.04)}
+.ctrl-stat-lbl{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--fog)}
+.ctrl-stat-val{font-size:22px;font-weight:510;color:var(--paper);line-height:1.15;letter-spacing:-.02em}
+.ctrl-stat-val small{font:400 13px var(--mono);color:var(--fog);margin-left:4px}
+.ctrl-stat-sub{font-size:11.5px;color:var(--ash);overflow-wrap:anywhere}
+.ctrl-cap-bar{height:4px;border-radius:2px;background:var(--graphite);margin-top:4px;overflow:hidden;display:flex;gap:1px}
+.ctrl-cap-bar i{display:block;height:100%;background:var(--green);border-radius:2px}
+.ctrl-cap-bar i.starting{background:var(--teal)}
+.ctrl-slot-reasons{margin-top:12px;padding-top:11px;border-top:.5px solid var(--graphite)}
+.ctrl-slot-reasons-h{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--fog);margin-bottom:8px;flex-wrap:wrap}
+.ctrl-slot-reasons-h b{color:var(--paper);font-weight:510}
+.ctrl-reason-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:6px}
+.ctrl-reason-item{display:flex;align-items:flex-start;gap:8px;padding:7px 10px;border-radius:7px;background:var(--wash2);border:1px solid var(--line);font-size:12px;line-height:1.4;min-width:0}
+.ctrl-reason-item .proj{font-family:var(--mono);color:var(--paper);font-weight:500;white-space:nowrap}
+.ctrl-reason-item .why{color:var(--mist);min-width:0;overflow-wrap:anywhere}
+@media(max-width:860px){.ctrl-strip-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:440px){.ctrl-reason-list{grid-template-columns:1fr}}
+.ctrl-bar{display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap}
+.ctrl-group{display:flex;align-items:center;gap:8px}
+.ctrl-lbl{font-size:12px;color:var(--fog);white-space:nowrap}
+.ctrl-stepper{display:inline-flex;align-items:center;border:1px solid var(--graphite);border-radius:6px;background:var(--obsidian);overflow:hidden;height:30px}
+.ctrl-stepper button{width:28px;height:100%;border:0;background:none;color:var(--mist);cursor:pointer;display:grid;place-items:center;font-size:14px}
+.ctrl-stepper button:hover:not(:disabled){background:var(--wash);color:var(--paper)}
+.ctrl-stepper button:disabled{opacity:.35;cursor:not-allowed}
+.ctrl-stepper .val{min-width:34px;text-align:center;font:510 13px var(--mono);color:var(--paper);padding:0 4px;border-left:1px solid var(--graphite);border-right:1px solid var(--graphite);line-height:28px}
+.ctrl-meta{font:12px var(--mono);color:var(--fog)}
+.ctrl-right{margin-left:auto;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+@media(max-width:720px){.ctrl-right{margin-left:0;width:100%}.ctrl-right .btn.primary{flex:1}}
+.ctrl-table-box{padding:0;overflow-x:auto}
+.ctrl-filter-pills{display:flex;gap:4px;flex-wrap:wrap}
+.ctrl-fchip{height:24px;padding:0 9px;border-radius:9999px;border:1px solid transparent;background:var(--wash);color:var(--fog);font-size:12px;cursor:pointer;display:inline-flex;align-items:center;gap:5px;white-space:nowrap}
+.ctrl-fchip:hover{color:var(--mist);background:rgba(255,255,255,.08)}
+.ctrl-fchip[aria-pressed=true]{background:var(--paper);color:var(--void);font-weight:510}
+.ctrl-fchip .n{font:11px var(--mono);opacity:.75}
+.tbl.ctrl-tbl{font-size:12.5px}
+.tbl.ctrl-tbl th{font-size:11.5px;padding:8px 8px}
+.tbl.ctrl-tbl td{padding:10px 8px}
+.tbl.ctrl-tbl .c-proj{min-width:98px}
+.tbl.ctrl-tbl .c-task{min-width:130px}
+.tbl.ctrl-tbl .c-acct{min-width:96px}
+.tbl.ctrl-tbl .c-state,.tbl.ctrl-tbl .c-for,.tbl.ctrl-tbl .c-pr{white-space:nowrap}
+.tbl.ctrl-tbl .c-out{min-width:120px;max-width:250px}
+.tbl.ctrl-tbl .c-acts{width:170px;text-align:right}
+.tbl.ctrl-tbl tr.row-stalled td{background:rgba(242,153,74,.03)}
+.tbl.ctrl-tbl tr.row-quota td{background:rgba(235,87,87,.03)}
+.tbl.ctrl-tbl tr.row-stopped td:not(.c-acts){opacity:.55}  /* its Relaunch stays at full strength */
+.tbl.ctrl-tbl tr:hover td{background:var(--wash2)}
+.tbl.ctrl-tbl tr.row-stalled:hover td{background:rgba(242,153,74,.055)}
+.c-proj .nm{color:var(--paper);font-weight:510;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.c-proj .repo{font:11.5px var(--mono);color:var(--ash);margin-top:2px;overflow-wrap:anywhere}
+.c-task .ttl{color:var(--bone);line-height:1.35;overflow-wrap:anywhere}
+.c-task .meta{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px}
+.c-acct .acct{color:var(--paper);font-size:12.5px}
+.c-acct .mdl{font:11.5px var(--mono);color:var(--fog);margin-top:2px;overflow-wrap:anywhere}
+.c-state .st-line{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--paper);white-space:nowrap}
+.c-state .sub{font:11px var(--mono);color:var(--orange);margin-top:3px}
+.c-for{font:12px var(--mono);color:var(--mist)}
+.ctrl-out-txt{font-size:12px;color:var(--fog);line-height:1.4;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+.ctrl-out-txt.expanded{display:block}
+.ctrl-row-acts{display:flex;justify-content:flex-end;gap:5px;flex-wrap:wrap}
+.badge.ctrl-unit{color:var(--mist);background:rgba(99,102,241,.14);border:1px solid rgba(99,102,241,.28)}
+.badge.ctrl-proto{color:#c9b4fb;background:rgba(139,92,246,.16);border:1px solid rgba(139,92,246,.32)}
+.badge.ctrl-fix{color:#8fdca2;background:rgba(39,166,68,.12);border:1px solid rgba(39,166,68,.3)}
+.badge.ctrl-stalled{color:var(--orange);background:rgba(242,153,74,.14);border:1px solid rgba(242,153,74,.35)}
+.badge.ctrl-paused{color:var(--orange);background:rgba(242,153,74,.1);border:1px solid rgba(242,153,74,.28)}
+.badge.ctrl-quota{color:#f3a3a3;background:rgba(235,87,87,.14);border:1px solid rgba(235,87,87,.35)}
+.badge.ctrl-pr{font-family:var(--mono);color:var(--mist);background:var(--wash2);border:1px solid var(--graphite)}
+.badge.ctrl-pr.fail{color:#f3a3a3;border-color:rgba(235,87,87,.35)}
+.badge.ctrl-pr.ok{color:#8fdca2;border-color:rgba(39,166,68,.3)}
+.ctrl-steer-tr td{padding:0!important;background:var(--obsidian)!important;border-bottom:.5px solid var(--graphite)}
+.ctrl-steer-panel{padding:12px 14px 14px;border-top:.5px dashed var(--smoke)}
+.ctrl-steer-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:12.5px;color:var(--paper);font-weight:510}
+.ctrl-steer-chips{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.ctrl-steer-chip{height:24px;padding:0 9px;border-radius:999px;border:1px solid var(--line);background:var(--carbon);color:var(--mist);font-size:11.5px;cursor:pointer}
+.ctrl-steer-chip:hover{border-color:var(--smoke);color:var(--paper);background:var(--wash)}
+.ctrl-steer-form{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.ctrl-steer-form textarea{flex:1 1 260px;min-height:54px;padding:8px 10px;border-radius:6px;border:1px solid var(--graphite);background:var(--carbon);color:var(--paper);font-size:13px;resize:vertical}
+.ctrl-steer-form textarea:focus{outline:none;border-color:var(--mist)}
+@media(max-width:1020px){
+  .ctrl-table-box{overflow:visible}
+  .tbl.ctrl-tbl,.tbl.ctrl-tbl tbody,.tbl.ctrl-tbl tr,.tbl.ctrl-tbl td{display:block;width:100%;max-width:100%}
+  .tbl.ctrl-tbl thead{display:none}
+  .tbl.ctrl-tbl tbody{padding:8px}
+  .tbl.ctrl-tbl tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;padding:12px;margin:0 0 8px;border:1px solid var(--graphite);border-radius:10px;background:var(--obsidian)}
+  .tbl.ctrl-tbl tr:last-child{margin-bottom:0}
+  .tbl.ctrl-tbl tr.row-stalled{border-color:rgba(242,153,74,.45)}
+  .tbl.ctrl-tbl tr.row-quota{border-color:rgba(235,87,87,.45)}
+  .tbl.ctrl-tbl tr.row-stalled td,.tbl.ctrl-tbl tr.row-quota td,.tbl.ctrl-tbl tr:hover td,.tbl.ctrl-tbl tr.row-stalled:hover td{background:transparent}
+  .tbl.ctrl-tbl td{border:0;padding:0;min-width:0}
+  .tbl.ctrl-tbl td.c-proj{grid-column:1;grid-row:1}
+  .tbl.ctrl-tbl td.c-state{grid-column:2;grid-row:1;justify-self:end;text-align:right}
+  .tbl.ctrl-tbl td.c-task{grid-column:1/-1;grid-row:2}
+  .tbl.ctrl-tbl td.c-acct{grid-column:1;grid-row:3}
+  .tbl.ctrl-tbl td.c-for{grid-column:2;grid-row:3;justify-self:end;align-self:center}
+  .tbl.ctrl-tbl td.c-out{grid-column:1/-1;grid-row:4;max-width:none}
+  .tbl.ctrl-tbl td.c-pr{grid-column:1/-1;grid-row:5}
+  .tbl.ctrl-tbl td.c-acts{grid-column:1/-1;grid-row:6;padding-top:8px;border-top:.5px solid var(--graphite);text-align:left;width:auto}
+  .ctrl-row-acts{justify-content:flex-start}
+  .tbl.ctrl-tbl tr.ctrl-steer-tr{display:block;padding:0;margin:-4px 0 8px;border-radius:10px}
+  .ctrl-steer-form textarea{flex:1 1 100%}
+}
+.ctrl-q-list{display:grid;gap:8px;margin-top:10px}
+.ctrl-q-row{display:grid;grid-template-columns:28px minmax(0,1.1fr) minmax(0,1.4fr) auto;gap:10px 14px;align-items:center;padding:10px 12px;border-radius:9px;background:var(--obsidian);border:1px solid var(--graphite)}
+.ctrl-q-row.skipped{opacity:.48}
+.ctrl-q-idx{font:510 12px var(--mono);color:var(--ash);text-align:center}
+.ctrl-q-proj .nm{color:var(--paper);font-weight:510;font-size:13px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.ctrl-q-proj .sub{font:11.5px var(--mono);color:var(--ash);margin-top:2px;overflow-wrap:anywhere}
+.ctrl-q-brief{font-size:12.5px;color:var(--mist);min-width:0;overflow-wrap:anywhere}
+.ctrl-q-brief .route{font:11.5px var(--mono);color:var(--fog);margin-top:2px}
+.ctrl-q-acts{display:flex;gap:4px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+@media(max-width:860px){.ctrl-q-row{grid-template-columns:24px minmax(0,1fr);gap:6px 10px}.ctrl-q-brief{grid-column:1/-1}.ctrl-q-acts{grid-column:1/-1;justify-content:flex-start;padding-top:6px;border-top:.5px solid var(--graphite)}}
+dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
+.ctrl-modal-h{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.ctrl-modal-brief{background:var(--obsidian);border:1px solid var(--graphite);border-radius:8px;padding:9px 11px;font-size:12px;color:var(--mist);margin:10px 0 14px;line-height:1.45;overflow-wrap:anywhere}
+.ctrl-modal-brief b{color:var(--paper);font-weight:510}
+.ctrl-acct-list{display:grid;gap:6px;margin-bottom:14px}
+.ctrl-acct-opt{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border-radius:8px;background:var(--obsidian);border:1px solid var(--graphite);cursor:pointer;text-align:left;width:100%;color:var(--mist)}
+.ctrl-acct-opt:hover:not(.disabled){background:var(--wash);border-color:var(--smoke)}
+.ctrl-acct-opt.selected{border-color:var(--paper);background:var(--wash)}
+.ctrl-acct-opt.disabled{opacity:.48;cursor:not-allowed;background:var(--wash2)}
+.ctrl-acct-radio{width:14px;height:14px;border-radius:50%;border:1.5px solid var(--fog);margin-top:3px;flex:none;display:grid;place-items:center}
+.ctrl-acct-opt.selected .ctrl-acct-radio{border-color:var(--lime)}
+.ctrl-acct-opt.selected .ctrl-acct-radio::after{content:"";width:6px;height:6px;border-radius:50%;background:var(--lime)}
+.ctrl-acct-main{flex:1;min-width:0}
+.ctrl-acct-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ctrl-acct-name{color:var(--paper);font-size:13px;font-weight:510}
+.ctrl-acct-q{font:11.5px var(--mono);color:var(--green)}
+.ctrl-acct-q.low{color:var(--orange)}
+.ctrl-acct-q.out,.ctrl-acct-q.unverified{color:var(--red)}
+.ctrl-acct-q.free{color:var(--fog)}
+.ctrl-acct-why{font-size:11.5px;color:var(--fog);margin-top:2px}
+.ctrl-modal-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:10px;border-top:.5px solid var(--graphite)}
+.badge[data-ctrl-lvl-block]{white-space:normal;height:auto;max-width:100%;overflow-wrap:anywhere;text-align:left}  /* a budget reason is a sentence */
+/* --- End Agents > Control View --- */
 </style>
 </head>
 <body>
@@ -2428,6 +2583,7 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
   <div class="dw-body" id="costDwBody" tabindex="-1"><div class="dw-slide" id="costDwSlide"></div></div>
 </dialog>
 <dialog class="ff-dlg" id="ffDlg" aria-labelledby="ffNewT"></dialog>
+<dialog class="ff-dlg ctrl-dlg" id="ctrlRelaunchDlg" aria-labelledby="ctrlRelaunchTitle"></dialog>
 <div class="scrim" id="scrim"></div>
 <aside class="dq-panel" id="panel" inert aria-label="PR details"></aside>
 <div class="toast" id="toast" style="display:none"></div>
@@ -6081,6 +6237,657 @@ function viewSupervisorTab(){
   const vps=`<h2>VPS${asOf} ${measuredLbl("df & /proc/meminfo on host")}</h2><div class="box">${row("Disk /",v.disk_pct,th.disk_warn,th.disk_crit)}${row("Memory",v.mem_pct,th.mem_warn,101)}<div class="fog" style="font-size:12px;margin-top:6px">Services, TLS, backups and worktrees arrive with the infra agent.</div></div>`;
   return banner+head+caught+svJobsTables(sv)+health+vps;
 }
+
+/* --- Agents > Control View --- */
+let ctrlLoaded=false, ctrlLoading=false, ctrlBusy=false, ctrlSeq=0, ctrlErr=null;
+let ctrlFilter="all", ctrlOpenSteerId=null, ctrlSteerDrafts={}, ctrlExpandedOut=new Set();
+let ctrlRelaunchId=null, ctrlRelaunchAcctId=null, ctrlRelaunchTrigger=null, ctrlRelaunchErr="";
+const ctrlOnView=()=>route.view==="control";
+const ctrlRender=()=>{if(ctrlOnView())render();};
+const ctrlSkeleton=()=>`<div class="skel-box" role="status" aria-label="Loading agent control"><div class="skel-bar" style="height:18px;width:45%"></div><div class="skel-bar" style="height:64px;margin-top:14px"></div></div>`;
+
+function ctrlStateMeta(s,a){
+  switch(s){
+    case "stopped": return {dot:"d-done",label:a?.marked?.by==="pm"?"Stopped by the PM":"Stopped by you",tip:a?.stopHolds?"Only your Relaunch starts it again. The project gets no new agent for 24 hours after the stop.":"Only your Relaunch starts it again."};
+    case "running": return {dot:"d-running",label:"Working",tip:"Thread is actively running a turn."};
+    case "starting": return {dot:"d-starting",label:"Starting",tip:"Dispatched to T3; waiting for thread to start."};
+    case "waiting": return {dot:"d-waiting",label:"Waiting on you",tip:"Thread is waiting on an open Inbox answer."};
+    case "stalled": return {dot:"d-stalled",label:"Stalled",tip:"Active thread silent for 2h+ with no running child workers."};
+    case "quota": return {dot:"d-quota",label:"Quota blocked",tip:"Last turn hit an account quota limit."};
+    case "done": return {dot:"d-done",label:"Idle",tip:"Last turn finished; ready for a nudge or stop."};
+    case "failed": return {dot:"d-failed",label:"Failed",tip:"Last turn exited with an error."};
+    default: return {dot:"d-done",label:"Unknown",tip:"T3 gives no state for this thread."};
+  }
+}
+
+function ctrlAcctElig(acct, agent){
+  if(!acct)return {ok:false,why:"Unknown account"};
+  if(acct.status==="out")return {ok:false,why:acct.why||("Out of quota"+(acct.resetsAt?" (until "+qbWhen(acct.resetsAt)+")":""))};
+  if(acct.status==="unverified")return {ok:false,why:acct.why||"Quota not checked for over 6 hours"};
+  if(acct.status==="free"&&agent&&agent.privateRepo)return {ok:false,why:"Private repository — free tier is public-only"};
+  return {ok:true,why:""};
+}
+
+function ctrlBestAcct(c, agent){
+  const accts=Array.isArray(c?.accounts)?c.accounts:[];
+  if(agent?.recommendedAccountId){
+    const rec=accts.find(a=>a.id===agent.recommendedAccountId&&!a.budgetWhy&&ctrlAcctElig(a,agent).ok);
+    if(rec)return rec;
+  }
+  const elig=accts.filter(a=>a.id!==agent?.accountId&&!a.budgetWhy&&ctrlAcctElig(a,agent).ok);
+  elig.sort((a,b)=>(b.left??-1)-(a.left??-1));
+  return elig[0]||null;
+}
+
+function ctrlRecomputeCounts(c){
+  if(!c||!Array.isArray(c.agents))return;
+  const working=c.agents.filter(a=>a.state==="running"||a.state==="starting").length;
+  const waiting=c.agents.filter(a=>a.state==="waiting").length;
+  const stalled=c.agents.filter(a=>a.state==="stalled").length;
+  const idle=c.agents.filter(a=>a.state==="done").length;
+  const quota=c.agents.filter(a=>a.state==="quota").length;
+  const bt=Number(c.busyTarget??c.counts?.busyTarget??0);
+  c.counts={working,busyTarget:bt,waiting,stalled,idle,quota,freeSlots:Math.max(0,bt-working)};
+}
+
+function loadControlFromServer(){
+  ctrlLoaded=true; if(ctrlBusy)return;
+  const seq=++ctrlSeq; ctrlLoading=!DATA.control; ctrlErr=null; ctrlRender();
+  fetch("api/control"+Q)
+    .then(r=>r.json().catch(()=>({})).then(b=>({ok:r.ok,status:r.status,b})))
+    .then(({ok,status,b})=>{
+      if(seq!==ctrlSeq)return;
+      ctrlLoading=false;
+      if(ok&&b&&typeof b==="object"&&("counts" in b)){DATA.control=b;ctrlErr=null;}
+      else if(!ok){ctrlErr=(b&&b.error)||("HTTP "+status);}
+      ctrlRender();
+    })
+    .catch(e=>{
+      if(seq!==ctrlSeq)return;
+      ctrlLoading=false;
+      if(!DATA.control)ctrlErr=(e&&e.message)||"Network error";
+      ctrlRender();
+    });
+}
+
+const ctrlErrText=(e,fallback)=>e?.name==="TimeoutError"?"No answer after 15 s. It may still have been sent: check the row before retrying.":e?.message||fallback;
+
+function ctrlPost(url, body, onSuccess){
+  if(ctrlBusy)return Promise.resolve(false);
+  ctrlBusy=true;
+  const seq=++ctrlSeq;
+  render();
+  const payload=url.startsWith("api/control")?{...body,by:"owner"}:body;
+  return fetch(url+Q,{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(payload),
+    signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined
+  })
+    .then(r=>r.json().catch(()=>({})).then(b=>({ok:r.ok,status:r.status,b})))
+    .then(({ok,status,b})=>{
+      if(seq!==ctrlSeq){ctrlBusy=false;return false;}
+      ctrlBusy=false;
+      if(!ok){
+        const fix=(b&&b.fix)?". Fix: "+b.fix:"";
+        throw new Error(((b&&b.error)||("HTTP "+status))+fix);
+      }
+      if(onSuccess)onSuccess(b);
+      if(b&&b.warning)toast(b.warning,false,"warn");  // the click passed a budget cap: it outlives the success toast
+      if(b&&typeof b==="object"&&("counts" in b)){
+        DATA.control=b;
+        ctrlErr=null;
+        render();
+      }else{
+        render();
+        loadControlFromServer();
+      }
+      return true;
+    })
+    .catch(err=>{
+      if(seq!==ctrlSeq){ctrlBusy=false;return false;}
+      ctrlBusy=false;
+      const msg=ctrlErrText(err,"Request failed");
+      const inDlg=Boolean(document.getElementById("ctrlRelaunchDlg")?.open);
+      if(inDlg)ctrlRelaunchErr=msg;  // the toast would sit under the modal's top layer: show it in the dialog
+      render();
+      if(!inDlg)toast(msg,false,true);
+      return false;
+    });
+}
+
+function ctrlSendOneQueue(q){
+  if(!q||ctrlBusy)return;
+  ctrlBusy=true;
+  const seq=++ctrlSeq;
+  render();
+  const kind=q.kind, target=q.target||q.project;
+  fetch("api/pm"+Q,{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({action:"send-agent",kind,target,dry:true}),
+    signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined
+  })
+    .then(r=>r.json().catch(()=>({})).then(b=>({ok:r.ok,status:r.status,b})))
+    .then(({ok,status,b})=>{
+      if(!ok){
+        const fix=(b&&b.fix)?". Fix: "+b.fix:"";
+        throw new Error(((b&&b.error)||("HTTP "+status))+fix);
+      }
+      return fetch("api/pm"+Q,{
+        method:"POST",
+        headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action:"send-agent",kind,target,text:b.text}),
+        signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined
+      }).then(r2=>r2.json().catch(()=>({})).then(b2=>({ok:r2.ok,status:r2.status,b:b2})));
+    })
+    .then(({ok,status,b})=>{
+      if(seq!==ctrlSeq){ctrlBusy=false;return;}
+      ctrlBusy=false;
+      if(!ok){
+        const fix=(b&&b.fix)?". Fix: "+b.fix:"";
+        throw new Error(((b&&b.error)||("HTTP "+status))+fix);
+      }
+      const c=DATA.control;
+      if(c&&Array.isArray(c.queue)){
+        c.queue=c.queue.filter(x=>(x.key||x.target||x.project)!==(q.key||q.target||q.project));
+      }
+      toast(b.warning||`Dispatched ${q.project} (${kind})`,false,b.warning?"warn":false);
+      render();
+      loadControlFromServer();
+    })
+    .catch(err=>{
+      if(seq!==ctrlSeq){ctrlBusy=false;return;}
+      ctrlBusy=false;
+      render();
+      toast(ctrlErrText(err,"Dispatch failed"),false,true);
+    });
+}
+
+function ctrlOpenRelaunch(agentId, triggerEl, preselectAcctId=null){
+  const c=DATA.control;
+  const agent=c&&Array.isArray(c.agents)?c.agents.find(a=>a.id===agentId):null;
+  if(!agent)return;
+  ctrlRelaunchId=agentId;
+  ctrlRelaunchTrigger=triggerEl||null;
+  const accts=Array.isArray(c.accounts)?c.accounts:[];
+  if(preselectAcctId&&accts.some(a=>a.id===preselectAcctId&&ctrlAcctElig(a,agent).ok)){
+    ctrlRelaunchAcctId=preselectAcctId;
+  }else{
+    const rec=ctrlBestAcct(c,agent);
+    ctrlRelaunchAcctId=rec?rec.id:null;
+  }
+  syncCtrlRelaunchDlg();
+}
+
+function ctrlCloseRelaunch(restoreFocus=true){
+  ctrlRelaunchErr="";
+  ctrlRelaunchId=null;
+  ctrlRelaunchAcctId=null;
+  const dlg=document.getElementById("ctrlRelaunchDlg");
+  if(dlg&&dlg.open)dlg.close();
+  if(restoreFocus&&ctrlRelaunchTrigger&&document.contains(ctrlRelaunchTrigger)){
+    ctrlRelaunchTrigger.focus();
+  }
+  ctrlRelaunchTrigger=null;
+}
+
+function syncCtrlRelaunchDlg(){
+  const dlg=document.getElementById("ctrlRelaunchDlg");
+  if(!dlg)return;
+  if(!ctrlRelaunchId||!ctrlOnView()){
+    if(dlg.open)dlg.close();
+    return;
+  }
+  const c=DATA.control;
+  const agent=c&&Array.isArray(c.agents)?c.agents.find(a=>a.id===ctrlRelaunchId):null;
+  if(!agent){ctrlCloseRelaunch(false);return;}
+  const accts=Array.isArray(c.accounts)?c.accounts:[];
+  const rec=ctrlBestAcct(c,agent);
+  const capRemaining=Math.max(0,(c.dailyCap??0)-(c.usedToday??0));
+  const capNote=capRemaining<=0?" · Owner relaunch bypasses the daily cap":"";
+  const briefTxt=agent.brief||agent.task||agent.id;
+  const focused=dlg.contains(document.activeElement)?document.activeElement.dataset.acct:null;
+
+  dlg.innerHTML=`
+    <div class="ctrl-modal-h">
+      <h2 id="ctrlRelaunchTitle">Relaunch with same brief</h2>
+      <button class="icon-btn" type="button" data-ctrl-act="close-modal" aria-label="Close">✕</button>
+    </div>
+    <p class="fog" style="margin:0;font-size:12.5px">Pick a worker account and model for <b style="color:var(--paper)">${esc(agent.project||agent.id)}</b> (currently on ${esc(agent.accountLabel||"unknown")}${agent.model?" · "+esc(agent.model):""})${esc(capNote)}.</p>
+    <div class="ctrl-modal-brief" ${Tf("Task and brief sent with this relaunch.")}><b>Task:</b> ${esc(briefTxt)}</div>
+    <div class="ctrl-acct-list" role="radiogroup" aria-label="Available accounts and models">
+      ${accts.length?accts.map(acct=>{
+        const elig=ctrlAcctElig(acct,agent);
+        const sel=ctrlRelaunchAcctId===acct.id&&elig.ok;
+        const isRec=rec&&rec.id===acct.id;
+        let qText="", qCls="";
+        if(acct.status==="out"){qText="0% left";qCls="out";}
+        else if(acct.status==="unverified"){qText="Unverified";qCls="unverified";}
+        else if(acct.status==="free"){qText="No meter · free";qCls="free";}
+        else{
+          const rst=acct.resets||(acct.resetsAt?"resets "+qbWhen(acct.resetsAt):"");
+          qText=(acct.left!=null?acct.left+"% left":"Available")+(rst?" · "+rst:"");
+          qCls=acct.status==="low"?"low":"";
+        }
+        const mdlLabel=acct.model||acct.family||acct.driver||"";
+        return `<button type="button" class="ctrl-acct-opt ${elig.ok?"":"disabled"} ${sel?"selected":""}" data-ctrl-act="pick-acct" data-acct="${esc(acct.id)}" ${elig.ok?"":"disabled"} role="radio" aria-checked="${sel}" ${T(elig.ok?"Select "+acct.name+" for relaunch.":elig.why)}>
+          <span class="ctrl-acct-radio" aria-hidden="true"></span>
+          <span class="ctrl-acct-main">
+            <span class="ctrl-acct-top">
+              <span class="ctrl-acct-name">${esc(acct.name)}${mdlLabel?` · <span class="mono" style="font-weight:400;color:var(--mist)">${esc(mdlLabel)}</span>`:""}${isRec?` <span class="badge ctrl-rec" style="margin-left:4px">Recommended</span>`:""}</span>
+              <span class="ctrl-acct-q ${qCls}" ${T("Remaining quota for this account.")}>${esc(qText)}</span>
+            </span>
+            ${!elig.ok?`<div class="ctrl-acct-why">${esc(elig.why)}</div>`:acct.budgetWhy?`<div class="ctrl-acct-why">${esc(acct.budgetWhy)}. You can still pick it.</div>`:""}
+          </span>
+        </button>`;
+      }).join(""):`<div class="fog" style="font-size:12.5px">No quota accounts available.</div>`}
+    </div>
+    ${ctrlRelaunchErr?`<div class="ctrl-acct-why" role="alert" data-ctrl-relaunch-err>${esc(ctrlRelaunchErr)}</div>`:""}
+    <div class="ctrl-modal-foot">
+      <button class="btn" type="button" data-ctrl-act="close-modal">Cancel</button>
+      <button class="btn primary" type="button" data-ctrl-act="confirm-relaunch" ${ctrlRelaunchAcctId&&!ctrlBusy?"":"disabled"}>Relaunch on selected</button>
+    </div>`;
+  if(!dlg.open)dlg.showModal();
+  if(focused)dlg.querySelector(`[data-acct="${CSS.escape(focused)}"]`)?.focus();  // the rebuild dropped it
+}
+
+function viewControl(){
+  if(ctrlLoading)return ctrlSkeleton();
+  const c=DATA.control;
+  if(!c){
+    return `<div class="ctrl-wrap"><div class="banner stop" role="alert">
+      <div class="ctrl-banner-main">
+        <span class="dot d-failed" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Could not load Agents &gt; Control</div>
+          <div class="ctrl-banner-sub" ${Tf("Error returned when loading control snapshot.")}>${esc(ctrlErr||"Control snapshot is unavailable.")}</div>
+        </div>
+      </div>
+      <div class="ctrl-banner-acts">
+        <button class="btn sm primary" type="button" data-ctrl-act="retry">Retry</button>
+      </div>
+    </div></div>`;
+  }
+
+  const agents=Array.isArray(c.agents)?c.agents:[];
+  const queue=Array.isArray(c.queue)?c.queue:[];
+  const accounts=Array.isArray(c.accounts)?c.accounts:[];
+  const emptyReasons=Array.isArray(c.emptyReasons)?c.emptyReasons:[];
+  const counts=c.counts||{};
+
+  const busyTarget=Number(c.busyTarget??counts.busyTarget??0);
+  const dailyCap=Number(c.dailyCap??0);
+  const usedToday=Number(c.usedToday??0);
+  const working=Number(counts.working??agents.filter(a=>a.state==="running"||a.state==="starting").length);
+  const waiting=Number(counts.waiting??agents.filter(a=>a.state==="waiting").length);
+  const stalled=Number(counts.stalled??agents.filter(a=>a.state==="stalled").length);
+  const idle=Number(counts.idle??agents.filter(a=>a.state==="done").length);
+  const quotaCnt=Number(counts.quota??agents.filter(a=>a.state==="quota").length);
+  const freeSlots=Number(counts.freeSlots??Math.max(0,busyTarget-working));
+  const capRemaining=Math.max(0,dailyCap-usedToday);
+
+  const dispOnline=c.dispatcherOnline!==false;
+  const errMsg=c.error||ctrlErr||null;
+  const mut=dispOnline&&!errMsg;
+  const disReason=!dispOnline?"Dispatcher is offline (run factory config set assign.dispatcher <thread>)":errMsg?"T3 database unreadable":"";
+
+  let banners="";
+  if(!dispOnline){
+    banners+=`<div class="banner stop" role="alert">
+      <div class="ctrl-banner-main">
+        <span class="dot d-failed" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Dispatcher offline</div>
+          <div class="ctrl-banner-sub"><code>assign.dispatcher</code> is not open in T3. Stop, Relaunch, Message, and Fill now are disabled until restored. Fix: <code>factory config set assign.dispatcher &lt;thread&gt;</code></div>
+        </div>
+      </div>
+      <div class="ctrl-banner-acts">
+        <button class="btn sm" type="button" data-ctrl-act="copy-fix">Copy fix command</button>
+      </div>
+    </div>`;
+  }
+  if(errMsg){
+    banners+=`<div class="banner stop" role="alert">
+      <div class="ctrl-banner-main">
+        <span class="dot d-failed" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Could not read T3 sessions</div>
+          <div class="ctrl-banner-sub" ${Tf("Error reported while reading T3 state.db.")}>${esc(errMsg)} — nothing is sent while T3 is unreadable.</div>
+        </div>
+      </div>
+      <div class="ctrl-banner-acts">
+        <button class="btn sm primary" type="button" data-ctrl-act="retry" ${ctrlBusy?"disabled":""}>Retry</button>
+      </div>
+    </div>`;
+  }
+  if(c.pausedAll){
+    banners+=`<div class="banner stop" role="status">
+      <div class="ctrl-banner-main">
+        <span class="dot d-quota" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">All factory agents paused</div>
+          <div class="ctrl-banner-sub">Autopilot nudges and Fill dispatches are halted. Running sessions can still be stopped or steered individually.</div>
+        </div>
+      </div>
+      <div class="ctrl-banner-acts">
+        <button class="btn sm" type="button" data-ctrl-act="toggle-pause-all" ${!mut||ctrlBusy?"disabled":""} ${T(mut?"Resume autopilot nudges and Fill dispatches.":disReason)}>Resume all</button>
+      </div>
+    </div>`;
+  }
+  const lv=c.levels||{};
+  const lvBlocked=Object.entries(lv).filter(([,v])=>v==="ask"||v==="off").map(([k,v])=>`${c.levelNames?.[k]||k}: ${v==="ask"?"Ask first":"Off"}`);
+  if(!errMsg&&lvBlocked.length){
+    banners+=`<div class="banner warn" role="status" data-ctrl-levels-banner>
+      <div class="ctrl-banner-main">
+        <span class="dot d-waiting" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Some automatic actions need your approval or are off</div>
+          <div class="ctrl-banner-sub">${esc(lvBlocked.join(" · "))}. Automatic and command-line sends wait for approval, or do not run. Buttons on this page still send.</div>
+        </div>
+      </div>
+      <div class="ctrl-banner-acts">
+        <a class="btn sm" href="#/all/settings/policies/levels">Action levels</a>
+      </div>
+    </div>`;
+  }
+  const budgetBlocks=[...new Set([...(c.queue||[]).filter(q=>q.levelVerdict==="budget").map(q=>q.levelBlocked),
+    ...(c.agents||[]).flatMap(a=>[a.relaunchBlocked,a.messageBlocked]).filter(w=>/monthly budget/.test(w||""))])];
+  if(!errMsg&&budgetBlocks.length){
+    banners+=`<div class="banner warn" role="status" data-ctrl-budget-banner>
+      <div class="ctrl-banner-main">
+        <span class="dot d-quota" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Monthly budget reached</div>
+          <div class="ctrl-banner-sub">${esc(budgetBlocks.map(w=>w.replace(/\.?$/,".")).join(" "))} Automatic and command-line sends wait. Buttons on this page still send, and warn you.</div>
+        </div>
+      </div>
+    </div>`;
+  }
+  const outAccts=accounts.filter(a=>a.status==="out");
+  const unvAccts=accounts.filter(a=>a.status==="unverified");
+  if(!errMsg&&(outAccts.length||unvAccts.length)){
+    const parts=[];
+    if(outAccts.length)parts.push(`${outAccts.length} out of quota (${outAccts.map(a=>a.name).join(", ")})`);
+    if(unvAccts.length)parts.push(`${unvAccts.length} unverified (${unvAccts.map(a=>a.name).join(", ")})`);
+    banners+=`<div class="banner warn" role="status">
+      <div class="ctrl-banner-main">
+        <span class="dot d-quota" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Account quota constraints active</div>
+          <div class="ctrl-banner-sub" ${Tf("Accounts currently out of quota or unverified in the Relaunch picker.")}>${esc(parts.join(" · "))}. You cannot relaunch on these. The other accounts still work.</div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  // what Fill now can do: the strip and the controls bar both say it
+  const activeQueueCount=queue.filter(q=>!q.skipped).length;
+  const fillCount=Math.min(freeSlots,capRemaining,activeQueueCount);
+  const fillDisabled=!mut||ctrlBusy||Boolean(c.pausedAll)||fillCount===0;
+  let fillTip="Send queued agents into free slots";
+  if(!dispOnline)fillTip="Dispatcher offline";
+  else if(errMsg)fillTip="T3 unreadable";
+  else if(c.pausedAll)fillTip="Resume all automation first";
+  else if(freeSlots===0)fillTip="All busy target slots are full";
+  else if(capRemaining===0)fillTip="Daily cap reached";
+  else if(activeQueueCount===0)fillTip="No active items in fill queue";
+
+  // 1. Live office strip
+  const segCount=Math.min(working,busyTarget||working);
+  const startingSegs=agents.filter(a=>a.state==="starting").length;
+  let capSegs="";
+  for(let i=0;i<segCount;i++){
+    const w=busyTarget?Math.min(100,100/busyTarget):0;
+    const isStart=i>=segCount-startingSegs;
+    capSegs+=`<i class="${isStart?"starting":""}" style="width:${w}%"></i>`;
+  }
+  const emptyReasonsHtml=(freeSlots>0||emptyReasons.length)?`
+    <div class="ctrl-slot-reasons">
+      <div class="ctrl-slot-reasons-h">
+        <span><b ${Tf("Unoccupied slots below your busy target.")}>Why ${freeSlots} free slot${freeSlots===1?" is":"s are"} empty</b></span>
+        <span class="mono ash" ${Tf("Working slots vs open slots compared against busy target.")}>${working} working · ${freeSlots} open of target ${busyTarget}</span>
+      </div>
+      <div class="ctrl-reason-list">
+        ${(emptyReasons.length?emptyReasons:[{project:"free capacity",kind:"ready",why:`${freeSlots} slot${freeSlots===1?"":"s"} ready. ${fillDisabled&&!ctrlBusy?"Fill now is off: "+fillTip+".":"Click Fill now or reorder the queue below."}`}]).map(r=>`
+          <div class="ctrl-reason-item" data-ctrl-reason="${esc(r.kind||"")}">
+            <span class="proj" ${Tf("Project or global condition behind this empty slot.")}>${esc(r.project)}</span>
+            <span class="why" ${Tf("Measured reason from pm.fill and T3 thread state.")}>${esc(r.why)}</span>
+          </div>
+        `).join("")}
+      </div>
+    </div>`:"";
+
+  const stripHtml=`<section class="box" aria-label="Live agent strip">
+    <div class="ctrl-strip-head">
+      <h2>Live office status</h2>
+      ${measuredLbl("T3 thread DB & pm.json")}
+      <span class="right" ${Tf("Configured concurrent busy target and daily automatic PM launch cap.")}>Target ${num(busyTarget,"Concurrent working agents target (auto.busy).")} · Cap ${num(usedToday,"Automatic PM agent launches used today.")}/${num(dailyCap,"Daily automatic PM launch cap (auto.cap).")} today</span>
+    </div>
+    <div class="ctrl-strip-grid">
+      <div class="ctrl-stat-tile ${working===0&&busyTarget>0?"warn":""}">
+        <div class="ctrl-stat-lbl"><span class="dot ${working>0?"d-running":"d-done"}"></span>Working</div>
+        <div class="ctrl-stat-val">${num(working,"Working threads or pending dispatches right now.")}<small ${Tf("Target concurrent working agents (auto.busy).")}>of ${busyTarget}</small></div>
+        <div class="ctrl-cap-bar" aria-hidden="true">${capSegs}</div>
+      </div>
+      <div class="ctrl-stat-tile">
+        <div class="ctrl-stat-lbl"><span class="dot d-waiting"></span>Waiting on you</div>
+        <div class="ctrl-stat-val">${num(waiting,"Threads paused waiting for an Inbox answer.")}</div>
+        <div class="ctrl-stat-sub" ${Tf("Number of threads blocked on open Inbox questions.")}>${waiting?`${waiting} thread${waiting===1?"":"s"} paused on Inbox`:"No open questions"}</div>
+      </div>
+      <div class="ctrl-stat-tile ${stalled>0?"warn":""}">
+        <div class="ctrl-stat-lbl" ${Tf("Threshold after which a silent active thread without child workers is marked stalled.")}><span class="dot d-stalled"></span>Stalled (2h+)</div>
+        <div class="ctrl-stat-val">${num(stalled,"Active threads silent for 2 hours or more with no running child workers.")}</div>
+        <div class="ctrl-stat-sub" ${Tf("Whether any active thread has been silent for 2 hours or more.")}>${stalled?"Silent 2h+ — relaunch recommended":"All active runs speaking"}</div>
+      </div>
+      <div class="ctrl-stat-tile">
+        <div class="ctrl-stat-lbl"><span class="dot d-done"></span>Idle</div>
+        <div class="ctrl-stat-val">${num(idle,"Finished threads sitting idle and ready for a nudge or stop.")}</div>
+        <div class="ctrl-stat-sub">${idle?"Last turn done, ready for nudge":"No idle sessions"}</div>
+      </div>
+    </div>
+    ${emptyReasonsHtml}
+  </section>`;
+
+  // 2. Factory controls bar
+  const controlsHtml=`<section class="box" aria-label="Factory controls">
+    <div class="ctrl-bar">
+      <div class="ctrl-group">
+        <span class="ctrl-lbl">Busy target</span>
+        <div class="ctrl-stepper">
+          <button type="button" data-ctrl-act="busy-dec" ${busyTarget<=0||!mut||ctrlBusy?"disabled":""} aria-label="Decrease busy target" ${T(mut?"Decrease concurrent working target.":"Actions disabled: "+disReason)}>−</button>
+          <span class="val" id="ctrlBusyTargetVal" ${Tf("Configured concurrent working agents target (auto.busy, 0–30).")}>${busyTarget}</span>
+          <button type="button" data-ctrl-act="busy-inc" ${busyTarget>=30||!mut||ctrlBusy?"disabled":""} aria-label="Increase busy target" ${T(mut?"Increase concurrent working target.":"Actions disabled: "+disReason)}>+</button>
+        </div>
+      </div>
+      <div class="ctrl-group">
+        <span class="ctrl-lbl">Daily cap</span>
+        <div class="ctrl-stepper">
+          <button type="button" data-ctrl-act="cap-dec" ${dailyCap<=0||!mut||ctrlBusy?"disabled":""} aria-label="Decrease daily cap" ${T(mut?"Decrease daily PM launch cap.":"Actions disabled: "+disReason)}>−</button>
+          <span class="val" id="ctrlDailyCapVal" ${Tf("Daily automatic PM launch cap (auto.cap, 0–30).")}>${dailyCap}</span>
+          <button type="button" data-ctrl-act="cap-inc" ${dailyCap>=30||!mut||ctrlBusy?"disabled":""} aria-label="Increase daily cap" ${T(mut?"Increase daily PM launch cap.":"Actions disabled: "+disReason)}>+</button>
+        </div>
+        <span class="ctrl-meta" ${Tf("PM launches used today out of the daily cap.")}>${usedToday}/${dailyCap} used</span>
+      </div>
+      <div class="ctrl-right">
+        <button class="btn" type="button" data-ctrl-act="toggle-pause-all" ${!mut||ctrlBusy?"disabled":""} ${T(mut?(c.pausedAll?"Resume autopilot nudges and Fill dispatches.":"Pause autopilot nudges and Fill dispatches without stopping running threads."):disReason)}>${c.pausedAll?"Resume all":"Pause all agents"}</button>
+        <button class="btn primary" type="button" data-ctrl-act="fill-now" ${fillDisabled?"disabled":""} ${T(fillTip)}>Fill now${fillCount>0&&!fillDisabled?` (${fillCount})`:""}</button>
+      </div>
+    </div>
+  </section>`;
+
+  // 3. Agent sessions table
+  const fCounts={
+    all:agents.length,
+    running:agents.filter(a=>a.state==="running"||a.state==="starting").length,
+    waiting:agents.filter(a=>a.state==="waiting").length,
+    stalled:agents.filter(a=>a.state==="stalled").length,
+    done:agents.filter(a=>a.state==="done").length,
+    quota:agents.filter(a=>a.state==="quota").length
+  };
+  const filtered=agents.filter(a=>{
+    if(ctrlFilter==="all")return true;
+    if(ctrlFilter==="running")return a.state==="running"||a.state==="starting";
+    return a.state===ctrlFilter;
+  });
+
+  const filterHtml=`<div class="toolbar">
+    <div class="ctrl-filter-pills" role="group" aria-label="Filter agents by state">
+      ${[
+        ["all","All",fCounts.all],
+        ["running","Working",fCounts.running],
+        ["waiting","Waiting on you",fCounts.waiting],
+        ["stalled","Stalled",fCounts.stalled],
+        ["done","Idle",fCounts.done],
+        ...(fCounts.quota?[["quota","Quota blocked",fCounts.quota]]:[])
+      ].map(([k,lbl,n])=>`<button class="ctrl-fchip" type="button" data-ctrl-filter="${k}" aria-pressed="${ctrlFilter===k}" ${T(`Filter agent table to ${lbl} (${n}).`)}>${lbl}<span class="n">${n}</span></button>`).join("")}
+    </div>
+    <span class="tbar-right" ${Tf("Filtered threads shown out of total active/recent agent threads.")}>${filtered.length} of ${agents.length} threads</span>
+  </div>`;
+
+  const rowsHtml=filtered.length?filtered.map(a=>{
+    const sm=ctrlStateMeta(a.state,a);
+    const isStalled=a.state==="stalled";
+    const isQuota=a.state==="quota";
+    const isStopped=a.state==="stopped";
+    const recAcct=(isStalled||isQuota||isStopped)&&!a.relaunchRefused?ctrlBestAcct(c,a):null;
+    const stopAsked=a.marked?.act==="stopped";
+    const stopPauses=Array.isArray(a.stopPauses)?a.stopPauses:[];
+    const isSteerOpen=ctrlOpenSteerId===a.id;
+    const isOutExpanded=ctrlExpandedOut.has(a.id);
+
+    const kindBadge=a.kind==="prototype"
+      ?`<span class="badge ctrl-proto">prototype</span>`
+      :a.kind==="fix"
+      ?`<span class="badge ctrl-fix">fix</span>`
+      :`<span class="badge ctrl-unit">${esc(a.kind||"unit")}</span>`;
+
+    const prRepo=(a.pr&&a.pr.key&&a.pr.key.includes("#"))?a.pr.key.split("#")[0]:a.repo;
+    const prCls=a.pr?(a.pr.ci==="failing"?"fail":a.pr.ci==="passing"?"ok":""):"";
+    const prHtml=a.pr
+      ?(prRepo
+        ?`<a class="badge ctrl-pr ${prCls}" href="https://github.com/${esc(prRepo)}/pull/${a.pr.num}" target="_blank" rel="noopener noreferrer" ${T("Open PR #"+a.pr.num+" on GitHub ("+a.pr.state+", CI "+a.pr.ci+").")}>#${a.pr.num} · ${esc(a.pr.ci)}</a>`
+        :`<span class="badge ctrl-pr ${prCls}" ${Tf("PR #"+a.pr.num+" ("+a.pr.state+", CI "+a.pr.ci+").")}>#${a.pr.num} · ${esc(a.pr.ci)}</span>`)
+      :`<span class="fog" style="font-size:12px">no PR</span>`;
+
+    const hasThread=Boolean(a.thread);
+    const recBtn=recAcct
+      ?`<button class="btn sm rec-btn" type="button" data-ctrl-act="quick-relaunch" data-id="${esc(a.id)}" data-acct="${esc(recAcct.id)}" ${!mut||!hasThread||ctrlBusy?`disabled ${T(disReason||"Pending dispatch has no thread yet")}`:T(`Relaunch with same brief on ${recAcct.name}`)}>Relaunch on ${esc(recAcct.name)}</button>`
+      :"";
+
+    const canStop=(a.state==="running"||a.state==="starting"||a.state==="waiting"||a.state==="stalled")&&mut&&hasThread&&!ctrlBusy;
+    const stopBtn=`<button class="btn sm danger" type="button" data-ctrl-act="stop" data-id="${esc(a.id)}" ${!canStop?`disabled ${T(disReason||(!hasThread?"Pending dispatch has no thread yet":"Thread is not active"))}`:T("Interrupt this T3 thread (open PRs stay open)."+(stopPauses.length?" Autopilot for "+stopPauses.join(", ")+" is paused too.":""))}>Stop</button>`;
+
+    const relaunchBtn=`<button class="btn sm" type="button" data-ctrl-act="open-relaunch" data-id="${esc(a.id)}" ${!mut||!hasThread||ctrlBusy||a.relaunchRefused?`disabled ${T(disReason||(a.relaunchRefused?"Relaunch already asked. A thread is relaunched once a day.":"Pending dispatch has no thread yet"))}`:T("Relaunch this thread with the same brief on another account.")}>Relaunch…</button>`;
+
+    const canMsg=mut&&!ctrlBusy&&a.canReceive!==false&&!isStopped&&a.state!=="starting"&&hasThread;
+    const msgBtn=`<button class="btn sm ${isSteerOpen?"active":""}" type="button" data-ctrl-act="toggle-steer" data-id="${esc(a.id)}" ${!canMsg?`disabled ${T(disReason||(a.canReceive===false?"Subagent cannot receive direct messages":"Thread cannot be messaged right now"))}`:T("Send an inline steering message to this thread.")}>${isSteerOpen?"Close":"Message"}</button>`;
+
+    const canAp=mut&&!ctrlBusy&&Boolean(a.project)&&a.autopilotEnrolled!==false;
+    const pauseProjBtn=`<button class="btn sm" type="button" data-ctrl-act="toggle-proj-ap" data-id="${esc(a.id)}" ${!canAp?`disabled ${T(disReason||(a.project?"This project is not on autopilot":"No project linked to this thread"))}`:T(a.autopilotPaused?"Resume scheduled autopilot nudges for this project.":"Pause scheduled autopilot nudges for this project.")}>${a.autopilotPaused?"Resume autopilot":"Pause autopilot"}</button>`;
+
+    const t3Link=errMsg
+      ?`<span class="t3b dis" role="link" aria-disabled="true" ${Tf("T3 unreadable")}>Open in T3</span>`
+      :t3Btn(a.thread,"btn","Open in T3",a.hc||a.project);
+
+    const silentMin=Number(a.silentForMin||0);
+    const silentTxt=a.silentFor||(Math.floor(silentMin/60)+"h "+(silentMin%60)+"m");
+    const outTxt=a.lastOutput||"—";
+    const showMore=a.lastOutput&&a.lastOutput.length>75;
+
+    return `<tr class="${isStalled?"row-stalled":isQuota?"row-quota":isStopped?"row-stopped":""}" data-ctrl-agent="${esc(a.id)}">
+      <td class="c-proj">
+        <div class="nm" ${Tf("Project ID and autopilot status.")}>${esc(a.project||"unlinked")}${a.autopilotPaused?`<span class="badge ctrl-paused">Autopilot paused</span>`:""}</div>
+        ${a.repo?`<div class="repo" ${Tf("Repository for this project.")}>${esc(a.repo)}</div>`:""}
+      </td>
+      <td class="c-task">
+        <div class="ttl" ${Tf("Current task title for this T3 session.")}>${esc(a.task||a.id)}</div>
+        <div class="meta">${kindBadge}${isStalled?`<span class="badge ctrl-stalled" ${Tf("Minutes elapsed since the last output from this thread.")}>Silent ${esc(silentTxt)}</span>`:""}${a.workersRunning?`<span class="badge" ${Tf("Active child subagents keeping this parent thread alive.")}>${a.workersRunning} child</span>`:""}${a.relaunchRefused?`<span class="badge ctrl-paused" data-ctrl-relaunch-asked ${Tf("One relaunch per thread a day, whoever asks.")}>Relaunch asked ${esc(qbWhen(a.marked?.at))}</span>`:a.relaunchBlocked&&!stopAsked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="relaunch" ${Tf("An action level or a monthly budget holds automatic and command-line relaunches. Buttons on this page still send.")}>${esc(a.relaunchBlocked)}</span>`:""}${a.messageBlocked&&a.messageBlocked!==a.relaunchBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="message" ${Tf("An action level or a monthly budget holds command-line messages. Buttons on this page still send.")}>${esc(a.messageBlocked)}</span>`:""}</div>
+      </td>
+      <td class="c-acct">
+        <div class="acct" ${Tf("T3 account instance running this thread.")}>${esc(a.accountLabel||"unknown")}</div>
+        ${a.model?`<div class="mdl">${esc(a.model)}</div>`:""}
+      </td>
+      <td class="c-state">
+        <div class="st-line" ${Tf(sm.tip)}><span class="dot ${sm.dot}"></span>${esc(sm.label)}</div>
+        ${stopAsked&&!isStopped?`<div class="sub" ${Tf("The dispatcher was asked to interrupt this thread.")}>Stop asked</div>`:""}
+        ${isStalled?`<div class="sub" ${Tf("Silent for 2 hours or longer.")}>2h+ silent</div>`:""}
+      </td>
+      <td class="c-for" ${Tf("Time since the current or latest run started.")}>${esc(a.runningFor||"—")}</td>
+      <td class="c-out">
+        <div class="ctrl-out-txt ${isOutExpanded?"expanded":""}" ${Tf("Latest output or failure summary from this thread.")}>${esc(outTxt)}</div>
+        ${showMore?`<button class="linkbtn" type="button" data-ctrl-act="toggle-out" data-id="${esc(a.id)}" style="font-size:11px;margin-top:2px">${isOutExpanded?"less":"more"}</button>`:""}
+      </td>
+      <td class="c-pr">${prHtml}</td>
+      <td class="c-acts"><div class="ctrl-row-acts">${recBtn}${stopBtn}${relaunchBtn}${msgBtn}${pauseProjBtn}${t3Link}</div></td>
+    </tr>
+    ${isSteerOpen?`<tr class="ctrl-steer-tr" data-ctrl-steer-row="${esc(a.id)}"><td colspan="8"><div class="ctrl-steer-panel">
+      <div class="ctrl-steer-h"><span>Steer ${esc(a.project||a.id)} · <span class="mono fog" ${Tf("Target T3 thread identifier.")}>${esc(a.hc||a.id)}</span></span><button class="btn xs" type="button" data-ctrl-act="toggle-steer" data-id="${esc(a.id)}">Close</button></div>
+      <div class="ctrl-steer-chips">
+        ${["Summarize where you are blocked and next step","Wrap up current changes and open a draft PR","Rebase on main and re-run the test suite"].map(txt=>`<button class="ctrl-steer-chip" type="button" data-ctrl-act="fill-steer" data-id="${esc(a.id)}" data-txt="${esc(txt)}">${esc(txt)}</button>`).join("")}
+      </div>
+      <div class="ctrl-steer-form">
+        <textarea id="ctrlSteerInput-${esc(a.id)}" data-ctrl-steer-input="${esc(a.id)}" placeholder="Send a steering message to ${esc(a.accountLabel||"agent")} on ${esc(a.project||a.id)}…">${esc(ctrlSteerDrafts[a.id]||"")}</textarea>
+        <button class="btn primary" type="button" data-ctrl-act="send-steer" data-id="${esc(a.id)}" ${ctrlBusy?"disabled":""}>Send message</button>
+      </div>
+    </div></td></tr>`:""}`;
+  }).join(""):`<tr><td colspan="8" class="fog" style="padding:20px;text-align:center">${agents.length?`No agents match this filter. <button class="linkbtn" type="button" data-ctrl-filter="all">Show all</button>`:"No active or recent agent sessions found."}</td></tr>`;
+
+  const tableHtml=`<section class="box ctrl-table-box" aria-label="Agent sessions">
+    ${filterHtml}
+    <table class="tbl ctrl-tbl">
+      <thead>
+        <tr>
+          <th class="col-proj">Project</th>
+          <th class="col-task">Task</th>
+          <th class="col-acct">Account &amp; model</th>
+          <th class="col-state">State</th>
+          <th class="col-for">For</th>
+          <th class="col-out">Last output</th>
+          <th class="col-pr">PR</th>
+          <th class="col-acts" style="text-align:right">Actions</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  </section>`;
+
+  // 4. Fill queue
+  const queueHtml=`<section class="box" aria-label="Fill queue">
+    <div class="ctrl-strip-head" style="margin-bottom:4px">
+      <h2>Fill queue — next to send <span class="ct" ${Tf("Non-skipped queue items eligible for Fill now.")}>${activeQueueCount} ready</span></h2>
+      ${measuredLbl("pm.fill order")}
+      <span class="right">Now lane → effort level → oldest touch</span>
+    </div>
+    <p class="fog" style="margin:0 0 10px;font-size:12.5px">Reorder or skip what <b>Fill now</b> sends into free slots. Projects with no plan queue a prototype agent instead of a next unit.</p>
+    <div class="ctrl-q-list">
+      ${queue.length?queue.map((q,idx)=>{
+        const qKey=q.key||q.target||q.project;
+        return `<div class="ctrl-q-row ${q.skipped?"skipped":""}" data-ctrl-q="${esc(qKey)}">
+          <div class="ctrl-q-idx" ${Tf("Queue priority position for pm.fill.")}>${q.skipped?"—":"#"+(idx+1)}</div>
+          <div class="ctrl-q-proj">
+            <div class="nm" ${Tf("Queued project and dispatch kind.")}>${esc(q.project)} ${q.kind==="prototype"?`<span class="badge ctrl-proto">prototype · no plan</span>`:`<span class="badge ctrl-unit">next unit</span>`}</div>
+            <div class="sub" ${Tf("Repository, roadmap rank, effort level, and progress.")}>${q.repo?esc(q.repo)+" · ":""}${esc(q.why||"")}</div>
+          </div>
+          <div class="ctrl-q-brief">
+            <div ${Tf("Thread title that Fill now or Send will dispatch.")}>${esc(q.title)}</div>
+            <div class="route" ${Tf("Best open quota route predicted by the dispatcher.")}>${q.routeHint?"Next route: "+esc(q.routeHint):"No open account route"}</div>
+            ${q.levelBlocked?`<div class="route"><span class="badge ctrl-paused" data-ctrl-lvl-block="queue" ${Tf("An action level or a monthly budget holds automatic and command-line sends. Buttons on this page still send.")}>${esc(q.levelBlocked)}</span></div>`:""}
+          </div>
+          <div class="ctrl-q-acts">
+            <button class="btn xs" type="button" data-ctrl-act="q-up" data-idx="${idx}" ${idx===0||!mut||ctrlBusy?"disabled":""} aria-label="Move up" ${T(mut?"Move up in Fill queue.":"Actions disabled: "+disReason)}>↑</button>
+            <button class="btn xs" type="button" data-ctrl-act="q-down" data-idx="${idx}" ${idx===queue.length-1||!mut||ctrlBusy?"disabled":""} aria-label="Move down" ${T(mut?"Move down in Fill queue.":"Actions disabled: "+disReason)}>↓</button>
+            <button class="btn xs" type="button" data-ctrl-act="q-skip" data-idx="${idx}" ${!mut||ctrlBusy?"disabled":""} ${T(mut?(q.skipped?"Restore item to Fill queue.":"Skip item from Fill dispatches."):disReason)}>${q.skipped?"Restore":"Skip"}</button>
+            <button class="btn xs" type="button" data-ctrl-act="q-send-one" data-idx="${idx}" ${q.skipped||!mut||ctrlBusy||c.pausedAll?"disabled":""} ${T(q.skipped?"Restore item before sending":!mut?disReason:c.pausedAll?"Resume all automation first":capRemaining<=0?"Dispatch this item now (owner send bypasses daily cap).":"Dispatch this item now.")}>Send</button>
+          </div>
+        </div>`;
+      }).join(""):`<div class="fog" style="font-size:13px;padding:8px 0">Queue is empty — all queued units and prototypes have been dispatched.</div>`}
+    </div>
+  </section>`;
+
+  return `<div class="ctrl-wrap">${banners}${stripHtml}${controlsHtml}${tableHtml}${queueHtml}</div>`;
+}
+/* --- End Agents > Control View --- */
 
 function viewAutopilotTab(prod){
   const ap=DATA.autopilot;
@@ -10018,7 +10825,7 @@ const GROUPS={
  inbox:{label:"Inbox",icon:"inbox",global:true,tabs:[["waiting","Waiting"],["history","History"]]},
  projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
  ship:{label:"Ship",icon:"ship",prod:true,tabs:[["changelog","Changelog",0,[["timeline","Timeline"],["coming","Coming next"]]],["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
- agents:{label:"Agents",icon:"agents",global:true,tabs:[["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
+ agents:{label:"Agents",icon:"agents",global:true,tabs:[["control","Control"],["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
  health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
  settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies",0,[["levels","Action levels"],["review","Review routing"]]],["coverage","Coverage"]]}
@@ -10072,6 +10879,7 @@ function navView(r){
     case "ship/changelog":case "ship/intake":case "ship/prs":case "ship/release":case "ship/comms":return "automation";
     case "ship/day":return "pm";
     case "projects/sprint":return r.sec==="priority"?"pm":r.sec==="fit"?"fit":"sprint";
+    case "agents/control":return "control";
     case "agents/sessions":return "agents";
     case "agents/roles":return "org";
     case "agents/skills":return "skills";
@@ -10763,6 +11571,7 @@ const HOW_TO_READ={
  "ship/comms/approval":"Big-feature announcements that pause for your approval before dispatch. Review the audience, media, and cited PRs here, then answer in the Inbox.",
  "ship/comms/rules":"The operating rules that govern release communications: production-only truth, internal PR exclusion, PR-backed claims, schedules, and language fallbacks.",
  "ship/day":"Releases from the last 35 days with their launch kit and day 1, 7, and 30 health checks. Green checks passed, amber need attention, and red mean errors rose; record a Keep, Iterate, or Roll back verdict.",
+ "agents/control":"Live office pool against your busy target and daily cap, why any free slot is empty, active or stalled agent threads with Stop, Relaunch, Steer, and Autopilot controls, plus the Fill queue order.",
  "agents/sessions":"Live and recent agent sessions across providers, with 7-day model success rates at the top. Green is running, blue is waiting on you, orange is quota-blocked or silent, and red failed. Click any rate chip or failure chip to filter.",
  "agents/roles/chart":"Every role in the factory and who it reports to, including the five session roles under the dispatcher (prototyper, builder, reviewer, simplifier, triage session), with live/24 h sessions, 24-hour action counts, and sparklines. Green dots are working, amber are late, and red are failing; click any role card for skills, failure rate, and full details.",
  "agents/roles/timeline":"Last 24 hours of agent actions in UTC, one row per role. Coloured dots mark questions asked (lime), findings (orange), nudges (purple), and failures (red); grey ticks are scheduled runs.",
@@ -10899,6 +11708,7 @@ function render(){
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="prototypes"?viewProtos(effProd)
     :route.view==="automation"?viewAutomation(effProd)
+    :route.view==="control"?viewControl()
     :route.view==="agents"?viewAgents(effProd)
     :route.view==="org"?viewOrg()
     :route.view==="log"?viewLog(effProd)
@@ -10930,7 +11740,8 @@ function render(){
       ob.style.cursor="not-allowed";
     }
   }
-  tick();syncDrawer();syncProtoDrawer();syncApDrawer();syncBoardDrawer();syncCostDrawer();
+  tick();syncDrawer();syncProtoDrawer();syncApDrawer();syncBoardDrawer();syncCostDrawer();syncCtrlRelaunchDlg();
+  if(route.view==="control"&&!ctrlLoaded){ctrlLoaded=true;loadControlFromServer();}
   if(route.view==="automation"&&autoTab==="board"&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
   if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
   if(route.view==="tokens")budgetAfterRender();
@@ -10960,7 +11771,7 @@ const apGoalDirty=()=>{
 // a failed message holds the reload for 5 minutes after it failed, long enough to retry; a picked session alone never holds it
 const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft();  // an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -11524,7 +12335,7 @@ function pollInbox(){
     .catch(()=>{});
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen
-const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal")&&!QB.editing;
+const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]")&&!QB.editing;
 setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}tick()},1000);
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);
@@ -11870,6 +12681,208 @@ document.addEventListener("click",e=>{
  if(a==="merge")return ffDecideMerge(raw,"merge","Merged. The release manager ships it (~2 h) and publishes the release note.");
  if(a==="notnow")return ffDecideMerge(raw,"notnow","Not now. It comes back tomorrow.");
  if(a==="retry")return ffRetry(raw);
+});
+document.getElementById("ctrlRelaunchDlg")?.addEventListener("cancel",e=>{e.preventDefault();ctrlCloseRelaunch(true);});
+document.getElementById("ctrlRelaunchDlg")?.addEventListener("click",e=>{if(e.target.id==="ctrlRelaunchDlg")ctrlCloseRelaunch(true);});
+document.addEventListener("input",e=>{
+  const ta=e.target.closest?.("[data-ctrl-steer-input]");
+  if(ta){ctrlSteerDrafts[ta.dataset.ctrlSteerInput]=ta.value;tick();}
+});
+document.addEventListener("keydown",e=>{
+  if((e.metaKey||e.ctrlKey)&&e.key==="Enter"&&!e.repeat){
+    const ta=e.target.closest?.("[data-ctrl-steer-input]");
+    if(ta){
+      e.preventDefault();
+      document.querySelector(`[data-ctrl-act="send-steer"][data-id="${CSS.escape(ta.dataset.ctrlSteerInput)}"]`)?.click();
+    }
+  }
+});
+document.addEventListener("click",e=>{
+  const f=e.target.closest?.("[data-ctrl-filter]");
+  if(f){ctrlFilter=f.dataset.ctrlFilter;render();return;}
+  const el=e.target.closest?.("[data-ctrl-act]");
+  if(!el)return;
+  const act=el.dataset.ctrlAct;
+  const c=DATA.control;
+  if(act==="retry"){loadControlFromServer();return;}
+  if(act==="copy-fix"){
+    const cmd="factory config set assign.dispatcher <thread>";
+    copyText(cmd,()=>toast("Copied: "+cmd),()=>toast("Copy failed — run: "+cmd,false,true));
+    return;
+  }
+  if(act==="close-modal"){ctrlCloseRelaunch(true);return;}
+  if(act==="pick-acct"){ctrlRelaunchAcctId=el.dataset.acct;ctrlRelaunchErr="";syncCtrlRelaunchDlg();return;}
+  if(!c)return;
+  if(act==="toggle-out"){
+    const id=el.dataset.id;
+    if(ctrlExpandedOut.has(id))ctrlExpandedOut.delete(id);else ctrlExpandedOut.add(id);
+    render();
+    return;
+  }
+  if(act==="toggle-steer"){
+    const id=el.dataset.id;
+    ctrlOpenSteerId=ctrlOpenSteerId===id?null:id;
+    render();
+    if(ctrlOpenSteerId)document.getElementById("ctrlSteerInput-"+ctrlOpenSteerId)?.focus();
+    return;
+  }
+  if(act==="fill-steer"){
+    const id=el.dataset.id,txt=el.dataset.txt||"";
+    ctrlSteerDrafts[id]=txt;
+    const ta=document.getElementById("ctrlSteerInput-"+id);
+    if(ta){ta.value=txt;ta.focus();}
+    tick();
+    return;
+  }
+  if(act==="open-relaunch"){ctrlOpenRelaunch(el.dataset.id,el);return;}
+
+  if(act==="toggle-pause-all"){
+    const nextPaused=!c.pausedAll;
+    if(nextPaused&&!confirm("Pause all factory agents? Autopilot nudges and Fill dispatches will stop until you Resume all. Currently running threads are not interrupted."))return;
+    ctrlPost("api/control",{action:nextPaused?"pause-all":"resume-all"},r=>{
+      c.pausedAll=Boolean(r.pausedAll??nextPaused);
+      toast(c.pausedAll?"Paused all factory agents & fill":"Resumed factory automation");
+    });
+    return;
+  }
+  if(act==="busy-inc"||act==="busy-dec"){
+    const cur=Number(c.busyTarget??c.counts?.busyTarget??0);
+    const next=act==="busy-inc"?Math.min(30,cur+1):Math.max(0,cur-1);
+    if(next===cur)return;
+    ctrlPost("api/pm",{action:"auto",busy:next},r=>{
+      const v=r.busy??next;
+      c.busyTarget=v;
+      ctrlRecomputeCounts(c);
+      toast(`Busy target set to ${v}`);
+    });
+    return;
+  }
+  if(act==="cap-inc"||act==="cap-dec"){
+    const cur=Number(c.dailyCap??0);
+    const next=act==="cap-inc"?Math.min(30,cur+1):Math.max(0,cur-1);
+    if(next===cur)return;
+    ctrlPost("api/pm",{action:"auto",cap:next},r=>{
+      const v=r.cap??next;
+      c.dailyCap=v;
+      toast(`Daily cap set to ${v}`);
+    });
+    return;
+  }
+  if(act==="fill-now"){
+    ctrlPost("api/control",{action:"fill-now"},r=>{
+      const n=Array.isArray(r.sent)?r.sent.length:0;
+      toast(n?`Fill dispatched ${n} agent${n===1?"":"s"}`:(r.paused?"Paused — nothing dispatched":"No eligible slots or items dispatched"));
+    });
+    return;
+  }
+  if(act==="stop"){
+    const a=(c.agents||[]).find(x=>x.id===el.dataset.id);
+    if(!a||!a.thread)return;
+    const pauses=Array.isArray(a.stopPauses)?a.stopPauses:[];  // the entries the server pauses: those driving this thread
+    if(!confirm(`Stop ${a.project||"unlinked thread"} (${a.hc||a.id}), task "${a.task||a.id}"? The thread is interrupted. Open PRs stay open.${pauses.length?` Autopilot for ${pauses.join(", ")} is paused too.`:""}${a.stopHolds?` ${a.stopHolds} gets no new agent for 24 hours, unless you press Relaunch.`:""}`))return;
+    ctrlPost("api/control",{action:"stop",thread:a.thread},r=>{
+      a.state="stopped";a.marked={act:"stopped",by:"owner"};a.stopPauses=[];a.silentForMin=0;
+      a.lastOutput="Stop asked from Agents > Control. Open PRs stay open.";
+      if(Array.isArray(r.autopilotPaused)&&r.autopilotPaused.includes(a.project))a.autopilotPaused=true;
+      ctrlRecomputeCounts(c);
+      toast(`Stopped ${a.project||a.id}`);
+    });
+    return;
+  }
+  if(act==="quick-relaunch"){
+    const a=(c.agents||[]).find(x=>x.id===el.dataset.id);
+    const acct=(c.accounts||[]).find(x=>x.id===el.dataset.acct);
+    if(!a||!a.thread||!acct)return;
+    const body={action:"relaunch",thread:a.thread,account:acct.id,private:Boolean(a.privateRepo)};
+    if(acct.family)body.family=acct.family;
+    ctrlPost("api/control",body,r=>{
+      a.accountId=acct.id;a.accountLabel=acct.name;a.model=r.family||acct.model||acct.family||a.model;
+      a.state="starting";a.runningFor="just now";a.silentForMin=0;a.marked=null;a.relaunchRefused=false;
+      a.lastOutput=`Relaunched (same brief) on ${acct.name}; starting new turn…`;
+      ctrlRecomputeCounts(c);
+      toast(`Relaunched ${a.project||a.id} on ${acct.name}`);
+    });
+    return;
+  }
+  if(act==="confirm-relaunch"){
+    ctrlRelaunchErr="";
+    const a=(c.agents||[]).find(x=>x.id===ctrlRelaunchId);
+    const acct=(c.accounts||[]).find(x=>x.id===ctrlRelaunchAcctId);
+    if(!a||!a.thread||!acct)return;
+    if(!ctrlAcctElig(acct,a).ok){toast(ctrlAcctElig(acct,a).why,false,true);return;}
+    const body={action:"relaunch",thread:a.thread,account:acct.id,private:Boolean(a.privateRepo)};
+    if(acct.family)body.family=acct.family;
+    ctrlPost("api/control",body,r=>{
+      a.accountId=acct.id;a.accountLabel=acct.name;a.model=r.family||acct.model||acct.family||a.model;
+      a.state="starting";a.runningFor="just now";a.silentForMin=0;a.marked=null;a.relaunchRefused=false;
+      a.lastOutput=`Relaunched (same brief) on ${acct.name}; starting new turn…`;
+      ctrlRecomputeCounts(c);
+      ctrlCloseRelaunch(false);
+      toast(`Relaunched ${a.project||a.id} on ${acct.name}`);
+    });
+    return;
+  }
+  if(act==="send-steer"){
+    const id=el.dataset.id;
+    const a=(c.agents||[]).find(x=>x.id===id);
+    const ta=document.getElementById("ctrlSteerInput-"+id);
+    const txt=(ta?ta.value:(ctrlSteerDrafts[id]||"")).trim();
+    if(!a||!a.thread||!txt){toast("Write a steering message first",false,true);return;}
+    ctrlPost("api/control",{action:"message",thread:a.thread,text:txt},()=>{
+      a.lastOutput=`Owner steer queued: "${txt}"`;
+      ctrlSteerDrafts[id]="";
+      ctrlOpenSteerId=null;
+      toast(`Sent message to ${a.project||a.id}`);
+    });
+    return;
+  }
+  if(act==="toggle-proj-ap"){
+    const a=(c.agents||[]).find(x=>x.id===el.dataset.id);
+    if(!a||!a.project)return;
+    const nextPaused=!a.autopilotPaused;
+    ctrlPost("api/control",{action:nextPaused?"pause-autopilot":"resume-autopilot",project:a.project},r=>{
+      const paused=r.paused??nextPaused;
+      for(const row of (c.agents||[])){if(row.project===a.project)row.autopilotPaused=paused;}
+      toast(paused?`Paused autopilot for ${a.project}`:`Resumed autopilot for ${a.project}`);
+    });
+    return;
+  }
+  if(act==="q-up"||act==="q-down"){
+    const i=+el.dataset.idx, q=(c.queue||[])[i];
+    if(!q)return;
+    const to=act==="q-up"?i:i+2;
+    if(to<1||to>c.queue.length)return;
+    const target=q.key||q.target||q.project;
+    ctrlPost("api/control",{action:"queue-move",target,to},r=>{
+      if(Array.isArray(r.order)){
+        const byKey=new Map((c.queue||[]).map(x=>[x.key||x.target||x.project,x]));
+        const next=r.order.map(k=>byKey.get(k)).filter(Boolean);
+        for(const x of c.queue){if(!next.includes(x))next.push(x);}
+        c.queue=next;
+      }else{
+        const sw=act==="q-up"?i-1:i+1;
+        [c.queue[i],c.queue[sw]]=[c.queue[sw],c.queue[i]];
+      }
+      toast(`Moved ${q.project} to #${to}`);
+    });
+    return;
+  }
+  if(act==="q-skip"){
+    const i=+el.dataset.idx, q=(c.queue||[])[i];
+    if(!q)return;
+    const nextSkipped=!q.skipped;
+    const target=q.key||q.target||q.project;
+    ctrlPost("api/control",{action:"queue-skip",target,skipped:nextSkipped},r=>{
+      q.skipped=r.skipped??nextSkipped;
+      toast(q.skipped?`Skipped ${q.project}`:`Restored ${q.project}`);
+    });
+    return;
+  }
+  if(act==="q-send-one"){
+    const i=+el.dataset.idx, q=(c.queue||[])[i];
+    if(!q||q.skipped)return;
+    ctrlSendOneQueue(q);
+  }
 });
 render();
 pollInbox();
