@@ -68,7 +68,7 @@ try {
     check(t.includes("Live office status") && t.includes("1\nof 6") || /1\s*of 6/.test(t), `${w}: live strip working of target`);
     check(t.includes("Waiting on you") && t.includes("Stalled (2h+)") && t.includes("Idle"), `${w}: live strip tiles present`);
     check(t.includes("Why 5 free slots are empty"), `${w}: why-empty header shown`);
-    check(t.includes("p-wait") && t.includes("d45") && t.includes("no planned work"), `${w}: why-empty reasons shown`);
+    check(t.includes("p-wait") && t.includes("d45") && t.includes("oss reached its monthly budget"), `${w}: why-empty reasons shown`);
 
     // Quota warning banner & stalled/quota agent rows
     check(t.includes("Account quota constraints active") && t.includes("Worker-2"), `${w}: quota warning banner`);
@@ -81,6 +81,13 @@ try {
     check(await quotaRow.evaluate(el => el.classList.contains("row-quota")), `${w}: quota row class`);
     const quotaTxt = await quotaRow.innerText();
     check(quotaTxt.includes("Quota blocked") && quotaTxt.includes("Relaunch on Worker-1"), `${w}: quota row details & recommendation`);
+
+    // Budget block: banner, queue row and agent row, where the level block shows
+    const budgetMsg = "oss reached its monthly budget";
+    await page.waitForSelector("[data-ctrl-budget-banner]");
+    check((await page.locator("[data-ctrl-budget-banner]").innerText()).includes(budgetMsg), `${w}: budget banner`);
+    check((await page.locator('[data-ctrl-lvl-block="queue"]').allInnerTexts()).some(x => x.includes(budgetMsg)), `${w}: queue row budget block`);
+    check(await page.locator('[data-ctrl-agent="t-idle"] [data-ctrl-lvl-block]').count() === 1, `${w}: agent row shows the budget block once`);
 
     // PR links & Open in T3
     check(await page.locator('[data-ctrl-agent="t-run"] a.badge.ctrl-pr').getAttribute("href") === "https://github.com/acme/app/pull/142", `${w}: PR link`);
@@ -96,6 +103,7 @@ try {
     await page.keyboard.press("Escape");
     await page.mouse.move(0, 0);
     await page.evaluate(() => document.activeElement?.blur?.());
+    await page.locator("[data-ctrl-budget-banner]").evaluate(el => el.scrollIntoView({ block: "center" }));
     await page.waitForTimeout(80);
     if (shotsDir) {
       await page.screenshot({ path: path.join(shotsDir, `control-build-${w}.png`), fullPage: false });
@@ -367,7 +375,9 @@ try {
     const postRace = page.waitForResponse(r => r.url().includes("/api/control") && r.request().method() === "POST");
     await page.locator('[data-ctrl-act="toggle-pause-all"]').click();
     check((await postRace).status() === 200, "POST succeeds while GET is in flight");
+    const staleDone = page.waitForResponse(r => r.url().includes("/api/control") && r.request().method() === "GET");
     releaseStaleGet();
+    await (await staleDone).finished();  // the stale GET re-reads the server: no fixed sleep covers that
     await page.waitForTimeout(150);
     check((await page.locator("#main").innerText()).includes("All factory agents paused"), "stale in-flight GET did not overwrite Pause all");
     await page.unroute("**/api/control*");
@@ -385,7 +395,19 @@ try {
 
     const fillWait = page.waitForResponse(r => r.url().includes("/api/control") && r.request().method() === "POST");
     await page.locator('[data-ctrl-act="fill-now"]').click();
-    check((await fillWait).status() === 200 && postBodies.at(-1)?.action === "fill-now", "Fill now POST returned 200");
+    const fillRes = await fillWait;
+    check(fillRes.status() === 200 && postBodies.at(-1)?.action === "fill-now", "Fill now POST returned 200");
+    const warning = (await fillRes.json()).warning;
+    if (warning) {
+      await page.waitForSelector("#toast.toast-warn");
+      check((await page.locator("#toast").innerText()).includes("monthly budget"), "Fill now toast shows the budget warning");
+    }
+    // an owner message over the cap goes through and says so
+    await page.locator('[data-ctrl-agent="t-idle"] [data-ctrl-act="toggle-steer"]').first().click();
+    await page.locator('[data-ctrl-steer-input="t-idle"]').fill("Wrap up and open a draft PR");
+    await page.locator('[data-ctrl-act="send-steer"]').click();
+    await page.waitForSelector("#toast.toast-warn");
+    check((await page.locator("#toast").innerText()).includes("oss reached its monthly budget"), "owner message toast shows the budget warning");
 
     check(errors.length === 0, `interactive flow console/page errors: ${errors.join("; ")}`);
     await page.close();

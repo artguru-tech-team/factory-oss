@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import assign, autopilot, config, pm, relay, serve, store, t3
+from factory import assign, autopilot, budget, config, pm, relay, serve, store, t3
 from tests import datasource_env
 
 
@@ -230,6 +230,7 @@ elif len(argv) >= 2 and argv[0] == "api":
         },
     })
     pm.set_auto(busy=6, cap=12, by="owner")
+    budget.set_monthly("oss", 100.0)
 
     bin_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "bin", "factory"))
     subprocess.check_call([bin_path, "build"], env=env, stdout=subprocess.DEVNULL)
@@ -241,6 +242,8 @@ def main():
     off = os.path.join(info["factoryHome"], "dispatcher-off")
     assign.dispatcher = lambda: None if os.path.exists(off) else "t-disp"
     relay.trigger_delivery_async = lambda: None
+    budget.mtd_spend = lambda **kw: {"byProduct": {"oss": 120.0}, "byAccount": {}, "unattributedUsd": 0.0,
+                                     "accountUnattributedUsd": 0.0, "warnings": []}  # OSS is over its cap
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
     port = srv.server_address[1]

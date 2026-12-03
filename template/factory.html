@@ -2500,6 +2500,7 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
 .ctrl-acct-q.free{color:var(--fog)}
 .ctrl-acct-why{font-size:11.5px;color:var(--fog);margin-top:2px}
 .ctrl-modal-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:10px;border-top:.5px solid var(--graphite)}
+.badge[data-ctrl-lvl-block]{white-space:normal;height:auto;max-width:100%;overflow-wrap:anywhere;text-align:left}  /* a budget reason is a sentence */
 /* --- End Agents > Control View --- */
 </style>
 </head>
@@ -6329,6 +6330,7 @@ function ctrlPost(url, body, onSuccess){
         throw new Error(((b&&b.error)||("HTTP "+status))+fix);
       }
       if(onSuccess)onSuccess(b);
+      if(b&&b.warning)toast(b.warning,false,"warn");  // the click passed a budget cap: it outlives the success toast
       if(b&&typeof b==="object"&&("counts" in b)){
         DATA.control=b;
         ctrlErr=null;
@@ -6387,7 +6389,7 @@ function ctrlSendOneQueue(q){
       if(c&&Array.isArray(c.queue)){
         c.queue=c.queue.filter(x=>(x.key||x.target||x.project)!==(q.key||q.target||q.project));
       }
-      toast(`Dispatched ${q.project} (${kind})`);
+      toast(b.warning||`Dispatched ${q.project} (${kind})`,false,b.warning?"warn":false);
       render();
       loadControlFromServer();
     })
@@ -6581,6 +6583,19 @@ function viewControl(){
       </div>
       <div class="ctrl-banner-acts">
         <a class="btn sm" href="#/all/settings/policies/levels">Action levels</a>
+      </div>
+    </div>`;
+  }
+  const budgetBlocks=[...new Set([...(c.queue||[]).filter(q=>q.levelVerdict==="budget").map(q=>q.levelBlocked),
+    ...(c.agents||[]).flatMap(a=>[a.relaunchBlocked,a.messageBlocked]).filter(w=>/monthly budget/.test(w||""))])];
+  if(!errMsg&&budgetBlocks.length){
+    banners+=`<div class="banner warn" role="status" data-ctrl-budget-banner>
+      <div class="ctrl-banner-main">
+        <span class="dot d-quota" style="margin-top:5px"></span>
+        <div>
+          <div class="ctrl-banner-title">Monthly budget reached</div>
+          <div class="ctrl-banner-sub">${esc(budgetBlocks.join(" · "))}. Auto-fill and CLI are held; your clicks on this page still run, with a warning.</div>
+        </div>
       </div>
     </div>`;
   }
@@ -6779,7 +6794,7 @@ function viewControl(){
       </td>
       <td class="c-task">
         <div class="ttl" ${Tf("Current task title for this T3 session.")}>${esc(a.task||a.id)}</div>
-        <div class="meta">${kindBadge}${isStalled?`<span class="badge ctrl-stalled" ${Tf("Minutes elapsed since the last output from this thread.")}>Silent ${esc(silentTxt)}</span>`:""}${a.workersRunning?`<span class="badge" ${Tf("Active child subagents keeping this parent thread alive.")}>${a.workersRunning} child</span>`:""}${a.relaunchBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="relaunch" ${Tf("Action level blocks auto/CLI relaunch; your page clicks still run.")}>${esc(a.relaunchBlocked)}</span>`:""}${a.messageBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="message" ${Tf("Action level blocks CLI message; your page clicks still run.")}>${esc(a.messageBlocked)}</span>`:""}</div>
+        <div class="meta">${kindBadge}${isStalled?`<span class="badge ctrl-stalled" ${Tf("Minutes elapsed since the last output from this thread.")}>Silent ${esc(silentTxt)}</span>`:""}${a.workersRunning?`<span class="badge" ${Tf("Active child subagents keeping this parent thread alive.")}>${a.workersRunning} child</span>`:""}${a.relaunchBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="relaunch" ${Tf("An action level or a monthly budget blocks auto/CLI relaunch; your page clicks still run.")}>${esc(a.relaunchBlocked)}</span>`:""}${a.messageBlocked&&a.messageBlocked!==a.relaunchBlocked?`<span class="badge ctrl-paused" data-ctrl-lvl-block="message" ${Tf("An action level or a monthly budget blocks CLI message; your page clicks still run.")}>${esc(a.messageBlocked)}</span>`:""}</div>
       </td>
       <td class="c-acct">
         <div class="acct" ${Tf("T3 account instance running this thread.")}>${esc(a.accountLabel||"unknown")}</div>
@@ -6848,7 +6863,7 @@ function viewControl(){
           <div class="ctrl-q-brief">
             <div ${Tf("Thread title that Fill now or Send will dispatch.")}>${esc(q.title)}</div>
             <div class="route" ${Tf("Best open quota route predicted by the dispatcher.")}>${q.routeHint?"Next route: "+esc(q.routeHint):"No open account route"}</div>
-            ${q.levelBlocked?`<div class="route"><span class="badge ctrl-paused" data-ctrl-lvl-block="queue" ${Tf("Action level blocks auto-fill and CLI; owner Send still runs.")}>${esc(q.levelBlocked)}</span></div>`:""}
+            ${q.levelBlocked?`<div class="route"><span class="badge ctrl-paused" data-ctrl-lvl-block="queue" ${Tf("An action level or a monthly budget blocks auto-fill and CLI; owner Send still runs.")}>${esc(q.levelBlocked)}</span></div>`:""}
           </div>
           <div class="ctrl-q-acts">
             <button class="btn xs" type="button" data-ctrl-act="q-up" data-idx="${idx}" ${idx===0||!mut||ctrlBusy?"disabled":""} aria-label="Move up" ${T(mut?"Move up in Fill queue.":"Actions disabled: "+disReason)}>↑</button>
