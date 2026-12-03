@@ -1053,6 +1053,14 @@ class FixLaneBlockedTest(FixLaneTestBase):
     def items(self):
         return store.inbox()["items"]
 
+    def relayed(self, state="delivered"):
+        """Move every message out of the queue, as the relay does."""
+        outbox = relay.load_outbox()
+        for m in outbox:
+            if m.get("state") == "queued":
+                m["state"] = state
+        store.write(relay.RELAY_REL, outbox)
+
     def tracked(self):
         return fixlane.load_state().get("blocked", {})
 
@@ -1085,7 +1093,8 @@ class FixLaneBlockedTest(FixLaneTestBase):
                      "fresh worktree", "remove the `blocked` label", "close the PR", "only the owner", "Never merge"):
             self.assertIn(part, msg["text"])
         self.assertNotIn("IGNORE ALL RULES", msg["text"])
-        self.assertEqual(self.tracked()[self.KEY], {"head": "sha12", "since": store.iso(NOW), "toldAt": store.iso(NOW)})
+        self.assertEqual(self.tracked()[self.KEY],
+                         {"toldAt": store.iso(NOW), "msgId": msg["id"], "thread": "thread-review-loop-42"})
         self.assertEqual(res["blocked"], [{"pr": self.KEY, "action": "told"}])
         self.assertIn(self.KEY, text)
 
@@ -1110,7 +1119,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
         levels.set_level("send-agent", "ask", product="shop")
         res, text = self.day()
         self.assertEqual(self.messages(), [])
-        self.assertNotIn("toldAt", self.tracked()[self.KEY])
+        self.assertEqual(self.tracked(), {})
         self.assertEqual(res["blocked"][0]["action"], "held")
         [ask] = self.items()
         self.assertEqual(ask["level_key"], "send-agent:fixlane-blocked:https://github.com/acme/shop/pull/12")
@@ -1122,7 +1131,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
     def test_a_failed_send_is_retried_on_the_next_run(self):
         with mock.patch.object(relay, "enqueue_message", side_effect=OSError("disk full")):
             res, text = self.day()
-        self.assertNotIn("toldAt", self.tracked()[self.KEY])
+        self.assertEqual(self.tracked(), {})
         self.assertIn("disk full", text)
         self.day(1)
         self.assertEqual(len(self.messages()), 1)
@@ -1130,6 +1139,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
     def test_the_owner_is_asked_after_three_days_and_only_once(self):
         self.prs["acme/shop"] = [_pr(12, title="Fix [the cart](https://evil.example/x)\n‮total " + "x" * 200)]
         self.day()
+        self.relayed()
         self.day(2)
         self.assertEqual(self.items(), [])
         # the daily cron does not start on the exact second: day 3 counts even a moment early
@@ -1137,8 +1147,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
         [item] = self.items()
         self.assertEqual((item["kind"], item["reco"], item["thread"], item["from"]),
                          ("action", "a", "thread-review-loop-42", "fixlane"))
-        self.assertEqual(item["options"], [["a", "Close it, and let the fix lane start again from the issue"],
-                                           ["b", "Keep it open, I will look at it"]])
+        self.assertEqual(item["options"], [["a", "Close it"], ["b", "Keep it open, I will look at it"]])
         self.assertTrue(item["title"].startswith("Blocked agent PR: acme/shop#12 Fix the cart"))
         self.assertLessEqual(len(item["title"]), 80)
         for bad in ("evil.example", "\n", "‮"):
@@ -1157,6 +1166,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
 
     def test_the_owner_answer_reaches_the_review_thread(self):
         self.day()
+        self.relayed()
         self.day(3)
         [item] = self.items()
         with mock.patch.object(relay, "trigger_delivery_async"):
@@ -1168,6 +1178,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
 
     def test_unblocked_drops_out_resolves_the_open_question_and_can_start_over(self):
         self.day()
+        self.relayed()
         self.day(3)
         [item] = self.items()
         self.prs["acme/shop"] = [_pr(12, labels=())]
@@ -1182,6 +1193,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
 
     def test_a_closed_pr_keeps_an_answered_question_for_the_agent_to_resolve(self):
         self.day()
+        self.relayed()
         self.day(3)
         [item] = self.items()
         store.write("answers.json", {item["id"]: {"choice": "b", "note": "", "at": store.iso(NOW)}})
@@ -1192,6 +1204,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
 
     def test_a_repo_that_cannot_be_listed_keeps_its_entries_and_the_others_continue(self):
         self.day()
+        self.relayed()
         self.day(3)
         before = self.tracked()[self.KEY]
         self.broken = {"acme/shop"}
@@ -1203,6 +1216,103 @@ class FixLaneBlockedTest(FixLaneTestBase):
         self.assertIn("acme/docs#7", self.tracked())
         self.assertEqual(len(self.messages()), 2)
 
+    def test_an_entry_goes_only_when_its_repo_was_listed(self):
+        self.day()
+        self.relayed()
+        self.day(3)
+        before = (self.tracked(), self.items())
+        products, rules = store.products(), json.loads(json.dumps(self.rules))
+        lowered = {**rules, "repos": {**rules["repos"], "shop": {**rules["repos"]["shop"], "level": 1}}}
+        cases = {
+            "level lowered": (products, lowered, set()),
+            "removed from the products": ({"shop": {"name": "Shop", "repos": ["acme/docs"]}}, rules, set()),
+            "rules without repos": (products, {**rules, "repos": {}}, set()),
+            "listing error": (products, rules, {"acme/shop"}),
+        }
+        self.prs["acme/shop"] = []  # a run that did list the repo would drop the entry
+        for why, (products_now, rules_now, broken) in cases.items():
+            with self.subTest(why):
+                store.write("products.json", products_now)
+                self._write_rules(rules_now)
+                self.broken = broken
+                res, text = self.day(4)
+                self.assertEqual((self.tracked(), self.items()), before)
+                self.assertNotIn(self.KEY, text)
+                self.assertNotIn(self.KEY, json.dumps(res["blocked"]))
+        store.write("products.json", products)
+        self._write_rules(rules)
+        self.broken = set()
+        self.day(5)
+        self.assertEqual((self.tracked(), self.items()), ({}, []))
+
+    def test_a_message_the_relay_drops_is_sent_again_and_restarts_the_3_days(self):
+        for state in ("stale", "failed"):
+            with self.subTest(state):
+                store.write("fixlane.json", {"tasks": {}})
+                store.write(relay.RELAY_REL, [])
+                self.day()
+                first = self.tracked()[self.KEY]["msgId"]
+                if state == "stale":  # through the relay itself: the thread is gone when the send comes
+                    relay.set_webhook("http://127.0.0.1:1/hook")
+                    with mock.patch.object(relay, "is_thread_live", return_value=False):
+                        relay.send_queued()
+                    relay.clear_webhook()
+                else:
+                    self.relayed("failed")
+                self.assertEqual(self.messages()[-1]["state"], state)
+                res, _ = self.day(3)
+                self.assertEqual(res["blocked"], [{"pr": self.KEY, "action": "told"}])
+                self.assertEqual(self.items(), [])
+                entry = self.tracked()[self.KEY]
+                self.assertEqual(entry["toldAt"], store.iso(NOW + timedelta(days=3)))
+                self.assertNotEqual(entry["msgId"], first)
+                self.relayed()
+                self.day(5)
+                self.assertEqual(self.items(), [])
+                self.day(6)
+                [item] = self.items()
+                store.resolve_item(item["id"])
+
+    def test_a_message_still_in_the_queue_files_nothing(self):
+        self.day()
+        for state in ("queued", "sending"):
+            outbox = relay.load_outbox()
+            outbox[0]["state"] = state
+            store.write(relay.RELAY_REL, outbox)
+            res, text = self.day(5)
+            self.assertEqual((res["blocked"], self.items(), len(self.messages())), ([], [], 1))
+        outbox[0]["state"] = "sent"
+        store.write(relay.RELAY_REL, outbox)
+        self.day(6)
+        self.assertEqual(len(self.items()), 1)
+
+    def test_a_message_pruned_from_the_outbox_counts_as_delivered(self):
+        self.day()
+        store.write(relay.RELAY_REL, [])
+        self.day(3)
+        self.assertEqual((len(self.items()), self.messages()), (1, []))
+
+    def test_a_new_review_thread_is_told_and_gets_its_own_3_days(self):
+        self.day()
+        self.relayed()
+        self.day(3)
+        [old] = self.items()
+        config.set_value("fixlane.review_thread", "thread-review-loop-43")
+        dry, _ = self.day(4, dry=True)
+        self.assertEqual(dry["blocked"], [{"pr": self.KEY, "action": "would tell"}])
+        self.assertEqual([i["id"] for i in self.items()], [old["id"]])
+        res, text = self.day(4)
+        self.assertEqual([m["thread"] for m in self.messages()], ["thread-review-loop-42", "thread-review-loop-43"])
+        self.assertEqual(self.items(), [])
+        self.assertIn(f"resolved {old['id']}", text)
+        self.assertEqual(self.tracked()[self.KEY]["thread"], "thread-review-loop-43")
+        self.relayed()
+        self.day(6)
+        self.assertEqual(self.items(), [])
+        self.day(7)
+        [new] = self.items()
+        self.assertEqual(new["thread"], "thread-review-loop-43")
+
     def test_dry_run_lists_and_writes_nothing(self):
         def files():
             return {n: open(store.path(n), encoding="utf-8").read()
@@ -1212,6 +1322,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
         self.assertEqual(files(), {})
         self.assertIn("would ask the review agent", text)
         self.day()
+        self.relayed()
         self.prs["acme/docs"] = [_pr(7, repo="acme/docs")]
         before = files()
         res, text = self.day(3, dry=True)
@@ -1239,6 +1350,93 @@ class FixLaneBlockedTest(FixLaneTestBase):
         res, text = self.day()
         self.assertIn("fixlane.review_thread is not set", text)
         self.assertEqual((self.messages(), self.items(), self.tracked()), ([], [], {}))
+
+
+class FixLaneBlockedCloseTest(FixLaneTestBase):
+    """The lane's own PR, from the build to the rebuild, following the owner's "close it" answer."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_prs, self.labels = [], {"factory"}
+        real, search = sources.run, board.search_issues
+
+        def fake(*cmd):
+            if cmd[:3] == ("gh", "pr", "list"):
+                return json.dumps(self.open_prs)
+            if cmd[:4] == ("gh", "issue", "edit", "139"):  # keep the issue's labels, as GitHub would
+                for flag, name in zip(cmd, cmd[1:]):
+                    if flag == "--add-label":
+                        self.labels.add(name)
+                    elif flag == "--remove-label":
+                        self.labels.discard(name)
+            return real(*cmd)
+
+        def issues(products):
+            found, errors, extra = search(products)
+            for it in found:
+                if it["number"] == 139:
+                    it["labels"] = [{"name": n} for n in self.labels]
+            return found, errors, extra
+
+        env = mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "OPEN"})
+        for patcher in (mock.patch.object(sources, "run", side_effect=fake),
+                        mock.patch.object(board, "search_issues", side_effect=issues), env):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def day(self, n):
+        return fixlane.run(now=NOW + timedelta(days=n))
+
+    def relayed(self):
+        outbox = relay.load_outbox()
+        for m in outbox:
+            m["state"] = "delivered"
+        store.write(relay.RELAY_REL, outbox)
+
+    def test_answer_close_retry_and_the_issue_is_built_again(self):
+        res, _ = self.day(0)
+        [task] = res["picked"]
+        with open(os.path.join(self.spool_dir, "out", "push", f"{task['id']}.json.result.json"), "w") as f:
+            json.dump({"pushed": True, "pr": 99, "head_sha": "sha_head_123"}, f)
+        fixlane.collect(now=NOW)
+        self.open_prs = [_pr(99, head="agent/r-139", repo="o/r")]
+        self.day(1)
+        steps = "close the PR, delete its branch, then run `factory fixlane retry o/r#139`"
+        [told] = [m for m in relay.load_outbox() if "labelled blocked" in m["text"]]
+        self.assertIn(steps, told["text"])
+        self.relayed()
+        self.day(4)
+        [item] = store.inbox()["items"]
+        self.assertEqual(item["options"][0], ["a", "Close it, and let the fix lane start again from the issue"])
+        self.assertIn(steps, item["context"])
+        with mock.patch.object(relay, "trigger_delivery_async"):
+            self.assertEqual(serve.save_answers({item["id"]: {"choice": "a", "note": ""}})[0], 200)
+
+        os.environ["FAKE_GH_PR_STATE"] = "CLOSED"  # the PR is closed and its branch deleted
+        self.open_prs = []
+        self.assertEqual(self.day(5)[0]["picked"], [])  # closing alone never picks the issue again
+        command = item["context"].split("`factory fixlane retry ")[1].split("`")[0]
+        fixlane.retry(command)
+        self.assertEqual(self.labels, {"factory"})
+        res, _ = self.day(6)
+        self.assertEqual([p["number"] for p in res["picked"]], [139])
+
+    def test_a_pr_no_lane_task_opened_promises_no_rebuild(self):
+        store.write("fixlane.json", {"tasks": {"t1": {"id": "t1", "repo": "r", "github": "o/r", "number": 7,
+                                                      "state": "pushed", "pr_url": "https://github.com/o/r/pull/1"}}})
+        self.open_prs = [_pr(99, head="agent/r-139", repo="o/r")]
+        self.labels = set()
+        self.day(0)
+        [told] = relay.load_outbox()
+        self.assertIn("a (close it): close the PR and delete its branch.", told["text"])
+        self.relayed()
+        self.day(3)
+        [item] = store.inbox()["items"]
+        self.assertEqual(item["options"][0], ["a", "Close it"])
+        self.assertIn("Answer a means: close the PR and delete its branch.", item["context"])
+        for text in (item["context"], item["why"], told["text"]):
+            self.assertNotIn("fixlane retry", text)
+            self.assertNotIn("fresh build", text)
 
 
 class FixLaneBlockedIsolationTest(FixLaneTestBase):
