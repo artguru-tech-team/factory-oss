@@ -8,7 +8,7 @@ import copy
 import re
 import sys
 import unicodedata
-from contextlib import closing
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
 from . import feature, levels, relay, runner, sources, store, t3
@@ -109,24 +109,29 @@ def thread_taken(cfg, thread, pid):
     return next((p for p, e in cfg.get("projects", {}).items() if p != pid and e.get("thread") == thread), None)
 
 
-def agent_rows(products, projects, now=None):
+def agent_rows(products, projects, now=None, con=None):
     """{thread id: {"state": ...}} for every open T3 thread. A T3 read failure propagates to run().
 
     agents() leaves out threads idle for more than a day; an open thread missing from it is read
-    from its last run status (done / waiting / running / failed / unknown — never nudged)."""
-    with closing(t3.connect()) as con:
+    from its last run status (done / waiting / running / failed / unknown — never nudged).
+    con: a T3 connection the caller already holds (it stays open)."""
+    with (closing(t3.connect()) if con is None else nullcontext(con)) as con:
         rows = {r["thread"]: r for r in t3.agents(products, projects, now, con=con)[0] if r.get("thread")}
         # workers: children agents() calls running (a child silent for hours is "stalled" there), plus
         # fallback children it dropped (no product) whose active run spoke within t3.SILENT. A hung
         # delegate never blocks its session forever.
         live = [tid for tid, r in rows.items() if r.get("state") == "running"]
         roots, threads = t3.load_threads(con)
-        last = {tid: st for tid, st in con.execute(
-            "select thread_id, status from orchestration_v2_projection_runs order by requested_at")}
-        for tid, st in con.execute(
-                "select child_thread_id, status from orchestration_v2_projection_subagents order by started_at"):
+        last, instance, started = {}, {}, {}
+        for tid, st, inst, req in con.execute(
+                "select thread_id, status, provider_instance_id, requested_at "
+                "from orchestration_v2_projection_runs order by requested_at"):
+            last[tid], instance[tid], started[tid] = st, inst, req
+        for tid, st, inst, req in con.execute(
+                "select child_thread_id, status, provider_instance_id, started_at "
+                "from orchestration_v2_projection_subagents order by started_at"):
             if tid and tid not in last:
-                last[tid] = st
+                last[tid], instance[tid], started[tid] = st, inst, req
         waiting = {tid for tid, st in con.execute(
             "select thread_id, status from orchestration_v2_projection_runtime_requests") if st not in t3.CLOSED_REQUESTS}
         now = now or datetime.now(timezone.utc)
@@ -148,6 +153,7 @@ def agent_rows(products, projects, now=None):
                          "since": store.iso(t["updated"] or now),
                          "updated": store.iso(t["updated"]) if t["updated"] else None,
                          "hc": hcs.get(tid), "task": t["title"],
+                         "instance": instance.get(tid), "startedAt": started.get(tid),
                          "product": t3.thread_product(t, threads, roots, products),
                          "project": t3.thread_project(tid, t, threads, roots, products, projects, links, own)}
         for r in rows.values():
@@ -156,7 +162,52 @@ def agent_rows(products, projects, now=None):
             for anc in t3.thread_ancestors(tid, threads):  # never tid itself
                 if anc in rows:
                     rows[anc]["workers_running"] += 1
+        for r in rows.values():
+            if r.get("state") == "stalled" and r.get("workers_running", 0) > 0:
+                r["state"] = "running"
     return rows
+
+
+def _all_paused(cfg):
+    """True when autopilot is paused or Control's pause-all is active. A pm.json that cannot be read counts as paused."""
+    if cfg.get("paused"):
+        return True
+    try:
+        doc = store.read("pm.json", {})
+        if not isinstance(doc, dict):
+            raise store.FactoryError(f"{store.path('pm.json')} is not a state file")
+    except (OSError, store.FactoryError) as e:
+        sys.stderr.write(f"warning: treated as paused: {e}\n")
+        return True
+    return bool(doc.get("pausedAll"))
+
+
+def set_enabled(pid, enabled, note=None, now=None):
+    """Turn one project's autopilot on or off. KeyError: no such autopilot project; FactoryError: on without a goal.
+    note: a history line ("paused by owner (stop)"). Returns True when the flag changed."""
+    with store.lock():
+        cfg = store.autopilot()
+        entry = cfg.get("projects", {}).get(pid)
+        if entry is None:
+            raise KeyError(f"no autopilot project {pid!r}")
+        if enabled and entry.get("goal_status") != "set" and not entry.get("goal"):
+            raise store.FactoryError("cannot enable autopilot without a set goal")
+        changed = bool(entry.get("enabled")) != enabled
+        entry["enabled"] = enabled
+        if note and changed:
+            _record(entry, note, now or datetime.now(timezone.utc), pid)
+        store.save_autopilot(cfg)
+    return changed
+
+
+def set_paused(paused):
+    """Pause or resume the whole autopilot (the owner's own switch: Control's pause-all never touches it)."""
+    with store.lock():
+        cfg = store.autopilot()
+        cfg["paused"] = bool(paused)
+        cfg["pausedAt"] = store.now_iso() if paused else None
+        store.save_autopilot(cfg)
+    return {"paused": cfg["paused"], "pausedAt": cfg["pausedAt"]}
 
 
 def deliverable(thread, forced=False):
@@ -167,7 +218,7 @@ def deliverable(thread, forced=False):
         cfg = store.autopilot()
     except store.FactoryError:
         return False
-    if not drivable(thread) or cfg.get("paused") or not any(e.get("enabled") and e.get("thread") == thread
+    if not drivable(thread) or _all_paused(cfg) or not any(e.get("enabled") and e.get("thread") == thread
                                     for e in cfg.get("projects", {}).values()):
         return False
     from . import effort
@@ -693,15 +744,16 @@ def _run(dry, only, now):
     inbox_threads = open_inbox_threads()
     nudges, results, blocked = [], {}, []
     peek = store.autopilot()  # the PR reads run outside the lock (gh is slow)
-    if not dry and not peek.get("paused"):
+    paused_now = _all_paused(peek)
+    if not dry and not paused_now:
         try:
             feature.advance_all(project=only)
         except Exception as e:
             sys.stderr.write(f"feature advance error: {e}\n")
-    states = {} if peek.get("paused") else observe(peek, products, projects, only)
+    states = {} if paused_now else observe(peek, products, projects, only)
     with store.lock():
         cfg = store.autopilot()
-        if cfg.get("paused"):
+        if _all_paused(cfg):
             return {"paused": True, "results": {}}, "autopilot is paused: run does nothing"
         orig_cfg = None if dry else copy.deepcopy(cfg)
         if dry:
@@ -754,7 +806,7 @@ def nudge_project(pid, now=None, allow_waiting=False, by="pm"):
     nudges = []
     with store.lock():
         cfg = store.autopilot()
-        if cfg.get("paused"):
+        if _all_paused(cfg):
             return {"result": "paused", "delivered": False}
         entry = cfg.get("projects", {}).get(pid)
         if entry is None:

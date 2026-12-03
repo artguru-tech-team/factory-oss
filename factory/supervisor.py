@@ -200,6 +200,10 @@ def check_agents(ctx):
                 asked = relay.launches(now)
                 claims = pm.death_claims(now)  # titles the PM sent and watches: its liveness asks first, once
                 try:
+                    pm_st = pm.state()
+                except FactoryError:
+                    pm_st = None  # perform() reads it again and sends nothing while it cannot
+                try:
                     t_products, t_projects = store.products(), store.projects()
                     t_links, t_own = store.thread_links(), store.autopilot_links()
                     t_proj_prod = {p["id"]: p.get("product") for p in t_projects}
@@ -223,6 +227,9 @@ def check_agents(ctx):
                         continue  # relaunched already: a "(relaunch)" of this title created after this thread
                     if not created_dt or (now - created_dt) > timedelta(hours=48):
                         continue
+                    mark = pm.thread_record(pm_st, tid) if pm_st else None
+                    if mark and mark.get("via") != SENDER and pm.held_from_auto(mark, now):
+                        continue  # somebody stopped or relaunched it (the supervisor's own relaunch stays quiet in _decide)
                     if (t.get("title") or "").strip() in claims:
                         continue  # the PM sent it and is watching it (pm fill liveness): its relaunch ask owns the death
                     runs = con.execute(
@@ -327,6 +334,7 @@ def check_agents(ctx):
     return out
 
 
+NO_AGENT_KINDS = ("escalate", "rerun", "infra", "record")  # every other action kind starts or re-sends an agent: pause-all holds it
 DEAD_SESSION = ("skipped thread gone", "skipped failed")  # autopilot.decide results: enabled, but nothing moves
 
 
@@ -873,10 +881,10 @@ def _escalation(f, budget_hit, last_error=None, agent_at=None):
 def _relaunch_text(f, action):
     """The dispatcher message that relaunches a dead agent thread once."""
     title, tid = action.get("title") or "", action.get("thread")
-    return (f'The agent thread "{title}" ({tid}) died: {f.get("reason") or "unknown"}. '
+    return (f'The agent thread "{pm._one_line(title)}" ({tid}) died: {pm._one_line(f.get("reason") or "unknown")}. '
             'Relaunch it once with the same brief, on the next account with quota for its model family '
             '(run `factory quota`; Antigravity Gemini first, then the workhorse order). '
-            f'Title the new thread "{title} (relaunch)".')
+            f'Title the new thread "{pm._relaunch_title(title)}".')
 
 
 def message(f, action, budget_hit=False, now=None, last_error=None):
@@ -948,6 +956,8 @@ def _record_relaunch_incident(f, action, now=None):
 def perform(f, action, budget_hit=False, now=None, last_error=None):
     """Do one action (live only). Returns (result, counts against the budget); raises on failure."""
     kind = action["kind"]
+    if kind not in NO_AGENT_KINDS and pm.paused_all():  # Control's pause-all: nothing starts or re-sends an agent
+        return "deferred: all factory agents are paused", False
     if kind == "dispatch":
         if not release.send_queue_relay(action["product"], f["queue"], action["date"], now=now):
             return "already sent by the release run", False
@@ -957,6 +967,9 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
         tid = action.get("thread")
         reason = f.get("reason") or "unknown"
         project = action.get("project") or store.thread_links().get(tid) or config.get("supervisor.project")
+        at = now or datetime.now(timezone.utc)
+        if pm.held_from_auto(pm.thread_record(pm.state(), tid or title), at):
+            return "deferred: somebody stopped or relaunched this thread", False
         disp = assign.dispatcher()
         if not disp:
             item_id = _escalate(project, f"Dispatcher offline for {title}", f'The agent thread "{title}" ({tid}) died: {reason}.')
@@ -973,25 +986,15 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
                              context=f'The agent thread "{title}" ({tid}) died: {reason}.') as who:
                 # the level gate ran first (off or ask never get here); then the budget: an approved ask runs as the owner
                 try:
-                    if prod:
-                        st_b = budget.check_product(prod, now=now)
-                        for w in st_b.get("warnings") or []:
-                            sys.stderr.write(f"warning: {w}\n")
-                        if st_b["over"]:
-                            if who != "owner":
-                                return f"deferred: {budget.cap_message(prod)}", False
-                            sys.stderr.write(f"warning: {budget.cap_message(prod)} (allowed: the owner approved it)\n")
-                    if budget.configured_account_budgets():
-                        st_a = budget.check_accounts(now=now)
-                        for w in st_a.get("warnings") or []:
-                            sys.stderr.write(f"warning: {w}\n")
-                        if st_a["allOver"]:
-                            if who != "owner":
-                                return f"deferred: {budget.accounts_cap_message()}", False
-                            sys.stderr.write(f"warning: {budget.accounts_cap_message()} (allowed: the owner approved it)\n")
-                except Exception as e:
-                    sys.stderr.write(f"warning: budget check failed for relaunch {tid}: {e or type(e).__name__}\n")
-                relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")
+                    if warn := pm._check_budget("relaunch", tid or title, now, by=who, product=prod):
+                        sys.stderr.write(f"warning: {warn}\n")
+                except pm.BudgetReached as e:
+                    return f"deferred: {e}", False
+                sent_as = pm._send_of(pm.state(), title) or (pm._infer_agent_kind(title), tid)
+                with pm.claim_thread(tid or title, pm.RELAUNCHED, at, who, kind=sent_as[0], target=sent_as[1],
+                                     project=action.get("project") or store.thread_links().get(tid) or pm._title_project(title),
+                                     title=pm._relaunch_title(title), auto=True, via=SENDER):
+                    relay.enqueue_message(disp, _relaunch_text(f, action), kind="release", label="Supervisor")
         except levels.ActionBlocked as e:
             if e.level == "ask":
                 return f"ask {e.ask_id}", False

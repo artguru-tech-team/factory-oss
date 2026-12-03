@@ -338,7 +338,7 @@ class BudgetTests(unittest.TestCase):
             res_live = pm.liveness(now=NOW, dry=False)
             self.assertEqual(res_live["relaunched"], [])
             self.assertTrue(any("held\tunit acme-one\tacme reached its monthly budget: raise it with factory budget set" in ln for ln in res_live["lines"]))
-            self.assertIsNone(pm.state()["sent"]["unit:acme-one"].get("relaunchAt"))
+            self.assertEqual(pm.state()["threads"], {})
 
             # 2. supervisor.perform kind "relaunch" defers over-budget thread (both via sent record target and thread link)
             f = {"title": 'agent thread "Next unit on acme-one" died', "reason": "capacity"}

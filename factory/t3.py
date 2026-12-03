@@ -107,14 +107,6 @@ def check_schema(con):
                             + " (update factory/t3.py COLUMNS and the queries)")
 
 
-def _json_dict(raw):
-    try:
-        val = json.loads(raw or "{}")
-    except (TypeError, ValueError):
-        return {}
-    return val if isinstance(val, dict) else {}
-
-
 def ts(s):
     return datetime.fromisoformat(s.replace("Z", "+00:00")) if s else None
 
@@ -587,7 +579,8 @@ def agents(products, projects, now=None, con=None):
                "since": iso(since or now),
                "updated": iso(t["updated"]) if t["updated"] else None,
                "tokens": None, "task": t["title"], "branch": (t.get("payload") or {}).get("branch") or "",
-               "thread": tid,
+               "thread": tid, "instance": run["instance"],
+               "startedAt": iso(run["requested"]) if run["requested"] else None,
                "parent": parent_hc,
                "account": run.get("instance") or None}
         if state == "failed":
@@ -950,6 +943,26 @@ def thread_exists(con, thread_id):
     return bool(row)
 
 
+def _msg_text(payload_json):
+    """Extract text from a projection_messages payload_json string, or ''."""
+    try:
+        payload = json.loads(payload_json or "{}")
+    except (TypeError, ValueError):
+        return ""
+    if not isinstance(payload, dict):
+        return ""
+    text = payload.get("text")
+    if isinstance(text, str):
+        return text
+    content = payload.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(b["text"] for b in content
+                         if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
+    return ""
+
+
 def thread_messages(con, thread_id, limit=40):
     """The conversation of one T3 thread for the Office's 'view the session' panel.
 
@@ -972,22 +985,7 @@ def thread_messages(con, thread_id, limit=40):
 
     messages = []
     for role, created_at, payload_json in rows:
-        try:
-            payload = json.loads(payload_json or "{}")
-        except (TypeError, ValueError):
-            payload = {}
-        if not isinstance(payload, dict):  # a valid JSON row that is not an object: skip it, never 500
-            continue
-        text = payload.get("text")
-        if not isinstance(text, str):
-            content = payload.get("content")
-            if isinstance(content, str):
-                text = content
-            elif isinstance(content, list):
-                text = "\n".join(b["text"] for b in content
-                                 if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str))
-            else:
-                text = ""
+        text = _msg_text(payload_json)
         if not text:
             continue
         messages.append({
@@ -997,3 +995,30 @@ def thread_messages(con, thread_id, limit=40):
         })
     return messages[-limit:]
 
+
+LAST_OUTPUT_MAX = 500
+
+
+def control_meta(con, thread_ids, brief=False):
+    """{thread_id: {lastOutput, lastOutputAt[, brief]}} for Agents > Control: the newest assistant message of each thread
+    (text capped at LAST_OUTPUT_MAX) and, with brief, its first user message. SQL picks both, so no thread's whole
+    conversation is read. The instance and start time are on the t3.agents row."""
+    tids = [t for t in dict.fromkeys(thread_ids) if isinstance(t, str) and t]
+    meta = {tid: {"lastOutput": None, "lastOutputAt": None, **({"brief": None} if brief else {})} for tid in tids}
+    roles = ("assistant", "user") if brief else ("assistant",)
+    for i in range(0, len(tids), 500):
+        chunk = tids[i:i + 500]
+        for tid, role, created_at, payload_json in con.execute(
+                "select thread_id, role, created_at, payload_json from ("
+                " select thread_id, role, created_at, payload_json,"
+                "  row_number() over (partition by thread_id, role order by created_at, rowid) as first_n,"
+                "  row_number() over (partition by thread_id, role order by created_at desc, rowid desc) as last_n"
+                f" from orchestration_v2_projection_messages where thread_id in ({','.join('?' * len(chunk))})"
+                f" and role in ({','.join('?' * len(roles))}))"
+                " where (role = 'assistant' and last_n = 1) or (role = 'user' and first_n = 1)", [*chunk, *roles]):
+            text = _msg_text(payload_json).strip()
+            if role == "assistant":
+                meta[tid].update(lastOutput=text[:LAST_OUTPUT_MAX] or None, lastOutputAt=created_at)
+            elif text:
+                meta[tid]["brief"] = text[:4000]
+    return meta

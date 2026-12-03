@@ -4777,6 +4777,22 @@ class Fill(Base):
         # once has_unit is in UNIT_DAYS resend window, fill falls back to the remaining unplanned project
         self.assertEqual(pm.fill(self.T + timedelta(days=1, hours=2))["sent"], ["u_new"])
 
+    def test_fill_honours_pause_all_and_queue_skip_and_order(self):
+        pm.set_auto(busy=2, cap=30, by="owner")
+        self.proj("p1", "R1", createdAt=self.ago(10))
+        self.proj("p2", "R2", createdAt=self.ago(5))
+        self.project("u1", [], createdAt=self.ago(2))
+        pm.control_queue_skip("p1", skipped=True, now=self.T)
+        pm.control_queue_move("prototype:u1", 1, now=self.T)
+        pm.control_pause_all(True, now=self.T)
+        paused_res = pm.fill(self.T)
+        self.assertTrue(paused_res["paused"])
+        self.assertEqual((paused_res["sent"], self.sent), ([], []))
+        pm.control_pause_all(False, now=self.T)
+        res = pm.fill(self.T)
+        self.assertEqual(res["sent"], ["u1", "p2"])
+        self.assertIn("skipped\tunit p1\tskipped until", "\n".join(res["lines"]))
+
 
 class Liveness(Base):
     """`pm liveness` (each `pm fill` run): the PM reads back every agent it launched; a thread that
@@ -4842,7 +4858,7 @@ class Liveness(Base):
         self.seed_run("t1", "running", self.T - timedelta(minutes=29), None)
         r = pm.liveness(self.T)
         self.assertEqual((r["checked"], r["relaunched"], r["lines"], self.sent), (1, [], [], []))
-        self.assertNotIn("relaunchAt", store.read("pm.json", {})["sent"]["unit:p1"])
+        self.assertEqual(store.read("pm.json", {}).get("threads", {}), {})
 
     def test_a_quota_death_marks_the_account_and_relaunches_once(self):
         self.unit_sent()
@@ -4859,7 +4875,8 @@ class Liveness(Base):
                      'Title the new thread "Next unit on p1 (relaunch)"'):
             self.assertIn(part, text)
         st = store.read("pm.json", {})
-        self.assertEqual(st["sent"]["unit:p1"]["relaunchAt"], store.iso(self.T))
+        self.assertEqual(st["threads"]["t1"], {"act": "relaunched", "at": store.iso(self.T), "by": "pm", "kind": "unit",
+                                               "target": "p1", "project": "p1", "title": "Next unit on p1 (relaunch)"})
         self.assertEqual(st["sent"]["relaunch:unit:p1"],
                          {"at": store.iso(self.T), "msgId": "m-1", "by": "pm", "title": "Next unit on p1 (relaunch)"})
         did = pm.today_view(st, self.T)["did"]
@@ -4867,7 +4884,7 @@ class Liveness(Base):
         self.assertEqual(pm.auto_view(st, self.T)["usedToday"], 1)  # the ask counts against the daily cap, like a send (the owner's send did not)
         # the claim holds: the next run, the send still in its window, asks nothing more
         r = pm.liveness(self.T + timedelta(minutes=30))
-        self.assertEqual((r["checked"], r["relaunched"], len(self.sent)), (0, [], 1))
+        self.assertEqual((r["checked"], r["relaunched"], len(self.sent)), (1, [], 1))
 
     def test_a_dead_agent_is_not_relaunched_while_no_worker_can_run_it(self):
         self.unit_sent()
@@ -4965,7 +4982,7 @@ class Liveness(Base):
         r = pm.liveness(self.T)
         self.assertEqual((r["relaunched"], self.sent), ([], []))
         self.assertEqual(r["lines"], ["held\tunit p1\tthe limit of 0 agents per day is reached"])
-        self.assertNotIn("relaunchAt", store.read("pm.json", {})["sent"]["unit:p1"])  # nothing claimed
+        self.assertEqual(store.read("pm.json", {}).get("threads", {}), {})  # nothing claimed
         pm.set_auto(busy=0, cap=3, by="owner")
         r = pm.liveness(self.T + timedelta(minutes=10))
         self.assertEqual((r["relaunched"], len(self.sent)), (["unit p1"], 1))
@@ -4985,7 +5002,7 @@ class Liveness(Base):
         r = pm.liveness(self.T)
         self.assertEqual((r["relaunched"], r["lines"]), ([], ["held\tunit p1\trelay down"]))
         st = store.read("pm.json", {})
-        self.assertNotIn("relaunchAt", st["sent"]["unit:p1"])
+        self.assertEqual(st.get("threads", {}), {})
         self.assertNotIn("relaunch:unit:p1", st["sent"])
 
     def test_dry_run_says_what_it_would_ask_and_claims_nothing(self):
@@ -4995,7 +5012,7 @@ class Liveness(Base):
         self.assertEqual((r["relaunched"], self.sent), ([], []))
         self.assertEqual(r["lines"], ["would relaunch\tunit p1\tNext unit on p1 (relaunch)"])
         st = store.read("pm.json", {})
-        self.assertNotIn("relaunchAt", st["sent"]["unit:p1"])
+        self.assertEqual(st.get("threads", {}), {})
 
     def test_a_t3_that_cannot_be_read_asks_nothing(self):
         self.unit_sent()

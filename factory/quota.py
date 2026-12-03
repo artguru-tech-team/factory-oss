@@ -448,7 +448,7 @@ def free_route_usable(now=None, private=False):
     return _status(row, row["families"]["all"]) in ("free", "ok")
 
 
-def board(now=None, needs_claude=False, private=False):
+def board(now=None, needs_claude=False, private=False, account_budgets=None):
     """Everything the Quota board shows: the accounts with the free-model row added, each cell with its
     status and source, the default route, and the run errors of the last 24 hours."""
     now = now or datetime.now(timezone.utc)
@@ -461,4 +461,4 @@ def board(now=None, needs_claude=False, private=False):
         for cell in r["families"].values():
             cell["status"] = _status(r, cell)
     recent = [e for e in reversed(m["errors"]) if (t := _ts(e.get("at"))) and now - t <= timedelta(hours=24)]
-    return {"builtAt": iso(now), "accounts": rows, "route": route(rows, needs_claude, private, now=now), "errors": recent}
+    return {"builtAt": iso(now), "accounts": rows, "route": route(rows, needs_claude, private, account_budgets=account_budgets, now=now), "errors": recent}

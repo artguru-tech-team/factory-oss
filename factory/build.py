@@ -425,7 +425,12 @@ def autopilot_data(products, projects, now, warnings):
         })
     nudged = sum(1 for r in rows if r["last_result"] == "nudged")
     skipped = sum(1 for r in rows if r["last_result"] and str(r["last_result"]).startswith("skipped"))
-    return {"paused": bool(cfg.get("paused")), "pausedAt": cfg.get("pausedAt"),
+    try:  # Control's pause-all: its own flag, shown next to the owner's pause
+        paused_all = pm.paused_all()
+    except (OSError, FactoryError) as e:  # unknown counts as paused, like autopilot's own check
+        warnings.append(f"pause-all cannot be read, shown as paused: {e}")
+        paused_all = True
+    return {"paused": bool(cfg.get("paused")), "pausedAt": cfg.get("pausedAt"), "pausedAll": paused_all,
             "daily_cap": cfg.get("daily_cap", autopilot.DEFAULT_DAILY_CAP), "projects": rows,
             "error": None, "t3Error": t3_error,
             "next_run": _next_run(now), "last_check": max((r["checked_at"] for r in rows if r["checked_at"]), default=None),
@@ -867,6 +872,12 @@ def collect(now=None):
     if t3_url and not t3_env and os.path.exists(t3.db_path()):
         warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {t3.db_path()}")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
+    all_prs = {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}
+    try:
+        control_block = pm.control_view(now, prs=all_prs, events=all_events, session_to_thread=session_to_thread)
+    except Exception as e:
+        warnings.append(f"control: {e}")
+        control_block = None
     data = {
         "builtAt": iso(now),
         "t3": t3_cfg,
@@ -898,10 +909,11 @@ def collect(now=None):
         "org": org.org_data(now, warnings, agents=agents, agents_down=agents_down),
         "roadmap": roadmap_block,
         "pm": {"total": pm_total},
+        "control": control_block,
         "fit": fit.data(warnings),
         "digest": digest_block,
         "levers": levers, "answers": answers,
-        "prs": {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
+        "prs": all_prs, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
@@ -938,8 +950,11 @@ def public_view(data):
     out = {k: v for k, v in data.items() if k not in (
         "t3", "levels", "productBudgets", "productBudgetUnattributedUsd",
         "prCosts", "reviewRouting", "accountBudgets", "accountBudgetUnattributedUsd",
+        "control",
     )}
     out["products"] = {k: v for k, v in data.get("products", {}).items() if k in allowed}
+    if isinstance(out.get("autopilot"), dict):
+        out["autopilot"] = {k: v for k, v in out["autopilot"].items() if k != "pausedAll"}
     return out
 
 

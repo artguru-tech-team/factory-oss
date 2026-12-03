@@ -385,6 +385,90 @@ def pm_fill(a):
     return r, "\n".join(r["lines"])
 
 
+def _deliver_queued():
+    try:
+        relay.send_queued()
+    except Exception as e:
+        sys.stderr.write(f"queued; delivery will retry: {e}\n")
+
+
+def control_status(a):
+    v = pm.control_view()
+    c = v["counts"]
+    lines = [
+        f"working {c['working']}/{c['busyTarget']} · waiting {c['waiting']} · stalled {c['stalled']} · idle {c['idle']} · free {c['freeSlots']}",
+        f"pausedAll={v['pausedAll']} · dispatcher={'online' if v['dispatcherOnline'] else 'offline'} · cap {v['usedToday']}/{v['dailyCap']}",
+    ]
+    if v["emptyReasons"]:
+        lines.append("empty reasons:")
+        for r in v["emptyReasons"]:
+            lines.append(f"  {r['project']}: {r['why']}")
+    if v["agents"]:
+        lines.append("agents:")
+        for ag in v["agents"]:
+            lines.append(f"  {ag['id']}\t{ag.get('project') or '-'}\t{ag['state']}\t{ag['accountLabel']}\t{ag['task']}")
+    if v["queue"]:
+        lines.append("queue:")
+        for q in v["queue"]:
+            sk = " [skipped]" if q["skipped"] else ""
+            lines.append(f"  #{q['position']}{sk}\t{q['key']}\t{q['title']}")
+    return v, "\n".join(lines)
+
+
+def control_stop(a):
+    try:
+        r = pm.control_stop(a.thread, by="pm")
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    _deliver_queued()
+    ap = f"; paused autopilot for {', '.join(r['autopilotPaused'])}" if r["autopilotPaused"] else ""
+    return r, f"ok: asked dispatcher to stop {r['thread']}{ap}"
+
+
+def control_relaunch(a):
+    try:
+        r = pm.control_relaunch(a.thread, a.account, family=a.family, private=a.private, by="pm")
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    _deliver_queued()
+    return r, f"ok: asked dispatcher to relaunch {r['thread']} on {r['account']} ({r['family']})"
+
+
+def control_message(a):
+    entry = pm.control_message(a.thread, a.text, by="pm")
+    _deliver_queued()
+    return entry, f"ok: queued message {entry['id']} for {entry['thread']}"
+
+
+def control_pause_autopilot(a):
+    try:
+        r = pm.control_project_autopilot(a.project, paused=True, by="pm")
+    except KeyError as e:
+        raise FactoryError(e.args[0] if e.args else str(e))
+    return r, f"ok: paused autopilot for {r['project']}"
+
+
+def control_pause_all(a):
+    r = pm.control_pause_all(paused=True, by="pm")
+    return r, ("ok: paused every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; "
+               "running threads keep running. Resume from the Agents > Control page.")
+
+
+def control_queue(a):
+    if a.queue_sub == "skip":
+        r = pm.control_queue_skip(a.target, skipped=True, by="pm")  # restoring is the owner's: Agents > Control page
+        return r, f"ok: skipped {r['key']} (restore it on the Agents > Control page)"
+    r = pm.control_queue_move(a.target, a.to, by="pm")
+    return r, f"ok: moved {r['key']} to #{r['position']}"
+
+
+def control_fill_now(a):
+    r = pm.fill(dry=a.dry_run, by="pm")
+    if not a.dry_run and r.get("sent"):
+        _deliver_queued()
+    return r, "\n".join(r["lines"])
+
+
 def pm_declined(a):
     r = pm.declined(a.kind, a.target, a.why)
     return r, f"ok: {a.kind} {a.target} declined"
@@ -2303,21 +2387,11 @@ def autopilot_cap(a):
 
 
 def autopilot_pause(a):
-    with lock():
-        cfg = store.autopilot()
-        cfg["paused"] = True
-        cfg["pausedAt"] = now_iso()
-        store.save_autopilot(cfg)
-    return cfg, "ok: autopilot paused"
+    return autopilot.set_paused(True), "ok: autopilot paused"
 
 
 def autopilot_resume(a):
-    with lock():
-        cfg = store.autopilot()
-        cfg["paused"] = False
-        cfg["pausedAt"] = None
-        store.save_autopilot(cfg)
-    return cfg, "ok: autopilot resumed"
+    return autopilot.set_paused(False), "ok: autopilot resumed"
 
 
 def autopilot_done(a):
@@ -3480,6 +3554,33 @@ def parser():
     cmd(g, "fit-restore", pm_fit_restore, "restore all dismissed fit check pairs", write=True)
     p = cmd(g, "fit-ask", pm_fit_ask, "file one inbox Decision to reconcile a fit check pair (idempotent)", write=True)
     p.add_argument("pair", help="pair id (e.g. proj-a:proj-b)")
+
+    g = group("control", "Agents > Control: see and steer running agents, fill queue, and pauses")
+    cmd(g, "status", control_status, "show live counts, empty-slot reasons, agent rows, and fill queue")
+    p = cmd(g, "stop", control_stop, "ask the dispatcher to interrupt a thread and pause the autopilot that drives it", write=True)
+    p.add_argument("thread", help="T3 thread id (or handle)")
+    p = cmd(g, "relaunch", control_relaunch, "relaunch a thread with the same brief on a quota-eligible account, as the PM (the daily cap and pause-all apply; the page relaunch bypasses the cap)", write=True)
+    p.add_argument("thread", help="T3 thread id (or handle)")
+    p.add_argument("--account", required=True, help="target account id from `factory quota`")
+    p.add_argument("--family", help="specific quota family on that account")
+    p.add_argument("--private", action="store_true", help="treat brief as containing private code (refuse free tier)")
+    p = cmd(g, "message", control_message, "relay a steering message to a live thread", write=True)
+    p.add_argument("thread", help="T3 thread id (or handle)")
+    p.add_argument("text", help="message text (1..2000 chars)")
+    p = cmd(g, "pause-autopilot", control_pause_autopilot, "pause autopilot for one project", write=True)
+    p.add_argument("project", help="project id")
+    cmd(g, "pause-all", control_pause_all, "pause every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; running agents keep running (resume on the Control page)", write=True)
+    cq = g.add_parser("queue", parents=[common], help="manage the fill queue").add_subparsers(
+        dest="queue_sub", required=True, parser_class=Parser)
+    p = cq.add_parser("skip", parents=[common], help="skip a target in the fill queue (restore it on the Agents > Control page)")
+    p.set_defaults(fn=control_queue, write=True, cmdname="control queue skip")
+    p.add_argument("target", help="target project id or kind:project")
+    p = cq.add_parser("move", parents=[common], help="move a target to 1-based position N in the fill queue")
+    p.set_defaults(fn=control_queue, write=True, cmdname="control queue move")
+    p.add_argument("target", help="target project id or kind:project")
+    p.add_argument("--to", type=int, required=True, help="1-based position")
+    p = cmd(g, "fill-now", control_fill_now, "run pm fill once now", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print what it would send without sending")
 
     g = group("plan", "build plans")
     p = cmd(g, "phase", plan_phase, "add or change a phase", write=True)

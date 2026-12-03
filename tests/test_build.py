@@ -144,6 +144,10 @@ class CollectTest(unittest.TestCase):
             pub_in = build.public_view(d)
             self.assertNotIn("t3", pub_in)
             self.assertNotIn("prCosts", pub_in)
+            self.assertNotIn("control", pub_in)
+            self.assertIn("control", d)
+            self.assertIn("counts", d["control"])
+            self.assertIn("queue", d["control"])
 
             build.render(d)
             pub_out = store.read(os.path.join("site-public", "office-public.json"), {})
