@@ -1319,8 +1319,8 @@ SNAP_REL = "pm-snapshot.json"  # the page payload the memo run precomputes (serv
 
 
 def save_snapshot(r):
-    """Store the page payload for the next open: the memo run writes it after acting, and so does a live read
-    (`?live=1`). A failure never breaks the run: the page falls back to computing live."""
+    """Store the page payload for the next open, after the memo run has acted. A failure never breaks the run:
+    the page falls back to computing live."""
     try:
         store.write(SNAP_REL, r)
     except Exception as e:

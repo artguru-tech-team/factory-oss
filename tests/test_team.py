@@ -351,17 +351,15 @@ class AnswerTest(Base):
             self.assertEqual(len(store.inbox()["items"]), before)
 
 
-class ReadThatWritesTest(Base):
-    def test_only_the_owner_recomputes_the_pm_snapshot(self):
+class ReadTest(Base):
+    def test_reading_the_pm_page_never_stores_a_snapshot(self):
         self.people()
-        with mock.patch.object(serve, "pm_data", return_value=(200, {})) as data:
-            for headers, query, live in ((tunnel(token("olive@example.com")), "?live=1", True),
-                                         (tunnel(token("pat@example.com")), "?live=1", False),
-                                         (tunnel(token("stranger@example.com")), "?live=1", False),
-                                         ({}, f"?live=1&k={self.key}", True)):
-                with urllib.request.urlopen(urllib.request.Request(self.base + "/api/pm" + query, headers=headers), timeout=5):
-                    pass
-                self.assertEqual(data.call_args.kwargs, {"live": live}, query)
+        with mock.patch.object(pm, "save_snapshot") as save:
+            for headers, query in ((tunnel(token("pat@example.com")), "?live=1"), ({}, f"?live=1&k={self.key}")):
+                req = urllib.request.Request(self.base + "/api/pm" + query, headers=headers)
+                with urllib.request.urlopen(req, timeout=60) as r:
+                    self.assertEqual(r.status, 200)
+        save.assert_not_called()
 
 
 if __name__ == "__main__":

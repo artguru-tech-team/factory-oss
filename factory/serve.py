@@ -1562,17 +1562,11 @@ PM_RM_ACTIONS = ("roadmap-row", "roadmap-all")
 PM_FIT_ACTIONS = ("fit-dismiss", "fit-restore", "fit-ask")
 
 
-def pm_data(live=False):
+def pm_data():
     """GET /api/pm: the product manager page, served from the morning run's precomputed snapshot merged with the
-    cheap live reads (see pm.serve_payload), so the page opens without computing anything. `?live=1` recomputes
-    now (the GitHub reads and probes fill the in-process caches while it runs) and stores what it read as the
-    new snapshot: the page's Run now and Retry use it, and so does the first open of the day while the snapshot
-    is stale."""
+    cheap live reads (see pm.serve_payload), so the page opens without computing anything. Reading it never
+    stores a snapshot: a GET has no role rule, so it writes nothing."""
     try:
-        if live:
-            r = pm.overview()
-            pm.save_snapshot(r)
-            return 200, r
         return 200, pm.serve_payload()
     except store.FactoryError as e:
         return 500, {"error": str(e)}
@@ -2392,9 +2386,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/levels":
             return self._json(200, levels.data())
         if p == "/api/pm":
-            # ?live=1 recomputes and stores the snapshot: a write, so only the owner's; others read the stored one
-            live = self.who.owner and parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"
-            return self._json(*pm_data(live=live))
+            return self._json(*pm_data())
         if p == "/api/pm/talk":
             return self._json(*pm_talk_data())
         if p == "/api/control":
