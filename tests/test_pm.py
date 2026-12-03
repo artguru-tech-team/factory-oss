@@ -192,6 +192,12 @@ class Sweep(Base):
         self.assertIn("factory proto link lost --project <id>", f["evidence"])
         self.assertEqual(r["counts"]["unlinked"], 1)
 
+    def test_the_support_brief_names_the_project_flags(self):
+        sig = {"id": "s1", "src": "Support", "title": "t", "tickets": 3, "at": iso(0)}
+        with mock.patch.object(pm, "signals", return_value={"signals": [sig], "errors": [], "supportError": None}):
+            brief = pm._agent_brief("prototype", "s1", NOW)[1]
+        self.assertIn("`--project <id>`, or `--no-project`", brief)
+
     def test_snooze_hides_every_row_until_it_ends(self):
         self.project("stale", createdAt=iso(20))
         until = pm.snooze("stale", 3, NOW)

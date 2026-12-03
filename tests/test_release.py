@@ -2158,6 +2158,24 @@ class ReleasePlanTest(unittest.TestCase):
         release.record("acme", "rolled-back", prs=[1], note="bad", now=self.mon + timedelta(days=2))
         self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(days=3)), [])
 
+    def test_a_pause_or_hold_after_the_relay_closes_the_item_the_same_day(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self.assertEqual(len(self._plan_red_ci(prs)), 1)
+        state = release.release()
+        state["verdicts"][self.mon.astimezone(self.tz).strftime("%Y-%m-%d")]["acme"]["relayed"] = True
+        release.save_release(state)
+        release.pause("acme")
+        self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(minutes=5)), [])
+
+    def test_waiting_item_options_name_the_prs(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self._plan_red_ci(prs)
+        [item] = self._plan_red_ci(prs + [make_pr(43, "2026-10-27T11:00:00Z")], self.mon + timedelta(days=1))
+        for _, label in item["options"]:
+            self.assertIn("#42, #43", label)
+
     def test_answered_waiting_item_is_left_alone_and_not_asked_again(self):
         self._waiting_setup()
         prs = [make_pr(42, "2026-10-27T10:00:00Z")]
