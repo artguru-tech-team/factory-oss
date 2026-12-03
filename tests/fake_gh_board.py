@@ -156,6 +156,10 @@ def main():
         log_action()
         return
     if cmd == "pr" and len(argv) >= 2:
+        if argv[1] == "list":
+            fail_if_asked()
+            print("[]")
+            return
         if argv[1] == "view":
             fail_if_asked()
             if os.environ.get("FAKE_GH_PR_VIEW_FAIL") == "1":

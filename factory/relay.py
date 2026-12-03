@@ -134,6 +134,7 @@ def _owner_title():
 SENDER_ROUTING = {
     "feature": "code",
     "merges": "code",
+    "fixlane": "note",  # a blocked agent PR: the review thread acts on the answer
     "growth-ask": "code",
     "pm-fit": "code",
     "uptime": "code",
