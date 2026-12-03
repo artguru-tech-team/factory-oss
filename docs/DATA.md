@@ -93,10 +93,10 @@
 
 The sweep writes issues onto the board; it is not rendered directly. Its state lives in `~/.factory/sweep.json` and `~/.factory/secrets/<name>`:
 
-- `sweep.json` — `{sentry: {base_url, org, projects: {project slug → owner/repo}}, signoz: {base_url, services: {service name → owner/repo}, default_repo}, min_events, max_per_repo, include_performance, history: [{at, source, swept, filed, skipped, error}]}` (history keeps the last 30 runs).
-- `secrets/sentry-token` (read-only Sentry auth token) and `secrets/signoz-key` (SigNoz Viewer API key) — one value per file, mode 600 in a 0700 dir, set from stdin with `factory secret set <name>`, printed by name only.
+- `sweep.json` — `{sentry: {base_url, org, projects: {project slug → owner/repo}}, signoz: {base_url, services: {service name → owner/repo}, default_repo}, planetscale: {base_url, org, databases: {"<db>/<branch>" → owner/repo}, p99_ms, min_count} (a file without this block loads with the defaults), min_events, max_per_repo, include_performance, history: [{at, source, swept, filed, skipped, error}]}` (history keeps the last 30 runs).
+- `secrets/sentry-token` (read-only Sentry auth token), `secrets/signoz-key` (SigNoz Viewer API key) and `secrets/planetscale-token` (PlanetScale service token, `<token id>:<token>`) — one value per file, mode 600 in a 0700 dir, set from stdin with `factory secret set <name>`, printed by name only.
 
-The sweep files one `intake` issue per error with the `intake` label plus `source:sentry`/`source:signoz`; the board's `SOURCE_LABELS` map (`source:sentry` → "sentry", `source:signoz` → "signoz") and the template's `BOARD_SOURCE` filter (`SigNoz`) surface the source on the Board view.
+The sweep files one `intake` issue per error or severe slow query with the `intake` label plus `source:sentry`/`source:signoz`/`source:planetscale`; the board's `SOURCE_LABELS` map (`source:sentry` → "sentry", `source:signoz` → "signoz", `source:planetscale` → "planetscale") and the template's `BOARD_SOURCE` filter (`SigNoz`, `PlanetScale`) surface the source on the Board view.
 
 ## Send agent buttons (state and page data)
 

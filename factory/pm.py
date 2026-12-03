@@ -15,7 +15,7 @@ import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, levels, relay, release, roadmap, sources, store, t3
+from . import assign, autopilot, budget, comms, config, digest, levels, quota, relay, release, roadmap, sources, store, t3
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -3100,6 +3100,9 @@ def liveness(now=None, dry=False, spend_result=None):
             raw = _clip(str((failure or {}).get("message") or "a limit message"), 160)
             sent = state()["sent"].get(f"{kind}:{target}") or {}
             product, project = sent.get("scope") or _agent_scope(kind, target)
+            if levels.peek("relaunch-agent", tid, product, project, now) == "allowed" and (no_worker := quota.launch_check(now)[0]):
+                out["lines"].append(f"held\t{kind} {target}\t{no_worker}")  # nothing claimed: the next run looks again
+                continue
             if dry:
                 verdict_ = levels.peek("relaunch-agent", tid, product, project, now)
                 if verdict_ in ("allowed", "approved"):
@@ -3299,6 +3302,7 @@ def fill(now=None, dry=False):
         return prod, b_err or acct_err, b_warn
 
     asked = []
+    worker = []  # quota.launch_check, read once, only when something is about to be sent
 
     def send_kind(kind, targets):
         action = levels.PM_AGENT_KIND_TO_ACTION[kind]
@@ -3324,6 +3328,17 @@ def fill(now=None, dry=False):
                     lines.append(f"held\t{kind} {target}\t{b_err}")
                     continue
                 unproducted = has_budgets and not prod
+                if not worker:
+                    worker.append(quota.launch_check(now))
+                    if worker[0][1]:
+                        lines.append(f"warning\tquota\t{worker[0][1]}")
+                if no_worker := worker[0][0]:
+                    if verdict_ == "approved":  # the owner approved it: sent anyway, with the warning
+                        lines.append(f"warning\t{kind} {target}\t{no_worker} (allowed: the owner approved it)")
+                    else:
+                        if not any(l.startswith("held\tquota\t") for l in lines):
+                            lines.append(f"held\tquota\t{no_worker}")
+                        continue
             if dry:  # the checks send_agent makes, read without its lock
                 merged = _unit_merged(target) if kind == "unit" else None
                 if (at := _already_sent(st, kind, target, now, merged)):

@@ -36,3 +36,4 @@
 5 9-19 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run comms-relay --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory comms relay >> $HOME/.factory/comms.log 2>&1 # factory-comms-relay
 0 8 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-memo --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm memo >> $HOME/.factory/pm.log 2>&1 # factory-pm
 15 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-fit --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm fit >> $HOME/.factory/pm.log 2>&1 # factory-pm-fit
+30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run --last 100 >> $HOME/.factory/retro.log 2>&1 # factory-retro

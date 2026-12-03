@@ -1,11 +1,14 @@
-"""The error sweep: read new/busy production errors from Sentry and SigNoz every morning
-and file each, once, as an `intake` issue in the right product repo.
+"""The error sweep: read new/busy production errors from Sentry and SigNoz, and severe slow
+queries from PlanetScale, every morning, and file each, once, as an `intake` issue in the right
+product repo.
 
 Plain Python, no LLM. Sentry is read with a read-only auth token, SigNoz with a Viewer-role
-API key. Issues are filed with the `intake` label plus `source:sentry` / `source:signoz`.
-The Sentry and SigNoz parts are independent: one failing never stops the other.
+API key, PlanetScale with a service token. Issues are filed with the `intake` label plus
+`source:sentry` / `source:signoz` / `source:planetscale`.
+The sources are independent: one failing never stops the others.
 """
 import copy
+import hashlib
 import json
 import os
 import re
@@ -25,16 +28,20 @@ INTAKE_LABEL = "intake"
 INTAKE_LABEL_DESC = "Filed by an automated error sweep"
 INTAKE_LABEL_COLOR = "7057ff"
 SOURCE_LABEL_DESC = {"sentry": "Filed by the Sentry sweep", "signoz": "Filed by the SigNoz sweep",
+                     "planetscale": "Filed by the slow query sweep",
                      "team-chat": "Filed from the team chat", "support": "Filed by the support chat sweep",
                      "retro": "Filed by the weekly retro"}
-SOURCE_LABEL_COLOR = {"sentry": "3626e3", "signoz": "e16537", "team-chat": "1d76db", "support": "1d76db",
-                      "retro": "1d76db"}
+SOURCE_LABEL_COLOR = {"sentry": "3626e3", "signoz": "e16537", "planetscale": "f35815",
+                      "team-chat": "1d76db", "support": "1d76db", "retro": "1d76db"}
 NEEDS_LABEL_DESC = "Needs a human check"
 NEEDS_LABEL_COLOR = "d93f0b"
 
 DEFAULT_SWEEP = {
     "sentry": {"base_url": "https://de.sentry.io", "org": "", "projects": {}},
     "signoz": {"base_url": "", "services": {}, "default_repo": None},
+    # slow queries: `databases` maps "<db>/<branch>" to a repo; severe = both thresholds reached
+    "planetscale": {"base_url": "https://api.planetscale.com", "org": "", "databases": {},
+                    "p99_ms": 1000, "min_count": 100},
     "min_events": 5,
     "max_per_repo": 5,
     "include_performance": False,
@@ -46,6 +53,10 @@ DEFAULT_SWEEP = {
 
 SENTRY_PAGES_MAX = 5
 SIGNOZ_LIMIT = 50
+PLANETSCALE_PAGE = 100
+SQL_MAX = 2000
+# the 24 h window still holds pre-fix runs after a close, and a merged fix deploys later
+SLOW_REGRESSION_GRACE = timedelta(days=3)
 
 
 # ---------- config ----------
@@ -56,6 +67,8 @@ def sweep():
     data = store.read(SWEEP_REL, copy.deepcopy(DEFAULT_SWEEP))
     ok = isinstance(data, dict)
     if ok:
+        # a sweep.json written before the planetscale source has no block: use the defaults
+        ps = data.setdefault("planetscale", copy.deepcopy(DEFAULT_SWEEP["planetscale"]))
         sentry = data.get("sentry")
         signoz = data.get("signoz")
         ok = (
@@ -69,6 +82,12 @@ def sweep():
             and isinstance(signoz.get("services"), dict)
             and all(isinstance(k, str) and isinstance(v, str) for k, v in signoz.get("services", {}).items())
             and (signoz.get("default_repo") is None or isinstance(signoz.get("default_repo"), str))
+            and isinstance(ps, dict)
+            and isinstance(ps.get("base_url"), str)
+            and isinstance(ps.get("org"), str)
+            and isinstance(ps.get("databases"), dict)
+            and all(isinstance(k, str) and isinstance(v, str) for k, v in ps.get("databases", {}).items())
+            and all(type(ps.get(k)) is int and ps.get(k) >= 1 for k in ("p99_ms", "min_count"))
             and type(data.get("min_events")) is int and data.get("min_events") >= 1
             and type(data.get("max_per_repo")) is int and data.get("max_per_repo") >= 1
             and isinstance(data.get("include_performance"), bool)
@@ -104,6 +123,22 @@ def _signoz_conf(cfg):
     if not (base.startswith("http://") or base.startswith("https://")):
         raise FactoryError(f"bad signoz.base_url {base!r}: must start with http:// or https://")
     return base
+
+
+def planetscale_configured(cfg):
+    ps = cfg.get("planetscale") or {}
+    return bool(ps.get("org") and ps.get("databases"))
+
+
+def _planetscale_conf(cfg):
+    ps = cfg.get("planetscale") or {}
+    base = (ps.get("base_url") or "").rstrip("/")
+    if not base or not planetscale_configured(cfg):
+        raise FactoryError("sweep planetscale is not configured (factory sweep config set planetscale.org <org>, "
+                           "factory sweep map planetscale <db>/<branch> <owner/repo>)")
+    if not (base.startswith("http://") or base.startswith("https://")):
+        raise FactoryError(f"bad planetscale.base_url {base!r}: must start with http:// or https://")
+    return base, ps
 
 
 # ---------- HTTP (stdlib urllib only) ----------
@@ -543,6 +578,106 @@ def collect_signoz(cfg, now):
     return out, unmapped
 
 
+# ---------- PlanetScale slow queries ----------
+
+
+def _planetscale_token():
+    token = secrets.get_secret("planetscale-token")
+    if ":" not in token:
+        raise FactoryError("secret 'planetscale-token' must be <token id>:<token> "
+                           "(set it: factory secret set planetscale-token)")
+    return token
+
+
+def planetscale_insights(base, org, target, token, limit=PLANETSCALE_PAGE):
+    """(rows, next_page): the last day's query statistics of one "<db>/<branch>", slowest p99 first."""
+    db, _, branch = target.partition("/")
+    if not db or not branch or "/" in branch:
+        raise FactoryError(f"bad planetscale database {target!r}: use <db>/<branch>")
+    org, db, branch = (urllib.parse.quote(x, safe="") for x in (org, db, branch))
+    status, _, data = _json(
+        "GET", f"{base}/v1/organizations/{org}/databases/{db}/branches/{branch}/insights"
+               f"?period=1d&per_page={limit}&sort=p99Latency&dir=desc",
+        headers={"Authorization": token}, source="planetscale")
+    if status != 200 or not isinstance(data, dict) or not isinstance(data.get("data"), list):
+        raise FactoryError(f"GET insights -> HTTP {status}, unexpected body")
+    return data["data"], data.get("next_page")
+
+
+def _normalize_sql(sql, keyspace):
+    """One spelling per query: the API fingerprints it apart with and without its schema prefix."""
+    text = sql.replace("`", "")
+    if keyspace:
+        # repeated: a table can have its schema's name (shop.shop.id and shop.id are one column)
+        text = re.sub(rf"(?<![\w.$])(?:{re.escape(keyspace)}\.)+", "", text, flags=re.IGNORECASE)
+    return " ".join(text.split()).lower()
+
+
+def group_slow_queries(target, rows):
+    """Merge the rows of one database that are the same query: {key: group}."""
+    groups = {}
+    for r in rows:
+        keyspace, sql = r.get("keyspace") or "", r.get("normalized_sql") or ""
+        norm = _normalize_sql(sql, keyspace) or str(r.get("fingerprint"))
+        key = hashlib.sha256(f"{target}\n{norm}".encode("utf-8", "replace")).hexdigest()[:16]
+        g = groups.setdefault(key, {"key": key, "database": target, "sql": sql, "statement": r.get("statement_type"),
+                                    "tables": [], "count": 0, "p99": 0.0, "time": 0.0, "rows_ratio": 0.0,
+                                    "share": 0.0, "last_run": None})
+        n = int(r.get("query_count") or 0)
+        total = g["count"] + n
+        for field, source in (("time", "time_per_query"), ("rows_ratio", "rows_read_per_returned")):
+            if total:  # weighted by run count
+                g[field] = (g[field] * g["count"] + float(r.get(source) or 0) * n) / total
+        g["count"] = total
+        g["p99"] = max(g["p99"], float(r.get("p99_latency") or 0))
+        g["share"] += float(r.get("sum_total_duration_percent") or 0)
+        seen = r.get("last_run_at")
+        if _parse_ts(seen) and (not g["last_run"] or _parse_ts(seen) > _parse_ts(g["last_run"])):
+            g["last_run"] = seen
+        for table in r.get("tables") or []:
+            name = _normalize_sql(str(table), keyspace)
+            if name and name not in g["tables"]:
+                g["tables"].append(name)
+    return groups
+
+
+def _ms(value):
+    return f"{value / 1000:.1f} s" if value >= 1000 else f"{value:.0f} ms"
+
+
+def collect_planetscale(cfg, report):
+    """Severe slow queries (p99 and run count both over their threshold, rated after merging) as
+    candidates. `report` receives what is not a candidate: per-database errors, databases whose
+    page was cut while still slow, and every group over p99_ms for the dry-run listing."""
+    base, ps = _planetscale_conf(cfg)
+    token = _planetscale_token()
+    out = []
+    for target, repo in ps["databases"].items():
+        try:  # one failing database never stops the others
+            rows, next_page = planetscale_insights(base, ps["org"], target, token)
+            groups = group_slow_queries(target, rows)
+            # rows are sorted by p99: if the last one is still slow, the next page may hold severe ones
+            cut = bool(next_page and rows and float(rows[-1].get("p99_latency") or 0) >= ps["p99_ms"])
+        except Exception as e:
+            report["errors"][f"planetscale {target}"] = _err_text(e)
+            continue
+        if cut:
+            report["cut"].append(f"planetscale {target}")
+        for g in groups.values():
+            if g["p99"] < ps["p99_ms"]:
+                continue
+            severe = g["count"] >= ps["min_count"]
+            title = (f"Slow query on {', '.join(g['tables'][:3]) or 'unknown tables'}: "
+                     f"p99 {_ms(g['p99'])}, {g['count']} runs a day")
+            report["slow"].append(f"planetscale {repo} {g['key']}: {'severe' if severe else 'mild'}: "
+                                  f"{_format_title('planetscale', title)}")
+            if severe:
+                out.append({"source": "planetscale", "repo": repo, "key": g["key"],
+                            "marker": marker("planetscale", g["key"]), "count": g["count"], "raw": g,
+                            "lastSeen": g["last_run"], "title": title})
+    return out, []
+
+
 # ---------- issue bodies ----------
 
 
@@ -587,6 +722,26 @@ def signoz_body(group, frames, base):
     if frames:
         lines += ["", "Stack:"] + _safe_fence(frames)
     lines += ["", marker("signoz", group_id)]
+    return "\n".join(lines)
+
+
+def planetscale_body(g):
+    lines = [
+        f"p99 latency: {_ms(g['p99'])}",
+        f"Runs in the last 24 h: {g['count']}",
+        f"Average time per run: {_ms(g['time'])}",
+        f"Rows read per row returned: {g['rows_ratio']:.1f}",
+        f"Share of total database time: {g['share']:.1f}%",
+        f"Database: {_safe_inline(g['database'])}",
+        f"Tables: {_safe_inline(', '.join(g['tables']))}",
+        f"Statement: {_safe_inline(g['statement'])}",
+        f"Last run: {_safe_inline(g['last_run'])}",
+        "",
+        "Query (cut at 2,000 characters):" if len(g["sql"]) > SQL_MAX else "Query:",
+        *_safe_fence(g["sql"][:SQL_MAX]),
+        "",
+        marker("planetscale", g["key"]),
+    ]
     return "\n".join(lines)
 
 
@@ -656,6 +811,8 @@ def candidate_body(c, cfg):
         except Exception:
             frames = []
         return sentry_body(c["raw"], frames)
+    if c["source"] == "planetscale":
+        return planetscale_body(c["raw"])
     base = _signoz_conf(cfg)
     try:
         detail = signoz_detail(base, secrets.get_secret("signoz-key"), c["key"], c.get("lastSeen"))
@@ -691,24 +848,29 @@ def create_issue(repo, title, body, source, labels=()):
 # ---------- run ----------
 
 
-def collect(source, cfg, now):
+def collect(source, cfg, now, report=None):
     if source == "sentry":
         return collect_sentry(cfg, now)
     if source == "signoz":
         return collect_signoz(cfg, now)
+    if source == "planetscale":
+        return collect_planetscale(cfg, report)
     raise FactoryError(f"unknown source {source!r}")
 
 
 def run(source="all", dry=False, now=None):
     now = now or datetime.now(timezone.utc)
     cfg = sweep()
-    which = ["sentry", "signoz"] if source == "all" else [source]
+    which = [source]
+    if source == "all":  # planetscale joins only once configured
+        which = ["sentry", "signoz"] + (["planetscale"] if planetscale_configured(cfg) else [])
     results, filed, errors = [], [], {}
     candidates, skipped = [], {}
+    report = {"errors": {}, "cut": [], "slow": []}  # filled by planetscale only
 
     for src in which:
         try:
-            cands, unmapped = collect(src, cfg, now)
+            cands, unmapped = collect(src, cfg, now, report)
             candidates.extend(cands)
             for svc in unmapped:
                 skipped.setdefault("no repo mapped", []).append(f"signoz {svc}")
@@ -719,8 +881,19 @@ def run(source="all", dry=False, now=None):
             errors[src] = err_msg
             results.append(f"{src}: error: {err_msg}")
 
-    # biggest 24 h count first, then per-repo cap and dedupe, then file
-    candidates.sort(key=lambda c: c["count"], reverse=True)
+    for name, msg in report["errors"].items():
+        errors[name] = msg
+        results.append(f"{name}: error: {msg}")
+    for name in report["cut"]:
+        skipped.setdefault("page cut", []).append(name)
+        results.append(f"{name}: only the {PLANETSCALE_PAGE} slowest rows were read and the last is still "
+                       "over p99_ms: more slow queries may exist")
+    if dry:
+        results.extend(report["slow"])
+
+    # errors before slow queries (a query's run count dwarfs an error count and would take the
+    # whole cap), then biggest 24 h count first; then per-repo cap and dedupe, then file
+    candidates.sort(key=lambda c: (c["source"] != "planetscale", c["count"]), reverse=True)
     per_repo, ensured = {}, set()
     seen_markers = set()
     repo_issues = {}
@@ -770,7 +943,8 @@ def run(source="all", dry=False, now=None):
                 elif reason == "completed":
                     closed_at = _parse_ts(prior.get("closedAt"))
                     last_seen = _parse_ts(c.get("lastSeen"))
-                    if last_seen and closed_at and last_seen > closed_at:
+                    grace = SLOW_REGRESSION_GRACE if src == "planetscale" else timedelta(0)
+                    if last_seen and closed_at and last_seen > closed_at + grace:
                         regression_of = num
                     else:
                         seen_markers.add(m)
@@ -971,6 +1145,14 @@ def doctor_signoz():
     return "ok"
 
 
+def doctor_planetscale():
+    base, ps = _planetscale_conf(sweep())
+    token = _planetscale_token()
+    for target in ps["databases"]:
+        planetscale_insights(base, ps["org"], target, token, limit=1)
+    return "ok"
+
+
 def doctor_checks():
     out = []
 
@@ -983,4 +1165,10 @@ def doctor_checks():
 
     check("sweep sentry", doctor_sentry)
     check("sweep signoz", doctor_signoz)
+    try:
+        configured = planetscale_configured(sweep())
+    except Exception:  # a bad sweep.json already fails the two checks above
+        configured = False
+    if configured:
+        check("sweep planetscale", doctor_planetscale)
     return out

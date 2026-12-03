@@ -368,6 +368,33 @@ class RetroApplyAndSuppressionTest(RetroBase):
         self.assertIn("already applied", err2)
         m_issue_again.assert_not_called()
 
+    def test_weekly_run_files_nothing_while_unanswered_or_without_new_runs(self):
+        t0 = datetime(2026, 11, 2, 8, 30, tzinfo=timezone.utc)
+        self._seed_live_run(t0)
+        ask_id = store.inbox()["items"][0]["id"]
+        new_row = {"date": "2026-11-05", "private": False, "verdict": "fail", "note": "new mistake", "model": "m1"}
+        with open(self.runs_log, encoding="utf-8") as f:
+            old_rows = [json.loads(line) for line in f]
+        week2 = t0 + timedelta(days=7)
+        reply = ({"candidates": [_cand("check", "New check", [0])]}, 0.01, {})
+
+        with mock.patch.object(digest, "call_model", return_value=reply) as call:
+            self.write_runs(old_rows + [new_row])
+            s, _ = retro.run(now=week2)
+            self.assertEqual(s["reason"], f"{ask_id} is not answered yet")
+
+            # answered in the dashboard, not resolved yet
+            store.write("answers.json", {ask_id: {"choice": "c", "note": "", "at": "2026-11-03T09:00:00Z"}})
+            self.write_runs(old_rows)
+            s, _ = retro.run(now=week2)
+            self.assertEqual(s["reason"], "no agent runs logged after 2026-11-02")
+            call.assert_not_called()
+
+            self.write_runs(old_rows + [new_row])
+            s, _ = retro.run(now=week2)
+            self.assertTrue(s["ask_id"])
+            call.assert_called_once()
+
     def test_rejected_fingerprint_suppressed_for_30_days_then_returns(self):
         t0 = datetime(2026, 10, 1, 10, 0, tzinfo=timezone.utc)
         run_id = self._seed_live_run(t0)

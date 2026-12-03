@@ -205,6 +205,7 @@ def collect(last: int = DEFAULT_LAST) -> dict:
 
     return {
         "run_count": run_count,
+        "max_date": max_date,
         "infra_count": infra_count,
         "quality_rows": quality_rows,
         "reviews": window_reviews,
@@ -374,11 +375,31 @@ def _call_and_validate(llm_cfg: dict, prompt: str, api_key: str, num_rows: int) 
     raise FactoryError(f"retro model output invalid after retry: {last_err}")
 
 
+def _skip_reason(max_date: str | None) -> str | None:
+    """Why a live run would only repeat the previous one, or None."""
+    prev = next((e for e in reversed(store.read_lines(REL))
+                 if isinstance(e, dict) and e.get("type") == "run"), None)
+    if not prev:
+        return None
+    ask_id = prev.get("ask_id")
+    # an answered item stays in the inbox until it is resolved: it must not block the next retro
+    if ask_id and ask_id not in store.read("answers.json", {}) \
+            and any(it.get("id") == ask_id for it in store.inbox()["items"]):
+        return f"{ask_id} is not answered yet"
+    prev_day = _row_date(prev.get("date"))
+    if max_date and prev_day and max_date <= prev_day:
+        return f"no agent runs logged after {prev_day}"
+    return None
+
+
 def run(last: int = DEFAULT_LAST, dry: bool = False, now: datetime | None = None) -> tuple[dict, str]:
     """Run the weekly retro over the last N runs and matching reviews."""
     now = now or datetime.now(timezone.utc)
     collected = collect(last=last)
     project = None if dry else _inbox_project()
+    if not dry and (reason := _skip_reason(collected["max_date"])):
+        return {"id": None, "ask_id": None, "reason": reason, "candidates": []}, \
+            f"ok: {reason}, nothing filed"
 
     items = collected["items"]
     run_count = collected["run_count"]

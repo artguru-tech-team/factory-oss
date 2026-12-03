@@ -8,7 +8,7 @@ systemd user timers.
 
 ## What the audit found
 
-- **30 factory lines**: 27 installed (24 timed jobs and the 3 `@reboot` watchdogs) plus the 3
+- **31 factory lines**: 28 installed (25 timed jobs and the 3 `@reboot` watchdogs) plus the 3
   support lines, which are `#off` until the owner says go. Every installed line runs through
   `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
   the `#off` lines carry the wrapper too, so they turn on already recording.
@@ -72,6 +72,7 @@ stop the jobs it measures.
 | `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
 | `pm-fit` | Mon 08:15 | 7.5 d | weekly fit check for overlapping open PRs | `pm.log` |
+| `retro` | Mon 08:30 | 7.5 d | weekly retro over the last 100 agent runs | `retro.log` |
 | `pm-fill` | `*/30` | 60 min | keep the busy target agents working | `pm.log` |
 | `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
 | `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |
