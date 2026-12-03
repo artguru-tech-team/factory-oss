@@ -65,6 +65,38 @@ class StateTest(unittest.TestCase):
             self.assertTrue(out.getvalue().startswith("1"))
             self.assertIn("\torch\tacme-ds/migration-orchestrator\tds", out.getvalue())
 
+    def test_a_prototype_names_its_project(self):
+        html = os.path.join(self.tmp.name, "p.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write("<p>x</p>")
+        add = ["proto", "add", "--product", "bk", "--feature", "Checkout", "--file", html]
+        self.ok("project", "add", "core", "--product", "bk", "--kind", "build", "--name", "Core")
+        self.assertIn("one of: core (--no-project", self.fails(*add))
+        self.ok(*add, "--no-project")
+        self.ok("product", "set", "other", "--name", "Other")
+        self.ok("project", "add", "store", "--product", "other", "--kind", "build", "--name", "Store")
+        self.assertIn("belongs to other", self.fails("proto", "link", "bk-checkout", "--project", "store"))
+        self.ok("proto", "link", "bk-checkout", "--project", "core")
+        self.assertEqual(self.ok("proto", "show", "bk-checkout")["project"], "core")
+        self.ok(*add)  # a new version keeps the project
+        self.assertIn("no project 'nope'", self.fails(*add, "--project", "nope"))
+        self.assertIn("not a project of bk", self.fails(*add, "--project", "store"))
+        self.ok("project", "add", "pay", "--product", "bk", "--kind", "build", "--name", "Pay")
+        self.assertIn("factory proto link bk-checkout --project pay", self.fails(*add, "--project", "pay"))
+
+    def test_no_project_is_remembered_and_can_be_set_later(self):
+        html = os.path.join(self.tmp.name, "p.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write("<p>x</p>")
+        add = ["proto", "add", "--product", "bk", "--feature", "Checkout", "--file", html]
+        self.ok("project", "add", "core", "--product", "bk", "--kind", "build", "--name", "Core")
+        self.ok(*add, "--no-project")
+        self.ok(*add)
+        self.ok("proto", "link", "bk-checkout", "--project", "core")
+        self.ok("proto", "link", "bk-checkout", "--no-project")
+        shown = self.ok("proto", "show", "bk-checkout")
+        self.assertEqual((shown["project"], shown["no_project"]), (None, True))
+
     def test_build_plan(self):
         self.ok("project", "add", "ds", "--product", "bk", "--kind", "build", "--name", "DS", "--feat", "FEAT-1")
         self.ok("plan", "phase", "ds", "A", "--total", "4", "--start", "2026-10-01", "--due", "2026-10-10")

@@ -34,6 +34,10 @@ class Base(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        self.caches = os.path.join(self.tmp.name, "caches")  # never the host's real quota: empty fails open
+        env = mock.patch.dict(os.environ, {"FACTORY_T3_CACHE_DIR": self.caches})
+        env.start()
+        self.addCleanup(env.stop)
         # the claim, send and bookkeeping live in release.send_queue_relay (tested in test_release)
         p = mock.patch.object(supervisor.release, "send_queue_relay", return_value=True)
         self.enqueue = p.start()
@@ -991,6 +995,75 @@ class WatchAgentsTest(Base):
         self.assertEqual(item["label"], "Supervisor")
         self.assertIn('The agent thread "Intake triage" (t-child) died: capacity.', item["text"])
         self.assertIn('Title the new thread "Intake triage (relaunch)".', item["text"])
+
+    def test_no_relaunch_while_no_worker_account_can_run_it(self):
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        os.makedirs(self.caches)
+
+        def worker(used):
+            with open(os.path.join(self.caches, "w1.json"), "w", encoding="utf-8") as f:
+                json.dump({"instanceId": "w1", "driver": "antigravity", "usageLimits": {
+                    "checkedAt": store.iso(NOW), "windows": [{"label": "Gemini · Weekly", "usedPercent": used,
+                                                             "resetsAt": store.iso(NOW + timedelta(days=1))}]}}, f)
+
+        worker(100)
+        out = supervisor.run(live=True, now=NOW)
+        [f] = [f for f in out["findings"] if f["signature"] == "agent:t-child:dead"]
+        self.assertEqual(f["status"], "open")
+        self.assertIn("deferred: no worker route is open", f["did"])
+        self.assertIn("next reset", f["did"])
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(store.read("supervisor.json", {})["findings"]["agent:t-child:dead"]["attempts"], 0)
+
+        worker(10)
+        supervisor.run(live=True, now=NOW + timedelta(minutes=5))
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def _deferred(self):
+        """A dead thread whose relaunch waits for quota; returns the function that sets the used percent."""
+        self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")
+        self.seed_run("t-child", "r1", "failed")
+        self.seed_error("t-child", "r1", {"code": "UNAVAILABLE", "message": "No capacity"})
+        os.makedirs(self.caches)
+
+        def worker(used, at=NOW):
+            with open(os.path.join(self.caches, "w1.json"), "w", encoding="utf-8") as f:
+                json.dump({"instanceId": "w1", "driver": "antigravity", "usageLimits": {
+                    "checkedAt": store.iso(at), "windows": [{"label": "Gemini · Weekly", "usedPercent": used,
+                                                            "resetsAt": store.iso(NOW + timedelta(days=6))}]}}, f)
+
+        worker(100)
+        supervisor.run(live=True, now=NOW)
+        return worker
+
+    def test_a_deferred_relaunch_is_sent_when_quota_returns_after_48_hours(self):
+        worker = self._deferred()
+        later = NOW + timedelta(hours=60)
+        worker(10, later)
+        supervisor.run(live=True, now=later)
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_a_relaunch_deferred_over_3_days_asks_the_owner_once(self):
+        self._deferred()
+        with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
+            for hours in (60, 73, 74, 100):
+                supervisor.run(live=True, now=NOW + timedelta(hours=hours))
+        [item] = [i for i in store.inbox()["items"] if i["from"] == supervisor.SENDER]
+        self.assertIn("An agent died: Intake triage", item["title"])
+        self.assertIn("no worker route is open", item["context"])
+        self.assertEqual(relay.load_outbox(), [])
+
+    def test_a_deferred_relaunch_of_a_stopped_thread_is_never_sent(self):
+        worker = self._deferred()
+        st = pm.state()
+        st["threads"]["t-child"] = {"act": pm.STOPPED, "at": store.iso(NOW), "by": "owner"}
+        store.write(pm.PM_REL, st)
+        later = NOW + timedelta(hours=60)
+        worker(10, later)
+        supervisor.run(live=True, now=later)
+        self.assertEqual(relay.load_outbox(), [])
 
     def test_a_thread_stopped_on_purpose_is_not_relaunched(self):
         self.seed_thread("t-child", "Intake triage", NOW, root="t-disp", parent="t-disp")

@@ -2031,6 +2031,8 @@ def proto_add(a):
         raise FactoryError(f"no such file {path!r}")
     if not path.lower().endswith(".html"):
         raise FactoryError(f"{path!r} is not a .html file")
+    if a.project and store.find_project(a.project)["product"] != a.product:
+        raise FactoryError(f"project {a.project!r} is not a project of {a.product}")
     pid = slug(f"{a.product} {a.feature}")
     try:
         with open(path, encoding="utf-8") as f:
@@ -2044,9 +2046,21 @@ def proto_add(a):
             raise FactoryError(f"id {pid!r} is already {proto.get('product')} / {proto.get('feature')!r}: "
                                f"reuse that exact --product and --feature for a new version, or rename the feature")
         if proto is None:
-            proto = {"id": pid, "product": a.product, "feature": a.feature,
-                     "project": a.project or None, "versions": []}
+            proto = {"id": pid, "product": a.product, "feature": a.feature, "project": None, "versions": []}
             protos.append(proto)
+        if a.project and proto.get("project") not in (None, a.project):
+            raise FactoryError(f"{pid} belongs to project {proto['project']}: move it with "
+                               f"`factory proto link {pid} --project {a.project}`")
+        proto["project"] = proto.get("project") or a.project or None
+        if a.project:
+            proto.pop("no_project", None)
+        if a.no_project:
+            proto["no_project"] = True
+        elif not proto["project"] and not proto.get("no_project"):
+            opened = [p["id"] for p in store.projects() if p["product"] == a.product and not p.get("closedAt")]
+            if opened:
+                raise FactoryError(f"name its project with --project, one of: {', '.join(sorted(opened))} "
+                                   "(--no-project if it belongs to none)")
         n = max((v.get("v", 0) for v in proto["versions"]), default=0) + 1
         for v in proto["versions"]:
             if v.get("status") in ("waiting", "sent-back"):
@@ -2059,6 +2073,24 @@ def proto_add(a):
         store.write_text(os.path.join("protos", pid, f"v{n}.html"), content)
         store.save_protos(protos)
     return {"id": pid, **version}, f"ok: proto {pid} v{n} ({a.feature})"
+
+
+def proto_link(a):
+    p = None if a.no_project else store.find_project(a.project)
+    with lock():
+        protos = store.protos()
+        proto = store.find_proto(protos, a.id)
+        if proto is None:
+            raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+        if p and p["product"] != proto.get("product"):
+            raise FactoryError(f"project {a.project!r} belongs to {p['product']}, {a.id} to {proto.get('product')}")
+        proto["project"] = a.project
+        if a.no_project:
+            proto["no_project"] = True
+        else:
+            proto.pop("no_project", None)
+        store.save_protos(protos)
+    return proto, f"ok: {a.id} " + (f"linked to {a.project}" if a.project else "belongs to no project")
 
 
 def proto_list(a):
@@ -3745,7 +3777,9 @@ def parser():
     p.add_argument("--product", required=True, help="product key")
     p.add_argument("--feature", required=True, help="what the prototype is")
     p.add_argument("--file", required=True, help="path to the .html file to copy")
-    p.add_argument("--project", help="FEAT-N it belongs to")
+    own = p.add_mutually_exclusive_group()
+    own.add_argument("--project", help="project id it belongs to (required when the product has open projects)")
+    own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
     p.add_argument("--agent", help="agent handle")
     p.add_argument("--thread", help="T3 thread id to message on validate/send back")
     p.add_argument("--note", help="what the agent wants the reviewer to check")
@@ -3753,6 +3787,11 @@ def parser():
     cmd(g, "list", proto_list, "list prototypes")
     p = cmd(g, "show", proto_show, "show one prototype and its versions")
     p.add_argument("id")
+    p = cmd(g, "link", proto_link, "link an existing prototype to its project", write=True)
+    p.add_argument("id")
+    own = p.add_mutually_exclusive_group(required=True)
+    own.add_argument("--project", help="project id")
+    own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
     p = cmd(g, "built", proto_built, "mark the latest validated version built", write=True)
     p.add_argument("id")
     p.add_argument("--pr", required=True, help="PR number")

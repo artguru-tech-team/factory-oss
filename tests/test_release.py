@@ -2113,53 +2113,90 @@ class ReleasePlanTest(unittest.TestCase):
             self.assertEqual(factory_verdict2["factory"]["verdict"], "ship-all")
             self.assertEqual(factory_verdict2["factory"]["ship"], [501])
 
-    def test_stale_pr_asks_once(self):
-        self.ok(
-            "release", "product", "add", "c2e",
-            "--repo", "org/c2e",
-            "--flow", "release-branch",
-            "--project", "c2e-proj",
-            "--thread", "t-c2e-thread",
-        )
-        self.ok("release", "product", "set", "c2e", "--mode", "live")
-        self.ok(
-            "release", "product", "add", "shadow_prod",
-            "--repo", "org/shadow_prod",
-            "--flow", "release-branch",
-            "--project", "shadow-proj",
-            "--thread", "t-shadow-thread",
-        )
-        # Pause c2e and shadow_prod so verdict is wait (paused)
-        release.pause("c2e")
-        release.pause("shadow_prod")
-        # Mon Nov 2, merged 4 working days ago = Tuesday Oct 27
-        # Tue Oct 27 -> Mon Nov 2: Wed 28 (1), Thu 29 (2), Fri 30 (3), Mon Nov 2 (4) -> 4 working days
-        pr_stale = make_pr(42, "2026-10-27T10:00:00Z", color="green", title="Old PR")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr_stale], "basesha", [])), \
-             mock.patch("factory.release.ci_green", return_value=True), \
-             mock.patch("factory.store.add_ask_item") as mock_ask:
-            release.plan(now=self.mon)
-            # Live product c2e asks once; shadow product raises no ask
-            mock_ask.assert_called_once()
-            _, kwargs = mock_ask.call_args
-            self.assertEqual(kwargs.get("project"), "c2e-proj")
-            self.assertEqual(kwargs.get("kind"), "applied")
-            self.assertEqual(kwargs.get("title"), "Ship or hold PR #42 on c2e: waiting 4 days")
-            self.assertEqual(kwargs.get("short"), "Applied by default")
-            self.assertEqual(kwargs.get("context"), "paused")
-            self.assertEqual(kwargs.get("reco"), "wait")
-            self.assertEqual(kwargs.get("why"), "Release manager keeps waiting by default")
-            self.assertEqual(kwargs.get("sender"), "release")
-            self.assertEqual(kwargs.get("thread"), "t-c2e-thread")
+    def _waiting_setup(self):
+        self.ok("release", "product", "add", "acme", "--repo", "org/acme", "--flow", "release-branch",
+                "--project", "acme-proj", "--thread", "t-acme")
+        self.ok("release", "product", "set", "acme", "--mode", "live")
+        self.ok("release", "product", "add", "store", "--repo", "org/store", "--flow", "release-branch",
+                "--project", "store-proj", "--thread", "t-store")
 
-            state = release.release()
-            today_str = self.mon.astimezone(self.tz).strftime("%Y-%m-%d")
-            self.assertEqual(state["stale_asked"]["c2e#42"], today_str)
-            self.assertNotIn("shadow_prod#42", state.get("stale_asked", {}))
+    def _plan_red_ci(self, prs, now=None):
+        with mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+             mock.patch("factory.release.ci_green", return_value=False), \
+             mock.patch("factory.relay.enqueue_message"):
+            release.plan(now=now or self.mon)
+        return [i for i in store.inbox()["items"] if i["from"] == "release"]
 
-            # Running again does not ask again (deduped)
-            release.plan(now=self.mon)
-            self.assertEqual(mock_ask.call_count, 1)
+    def test_waiting_prs_file_one_item_per_product(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z", title="Old [x](https://evil.example)"),
+               make_pr(43, "2026-10-26T10:00:00Z", title="Older")]
+        [item] = self._plan_red_ci(prs)
+        self.assertEqual(item["title"], "Ship or hold 2 waiting PRs on acme")
+        self.assertEqual((item["kind"], item["reco"], item["project"], item["thread"]),
+                         ("applied", "wait", "acme-proj", "t-acme"))
+        self.assertIn("since 2026-10-26 (5 working days). Why: CI is not green", item["context"])
+        self.assertIn("[org/acme#42](https://github.com/org/acme/pull/42)", item["context"])
+        self.assertNotIn("evil.example", item["context"])
+
+        # updated in place
+        [again] = self._plan_red_ci(prs + [make_pr(44, "2026-10-27T11:00:00Z")], self.mon + timedelta(days=1))
+        self.assertEqual((again["id"], again["title"]), (item["id"], "Ship or hold 3 waiting PRs on acme"))
+
+        # closes by itself once they ship
+        self.assertEqual(self._plan_red_ci([], self.mon + timedelta(days=2)), [])
+        self.assertEqual(store.inbox()["resolved"][-1]["id"], item["id"])
+
+    def test_no_waiting_item_while_paused_or_held(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self.assertEqual(len(self._plan_red_ci(prs)), 1)
+        release.pause("acme")
+        self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(days=1)), [])
+        release.resume("acme")
+        self.assertEqual(len(self._plan_red_ci(prs, self.mon + timedelta(days=2))), 1)
+        release.record("acme", "rolled-back", prs=[1], note="bad", now=self.mon + timedelta(days=2))
+        self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(days=3)), [])
+
+    def test_a_pause_or_hold_after_the_relay_closes_the_item_the_same_day(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self.assertEqual(len(self._plan_red_ci(prs)), 1)
+        state = release.release()
+        state["verdicts"][self.mon.astimezone(self.tz).strftime("%Y-%m-%d")]["acme"]["relayed"] = True
+        release.save_release(state)
+        release.pause("acme")
+        self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(minutes=5)), [])
+
+    def test_waiting_item_options_name_the_prs(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self._plan_red_ci(prs)
+        [item] = self._plan_red_ci(prs + [make_pr(43, "2026-10-27T11:00:00Z")], self.mon + timedelta(days=1))
+        for _, label in item["options"]:
+            self.assertIn("#42, #43", label)
+
+    def test_answered_waiting_item_is_left_alone_and_not_asked_again(self):
+        self._waiting_setup()
+        prs = [make_pr(42, "2026-10-27T10:00:00Z")]
+        [item] = self._plan_red_ci(prs)
+        store.write("answers.json", {item["id"]: {"choice": "wait", "note": ""}})
+        more = prs + [make_pr(43, "2026-10-27T11:00:00Z")]
+        self.assertEqual(self._plan_red_ci(more, self.mon + timedelta(days=1)), [item])
+        store.resolve_item(item["id"])
+        self.assertEqual(self._plan_red_ci(prs, self.mon + timedelta(days=2)), [])
+        self.assertEqual(len(self._plan_red_ci(more, self.mon + timedelta(days=3))), 1)
+
+    def test_old_per_pr_items_become_the_one_item(self):
+        self._waiting_setup()
+        for n in (42, 43):
+            store.add_ask_item("acme-proj", "applied", f"Ship or hold PR #{n} on acme: waiting 4 days", "s", "c",
+                               [["wait", "w"]], "wait", "y", "release", "t-acme")
+        state = release.release()
+        state["stale_asked"] = {"acme#42": "2026-11-01", "acme#43": "2026-11-01"}
+        release.save_release(state)
+        prs = [make_pr(n, "2026-10-27T10:00:00Z") for n in (42, 43)]
+        self.assertEqual([i["title"] for i in self._plan_red_ci(prs)], ["Ship or hold 2 waiting PRs on acme"])
 
     def test_factory_stall_asks_urgent_once(self):
         self.ok(

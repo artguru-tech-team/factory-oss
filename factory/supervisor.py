@@ -10,7 +10,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, fixlane, jobs, levels, pm, queue, relay, release, sources, store, t3
+from . import assign, autopilot, budget, comms, config, fixlane, jobs, levels, pm, queue, quota, relay, release, sources, store, t3
 from .store import FactoryError
 
 REL = "supervisor.json"
@@ -24,6 +24,7 @@ LATE_MIN, DEAD_MIN = 35, 60  # late: 5 min of slack over the */30 cron, so a bui
 STALE_UPDATE_DAYS = 3
 STUCK_MIN = 45  # silent running turn before flagging stuck (distinct from t3.SILENT = 2 h)
 STUCK_MAX_AGE = timedelta(hours=48)
+DEFER_MAX = timedelta(days=3)  # a relaunch deferred longer than this goes to the owner
 CLAIM_AGE = timedelta(days=7)
 STATUSES = ("open", "resolved", "muted", "false_alarm", "escalated")
 DEFAULTS = {"disk_warn": 80, "disk_crit": 90, "mem_warn": 90}
@@ -209,6 +210,8 @@ def check_agents(ctx):
                     t_proj_prod = {p["id"]: p.get("product") for p in t_projects}
                 except Exception:
                     t_products, t_projects, t_links, t_own, t_proj_prod = {}, [], {}, {}, {}
+                # a deferred relaunch stays watched past 48 h, until it is sent or the owner hears of it
+                deferred = {s for s, r in state()["findings"].items() if r.get("status") == "open" and r.get("deferred_since")}
                 relaunches = {}  # base title -> creation times of its "(relaunch)" threads
                 for v in every.values():
                     title = (v.get("title") or "").strip()
@@ -225,7 +228,7 @@ def check_agents(ctx):
                     created_dt = t3.ts(t.get("created"))
                     if created_dt and any(c and c > created_dt for c in relaunches.get((t.get("title") or "").strip(), [])):
                         continue  # relaunched already: a "(relaunch)" of this title created after this thread
-                    if not created_dt or (now - created_dt) > timedelta(hours=48):
+                    if not created_dt or ((now - created_dt) > timedelta(hours=48) and f"agent:{tid}:dead" not in deferred):
                         continue
                     mark = pm.thread_record(pm_st, tid) if pm_st else None
                     if mark and mark.get("via") != SENDER and pm.held_from_auto(mark, now):
@@ -995,6 +998,8 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
                         sys.stderr.write(f"warning: {warn}\n")
                 except pm.BudgetReached as e:
                     return f"deferred: {e}", False
+                if who != "owner" and (no_worker := quota.launch_check(now)[0]):
+                    return f"deferred: {no_worker}", False  # nothing sent, claimed or counted: the finding stays open
                 sent_as = pm._send_of(pm.state(), title) or (pm._infer_agent_kind(title), tid)
                 with pm.claim_thread(tid or title, pm.RELAUNCHED, at, who, kind=sent_as[0], target=sent_as[1],
                                      project=action.get("project") or store.thread_links().get(tid) or pm._title_project(title),
@@ -1128,6 +1133,10 @@ def _decide(rec, f, now):
             return {"kind": "escalate", "project": project, "dispatcher_offline": True,
                     "title": f"Dispatcher offline for {title}",
                     "context": f'The agent thread "{title}" ({tid}) died: {reason}, but the dispatcher is offline.'}, False
+        if (since := _parse(rec.get("deferred_since"))) and now - since > DEFER_MAX:
+            return {"kind": "escalate", "project": project,
+                    "title": f"An agent died: {title}. Reason: {reason}.",
+                    "context": f"Not relaunched for {DEFER_MAX.days} days. {rec.get('last_result')}"}, False
     if act["kind"] == "fixlane-retry":
         if rec["actions_at"]:
             proj = act.get("project") or config.get("supervisor.project")
@@ -1191,6 +1200,7 @@ def run(live=None, now=None, ctx=None):
                     evs.append(("finding.opened", sig, f["severity"], f["action"].get("project")))
                 rec["opened_at"] = iso  # a new episode: an agent asked in an earlier one does not count
                 rec["status"] = "open"
+                rec.pop("deferred_since", None)
                 rec.pop("fails", None)  # a reopened finding starts with a clean failure count
             rec.update(last_seen=iso, severity=f["severity"], title=f["title"], evidence=f["evidence"], check=f["check"], action=f["action"])
             row = {"signature": sig, "severity": f["severity"], "status": rec["status"], "action": f["action"]["kind"]}
@@ -1217,6 +1227,10 @@ def run(live=None, now=None, ctx=None):
                         rec["dispatch_error"] = str(err)
                     _set_message(rec, f, action, budget_hit, now, last_error, "failed")
                 else:
+                    if action["kind"] == "relaunch" and not counted and row["did"].startswith("deferred:"):
+                        rec.setdefault("deferred_since", iso)
+                    else:
+                        rec.pop("deferred_since", None)
                     if action["kind"] == "dispatch":
                         rec.pop("dispatch_error", None)
                     # "already sent by the release run": the release run sent its own text, not this one
@@ -1250,6 +1264,7 @@ def run(live=None, now=None, ctx=None):
                 rec.pop("message", None)
                 rec.pop("message_state", None)
                 rec.pop("dispatch_error", None)
+                rec.pop("deferred_since", None)
                 report["resolved"].append(sig)
                 evs.append(("finding.resolved", sig, rec.get("severity"), (rec.get("action") or {}).get("project")))
         st["last_run"], st["live"] = iso, live

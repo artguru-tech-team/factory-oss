@@ -12,7 +12,7 @@ Two rules govern every feature build and every pull request in the software fact
 Before coding any feature:
 
 1. Build a functional prototype first using the `factory-prototyper` agent: real screens, realistic mock data, all reachable states (empty, loading, error, toggled), and key interactions working.
-2. Hand it to the owner via `factory proto add --product <key> --feature "<name>" --file <proto.html> --thread <id> --look-at "..."` (served on `127.0.0.1` by `factory serve`), and wait for explicit validation from the owner. Passing your own checks is not validation.
+2. Hand it to the owner via `factory proto add --product <key> --project <id> --feature "<name>" --file <proto.html> --thread <id> --look-at "..."` (served on `127.0.0.1` by `factory serve`), and wait for explicit validation from the owner. Passing your own checks is not validation.
 3. Bug fixes and pure refactors are exempt from prototyping.
 4. Write down every decision made during prototype validation (for example in `docs/DECISIONS.md` or the feature brief); the `factory-builder` agent and implementation must follow those recorded decisions over any preference.
 5. Once the validated prototype is built, mark it with `factory proto built <id> --pr <N>`.
