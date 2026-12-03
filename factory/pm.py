@@ -2033,6 +2033,9 @@ def unstick(fid, undo=False, now=None, by="pm"):
     make = {"Prototype": _validation_ask, "Develop": _ship_ask}.get(r["stageName"])
     ask = make(r) if make else None
     if ask:
+        taker = agent_thread() or assign.dispatcher()  # an answer without a note reaches only an item's own thread
+        if not taker:
+            raise DispatcherOffline("no PM agent and no dispatcher to act on your answer")
         opened = [p for p in store.projects() if not p.get("closedAt")]
         # the feature's own project first; the inbox item needs a project the page can draw
         anchor = next((p["id"] for p in sorted(opened, key=lambda p: p["id"] != r["project"]) if not store.why_hidden(p)), None)
@@ -2049,7 +2052,7 @@ def unstick(fid, undo=False, now=None, by="pm"):
         if ask:
             short, title, context, options = ask
             item = store.add_ask_item(anchor, "action", _clip(title, 80), short, context, options, None, r["note"],
-                                      UNSTICK_SENDER, None)["id"]
+                                      UNSTICK_SENDER, taker)["id"]
         else:
             thread = send_as_pm("unstick", fid, now=now, why=r["note"], by=by)["title"]
     except Exception:
@@ -4991,7 +4994,8 @@ def _open_memo():
     no agent session owns it, so nothing else would ever move it out of the open list."""
     with store.lock():
         box, answers = store.inbox(), store.read("answers.json", {})
-        mine = [it for it in box["items"] if it.get("from") in (MEMO_SENDER, UNSTICK_SENDER)]
+        # an unstick question with a thread is resolved by that agent, once it acted on the answer
+        mine = [it for it in box["items"] if it.get("from") == MEMO_SENDER or (it.get("from") == UNSTICK_SENDER and not it.get("thread"))]
         for it in mine:
             if it["id"] in answers:
                 box["items"].remove(it)

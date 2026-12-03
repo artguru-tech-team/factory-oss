@@ -1147,7 +1147,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-grid-drawer h4{margin:0 0 6px;color:var(--paper);font-weight:510;font-size:14px}
 .pm-grid-drawer p{margin:0;font-size:13px;color:var(--fog);line-height:1.45}
 @media(max-width:860px){
-  .pm-grid .opt{display:none}
+  .pm-grid .wide-col{display:none}
   .pm-grid th,.pm-grid td button,.pm-grid td:first-child{padding:10px 6px}
   .pm-grid th{white-space:normal}
 }
@@ -9546,12 +9546,12 @@ function pmUndo(id){
 function pmCloseAll(){
   pmOpen().filter(f=>f.group==="finished").reduce((p,f)=>p.then(()=>pmDo(f.id,f.actions.findIndex(a=>a.action==="close"))),Promise.resolve());
 }
-function pmFindingActs(f){
+function pmFindingActs(f,main=(f.actions[0]||{}).action){
   const h=pmHandled[f.id],busy=pmBusy.has(f.id);
   return h?`<span class="pm-done">✓ ${esc(h.msg)}</span>${h.undo?`<button class="btn" type="button" data-pm-undo="${esc(f.id)}" ${busy?"disabled":""}>Undo</button>`:""}`
     :f.actions.map((a,i)=>a.action==="open-proto"
       ?`<button class="btn" type="button" data-pm-proto="${esc(a.proto)}" data-v="${a.v}" ${T("Open the prototype drawer.")}>${esc(a.label)}</button>`
-      :`<button class="btn${i===0?" primary":""}" type="button" data-pm-act="${esc(f.id)}" data-i="${i}" ${busy||a.disabled?"disabled":""} ${a.disabled?T(a.disabled):T(`Apply PM sweep action: ${a.label}.`)}>${esc(a.label)}</button>`).join("");
+      :`<button class="btn${a.action===main?" primary":""}" type="button" data-pm-act="${esc(f.id)}" data-i="${i}" ${busy||a.disabled?"disabled":""} ${a.disabled?T(a.disabled):T(`Apply PM sweep action: ${a.label}.`)}>${esc(a.label)}</button>`).join("");
 }
 function pmRow(f){
   const h=pmHandled[f.id],acts=pmFindingActs(f);
@@ -9769,7 +9769,7 @@ function pmDecActs(x){
   if(x.kind==="reorder")return pmActs("prioall:"+x.product,[["Approve the new order",`data-pm-prioall="${esc(x.product)}"`]])+A("Keep the order")+later+see;
   if(x.kind==="signal")return pmActs("sig:"+x.signal,pmSigBtns(x.signal))+later+see;
   if(x.kind==="late")return `<button class="btn primary" type="button" data-pm-redate>Re-date all</button>`+later+see;
-  if(x.kind==="stalled"){const f=pmRows().find(r=>r.id===x.finding);return (f?pmFindingActs(f):"")+later+see}
+  if(x.kind==="stalled"){const f=pmRows().find(r=>r.id===x.finding);return (f?pmFindingActs(f,"snooze"):"")+later+see}
   if(x.group==="finished")return (pmOpen().some(f=>f.group==="finished")?`<button class="btn primary" type="button" data-pm-closeall>Close all</button>`:`<span class="pm-done">✓ Closed</span>`)+later+see;
   return later+see;
 }
@@ -9845,7 +9845,7 @@ function pmStageGrid(d){
     const tds=stages.map(([k],i)=>{
       const key=name+":"+k,c=(v||{})[k]||0;
       const cls=!c?"z":((hot||{})[k]||"");
-      return `<td class="${i<2?"opt":""}"><button type="button" class="${cls}" data-pm-cell="${esc(key)}" aria-pressed="${pmGridCell===key}" ${c?T(`${c} item${c===1?"":"s"} in ${name} (${stages[i][1]}). Click to see details.`):`disabled ${T("No items in this stage.")}`}>${c?c:"–"}</button></td>`;
+      return `<td class="${i<2?"wide-col":""}"><button type="button" class="${cls}" data-pm-cell="${esc(key)}" aria-pressed="${pmGridCell===key}" ${c?T(`${c} item${c===1?"":"s"} in ${name} (${stages[i][1]}). Click to see details.`):`disabled ${T("No items in this stage.")}`}>${c?c:"–"}</button></td>`;
     }).join("");
     return `<tr><td>${esc(name)}</td>${tds}</tr>`;
   }).join("");
@@ -9853,7 +9853,7 @@ function pmStageGrid(d){
   const dr=info
     ?`<div class="pm-grid-drawer"><h4>${esc(info[0])}</h4><p>${esc(info[1])}</p></div>`
     :`<div class="pm-grid-drawer"><p>Pick a number to see what is behind it.</p></div>`;
-  return `<div class="pm-grid-wrap"><table class="pm-grid"><thead><tr><th>Product</th>${stages.map(([k,l],i)=>`<th class="${i<2?"opt":""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>${rows||'<tr><td colspan="7" class="pm-none">No active products</td></tr>'}</tbody></table>
+  return `<div class="pm-grid-wrap"><table class="pm-grid"><thead><tr><th>Product</th>${stages.map(([k,l],i)=>`<th class="${i<2?"wide-col":""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>${rows||'<tr><td colspan="7" class="pm-none">No active products</td></tr>'}</tbody></table>
   <div class="pm-grid-legend"><span><i style="background:rgba(235,87,87,.5)"></i>needs you</span><span><i style="background:#f4c27f"></i>over its limit, PM is on it</span><span class="ash">On a phone, Roadmap draft and Building are hidden.</span></div>${dr}</div>`;
 }
 function viewPmToday(d){

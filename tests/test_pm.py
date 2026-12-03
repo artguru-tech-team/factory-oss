@@ -1082,8 +1082,9 @@ class Phase4(Base):
         self.now_rows("Faster checkout page", "Saved filters", "Lock withdrawals until identity is verified",
                       "Scheduled reports")
         self.release(checks=[])
-        p = mock.patch("factory.release.unreleased_prs", return_value=([{"number": 51, "title": "Merged, not shipped"}], "sha", []))
-        p.start(), self.addCleanup(p.stop)
+        for p in (mock.patch("factory.release.unreleased_prs", return_value=([{"number": 51, "title": "Merged, not shipped"}], "sha", [])),
+                  mock.patch("factory.assign.dispatcher", return_value="disp-thread")):
+            p.start(), self.addCleanup(p.stop)
 
     def touch(self, pid, days, text="x"):
         store.append_line(f"updates/{pid}.jsonl", {"at": self.ago(days), "agent": "ab", "health": "onTrack", "text": text})
@@ -1956,10 +1957,15 @@ class Phase4(Base):
     def test_answered_unstick_items_resolve_on_a_quiet_day(self):
         self.stuck_dev()
         iid = pm.unstick("rev", now=self.T)["item"]
-        store.write("answers.json", {iid: {"choice": "done", "at": self.ago(0)}})
+        store.write("answers.json", {iid: {"choice": "yes", "at": self.ago(0)}})
         with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])):
             pm._unreleased_cache.clear()
             self.assertIsNone(pm.memo(self.T))  # a quiet day
+            self.assertEqual([i["id"] for i in store.inbox()["items"]], [iid])  # its agent acts on the answer, then resolves it
+            box = store.inbox()
+            box["items"][0]["thread"] = None  # an item filed before it had an agent
+            store.write("inbox.json", box)
+            self.assertIsNone(pm.memo(self.T))
         self.assertEqual(store.inbox()["items"], [])
         self.assertEqual([i["id"] for i in store.inbox()["resolved"]], [iid])
         self.assertEqual(pm.overview(self.T)["stats"]["inbox"], 0)
@@ -5791,6 +5797,16 @@ class Unstick(Base):
         self.assertIn("acme/app#51 Export as CSV", it["context"])
         self.assertNotRegex(it["context"], r"(?m)^\d\. ")
         self.assertEqual(self.sent, [])
+        # a bare "yes" with no note reaches an agent
+        with mock.patch("factory.relay.trigger_delivery_async"):
+            serve.save_answers({it["id"]: {"choice": "yes", "note": ""}})
+        self.assertEqual([x["thread"] for x in relay.load_outbox()], ["disp-thread"])
+
+    def test_a_question_nobody_could_act_on_is_not_filed(self):
+        self.proto()
+        with mock.patch("factory.assign.dispatcher", return_value=None), self.assertRaises(pm.DispatcherOffline):
+            pm.unstick("shape", now=self.T)
+        self.assertEqual((pm.state()["nudged"], store.inbox()["items"]), ({}, []))
 
 if __name__ == "__main__":
     unittest.main()
