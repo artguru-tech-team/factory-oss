@@ -68,12 +68,12 @@ def parse(team):
         if not isinstance(projects, dict):
             problems.append(f"{at}.projects must map a project id to a role")
             projects = {}
-        bad = [k for k, v in projects.items() if v not in PROJECT_ROLES]
-        problems += [f"{at}.projects.{k} must be one of {', '.join(PROJECT_ROLES)}" for k in bad]
+        problems += [f"{at}.projects.{k} must be one of {', '.join(PROJECT_ROLES)}"
+                     for k, v in projects.items() if v not in PROJECT_ROLES]
         name = entry.get("name")
         people.append({"id": pid, "email": email, "role": role,
                        "name": name.strip() if isinstance(name, str) and name.strip() else pid,
-                       "projects": {k: v for k, v in projects.items() if k not in bad}})
+                       "projects": {k: v for k, v in projects.items() if v in PROJECT_ROLES}})
     emails = [p["email"] for p in people]
     problems += [f"two people share the email of team.people.{p['id']}"
                  for i, p in enumerate(people) if p["email"] in emails[:i]]
@@ -102,7 +102,7 @@ def check(cfg):
 def person(email):
     """Who a verified login email is."""
     try:
-        people = parse(config.load().get("team"))[0]
+        people = parse(config.get("team"))[0]
     except store.FactoryError:
         return NOBODY
     if people is None:
@@ -123,6 +123,7 @@ PROJECT_ASK = "owner, or a project's PM (then item by item: answer_refusal)"
 ALERT = "owner, or the uptime monitor's service token"
 MACHINE = "the pushing machine's own token, checked by the handler"
 MACHINE_ROUTE = "/api/machines/{id}/agents"
+SERVICE_REFUSAL = "a service token may only push machine agents or uptime alerts"
 
 RULES = {
     "/api/alerts": ALERT,
@@ -165,7 +166,7 @@ def refusal(who, route):
     if rule == MACHINE:
         return None
     if who.service:
-        return None if rule == ALERT else "a service token may only push machine agents or uptime alerts"
+        return None if rule == ALERT else SERVICE_REFUSAL
     if who.owner or (rule == PROJECT_ASK and who.pm):
         return None
     return _refused(who, "the owner or the project's PM" if rule == PROJECT_ASK else "the owner")

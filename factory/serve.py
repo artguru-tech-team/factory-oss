@@ -2315,7 +2315,7 @@ class Handler(BaseHTTPRequestHandler):
             elif self.command == "POST":
                 self.who = team.SERVICE  # team.refusal limits what it may post
             else:
-                self._json(403, {"error": "a service token may only push machine agents or uptime alerts"})
+                self._json(403, {"error": team.SERVICE_REFUSAL})
                 return None
             return url.path
         q = parse_qs(url.query)
