@@ -266,6 +266,7 @@ async function runMain() {
     ok(!(await page.locator("#main").innerHTML()).includes("url(x)"), "invalid product colour is not put in a style");
     await page.unroute("**/api/changelog*");
 
+    ok(await page.evaluate(() => clSent({ sentence: "A", draft: true }) === "A (not reviewed)" && clSent({ sentence: "A", draft: false }) === "A"), "copied text marks a sentence nobody checked");
     // "All changes live" only right after a read; later the page says when it last looked
     const none = await page.evaluate(() => {
       const at = h => new Date(Date.parse(clData.generatedAt) - h * 3600000).toISOString();

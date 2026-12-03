@@ -664,32 +664,43 @@ class PlainSentenceTest(unittest.TestCase):
         self._seed()
         with mock.patch("factory.sources.gh_json", side_effect=AssertionError("no GitHub")):
             rows = self._todo()
-        self.assertEqual([r["number"] for r in rows], [2, 1, 4])  # unreadable #3 is left out
+        self.assertEqual([r["number"] for r in rows], [2, 4])  # unreadable #3 and #1, whose changelog is not stored yet, are left out
         self.assertEqual((rows[0]["product"], rows[0]["repo"], rows[0]["group"], len(rows[0]["body"])), ("app", "acme/app", "new", 600))
-        self.assertEqual([r["number"] for r in self._todo("--product", "tools", "--limit", "1")], [1])
+        self.assertEqual([r["number"] for r in self._todo("--product", "tools", "--limit", "1")], [4])
 
     def test_set_check_and_page(self):
         self._seed()
         self.assertEqual((self._item(2)["sentence"], self._item(2)["draft"]), ("Added export.", False))
         code, _, err = self._run("t-a", "set", "--file", self._file({"Acme/App#2": self.TEXT, "acme/tools#4": self.TEXT}))
         self.assertEqual(code, 0, err)
-        for n in (2, 4):  # plain beats copy and title, in releases and coming next
-            self.assertEqual((self._item(n)["sentence"], self._item(n)["draft"]), (self.TEXT, True))
+        # unchecked, it replaces a cleaned title but never the product's own user copy
+        self.assertEqual((self._item(2)["sentence"], self._item(2)["draft"]), ("Added export.", False))
+        self.assertEqual((self._item(4)["sentence"], self._item(4)["draft"]), (self.TEXT, True))
         self.assertEqual(self._item(2)["title"], "feat: export")
-        self.assertEqual([r["number"] for r in self._todo()], [1])
+        self.assertEqual(self._todo(), [])
         self.assertEqual([r["sentence"] for r in self._todo("--check")], [self.TEXT, self.TEXT])
 
-        ok = self._file({"acme/app#2": "ok", "acme/tools#4": "The next thing is easier to use now."})
+        approved = {"acme/app#2": self.TEXT, "acme/tools#4": "The next thing is easier to use now."}
         for caller in ("t-a", None):  # the writer, an unknown caller
-            self.assertEqual(self._run(caller, "check", "--file", ok)[0], 2)
-            self.assertTrue(self._item(2)["draft"])
-        self.assertEqual(self._run("t-b", "check", "--file", ok)[0], 0)
+            self.assertEqual(self._run(caller, "check", "--file", self._file(approved))[0], 2)
+            self.assertTrue(self._item(4)["draft"])
+        # the writer changes a sentence after the checker read it: what the checker read and approved is stored
+        self.assertEqual(self._run("t-a", "set", "--file", self._file({"acme/app#2": "Something nobody has read yet."}))[0], 0)
+        self.assertEqual(self._run("t-b", "check", "--file", self._file(approved))[0], 0)
         self.assertEqual((self._item(2)["sentence"], self._item(2)["draft"]), (self.TEXT, False))
+        self.assertIn("Added export.", self._item(2)["copies"].values())  # the user copy stays in the drawer
         self.assertEqual((self._item(4)["sentence"], self._item(4)["draft"]), ("The next thing is easier to use now.", False))
         self.assertEqual(self._todo("--check"), [])
 
-        self.assertEqual(self._run("t-a", "set", "--file", self._file({"acme/app#2": self.TEXT}))[0], 0)
-        self.assertTrue(self._item(2)["draft"])  # setting again clears the check
+        self.assertEqual(self._run("t-a", "set", "--file", self._file({"acme/tools#4": self.TEXT}))[0], 0)
+        self.assertTrue(self._item(4)["draft"])  # setting again clears the check
+        with store.lock():
+            c = comms.comms()
+            c["plain"].update({"acme/app#2": "junk", "acme/tools#4": {"x": 1}})
+            comms.save_comms(c)
+        self.assertEqual(sorted(r["number"] for r in self._todo()), [2, 4])  # a damaged entry counts as none
+        self.assertEqual(self._todo("--check"), [])
+        self.assertEqual(self._run("t-b", "check", "--file", self._file({"acme/tools#4": self.TEXT}))[0], 2)
 
     def test_set_refuses_bad_entries_and_writes_nothing(self):
         self._seed()
@@ -697,7 +708,7 @@ class PlainSentenceTest(unittest.TestCase):
                "URL": "Read it at https://example.com today", "number": "This closes the problem in #12 now",
                "issue": "This closes the problem in issue 12", "code": "The `export` button works again",
                "prefix": "fix: the export button works again", "dash": "The export button \u2014 works again",
-               "two": "The export works. The import works too."}
+               "two": "The export works. The import works too.", "control": "The export \x1b[31m works again now"}
         for why, text in bad.items():
             code, _, err = self._run("t-a", "set", "--file", self._file({"acme/tools#1": self.TEXT, "acme/app#2": text}))
             self.assertEqual(code, 2, why)

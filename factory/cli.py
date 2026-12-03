@@ -3951,7 +3951,7 @@ def parser():
     p = cmd(gp, "set", comms_plain_set, "save plain sentences, all or nothing", write=True)
     p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": "sentence"}')
     p = cmd(gp, "check", comms_plain_check, "check another thread's sentences", write=True)
-    p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": "ok" or a better sentence}')
+    p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": the sentence you approve, word for word, or a better one}')
 
     p = cmd(g, "due", comms_due, "list comms jobs due")
     p.add_argument("product", nargs="?", default=None, help="product name")

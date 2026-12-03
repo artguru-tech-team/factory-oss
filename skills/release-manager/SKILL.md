@@ -194,11 +194,13 @@ For products registered with `--comms-*` flags. Step 9 is for every product.
    test (`factory ask --project <project-id> --kind action`).
 8. **Record:** `factory comms sent <job> --count <recipients the sender reported>`, or
    `factory comms failed <job> --reason "..."` when nothing went out (it stays due).
-9. **Plain sentences** (Ship > Changelog), also when nothing was due: `factory comms plain todo
-   --product <product> --json`, write one sentence a non-technical person understands for each change
-   of this release (from its title and body, never beyond them) into `{"<repo>#<n>": "sentence"}`, then
-   `factory comms plain set --file <plain.json>`. They show "not reviewed" until an agent in another
-   thread reads `plain todo --check` and runs `plain check --file` (`"ok"` or a better sentence).
+9. **Plain sentences** (Ship > Changelog), every product, also when nothing was due: `factory comms changelog
+   <product>` stores the release, then `factory comms plain todo --product <product> --json` lists the changes
+   without a sentence. For the PR numbers of this release, write one sentence a non-technical person understands,
+   from the title and body, never beyond them, into `{"<repo>#<n>": "sentence"}`, and run `factory comms plain set
+   --file <plain.json>`. They show "not reviewed" until somebody else checked them: start one delegate that runs
+   `plain todo --check --json`, compares each sentence with the PR, and sends every sentence it approves back word
+   for word, or a better one, with `plain check --file <checked.json>`.
 10. **Report** in the thread: changelog built, jobs drafted, approvals asked, sends with counts.
 
 ## Watch window

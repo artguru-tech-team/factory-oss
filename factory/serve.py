@@ -1371,11 +1371,13 @@ def changelog_data() -> dict:
                 raw_title = (raw_it.get("title") or "") or (q_pr.get("title") if isinstance(q_pr.get("title"), str) else "") or f"PR #{n}"
                 raw_copy = raw_it.get("copy") if (isinstance(raw_it.get("copy"), dict) and not is_unreadable) else {}
                 primary = (raw_copy.get(first_lang) or "").strip() if isinstance(raw_copy.get(first_lang), str) else ""
-                others = {k: v.strip() for k, v in raw_copy.items()
-                          if k != first_lang and isinstance(v, str) and v.strip()}
                 pl = plain.get(f"{item_repo}#{n}".lower()) if item_repo else None
                 pl = pl if isinstance(pl, dict) and isinstance(pl.get("text"), str) and pl["text"].strip() else {}
-                sentence = (pl.get("text") or "").strip() or primary or (f"PR #{n} (could not be read)" if is_unreadable else (comms.clean_pr_title(raw_title) or f"PR #{n}"))
+                # a written sentence wins over the product's user copy only once somebody checked it
+                shown = (pl.get("text") or "").strip() if pl.get("checkedBy") or not primary else ""
+                others = {k: v.strip() for k, v in raw_copy.items()
+                          if (k != first_lang or shown) and isinstance(v, str) and v.strip()}
+                sentence = shown or primary or (f"PR #{n} (could not be read)" if is_unreadable else (comms.clean_pr_title(raw_title) or f"PR #{n}"))
                 grp = comms.display_group(prod, {**raw_it, "title": raw_title, "unreadable": is_unreadable}, rel)
                 pr_url = f"https://github.com/{item_repo}/pull/{n}" if (release._REPO_RE.fullmatch(item_repo) and type(n) is int and n > 0) else ""
                 merged_at = raw_it.get("mergedAt") or (q_pr.get("mergedAt") if isinstance(q_pr.get("mergedAt"), str) else None)
@@ -1386,7 +1388,7 @@ def changelog_data() -> dict:
                     "title": raw_title,
                     "sentence": sentence,
                     "copies": others,
-                    "draft": not (pl.get("checkedBy") if pl else primary),
+                    "draft": not (pl.get("checkedBy") if shown else primary),
                     "group": grp,
                     "big": bool(raw_it.get("big")) if cfg else False,
                     "mergedAt": merged_at,
@@ -1541,8 +1543,12 @@ def plain_todo(product: str | None = None) -> list[dict]:
         if (product and prod != product) or not it["repo"] or it["repoMismatch"] or it["unreadable"]:
             continue
         key = f"{it['repo']}#{it['n']}".lower()
+        if it["title"] == f"PR #{it['n']}":
+            continue  # its changelog is not stored yet: nothing to write a sentence from
+        stored = c_data["plain"].get(key)
+        stored = stored if isinstance(stored, dict) and isinstance(stored.get("text"), str) and stored["text"].strip() else None
         out.setdefault(key, {"key": key, "product": prod, "repo": it["repo"], "number": it["n"], "title": it["title"],
-                             "group": it["group"], "body": bodies.get(key, "")[:600], "plain": c_data["plain"].get(key)})
+                             "group": it["group"], "body": bodies.get(key, "")[:600], "plain": stored})
     return list(out.values())
 
 

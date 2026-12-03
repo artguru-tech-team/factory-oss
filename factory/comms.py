@@ -488,6 +488,7 @@ def set_copy(changelog_key: str, copies: dict) -> dict:
 
 
 _NOT_PLAIN = (
+    ("a control character", re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")),
     ("a URL", re.compile(r"\[url\]|://")),
     ("a PR or issue number", re.compile(r"#\s*\d|\b(?:PR|pull request|issue)\s*#?\d", re.IGNORECASE)),
     ("code formatting", re.compile(r"`")),
@@ -547,16 +548,15 @@ def set_plain(sentences: dict, known: set[str], caller: str) -> int:
 
 
 def check_plain(verdicts: dict, caller: str) -> int:
-    """A second thread confirms a sentence ("ok") or replaces it with a better one."""
+    """A second thread approves a sentence by sending it back word for word, or sends a better one. Sent back, not
+    just "ok": the writer may have changed it since the checker read it, and then what the checker read is stored."""
     def one(plain, key, value):
         old = plain.get(key)
-        if not isinstance(old, dict):
+        if not isinstance(old, dict) or not isinstance(old.get("text"), str):
             return None, "has no sentence to check"
         if old.get("by") == caller:
             return None, "the checker is the writer"
-        text, why = old.get("text"), ""
-        if not (isinstance(value, str) and value.strip().lower() == "ok"):
-            text, why = _plain_sentence(value)
+        text, why = _plain_sentence(value)
         return {**old, "text": text, "checkedBy": caller, "checkedAt": store.now_iso()}, why
     return _plain_write(verdicts, caller, one)
 
