@@ -64,7 +64,7 @@ stop the jobs it measures.
 | `release-self` | Mon-Fri 11:00 | 74 h | the release plan for the factory itself | `release.log` |
 | `release-self-2` | Mon-Fri 14:00 | 74 h | second factory release-plan pass | `release.log` |
 | `fixlane-triage` | daily 06:00 | 25 h | triage the board into the fix lane | `fixlane.log` |
-| `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, collect results | `fixlane.log` |
+| `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, hand blocked agent PRs to the review agent (owner item after 3 days), collect results | `fixlane.log` |
 | `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
