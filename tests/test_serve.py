@@ -872,6 +872,160 @@ class ServerTest(unittest.TestCase):
         self.assertIn("paused in the effort dial", body.get("error", ""))
 
 
+class ControlServerTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.key = store.key()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.cache = os.path.join(self.tmp.name, "caches")
+        os.makedirs(self.cache, exist_ok=True)
+        now = datetime.now(timezone.utc)
+        with open(os.path.join(self.cache, "w1.json"), "w", encoding="utf-8") as f:
+            json.dump({
+                "instanceId": "w1", "displayName": "Worker-1", "driver": "antigravity", "enabled": True,
+                "usageLimits": {"checkedAt": store.iso(now - timedelta(minutes=5)),
+                                "windows": [{"label": "Gemini 3.8 Flash", "usedPercent": 10}]},
+            }, f)
+        with open(os.path.join(self.cache, "w-out.json"), "w", encoding="utf-8") as f:
+            json.dump({
+                "instanceId": "w-out", "displayName": "Worker-Out", "driver": "antigravity", "enabled": True,
+                "usageLimits": {"checkedAt": store.iso(now - timedelta(minutes=5)),
+                                "windows": [{"label": "Gemini 3.8 Flash", "usedPercent": 100}]},
+            }, f)
+        self.env = mock.patch.dict(os.environ, {"FACTORY_T3_CACHE_DIR": self.cache})
+        self.env.start()
+        store.write("products.json", {"acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": ["acme/app"]}})
+        store.save_project({"id": "p1", "product": "acme", "kind": "build", "name": "P1",
+                            "phases": [{"name": "One", "total": 2, "merged": 0, "inPR": 0, "blocked": 0,
+                                        "start": "2026-11-01", "due": "2026-12-01"}],
+                            "prs": [], "history": {}})
+        store.save_project({"id": "p2", "product": "acme", "kind": "build", "name": "P2",
+                            "phases": [{"name": "One", "total": 2, "merged": 0, "inPR": 0, "blocked": 0,
+                                        "start": "2026-11-01", "due": "2026-12-01"}],
+                            "prs": [], "history": {}})
+        store.save_autopilot({"paused": False, "pausedAt": None, "daily_cap": 12, "projects": {
+            "p1": {"thread": "t-1", "goal": "Ship p1", "every_hours": 3, "enabled": True, "max_per_day": 4,
+                   "events": {"ci": False, "merged": False, "review": False}, "goal_status": "set", "history": []},
+        }})
+
+    def tearDown(self):
+        self.env.stop()
+        self.srv.shutdown()
+        self.srv.server_close()
+        self.tmp.cleanup()
+        del os.environ["FACTORY_HOME"]
+
+    def req(self, path, body=None, headers=None, raw=None):
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        if data is not None:
+            headers = {"Content-Type": "application/json", **(headers or {})}
+        r = urllib.request.Request(self.base + path, data=data, headers=headers or {})
+        try:
+            with urllib.request.urlopen(r, timeout=5) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    def test_control_auth_and_same_origin(self):
+        k = "?k=" + self.key
+        # Missing/bad key rejected
+        self.assertEqual(self.req("/api/control")[0], 403)
+        self.assertEqual(self.req("/api/control", {"action": "pause-all"})[0], 403)
+        # Non-JSON and cross-origin rejected
+        self.assertEqual(self.req("/api/control" + k, headers={"Content-Type": "text/plain"}, raw=b'{"action":"pause-all"}')[0], 415)
+        self.assertEqual(self.req("/api/control" + k, headers={"Content-Type": "application/json", "Sec-Fetch-Site": "same-site"},
+                                  raw=b'{"action":"pause-all"}')[0], 403)
+        # Service token through tunnel rejected
+        tunnel = {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": "jwt", "Content-Type": "application/json"}
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=False):
+            self.assertEqual(self.req("/api/control", {"action": "pause-all"}, tunnel)[0], 403)
+        # Person JWT through tunnel accepted
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=True), \
+                mock.patch("factory.autopilot.agent_rows", return_value={}):
+            code, body = self.req("/api/control", headers=tunnel)
+            self.assertEqual(code, 200)
+            self.assertIn("counts", json.loads(body))
+
+    def test_control_post_actions_and_errors(self):
+        k = "?k=" + self.key
+        sent = []
+        rows = {"t-1": {"thread": "t-1", "state": "running", "project": "p1", "task": "Next unit on p1"}}
+        with mock.patch("factory.autopilot.agent_rows", return_value=rows), \
+                mock.patch("factory.t3.connect"), \
+                mock.patch("factory.t3.load_threads", return_value=({}, {"t-1": {"gone": False}})), \
+                mock.patch("factory.t3.control_meta", return_value={}), \
+                mock.patch("factory.assign.dispatcher", return_value="disp"), \
+                mock.patch("factory.relay.enqueue_message", side_effect=lambda t, txt, **kw: sent.append((t, txt)) or {"id": f"m-{len(sent)}", "thread": t}), \
+                mock.patch("factory.relay.trigger_delivery_async"):
+            # Invalid payloads -> 400
+            self.assertEqual(self.req("/api/control" + k, {"action": "nope"})[0], 400)
+            self.assertEqual(self.req("/api/control" + k, {"action": "stop"})[0], 400)
+            # Pause / resume autopilot
+            self.assertEqual(self.req("/api/control" + k, {"action": "pause-autopilot", "project": "missing"})[0], 404)
+            code, out = self.req("/api/control" + k, {"action": "pause-autopilot", "project": "p1"})
+            self.assertEqual((code, json.loads(out)["enabled"]), (200, False))
+            code, out = self.req("/api/control" + k, {"action": "resume-autopilot", "project": "p1"})
+            self.assertEqual((code, json.loads(out)["enabled"]), (200, True))
+            # Stop thread -> relays to dispatcher and pauses autopilot
+            code, out = self.req("/api/control" + k, {"action": "stop", "thread": "t-1"})
+            self.assertEqual((code, json.loads(out)["autopilotPaused"]), (200, ["p1"]))
+            # Message thread
+            code, out = self.req("/api/control" + k, {"action": "message", "thread": "t-1", "text": "Keep going"})
+            self.assertEqual((code, json.loads(out)["ok"]), (200, True))
+            # Relaunch quota refusal (400) vs success (200)
+            code, out = self.req("/api/control" + k, {"action": "relaunch", "thread": "t-1", "account": "w-out"})
+            self.assertEqual(code, 400)
+            self.assertIn("out of quota", json.loads(out)["error"])
+            code, out = self.req("/api/control" + k, {"action": "relaunch", "thread": "t-1", "account": "w1"})
+            self.assertEqual((code, json.loads(out)["account"]), (200, "w1"))
+            # Queue skip / restore / move + fill-now + pause-all/resume-all (the PM's auto policy is /api/pm's)
+            self.assertEqual(self.req("/api/control" + k, {"action": "auto", "busy": 2, "cap": 5})[0], 400)
+            self.assertEqual(self.req("/api/pm" + k, {"action": "auto", "busy": 2, "cap": 5})[0], 200)
+            self.assertEqual(self.req("/api/control" + k, {"action": "queue-skip", "target": "p2"})[0], 200)
+            self.assertEqual(self.req("/api/control" + k, {"action": "queue-restore", "target": "p2"})[0], 400)
+            self.assertEqual(self.req("/api/control" + k, {"action": "queue-skip", "target": "p2", "skipped": False})[0], 200)
+            self.assertEqual(self.req("/api/control" + k, {"action": "queue-move", "target": "p2", "to": 1})[0], 200)
+            self.assertEqual(self.req("/api/control" + k, {"action": "pause-all"})[0], 200)
+            code, out = self.req("/api/control" + k, {"action": "fill-now"})
+            self.assertEqual((code, json.loads(out)["paused"]), (200, True))
+            self.assertEqual(self.req("/api/control" + k, {"action": "resume-all"})[0], 200)
+
+        # Dispatcher offline -> 409 with fix
+        with mock.patch("factory.autopilot.agent_rows", return_value=rows), \
+                mock.patch("factory.t3.connect"), \
+                mock.patch("factory.t3.load_threads", return_value=({}, {"t-1": {"gone": False}})), \
+                mock.patch("factory.t3.control_meta", return_value={}), \
+                mock.patch("factory.assign.dispatcher", return_value=None):
+            code, out = self.req("/api/control" + k, {"action": "stop", "thread": "t-1"})
+            self.assertEqual(code, 409)
+            self.assertIn("fix", json.loads(out))
+
+    def test_control_owner_endpoint_bypasses_action_levels(self):
+        from factory import levels
+        k = "?k=" + self.key
+        levels.set_level("send-agent", "off", by="owner")
+        levels.set_level("relaunch-agent", "ask", by="owner")
+        sent = []
+        rows = {"t-1": {"thread": "t-1", "state": "running", "project": "p1", "task": "Next unit on p1"}}
+        with mock.patch("factory.autopilot.agent_rows", return_value=rows), \
+                mock.patch("factory.t3.connect"), \
+                mock.patch("factory.t3.load_threads", return_value=({}, {"t-1": {"gone": False}})), \
+                mock.patch("factory.t3.control_meta", return_value={}), \
+                mock.patch("factory.assign.dispatcher", return_value="disp"), \
+                mock.patch("factory.relay.enqueue_message", side_effect=lambda t, txt, **kw: sent.append((t, txt)) or {"id": f"m-{len(sent)}", "thread": t}), \
+                mock.patch("factory.relay.trigger_delivery_async"):
+            self.assertEqual(self.req("/api/control" + k, {"action": "message", "thread": "t-1", "text": "Owner steer"})[0], 200)
+            self.assertEqual(self.req("/api/control" + k, {"action": "relaunch", "thread": "t-1", "account": "w1"})[0], 200)
+            self.assertEqual(self.req("/api/control" + k, {"action": "fill-now"})[0], 200)
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual(len(sent), 2)
+
+
 
 
 class RenderTest(unittest.TestCase):

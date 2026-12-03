@@ -1023,7 +1023,7 @@ def log_skip(action, target, why, product=None, project=None, now=None):
     return store.emit("levels.skipped", action=action, target=target, why=why, product=product, project=project)
 
 
-def check_in(action, target, *, project=None, product=None, title=None, context="", now=None, consume=True):
+def check_in(action, target, *, project=None, product=None, title=None, context="", now=None, consume=True, extra=None):
     """gate() without the body: log the skip, file the ask, or (consume) use up an approval. Returns (verdict, ask id).
     Takes store.lock(): never call it while holding that lock."""
     now = now or datetime.now(timezone.utc)
@@ -1057,7 +1057,7 @@ def check_in(action, target, *, project=None, product=None, title=None, context=
             f"you ran yourself needs running again). Not now holds it for {SKIP_DAYS} days.".strip(),
             [["approve", "Approve"], ["notnow", "Not now"]], None,
             f"The level of {action} is ask first.", SENDER, None, at=store.iso(now),
-            extra={"level_key": key, "level_action": action,
+            extra={"level_key": key, "level_action": action, **(extra or {}),
                    **({"level_product": product} if product is not None else {}),
                    **({"level_project": project} if project is not None else {})})
         return "ask", item["id"]
@@ -1076,7 +1076,7 @@ def _mark_used(item_id, at, now):
 
 
 @contextmanager
-def gate(action, target, *, project=None, product=None, title=None, context="", now=None, by="pm"):
+def gate(action, target, *, project=None, product=None, title=None, context="", now=None, by="pm", extra=None):
     """The one check before an autonomous write; run the write in the body. by="owner" (the owner's own click) is never
     blocked. Yields who the action runs as: "pm" (allowed) or "owner" (the owner approved its ask: one use, handed back
     when the body raises). Otherwise raises ActionBlocked; at "ask" one item per action and target is filed."""
@@ -1084,7 +1084,7 @@ def gate(action, target, *, project=None, product=None, title=None, context="", 
         yield "owner"
         return
     now = now or datetime.now(timezone.utc)
-    verdict, ask_id = check_in(action, target, project=project, product=product, title=title, context=context, now=now)
+    verdict, ask_id = check_in(action, target, project=project, product=product, title=title, context=context, now=now, extra=extra)
     if verdict == "allowed":
         yield "pm"
     elif verdict == "approved":

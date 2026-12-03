@@ -439,25 +439,17 @@ def save_autopilot(patch):
         return 400, {"error": "expected a JSON object"}
     action = patch.get("action")
     if action in ("pause", "resume"):
-        with store.lock():
-            cfg = store.autopilot()
-            cfg["paused"] = action == "pause"
-            cfg["pausedAt"] = store.now_iso() if cfg["paused"] else None
-            store.save_autopilot(cfg)
-        return 200, {"paused": cfg["paused"], "pausedAt": cfg["pausedAt"]}
+        return 200, autopilot.set_paused(action == "pause")
     if action == "toggle":
         pid, enabled = patch.get("project"), patch.get("enabled")
         if not isinstance(pid, str) or not isinstance(enabled, bool):
             return 400, {"error": "project (string) and enabled (boolean) are required"}
-        with store.lock():
-            cfg = store.autopilot()
-            entry = cfg.get("projects", {}).get(pid)
-            if entry is None:
-                return 404, {"error": f"no autopilot project {pid!r}"}
-            if enabled and entry.get("goal_status") != "set" and not entry.get("goal"):
-                return 400, {"error": "cannot enable autopilot without a set goal"}
-            entry["enabled"] = enabled
-            store.save_autopilot(cfg)
+        try:
+            autopilot.set_enabled(pid, enabled)
+        except KeyError as e:
+            return 404, {"error": e.args[0]}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
         return 200, {"project": pid, "enabled": enabled}
     if action == "save":
         pid = patch.get("project")
@@ -1828,13 +1820,15 @@ def save_pm(patch):
             relay.trigger_delivery_async()
         return 200, {"ok": True, **r}
     if action == "auto":
-        on, off, cap = patch.get("on", []), patch.get("off", []), patch.get("cap")
+        on, off, cap, busy = patch.get("on", []), patch.get("off", []), patch.get("cap"), patch.get("busy")
         if any(not isinstance(x, list) or not all(isinstance(i, str) for i in x) for x in (on, off)):
             return 400, {"error": "on and off must be lists of rule names"}
         if cap is not None and type(cap) is not int:
             return 400, {"error": "cap must be a whole number"}
+        if busy is not None and type(busy) is not int:
+            return 400, {"error": "busy must be a whole number"}
         try:
-            return 200, {"ok": True, **pm.set_auto(on, off, cap, by="owner")}
+            return 200, {"ok": True, **pm.set_auto(on, off, cap, busy, by="owner")}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
     if action == "undo":
@@ -2111,6 +2105,99 @@ def save_machine_agents(machine_id, patch, headers):
 
 
 
+CONTROL_ACTIONS = (
+    "stop", "relaunch", "message", "pause-autopilot", "resume-autopilot",
+    "pause-all", "resume-all", "queue-skip", "queue-move", "fill-now",
+)
+
+
+def control_data():
+    """GET /api/control: live Agents > Control snapshot."""
+    try:
+        return 200, pm.control_view()
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
+
+
+def save_control(patch):
+    """POST /api/control: owner actions on Agents > Control. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action = patch.get("action")
+    if not isinstance(action, str) or action not in CONTROL_ACTIONS:
+        return 400, {"error": f"action must be one of {', '.join(CONTROL_ACTIONS)}"}
+    try:
+        if action == "stop":
+            thread = patch.get("thread")
+            if not isinstance(thread, str) or not thread.strip():
+                return 400, {"error": "thread is required"}
+            r = pm.control_stop(thread, by="owner")
+            relay.trigger_delivery_async()
+            return 200, {"ok": True, **r}
+        if action == "relaunch":
+            thread, account = patch.get("thread"), patch.get("account")
+            family, private = patch.get("family"), patch.get("private", False)
+            if not isinstance(thread, str) or not thread.strip():
+                return 400, {"error": "thread is required"}
+            if not isinstance(account, str) or not account.strip():
+                return 400, {"error": "account is required"}
+            if family is not None and not isinstance(family, str):
+                return 400, {"error": "family must be a string"}
+            if type(private) is not bool:
+                return 400, {"error": "private must be true or false"}
+            r = pm.control_relaunch(thread, account, family=family, private=private, by="owner")
+            relay.trigger_delivery_async()
+            return 200, {"ok": True, **r}
+        if action == "message":
+            thread, text = patch.get("thread"), patch.get("text")
+            if not isinstance(thread, str) or not thread.strip():
+                return 400, {"error": "thread is required"}
+            if not isinstance(text, str) or not text.strip():
+                return 400, {"error": "text must be 1..2000 characters"}
+            entry = pm.control_message(thread, text, by="owner")
+            relay.trigger_delivery_async()
+            return 200, {"ok": True, "entry": entry, **({"warning": entry["warning"]} if entry.get("warning") else {})}
+        if action in ("pause-autopilot", "resume-autopilot"):
+            project = patch.get("project")
+            if not isinstance(project, str) or not project.strip():
+                return 400, {"error": "project is required"}
+            r = pm.control_project_autopilot(project, paused=(action == "pause-autopilot"), by="owner")
+            return 200, {"ok": True, **r}
+        if action in ("pause-all", "resume-all"):
+            r = pm.control_pause_all(paused=(action == "pause-all"), by="owner")
+            return 200, {"ok": True, **r}
+        if action == "queue-skip":
+            target, skipped = patch.get("target"), patch.get("skipped", True)
+            if not isinstance(target, str) or not target.strip():
+                return 400, {"error": "target is required"}
+            if type(skipped) is not bool:
+                return 400, {"error": "skipped must be true or false"}
+            r = pm.control_queue_skip(target, skipped=skipped, by="owner")
+            return 200, {"ok": True, **r}
+        if action == "queue-move":
+            target, to = patch.get("target"), patch.get("to")
+            if not isinstance(target, str) or not target.strip():
+                return 400, {"error": "target is required"}
+            if type(to) is not int:
+                return 400, {"error": "to must be a whole number"}
+            r = pm.control_queue_move(target, to, by="owner")
+            return 200, {"ok": True, **r}
+        if action == "fill-now":
+            dry = patch.get("dry", False)
+            if type(dry) is not bool:
+                return 400, {"error": "dry must be true or false"}
+            r = pm.fill(dry=dry, by="owner")
+            if not dry and r.get("sent"):
+                relay.trigger_delivery_async()
+            return 200, {"ok": True, **r}
+    except pm.DispatcherOffline as e:
+        return 409, {"error": str(e), "fix": assign.FIX}
+    except KeyError as e:
+        return 404, {"error": e.args[0] if e.args else str(e)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
 def _no_constant(name):
     raise ValueError(f"{name} is not JSON")  # NaN / Infinity would be saved and then fail to write
 
@@ -2223,6 +2310,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_data(live=parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"))
         if p == "/api/pm/talk":
             return self._json(*pm_talk_data())
+        if p == "/api/control":
+            return self._json(*control_data())
         if p == "/api/growth":
             return self._json(*growth_data())
         if p == "/api/support-outputs":
@@ -2311,7 +2400,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/budget", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/budget", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -2356,6 +2445,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_pm(patch))
         elif p == "/api/pm/talk":
             self._json(*save_pm_talk(patch))
+        elif p == "/api/control":
+            self._json(*save_control(patch))
         elif p == "/api/growth":
             self._json(*save_growth(patch))
         elif p == "/api/support-outputs":
