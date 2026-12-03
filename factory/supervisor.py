@@ -10,7 +10,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, fixlane, jobs, levels, pm, queue, relay, release, sources, store, t3
+from . import assign, autopilot, budget, comms, config, fixlane, jobs, levels, pm, queue, quota, relay, release, sources, store, t3
 from .store import FactoryError
 
 REL = "supervisor.json"
@@ -990,6 +990,8 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
                         sys.stderr.write(f"warning: {warn}\n")
                 except pm.BudgetReached as e:
                     return f"deferred: {e}", False
+                if who != "owner" and (no_worker := quota.launch_check(now)[0]):
+                    return f"deferred: {no_worker}", False  # nothing sent, claimed or counted: the finding stays open
                 sent_as = pm._send_of(pm.state(), title) or (pm._infer_agent_kind(title), tid)
                 with pm.claim_thread(tid or title, pm.RELAUNCHED, at, who, kind=sent_as[0], target=sent_as[1],
                                      project=action.get("project") or store.thread_links().get(tid) or pm._title_project(title),
