@@ -9780,11 +9780,11 @@ const PM_KIND={source:"Money · source broken",launch:"Production · launch",com
 const PM_PAST={nudge:[/^Nudge /,"Nudged "],redate:[/^Re-date /,"Re-dated "],keep:[/^Keep /,"Marked Keep: "],fix:[/^Fix /,"Sent an agent to fix "],unstick:[/^Unstick /,"Sent an agent to unstick "],prototype:[/^Prototype for:/,"Sent an agent to prototype for:"],roadmap:[/^Draft a roadmap/,"Sent an agent to draft a roadmap"],unit:[/^Next unit on /,"Sent an agent on the next unit of "]};
 const PM_IC={nudge:["agent","N"],redate:["mark","D"],keep:["mark","K"],fix:["fix","F"],unstick:["agent","A"],prototype:["agent","A"],roadmap:["agent","A"],unit:["agent","A"]};
 const PM_DID_TAB={nudge:"sweep",redate:"sweep",keep:"after",unstick:"life",prototype:"sig",roadmap:"rm"};
-const PM_RULES=[["nudge","Nudge a quiet project","Only one with an agent session. One nudge: if nothing moves in 3 days, it asks you instead."],
+const PM_RULES=[["nudge","Nudge a quiet project","Only one with an agent session. If nothing moves in 3 days, it asks you instead. A nudge that never arrives is sent once more."],
  ["redate","Re-date a late phase","From the phase's own pace. Late again with no unit merged since, it asks you instead."],
  ["keep","Mark a launch Keep","At day 7, when every check is green (no new errors, no support tickets, comms sent)."],
  ["fix","Send an agent to fix a broken source","A source that fails 2 days in a row, unless the error is about money. The agent opens a PR and the merge stays yours."],
- ["unstick","Send an agent to a stuck feature","The agent does the next step or files one question for you. It never merges."],
+ ["unstick","Send an agent to a stuck feature","One agent per stage: it does the next step or files one question for you, and never merges. Still stuck after 3 days, it is your call."],
  ["prototype","Prototype a support ask","Only when 3 or more tickets ask for it and no roadmap row covers it. The prototype waits for your validation."],
  ["roadmap","Draft a roadmap","For a product with no roadmap. The drafted rows wait for you on the Roadmaps tab."]];
 const PM_LOCKED=[["Roll back a release","This changes production."],["Change the Now priority","Your call. The PM proposes the change and says why."],["Spend money (credits, plans)","Your call."],["Send a customer email","Your call."]];
@@ -9797,7 +9797,7 @@ const pmFirst=t=>{  // v7 bolds the action phrase of the recommendation: the tex
 const pmAns=(d,x)=>{const a=(d.answers||{})[x.key];return a&&a.title===x.title?a:null};  // a different proposal under the same key is open again
 const pmOpenNeeds=d=>d.decisions.filter(x=>PM_NEEDS.includes(x.kind)&&!pmAns(d,x)).length;
 function pmGate(x,d){
-  const ans=pmAns(d,x),head=`<div class="pm-kind">${esc(PM_KIND[x.kind]||x.kind)}</div><div class="t" ${Tf("Decision gate flagged by the PM sweep.")}>${esc(x.title)}</div>`;
+  const ans=pmAns(d,x),head=`<div class="pm-kind">${esc(x.noAgent?"Your note":PM_KIND[x.kind]||x.kind)}</div><div class="t" ${Tf("Decision gate flagged by the PM sweep.")}>${esc(x.title)}</div>`;
   if(ans)return `<li class="pm-gate answered">${head}<div class="pm-done" style="margin-top:6px">You answered: ${esc(ans.choice)}. ${ans.told?"The PM takes it from here.":"Noted for today."}</div><div class="pm-acts" style="margin-top:8px"><button class="btn" type="button" data-pm-unanswer="${esc(x.key)}">Change my answer</button></div></li>`;
   return `<li class="pm-gate">${head}
     <dl class="pm-dl"><dt>What happened</dt><dd ${Tf("Measured condition triggering this gate.")}>${esc(x.what)}</dd><dt>Why it matters</dt><dd ${Tf("Impact of waiting on this decision.")}>${esc(x.why)}</dd><dt>I recommend</dt><dd class="pm-reco" ${Tf("Suggested action and estimated time/impact.")}>${pmFirst(x.reco)}</dd></dl>
@@ -9806,12 +9806,13 @@ function pmGate(x,d){
 // one line of a grouped quiet or stalled card; a stalled line carries its finding's buttons
 function pmGateRow(r,stalled){
   const f=stalled?pmRows().find(x=>x.id===r.id):null;
-  return `<div class="pm-gline"><div><b>${esc(r.title)}</b> <span class="ash" ${Tf("Why this project waits for you.")}>${esc(r.note)}</span></div>${f?`<div class="pm-acts">${pmFindingActs(f,"snooze")}</div>`:""}</div>`;
+  const acts=f?pmFindingActs(f,"snooze"):stalled&&r.tab==="life"?`<button class="btn" type="button" data-pm-tab="life">See lifecycle</button>`:"";
+  return `<div class="pm-gline"><div><b>${esc(r.title)}</b> <span class="ash" ${Tf("Why this line waits for you.")}>${esc(r.note)}</span></div>${acts?`<div class="pm-acts">${acts}</div>`:""}</div>`;
 }
 function pmDidRow(e){
   const ic=PM_IC[e.kind]||["agent","A"],busy=pmBusy.has("did:"+e.kind+":"+e.target),tab=PM_DID_TAB[e.kind],u=!!e.undone;
   const see=tab?`<button class="btn" type="button" data-pm-tab="${tab}">See ${{after:"launch",life:"lifecycle",sig:"signals",rm:"roadmaps",sweep:"projects"}[tab]}</button>`:"";
-  const state=u?"Undone.":e.kind==="nudge"?"Now: the nudge went to the project's agent session.":e.kind==="redate"?`Now: due ${esc(e.due)} (was ${esc(e.was)}).`:e.kind==="keep"?"Now: the launch is marked Keep.":`Now: the agent was sent${e.thread?`. Thread: ${esc(e.thread)}`:""}.`;
+  const state=u?"Undone.":e.kind==="nudge"?"The nudge was queued for the project's agent session.":e.kind==="redate"?`Now: due ${esc(e.due)} (was ${esc(e.was)}).`:e.kind==="keep"?"Now: the launch is marked Keep.":`Now: the agent was sent${e.thread?`. Thread: ${esc(e.thread)}`:""}.`;
   const acts=u?"":see+`<button class="btn" type="button" data-pm-did-undo="${esc(e.kind)}" data-t="${esc(e.target)}" ${busy?"disabled":""}>Undo</button>`;
   return `<div class="pm-li${u?" undone":""}" data-pm-did="${esc(e.kind)}"><div class="pm-ic ${ic[0]}" ${Tf("Autonomous PM action category.")}>${ic[1]}</div><div class="m"><div class="t">${esc(pmPast(e))}</div><div class="w" ${Tf("Reason the PM chose this action.")}>Why: ${esc(e.why)}</div>${state?`<div class="st">${state}</div>`:""}</div><div class="pm-acts">${acts}</div></div>`;
 }
@@ -9882,7 +9883,7 @@ function viewPmToday(d){
     :`<div class="pm-empty" style="padding:28px 16px;border:1px dashed var(--line);border-radius:12px" ${Tf("Summary of tracked features, signals this week, and next scheduled PM sweep (UTC).")}><div class="big">Nothing needs you today.</div>${st.followed} feature${s(st.followed)} moving. ${st.signals?`${st.signals} signal${s(st.signals)}, all on the roadmap.`:"No new customer signal."} Next run ${next}. No inbox item filed.</div>`;
   return `<p class="pm-lead" style="margin-top:14px">${lead}</p>
    <div class="pm-mode"><span class="pm-ldot${allOff?" off":""}"></span>${allOff?"Every rule is off: nothing runs alone and nothing is proposed":"Acts alone on undoable steps"} · <a href="#" data-pm-rules style="color:inherit">what may it do?</a></div>
-   <div class="pm-h2"><h2>Needs you</h2><span class="n" ${Tf("Decision gates awaiting your answer.")}>${open}</span></div><p class="pm-lead">Only what needs you: production, money, merges, priority, customer emails, and a nudge or re-date that moved nothing.</p>${needs}
+   <div class="pm-h2"><h2>Needs you</h2><span class="n" ${Tf("Decision gates awaiting your answer.")}>${open}</span></div><p class="pm-lead">Only what needs you: production, money, merges, priority, customer emails, and a step of the PM's that moved nothing.</p>${needs}
    <div class="pm-h2"><h2>What I did this morning</h2><span class="n" ${Tf("Autonomous PM actions already applied today.")}>${did.length}</span><span class="cap" ${Tf("PM agent starts used out of daily cap.")}>agents today: ${a.usedToday} / ${a.cap}</span></div>
    <p class="pm-lead">All of these can be undone. Undo stops the agent, drops an unsent nudge, puts the old date back or reverts the mark.</p>
    ${did.length?`<div class="pm-did">${did.map(pmDidRow).join("")}</div>`:`<div class="pm-none">The PM did nothing alone in the last run.</div>`}
