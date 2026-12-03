@@ -665,8 +665,11 @@ def check_relay(ctx):
             title = f"dispatcher failed to open for {it.get('id')}"
             ev = f"dispatcher thread {tid} failed without starting: {err}"
         else:
-            title = f"answer {item_id} undelivered"
-            ev = f"outbox {it.get('id')} could not be delivered or rerouted: {err}"
+            ans = answers.get(item_id) or {}
+            label = next((o[1] for o in open_item.get("options") or [] if o[0] == ans.get("choice")), ans.get("choice") or "")
+            title = f"Your answer reached no agent: {open_item.get('title')}"[:120]
+            ev = (f'You answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
+                  + f". It is saved and goes out by itself once an agent is there. Now: {err}.")
         act = {"kind": "escalate", **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out

@@ -1878,21 +1878,34 @@ class RelayTest(unittest.TestCase):
             self.assertEqual(code, 200)
         self.assertEqual(relay.load_outbox(), [])
 
-        # Unclassified non-handle sender stays undelivered (never routed to an agent) and surfaces in check_relay
+        # A sender from outside this repo (a cron script's) is no gate of ours: its note goes to the project's agent
         unk = store.add_ask_item("ds", "action", "Unknown gate", "Why", "ctx",
-                                 [["ok", "OK"]], None, "why", "future-gate", None)
+                                 [["ok", "OK"]], None, "why", "jobmiss", None)
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), \
              mock.patch("factory.relay.trigger_delivery_async"):
             code, _ = serve.save_answers({unk["id"]: {"choice": "ok", "note": "please check"}})
             self.assertEqual(code, 200)
         ob = relay.load_outbox()
         self.assertEqual(len(ob), 1)
-        self.assertEqual(ob[0]["state"], "undelivered")
-        self.assertIsNone(ob[0]["thread"])
-        self.assertIn("unclassified", ob[0]["lastError"])
+        self.assertEqual((ob[0]["state"], ob[0]["thread"]), ("queued", "t-auto"))
+        self.assertIn("please check", ob[0]["text"])
+
+        # nobody is there to take it: the card shows the owner's own words, no internal ids
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
+            serve.save_answers({unk["id"]: {"choice": "ok", "note": "do it yourself"}})
         from factory import supervisor
-        findings = supervisor.check_relay({})
-        self.assertTrue(any(unk["id"] in f["title"] for f in findings))
+        f = next(f for f in supervisor.check_relay({}) if "Unknown gate" in f["title"])
+        self.assertEqual(f["title"], "Your answer reached no agent: Unknown gate")
+        self.assertIn('You answered "OK" and wrote: "do it yourself".', f["evidence"])
+        self.assertNotIn("outbox", f["evidence"])
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):  # an agent is there again: it goes out once, by itself
+            relay.retry_threadless()
+            relay.retry_threadless()
+        again = [x for x in relay.load_outbox() if x.get("itemId") == unk["id"] and x["state"] == "queued"]
+        self.assertEqual([x["thread"] for x in again], ["t-auto"])
+        self.assertIn("do it yourself", again[0]["text"])
+        self.assertEqual([f for f in supervisor.check_relay({}) if "Unknown gate" in f["title"]], [])
 
         # Safety disclaimer included when a threadless note IS routed
         note_item = store.add_ask_item("ds", "action", "Memo", "Why", "ctx",
