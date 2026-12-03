@@ -608,7 +608,8 @@ def _normalize_sql(sql, keyspace):
     """One spelling per query: the API fingerprints it apart with and without its schema prefix."""
     text = sql.replace("`", "")
     if keyspace:
-        text = re.sub(rf"(?<![\w.$]){re.escape(keyspace)}\.", "", text, flags=re.IGNORECASE)
+        # repeated: a table can have its schema's name (shop.shop.id and shop.id are one column)
+        text = re.sub(rf"(?<![\w.$])(?:{re.escape(keyspace)}\.)+", "", text, flags=re.IGNORECASE)
     return " ".join(text.split()).lower()
 
 

@@ -979,6 +979,9 @@ class PlanetScaleTest(Base):
         self.assertNotEqual(self._key(a), self._key(a, "shop/dev"))
         self.assertNotEqual(self._key(slow(sql="select 1 from webshop.orders")),
                             self._key(slow(sql="select 1 from weborders")))
+        # a table named like its schema
+        self.assertEqual(self._key(slow(sql="select `shop`.`shop`.`id` from `shop`.`shop`")),
+                         self._key(slow(sql="select shop.id from shop")))
 
     def test_cli_dry_run_lists_every_slow_group_and_files_nothing(self):
         rows = [slow(sql="select 1 from big", p99=7200.0, runs=132), slow(sql="select 1 from rare", p99=2000.0, runs=3),
