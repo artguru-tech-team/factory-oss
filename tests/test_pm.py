@@ -4387,18 +4387,32 @@ class Fill(Base):
             store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "bare", "versions": [
                 {"v": len(versions) - i, "status": st, "date": self.ago(1)} for i, st in enumerate(versions)]}])
             return pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"]
-        for status, kind in (("waiting", "waiting_owner"), ("sent-back", "proto_sent_back")):
+        for status in ("waiting", "sent-back"):
             k, held = fill_of(0, status, "superseded")
-            self.assertEqual((k, held["kind"]), ("unit", kind))
-            self.assertIn("acme-panel v2", held["why"])
-            self.assertEqual(pm.fill(self.T)["sent"], [])
+            self.assertEqual((k, held and held["kind"]), ("unit", "waiting_owner") if status == "waiting" else ("prototype", None))
             with self.assertRaisesRegex(store.FactoryError, "acme-panel v2"):  # the owner's or the CLI's send too
                 pm.send_agent("unit", "bare", now=self.T, by="owner")
             self.assertEqual(fill_of(1, status), ("unit", None))  # already being built: this one is for a later part
             self.assertEqual(fill_of(0, status, in_pr=1), ("unit", None))
             self.assertEqual(fill_of(0, status, "validated"), ("unit", None))
         self.assertEqual(fill_of(0, "validated"), ("unit", None))
-        self.assertEqual(self.sent, [])
+        pm.set_auto(off=["prototype"])
+        self.assertEqual(fill_of(0, "sent-back")[1]["kind"], "proto_sent_back")  # nobody redoes it: the page says so
+
+    def test_a_planned_project_with_a_sent_back_prototype_gets_the_agent_that_redoes_it(self):
+        self.bare(live=("t-proto",))
+        self.project("bare", [phase("One", 0, 4, due="2026-01-01")])
+        self.handed(days=1)
+        self.assertEqual((pm.fill(self.T)["sent"], self.reason()["kind"]), ([], "proto_thread"))
+        brief = pm._agent_brief("drift", "bare", self.T)[1]
+        self.assertIn("Open no build PR before a version is validated", brief)
+        self.handed(days=4)
+        store.write("inbox.json", {"items": [{"id": "a1", "project": "bare", "title": "Pick a layout", "kind": "action"}], "resolved": [], "seq": 1})
+        self.assertEqual(self.reason()["itemId"], "a1")
+        store.write("inbox.json", {"items": [], "resolved": [], "seq": 1})
+        self.assertEqual(len(pm.fill(self.T)["sent"]), 1)
+        self.assertIn("Prototype for bare", self.sent[0][1])
+        self.assertIn("has a plan with nothing built", self.sent[0][1])
 
     def handed(self, thread="t-proto", days=1, status="sent-back"):
         self.protos(status, handed={"thread": thread, "at": self.ago(days)})
