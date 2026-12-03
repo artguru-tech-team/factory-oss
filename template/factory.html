@@ -12575,7 +12575,7 @@ function ffDecideProto(raw,action,reason,msg){
  else{pv.status="sent-back";pv.sent_back_reason=reason;ffSbOpen.delete(raw.id);delete ffSbDraft[raw.id]}
  const commit=keepalive=>ffPostJson("api/protos",{id:proto.id,v:snap.v,action,reason:reason||""},keepalive)
   .then(b=>{if(b&&b.version&&proto.versions&&proto.versions[0])proto.versions[0]={...b.version,token:proto.versions[0].token};if(keepalive)return;render();
-   if(action==="sendback"&&b&&b.to!=="the agent")ffToast(b.delivered?`Its prototyper cannot be reached: your note went to ${b.to}.`:`Saved, but nobody got your note (${b.why||"no message sent"}).`,false,true)})
+   if(action==="sendback"&&b&&!b.feature&&b.to!=="the agent")ffToast(b.delivered?`Its prototyper cannot be reached: your note went to ${b.to}.`:`Saved, but nobody got your note (${b.why||"no message sent"}).`,false,true)})
   .catch(err=>{
    if(keepalive)return;
    if(err.status===409&&err.body&&err.body.version&&proto.versions&&proto.versions[0]){

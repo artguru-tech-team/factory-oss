@@ -359,16 +359,19 @@ def save_proto(patch):
             latest["sent_back_reason"] = reason
         store.save_protos(protos)
         thread = latest.get("thread")
-        feature = proto.get("feature") or ""
+        name = proto.get("feature") or ""
         v = latest.get("v")
         if action == "validate":
-            text = f"Prototype {feature} v{v}: validated"
+            text = f"Prototype {name} v{v}: validated"
         else:
-            text = f"Prototype {feature} v{v}: sent back: {reason}"
+            text = f"Prototype {name} v{v}: sent back: {reason}"
     try:
         live = live_agent_threads() if thread else ()  # an unreadable T3 raises: said below, never taken as "gone"
         if thread and not is_subagent_thread(thread) and (thread in live or relay.is_thread_live(thread) is True):
             to, who = thread, "the agent"
+        elif fid := next((f["id"] for f in feature.list_features()[0] if f.get("proto_id") == pid and f.get("at") == 2), None):
+            # the feature pipeline reads the decision and starts the next agent itself: a message would start a second one
+            return 200, {"delivered": False, "feature": fid, "why": f"feature {fid} takes it from here", "version": latest}
         else:
             to, who, ids = proto_fallback(proto, thread)
             if not to:

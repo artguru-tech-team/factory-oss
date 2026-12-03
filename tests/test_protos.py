@@ -300,6 +300,12 @@ class ProtoServeTest(unittest.TestCase):
             self.assertIn(said, sent[0][1])
         self.assertIn("(project none)", sent[0][1])
 
+    def test_a_feature_takes_its_own_prototype_from_here(self):
+        self._routes()
+        store.write("features/f1.json", {"id": "f1", "proto_id": "shop-pay-link", "at": 2})
+        body, sent = self._send_back(None, ("t-pm",))
+        self.assertEqual((body["delivered"], body["feature"], sent), (False, "f1", []))
+
     def test_unreadable_t3_keeps_decision_and_says_so(self):
         self._add(thread="thread-1")
         with mock.patch.object(serve, "live_agent_threads", side_effect=store.FactoryError("T3 database not found")):
