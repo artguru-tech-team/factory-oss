@@ -775,8 +775,8 @@ def ask(a):
         raise FactoryError(f"--reco {a.reco!r} is not an option key")
     if a.kind == "applied" and not a.reco:
         raise FactoryError("an applied item needs --reco (the option the agent applied)")
-    if a.for_pm and a.kind == "urgent":
-        raise FactoryError("an urgent item is a gate: it is the owner's, never --for-pm")
+    if a.for_pm and a.kind != "applied":
+        raise FactoryError("--for-pm is only for --kind applied: urgent items are gates and action items are the owner's own to do")
     thread, warning = a.thread, None
     try:
         thread = t3.whoami(store.products(), store.projects(), a.thread).get("thread")
@@ -3745,7 +3745,7 @@ def parser():
     p.add_argument("--from", dest="sender")
     p.add_argument("--thread", help="override T3 thread id")
     p.add_argument("--for-pm", action="store_true",
-                   help="the project's PM may answer it too (scope, dates, unstick); never for money, production, a merge or a customer email")
+                   help="applied items only: the project's PM may override it too (scope, dates); never for money, production, a merge or a customer email")
     p = cmd(sub, "answers", answers, "print answered, unresolved items")
     p.add_argument("--since")
     p.add_argument("--wait", type=float, help="seconds to wait for an answer")

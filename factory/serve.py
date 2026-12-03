@@ -2392,7 +2392,9 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/levels":
             return self._json(200, levels.data())
         if p == "/api/pm":
-            return self._json(*pm_data(live=parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"))
+            # ?live=1 recomputes and stores the snapshot: a write, so only the owner's; others read the stored one
+            live = self.who.owner and parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"
+            return self._json(*pm_data(live=live))
         if p == "/api/pm/talk":
             return self._json(*pm_talk_data())
         if p == "/api/control":

@@ -60,11 +60,12 @@ class Base(unittest.TestCase):
         config.set_value("access.aud", "aud-1")
         config.set_value("access.machine_aud", "aud-m")
         store.write("inbox.json", {"seq": 9, "resolved": [], "items": [
-            item("a1", for_pm=True),
+            item("d1", kind="applied", for_pm=True),
             item("d2", kind="applied", for_pm=True),
-            item("a3"),  # not filed for the PM: a login, a payment, a review
+            item("d3", kind="applied"),  # not filed for the PM
             item("d4", kind="urgent", for_pm=True),  # hand-edited state: still a gate
-            item("a5", project="billing", for_pm=True),
+            item("a5", for_pm=True),  # hand-edited state: an action is the owner's own to do
+            item("d6", kind="applied", project="billing", for_pm=True),
         ]})
         self.key = store.key()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
@@ -278,55 +279,55 @@ class AnswerTest(Base):
         return self.as_(email, "/api/answers", {i: {"choice": choice, "note": note} for i in ids})
 
     def test_pm_answers_an_ask_filed_for_the_pm_and_is_named(self):
-        self.assertEqual(self.answer("pat@example.com", "a1", "d2", note="ship the small one")[0], 200)
-        self.assertEqual(self.saved()["a1"]["by"], {"id": "pat", "name": "Pat"})
-        text = next(x["text"] for x in relay.load_outbox() if x["itemId"] == "a1")
-        self.assertIn("Pat, the PM of project checkout, answered a1", text)
+        self.assertEqual(self.answer("pat@example.com", "d1", "d2", note="ship the small one")[0], 200)
+        self.assertEqual(self.saved()["d1"]["by"], {"id": "pat", "name": "Pat"})
+        text = next(x["text"] for x in relay.load_outbox() if x["itemId"] == "d1")
+        self.assertIn("Pat, the PM of project checkout, answered d1", text)
         self.assertIn("approves nothing about money, production, a merge", text)
         self.assertNotIn("owner answered", text)
-        entry = next(x for x in relay.load_outbox() if x["itemId"] == "a1")
-        again = relay._reroute_text(entry, store.inbox()["items"][0], self.saved()["a1"])
+        entry = next(x for x in relay.load_outbox() if x["itemId"] == "d1")
+        again = relay._reroute_text(entry, store.inbox()["items"][0], self.saved()["d1"])
         self.assertIn("Pat (project PM, not the owner)", again)
         self.assertNotIn("owner's", again)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            cli.main(["answers", "--id", "a1"])
+            cli.main(["answers", "--id", "d1"])
         self.assertIn("by Pat (project PM, not the owner)", out.getvalue())
-        store.resolve_item("a1")
-        row = next(r for r in build.log_rows(store.inbox(), [], {"checkout"}) if r["text"] == "a1")
+        store.resolve_item("d1")
+        row = next(r for r in build.log_rows(store.inbox(), [], {"checkout"}) if r["text"] == "d1")
         self.assertEqual((row["by"], row["who"]), ("pm", "Pat"))
 
     def test_owner_answers_everything_unmarked(self):
-        self.assertEqual(self.answer("olive@example.com", "a1", "d2", "a3", "d4", "a5")[0], 200)
+        self.assertEqual(self.answer("olive@example.com", "d1", "d2", "d3", "d4", "a5", "d6")[0], 200)
         self.assertEqual({"by" in v for v in self.saved().values()}, {False})
 
     def test_pm_is_refused_gates_other_projects_and_unmarked_asks(self):
-        for iid in ("a3", "d4", "a5"):
+        for iid in ("d3", "d4", "a5", "d6"):
             code, body = self.answer("pat@example.com", iid)
             self.assertEqual((code, body["refused"]), (403, "role"), iid)
         self.assertEqual(self.saved(), {})
 
     def test_one_refused_item_saves_none(self):
-        self.assertEqual(self.answer("pat@example.com", "a1", "d4")[0], 403)
+        self.assertEqual(self.answer("pat@example.com", "d1", "d4")[0], 403)
         self.assertEqual((self.saved(), relay.load_outbox()), ({}, []))
 
     def test_reviewer_viewer_member_and_stranger_answer_nothing(self):
         for email in NOT_OWNERS[1:]:
-            self.assertEqual(self.answer(email, "a1")[0], 403, email)
+            self.assertEqual(self.answer(email, "d1")[0], 403, email)
         self.assertEqual(self.saved(), {})
 
     def test_pm_never_replaces_the_owner(self):
-        self.answer("olive@example.com", "a1", choice="b")
-        self.assertEqual(self.answer("pat@example.com", "a1")[0], 403)
-        self.assertEqual(self.saved()["a1"]["choice"], "b")
+        self.answer("olive@example.com", "d1", choice="b")
+        self.assertEqual(self.answer("pat@example.com", "d1")[0], 403)
+        self.assertEqual(self.saved()["d1"]["choice"], "b")
 
     def test_owner_replaces_the_pm_and_pm_changes_their_own(self):
-        self.answer("pat@example.com", "a1")
-        self.assertEqual(self.answer("pat@example.com", "a1", choice="b")[0], 200)
-        self.assertEqual(self.answer("olive@example.com", "a1")[0], 200)
-        self.assertNotIn("by", self.saved()["a1"])
+        self.answer("pat@example.com", "d1")
+        self.assertEqual(self.answer("pat@example.com", "d1", choice="b")[0], 200)
+        self.assertEqual(self.answer("olive@example.com", "d1")[0], 200)
+        self.assertNotIn("by", self.saved()["d1"])
 
-    def test_ask_for_pm_is_opt_in_and_never_urgent(self):
+    def test_ask_for_pm_is_opt_in_and_only_for_applied(self):
         def ask(kind, *extra):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -336,12 +337,26 @@ class AnswerTest(Base):
 
         store.save_project({"id": "checkout", "product": "acme", "name": "Checkout", "kind": "build", "phases": []})
         with mock.patch.object(cli.t3, "whoami", return_value={}):
-            self.assertEqual(ask("action")[0], 0)
-            self.assertNotIn("for_pm", ask("action")[1])
-            self.assertIs(ask("action", "--for-pm")[1]["for_pm"], True)
+            self.assertEqual(ask("applied")[0], 0)
+            self.assertNotIn("for_pm", ask("applied")[1])
+            self.assertIs(ask("applied", "--for-pm")[1]["for_pm"], True)
             before = len(store.inbox()["items"])
-            self.assertEqual(ask("urgent", "--for-pm")[0], 1)
+            for kind in ("urgent", "action"):
+                self.assertEqual(ask(kind, "--for-pm")[0], 1, kind)
             self.assertEqual(len(store.inbox()["items"]), before)
+
+
+class ReadThatWritesTest(Base):
+    def test_only_the_owner_recomputes_the_pm_snapshot(self):
+        self.people()
+        with mock.patch.object(serve, "pm_data", return_value=(200, {})) as data:
+            for headers, query, live in ((tunnel(token("olive@example.com")), "?live=1", True),
+                                         (tunnel(token("pat@example.com")), "?live=1", False),
+                                         (tunnel(token("stranger@example.com")), "?live=1", False),
+                                         ({}, f"?live=1&k={self.key}", True)):
+                with urllib.request.urlopen(urllib.request.Request(self.base + "/api/pm" + query, headers=headers), timeout=5):
+                    pass
+                self.assertEqual(data.call_args.kwargs, {"live": live}, query)
 
 
 if __name__ == "__main__":
