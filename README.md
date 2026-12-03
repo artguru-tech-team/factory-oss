@@ -737,14 +737,14 @@ factory retro run --last 20 --dry-run
 
 - **Collection & privacy**: reads the last `--last N` (default 20) JSON lines from `retro.runs_log` (`date`, `project`, `task`, `model`, `private`, `verdict`, `note`) and `reviews.jsonl` records in the same date window. Rows with verdict `infra` are excluded. Every text field is scrubbed with `digest.scrub` before building the prompt, and rows with `private: true` never send `project`, `task`, or `date` verbatim (only `verdict`, `model`, and the scrubbed `note`). Missing log files exit 1.
 - **Model call & validation**: calls `digest.call_model` once with `no-log: true` and `job: "factory-retro"` to group findings into at most 10 candidates (`kind` in `check | standard | pointer | delete-rule | tool-economy | info-access`, `title`, `change`, `evidence`, `recommend`, `why`). Mechanical issues (lint, hooks, CI, schema checks) are prompted to use kind `check`. Invalid JSON or schema errors trigger one retry with the validation error before failing with exit 1.
-- **Ranking, suppression & inbox**: computes `seen` (distinct evidence rows), drops candidates whose normalised `kind:title` fingerprint was rejected within the last 30 days, and keeps the top 5 by `seen`. A live run saves the run to `retro.jsonl` under `store.lock()` and files one `applied` inbox item (`Weekly retro: 5 proposed fixes from the last N agent runs`) with options `a` (`Accept the recommended ones`, recommended), `b` (`Accept all 5`), and `c` (`Reject all 5`).
+- **Ranking, suppression & inbox**: computes `seen` (distinct evidence rows), drops candidates whose normalised `kind:title` fingerprint was rejected within the last 30 days, and keeps the top 5 by `seen`. A live run saves the run to `retro.jsonl` under `store.lock()` and files one `applied` inbox item, unless the previous one is not answered yet or no run was logged since (`Weekly retro: 5 proposed fixes from the last N agent runs`) with options `a` (`Accept the recommended ones`, recommended), `b` (`Accept all 5`), and `c` (`Reject all 5`).
 - **Apply**: `factory retro apply <run-id> --accept 1,3 --reject 2,4,5` creates one `intake` issue (plus `source:retro`) per accepted item in `retro.issue_repo` via `sweep.create_issue`, records rejected fingerprints and dates in `retro.jsonl`, and refuses re-applying the same run id.
 
 ### Weekly schedule
 
-Add this line to `deploy/crontab.txt` and sync it with `factory cron sync` (for example, Mondays at 08:30):
+`deploy/crontab.txt` runs it on Mondays at 08:30, server time, over the last 100 runs. Until `retro.runs_log` is set, the job fails and the supervisor reports it: do the setup above, or put `#off` in front of the line:
 ```cron
-30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run >> $HOME/.factory/retro.log 2>&1 # factory-retro
+30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run --last 100 >> $HOME/.factory/retro.log 2>&1 # factory-retro
 ```
 
 ## Events
