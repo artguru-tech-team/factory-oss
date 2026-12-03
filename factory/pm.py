@@ -665,7 +665,8 @@ def signals(now=None):
                  # an option plus a bare "yes, go ahead" says nothing the option did not: no agent needs it
                  **({"noAgent": True} if iid in alone and not (a.get("choice") and _bare_yes(a["note"])) else {})}
                 for iid, a in store.read("answers.json", {}).items()
-                if isinstance(a, dict) and isinstance(a.get("note"), str) and a["note"].strip() and (at := _ts(a.get("at"))) and at >= since]
+                if isinstance(a, dict) and not a.get("by")  # a project PM's note is not the owner's signal
+                and isinstance(a.get("note"), str) and a["note"].strip() and (at := _ts(a.get("at"))) and at >= since]
 
     def messages():
         return [{"id": f"message:{m['id']}", "src": "You", "title": m["raw"].strip(), "tickets": 0, "at": m["at"],
@@ -2681,7 +2682,8 @@ def project_brief(pid, unit=None):
         }
         if a:
             label = next((t for k, t in it.get("options", []) if k == a.get("choice")), a.get("choice"))
-            rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at")}
+            rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at"),
+                             **({"by": a["by"]} if a.get("by") else {})}
         open_items.append(rec)
 
     from . import build

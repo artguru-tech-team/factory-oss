@@ -3245,7 +3245,7 @@ function renderContext(s){
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
-  const sub=a?`<span class="ok">Answered · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
+  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
@@ -3360,7 +3360,7 @@ function viewProject(id){
     <div class="box side-list"><h2>Activity</h2>${logRows(DATA.log.filter(r=>r.project===id))}</div>
    </aside></div><p class="dw-hint">← → or swipe to move between projects · Esc to close</p>`;
 }
-const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
+const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
 const ICON_MSG='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5l-3 2.5V4.5a1 1 0 0 1 1-1z"/></svg>';
 const paintTray=a=>{
   const th=document.querySelector(`#agent-tray-${a.hc} .msg-thread`);
@@ -3661,7 +3661,7 @@ function viewAgents(prod){
   </section></div>`;
 }
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:"you"}}).filter(Boolean);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?"pm":"you",who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 
@@ -12243,7 +12243,7 @@ document.addEventListener("submit",e=>{
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
   fetch("api/answers"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note:f.note.value}})})
    .then(r=>r.json().catch(()=>({})).then(b=>{
-     if(r.status===403&&!b.error?.includes("key")){btn.disabled=false;btn.textContent="Save answer";signedOut=true;renderPreservingDraft();return}
+     if(r.status===403&&!b.refused&&!b.error?.includes("key")){btn.disabled=false;btn.textContent="Save answer";signedOut=true;renderPreservingDraft();return}
      if(r.status===409){
        btn.disabled=false;btn.textContent="Save answer";
        closedInfo[id]={resolvedAt:b.resolvedAt,answeredAt:b.answeredAt};
@@ -12575,7 +12575,7 @@ const ffEtaPlain=(f,at)=>{const c={...f,at,cur:"run",since:Date.now()};const t=D
 function ffPostJson(url,body,keepalive=false){
  return fetch(url+Q,{method:"POST",headers:{"Content-Type":"application/json"},keepalive:!!keepalive,body:JSON.stringify(body)})
   .then(r=>r.json().catch(()=>({})).then(b=>{
-   if(r.status===403&&!b.error?.includes("key")){signedOut=true;render();throw new Error(b.error||"Signed out")}
+   if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;render();throw new Error(b.error||"Signed out")}
    if(!r.ok){const e=new Error(b.error||("HTTP "+r.status));e.status=r.status;e.body=b;throw e}
    return b;
   }));

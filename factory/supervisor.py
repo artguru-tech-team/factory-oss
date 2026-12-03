@@ -674,8 +674,10 @@ def check_relay(ctx):
         else:
             ans = answers.get(item_id) or {}
             label = next((o[1] for o in open_item.get("options") or [] if o[0] == ans.get("choice")), ans.get("choice") or "")
-            title = f"Your answer reached no agent: {open_item.get('title')}"[:120]
-            ev = (f'You answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
+            by = (ans.get("by") or {}).get("name")
+            whose = f"{by}'s" if by else "Your"
+            title = f"{whose} answer reached no agent: {open_item.get('title')}"[:120]
+            ev = (f'{by or "You"} answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
                   + (". It is saved and goes out by itself once an agent is there" if relay._waits_for_agent(it)
                      else ". It is saved, but the delivery failed: answer the item again, with a note, to send it")
                   + f". Now: {err}.")

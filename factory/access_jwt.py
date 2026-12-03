@@ -47,11 +47,17 @@ def allowed(headers):
     return claims(headers) is not None
 
 
+def person_email(headers):
+    """The email of a person's Access login to the dashboard app, or None. Read only from the signed
+    JWT: a client can send any header, Cf-Access-Authenticated-User-Email included."""
+    c = claims(headers)
+    if not (c and c.get("email")):
+        return None
+    aud = c.get("aud")
+    return c["email"] if config.get("access.aud") in (aud if isinstance(aud, list) else [aud]) else None
+
+
 def is_person(headers):
     """True for a person's Access login (it carries an email). A service token (a machine's
     collector) has no email and may only push its agents."""
-    c = claims(headers)
-    if not (c and c.get("email")):
-        return False
-    aud = c.get("aud")
-    return config.get("access.aud") in (aud if isinstance(aud, list) else [aud])
+    return person_email(headers) is not None

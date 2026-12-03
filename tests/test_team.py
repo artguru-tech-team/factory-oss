@@ -1,0 +1,348 @@
+"""People and roles on the dashboard server, with real signed Access tokens over HTTP."""
+import contextlib
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+import jwt
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from factory import access_jwt, build, cli, config, relay, serve, sources, store, team
+
+TEAM_URL = "https://team.cloudflareaccess.com"
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+OTHER_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+PEOPLE = {
+    "olive": {"name": "Olive", "email": "Olive@Example.com", "role": "owner"},
+    "pat": {"name": "Pat", "email": "pat@example.com", "projects": {"checkout": "pm", "portal": "viewer"}},
+    "rae": {"name": "Rae", "email": "rae@example.com", "projects": {"checkout": "reviewer"}},
+    "val": {"name": "Val", "email": "val@example.com", "projects": {"checkout": "viewer"}},
+    "mo": {"name": "Mo", "email": "mo@example.com"},
+}
+NOT_OWNERS = ("pat@example.com", "rae@example.com", "val@example.com", "mo@example.com", "stranger@example.com")
+
+
+def item(iid, project="checkout", kind="action", **extra):
+    return {"id": iid, "project": project, "kind": kind, "title": iid, "from": "ab12", "thread": "t1",
+            "options": [["a", "A"], ["b", "B"]], "reco": "a", "at": "2026-01-01T00:00:00Z", **extra}
+
+
+def token(email=None, aud="aud-1", key=KEY, **claims):
+    return jwt.encode({"iss": TEAM_URL, "aud": aud, **({"email": email} if email else {}), **claims}, key, algorithm="RS256")
+
+
+def tunnel(tok, **headers):
+    return {"Cf-Ray": "x", "Cf-Access-Jwt-Assertion": tok, **headers}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+        signing = mock.MagicMock()
+        signing.get_signing_key_from_jwt.return_value.key = KEY.public_key()
+        for patch in (mock.patch.object(access_jwt, "_get_jwks", return_value=signing),
+                      mock.patch.object(relay, "trigger_delivery_async")):
+            patch.start()
+            self.addCleanup(patch.stop)
+        config.set_value("access.team", TEAM_URL)
+        config.set_value("access.aud", "aud-1")
+        config.set_value("access.machine_aud", "aud-m")
+        store.write("inbox.json", {"seq": 9, "resolved": [], "items": [
+            item("a1", for_pm=True),
+            item("d2", kind="applied", for_pm=True),
+            item("a3"),  # not filed for the PM: a login, a payment, a review
+            item("d4", kind="urgent", for_pm=True),  # hand-edited state: still a gate
+            item("a5", project="billing", for_pm=True),
+        ]})
+        self.key = store.key()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def people(self, people=PEOPLE):
+        config.set_value("team.people", json.dumps(people), as_json=True)
+
+    def post(self, path, body, headers=None):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, json.loads(resp.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def as_(self, email, path, body, **headers):
+        return self.post(path, body, tunnel(token(email), **headers))
+
+    def local(self, path, body):
+        return self.post(f"{path}?k={self.key}", body)
+
+    def saved(self):
+        return store.read("answers.json", {})
+
+    @contextlib.contextmanager
+    def recorded(self):
+        """Every route's handler replaced by one that records the call, so only the gate and the role check run."""
+        calls = []
+
+        def handler(route):
+            return lambda h, b: (calls.append(route), (200, {}))[1]
+
+        with mock.patch.dict(serve.POST_ROUTES, {r: handler(r) for r in serve.POST_ROUTES}):
+            yield calls
+
+
+def url(route):
+    return route.replace("{id}", "laptop")
+
+
+class RouteTest(Base):
+    def test_every_route_has_a_rule(self):
+        self.assertEqual(sorted(serve.POST_ROUTES), sorted(team.RULES))
+
+    def test_only_these_routes_are_not_owner_only(self):
+        """Opening a route to anyone but the owner is a decision: it has to show up here."""
+        self.assertEqual({r: rule for r, rule in team.RULES.items() if rule != team.OWNER_ONLY},
+                         {"/api/answers": team.PROJECT_ASK, "/api/alerts": team.ALERT, team.MACHINE_ROUTE: team.MACHINE})
+
+    def test_no_other_write_verb(self):
+        self.assertEqual(sorted(n for n in vars(serve.Handler) if n.startswith("do_")), ["do_GET", "do_POST"])
+
+    def test_a_route_without_a_rule_is_refused_for_everyone(self):
+        called = []
+        with mock.patch.dict(serve.POST_ROUTES, {"/api/new": lambda h, b: (called.append(1), (200, {}))[1]}):
+            for configured in (False, True):
+                if configured:
+                    self.people()
+                for code, body in (self.local("/api/new", {}), self.as_("olive@example.com", "/api/new", {})):
+                    self.assertEqual(code, 403)
+                    self.assertIn("no role rule", body["error"])
+        self.assertEqual(called, [])
+
+    def test_owner_may_post_every_route(self):
+        self.people()
+        with self.recorded() as calls:
+            for route in serve.POST_ROUTES:
+                self.assertEqual(self.as_("olive@example.com", url(route), {"x": 1})[0], 200, route)
+                self.assertEqual(self.local(url(route), {"x": 1})[0], 200, route)
+        self.assertEqual(len(calls), 2 * len(serve.POST_ROUTES))
+
+    def test_everyone_else_is_refused_the_owner_routes(self):
+        self.people()
+        with self.recorded() as calls:
+            for email in NOT_OWNERS:
+                for route, rule in team.RULES.items():
+                    if rule == team.MACHINE or (rule == team.PROJECT_ASK and email == "pat@example.com"):
+                        continue
+                    code, body = self.as_(email, url(route), {"x": 1})
+                    self.assertEqual((code, body.get("refused")), (403, "role"), (email, route))
+        self.assertEqual(calls, [])
+
+    def test_machine_push_still_needs_the_machine_token(self):
+        self.people()
+        code, body = self.as_("mo@example.com", "/api/machines/laptop/agents", {"agents": []})
+        self.assertEqual((code, body["error"]), (403, "unknown machine or bad token"))
+
+    def test_service_token_posts_alerts_only(self):
+        self.people()
+        service = tunnel(token(aud="aud-m", common_name="monitor.access"))
+        with self.recorded() as calls:
+            self.assertEqual(self.post("/api/alerts", {"x": 1}, service)[0], 200)
+            self.assertEqual(self.post("/api/answers", {"x": 1}, service)[0], 403)
+            self.assertEqual(self.post("/api/release", {"x": 1}, service)[0], 403)
+        self.assertEqual(calls, ["/api/alerts"])
+
+
+class IdentityTest(Base):
+    def refused(self, headers, query=""):
+        with self.recorded() as calls:
+            code, _ = self.post("/api/release" + query, {"x": 1}, headers)
+        self.assertEqual((code, calls), (403, []), headers)
+
+    def test_no_identity(self):
+        self.people()
+        self.refused({})
+        self.refused({"Cf-Ray": "x"})
+        self.refused({"Cf-Connecting-Ip": "198.51.100.1"}, "?k=" + self.key)  # the key is not a login through the tunnel
+
+    def test_identity_headers_a_client_can_set_are_ignored(self):
+        self.people()
+        forged = {"Cf-Access-Authenticated-User-Email": "olive@example.com", "X-Forwarded-Email": "olive@example.com",
+                  "X-Forwarded-User": "olive"}
+        self.refused({"Cf-Ray": "x", **forged})
+        self.refused(forged)  # no key, no token
+        self.refused(tunnel(token("mo@example.com"), **forged))
+
+    def test_tokens_that_do_not_verify(self):
+        self.people()
+        self.refused(tunnel(token("olive@example.com", key=OTHER_KEY)))
+        self.refused(tunnel(jwt.encode({"iss": TEAM_URL, "aud": "aud-1", "email": "olive@example.com"}, None, algorithm="none")))
+        self.refused(tunnel(token("olive@example.com", aud="aud-other")))
+        self.refused(tunnel(token("olive@example.com", aud="aud-m")))  # the machines app never makes a person
+        self.refused(tunnel(token("olive@example.com", exp=1)))
+        self.refused(tunnel("garbage"))
+
+    def test_a_lookalike_address_is_someone_else(self):
+        self.people({"kim": {"email": "kim@example.com", "role": "owner"}})
+        self.refused(tunnel(token("Kim@example.com")))  # KELVIN SIGN lowercases to "k"
+
+
+class ConfigTest(Base):
+    def owner_may(self, email):
+        with self.recorded() as calls:
+            self.as_(email, "/api/release", {"x": 1})
+        return bool(calls)
+
+    def test_no_people_keeps_the_single_owner(self):
+        for people in (None, {}):
+            if people is not None:
+                self.people(people)
+            self.assertTrue(self.owner_may("anyone@example.com"), people)
+
+    def test_bad_writes_are_refused(self):
+        owner = {"email": "olive@example.com", "role": "owner"}
+        for people, why in (
+                ({"pat": {"email": "pat@example.com"}}, "at least one person"),
+                ({"olive": owner, "pat": {"email": "nope"}}, "email"),
+                ({"olive": owner, "pat": {"email": "pat@example.com", "role": "admin"}}, "role must be"),
+                ({"olive": owner, "pat": {"email": "pat@example.com", "projects": {"checkout": "boss"}}}, "projects.checkout"),
+                ({"olive": owner, "pat": {"email": "OLIVE@example.com"}}, "share the email"),
+                ({"olive": owner, "pat": {"email": "pat@example.com", "projects": {"checkout": "pm"}},
+                  "rae": {"email": "rae@example.com", "projects": {"checkout": "pm"}}}, "more than one pm"),
+                ([owner], "must be an object")):
+            with self.assertRaisesRegex(store.FactoryError, why):
+                self.people(people)
+        with self.assertRaisesRegex(store.FactoryError, "not a known key"):
+            config.set_value("team.peple", "x")
+        self.assertIsNone(config.get("team"))
+
+    def test_the_last_owner_cannot_be_removed(self):
+        self.people()
+        with self.assertRaises(store.FactoryError):
+            config.set_value("team.people.olive.role", "member")
+        self.assertEqual(config.get("team.people.olive.role"), "owner")
+
+    def hand_edit(self, people):
+        store.write("config.json", {**config.load(), "team": {"people": people}})
+
+    def test_a_broken_entry_grants_nothing_and_leaves_the_owner(self):
+        self.hand_edit({"olive": {"email": "olive@example.com", "role": "owner", "projects": "all"},
+                        "pat": {"email": "pat@example.com", "role": "Owner"},
+                        "rae": "rae@example.com"})
+        self.assertTrue(self.owner_may("olive@example.com"))
+        self.assertFalse(self.owner_may("pat@example.com"))
+        self.assertFalse(self.owner_may("rae@example.com"))
+
+    def test_a_config_with_nothing_usable_makes_no_one_an_owner(self):
+        for people in ("olive@example.com", [], {"olive": None}):
+            self.hand_edit(people)
+            self.assertFalse(self.owner_may("olive@example.com"), people)
+            with self.recorded() as calls:
+                self.assertEqual(self.local("/api/release", {"x": 1})[0], 200)  # this machine stays the way back in
+            self.assertEqual(calls, ["/api/release"])
+
+    def test_two_pms_on_one_project_means_neither(self):
+        self.hand_edit({"olive": {"email": "olive@example.com", "role": "owner"},
+                        "pat": {"email": "pat@example.com", "projects": {"checkout": "pm"}},
+                        "rae": {"email": "rae@example.com", "projects": {"checkout": "pm"}}})
+        self.assertEqual(team.person("pat@example.com").pm, frozenset())
+
+    def test_doctor_names_unknown_projects(self):
+        self.people()
+        with mock.patch.object(sources, "run", return_value="x"):
+            check = {n: (ok, d) for n, ok, d in sources.doctor_checks()}["team"]
+        self.assertFalse(check[0])
+        self.assertIn("checkout is not a project", check[1])
+
+
+class AnswerTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.people()
+
+    def answer(self, email, *ids, choice="a", note=""):
+        return self.as_(email, "/api/answers", {i: {"choice": choice, "note": note} for i in ids})
+
+    def test_pm_answers_an_ask_filed_for_the_pm_and_is_named(self):
+        self.assertEqual(self.answer("pat@example.com", "a1", "d2", note="ship the small one")[0], 200)
+        self.assertEqual(self.saved()["a1"]["by"], {"id": "pat", "name": "Pat"})
+        text = next(x["text"] for x in relay.load_outbox() if x["itemId"] == "a1")
+        self.assertIn("Pat, the PM of project checkout, answered a1", text)
+        self.assertIn("approves nothing about money, production, a merge", text)
+        self.assertNotIn("owner answered", text)
+        entry = next(x for x in relay.load_outbox() if x["itemId"] == "a1")
+        again = relay._reroute_text(entry, store.inbox()["items"][0], self.saved()["a1"])
+        self.assertIn("Pat (project PM, not the owner)", again)
+        self.assertNotIn("owner's", again)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            cli.main(["answers", "--id", "a1"])
+        self.assertIn("by Pat (project PM, not the owner)", out.getvalue())
+        store.resolve_item("a1")
+        row = next(r for r in build.log_rows(store.inbox(), [], {"checkout"}) if r["text"] == "a1")
+        self.assertEqual((row["by"], row["who"]), ("pm", "Pat"))
+
+    def test_owner_answers_everything_unmarked(self):
+        self.assertEqual(self.answer("olive@example.com", "a1", "d2", "a3", "d4", "a5")[0], 200)
+        self.assertEqual({"by" in v for v in self.saved().values()}, {False})
+
+    def test_pm_is_refused_gates_other_projects_and_unmarked_asks(self):
+        for iid in ("a3", "d4", "a5"):
+            code, body = self.answer("pat@example.com", iid)
+            self.assertEqual((code, body["refused"]), (403, "role"), iid)
+        self.assertEqual(self.saved(), {})
+
+    def test_one_refused_item_saves_none(self):
+        self.assertEqual(self.answer("pat@example.com", "a1", "d4")[0], 403)
+        self.assertEqual((self.saved(), relay.load_outbox()), ({}, []))
+
+    def test_reviewer_viewer_member_and_stranger_answer_nothing(self):
+        for email in NOT_OWNERS[1:]:
+            self.assertEqual(self.answer(email, "a1")[0], 403, email)
+        self.assertEqual(self.saved(), {})
+
+    def test_pm_never_replaces_the_owner(self):
+        self.answer("olive@example.com", "a1", choice="b")
+        self.assertEqual(self.answer("pat@example.com", "a1")[0], 403)
+        self.assertEqual(self.saved()["a1"]["choice"], "b")
+
+    def test_owner_replaces_the_pm_and_pm_changes_their_own(self):
+        self.answer("pat@example.com", "a1")
+        self.assertEqual(self.answer("pat@example.com", "a1", choice="b")[0], 200)
+        self.assertEqual(self.answer("olive@example.com", "a1")[0], 200)
+        self.assertNotIn("by", self.saved()["a1"])
+
+    def test_ask_for_pm_is_opt_in_and_never_urgent(self):
+        def ask(kind, *extra):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = cli.main(["ask", "--project", "checkout", "--kind", kind, "--title", "T", "--option", "a=A",
+                                 "--option", "b=B", "--reco", "a", "--from", "ab12", *extra])
+            return code, store.inbox()["items"][-1]
+
+        store.save_project({"id": "checkout", "product": "acme", "name": "Checkout", "kind": "build", "phases": []})
+        with mock.patch.object(cli.t3, "whoami", return_value={}):
+            self.assertEqual(ask("action")[0], 0)
+            self.assertNotIn("for_pm", ask("action")[1])
+            self.assertIs(ask("action", "--for-pm")[1]["for_pm"], True)
+            before = len(store.inbox()["items"])
+            self.assertEqual(ask("urgent", "--for-pm")[0], 1)
+            self.assertEqual(len(store.inbox()["items"]), before)
+
+
+if __name__ == "__main__":
+    unittest.main()
