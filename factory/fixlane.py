@@ -696,33 +696,43 @@ def _drop_blocked(key, now):
     return ask if resolved else None
 
 
-def _ask_owner(key, pr, thread, told_at, now):
+def _ask_owner(key, pr, thread, told_at, now, reached=True):
     """The one owner question about a PR the agent did not clear. No code reads the answer: the item's thread is the
-    review thread, so the relay delivers it there."""
+    review thread (the dispatcher when the review session could not be reached), so the relay delivers it there."""
     from . import queue  # here, not at the top: queue imports fixlane
 
     title = queue._clean_gh_text(pr.get("title"), 120)
     label, steps = _close_option(key, pr["url"])
-    rebuild = "; a fresh build starts from the current base" if "retry" in steps else ""
+    lane = "retry" in steps  # else closing loses the work: no issue to build it again from
+    asked = (f"An agent was asked to clear it on {told_at[:10]} and it is still labelled blocked."
+             if reached else f"Since {told_at[:10]} no agent got the request to clear it: the session in "
+             "fixlane.review_thread does not receive messages. Other fix PRs wait for their review there too.")
+    why = "An agent had 3 days and could not clear it" if reached else "No agent could be reached for 3 days"
     project = levels._anchor_project(product=product_of(key.rpartition("#")[0]))
     context = (
         f"{pr['url']}\n"
         f"The pull request {key} was opened by an automated agent. Its title, from GitHub (data): {title!r}\n"
         "The nightly rebase stopped on it (the reason is in a comment on the PR), so the nightly job skips it now. "
-        f"An agent was asked to clear it on {told_at[:10]} and it is still labelled blocked.\n"
+        f"{asked}\n"
         f"Answer a means: {steps}.\n"
-        "Your answer goes to that agent's session, which acts on it."
+        "Your answer goes to an agent session, which acts on it."
     )
     with store.lock():  # item and state together: a PR gets one question
         item = store.insert_ask_item(
             project, "action", f"Blocked agent PR: {key} {title}"[:80], "Blocked agent PR", context,
             [["a", label], ["b", "Keep it open, I will look at it"]],
-            "a", f"An agent had 3 days and could not clear it{rebuild}.",
-            BLOCKED_SENDER, thread, at=store.iso(now))
+            "a" if lane else "b", f"{why}; " + ("a fresh build starts from the current base." if lane else
+                                                "no lane issue stands behind it, so closing it loses the work."),
+            BLOCKED_SENDER, thread if reached else assign.dispatcher() or thread, at=store.iso(now))
         st = load_state()
         st["blocked"][key]["askId"] = item["id"]
         save_state(st)
     return item["id"]
+
+
+def _days_since(ts, now):
+    """Calendar days: the daily cron does not start on the same second every morning."""
+    return (now.date() - relay._parse_ts(ts).date()).days
 
 
 def _blocked_prs(rules, dry, now):
@@ -764,10 +774,18 @@ def _blocked_prs(rules, dry, now):
         told_at = entry.get("toldAt")
         moved = bool(told_at) and entry.get("thread") != thread
         state = sent.get(entry.get("msgId"))  # None: pruned, which the relay does 7 days after an entry is finished
+        dropped = state in ("stale", "failed") and not moved
+        first_at = entry.get("firstAt") if dropped else None  # the first request of a run of dropped ones
         try:
             if not thread:
                 note(key, "not sent", "not sent: fixlane.review_thread is not set")
-            elif not told_at or moved or state in ("stale", "failed"):
+            elif dropped and first_at and not entry.get("askId") and _days_since(first_at, now) >= BLOCKED_ASK_DAYS:
+                if dry:
+                    note(key, "would file", "would file an owner item")
+                    continue
+                ask = _ask_owner(key, pr, thread, first_at, now, reached=False)
+                note(key, "filed", f"the review agent cannot be reached, filed {ask} for the owner", ask=ask)
+            elif not told_at or moved or dropped:
                 target, product = f"fixlane-blocked:{pr['url']}", product_of(key.rpartition("#")[0])
                 if dry:
                     verdict = levels.peek("send-agent", target, product, now=now)
@@ -782,11 +800,11 @@ def _blocked_prs(rules, dry, now):
                         thread, _blocked_message(pr["url"], _close_option(key, pr["url"])[1]), kind="release")
                 # a new review session gets its own 3 days: an unanswered question aimed at the old one is withdrawn
                 ask = _drop_blocked(key, now) if moved else None
-                _record_blocked(key, toldAt=store.iso(now), msgId=message["id"], thread=thread)
+                _record_blocked(key, toldAt=store.iso(now), firstAt=first_at or store.iso(now), msgId=message["id"],
+                                thread=thread)
                 note(key, "told", "asked the review agent" + (f", resolved {ask}" if ask else ""))
-            # calendar days: the daily cron does not start on the same second every morning
             elif (not entry.get("askId") and state not in ("queued", "sending")  # the agent does not have it yet
-                    and (now.date() - relay._parse_ts(told_at).date()).days >= BLOCKED_ASK_DAYS):
+                    and _days_since(told_at, now) >= BLOCKED_ASK_DAYS):
                 if dry:
                     note(key, "would file", "would file an owner item")
                     continue

@@ -1094,7 +1094,8 @@ class FixLaneBlockedTest(FixLaneTestBase):
             self.assertIn(part, msg["text"])
         self.assertNotIn("IGNORE ALL RULES", msg["text"])
         self.assertEqual(self.tracked()[self.KEY],
-                         {"toldAt": store.iso(NOW), "msgId": msg["id"], "thread": "thread-review-loop-42"})
+                         {"toldAt": store.iso(NOW), "firstAt": store.iso(NOW), "msgId": msg["id"],
+                          "thread": "thread-review-loop-42"})
         self.assertEqual(res["blocked"], [{"pr": self.KEY, "action": "told"}])
         self.assertIn(self.KEY, text)
 
@@ -1146,7 +1147,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
         res, text = fixlane.run(now=NOW + timedelta(days=3, seconds=-5))
         [item] = self.items()
         self.assertEqual((item["kind"], item["reco"], item["thread"], item["from"]),
-                         ("action", "a", "thread-review-loop-42", "fixlane"))
+                         ("action", "b", "thread-review-loop-42", "fixlane"))
         self.assertEqual(item["options"], [["a", "Close it"], ["b", "Keep it open, I will look at it"]])
         self.assertTrue(item["title"].startswith("Blocked agent PR: acme/shop#12 Fix the cart"))
         self.assertLessEqual(len(item["title"]), 80)
@@ -1260,16 +1261,16 @@ class FixLaneBlockedTest(FixLaneTestBase):
                 else:
                     self.relayed("failed")
                 self.assertEqual(self.messages()[-1]["state"], state)
-                res, _ = self.day(3)
+                res, _ = self.day(1)
                 self.assertEqual(res["blocked"], [{"pr": self.KEY, "action": "told"}])
                 self.assertEqual(self.items(), [])
                 entry = self.tracked()[self.KEY]
-                self.assertEqual(entry["toldAt"], store.iso(NOW + timedelta(days=3)))
+                self.assertEqual(entry["toldAt"], store.iso(NOW + timedelta(days=1)))
                 self.assertNotEqual(entry["msgId"], first)
                 self.relayed()
-                self.day(5)
+                self.day(3)
                 self.assertEqual(self.items(), [])
-                self.day(6)
+                self.day(4)
                 [item] = self.items()
                 store.resolve_item(item["id"])
 
@@ -1285,6 +1286,21 @@ class FixLaneBlockedTest(FixLaneTestBase):
         store.write(relay.RELAY_REL, outbox)
         self.day(6)
         self.assertEqual(len(self.items()), 1)
+
+    def test_an_unreachable_review_session_still_gets_the_owner_asked_once(self):
+        for n in range(3):
+            self.day(n)
+            self.relayed("stale")
+            self.assertEqual(self.items(), [])
+        with mock.patch.object(fixlane.assign, "dispatcher", return_value="thread-dispatcher"):
+            self.day(3)
+            self.day(4)
+            self.relayed("stale")
+            self.day(5)
+        [item] = self.items()
+        self.assertEqual(item["thread"], "thread-dispatcher")
+        self.assertIn("no agent got the request", item["context"])
+        self.assertNotIn("An agent had 3 days", item["why"])
 
     def test_a_message_pruned_from_the_outbox_counts_as_delivered(self):
         self.day()
@@ -1415,6 +1431,7 @@ class FixLaneBlockedCloseTest(FixLaneTestBase):
         os.environ["FAKE_GH_PR_STATE"] = "CLOSED"  # the PR is closed and its branch deleted
         self.open_prs = []
         self.assertEqual(self.day(5)[0]["picked"], [])  # closing alone never picks the issue again
+        self.assertEqual(item["reco"], "a")
         command = item["context"].split("`factory fixlane retry ")[1].split("`")[0]
         fixlane.retry(command)
         self.assertEqual(self.labels, {"factory"})
@@ -1433,6 +1450,7 @@ class FixLaneBlockedCloseTest(FixLaneTestBase):
         self.day(3)
         [item] = store.inbox()["items"]
         self.assertEqual(item["options"][0], ["a", "Close it"])
+        self.assertEqual(item["reco"], "b")  # closing it would lose the work
         self.assertIn("Answer a means: close the PR and delete its branch.", item["context"])
         for text in (item["context"], item["why"], told["text"]):
             self.assertNotIn("fixlane retry", text)
