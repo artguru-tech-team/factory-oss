@@ -2623,7 +2623,7 @@ function closedMsg(info,kept=false){
   if(!info)return"";
   const answered=Boolean(info.answeredAt);
   const t=noticeTime(answered?info.answeredAt:info.resolvedAt);
-  const parens=t?answered?` (your answer was applied at ${t})`:` (closed at ${t})`:"";
+  const parens=t?answered?` (the answer was applied at ${t})`:` (closed at ${t})`:"";
   return `Already handled by the agent${parens}${kept?". Your draft is kept; saving will not change anything.":"."}`;
 }
 const ago=iso=>{const m=Math.round((NOW-new Date(iso))/6e4);return m<60?m+"m":m<1440?Math.floor(m/60)+"h":Math.floor(m/1440)+"d"};
@@ -3249,7 +3249,7 @@ function leverRow(l){
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time your answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
     ${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
@@ -11071,11 +11071,11 @@ function lvDid(lv,sc,ro){
 /* choices agents applied instead of waiting: open Inbox items, changed through the Inbox's own form */
 function lvDefaults(sc){
   const rows=DATA.levers.filter(l=>l.applied&&(sc.type==="global"||(sc.type==="project"?l.project:proj(l.project)?.product)===sc.id));
-  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco;
+  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name);
     return `<div class="lvl-log-li${changed?" changed":""}" data-lv-default="${esc(l.id)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic def">D</div><div style="min-width:0">
-      <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${changed?"Changed by owner":a?"Kept by owner":"Default kept"}</span></div></div></div>
+      <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${a?`${changed?"Changed":"Kept"} by ${pmName?`${pmName} (PM)`:"owner"}`:"Default kept"}</span></div></div></div>
       <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
-      ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("Your note to the agent.")}>Your note: ${esc(a.note)}</div>`:""}
+      ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("The note sent to the agent.")}>${pmName?`${pmName}'s`:"Your"} note: ${esc(a.note)}</div>`:""}
       ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
         <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit">Save answer</button><span class="msg">${signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
   return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>

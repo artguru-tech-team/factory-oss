@@ -466,7 +466,7 @@ process.stdout.write(JSON.stringify(res));
         res = json.loads(out)
         self.assertEqual(res["withTimeKept"], "Already handled by the agent (closed at 10:00 UTC). Your draft is kept; saving will not change anything.")
         self.assertEqual(res["noTimeKept"], "Already handled by the agent. Your draft is kept; saving will not change anything.")
-        self.assertEqual(res["withAnsweredKept"], "Already handled by the agent (your answer was applied at 10:00 UTC). Your draft is kept; saving will not change anything.")
+        self.assertEqual(res["withAnsweredKept"], "Already handled by the agent (the answer was applied at 10:00 UTC). Your draft is kept; saving will not change anything.")
         self.assertEqual(res["withTimeNotKept"], "Already handled by the agent (closed at 10:00 UTC).")
         self.assertEqual(res["noTimeNotKept"], "Already handled by the agent.")
 
