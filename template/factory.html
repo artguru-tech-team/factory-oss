@@ -5268,10 +5268,10 @@ function doProtoAction(id,action){
       const proto=DATA.protos.find(p=>p.id===id);
       const same=b.version&&proto&&b.version.v===proto.versions[0].v;
       if(same)proto.versions[0]={...b.version,token:proto.versions[0].token};
-      if(r.status===409){render();toast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
+      if(r.status===409){render();ffToast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
       render();
-      toast(b.delivered?`Sent to ${b.to||"the agent"}${action==="validate"?": validated":" with your note"}`:`Saved (${b.why||"no message sent"})`);
+      ffToast(b.delivered?`Sent to ${b.to||"the agent"}${action==="validate"?": validated":" with your note"}`:`Saved (${b.why||"no message sent"})`);
     }))
     .catch(err=>{alert("Not saved: "+err.message)});
 }
@@ -12575,7 +12575,8 @@ function ffDecideProto(raw,action,reason,msg){
  else{pv.status="sent-back";pv.sent_back_reason=reason;ffSbOpen.delete(raw.id);delete ffSbDraft[raw.id]}
  const commit=keepalive=>ffPostJson("api/protos",{id:proto.id,v:snap.v,action,reason:reason||""},keepalive)
   .then(b=>{if(b&&b.version&&proto.versions&&proto.versions[0])proto.versions[0]={...b.version,token:proto.versions[0].token};if(keepalive)return;render();
-   if(action==="sendback"&&b&&!b.feature&&b.to!=="the agent")ffToast(b.delivered?`Its prototyper cannot be reached: your note went to ${b.to}.`:`Saved, but nobody got your note (${b.why||"no message sent"}).`,false,true)})
+   if(b&&b.feature){if(b.waits)ffToast(`Saved: ${b.why}.`,false,true)}
+   else if(action==="sendback"&&b&&b.to!=="the agent")ffToast(b.delivered?`Its prototyper cannot be reached: your note went to ${b.to}.`:`Saved, but nobody got your note (${b.why||"no message sent"}).`,false,true)})
   .catch(err=>{
    if(keepalive)return;
    if(err.status===409&&err.body&&err.body.version&&proto.versions&&proto.versions[0]){

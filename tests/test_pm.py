@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sqlite3
 import tempfile
 import threading
@@ -11,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import assign, autopilot, cli, pm, quota, relay, release, roadmap, serve, sources, store, t3
+from factory import assign, autopilot, cli, feature, pm, quota, relay, release, roadmap, serve, sources, store, t3
 
 from tests.test_supervisor import make_fake_t3_db
 
@@ -4336,9 +4337,10 @@ class Fill(Base):
     def proj(self, pid, feat, merged=1, total=4, **kw):
         return self.project(pid, [phase("One", merged, total)], feat=feat, **kw)
 
-    def protos(self, status, project="bare", thread="t-proto", pid="acme-panel", **kw):
+    def protos(self, status, project="bare", thread="t-proto", pid="acme-panel", handed=None, **kw):
         pr = {"id": pid, "product": "acme", "feature": "Panel", "project": project, **kw, "versions": [
-            {"v": 2, "status": status, "date": self.ago(1), "thread": thread, "sent_back_reason": "too dense"}]}
+            {"v": 2, "status": status, "date": self.ago(1), "thread": thread, "sent_back_reason": "too dense",
+             **({"handed": handed} if handed else {})}]}
         store.write("protos.json", [pr])
 
     def bare(self, live=(), **kw):
@@ -4364,32 +4366,142 @@ class Fill(Base):
         code, _, err = run("control", "status")
         self.assertEqual(code, 0, err)
 
-    def test_a_live_thread_continues_a_sent_back_or_validated_prototype(self):
+    def handed(self, thread="t-proto", days=1, status="sent-back"):
+        self.protos(status, handed={"thread": thread, "at": self.ago(days)})
+
+    def test_the_thread_that_got_the_decision_holds_the_project_for_three_days(self):
         self.bare(live=("t-proto",))
         for status in ("sent-back", "validated"):
-            self.protos(status)
+            self.handed(status=status)
             self.assertEqual(pm.fill(self.T)["sent"], [], status)
             r = self.reason()
             self.assertEqual((r["kind"], r["thread"]), ("proto_thread", "t-proto"))
-            self.assertIn("continues the work", r["why"])
+            self.assertIn(f"t-proto got the owner's decision on {self.ago(1)[:10]}", r["why"])
         self.assertEqual(self.sent, [])
+        self.handed(days=pm.SENT_DAYS)  # silent that long: a live thread holds nothing forever
+        self.assertIsNone(self.reason())
+        self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
 
-    def test_a_gone_stopped_or_subagent_thread_leaves_the_prototype_to_a_new_agent(self):
+    def test_a_decision_nobody_got_is_fillable_at_once(self):
+        self.bare(live=("t-proto",))
+        self.protos("sent-back")  # older data, or the message was never queued
+        self.assertIsNone(self.reason())
+        self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
+
+    def test_a_gone_stopped_or_subagent_thread_holds_nothing(self):
         self.bare(live=("t-stopped", "thread:provider:sub"))
         for tid in ("t-gone", "thread:provider:sub", None):
-            self.protos("sent-back", thread=tid)
+            self.handed(tid)
             self.assertIsNone(self.reason(), tid)
-        self.protos("sent-back", thread="t-stopped")
-        store.write("pm.json", {**store.read("pm.json", {}), "threads": {"t-stopped": {"act": "stopped", "at": self.ago(5)}}})
+        self.handed("t-stopped")
+        for act in ("stopped", "relaunched"):
+            store.write("pm.json", {**store.read("pm.json", {}), "threads": {"t-stopped": {"act": act, "at": self.ago(5)}}})
+            self.assertIsNone(self.reason(), act)
+
+    def feat(self, at, cur="run", proto_id="acme-panel", fid="f1", **kw):
+        store.write(f"features/{fid}.json", {"id": fid, "idea": "Panel", "repo": "acme/app", "project": "bare",
+                                             "product": "acme", "at": at, "cur": cur, "proto_id": proto_id, **kw})
+
+    def test_a_running_feature_owns_its_prototype(self):
+        self.bare()
+        for at, status, proto_id in ((2, "sent-back", "acme-f1-panel"), (1, "sent-back", None), (3, "validated", "acme-f1-panel")):
+            self.feat(at, proto_id=proto_id)
+            self.protos(status, thread=None, pid="acme-f1-panel")
+            self.assertEqual(pm.fill(self.T)["sent"], [], (at, status))
+            r = self.reason()
+            self.assertEqual((r["kind"], r["feature"]), ("proto_feature", "f1"))
+            self.assertIn("feature f1 continues it", r["why"])
+        self.assertEqual(self.sent, [])
+        self.feat(1, proto_id=None)  # the owner decides before the feature has read the version
+        self.protos("waiting", thread=None, pid="acme-f1-panel")
+        _, body = serve.save_proto({"id": "acme-f1-panel", "v": 2, "action": "sendback", "reason": "too dense"})
+        self.assertEqual((body["feature"], self.sent), ("f1", []))
+        self.protos("sent-back", thread=None, pid="acme-f1-panel")
+        for at, cur in ((2, "fail"), (7, "done")):  # neither owns anything
+            self.feat(at, cur, proto_id="acme-f1-panel")
+            self.assertIsNone(self.reason(), (at, cur))
+
+    def test_a_malformed_feature_record_is_skipped(self):
+        self.bare()
+        self.feat(1, proto_id=None, fid="f1", idea=7)
+        self.feat("x", fid="f2")
+        store.write("features/f3.json", {"id": "f3", "at": 1})
+        self.feat(2, fid="f4")
+        self.assertEqual(feature.owner_of("acme-panel")["id"], "f4")
+
+    def test_the_brief_command_survives_a_shell(self):
+        self.bare()
+        marker = os.path.join(self.tmp.name, "ran")
+        for name in (f"Panel $(touch {marker})", "Tip $USD pricing", "Panel `id -un`", "Two\nlines panel", "It's here"):
+            store.write("protos.json", [{"id": "acme-x", "product": "acme", "feature": name, "project": "bare",
+                                         "versions": [{"v": 1, "status": "sent-back", "date": self.ago(1)}]}])
+            text = pm._agent_brief("prototype", "bare", self.T)[1]
+            cmd = text[text.index("factory proto add"):text.index("` (the same")]
+            cmd = cmd.replace("factory proto add", "printf '%s\\0'").replace("<path>", "p").replace("<your thread id>", "t")
+            argv = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, check=True).stdout.split("\0")
+            self.assertEqual(argv[argv.index("--feature") + 1], name)
+        self.assertFalse(os.path.exists(marker))
+
+    def test_another_products_prototype_holds_nothing_through_a_thread_link(self):
+        self.bare()
+        self.protos("waiting", project=None)
+        store.write("protos.json", [{**store.protos()[0], "product": "other"}])
+        store.write("thread-projects.json", {"t-proto": "bare"})
         self.assertIsNone(self.reason())
+
+    def test_no_agent_is_sent_for_a_waiting_prototype_even_by_the_owner(self):
+        self.bare()
+        self.protos("waiting")
+        with self.assertRaisesRegex(store.FactoryError, "acme-panel v2 waits for the owner"):
+            pm.send_agent("prototype", "bare", now=self.T, by="owner")
+        self.assertEqual(self.sent, [])
+
+    def test_ten_days_of_fill_after_a_send_back(self):
+        live = set()
+        self.bare(live=live)
+        store.write("config.json", {"pm": {"thread": "t-pm"}})
+        cases = (("a silent live thread", {"t-proto"}, False, ["t-proto"], [3, 6, 9]),
+                 ("a gone thread, a live PM agent", {"t-pm"}, False, ["t-pm"], [3, 6, 9]),
+                 ("a running feature", {"t-proto", "t-pm"}, True, [], []))
+        for name, up, owned, told, days in cases:
+            with self.subTest(name):
+                live.clear()
+                live.update(up)
+                self.sent.clear()
+                store.write("pm.json", {**pm.state(), "sent": {}, "runs": []})
+                self.protos("waiting")
+                if owned:
+                    self.feat(2, "wait")
+                code, _ = serve.save_proto({"id": "acme-panel", "v": 2, "action": "sendback", "reason": "too dense"})
+                self.assertEqual((code, [t for t, _ in self.sent]), (200, told))
+                agents = [k / 48 for k in range(1, 481) if pm.fill(self.T + timedelta(minutes=30 * k))["sent"]]
+                self.assertEqual([round(d) for d in agents], days)
+                self.assertEqual(len(self.sent), len(told) + len(days))
+
+    def test_the_fallback_note_promises_an_agent_only_when_fill_would_send_one(self):
+        self.bare(live=("t-pm",))
+        store.write("config.json", {"pm": {"thread": "t-pm"}})
+        promise = f"pm fill sends an agent after {pm.SENT_DAYS} days"
+        for busy, promised in ((1, True), (0, False)):
+            pm.set_auto(busy=busy, by="owner")
+            self.sent.clear()
+            self.protos("waiting", thread="t-gone")
+            serve.save_proto({"id": "acme-panel", "v": 2, "action": "validate"})
+            self.assertEqual(promise in self.sent[0][1], promised, busy)
+        pm.set_auto(busy=1, by="owner")
+        self.project("bare", [phase("One", 1, 4)])  # a planned project gets units, never this
+        self.sent.clear()
+        self.protos("waiting", thread="t-gone")
+        serve.save_proto({"id": "acme-panel", "v": 2, "action": "validate"})
+        self.assertNotIn(promise, self.sent[0][1])
 
     def test_the_brief_continues_the_prototype_of_a_gone_thread(self):
         self.bare()
         self.protos("sent-back", thread="t-gone")
         self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
-        text = self.sent[0][1]
+        text = self.sent[0][1]  # the command is shell-quoted, so a plain name is bare
         for part in ("do not start from zero", "factory proto show acme-panel", "protos/acme-panel/v2.html",
-                     json.dumps("too dense"), '--feature "Panel"'):
+                     json.dumps("too dense"), "--feature Panel "):
             self.assertIn(part, text)
         self.assertNotIn("write a one-page problem brief", text)
         self.assertNotIn("--project", text)  # it already names its project
@@ -4398,7 +4510,7 @@ class Fill(Base):
 
     def test_a_built_prototype_changes_nothing(self):
         self.bare(live=("t-proto",))
-        self.protos("built")
+        self.protos("built", handed={"thread": "t-proto", "at": self.ago(1)})
         self.assertIsNone(self.reason())
         self.assertIn("write a one-page problem brief", pm._agent_brief("prototype", "bare", self.T)[1])
 

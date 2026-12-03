@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import re
+import shlex
 import sys
 import threading
 import time
@@ -17,7 +18,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, levels, quota, relay, release, roadmap, sources, store, t3
+from . import assign, autopilot, budget, comms, config, digest, feature, levels, quota, relay, release, roadmap, sources, store, t3
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -2264,6 +2265,8 @@ def _agent_brief(kind, target, now, errors=None):
         if effort.is_paused(target):
             raise FactoryError(f"project {target!r} is paused in the effort dial (level 0)")
         if mine := _open_protos(p, _read("protos.json", store.protos), _read("thread-projects.json", store.thread_links)):
+            if (v := mine[0]["versions"][0])["status"] == "waiting":
+                raise FactoryError(f"prototype {mine[0]['id']} v{v['v']} waits for the owner: validate it or send it back first")
             return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0])
         return f"{PROTO_TITLE}{target}", (
             f"Project {target} ({_data(p.get('name'))}) has no plan: write a one-page problem brief, "
@@ -2285,20 +2288,19 @@ def _agent_brief(kind, target, now, errors=None):
 
 
 def _continue_proto_brief(p, pr):
-    """The prototype brief of a project that already has an open prototype: continue it, never start over."""
+    """The prototype brief of a project whose prototype was validated or sent back: continue it, never start over."""
     v = pr["versions"][0]
     pid, n, status = pr["id"], v["v"], v["status"]
+    q = lambda x: shlex.quote(str(x or ""))  # names are free text written by agents, and these land in a shell
     head = (f"Project {p['id']} ({_data(p.get('name'))}) has no plan and already has prototype {pid} "
             f"({_data(pr.get('feature') or pid)} v{n}, {status}): do not start from zero. Read it with "
-            f"`factory proto show {pid}`; its file is `protos/{pid}/v{n}.html` in the factory home. ")
+            f"`factory proto show {q(pid)}`; its file is `protos/{pid}/v{n}.html` in the factory home. ")
     if status == "validated":
-        return head + f"The owner validated it: write the project's build plan from it with `factory plan phase {p['id']}`. No product code."
-    if status == "waiting":
-        return head + "It waits for the owner: add no version, and stop."
-    project = "" if pr.get("project") else f" --project {p['id']}"
+        return head + f"The owner validated it: write the project's build plan from it with `factory plan phase {q(p['id'])}`. No product code."
+    project = "" if pr.get("project") else f" --project {q(p['id'])}"
     return head + (f"The owner sent it back, with this reason: {_data(v.get('sent_back_reason'))}. Fix that in a copy of "
-                   f"the file and register it with `factory proto add --product {pr.get('product')} "
-                   f"--feature {_data(pr.get('feature'))} --file <path> --thread <your thread id>{project}` (the same "
+                   f"the file and register it with `factory proto add --product {q(pr.get('product'))} "
+                   f"--feature {q(pr.get('feature'))} --file <path> --thread <your thread id>{project}` (the same "
                    "product and feature make it the next version), then stop for the owner's validation. No product code.")
 
 
@@ -3369,11 +3371,12 @@ PROTO_OPEN = ("waiting", "sent-back", "validated")  # a latest version in one of
 
 def proto_in(pr, p, links):
     """Prototype pr belongs to project p: it names its id or its FEAT-N row; with no project (and not --no-project),
-    its latest version's thread is linked to p (thread-projects.json)."""
+    it is of p's product and its latest version's thread is linked to p (thread-projects.json)."""
+    same = pr.get("product") == p.get("product")
     if ref := pr.get("project"):
-        return ref == p["id"] or (ref == p.get("feat") and pr.get("product") == p.get("product"))
+        return ref == p["id"] or (ref == p.get("feat") and same)
     tid = pr["versions"][0].get("thread")
-    return not pr.get("no_project") and isinstance(tid, str) and links.get(tid) == p["id"]
+    return same and not pr.get("no_project") and isinstance(tid, str) and links.get(tid) == p["id"]
 
 
 def _open_protos(p, protos, links):
@@ -3393,17 +3396,35 @@ def can_continue(st, tid):
     return relay.is_thread_live(tid)
 
 
-def _proto_reason(st, p, protos, links):
-    """Why p gets no prototype agent because of a prototype it has, or None (none is open, or its thread is gone)."""
+def _proto_reason(now, st, p, protos, links):
+    """Why p gets no prototype agent because of a prototype it has, or None. A waiting one waits for the owner; a
+    decided one is its running feature's, else that of the thread that got the decision (the version's `handed`), for
+    SENT_DAYS while that thread can take it."""
     for pr in _open_protos(p, protos, links):
         v = pr["versions"][0]
-        name, tid = f"prototype {pr['id']} v{v['v']}", v.get("thread")
+        name = f"prototype {pr['id']} v{v['v']}"
         if v["status"] == "waiting":
             return {"kind": "waiting_owner", "why": f"waiting on the owner to validate or send back {name}"}
-        if (alive := can_continue(st, tid)) is not False:
-            then = f"its thread {tid} continues the work" if alive else f"T3 cannot be read to check its thread {tid}"
-            return {"kind": "proto_thread", "thread": tid, "why": f"{name} is {v['status']}: {then}"}
+        if f := feature.owner_of(pr["id"]):
+            return {"kind": "proto_feature", "feature": f["id"], "why": f"{name} is {v['status']}: feature {f['id']} continues it"}
+        handed = v.get("handed") if isinstance(v.get("handed"), dict) else {}
+        tid, at = handed.get("thread"), _ts(handed.get("at"))
+        if at and now - at < timedelta(days=SENT_DAYS) and can_continue(st, tid) is not False:
+            return {"kind": "proto_thread", "thread": tid,
+                    "why": f"{name} is {v['status']}: {tid} got the owner's decision on {store.iso(at)[:10]}"}
     return None
+
+
+def fill_continues(st, pid, now):
+    """True when fill, as set up now, sends project pid an agent once a decision handed over today lapses."""
+    pol = auto_policy(st)
+    if st.get("pausedAll") or not pol["busy"]:
+        return False
+    later = now + timedelta(days=SENT_DAYS)
+    if _slot_status(later, st, pol, set(), [store.find_project(pid)]).get(pid) != ("prototype", None):
+        return False
+    action = levels.PM_AGENT_KIND_TO_ACTION["prototype"]
+    return levels.peek(action, f"prototype:{pid}", *_agent_scope("prototype", pid), now=now) == "allowed"
 
 
 def _slot_status(now, st, pol, busy, projects, open_items=None):
@@ -3411,8 +3432,8 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     "prototype" without one) and why it cannot be sent now. reason None: it can. Else {"kind", "why"[, "itemId"]}:
     rule_off, effort_paused, snoozed, held_open_thread (an agent is on it: busy), complete (every unit merged),
     stopped (somebody stopped its agent in the last STOP_HOLD), waiting_owner (an owner item, with itemId, or a waiting
-    prototype, without), proto_thread (the live thread of its sent-back or validated prototype continues),
-    protos_unreadable (no prototype agent is sent blind), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
+    prototype, without), proto_feature (a running feature owns its sent-back or validated prototype), proto_thread (a
+    thread got that decision less than SENT_DAYS ago), protos_unreadable (no prototype agent is sent blind), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
     empty-slot reasons all read. busy: the project ids an agent holds."""
     from . import effort
     open_items = store.inbox()["items"] if open_items is None else open_items
@@ -3439,7 +3460,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
             reason = {"kind": "stopped", "why": _hold_text(until)}
         elif kind == "prototype" and unread:
             reason = {"kind": "protos_unreadable", "why": f"no prototype agent is sent: cannot read {'; '.join(unread)}"}
-        elif kind == "prototype" and (held := _proto_reason(st, p, protos, links)):
+        elif kind == "prototype" and (held := _proto_reason(now, st, p, protos, links)):
             reason = held
         elif kind == "unit" and (ph := _first_unfinished_phase(p)) is None:
             reason = {"kind": "complete", "why": "every unit is merged"}

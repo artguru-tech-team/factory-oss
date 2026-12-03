@@ -347,6 +347,32 @@ class FeatureTest(unittest.TestCase):
             gh_calls,
         )
 
+    def test_a_decision_made_before_the_next_advance_is_not_lost(self):
+        fid = self.ok("feature", "Add filters", "--repo", "acme/app", "--project", "p1")["id"]
+        pid = self._add_proto(f"{fid} Add filters", status="sent-back", reason="too dense")
+        self.runner_state.statuses[self.ok("feature", "show", fid)["run_id"]] = "done"
+        self.assertEqual(self.ok("feature", "advance", fid)["at"], 2)
+        rec = self.ok("feature", "show", fid)
+        self.assertEqual((rec["proto_id"], rec["ask_id"], store.inbox()["items"]), (pid, None, []))
+        self.assertEqual(self.ok("feature", "advance", fid)["action"], "sent-back")
+        self.assertIn("too dense", self.runner_state.sent[-1]["text"])
+        # v1 stays sent-back until the prototyper adds v2: that send-back is acted on once
+        self.runner_state.statuses[self.ok("feature", "show", fid)["run_id"]] = "running"
+        self.assertEqual(self.ok("feature", "advance", fid)["action"], "none")
+        self._add_proto(f"{fid} Add filters", status="validated")
+        self.assertEqual(self.ok("feature", "advance", fid)["at"], 2)
+        self.assertEqual(self.ok("feature", "advance", fid)["at"], 3)
+
+    def test_retry_with_the_version_there_launches_no_second_prototyper(self):
+        fid = self.ok("feature", "Add filters", "--repo", "acme/app", "--project", "p1")["id"]
+        self._add_proto(f"{fid} Add filters", status="sent-back", reason="too dense")
+        rec = store.read(f"features/{fid}.json", None)
+        store.write(f"features/{fid}.json", {**rec, "cur": "fail", "fail_kind": "outcome", "msg": "prototyper run failed"})
+        before = len(self.runner_state.launched)
+        self.ok("feature", "retry", fid)
+        self.assertEqual(len(self.runner_state.launched), before)
+        self.assertEqual(self.ok("feature", "advance", fid)["at"], 2)
+
     def test_sent_back_loops_to_proto_with_rev_1(self):
         rec = self.ok("feature", "Add filters", "--repo", "acme/app", "--project", "p1")
         fid = rec["id"]

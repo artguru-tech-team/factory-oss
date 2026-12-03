@@ -366,31 +366,66 @@ def save_proto(patch):
         else:
             text = f"Prototype {name} v{v}: sent back: {reason}"
     try:
-        live = live_agent_threads() if thread else ()  # an unreadable T3 raises: said below, never taken as "gone"
-        if thread and not is_subagent_thread(thread) and (thread in live or relay.is_thread_live(thread) is True):
-            to, who = thread, "the agent"
-        elif fid := next((f["id"] for f in feature.list_features()[0] if f.get("proto_id") == pid and f.get("at") == 2), None):
+        if f := feature.owner_of(pid):
             # the feature pipeline reads the decision and starts the next agent itself: a message would start a second one
-            return 200, {"delivered": False, "feature": fid, "why": f"feature {fid} takes it from here", "version": latest}
-        else:
-            to, who, ids = proto_fallback(proto, thread)
-            if not to:
-                return 200, {"delivered": False, "version": latest,
-                             "why": "not in T3: no agent of it, project thread, PM agent or dispatcher is live"}
-            gone = f"Its original agent ({thread}) is gone" if thread else "No original agent thread is recorded for it"
+            waits = feature_waits(f)
+            why = f"feature {f['id']} takes it from here" + (f" when {waits}" if waits else "")
+            return 200, {"delivered": False, "feature": f["id"], "waits": bool(waits), "why": why, "version": latest}
+        to, who, ids = proto_route(proto, thread)
+        failed = feature.owner_of(pid, failed=True)
+        failed = f"feature {failed['id']} failed: Retry on its page" if failed else ""
+        if not to:
+            why = "not in T3: no agent of it, project thread, PM agent or dispatcher can take it"
+            return 200, {"delivered": False, "version": latest, "why": f"{why}; {failed}" if failed else why}
+        if to != thread:
+            gone = (f"Its original agent ({thread}) is gone, stopped or replaced" if thread
+                    else "No original agent thread is recorded for it")
             text = (f"{text}\nThis is about prototype {pid} (project {', '.join(ids) or 'none'}). {gone}, so this "
                     "reaches you: pass it on to whoever continues that work.")
+        if failed:
+            text += f"\nIts {failed}."
+        if to != thread:
+            now = datetime.now(timezone.utc)
+            if any(pm._guarded([], "fill", lambda: pm.fill_continues(pm.state(), i, now), False) for i in ids):
+                text += f" If nobody continues, pm fill sends an agent after {pm.SENT_DAYS} days."
         relay.enqueue_message(to, text)
     except Exception as e:  # the decision is saved (T3 unreadable, outbox corrupt): say so instead of a 500
         sys.stderr.write(f"factory serve: proto relay failed: {type(e).__name__}\n")
         return 200, {"delivered": False, "why": f"message not queued ({type(e).__name__})", "version": latest}
+    try:
+        latest = mark_handed(pid, v, to)
+    except Exception as e:  # queued all the same: without the mark, fill may send an agent early
+        sys.stderr.write(f"factory serve: proto handoff not recorded: {type(e).__name__}\n")
     relay.trigger_delivery_async()
     return 200, {"delivered": True, "to": who, "thread": to, "version": latest}
 
 
-def proto_fallback(proto, gone):
-    """(thread, who, project ids) for a prototype decision its own agent cannot get: a live thread of its project (the
-    autopilot's, then the linked ones, newest link first), else the PM agent, else the dispatcher. thread None: nobody."""
+def mark_handed(pid, v, thread):
+    """Record on version v of prototype pid that `thread` got the owner's decision (pm fill reads it). The version."""
+    with store.lock():
+        protos = store.protos()
+        version = next(x for x in store.find_proto(protos, pid)["versions"] if x.get("v") == v)
+        version["handed"] = {"thread": thread, "at": store.now_iso()}
+        store.save_protos(protos)
+    return version
+
+
+def feature_waits(f):
+    """What has to end before feature f acts on a decision, "" when nothing does."""
+    waits = []
+    if pm._guarded([], "autopilot", lambda: autopilot._all_paused(store.autopilot()), True):
+        waits.append("autopilot is no longer paused")
+    if pm._guarded([], "levels", lambda: levels.level("send-agent", f.get("product"), f.get("project")), None) == "off":
+        waits.append("the send-agent level is no longer off")
+    return " and ".join(waits)
+
+
+def proto_route(proto, thread):
+    """(thread, who, project ids) for a prototype decision no feature takes: the first thread pm.can_continue accepts,
+    of the version's own, its project's (the autopilot's, then the linked ones, newest link first), the PM agent and the
+    dispatcher. thread None: nobody. Raises when T3 cannot be read."""
+    if relay.is_thread_live(thread or "-") is None:  # any id: None means T3 cannot be read, never "nobody is live"
+        raise store.FactoryError("T3 cannot be read")
     projects = pm._guarded([], "projects", store.projects, [])
     links = pm._guarded([], "thread-projects.json", store.thread_links, {})
     ap = pm._guarded([], "autopilot", lambda: store.autopilot()["projects"], {})
@@ -398,9 +433,9 @@ def proto_fallback(proto, gone):
     own = [ap[i]["thread"] for i in ids if i in ap and ap[i]["enabled"]]
     own += [t for t, i in reversed(list(links.items())) if i in ids]
     st = pm.state()
-    for tid, who in [*((t, "the project's thread") for t in own), (pm.agent_thread(), "the PM agent"),
-                     (assign.dispatcher(), "the dispatcher")]:
-        if tid != gone and pm.can_continue(st, tid) is True:
+    for tid, who in [(thread, "the agent"), *((t, "the project's thread") for t in own),
+                     (pm.agent_thread(), "the PM agent"), (assign.dispatcher(), "the dispatcher")]:
+        if pm.can_continue(st, tid) is True:
             return tid, who, ids
     return None, None, ids
 
