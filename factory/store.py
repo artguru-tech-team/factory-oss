@@ -441,6 +441,40 @@ def snapshot(p):
                                              sum(x["merged"] for x in p["phases"])]
 
 
+def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", unit="", baseline=None, target=None):
+    """Create a project. With no pid, one is made from the name."""
+    if product not in products():
+        raise FactoryError(f"no product {product!r} (add it: factory product set {product} --name ...)")
+    if pid is not None:
+        check_id(pid, "project id")
+    if baseline is not None and target is not None:
+        check_target(baseline, target)
+    with lock():
+        taken = {p["id"] for p in projects()}
+        if pid is None:
+            base = slug(name)[:36].strip("-")  # room for "-999"
+            pid, n = base, 2
+            while pid in taken:
+                pid, n = f"{base}-{n}", n + 1
+        elif pid in taken:
+            raise FactoryError(f"project {pid!r} already exists")
+        p = {"id": pid, "product": product, "kind": kind, "name": name, "feat": feat,
+             "prio": prio, "next": [], "prs": [], "match": [], "createdAt": now_iso()}
+        if kind == "build":
+            p.update(phases=[], scopes=[], added=0, history={})
+        elif kind == "loop":
+            p.update(metric=metric, unit=unit, baseline=baseline, target=target,
+                     exps=[] if baseline is None else [["Baseline", baseline, 1]], running=None, lastActive=None)
+        save_project(p)
+    return p
+
+
+def check_target(baseline, target):
+    if target <= baseline:
+        raise FactoryError("the target must be above the baseline: the page only draws metrics where higher "
+                           "is better (for a lower-is-better metric, record its inverse or the saving)")
+
+
 def save_project(p):
     write(project_rel(p["product"], p["id"]), p)
 
