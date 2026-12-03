@@ -272,6 +272,8 @@ def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None):
         entry["state"] = "undelivered"
         entry["undeliveredAt"] = at
         entry["lastError"] = "no live target thread (PM, autopilot, or dispatcher)"
+    if by:
+        entry["pm"] = by["name"]
     items = load_outbox()
     for idx, x in enumerate(items):
         if x.get("itemId") == item["id"] and (
@@ -641,7 +643,7 @@ def confirm_sent(now=None, con=None):
                 it.pop("lastError", None)
                 it.pop("undeliveredAt", None)
                 it.pop("undeliveredQueuedRunId", None)
-                store.emit("relay.delivered", item=it["id"], thread=tid)
+                store.emit("relay.delivered", item=it["id"], thread=tid, **({"pm": it["pm"]} if it.get("pm") else {}))
                 changed = True
             elif status == "undelivered":
                 err = reason or "run ended without starting"

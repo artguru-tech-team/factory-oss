@@ -2746,7 +2746,9 @@ def project_brief(pid, unit=None):
     lines.append("Open owner items:")
     if open_items:
         for it in open_items:
-            ans_str = f" (answered: {_data(it['answer']['label'])})" if it.get("answer") else ""
+            a = it.get("answer")
+            by = f", by {_data(a['by']['name'])} (project PM, not the owner)" if a and a.get("by") else ""
+            ans_str = f" (answered: {_data(a['label'])}{by})" if a else ""
             lines.append(f"  - {it['id']} [{it['kind']}] {_data(it['title'])}{ans_str}")
     else:
         lines.append("  (none)")

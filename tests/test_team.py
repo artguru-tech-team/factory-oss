@@ -14,7 +14,7 @@ from unittest import mock
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from factory import access_jwt, build, cli, config, relay, serve, sources, store, team
+from factory import access_jwt, build, cli, config, org, pm, relay, serve, sources, store, team
 
 TEAM_URL = "https://team.cloudflareaccess.com"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -293,6 +293,11 @@ class AnswerTest(Base):
         with contextlib.redirect_stdout(out):
             cli.main(["answers", "--id", "d1"])
         self.assertIn("by Pat (project PM, not the owner)", out.getvalue())
+        self.assertEqual(entry["pm"], "Pat")
+        self.assertEqual([r["agent"] for r in org._map_event({"type": "relay.delivered", "item": entry["id"], "pm": "Pat"})],
+                         ["relay"])  # no "you answered" row
+        store.save_project({"id": "checkout", "product": "acme", "name": "Checkout", "kind": "build", "phases": []})
+        self.assertIn('by "Pat" (project PM, not the owner)', pm.project_brief("checkout")[1])
         store.resolve_item("d1")
         row = next(r for r in build.log_rows(store.inbox(), [], {"checkout"}) if r["text"] == "d1")
         self.assertEqual((row["by"], row["who"]), ("pm", "Pat"))
