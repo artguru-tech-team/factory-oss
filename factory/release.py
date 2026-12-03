@@ -1333,6 +1333,7 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
         d = _working_days_between(day, today)
         if d > 3:
             stale.append((day, d, pr))
+    stale.sort(key=lambda x: (x[0], x[2]["number"]))  # the same PRs in another order are the same item
     box, answers, asked = store.inbox(), store.read("answers.json", {}), state["stale_asked"]
     per_pr = rf"Ship or hold PR #(\d+) on {re.escape(name)}: waiting \d+ days"  # the items filed before #78
     old = {it["id"]: int(m[1]) for it in box["items"]
@@ -1375,7 +1376,7 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
     options = [["wait", f"Keep them all waiting for the next release window: {nums}"],
                ["hold", f"Hold some: add the no-release label to the PRs my note names (no note: all of {nums})"]]
     if mine and mine["options"] != options:  # never rewrite the options under the owner: "hold" means the listed PRs
-        store.close_item(mine["id"])
+        store.close_item(mine["id"], superseded=True)
     if mine and mine["options"] == options:
         box = store.inbox()  # close_item rewrote it
         next(it for it in box["items"] if it["id"] == mine["id"]).update(title=title, context=context)

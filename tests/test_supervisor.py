@@ -1075,6 +1075,11 @@ class WatchAgentsTest(Base):
         supervisor.run(live=True, now=NOW + timedelta(hours=60))
         later = NOW + timedelta(hours=80)
         worker(10, later)
+        with mock.patch.object(supervisor.relay, "enqueue_message", side_effect=OSError("disk full")):
+            supervisor.run(live=True, now=later)  # the first try after the mute fails: the thread is still watched
+        self.assertEqual(store.read("supervisor.json", {})["findings"]["agent:t-child:dead"]["status"], "open")
+        later += timedelta(hours=25)
+        worker(10, later)
         supervisor.run(live=True, now=later)
         self.assertEqual(len(relay.load_outbox()), 1)
 

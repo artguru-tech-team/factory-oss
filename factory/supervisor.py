@@ -1203,8 +1203,11 @@ def run(live=None, now=None, ctx=None):
                 if rec["status"] == "resolved":
                     evs.append(("finding.opened", sig, f["severity"], f["action"].get("project")))
                 rec["opened_at"] = iso  # a new episode: an agent asked in an earlier one does not count
+                if rec["status"] == "muted" and rec.get("deferred_since"):
+                    rec["deferred_since"] = iso  # the relaunch is still owed: keep the thread watched
+                else:
+                    rec.pop("deferred_since", None)
                 rec["status"] = "open"
-                rec.pop("deferred_since", None)
                 rec.pop("fails", None)  # a reopened finding starts with a clean failure count
             rec.update(last_seen=iso, severity=f["severity"], title=f["title"], evidence=f["evidence"], check=f["check"], action=f["action"])
             row = {"signature": sig, "severity": f["severity"], "status": rec["status"], "action": f["action"]["kind"]}

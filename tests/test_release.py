@@ -12,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from unittest import mock
 from zoneinfo import ZoneInfo
 
-from factory import cli, queue, release, sources, store, serve
+from factory import build, cli, queue, release, serve, sources, store
 from factory.store import FactoryError
 
 
@@ -2180,6 +2180,11 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertNotEqual(now["id"], seen["id"])
         code, body = serve.save_answers({seen["id"]: {"choice": "hold", "note": ""}})
         self.assertEqual((code, body["error"]), (409, "already handled"))
+        box = store.inbox()
+        self.assertEqual([r["text"] for r in build.log_rows(dict(box, items=[]), [], {now["project"]})], [])  # nobody decided it
+        both = prs + [make_pr(43, "2026-10-27T11:00:00Z")]
+        [same] = self._plan_red_ci(both[::-1], self.mon + timedelta(days=1))
+        self.assertEqual(same["id"], now["id"])
 
     def test_a_product_switched_to_shadow_closes_its_waiting_item(self):
         self._waiting_setup()

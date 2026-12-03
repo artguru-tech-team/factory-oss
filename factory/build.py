@@ -112,7 +112,7 @@ def project_data(p, product, today, warnings):
 def log_rows(box, projects, ids):
     rows = []
     for it in box.get("resolved", []):
-        if it["project"] not in ids:
+        if it["project"] not in ids or it.get("superseded"):
             continue
         a = it.get("answer")
         # an ask closed by the factory (comms bundle) has an answer with a note and no choice
