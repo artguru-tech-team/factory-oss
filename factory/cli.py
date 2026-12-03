@@ -2462,6 +2462,10 @@ def sweep_map(a):
         cfg = sweep_mod.sweep()
         if a.source == "sentry":
             cfg.setdefault("sentry", {}).setdefault("projects", {})[a.name] = a.repo
+        elif a.source == "planetscale":
+            if not re.fullmatch(r"[^/\s]+/[^/\s]+", a.name):
+                raise FactoryError(f"bad planetscale database {a.name!r}: use <db>/<branch>")
+            cfg["planetscale"]["databases"][a.name] = a.repo
         else:
             cfg.setdefault("signoz", {}).setdefault("services", {})[a.name] = a.repo
         sweep_mod.save_sweep(cfg)
@@ -2471,10 +2475,11 @@ def sweep_map(a):
 def sweep_config_set(a):
     from . import sweep as sweep_mod
     allowed = ("sentry.base_url", "sentry.org", "signoz.base_url", "signoz.default_repo",
+               "planetscale.base_url", "planetscale.org", "planetscale.p99_ms", "planetscale.min_count",
                "min_events", "max_per_repo", "include_performance", "foreign_filter", "ignore")
     if a.key not in allowed:
         raise FactoryError(f"unknown sweep config key {a.key!r} (one of {', '.join(allowed)})")
-    if a.key in ("min_events", "max_per_repo"):
+    if a.key in ("min_events", "max_per_repo", "planetscale.p99_ms", "planetscale.min_count"):
         val = count(a.value)
         if val < 1:
             raise FactoryError(f"bad {a.key} {a.value!r}: a whole number >= 1")
@@ -2486,7 +2491,7 @@ def sweep_config_set(a):
             val = False
         else:
             raise FactoryError(f"bad {a.key} {a.value!r}: use true or false")
-    elif a.key in ("sentry.base_url", "signoz.base_url"):
+    elif a.key in ("sentry.base_url", "signoz.base_url", "planetscale.base_url"):
         if not (a.value.startswith("http://") or a.value.startswith("https://")):
             raise FactoryError(f"bad {a.key} {a.value!r}: must start with http:// or https://")
         val = a.value.rstrip("/")
@@ -3758,16 +3763,16 @@ def parser():
 
     g = group("sweep", "file production errors as intake issues")
     p = cmd(g, "map", sweep_map, "map an error source to a product repo", write=True)
-    p.add_argument("source", choices=["sentry", "signoz"], help="sentry: a project slug; signoz: a service name")
-    p.add_argument("name", help="Sentry project slug, or SigNoz service name")
+    p.add_argument("source", choices=["sentry", "signoz", "planetscale"], help="sentry: a project slug; signoz: a service name; planetscale: <db>/<branch>")
+    p.add_argument("name", help="Sentry project slug, SigNoz service name, or PlanetScale <db>/<branch>")
     p.add_argument("repo", help="owner/repo")
     gc = g.add_parser("config", parents=[common], help="sweep configuration").add_subparsers(
         dest="sub2", required=True, parser_class=Parser)
     p = cmd(gc, "set", sweep_config_set, "set a sweep config value", write=True)
-    p.add_argument("key", help="sentry.base_url / sentry.org / signoz.base_url / signoz.default_repo / min_events / max_per_repo / include_performance / foreign_filter / ignore (comma-separated substrings)")
+    p.add_argument("key", help="sentry.base_url / sentry.org / signoz.base_url / signoz.default_repo / planetscale.base_url / planetscale.org / planetscale.p99_ms / planetscale.min_count / min_events / max_per_repo / include_performance / foreign_filter / ignore (comma-separated substrings)")
     p.add_argument("value")
     p = cmd(g, "run", sweep_run, "read errors and file intake issues", write=True)
-    p.add_argument("--source", choices=["sentry", "signoz", "all"], default="all", help="which source to read")
+    p.add_argument("--source", choices=["sentry", "signoz", "planetscale", "all"], default="all", help="which source to read (all: planetscale only once configured)")
     p.add_argument("--dry-run", action="store_true", help="decide without filing or recording")
     p = cmd(g, "count", sweep_count, "print errors in the last hour (a release errors check)")
     p.add_argument("source", choices=["sentry", "signoz"])

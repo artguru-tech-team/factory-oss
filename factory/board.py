@@ -18,7 +18,7 @@ CACHE_REL = "board-cache.json"
 BOARD_LABELS = ("intake", "factory", "needs-decision", "building")
 
 # source:* labels -> the source key shown on the card (anything else is "manual").
-SOURCE_LABELS = {"source:sentry": "sentry", "source:signoz": "signoz", "source:bug": "bug", "source:support": "support",
+SOURCE_LABELS = {"source:sentry": "sentry", "source:signoz": "signoz", "source:planetscale": "planetscale", "source:bug": "bug", "source:support": "support",
                 "source:team-chat": "team-chat", "source:retro": "retro"}
 
 MERGE_WINDOW = timedelta(hours=24)   # "merged today"
