@@ -8029,7 +8029,7 @@ function viewReleases(sec="products"){
 
 /* --- Board (Automation) View --- */
 const BOARD_COLS=[["intake","Intake"],["triage","Triage"],["building","Building"],["review","Review"],["waiting","Waiting on you"],["merged","Merged"]];
-const BOARD_SOURCE={sentry:"Sentry",signoz:"SigNoz",bug:"Bug report",support:"Support","team-chat":"Team chat",manual:"Manual"};
+const BOARD_SOURCE={sentry:"Sentry",signoz:"SigNoz",planetscale:"PlanetScale",bug:"Bug report",support:"Support","team-chat":"Team chat",manual:"Manual"};
 let autoTab="releases";
 let boardFilters={product:"all",source:"all",stuck:false,pill:"all"};
 let openBoardCard=null;
@@ -8079,7 +8079,7 @@ function viewBoard(prod){
       <button class="linkbtn" type="button" style="margin-left:auto" aria-expanded="${rulesOpen}" data-brules ${T("Expand or collapse auto-promotion rules.")}>Rules</button>
     </div>
     <ul id="boardRules" ${rulesOpen?"":"hidden"} class="fog" style="font-size:12px;line-height:1.6;margin:8px 0 0 18px;padding:0">
-      <li>All sources: Sentry, SigNoz, bug reports, support tickets.</li>
+      <li>All sources: Sentry, SigNoz, PlanetScale slow queries, bug reports, support tickets.</li>
       <li>Promoted when triage finds the cause (stack trace, repro, or code it can point to).</li>
       <li>Payments, payouts, wallet, billing, auth, schema, infra: promoted too, with a money-path review on the PR.</li>
       <li>Asks you only when: no cause found, a product decision is needed, it would delete user data or rotate secrets, or it needs CI, Docker, env or lock-file changes.</li>
