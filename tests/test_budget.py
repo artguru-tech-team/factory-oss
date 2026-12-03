@@ -207,6 +207,28 @@ class BudgetTests(unittest.TestCase):
         self._refused("config", "set", "budget.acme.monthly", "500", "--as-json")
         self.assertIsNone(budget.set_monthly("acme", 0, by="owner"))
 
+    def test_a_number_too_large_for_a_float_is_no_cap_and_breaks_nothing(self):
+        huge = "1" + "0" * 400
+        budget.set_monthly("acme", 90.0)
+        run_cli("config", "set", "budget.accounts.acct_1", "10", "--as-json")
+        self._refused("config", "set", "budget.acme.monthly", huge, "--as-json")
+        self._refused("config", "set", "budget.accounts.acct_1", huge, "--as-json", why="remove an account budget")
+        for key in ("budget.accounts.zzz", "budget.beta.monthly"):  # a new key: it reads as no cap
+            run_cli("config", "set", key, huge, "--as-json")
+        self.assertEqual(budget.configured_account_budgets(), {"acct_1": 10.0})
+        self.assertEqual(budget.configured_budgets(), {"acme": 90.0})
+        for argv in (("acme",), ("beta",), ("--account", "acct_1")):
+            code, _, err = run_cli("budget", "set", *argv, "--monthly", "5")
+            self.assertEqual(code, 0, err)
+        with self.assertRaisesRegex(store.FactoryError, "finite USD"):
+            budget.set_monthly("acme", int(huge), by="owner")
+
+    def test_a_malformed_account_list_stops_only_its_own_writes(self):
+        store.write("config.json", {"budget": {"accounts": "x", "acme": {"monthly": 90}}})
+        self.assertEqual(run_cli("budget", "set", "acme", "--monthly", "50")[0], 0)
+        self._refused("budget", "set", "acme", "--monthly", "500")
+        self._refused("config", "set", "budget.accounts", "3", "--as-json", why="must be a JSON object")
+
     def test_mtd_spend_only_counts_current_month(self):
         # Prior month event ($500) must be ignored; current month event ($164) must count
         # claude-opus-4-6: $5/1M input + $25/1M output => 20M in ($100) + 2.56M out ($64) = $164

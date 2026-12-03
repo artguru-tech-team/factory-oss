@@ -55,18 +55,28 @@ def _info_product(info, proj_product):
     return prod
 
 
+def _finite(v):
+    """float(v) when v is a finite number (not bool), else None. A JSON integer too large for a float is not one."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _positive_usd(v):
     """Return float(v) when v is a finite positive number (not bool), else None."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
-        return None
-    return float(v)
+    f = _finite(v)
+    return f if f is not None and f > 0 else None
 
 
 def _validate_usd(monthly):
     """Validate a monthly budget USD value (>= 0; 0 clears and returns None)."""
-    if isinstance(monthly, bool) or not isinstance(monthly, (int, float)) or not math.isfinite(monthly):
+    val = _finite(monthly)
+    if val is None:
         raise FactoryError("monthly budget must be a finite USD amount")
-    val = float(monthly)
     if val < 0:
         raise FactoryError("monthly budget must be >= 0 USD (0 clears the budget)")
     if val == 0:
@@ -130,7 +140,9 @@ def refuse_loosening(old_cfg, new_cfg, by="cli"):
     """Refuse raising or clearing any product or worker account monthly budget unless by == 'owner'."""
     if by == "owner":
         return
-    old_caps, new_caps = _caps(old_cfg, strict=False), _caps(new_cfg, strict=True)
+    old_accts, new_accts = (config._get_in(c, ["budget", "accounts"], None) for c in (old_cfg, new_cfg))
+    # strict: a hand-edited, malformed budget.accounts stops only the writes that change it
+    old_caps, new_caps = _caps(old_cfg, strict=False), _caps(new_cfg, strict=old_accts != new_accts)
     for (kind, name), raw in sorted(old_caps.items()):
         old_lim = _positive_usd(raw)
         new_lim = _positive_usd(new_caps.get((kind, name)))
