@@ -170,7 +170,8 @@ always gives the current list.
 
 ## Release comms (changelog, what's-new emails, video)
 
-Step 1 is for every product. Steps 2 to 9 are for products registered with `--comms-*` flags.
+Every product gets the changelog (the first command of step 1). The rest is for products registered
+with `--comms-*` flags: `factory comms copy` refuses the others, whose changelog uses the PR titles.
 
 1. **After every `shipped`:** `factory comms changelog <product>`. Write one plain-words line per
    user-facing PR from its body (never beyond what the body says), in each of the product's
@@ -245,7 +246,8 @@ When the watch exits 3:
    `--match-head-commit $PUSHED_SHA`, then merge `main` back into `develop` (Step 6 recipe).
    If `RELEASE.md` says the rollback turned off automatic production promotion, promote the revert
    deployment once it is ready and its smoke routes (from `RELEASE.md`) pass, then run
-   `factory release check <product>`.
+   `factory release check <product>`. When `RELEASE.md` says its deployment URLs need a login, promote
+   first, check the smoke routes on the production domain, and roll back again if they fail.
 4. **File a GitHub issue** with the failure log, check output and rollback evidence.
 5. **Urgent inbox item:**
    ```bash
