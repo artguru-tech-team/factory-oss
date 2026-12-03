@@ -1778,6 +1778,10 @@ class RelayTest(unittest.TestCase):
                 x["rerouteSkipped"] = "dispatcher target"
                 relay._save_outbox(ob)
             self.assertIn("answer the item again", supervisor.check_relay(ctx)[0]["evidence"])
+            current = store.read("answers.json", {})
+            store.write("answers.json", {item["id"]: {"choice": "a", "note": "again", "at": store.iso(t0 + timedelta(seconds=1))}})
+            self.assertEqual(supervisor.check_relay(ctx), [])  # answered again: the old failure says nothing
+            store.write("answers.json", current)
             with store.lock():
                 ob = relay.load_outbox()
                 x = next(x for x in ob if x["id"] == first["id"])
