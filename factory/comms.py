@@ -71,7 +71,10 @@ def save_comms(data: dict) -> None:
 
 
 def pr_facts(repo: str, numbers: list[int]) -> dict[int, dict]:
-    """Fetch facts for PR numbers in ONE gh api graphql call using aliases."""
+    """Fetch facts for PR numbers in ONE gh api graphql call using aliases.
+
+    A release can list an issue's number (a commit title that names it): asked for as a pull request, it would
+    fail the whole call for every PR. It comes back empty here and is left out, so it counts as unreadable."""
     if not numbers:
         return {}
 
@@ -82,7 +85,7 @@ def pr_facts(repo: str, numbers: list[int]) -> dict[int, dict]:
     for n in unique_numbers:
         alias = f"pr_{n}"
         fragments.append(
-            f"""  {alias}: pullRequest(number: {n}) {{
+            f"""  {alias}: issueOrPullRequest(number: {n}) {{ ... on PullRequest {{
     number
     title
     body
@@ -97,7 +100,7 @@ def pr_facts(repo: str, numbers: list[int]) -> dict[int, dict]:
         name
       }}
     }}
-  }}"""
+  }} }}"""
         )
 
     query = "query($owner: String!, $name: String!) {\n  repository(owner: $owner, name: $name) {\n" + "\n".join(fragments) + "\n  }\n}"
