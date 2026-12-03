@@ -1768,7 +1768,9 @@ class RelayTest(unittest.TestCase):
                 ob = relay.load_outbox()
                 next(x for x in ob if x["id"] == reroute["id"])["state"] = "failed"
                 relay._save_outbox(ob)
-            self.assertEqual([f["signature"] for f in supervisor.check_relay(ctx)], [f"relay:{first['id']}:undelivered"])
+            (f,) = supervisor.check_relay(ctx)
+            self.assertEqual(f["signature"], f"relay:{first['id']}:undelivered")
+            self.assertIn("answer the item again", f["evidence"])  # no retry is left: promise none
             with store.lock():
                 ob = relay.load_outbox()
                 next(x for x in ob if x["id"] == reroute["id"])["state"] = "queued"
@@ -1899,13 +1901,35 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(f["title"], "Your answer reached no agent: Unknown gate")
         self.assertIn('You answered "OK" and wrote: "do it yourself".', f["evidence"])
         self.assertNotIn("outbox", f["evidence"])
+        # it waits longer than the 7 days other entries are kept, and an entry of an older version has a bare text
+        with store.lock():
+            ob = relay.load_outbox()
+            next(x for x in ob if relay._waits_for_agent(x)).update(
+                undeliveredAt="2020-01-01T00:00:00Z", text="old text without a reason")
+            relay._save_outbox(ob)
+        self.assertTrue(any(relay._waits_for_agent(x) for x in relay.load_outbox()))
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):  # an agent is there again: it goes out once, by itself
             relay.retry_threadless()
             relay.retry_threadless()
         again = [x for x in relay.load_outbox() if x.get("itemId") == unk["id"] and x["state"] == "queued"]
         self.assertEqual([x["thread"] for x in again], ["t-auto"])
         self.assertIn("do it yourself", again[0]["text"])
+        self.assertIn("project ds's live autopilot thread", again[0]["text"])
+        self.assertIn(f"The answer dates from {again[0]['at']}", again[0]["text"])
+        self.assertIn("gives no approval for a merge, deploy, spend or customer message", again[0]["text"])
         self.assertEqual([f for f in supervisor.check_relay({}) if "Unknown gate" in f["title"]], [])
+
+        # the item is resolved while its answer waits: the entry ends as stale and is never sent
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
+            serve.save_answers({unk["id"]: {"choice": "ok", "note": "third"}})
+        with store.lock():
+            box = store.inbox()
+            box["items"] = [x for x in box["items"] if x["id"] != unk["id"]]
+            store.write("inbox.json", box)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}):
+            relay.retry_threadless()
+        self.assertEqual({x["state"] for x in relay.load_outbox() if x.get("itemId") == unk["id"]}, {"stale"})
 
         # Safety disclaimer included when a threadless note IS routed
         note_item = store.add_ask_item("ds", "action", "Memo", "Why", "ctx",

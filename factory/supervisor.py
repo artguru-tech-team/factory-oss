@@ -669,7 +669,9 @@ def check_relay(ctx):
             label = next((o[1] for o in open_item.get("options") or [] if o[0] == ans.get("choice")), ans.get("choice") or "")
             title = f"Your answer reached no agent: {open_item.get('title')}"[:120]
             ev = (f'You answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
-                  + f". It is saved and goes out by itself once an agent is there. Now: {err}.")
+                  + (". Every delivery failed and nothing retries it: answer the item again to send it" if it.get("reroutedAt")
+                     else ". It is saved and goes out by itself once an agent is there")
+                  + f". Now: {err}.")
         act = {"kind": "escalate", **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
