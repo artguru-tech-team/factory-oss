@@ -4869,6 +4869,18 @@ class Liveness(Base):
         r = pm.liveness(self.T + timedelta(minutes=30))
         self.assertEqual((r["checked"], r["relaunched"], len(self.sent)), (0, [], 1))
 
+    def test_a_dead_agent_is_not_relaunched_while_no_worker_can_run_it(self):
+        self.unit_sent()
+        self.dead_on_limit()
+        self.worker(used=100, reset=store.iso(datetime.now(timezone.utc) + timedelta(days=2)))
+        for dry in (True, False):
+            r = pm.liveness(self.T, dry=dry)
+            self.assertEqual((r["relaunched"], self.sent), ([], []))
+            self.assertIn("held\tunit p1\tno worker route is open", r["lines"][0])
+        self.assertNotIn("relaunchAt", store.read("pm.json", {})["sent"]["unit:p1"])
+        self.worker(used=10)  # quota is back: the next run relaunches it
+        self.assertEqual(pm.liveness(self.T)["relaunched"], ["unit p1"])
+
     def test_an_agent_the_owner_undid_is_never_relaunched(self):
         self.unit_sent()
         self.dead_on_limit()

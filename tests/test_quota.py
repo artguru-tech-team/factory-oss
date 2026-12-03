@@ -420,6 +420,23 @@ class OfferedTest(QuotaBase):
         quota.clear_mark("a1")
         self.assertEqual(quota.free("gemini", later), ["a1"])
 
+    def test_launch_check_counts_only_accounts_a_worker_could_run_on(self):
+        soon = iso(datetime.now(timezone.utc) + timedelta(days=2))
+        self.write("a1", [window("Gemini · Weekly", 100, soon)], checked=iso(datetime.now(timezone.utc)))
+        self.write("a2", [window("Gemini · Weekly", 10, soon)], checked=iso(datetime.now(timezone.utc) - timedelta(hours=500)))
+        self.assertIn("no worker route is open", quota.launch_check()[0])  # the route choice never picks the old reading
+        os.remove(os.path.join(os.environ["FACTORY_T3_CACHE_DIR"], "a1.json"))
+        self.assertEqual(quota.launch_check()[0], None)  # nothing is known: fail open
+        self.assertIn("unreadable", quota.launch_check()[1])
+
+    def test_out_saved_again_without_a_date_keeps_an_account_switched_off(self):
+        self.write("a1", self.both)
+        quota.set_mark("a1", "gemini", out=True, until=quota.NEVER)
+        quota.set_mark("a1", "gemini", out=True)
+        self.assertEqual(quota._read_marks()["marks"]["a1|gemini"]["until"], quota.NEVER)
+        quota.set_mark("a1", "gemini", left=80)
+        self.assertNotEqual(quota._read_marks()["marks"]["a1|gemini"]["until"], quota.NEVER)
+
     def test_never_goes_with_out_only(self):
         self.write("a1", self.both)
         with self.assertRaises(quota.FactoryError):

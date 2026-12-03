@@ -248,8 +248,8 @@ def set_mark(account, family, out=False, left=None, until=None, source="hand", e
     with store.lock():
         d = _read_marks()
         key = f"{account}|{family}"
-        if source == "run" and d["marks"].get(key, {}).get("until") == NEVER:
-            mark = d["marks"][key]  # a run error never switches a family back on later
+        if d["marks"].get(key, {}).get("until") == NEVER and (source == "run" or (out and until is None)):
+            mark = d["marks"][key]  # switched off for good: a run error, or "out" saved again without a date, keeps it so
         d["marks"][key] = mark
         if error:
             d["errors"].append({"at": iso(now), "who": (who or "").strip()[:160], "account": account, "family": family,
@@ -417,18 +417,19 @@ def launch_check(now=None):
     """(why no worker can run a build launch, a warning), each None when there is nothing to say. Asks the same
     route choice as `factory quota route`, so "enough left" is its LOW_UNDER floor. The free models do not count:
     their limit ends after a few small tasks. An old reading under the floor still holds until its reset time.
-    Fails open: an account whose quota cannot be told is a warning, never a block."""
+    Fails open: when no account's quota can be told it is a warning, never a block."""
     now = now or datetime.now(timezone.utc)
     try:
         b = board(now)
         if any(r["id"] != FREE_ID for r in [b["route"]["pick"], *b["route"]["later"]] if r):
             return None, None
-        cells = [c for r in b["accounts"] if r["id"] != FREE_ID for c in r["families"].values()]
+        # only what the route choice could ever pick: other drivers say nothing about the workers
+        cells = [c for r in b["accounts"] if r["id"] != FREE_ID for f, c in r["families"].items() if (r["driver"], f) in RANKS]
         resets = [_ts(c["resetsAt"]) for c in cells]
         resets = [t for t in resets if t and t > now]
         unknown = [c for c in cells if c["status"] == "unknown"
                    and not (c["left"] is not None and c["left"] < LOW_UNDER and (t := _ts(c["resetsAt"])) and t > now)]
-        if unknown or not cells:
+        if len(unknown) == len(cells):  # nothing is known; one unknown account next to spent ones is never picked
             return None, f"worker quota unreadable ({cache_dir()}): not blocking"
     except Exception as e:
         return None, f"worker quota unreadable ({e or type(e).__name__}): not blocking"

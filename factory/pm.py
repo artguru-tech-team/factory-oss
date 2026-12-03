@@ -3100,6 +3100,9 @@ def liveness(now=None, dry=False, spend_result=None):
             raw = _clip(str((failure or {}).get("message") or "a limit message"), 160)
             sent = state()["sent"].get(f"{kind}:{target}") or {}
             product, project = sent.get("scope") or _agent_scope(kind, target)
+            if levels.peek("relaunch-agent", tid, product, project, now) == "allowed" and (no_worker := quota.launch_check(now)[0]):
+                out["lines"].append(f"held\t{kind} {target}\t{no_worker}")  # nothing claimed: the next run looks again
+                continue
             if dry:
                 verdict_ = levels.peek("relaunch-agent", tid, product, project, now)
                 if verdict_ in ("allowed", "approved"):
