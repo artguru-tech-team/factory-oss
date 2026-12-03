@@ -2519,7 +2519,7 @@ def _refuse_resend(st, kind, target, now):
     return merged
 
 
-PROJECT_KINDS = ("unit", "prototype", "build", "drift")  # agents that work on one project: a stop of its agent holds them
+PROJECT_KINDS = ("unit", "prototype", "build", "drift", "unstick")  # agents that work on one project: a stop of its agent holds them
 
 
 def send_agent(kind, target, dry=False, now=None, text=None, by="pm", errors=None, cap=None, scope=None, why=None, spend_result=None):
@@ -2980,7 +2980,7 @@ RELAUNCH_KIND = "relaunch"  # the `did` and undo kind of a relaunch ask, and the
 # ---------- The one record per thread somebody stopped or relaunched ----------
 
 STOPPED, RELAUNCHED = "stopped", "relaunched"
-THREADS_KEPT = timedelta(days=30)  # a record is only read while its thread can still matter
+THREADS_KEPT = timedelta(days=30)  # how long a relaunch is remembered; a stop holds for good
 STOP_HOLD = timedelta(hours=24)  # fill puts no new agent on a project this long after a stop
 CLAIM_HOLD = timedelta(hours=1)  # a second stop of the same thread inside this window is the same click
 
@@ -3049,7 +3049,7 @@ def claim_thread(tid, act, now, who, *, kind, target, project, title, ledger=Non
         if ledger:
             writes.append(("sent", ledger, {**base, "msgId": None}))
         before = [(m, k, st[m].get(k)) for m, k, _ in writes]
-        st["threads"] = {k: v for k, v in st["threads"].items() if now - (_ts(v.get("at")) or now) < THREADS_KEPT}
+        st["threads"] = {k: v for k, v in st["threads"].items() if v.get("act") == STOPPED or now - (_ts(v.get("at")) or now) < THREADS_KEPT}
         for m, k, v in writes:
             st[m][k] = v
         store.write(PM_REL, st)
@@ -3538,6 +3538,7 @@ def _fill(now, dry, by):
     worker = []  # quota.launch_check, read once, only when something is about to be sent
     projects = store.projects()
     status = _slot_status(now, st, pol, snap["on"] | snap["pending"], projects)
+    lines += [f"held\t{kind} {pid}\t{r['why']}" for pid, (kind, r) in status.items() if r and r["kind"] == "stopped"]
     for kind, target, _key, is_skipped in _ordered_fill_candidates(status, projects, st, now):
         if is_skipped:
             lines.append(f"skipped\t{kind} {target}\t{status[target][1]['why']}")

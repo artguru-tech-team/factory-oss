@@ -881,7 +881,13 @@ class TestThreadRecord(ControlTestBase):
         with self.assertRaisesRegex(FactoryError, "was stopped: no new one before"):
             pm.send_as_pm("unit", "p1", now=later)
         self.assertEqual(len(self.sent), n)
+        with self.assertRaisesRegex(FactoryError, "was stopped: no new one"):
+            pm.send_agent("unstick", "f1", now=later, scope=(None, "p1"))
+        self.assertEqual(len(self.sent), n)
         self.assertIsNotNone(pm.stopped_until(pm.state(), "p1", later))
+        with pm.claim_thread("t-9", pm.RELAUNCHED, later + timedelta(days=40), "owner", kind="unit", target="x", project="x", title="x"):
+            pass
+        self.assertEqual(pm.thread_record(pm.state(), "t-1")["act"], pm.STOPPED)  # a stop is never forgotten
         pm.control_relaunch("t-1", "worker-1", by="owner", now=later)
         self.assertIsNone(pm.stopped_until(pm.state(), "p1", later))
 
@@ -1079,7 +1085,9 @@ class TestThreadRecord(ControlTestBase):
         data = store.read("pm.json", {})
         data["sent"] = {}  # the resend window is not what holds it
         store.write("pm.json", data)
-        self.assertEqual(pm.fill(now + timedelta(hours=1))["sent"], [])
+        r = pm.fill(now + timedelta(hours=1))
+        self.assertEqual(r["sent"], [])
+        self.assertTrue(any(l.startswith("held\tunit p1\tits agent was stopped") for l in r["lines"]), r["lines"])
         self.assertEqual({r["project"]: r["kind"] for r in pm.control_view(now + timedelta(hours=1))["emptyReasons"]}["p1"], "stopped")
         self.assertEqual(pm.fill(now + timedelta(hours=25), dry=True)["sent"], ["p1"])
 
