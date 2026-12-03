@@ -1148,7 +1148,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
         [item] = self.items()
         self.assertEqual((item["kind"], item["reco"], item["thread"], item["from"]),
                          ("action", "b", "thread-review-loop-42", "fixlane"))
-        self.assertEqual(item["options"], [["a", "Close it"], ["b", "Keep it open, I will look at it"]])
+        self.assertEqual(item["options"], [["a", "Close it and delete its branch"], ["b", "Keep it open, I will look at it"]])
         self.assertTrue(item["title"].startswith("Blocked agent PR: acme/shop#12 Fix the cart"))
         self.assertLessEqual(len(item["title"]), 80)
         for bad in ("evil.example", "\n", "‮"):
@@ -1287,20 +1287,54 @@ class FixLaneBlockedTest(FixLaneTestBase):
         self.day(6)
         self.assertEqual(len(self.items()), 1)
 
+    def answer(self, item, choice):
+        with mock.patch.object(relay, "trigger_delivery_async"):
+            self.assertEqual(serve.save_answers({item["id"]: {"choice": choice, "note": ""}})[0], 200)
+
     def test_an_unreachable_review_session_still_gets_the_owner_asked_once(self):
-        for n in range(3):
-            self.day(n)
-            self.relayed("stale")
-            self.assertEqual(self.items(), [])
-        with mock.patch.object(fixlane.assign, "dispatcher", return_value="thread-dispatcher"):
-            self.day(3)
-            self.day(4)
-            self.relayed("stale")
-            self.day(5)
+        for state in ("stale", "failed", "undelivered"):
+            with self.subTest(state), mock.patch.object(fixlane.assign, "dispatcher", return_value="thread-dispatcher"):
+                store.write("fixlane.json", {"tasks": {}})
+                store.write(relay.RELAY_REL, [])
+                for n in range(3):
+                    self.day(n)
+                    self.relayed(state)
+                    self.assertEqual(self.items(), [])
+                self.day(3)
+                [item] = self.items()
+                self.assertEqual(item["thread"], "thread-dispatcher")
+                self.assertIn("no agent got the request", item["context"])
+                self.assertIn("goes to an agent session", item["context"])
+                self.assertNotIn("An agent had 3 days", item["why"])
+                for n in (4, 5):  # the owner has the question: no more requests, before or after the answer
+                    self.assertEqual(self.day(n)[0]["blocked"], [])
+                    if n == 4:
+                        self.answer(item, "b")
+                self.assertEqual((len(self.messages()), self.items()), (3, [item]))
+                store.resolve_item(item["id"])
+
+    def test_without_a_dispatcher_the_question_says_nobody_can_receive_the_answer(self):
+        with mock.patch.object(fixlane.assign, "dispatcher", return_value=None):
+            for n in range(4):
+                self.day(n)
+                self.relayed("stale")
         [item] = self.items()
-        self.assertEqual(item["thread"], "thread-dispatcher")
-        self.assertIn("no agent got the request", item["context"])
-        self.assertNotIn("An agent had 3 days", item["why"])
+        self.assertIn("No agent session can receive your answer now", item["context"])
+        self.assertNotIn("goes to an agent session", item["context"])
+        config.set_value("fixlane.review_thread", "thread-review-loop-43")  # what the item asks for
+        self.day(4)
+        self.assertEqual((self.items(), self.messages()[-1]["thread"]), ([], "thread-review-loop-43"))
+
+    def test_an_answered_question_is_never_asked_again_when_the_review_thread_changes(self):
+        self.day()
+        self.relayed()
+        self.day(3)
+        [item] = self.items()
+        self.answer(item, "b")
+        config.set_value("fixlane.review_thread", "thread-review-loop-43")
+        for n in (4, 7, 8):
+            self.assertEqual(self.day(n)[0]["blocked"], [])
+        self.assertEqual((self.items(), len(self.messages())), ([item], 1))
 
     def test_a_message_pruned_from_the_outbox_counts_as_delivered(self):
         self.day()
@@ -1423,7 +1457,7 @@ class FixLaneBlockedCloseTest(FixLaneTestBase):
         self.relayed()
         self.day(4)
         [item] = store.inbox()["items"]
-        self.assertEqual(item["options"][0], ["a", "Close it, and let the fix lane start again from the issue"])
+        self.assertEqual(item["options"][0], ["a", "Close it, delete its branch and rebuild from the issue (`factory fixlane retry o/r#139`)"])
         self.assertIn(steps, item["context"])
         with mock.patch.object(relay, "trigger_delivery_async"):
             self.assertEqual(serve.save_answers({item["id"]: {"choice": "a", "note": ""}})[0], 200)
@@ -1432,7 +1466,8 @@ class FixLaneBlockedCloseTest(FixLaneTestBase):
         self.open_prs = []
         self.assertEqual(self.day(5)[0]["picked"], [])  # closing alone never picks the issue again
         self.assertEqual(item["reco"], "a")
-        command = item["context"].split("`factory fixlane retry ")[1].split("`")[0]
+        answer = relay.load_outbox()[-1]["text"]  # what the answering session gets, whoever it is
+        command = answer.split("`factory fixlane retry ")[1].split("`")[0]
         fixlane.retry(command)
         self.assertEqual(self.labels, {"factory"})
         res, _ = self.day(6)
@@ -1449,7 +1484,7 @@ class FixLaneBlockedCloseTest(FixLaneTestBase):
         self.relayed()
         self.day(3)
         [item] = store.inbox()["items"]
-        self.assertEqual(item["options"][0], ["a", "Close it"])
+        self.assertEqual(item["options"][0], ["a", "Close it and delete its branch"])
         self.assertEqual(item["reco"], "b")  # closing it would lose the work
         self.assertIn("Answer a means: close the PR and delete its branch.", item["context"])
         for text in (item["context"], item["why"], told["text"]):

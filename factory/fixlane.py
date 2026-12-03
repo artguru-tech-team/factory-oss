@@ -659,10 +659,11 @@ def _close_option(key, pr_url):
     that task stays `pushed`, so its issue is never picked again until `retry` retires it."""
     task = next((t for t in load_state()["tasks"].values() if t.get("pr_url") == pr_url), None)
     if not task:
-        return "Close it", "close the PR and delete its branch"
-    return ("Close it, and let the fix lane start again from the issue",
-            "close the PR, delete its branch, then run "
-            f"`factory fixlane retry {key.rpartition('#')[0]}#{task['number']}`")
+        return "Close it and delete its branch", "close the PR and delete its branch"
+    # the label carries the command: it is all that the relayed answer holds of the item
+    retry = f"`factory fixlane retry {key.rpartition('#')[0]}#{task['number']}`"
+    return (f"Close it, delete its branch and rebuild from the issue ({retry})",
+            f"close the PR, delete its branch, then run {retry}")
 
 
 def _blocked_message(url, close_steps):
@@ -708,6 +709,10 @@ def _ask_owner(key, pr, thread, told_at, now, reached=True):
              if reached else f"Since {told_at[:10]} no agent got the request to clear it: the session in "
              "fixlane.review_thread does not receive messages. Other fix PRs wait for their review there too.")
     why = "An agent had 3 days and could not clear it" if reached else "No agent could be reached for 3 days"
+    answer_to = thread if reached else assign.dispatcher()
+    acts = ("Your answer goes to an agent session, which acts on it." if answer_to else
+            "No agent session can receive your answer now: point fixlane.review_thread at a live session first, "
+            "and the next daily run sends it the request and withdraws this question.")
     project = levels._anchor_project(product=product_of(key.rpartition("#")[0]))
     context = (
         f"{pr['url']}\n"
@@ -715,7 +720,7 @@ def _ask_owner(key, pr, thread, told_at, now, reached=True):
         "The nightly rebase stopped on it (the reason is in a comment on the PR), so the nightly job skips it now. "
         f"{asked}\n"
         f"Answer a means: {steps}.\n"
-        "Your answer goes to an agent session, which acts on it."
+        f"{acts}"
     )
     with store.lock():  # item and state together: a PR gets one question
         item = store.insert_ask_item(
@@ -723,7 +728,7 @@ def _ask_owner(key, pr, thread, told_at, now, reached=True):
             [["a", label], ["b", "Keep it open, I will look at it"]],
             "a" if lane else "b", f"{why}; " + ("a fresh build starts from the current base." if lane else
                                                 "no lane issue stands behind it, so closing it loses the work."),
-            BLOCKED_SENDER, thread if reached else assign.dispatcher() or thread, at=store.iso(now))
+            BLOCKED_SENDER, answer_to or thread, at=store.iso(now))
         st = load_state()
         st["blocked"][key]["askId"] = item["id"]
         save_state(st)
@@ -769,17 +774,20 @@ def _blocked_prs(rules, dry, now):
 
     thread = config.get("fixlane.review_thread")
     sent = {m.get("id"): m.get("state") for m in relay.load_outbox()}
+    answers = store.read("answers.json", {})
     for key, pr in found.items():
         entry = tracked.get(key, {})
         told_at = entry.get("toldAt")
         moved = bool(told_at) and entry.get("thread") != thread
         state = sent.get(entry.get("msgId"))  # None: pruned, which the relay does 7 days after an entry is finished
-        dropped = state in ("stale", "failed") and not moved
+        if entry.get("askId") and (not moved or entry["askId"] in answers):
+            continue  # the owner has the question: nothing more is sent or asked until the PR is unblocked
+        dropped = state in ("stale", "failed", "undelivered") and not moved
         first_at = entry.get("firstAt") if dropped else None  # the first request of a run of dropped ones
         try:
             if not thread:
                 note(key, "not sent", "not sent: fixlane.review_thread is not set")
-            elif dropped and first_at and not entry.get("askId") and _days_since(first_at, now) >= BLOCKED_ASK_DAYS:
+            elif dropped and first_at and _days_since(first_at, now) >= BLOCKED_ASK_DAYS:
                 if dry:
                     note(key, "would file", "would file an owner item")
                     continue
@@ -803,7 +811,7 @@ def _blocked_prs(rules, dry, now):
                 _record_blocked(key, toldAt=store.iso(now), firstAt=first_at or store.iso(now), msgId=message["id"],
                                 thread=thread)
                 note(key, "told", "asked the review agent" + (f", resolved {ask}" if ask else ""))
-            elif (not entry.get("askId") and state not in ("queued", "sending")  # the agent does not have it yet
+            elif (state not in ("queued", "sending")  # the agent does not have it yet
                     and _days_since(told_at, now) >= BLOCKED_ASK_DAYS):
                 if dry:
                     note(key, "would file", "would file an owner item")
