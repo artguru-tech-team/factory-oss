@@ -860,13 +860,50 @@ class TestThreadRecord(ControlTestBase):
         with self.assertRaisesRegex(FactoryError, "was stopped"):
             pm.control_relaunch("t-1", "worker-1", by="pm", now=now)
         self.assertEqual(pm.control_relaunch("t-1", "worker-1", by="owner", now=now)["thread"], "t-1")  # a person's click does
-        # an approved ask does too
-        pm.control_stop("t-1", now=now + timedelta(hours=2))
+
+    def test_only_the_owners_click_lifts_a_stop(self):
+        now = self._setup()
+        self._sent_unit(now - timedelta(minutes=20))
         levels.set_level("relaunch-agent", "ask", project="p1", by="owner")
         with self.assertRaisesRegex(FactoryError, "requires approval"):
-            pm.control_relaunch("t-1", "worker-1", by="pm", now=now + timedelta(hours=2))
-        self._approve(store.inbox()["items"][0]["id"], now + timedelta(hours=2))
-        self.assertEqual(pm.control_relaunch("t-1", "worker-1", by="pm", now=now + timedelta(hours=2))["by"], "owner")
+            pm.control_relaunch("t-1", "worker-1", by="pm", now=now)
+        self._approve(store.inbox()["items"][0]["id"], now)  # approved, then stopped before it was used
+        pm.control_stop("t-1", now=now + timedelta(minutes=1))
+        n, later = len(self.sent), now + timedelta(minutes=2)
+        for call in (lambda: pm.control_relaunch("t-1", "worker-1", by="pm", now=later),
+                     lambda: pm.control_message("t-1", "Go on", by="pm", now=later),
+                     lambda: pm.send_as_pm("unit", "p1", now=later)):
+            with self.assertRaisesRegex(FactoryError, "was stopped|already sent"):
+                call()
+        st = pm.state()
+        st["sent"].pop("unit:p1", None)  # without the resend window the stop alone must hold
+        store.write("pm.json", st)
+        with self.assertRaisesRegex(FactoryError, "was stopped: no new one before"):
+            pm.send_as_pm("unit", "p1", now=later)
+        self.assertEqual(len(self.sent), n)
+        self.assertIsNotNone(pm.stopped_until(pm.state(), "p1", later))
+        pm.control_relaunch("t-1", "worker-1", by="owner", now=later)
+        self.assertIsNone(pm.stopped_until(pm.state(), "p1", later))
+
+    def test_only_a_projects_own_worker_holds_it_and_the_latest_stop_counts(self):
+        now = self._setup()
+        self.add_thread("t-2", "Review the copy for p1", updated=now, requested=now - timedelta(minutes=9))
+        store.write("thread-projects.json", {"t-2": "p1"})
+        pm.control_stop("t-2", now=now)
+        self.assertIsNone(pm.stopped_until(pm.state(), "p1", now))
+        rec = lambda act, h: {"act": act, "at": _iso(now - timedelta(hours=h)), "project": "p1"}
+        self.assertEqual(pm.stopped_until({"threads": {"a": rec("stopped", 2), "b": rec("stopped", 20)}}, "p1", now).hour,
+                         (now + timedelta(hours=22)).hour)
+        self.assertIsNone(pm.stopped_until({"threads": {"a": rec("stopped", 2), "b": rec("relaunched", 1)}}, "p1", now))
+
+    def test_a_failed_relaunch_never_erases_a_stop_made_meanwhile(self):
+        now = self._setup()
+        with self.assertRaises(RuntimeError):
+            with pm.claim_thread("t-1", pm.RELAUNCHED, now, "owner", kind="unit", target="p1", project="p1", title="x"):
+                with pm.claim_thread("t-1", pm.STOPPED, now, "owner", kind="unit", target="p1", project="p1", title="x"):
+                    pass
+                raise RuntimeError("webhook down")
+        self.assertEqual(pm.thread_record(pm.state(), "t-1")["act"], pm.STOPPED)
 
     def test_2_a_thread_is_relaunched_once_whoever_asks(self):
         from factory import supervisor

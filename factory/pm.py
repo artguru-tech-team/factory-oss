@@ -2519,6 +2519,9 @@ def _refuse_resend(st, kind, target, now):
     return merged
 
 
+PROJECT_KINDS = ("unit", "prototype", "build", "drift")  # agents that work on one project: a stop of its agent holds them
+
+
 def send_agent(kind, target, dry=False, now=None, text=None, by="pm", errors=None, cap=None, scope=None, why=None, spend_result=None):
     """Message the dispatcher session to launch an agent on an eligible target. dry: return the text only.
     text: the message the owner previewed; refused (MessageChanged) when the sources now give another one.
@@ -2555,6 +2558,8 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="pm", errors=Non
             raise PausedAll(PAUSED)
         _refuse_resend(st_cur, kind, target, now)  # before the gate: no ask for a send that would be refused anyway
         scope = scope or _agent_scope(kind, target, _scope_sources(kind, target, now))
+        if kind in PROJECT_KINDS and (until := stopped_until(st_cur, scope[1], now)):
+            raise FactoryError(f"{target}: {_hold_text(until)}")
     product, project = scope or (None, None)
     action = levels.PM_AGENT_KIND_TO_ACTION[kind]
     with levels.gate(action, f"{kind}:{target}", product=product, project=project, now=now, by=by,
@@ -2574,6 +2579,8 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="pm", errors=Non
             merged = _refuse_resend(st, kind, target, now)
             if who == "pm" and paused_all(st):
                 raise PausedAll(PAUSED)
+            if by != "owner" and kind in PROJECT_KINDS and (until := stopped_until(st, project, now)):
+                raise FactoryError(f"{target}: {_hold_text(until)}")
             if who == "pm" and cap is not None and _used_today(st, now) >= cap:
                 raise CapReached(_limit(cap))
             rec = {"at": store.iso(now), "msgId": None, "by": who, "title": title}
@@ -2973,6 +2980,7 @@ RELAUNCH_KIND = "relaunch"  # the `did` and undo kind of a relaunch ask, and the
 # ---------- The one record per thread somebody stopped or relaunched ----------
 
 STOPPED, RELAUNCHED = "stopped", "relaunched"
+THREADS_KEPT = timedelta(days=30)  # a record is only read while its thread can still matter
 STOP_HOLD = timedelta(hours=24)  # fill puts no new agent on a project this long after a stop
 CLAIM_HOLD = timedelta(hours=1)  # a second stop of the same thread inside this window is the same click
 
@@ -2989,6 +2997,20 @@ def thread_record(st, tid):
     return None
 
 
+def stopped_until(st, pid, now):
+    """When the hold of a stop on project `pid` ends, or None: its worker was stopped in the last STOP_HOLD and no thread
+    of the project was relaunched since."""
+    mine = [(r.get("act"), at) for r in st.get("threads", {}).values() if pid and r.get("project") == pid and (at := _ts(r.get("at")))]
+    stop = max((at for act, at in mine if act == STOPPED), default=None)
+    if stop is None or now - stop >= STOP_HOLD or any(act == RELAUNCHED and at >= stop for act, at in mine):
+        return None
+    return stop + STOP_HOLD
+
+
+def _hold_text(until):
+    return f"its agent was stopped: no new one before {store.iso(until)[:16].replace('T', ' ')} UTC, or press Relaunch on it"
+
+
 def held_from_auto(rec, now):
     """True when nothing may relaunch this thread by itself: somebody stopped it, or it was relaunched within RELAUNCH_HOLD."""
     return bool(rec) and (rec.get("act") == STOPPED or (at := _ts(rec.get("at"))) is None or now - at < RELAUNCH_HOLD)
@@ -2996,15 +3018,15 @@ def held_from_auto(rec, now):
 
 def _thread_refusal(rec, act, who, now, auto=False):
     """Why `who` may not do `act` on a thread with this record, or None. A thread is stopped once per CLAIM_HOLD and
-    relaunched once per RELAUNCH_HOLD, whoever asks; a stopped one starts again only on a person's Relaunch (who "owner",
-    which an approved ask is too), never by an automatic relaunch (auto)."""
+    relaunched once per RELAUNCH_HOLD, whoever asks; a stopped one starts again only on the owner's own click on Relaunch
+    (who "owner" and not auto): never by an agent, not even with an approval given before or after the stop."""
     if not rec:
         return None
     at = _ts(rec.get("at"))
     if rec.get("act") == act and at and now - at < (CLAIM_HOLD if act == STOPPED else RELAUNCH_HOLD):
         return f"was already asked to {'stop' if act == STOPPED else 'relaunch'} {store.iso(at)[:16].replace('T', ' ')} UTC"
     if act == RELAUNCHED and rec.get("act") == STOPPED and (auto or who != "owner"):
-        return "was stopped: only a person's Relaunch (or an approved ask) starts it again"
+        return "was stopped: only Relaunch on Agents > Control starts it again"
     return None
 
 
@@ -3027,6 +3049,7 @@ def claim_thread(tid, act, now, who, *, kind, target, project, title, ledger=Non
         if ledger:
             writes.append(("sent", ledger, {**base, "msgId": None}))
         before = [(m, k, st[m].get(k)) for m, k, _ in writes]
+        st["threads"] = {k: v for k, v in st["threads"].items() if now - (_ts(v.get("at")) or now) < THREADS_KEPT}
         for m, k, v in writes:
             st[m][k] = v
         store.write(PM_REL, st)
@@ -3035,7 +3058,9 @@ def claim_thread(tid, act, now, who, *, kind, target, project, title, ledger=Non
     except BaseException:
         with store.lock():
             st = state()
-            for m, k, v in before:
+            for (m, k, v), (_, _, mine) in zip(before, writes):
+                if st[m].get(k) != mine:
+                    continue  # somebody else wrote it since, a stop for one: that one stays
                 st[m].pop(k, None) if v is None else st[m].__setitem__(k, v)
             store.write(PM_REL, st)
         raise
@@ -3317,8 +3342,6 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     from . import effort
     open_items = store.inbox()["items"] if open_items is None else open_items
     live = lambda until: (_ts(until) or now) > now
-    stopped = {r["project"]: at for r in st.get("threads", {}).values()
-               if r.get("act") == STOPPED and r.get("project") and (at := _ts(r.get("at"))) and now - at < STOP_HOLD}
     out = {}
     for p in projects:
         pid = p["id"]
@@ -3334,8 +3357,8 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
             reason = {"kind": "snoozed", "why": f"snoozed until {str(st['snoozed'][pid])[:10]}"}
         elif pid in busy:
             reason = {"kind": "held_open_thread", "why": "held by an open thread"}
-        elif pid in stopped:
-            reason = {"kind": "stopped", "why": f"its agent was stopped: no new one before {store.iso(stopped[pid] + STOP_HOLD)[:16].replace('T', ' ')} UTC, or relaunch it"}
+        elif until := stopped_until(st, pid, now):
+            reason = {"kind": "stopped", "why": _hold_text(until)}
         elif kind == "unit" and (ph := _first_unfinished_phase(p)) is None:
             reason = {"kind": "complete", "why": "every unit is merged"}
         elif kind == "unit" and (it := _blocking_inbox_item(p, ph, open_items)):
@@ -4039,6 +4062,7 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
             "relaunchBlocked": relaunch_blk["why"] if relaunch_blk else None,
             "messageBlocked": msg_blk["why"] if msg_blk else None,
             "marked": {k: mark.get(k) for k in ("act", "at", "by")} if mark else None,
+            "stopHolds": _works_on(tid, r.get("task"), ap_projects),  # the project a stop keeps free of new agents for STOP_HOLD
         })
 
     # Include pending dispatches not yet in T3 rows as "starting"
@@ -4150,6 +4174,11 @@ def _stop_text(ref, extra, pr):
     return f"Stop the T3 thread {ref}{extra}. {pr}"
 
 
+def _works_on(tid, title, ap_projs):
+    """The project whose worker this thread is (a unit or prototype agent, or the autopilot's own thread), or None."""
+    return _title_project(title) or next((p for p, e in ap_projs.items() if e.get("thread") == tid), None)
+
+
 def control_stop(thread, now=None, by="owner"):
     """Stop `thread` (its PR stays open). Autopilot is paused first, for the entries driving this thread, even when the
     dispatcher is offline. The stop is claimed under the lock before the message goes out: a double click sends once,
@@ -4172,7 +4201,8 @@ def control_stop(thread, now=None, by="owner"):
     kind, target = _send_of(state(), title) or (_infer_agent_kind(title), pid or tid)
     try:
         disp = _dispatcher()
-        with claim_thread(tid, STOPPED, now, by, kind=kind, target=target, project=pid or _title_project(title), title=title):
+        # only the project's own worker holds the project: stopping its copy review must not
+        with claim_thread(tid, STOPPED, now, by, kind=kind, target=target, project=_works_on(tid, title, ap_projs), title=title):
             entry = relay.enqueue_message(
                 disp, _stop_text(f'{tid} ("{_one_line(title)}")', " now (interrupt it if it is running)",
                                  "Leave any open PR open (do not close it)."), label=AGENT_LABEL)
@@ -4222,7 +4252,7 @@ def control_relaunch(thread, account, family=None, private=False, by="owner", no
     product, pid = _thread_project_scope(tid, row, title=title)
     account = str(account or "").strip()
     rec = thread_record(state(), tid)
-    if (rec or {}).get("act") == RELAUNCHED and (why := _thread_refusal(rec, RELAUNCHED, by, now)):
+    if why := _thread_refusal(rec, RELAUNCHED, by, now):
         raise FactoryError(f"thread {tid} {why}")  # before the gate: no ask for a relaunch that would be refused anyway
     asked = levels._newest(f"relaunch-agent:{tid}")[0] or {}  # read before the gate uses its approval up
     with levels.gate("relaunch-agent", tid, product=product, project=pid, now=now, by=by,
@@ -4253,7 +4283,7 @@ def control_relaunch(thread, account, family=None, private=False, by="owner", no
         if pid:
             text += f" Then run `factory agent assign {pid} --thread <new thread id>`."
         ledger = f"{RELAUNCH_KIND}:{tid}"
-        with claim_thread(tid, RELAUNCHED, now, who, kind=kind, target=target, project=pid, title=new_title, ledger=ledger):
+        with claim_thread(tid, RELAUNCHED, now, who, kind=kind, target=target, project=pid, title=new_title, ledger=ledger, auto=by != "owner"):
             entry = relay.enqueue_message(disp, text, label=AGENT_LABEL)
     _ledger_msg(ledger, entry)
     return {"thread": tid, "account": acct["id"], "family": picked_family, "title": new_title,
@@ -4276,6 +4306,8 @@ def control_message(thread, text, by="owner", now=None):
     tid, row, _meta = _resolve_control_thread(thread)
     title = row.get("task") or tid
     product, pid = _thread_project_scope(tid, row, title=title)
+    if by != "owner" and (thread_record(state(), tid) or {}).get("act") == STOPPED:
+        raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Control does)")
     private, text = _private_repo(product), text.strip()
     key = f"message:{tid}:{hashlib.sha256(text.encode()).hexdigest()[:12]}"
     with levels.gate("send-agent", key, product=product, project=pid, now=now, by=by,
