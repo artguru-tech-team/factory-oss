@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import assign, autopilot, cli, pm, relay, release, roadmap, serve, sources, store, t3
+from factory import assign, autopilot, cli, pm, quota, relay, release, roadmap, serve, sources, store, t3
 
 from tests.test_supervisor import make_fake_t3_db
 
@@ -42,9 +42,21 @@ class Base(unittest.TestCase):
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
         self.addCleanup(os.environ.pop, "FACTORY_HOME")
+        self.caches = os.path.join(self.tmp.name, "caches")  # never the host's real quota: one open worker account
+        os.makedirs(self.caches)
+        env = mock.patch.dict(os.environ, {"FACTORY_T3_CACHE_DIR": self.caches})
+        env.start()
+        self.addCleanup(env.stop)
+        self.worker(used=10)
         pm._pr_state_cache.clear()
         self.addCleanup(pm._pr_state_cache.clear)
         store.write("products.json", {"acme": {"name": "Acme", "workspaces": [], "repos": ["acme/app"], "run_labels": []}})
+
+    def worker(self, used=10, checked=None, reset=None):
+        with open(os.path.join(self.caches, "w1.json"), "w", encoding="utf-8") as f:
+            json.dump({"instanceId": "w1", "driver": "antigravity", "usageLimits": {
+                "checkedAt": store.iso(checked or datetime.now(timezone.utc)),
+                "windows": [{"label": "Gemini · Weekly", "usedPercent": used, "resetsAt": reset}]}}, f)
 
     def project(self, pid, phases=None, kind="build", **kw):
         created = kw.pop("createdAt", None) or store.iso(getattr(self, "T", NOW) - timedelta(days=1))
@@ -4448,6 +4460,59 @@ class Fill(Base):
         self.assertEqual(r["lines"], ["could not read T3 (t3 down): nothing sent"])
         self.assertEqual(store.read("pm.json", {})["sent"], {})
 
+    def free_models_out(self):
+        quota.set_mark(quota.FREE_ID, "all", out=True)
+
+    def two_ready(self):
+        pm.set_auto(busy=3, cap=30, by="owner")
+        self.proj("p1", "R1")
+        self.proj("p2", "R2")
+
+    def assert_nothing_sent(self, r):
+        self.assertEqual((r["sent"], self.sent, r["used"]), ([], [], 0))
+        self.assertEqual(store.read("pm.json", {}).get("sent", {}), {})
+        held = [l for l in r["lines"] if l.startswith("held\tquota\t")]
+        self.assertEqual(len(held), 1, r["lines"])
+        return held[0]
+
+    def test_all_routes_out_sends_and_claims_nothing_and_names_the_next_reset(self):
+        self.two_ready()
+        back = store.iso(datetime.now(timezone.utc) + timedelta(hours=3))
+        self.worker(used=100, reset=back)  # the free models are open: not enough for a build
+        for dry in (True, False):
+            self.assertIn(f"next reset {back}", self.assert_nothing_sent(pm.fill(self.T, dry=dry)))
+
+    def test_an_old_reading_holds_until_its_reset_time(self):
+        self.two_ready()
+        old, now = datetime.now(timezone.utc) - quota.STALE_AFTER * 2, datetime.now(timezone.utc)
+        self.worker(used=100, checked=old, reset=store.iso(now + timedelta(days=4)))
+        self.assert_nothing_sent(pm.fill(self.T, dry=True))
+        self.worker(used=100, checked=old, reset=store.iso(now - timedelta(minutes=1)))  # reset since: nobody knows, so it sends
+        self.assertEqual(pm.fill(self.T, dry=True)["sent"], ["p1", "p2"])
+
+    def test_one_route_with_too_little_left_sends_nothing(self):
+        self.two_ready()
+        self.worker(used=100 - quota.LOW_UNDER + 1)
+        self.free_models_out()
+        self.assertIn("no reset time known", self.assert_nothing_sent(pm.fill(self.T)))
+
+    def test_an_unreadable_quota_warns_and_sends(self):
+        self.two_ready()
+        self.free_models_out()
+        self.worker(used=100, checked=datetime.now(timezone.utc) - quota.STALE_AFTER * 2)
+        r = pm.fill(self.T)
+        self.assertEqual(r["sent"], ["p1", "p2"])
+        self.assertEqual(len([l for l in r["lines"] if l.startswith("warning\tquota\tworker quota unreadable")]), 1)
+
+    def test_an_owner_approved_send_goes_through_with_the_quota_warning(self):
+        self.two_ready()
+        self.worker(used=100)
+        self.free_models_out()
+        with mock.patch("factory.levels.peek", side_effect=lambda a, key, *x, **k: "approved" if key == "unit:p2" else "allowed"):
+            r = pm.fill(self.T, dry=True)
+        self.assertEqual(r["sent"], ["p2"])
+        self.assertIn("(allowed: the owner approved it)", "\n".join(r["lines"]))
+
     def test_an_offline_dispatcher_stops_the_fill(self):
         pm.set_auto(busy=3, cap=30, by="owner")
         self.proj("p1", "R1")
@@ -4803,6 +4868,18 @@ class Liveness(Base):
         # the claim holds: the next run, the send still in its window, asks nothing more
         r = pm.liveness(self.T + timedelta(minutes=30))
         self.assertEqual((r["checked"], r["relaunched"], len(self.sent)), (0, [], 1))
+
+    def test_a_dead_agent_is_not_relaunched_while_no_worker_can_run_it(self):
+        self.unit_sent()
+        self.dead_on_limit()
+        self.worker(used=100, reset=store.iso(datetime.now(timezone.utc) + timedelta(days=2)))
+        for dry in (True, False):
+            r = pm.liveness(self.T, dry=dry)
+            self.assertEqual((r["relaunched"], self.sent), ([], []))
+            self.assertIn("held\tunit p1\tno worker route is open", r["lines"][0])
+        self.assertNotIn("relaunchAt", store.read("pm.json", {})["sent"]["unit:p1"])
+        self.worker(used=10)  # quota is back: the next run relaunches it
+        self.assertEqual(pm.liveness(self.T)["relaunched"], ["unit p1"])
 
     def test_an_agent_the_owner_undid_is_never_relaunched(self):
         self.unit_sent()

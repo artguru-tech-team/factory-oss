@@ -4077,7 +4077,7 @@ def parser():
     p.add_argument("--error", help="mark: the limit message the run died with")
     p.add_argument("--who", help="mark: the agent or run that hit it")
     p.add_argument("--did", help="mark: what was done about it")
-    p.add_argument("--until", help="mark/set: when the family is back, ISO 8601")
+    p.add_argument("--until", help="mark/set: when the family is back, ISO 8601, or never (with out): off for good")
     p.add_argument("--out", action="store_true", help="set: the family is out")
     p.add_argument("--left", type=float, help="set: percent left, 0 to 100")
     p.add_argument("--needs-claude", action="store_true", help="route: the task needs a Claude model")

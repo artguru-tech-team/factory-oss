@@ -50,7 +50,7 @@ class QuotaBase(unittest.TestCase):
              "enabled": enabled,
              "credentialFingerprint": FINGERPRINT,
              "auth": {"token": FINGERPRINT},
-             "models": [{"slug": "gemini-3.8-flash-high", "isDefault": True}],
+             "models": [{"slug": "gemini-3.8-flash-high", "isDefault": True}, {"slug": "claude-sonnet"}, {"slug": "claude-fable"}],
              "usageLimits": {"checkedAt": checked or iso(datetime.now(timezone.utc)),
                              "credentialFingerprint": FINGERPRINT,  # where the host really keeps it
                              "windows": windows or []}}
@@ -388,6 +388,59 @@ class MarkTest(QuotaBase):
             quota.set_mark("acct_1", "gemini", out=True, source="run", error=f"e{i}")
         errs = quota.board()["errors"]
         self.assertEqual((len(errs), errs[0]["error"]), (50, "e54"))
+
+
+class OfferedTest(QuotaBase):
+    """A family counts only when the provider offers a model of it; `--until never` switches one off for good."""
+
+    def setUp(self):
+        super().setUp()
+        self.both = [window("Gemini · Weekly", 40), window("Claude & GPT (shared) · Weekly", 20)]
+
+    def test_a_family_without_models_is_not_listed(self):
+        self.write("a1", self.both, models=[{"slug": "gemini-3.8-flash-high"}])
+        self.assertEqual(list(self.families(datetime.now(timezone.utc))["a1"]), ["gemini"])
+        self.assertEqual(quota.free("claude-gpt"), [])
+        self.assertNotIn("Claude & GPT", json.dumps(quota.board()["route"]))
+
+    def test_a_model_list_that_cannot_be_read_hides_nothing(self):
+        for i, models in enumerate(([], None, [{"slug": "default"}])):
+            self.write(f"a{i}", self.both, models=models)
+        self.assertEqual(len(quota.free("claude-gpt")), 3)
+
+    def test_an_account_switched_off_stays_off_over_new_readings_and_run_errors(self):
+        self.write("a1", self.both)
+        quota.set_mark("a1", "gemini", out=True, until=quota.NEVER)
+        later = datetime.now(timezone.utc) + timedelta(days=90)
+        quota.set_mark("a1", "gemini", out=True, source="run", until=iso(datetime.now(timezone.utc) + timedelta(hours=1)))
+        self.write("a1", self.both, checked=iso(later))
+        cell = self.families(later)["a1"]["gemini"]
+        self.assertEqual((cell["out"], cell["resetsAt"]), (True, None))
+        self.assertEqual(quota.free("gemini", later), [])
+        quota.clear_mark("a1")
+        self.assertEqual(quota.free("gemini", later), ["a1"])
+
+    def test_launch_check_counts_only_accounts_a_worker_could_run_on(self):
+        soon = iso(datetime.now(timezone.utc) + timedelta(days=2))
+        self.write("a1", [window("Gemini · Weekly", 100, soon)], checked=iso(datetime.now(timezone.utc)))
+        self.write("a2", [window("Gemini · Weekly", 10, soon)], checked=iso(datetime.now(timezone.utc) - timedelta(hours=500)))
+        self.assertIn("no worker route is open", quota.launch_check()[0])  # the route choice never picks the old reading
+        os.remove(os.path.join(os.environ["FACTORY_T3_CACHE_DIR"], "a1.json"))
+        self.assertEqual(quota.launch_check()[0], None)  # nothing is known: fail open
+        self.assertIn("unreadable", quota.launch_check()[1])
+
+    def test_out_saved_again_without_a_date_keeps_an_account_switched_off(self):
+        self.write("a1", self.both)
+        quota.set_mark("a1", "gemini", out=True, until=quota.NEVER)
+        quota.set_mark("a1", "gemini", out=True)
+        self.assertEqual(quota._read_marks()["marks"]["a1|gemini"]["until"], quota.NEVER)
+        quota.set_mark("a1", "gemini", left=80)
+        self.assertNotEqual(quota._read_marks()["marks"]["a1|gemini"]["until"], quota.NEVER)
+
+    def test_never_goes_with_out_only(self):
+        self.write("a1", self.both)
+        with self.assertRaises(quota.FactoryError):
+            quota.set_mark("a1", "gemini", left=50, until="never")
 
 
 class RouteTest(QuotaBase):
