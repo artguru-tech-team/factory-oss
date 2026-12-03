@@ -244,6 +244,19 @@ class ChatscanTest(ChatscanBase):
         out = run_cli("chatscan")[1]
         self.assertEqual(out.count("filed a"), len(asks), out)
 
+    def test_acknowledgement_of_an_earlier_answer_not_filed(self):
+        for tid, text in (
+                ("t-ack", "Your answer on d12 is applied. The PR was merged and ships in the next release."),
+                ("t-ack2", "I recorded your decision to a34 and carried on."),
+                ("t-ask", "Your answer on d12 is applied. Should I merge the next one?"),
+                ("t-wait", "I am waiting for your decision on d12."),
+                ("t-need", "Your decision on d12 is still needed.")):
+            self.add_thread(tid, title=f"acme-ds/{tid}")
+            self.add_run(tid)
+            self.add_message(tid, text=text)
+        summary, _ = chatscan.run(now=NOW)
+        self.assertEqual({f["thread"] for f in summary["filed"]}, {"t-ask", "t-wait", "t-need"})
+
     def test_thread_with_open_item_not_filed(self):
         self.add_thread("sess-1", title="acme-ds/migration")
         self.add_run("sess-1", status="completed")
