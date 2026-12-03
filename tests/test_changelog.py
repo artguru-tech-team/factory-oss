@@ -1,5 +1,7 @@
 """Tests for Ship > Changelog: GET /api/changelog, repo tracking (#70), sync cap, and comms.due() invariance."""
+import contextlib
 import copy
+import io
 import json
 import os
 import tempfile
@@ -606,6 +608,123 @@ class ChangelogTest(unittest.TestCase):
         cols = {p["id"]: p["color"] for p in self._api()["products"]}
         self.assertIn(cols["app"], serve._CL_PALETTE)
         self.assertEqual(cols["web"], "#AbCdEf")
+
+
+
+class PlainSentenceTest(unittest.TestCase):
+    setUp, tearDown, req, _journal, _api = (ChangelogTest.setUp, ChangelogTest.tearDown, ChangelogTest.req,
+                                            ChangelogTest._journal, ChangelogTest._api)
+
+    TEXT = "You can now export your list as a spreadsheet."
+
+    def _seed(self):
+        at, old = "2026-11-12T09:00:00Z", "2026-11-10T09:00:00Z"
+        self._journal({"at": old, "product": "tools", "event": "shipped", "prs": [1], "sha": "a", "repo": "acme/tools"},
+                      {"at": at, "product": "app", "event": "shipped", "prs": [2, 3], "sha": "b", "repo": "acme/app"})
+        with store.lock():
+            r = release.release()
+            r["queue"] = {"at": at, "products": {"tools": {"at": at, "pipe": {"dev": [
+                {"number": 4, "title": "feat: next thing", "mergedAt": at}]}}}}
+            release.save_release(r)
+            c = comms.comms()
+            c["changelogs"][f"app@{at}"] = {"product": "app", "at": at, "repo": "acme/app", "items": [
+                {"n": 2, "title": "feat: export", "repo": "acme/app", "group": "new", "body": "x" * 900,
+                 "copy": {"en": "Added export."}},
+                {"n": 3, "title": "PR #3", "repo": "acme/app", "unreadable": True}]}
+            comms.save_comms(c)
+
+    def _run(self, thread, *argv):
+        who = mock.patch("factory.cli.t3.whoami", return_value={"thread": thread}) if thread else \
+            mock.patch("factory.cli.t3.whoami", side_effect=store.FactoryError("unknown"))
+        out, err = io.StringIO(), io.StringIO()
+        with who, contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = cli.main(["comms", "plain", *argv])
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def _file(self, data):
+        path = os.path.join(self.tmp.name, "in.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return path
+
+    def _todo(self, *argv):
+        code, out, err = self._run("t-a", "todo", "--json", *argv)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def _item(self, n):
+        data = self._api()
+        items = [i for r in data["releases"] for i in r["items"]] + [i for c in data["comingNext"].values() for i in c["items"]]
+        return next(i for i in items if i["n"] == n)
+
+    def test_todo_lists_newest_first_then_coming_next_from_stored_data(self):
+        self._seed()
+        with mock.patch("factory.sources.gh_json", side_effect=AssertionError("no GitHub")):
+            rows = self._todo()
+        self.assertEqual([r["number"] for r in rows], [2, 1, 4])  # unreadable #3 is left out
+        self.assertEqual((rows[0]["product"], rows[0]["repo"], rows[0]["group"], len(rows[0]["body"])), ("app", "acme/app", "new", 600))
+        self.assertEqual([r["number"] for r in self._todo("--product", "tools", "--limit", "1")], [1])
+
+    def test_set_check_and_page(self):
+        self._seed()
+        self.assertEqual((self._item(2)["sentence"], self._item(2)["draft"]), ("Added export.", False))
+        code, _, err = self._run("t-a", "set", "--file", self._file({"Acme/App#2": self.TEXT, "acme/tools#4": self.TEXT}))
+        self.assertEqual(code, 0, err)
+        for n in (2, 4):  # plain beats copy and title, in releases and coming next
+            self.assertEqual((self._item(n)["sentence"], self._item(n)["draft"]), (self.TEXT, True))
+        self.assertEqual(self._item(2)["title"], "feat: export")
+        self.assertEqual([r["number"] for r in self._todo()], [1])
+        self.assertEqual([r["sentence"] for r in self._todo("--check")], [self.TEXT, self.TEXT])
+
+        ok = self._file({"acme/app#2": "ok", "acme/tools#4": "The next thing is easier to use now."})
+        for caller in ("t-a", None):  # the writer, an unknown caller
+            self.assertEqual(self._run(caller, "check", "--file", ok)[0], 2)
+            self.assertTrue(self._item(2)["draft"])
+        self.assertEqual(self._run("t-b", "check", "--file", ok)[0], 0)
+        self.assertEqual((self._item(2)["sentence"], self._item(2)["draft"]), (self.TEXT, False))
+        self.assertEqual((self._item(4)["sentence"], self._item(4)["draft"]), ("The next thing is easier to use now.", False))
+        self.assertEqual(self._todo("--check"), [])
+
+        self.assertEqual(self._run("t-a", "set", "--file", self._file({"acme/app#2": self.TEXT}))[0], 0)
+        self.assertTrue(self._item(2)["draft"])  # setting again clears the check
+
+    def test_set_refuses_bad_entries_and_writes_nothing(self):
+        self._seed()
+        bad = {"short": "Too short.", "long": "a" * 181, "line": "One line here\nand a second one",
+               "URL": "Read it at https://example.com today", "number": "This closes the problem in #12 now",
+               "issue": "This closes the problem in issue 12", "code": "The `export` button works again",
+               "prefix": "fix: the export button works again", "dash": "The export button \u2014 works again",
+               "two": "The export works. The import works too."}
+        for why, text in bad.items():
+            code, _, err = self._run("t-a", "set", "--file", self._file({"acme/tools#1": self.TEXT, "acme/app#2": text}))
+            self.assertEqual(code, 2, why)
+            self.assertIn("acme/app#2:", err, why)
+            self.assertEqual(comms.comms()["plain"], {}, why)
+        for key in ("acme/app#3", "acme/app#99"):  # unreadable, unknown
+            self.assertEqual(self._run("t-a", "set", "--file", self._file({key: self.TEXT}))[0], 2)
+        self.assertEqual(self._run(None, "set", "--file", self._file({"acme/app#2": self.TEXT}))[0], 2)
+        self.assertEqual(comms.comms()["plain"], {})
+        self.assertEqual(self._run("t-a", "set", "--file", self._file({"acme/app#2": "See [the export page](/export) for your list"}))[0], 0)
+        self.assertEqual(comms.comms()["plain"]["acme/app#2"]["text"], "See the export page for your list")
+
+    def test_due_and_markdown_ignore_plain_sentences(self):
+        self._seed()
+        with store.lock():
+            c = comms.comms()
+            c["since"]["app"] = "2026-11-09T00:00:00Z"
+            c["changelogs"]["app@2026-11-12T09:00:00Z"]["items"][0]["big"] = True
+            comms.save_comms(c)
+        now = datetime(2026, 11, 13, 11, tzinfo=TUNIS)
+        def snap():
+            due = comms.due("app", now=now, write=False)
+            return due, comms.changelog("app", at="2026-11-12T09:00:00Z")[1]
+        before = snap()
+        self.assertTrue(before[0])
+        self.assertEqual(self._run("t-a", "set", "--file", self._file({"acme/app#2": self.TEXT}))[0], 0)
+        self.assertEqual(snap(), before)
 
 
 if __name__ == "__main__":

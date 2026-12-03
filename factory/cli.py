@@ -2712,6 +2712,47 @@ def comms_copy(a):
     return res, f"copy saved for {a.product_at}"
 
 
+def _json_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise CommsValidationError(f"cannot read JSON from {path}: {e}")
+
+
+def _caller_thread():
+    try:
+        return t3.whoami(store.products(), store.projects())["thread"]
+    except Exception:
+        return ""  # comms refuses an unknown caller
+
+
+def comms_plain_todo(a):
+    from . import serve
+    rows = []
+    for r in serve.plain_todo(a.product):
+        p = r.pop("plain")
+        if a.check and p and not p.get("checkedBy"):
+            rows.append({**r, "sentence": p.get("text")})
+        elif not a.check and not p:
+            rows.append(r)
+    if a.limit is not None:
+        rows = rows[:max(a.limit, 0)]
+    lines = [f"{r['key']}\t{r['product']}\t{r['group']}\t{r.get('sentence') or r['title']}" for r in rows]
+    return rows, "\n".join(lines) or ("nothing to check" if a.check else "every change has a sentence")
+
+
+def comms_plain_set(a):
+    from . import serve
+    n = comms.set_plain(_json_file(a.file), {r["key"] for r in serve.plain_todo()}, _caller_thread())
+    return {"written": n}, f"{n} plain sentence(s) saved, not reviewed until a second thread checks them"
+
+
+def comms_plain_check(a):
+    n = comms.check_plain(_json_file(a.file), _caller_thread())
+    return {"checked": n}, f"{n} plain sentence(s) checked"
+
+
 def comms_due(a):
     if a.all:
         jobs = []
@@ -3900,6 +3941,17 @@ def parser():
     p = cmd(g, "copy", comms_copy, "set plain-words copy for changelog PRs", write=True)
     p.add_argument("product_at", help="product@at (e.g. app@2026-11-10T08:00:00Z)")
     p.add_argument("--file", required=True, help="path to copies JSON file")
+
+    gp = g.add_parser("plain", parents=[common], help="one plain sentence per change on Ship > Changelog (display only)").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(gp, "todo", comms_plain_todo, "list changes with no plain sentence, newest first, then coming next")
+    p.add_argument("--product", help="filter by product")
+    p.add_argument("--check", action="store_true", help="list sentences nobody checked instead")
+    p.add_argument("--limit", type=int, help="at most N changes")
+    p = cmd(gp, "set", comms_plain_set, "save plain sentences, all or nothing", write=True)
+    p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": "sentence"}')
+    p = cmd(gp, "check", comms_plain_check, "check another thread's sentences", write=True)
+    p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": "ok" or a better sentence}')
 
     p = cmd(g, "due", comms_due, "list comms jobs due")
     p.add_argument("product", nargs="?", default=None, help="product name")

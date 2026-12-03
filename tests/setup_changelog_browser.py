@@ -117,6 +117,11 @@ def seed(empty):
                 ],
             },
         }
+        cm["plain"] = {
+            "acme/app#201": {"text": "The badge count now clears once you open a message.", "by": "t-a", "at": t_app,
+                             "checkedBy": "t-b", "checkedAt": t_app},
+            "acme/web#102": {"text": "Our code checks are stricter than before.", "by": "t-a", "at": t_web},
+        }
         comms.save_comms(cm)
 
     subprocess.check_call(cli + ["build"], stdout=subprocess.DEVNULL)

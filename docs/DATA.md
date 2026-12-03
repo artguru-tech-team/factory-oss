@@ -197,6 +197,10 @@ Estimated cost is calculated from a per-model pricing table in USD (`factory/tok
 
 
 
+## Changelog plain sentences (state, not page data)
+
+`comms.json` `plain`: `{"<owner/repo lower case>#<n>": {"text", "by", "at", "checkedBy", "checkedAt"}}`, written by `factory comms plain set` and `check` (`by` and `checkedBy` are T3 thread ids and differ). `GET /api/changelog` uses `text` as the item's `sentence`, before the product's copy and the cleaned PR title; `draft` stays true until `checkedBy` is set (without a plain sentence: until there is a stored copy). Display only: due jobs, digests, emails, checks and claims never read it.
+
 ## Merge batch (state, not page data)
 
 The daily merge batch files one inbox item each morning for every review-clean PR nothing else merges — live products on the `factory` flow and every `shadow` product (the develop queue merges every other live product), plus `merges.repos` repos that are no product's repo. Its state lives in `~/.factory/merges.json`:
