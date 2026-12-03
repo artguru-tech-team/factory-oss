@@ -710,7 +710,8 @@ try {
   const mine = await t6.locator(".pm-msg.me").first().innerText();
   expect(mine.startsWith("What is stuck and why?") && mine.includes("sent · waiting for the PM"), `sent message: ${mine}`);
   expect((await t6.locator("[data-pm-typing] .pm-typing span").count()) === 3, "waiting dots while PM is answering");
-  const talked = (await talkApi(t6)).items;
+  let talked = [];  // the bubble shows before the server has the message
+  for (let i = 0; i < 200 && !talked.length; i++) { talked = (await talkApi(t6)).items; if (!talked.length) await t6.waitForTimeout(100); }
   expect(talked.length === 1 && talked[0].kind === "pm-talk" && talked[0].text === "What is stuck and why?", `talk history: ${JSON.stringify(talked)}`);
   expect(outbox().some(x => x.kind === "pm-talk" && x.thread === "t-pm-1" && x.label === "PM"), "the message is not queued for the PM thread");
   await t6.fill("#pm-askq", "unstick ACME-1");
@@ -968,7 +969,9 @@ try {
   await t6.unroute("**/api/pm/talk*");
   await t6.locator(".pm-msg.me .fail button[data-pm-retry]").click();
   await t6.waitForSelector(".pm-msg.me:has-text('retry this question') [data-pm-retry]", { state: "detached" });
-  expect(outbox().some(x => x.kind === "pm-talk" && x.raw === "retry this question"), "Retry resent the failed message");
+  const resent = () => outbox().some(x => x.kind === "pm-talk" && x.raw === "retry this question");
+  for (let i = 0; i < 200 && !resent(); i++) await t6.waitForTimeout(100);  // the page drops the Retry button before the server has the message
+  expect(resent(), "Retry resent the failed message");
 
   // relay-failed item also renders Retry, calls POST /api/messages via relayRetry, and clears Retry locally even if pmTalkLoad fails
   const r2 = JSON.parse(fs.readFileSync(relayFile, "utf8"));
