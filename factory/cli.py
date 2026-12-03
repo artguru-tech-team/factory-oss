@@ -2044,9 +2044,16 @@ def proto_add(a):
             raise FactoryError(f"id {pid!r} is already {proto.get('product')} / {proto.get('feature')!r}: "
                                f"reuse that exact --product and --feature for a new version, or rename the feature")
         if proto is None:
-            proto = {"id": pid, "product": a.product, "feature": a.feature,
-                     "project": a.project or None, "versions": []}
+            proto = {"id": pid, "product": a.product, "feature": a.feature, "project": None, "versions": []}
             protos.append(proto)
+        proto["project"] = proto.get("project") or a.project or None
+        if a.no_project:
+            proto["no_project"] = True
+        elif not proto["project"]:
+            opened = [p["id"] for p in store.projects() if p["product"] == a.product and not p.get("closedAt")]
+            if opened:
+                raise FactoryError(f"name its project with --project, one of: {', '.join(sorted(opened))} "
+                                   "(--no-project if it belongs to none)")
         n = max((v.get("v", 0) for v in proto["versions"]), default=0) + 1
         for v in proto["versions"]:
             if v.get("status") in ("waiting", "sent-back"):
@@ -2059,6 +2066,21 @@ def proto_add(a):
         store.write_text(os.path.join("protos", pid, f"v{n}.html"), content)
         store.save_protos(protos)
     return {"id": pid, **version}, f"ok: proto {pid} v{n} ({a.feature})"
+
+
+def proto_link(a):
+    p = store.find_project(a.project)
+    with lock():
+        protos = store.protos()
+        proto = store.find_proto(protos, a.id)
+        if proto is None:
+            raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+        if p["product"] != proto.get("product"):
+            raise FactoryError(f"project {a.project!r} belongs to {p['product']}, {a.id} to {proto.get('product')}")
+        proto["project"] = a.project
+        proto.pop("no_project", None)
+        store.save_protos(protos)
+    return proto, f"ok: {a.id} linked to {a.project}"
 
 
 def proto_list(a):
@@ -3704,7 +3726,9 @@ def parser():
     p.add_argument("--product", required=True, help="product key")
     p.add_argument("--feature", required=True, help="what the prototype is")
     p.add_argument("--file", required=True, help="path to the .html file to copy")
-    p.add_argument("--project", help="FEAT-N it belongs to")
+    own = p.add_mutually_exclusive_group()
+    own.add_argument("--project", help="project id it belongs to (required when the product has open projects)")
+    own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
     p.add_argument("--agent", help="agent handle")
     p.add_argument("--thread", help="T3 thread id to message on validate/send back")
     p.add_argument("--note", help="what the agent wants the reviewer to check")
@@ -3712,6 +3736,9 @@ def parser():
     cmd(g, "list", proto_list, "list prototypes")
     p = cmd(g, "show", proto_show, "show one prototype and its versions")
     p.add_argument("id")
+    p = cmd(g, "link", proto_link, "link an existing prototype to its project", write=True)
+    p.add_argument("id")
+    p.add_argument("--project", required=True, help="project id")
     p = cmd(g, "built", proto_built, "mark the latest validated version built", write=True)
     p.add_argument("id")
     p.add_argument("--pr", required=True, help="PR number")

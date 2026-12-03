@@ -53,7 +53,7 @@ full list, because `factory project set <id> --match ...` replaces it.
   `factory plan remove <project> <phase>` (`--force` when it has merged units or a scope names it)
 - Link PRs: `factory project set <project> --pr 1234 --pr owner/repo#56` (replaces the list)
 
-**Prototypes:** `factory proto add --product <key> --feature "<name>" --file proto.html --thread <your T3 thread id> --look-at "<one thing to check>"`
+**Prototypes:** `factory proto add --product <key> --project <id> --feature "<name>" --file proto.html --thread <your T3 thread id> --look-at "<one thing to check>"`
 (repeat `--look-at`). It shows in the Prototypes tab; Validate or Send back comes back to your
 thread as a message. Same product and feature again = v2. Once the validated prototype is built:
 `factory proto built <id> --pr N`.

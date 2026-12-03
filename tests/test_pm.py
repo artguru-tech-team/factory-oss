@@ -180,6 +180,18 @@ class Sweep(Base):
         self.protos(project=None)
         self.assertNotIn("proto", {g for g, _ in self.groups()})
 
+    def test_a_validated_prototype_with_no_project_is_listed(self):
+        self.project("a")
+        store.save_protos([{"id": i, "product": "acme", "feature": i, "project": None, **kw,
+                            "versions": [{"v": 1, "status": status, "date": iso(1)}]}
+                           for i, status, kw in (("lost", "validated", {}), ("wip", "waiting", {}),
+                                                 ("meant", "validated", {"no_project": True}))])
+        r = pm.sweep(NOW)
+        [f] = [f for f in r["findings"] if f["group"] == "unlinked"]
+        self.assertEqual(f["id"], "unlinked:lost")
+        self.assertIn("factory proto link lost --project <id>", f["evidence"])
+        self.assertEqual(r["counts"]["unlinked"], 1)
+
     def test_snooze_hides_every_row_until_it_ends(self):
         self.project("stale", createdAt=iso(20))
         until = pm.snooze("stale", 3, NOW)

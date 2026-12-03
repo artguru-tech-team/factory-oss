@@ -217,7 +217,8 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 - `factory resolve <id>` moves an item to the decision log once its answer is applied.
 
 **Prototypes**
-- `factory proto add --product <key> --feature "F" --file proto.html [--project FEAT-N] [--agent <handle>] [--thread <id>] [--note "..."] [--look-at "..."]...` copies the file and adds it as waiting. The id is the slug of product + feature; the same product and feature again adds v2 and supersedes the older waiting or sent-back version. Pass `--thread` so the decision reaches you. Prints the id.
+- `factory proto add --product <key> --feature "F" --file proto.html [--project <id> | --no-project] [--agent <handle>] [--thread <id>] [--note "..."] [--look-at "..."]...` copies the file and adds it as waiting. The id is the slug of product + feature; the same product and feature again adds v2 and supersedes the older waiting or sent-back version. Pass `--thread` so the decision reaches you. Prints the id.
+- `factory proto link <id> --project <id>` links an existing prototype to a project of its product. `proto add` refuses a prototype with no project while the product has open projects (`--no-project` says it on purpose), and the PM sweep lists validated ones that name none.
 - `factory proto list`, `factory proto show <id>`.
 - `factory proto built <id> --pr N` once the validated prototype is built.
 
