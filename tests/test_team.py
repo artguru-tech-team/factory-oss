@@ -212,10 +212,19 @@ class ConfigTest(Base):
         return bool(calls)
 
     def test_no_people_keeps_the_single_owner(self):
-        for people in (None, {}):
-            if people is not None:
-                self.people(people)
-            self.assertTrue(self.owner_may("anyone@example.com"), people)
+        self.assertTrue(self.owner_may("anyone@example.com"))
+
+    def test_a_team_cannot_be_emptied_or_removed(self):
+        self.people()
+        for key, value in (("team.people", "{}"), ("team", "{}"), ("team", '{"people": {}}')):
+            with self.assertRaisesRegex(store.FactoryError, "one entry per person"):
+                config.set_value(key, value, as_json=True)
+        with self.assertRaisesRegex(store.FactoryError, "cannot be removed"):
+            config.undo()  # the first team write: undoing it would leave no team
+        self.assertEqual(sorted(config.get("team.people")), sorted(PEOPLE))
+        for emptied in ({}, {"people": {}}):  # hand-edited
+            store.write("config.json", {**config.load(), "team": emptied})
+            self.assertFalse(self.owner_may("olive@example.com"), emptied)
 
     def test_bad_writes_are_refused(self):
         owner = {"email": "olive@example.com", "role": "owner"}

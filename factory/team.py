@@ -3,7 +3,8 @@
 People come from config `team.people`, one entry per person, so no name or email is ever in code:
   {"<id>": {"email": "...", "name": "...", "role": "owner" | "member",
             "projects": {"<project id>": "pm" | "reviewer" | "viewer"}}}
-With no people configured the install has a single owner: whoever passes the login, as before.
+With no `team` in the config the install has a single owner: whoever passes the login, as before. Once
+there is a team, no config command empties or removes it: that would hand every login the owner's rights.
 
 Identity is the email inside the verified Cloudflare Access JWT (access_jwt.py), never a plain request
 header. A request from this machine with the ?k= key is the owner (the CLI, agents and cron jobs), so a
@@ -45,7 +46,7 @@ def _email(value):
 def parse(team):
     """The `team` config value as (people, problems). people is None when no people are configured. A broken
     entry grants nothing and the others still count, so a mistake never makes anyone an owner."""
-    if team is None or team == {} or team == {"people": {}}:
+    if team is None:
         return None, []
     if not isinstance(team, dict):
         return [], ["team must be an object"]
@@ -93,8 +94,12 @@ def parse(team):
 
 
 def check(cfg):
-    """Refuse a config write that would leave the team broken or without an owner."""
-    problems = parse(cfg.get("team"))[1]
+    """Refuse a config write that would leave the team broken, without an owner, or gone."""
+    team = cfg.get("team")
+    if team is None:  # an undo or a null: with no team every login is the owner again
+        problems = ["a team cannot be removed; to keep it to one person, list only the owner in team.people"]
+    else:
+        problems = parse(team)[1]
     if problems:
         raise store.FactoryError("team config not saved: " + "; ".join(problems))
 

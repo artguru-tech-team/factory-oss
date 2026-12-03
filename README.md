@@ -171,7 +171,7 @@ Values are stored as strings; pass `--as-json` for lists and numbers. Upgrading 
 
 ### Team and roles
 
-With no `team.people`, anyone who passes Cloudflare Access gets owner rights, as before. Configure it to give other people a login without them. The owner goes in the first write: a config without a valid owner is refused.
+With no `team.people`, anyone who passes Cloudflare Access gets owner rights, as before. Configure it to give other people a login without them. The owner goes in the first write: a config without a valid owner is refused. Once there is a team, no config command (`config undo` included) empties or removes it, because every login would be the owner again. To keep the dashboard to one person, list only the owner.
 
 ```bash
 factory config set team.people --as-json '{
