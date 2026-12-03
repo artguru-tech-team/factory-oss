@@ -246,9 +246,59 @@ class ProtoServeTest(unittest.TestCase):
         with mock.patch("factory.relay.enqueue_message") as me, \
              mock.patch.object(serve, "live_agent_threads", return_value={"other"}):
             code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "validate"})
-        self.assertEqual((code, body["delivered"], body["why"]), (200, False, "not in T3"))
+        self.assertEqual((code, body["delivered"]), (200, False))
+        self.assertIn("not in T3", body["why"])
         me.assert_not_called()
         self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
+
+    def _send_back(self, thread, live, project=None):
+        """Send back a fresh prototype with `live` the threads open in T3; returns (body, [(thread, text)])."""
+        store.write("protos.json", [{"id": "shop-pay-link", "product": "shop", "feature": "Pay link", "project": project,
+                                     "versions": [{"v": 1, "status": "waiting", "thread": thread}]}])
+        sent = []
+        with mock.patch("factory.relay.enqueue_message", side_effect=lambda t, x: sent.append((t, x))), \
+             mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.is_thread_live", side_effect=lambda t: t in live), \
+             mock.patch.object(serve, "live_agent_threads", return_value=set()):
+            code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "sendback", "reason": "too dense"})
+        self.assertEqual(code, 200)
+        return body, sent
+
+    def _routes(self):
+        store.save_project({"id": "pay", "product": "shop", "kind": "build", "name": "Pay", "feat": "", "prio": None,
+                            "next": [], "prs": [], "match": [], "createdAt": NOW.isoformat(), "phases": [], "scopes": [],
+                            "added": 0, "history": {}})
+        store.write("config.json", {"pm": {"thread": "t-pm"}, "assign": {"dispatcher": "t-disp"}})
+
+    def test_idle_original_thread_still_gets_the_note(self):
+        body, sent = self._send_back("t-idle", ("t-idle",))
+        self.assertEqual((body["to"], [t for t, _ in sent]), ("the agent", ["t-idle"]))
+
+    def test_a_note_for_a_gone_agent_falls_back_in_order(self):
+        self._routes()
+        store.write("thread-projects.json", {"t-old": "pay", "t-new": "pay", "t-gone": "pay"})
+        store.write("autopilot.json", {"paused": False, "projects": {"pay": {
+            "thread": "t-auto", "goal": "g", "every_hours": 3, "max_per_day": 1, "enabled": True}}})
+        live = ["t-auto", "t-old", "t-new", "t-pm", "t-disp"]
+        for to, who in (("t-auto", "the project's thread"), ("t-new", "the project's thread"),
+                        ("t-old", "the project's thread"), ("t-pm", "the PM agent"), ("t-disp", "the dispatcher")):
+            body, sent = self._send_back("t-gone", live, project="pay")
+            self.assertEqual((body["delivered"], body["to"], body["thread"], [t for t, _ in sent]), (True, who, to, [to]))
+            for part in ("sent back: too dense", "prototype shop-pay-link (project pay)", "original agent (t-gone) is gone"):
+                self.assertIn(part, sent[0][1])
+            live.remove(to)
+        body, sent = self._send_back("t-gone", live, project="pay")
+        self.assertEqual((body["delivered"], sent), (False, []))
+        self.assertIn("dispatcher is live", body["why"])
+        self.assertEqual(store.protos()[0]["versions"][0]["sent_back_reason"], "too dense")
+
+    def test_no_thread_and_subagent_thread_fall_back(self):
+        self._routes()
+        for thread, said in ((None, "No original agent thread is recorded"), ("thread:provider:x", "(thread:provider:x) is gone")):
+            body, sent = self._send_back(thread, ("t-pm", "thread:provider:x"))
+            self.assertEqual((body["to"], [t for t, _ in sent]), ("the PM agent", ["t-pm"]), thread)
+            self.assertIn(said, sent[0][1])
+        self.assertIn("(project none)", sent[0][1])
 
     def test_unreadable_t3_keeps_decision_and_says_so(self):
         self._add(thread="thread-1")
@@ -275,7 +325,7 @@ class ProtoServeTest(unittest.TestCase):
         self.assertEqual(code, 200)
         b = json.loads(body)
         self.assertEqual(b["delivered"], False)
-        self.assertEqual(b["why"], "not in T3")
+        self.assertTrue(b["why"].startswith("not in T3"), b["why"])
         v = store.protos()[0]["versions"][0]
         self.assertEqual(v["status"], "validated")
         self.assertEqual(len(v["decisions"]), 1)

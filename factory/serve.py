@@ -365,17 +365,41 @@ def save_proto(patch):
             text = f"Prototype {feature} v{v}: validated"
         else:
             text = f"Prototype {feature} v{v}: sent back: {reason}"
-    if not thread:
-        return 200, {"delivered": False, "why": "not in T3", "version": latest}
     try:
-        if is_subagent_thread(thread) or thread not in live_agent_threads():
-            return 200, {"delivered": False, "why": "not in T3", "version": latest}
-        relay.enqueue_message(thread, text)
+        live = live_agent_threads() if thread else ()  # an unreadable T3 raises: said below, never taken as "gone"
+        if thread and not is_subagent_thread(thread) and (thread in live or relay.is_thread_live(thread) is True):
+            to, who = thread, "the agent"
+        else:
+            to, who, ids = proto_fallback(proto, thread)
+            if not to:
+                return 200, {"delivered": False, "version": latest,
+                             "why": "not in T3: no agent of it, project thread, PM agent or dispatcher is live"}
+            gone = f"Its original agent ({thread}) is gone" if thread else "No original agent thread is recorded for it"
+            text = (f"{text}\nThis is about prototype {pid} (project {', '.join(ids) or 'none'}). {gone}, so this "
+                    "reaches you: pass it on to whoever continues that work.")
+        relay.enqueue_message(to, text)
     except Exception as e:  # the decision is saved (T3 unreadable, outbox corrupt): say so instead of a 500
         sys.stderr.write(f"factory serve: proto relay failed: {type(e).__name__}\n")
         return 200, {"delivered": False, "why": f"message not queued ({type(e).__name__})", "version": latest}
     relay.trigger_delivery_async()
-    return 200, {"delivered": True, "version": latest}
+    return 200, {"delivered": True, "to": who, "thread": to, "version": latest}
+
+
+def proto_fallback(proto, gone):
+    """(thread, who, project ids) for a prototype decision its own agent cannot get: a live thread of its project (the
+    autopilot's, then the linked ones, newest link first), else the PM agent, else the dispatcher. thread None: nobody."""
+    projects = pm._guarded([], "projects", store.projects, [])
+    links = pm._guarded([], "thread-projects.json", store.thread_links, {})
+    ap = pm._guarded([], "autopilot", lambda: store.autopilot()["projects"], {})
+    ids = [p["id"] for p in projects if not p.get("closedAt") and pm.proto_in(proto, p, links)]
+    own = [ap[i]["thread"] for i in ids if i in ap and ap[i]["enabled"]]
+    own += [t for t, i in reversed(list(links.items())) if i in ids]
+    st = pm.state()
+    for tid, who in [*((t, "the project's thread") for t in own), (pm.agent_thread(), "the PM agent"),
+                     (assign.dispatcher(), "the dispatcher")]:
+        if tid != gone and pm.can_continue(st, tid) is True:
+            return tid, who, ids
+    return None, None, ids
 
 
 def save_features(patch):

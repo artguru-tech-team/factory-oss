@@ -4336,6 +4336,102 @@ class Fill(Base):
     def proj(self, pid, feat, merged=1, total=4, **kw):
         return self.project(pid, [phase("One", merged, total)], feat=feat, **kw)
 
+    def protos(self, status, project="bare", thread="t-proto", pid="acme-panel", **kw):
+        pr = {"id": pid, "product": "acme", "feature": "Panel", "project": project, **kw, "versions": [
+            {"v": 2, "status": status, "date": self.ago(1), "thread": thread, "sent_back_reason": "too dense"}]}
+        store.write("protos.json", [pr])
+
+    def bare(self, live=(), **kw):
+        pm.set_auto(busy=1, cap=30, by="owner")
+        self.project("bare", [], **kw)
+        p = mock.patch("factory.relay.is_thread_live", side_effect=lambda t: t in live)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def reason(self):
+        return pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"][1]
+
+    def test_a_waiting_prototype_waits_for_the_owner(self):
+        self.bare()
+        self.protos("waiting")
+        self.assertEqual(pm.fill(self.T)["sent"], [])
+        r = self.reason()
+        self.assertEqual((r["kind"], "itemId" in r), ("waiting_owner", False))
+        self.assertIn("acme-panel v2", r["why"])
+        v = pm.control_view(self.T)
+        self.assertEqual([(x["kind"], x["why"]) for x in v["emptyReasons"] if x["project"] == "bare"], [("waiting_owner", r["why"])])
+        self.assertEqual((v["queue"], self.sent), ([], []))
+        code, _, err = run("control", "status")
+        self.assertEqual(code, 0, err)
+
+    def test_a_live_thread_continues_a_sent_back_or_validated_prototype(self):
+        self.bare(live=("t-proto",))
+        for status in ("sent-back", "validated"):
+            self.protos(status)
+            self.assertEqual(pm.fill(self.T)["sent"], [], status)
+            r = self.reason()
+            self.assertEqual((r["kind"], r["thread"]), ("proto_thread", "t-proto"))
+            self.assertIn("continues the work", r["why"])
+        self.assertEqual(self.sent, [])
+
+    def test_a_gone_stopped_or_subagent_thread_leaves_the_prototype_to_a_new_agent(self):
+        self.bare(live=("t-stopped", "thread:provider:sub"))
+        for tid in ("t-gone", "thread:provider:sub", None):
+            self.protos("sent-back", thread=tid)
+            self.assertIsNone(self.reason(), tid)
+        self.protos("sent-back", thread="t-stopped")
+        store.write("pm.json", {**store.read("pm.json", {}), "threads": {"t-stopped": {"act": "stopped", "at": self.ago(5)}}})
+        self.assertIsNone(self.reason())
+
+    def test_the_brief_continues_the_prototype_of_a_gone_thread(self):
+        self.bare()
+        self.protos("sent-back", thread="t-gone")
+        self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
+        text = self.sent[0][1]
+        for part in ("do not start from zero", "factory proto show acme-panel", "protos/acme-panel/v2.html",
+                     json.dumps("too dense"), '--feature "Panel"'):
+            self.assertIn(part, text)
+        self.assertNotIn("write a one-page problem brief", text)
+        self.assertNotIn("--project", text)  # it already names its project
+        self.protos("validated", thread="t-gone")
+        self.assertIn("factory plan phase bare", pm._agent_brief("prototype", "bare", self.T)[1])
+
+    def test_a_built_prototype_changes_nothing(self):
+        self.bare(live=("t-proto",))
+        self.protos("built")
+        self.assertIsNone(self.reason())
+        self.assertIn("write a one-page problem brief", pm._agent_brief("prototype", "bare", self.T)[1])
+
+    def test_a_prototype_matches_by_feat_row_or_by_its_thread(self):
+        self.bare(feat="FEAT-7")
+        self.protos("waiting", project="FEAT-7")
+        self.assertEqual(self.reason()["kind"], "waiting_owner")
+        self.protos("waiting", project=None)
+        self.assertIsNone(self.reason())  # no link: nobody's
+        store.write("thread-projects.json", {"t-proto": "bare"})
+        self.assertEqual(self.reason()["kind"], "waiting_owner")
+        self.protos("sent-back", project=None)
+        self.assertIn("--project bare", pm._agent_brief("prototype", "bare", self.T)[1])
+        self.protos("waiting", project=None, no_project=True)
+        self.assertIsNone(self.reason())
+
+    def test_unreadable_prototypes_send_no_prototype_agent_and_keep_the_page(self):
+        self.bare()
+        self.proj("planned", "R1")
+        pm.set_auto(busy=3, cap=30, by="owner")
+        for rel, bad in (("protos.json", '{"not": "a list"}'), ("protos.json", "{"), ("thread-projects.json", "{")):
+            for f, ok in (("protos.json", "[]"), ("thread-projects.json", "{}")):
+                with open(store.path(f), "w") as fh:
+                    fh.write(bad if f == rel else ok)
+            r = pm.fill(self.T, dry=True)
+            self.assertTrue(any(l.startswith("held\tprototype bare\t") and rel in l for l in r["lines"]), r["lines"])
+            self.assertEqual(self.reason()["kind"], "protos_unreadable")
+            with self.assertRaisesRegex(store.FactoryError, "could not read"):
+                pm._agent_brief("prototype", "bare", self.T)
+        v = pm.control_view(self.T)
+        self.assertIn("protos_unreadable", [x["kind"] for x in v["emptyReasons"]])
+        self.assertNotIn("prototype:bare", [q["key"] for q in v["queue"]])
+
     def test_busy_zero_returns_off_at_once_and_sends_nothing(self):
         self.proj("p1", "R1")
         r = pm.fill(self.T)
