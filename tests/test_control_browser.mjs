@@ -440,7 +440,7 @@ try {
     await page.evaluate(() => { DATA.control.agents.find(a => a.id === "t-wait").stopPauses = ["p-wait"]; render(); });
     page.once("dialog", d => { asked = d.message(); d.dismiss(); });
     await row("t-wait").locator('[data-ctrl-act="stop"]').click();
-    check(asked.endsWith("Autopilot for p-wait is paused too."), `Stop confirmation says when autopilot is paused: ${asked}`);
+    check(asked.includes("Autopilot for p-wait is paused too.") && asked.endsWith("p-wait gets no new agent for 24 hours, unless you press Relaunch."), `Stop confirmation says when autopilot is paused: ${asked}`);
 
     // an over-budget account: said, never recommended, still pickable; Enter keeps focus on it
     await page.evaluate(() => {
@@ -467,6 +467,8 @@ try {
     await page.evaluate(() => { location.hash = "#/all/agents/sessions"; });
     await page.waitForTimeout(150);
     check(await page.evaluate(() => hasMsgDraft()), "a draft left on another tab still holds the reload");
+    check(await page.evaluate(() => { const was = ctrlOpenSteerId; ctrlOpenSteerId = "another-row"; const held = hasMsgDraft(); ctrlOpenSteerId = was; return held; }),
+      "a draft still holds the reload when the box of another row is open");
     await page.evaluate(() => { location.hash = "#/all/agents/control"; ctrlFilter = "all"; ctrlOpenSteerId = null; ctrlSteerDrafts = {}; });
     await page.waitForSelector("[data-ctrl-agent]");
 

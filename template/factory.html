@@ -6248,7 +6248,7 @@ const ctrlSkeleton=()=>`<div class="skel-box" role="status" aria-label="Loading 
 
 function ctrlStateMeta(s,a){
   switch(s){
-    case "stopped": return {dot:"d-done",label:a?.marked?.by==="pm"?"Stopped by the PM":"Stopped by you",tip:"Nothing relaunches it by itself. Relaunch starts it again."};
+    case "stopped": return {dot:"d-done",label:a?.marked?.by==="pm"?"Stopped by the PM":"Stopped by you",tip:a?.stopHolds?"Only your Relaunch starts it again. The project gets no new agent for 24 hours after the stop.":"Only your Relaunch starts it again."};
     case "running": return {dot:"d-running",label:"Working",tip:"Thread is actively running a turn."};
     case "starting": return {dot:"d-starting",label:"Starting",tip:"Dispatched to T3; waiting for thread to start."};
     case "waiting": return {dot:"d-waiting",label:"Waiting on you",tip:"Thread is waiting on an open Inbox answer."};
@@ -11771,7 +11771,7 @@ const apGoalDirty=()=>{
 // a failed message holds the reload for 5 minutes after it failed, long enough to retry; a picked session alone never holds it
 const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Boolean(ctrlOpenSteerId&&String(ctrlSteerDrafts[ctrlOpenSteerId]||"").trim());  // a Control draft its filter hid counts too; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -12779,7 +12779,7 @@ document.addEventListener("click",e=>{
     const a=(c.agents||[]).find(x=>x.id===el.dataset.id);
     if(!a||!a.thread)return;
     const pauses=Array.isArray(a.stopPauses)?a.stopPauses:[];  // the entries the server pauses: those driving this thread
-    if(!confirm(`Stop ${a.project||"unlinked thread"} (${a.hc||a.id}), task "${a.task||a.id}"? The thread is interrupted. Open PRs stay open.${pauses.length?` Autopilot for ${pauses.join(", ")} is paused too.`:""}`))return;
+    if(!confirm(`Stop ${a.project||"unlinked thread"} (${a.hc||a.id}), task "${a.task||a.id}"? The thread is interrupted. Open PRs stay open.${pauses.length?` Autopilot for ${pauses.join(", ")} is paused too.`:""}${a.stopHolds?` ${a.stopHolds} gets no new agent for 24 hours, unless you press Relaunch.`:""}`))return;
     ctrlPost("api/control",{action:"stop",thread:a.thread},r=>{
       a.state="stopped";a.marked={act:"stopped",by:"owner"};a.stopPauses=[];a.silentForMin=0;
       a.lastOutput="Stop asked from Agents > Control. Open PRs stay open.";
