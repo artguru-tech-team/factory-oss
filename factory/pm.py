@@ -2071,7 +2071,7 @@ def _check_budget(kind, target, now, by="owner", spent_map=None, spend_result=No
                     raise BudgetReached(msg)
                 warns.append(f"{msg} (allowed for owner)")
             elif acct_chk:
-                msg = f"{account} has used its monthly budget. Pick another account, raise it with `factory budget set` or wait for next month."
+                msg = f"{account} has used its monthly budget. Pick another account, raise it with {budget.OWNER_CONTROL} or wait for next month."
                 if (account_by or by) != "owner":
                     raise BudgetReached(msg)
                 warns.append(f"{msg} (allowed for owner; at {round(acct_chk['pct'])}% of {budget.fmt_usd(acct_chk['monthlyUsd'])} USD)")

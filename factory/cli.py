@@ -1482,7 +1482,7 @@ def budget_set(a):
         if val is None:
             return {"account": a.account, "monthlyUsd": None}, f"ok: {a.account} monthly budget cleared (no limit)"
         return {"account": a.account, "monthlyUsd": val}, f"ok: {a.account} monthly budget set to ${budget.fmt_usd(val)} USD"
-    val = budget.set_monthly(a.product, a.monthly)
+    val = budget.set_monthly(a.product, a.monthly, by="cli")
     if val is None:
         return {"product": a.product, "monthlyUsd": None}, f"ok: {a.product} monthly budget cleared (no limit)"
     return {"product": a.product, "monthlyUsd": val}, f"ok: {a.product} monthly budget set to ${budget.fmt_usd(val)} USD"
@@ -4341,10 +4341,10 @@ def parser():
     p.add_argument("--project", help="filter by project ID")
 
     g = group("budget", "monthly spend budgets per product and per worker account")
-    p = cmd(g, "set", budget_set, "set or clear a product or worker account monthly spend budget in USD", write=True)
+    p = cmd(g, "set", budget_set, "set a first product or worker account monthly spend budget in USD, or lower one", write=True)
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
-    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (0 clears)")
+    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (only the owner raises or clears one, on Usage > Spend)")
     p = cmd(g, "show", budget_show, "show monthly spend budget and month-to-date spend for a product or --account")
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
