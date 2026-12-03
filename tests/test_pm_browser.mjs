@@ -1,5 +1,5 @@
 // Playwright browser test for the Product manager view.
-// Covers: Today (tiles, morning memo with a failing launch first), Lifecycle (stage dots, stuck rows first, Unstick then
+// Covers: Today (tiles, morning memo with a failing launch first), Lifecycle (stage dots, stuck rows first, Unstick sends an agent, then
 // Undo; a failed merged-not-in-prod read shows its banner), Roadmap priority (Approve then Undo), Signals (an
 // ignored signal is gone after a reload), After launch (chips, a recorded day-1 check, a verdict then Undo, the launch kit line, Draft the missing then Undo, the asked line, its reply panel, Mark as told then Undo), the support-error banner, the quiet day, and on Projects: sidebar badge, tiles, filter by a tile, Close then
 // Undo (server and lists follow), Roadmaps (a proposed draft and an empty product, Approve one row, Drop then Undo another), Open prototype, Merged not in prod, the closed toggle on the Projects list, empty and
@@ -122,7 +122,7 @@ try {
   expect(((await page.locator(".pm-stat .n").nth(1).getAttribute("style")) || "").includes("var(--red)"), "stuck tile is not red");
   await shot(page, "today-stuck-tile.png");
 
-  // Lifecycle: one row per feature, stuck rows first, a dot per stage; Unstick files one inbox item, Undo removes the note
+  // Lifecycle: one row per feature, stuck rows first, a dot per stage; Unstick sends the stage's agent, Undo removes the note
   await tab(page, "life");
   const lrows = page.locator(".pm-life tr:has(td)");
   expect((await lrows.count()) === 12, `lifecycle rows ${await lrows.count()} != 12`);
@@ -139,18 +139,24 @@ try {
   await shot(page, "lifecycle.png");
   const kyc = page.locator(".pm-life tr", { hasText: "Lock SSO" });
   const inboxBefore = (await apiPm(page)).stats.inbox;
+  const toDisp = () => { try { return JSON.parse(fs.readFileSync(path.join(info.factoryHome, "relay.json"), "utf8")).filter(m => m.thread === "t-dispatcher"); } catch (_) { return []; } };
   await kyc.locator("button", { hasText: "Unstick" }).click();
   await kyc.locator("text=nudged").waitFor();
   expect(!(await kyc.locator("[data-pm-unstick]").count()), "a nudged row still shows Unstick");
   let lapi = await apiPm(page);
   expect(lapi.lifecycle.find(r => r.id === "kyc-lock").nudged, "nudge not stored on the server");
-  expect(lapi.stats.inbox === inboxBefore + 1, `inbox items ${lapi.stats.inbox} != ${inboxBefore + 1} after Unstick`);
+  expect(lapi.stats.inbox === inboxBefore, `inbox items ${lapi.stats.inbox} != ${inboxBefore} after Unstick: an agent's step asks nothing`);
+  expect(toDisp().length === 1 && toDisp()[0].raw.includes("kyc-lock"), "Unstick sends one agent to the dispatcher");
   await shot(page, "lifecycle-nudged.png");
   await kyc.locator("button", { hasText: "Undo" }).click();
   await kyc.locator("button", { hasText: "Unstick" }).waitFor();
   lapi = await apiPm(page);
   expect(!lapi.lifecycle.find(r => r.id === "kyc-lock").nudged, "Undo did not remove the nudge on the server");
-  expect(lapi.stats.inbox === inboxBefore + 1, "Undo removed the inbox item (it stays)");
+  expect(lapi.stats.inbox === inboxBefore && toDisp().length === 1, "Undo changed the inbox or sent again (the sent agent stays)");
+  // forget that send: the sections below need kyc-lock as a stuck row nobody was sent to
+  const pmFile = path.join(info.factoryHome, "pm.json"), pmState = JSON.parse(fs.readFileSync(pmFile, "utf8"));
+  delete pmState.sent["unstick:kyc-lock"];
+  fs.writeFileSync(pmFile, JSON.stringify(pmState));
   await tab(page, "brief");
 
   // After launch: newest first, live chips, shop's recorded day-1 check, a verdict then Undo
@@ -316,6 +322,7 @@ try {
   await dark.locator("text=Ignored for 14 days").waitFor();
   await page.reload();
   await tab(page, "sig");
+  await page.waitForFunction(() => document.querySelectorAll(".pm-sig").length === 3).catch(() => {});  // the live read replaces the built page's list
   expect((await page.locator(".pm-sig").count()) === 3, "ignored signal still listed after a reload");
   expect(!(await page.locator(".pm-sig", { hasText: "Dark mode" }).count()), "ignored signal visible after a reload");
 
@@ -443,6 +450,7 @@ try {
   const aShot = (pg, name) => pg.screenshot({ path: path.join(agentShots, name), fullPage: true });
   const queued = () => { try { return JSON.parse(fs.readFileSync(path.join(info.factoryHome, "relay.json"), "utf8")).filter(m => m.thread === "t-dispatcher"); } catch (_) { return []; } };
   const offFile = path.join(info.factoryHome, "dispatcher-off");
+  const q0 = queued().length;  // the Lifecycle Unstick above already sent one
   const ag = await open({ width: 1440, height: 900 });
   await ag.goto(pmUrl);
   await ag.waitForSelector(".pm-memo");
@@ -458,10 +466,10 @@ try {
   expect(rmText.includes("product tools (Tools)") && rmText.includes("factory pm propose-roadmap tools --file rows.json"), "roadmap preview text");
   expect((await ag.locator("[data-pm-agent-panel]").innerText()).includes("This starts an agent and spends its tokens."), "tokens line missing");
   expect((await ag.locator("[data-pm-agent-send]").isEnabled()) && (await ag.locator("[data-pm-agent-cancel]").isEnabled()), "Send and Cancel missing");
-  expect(queued().length === 0, "a preview must send nothing");
+  expect(queued().length === q0, "a preview must send nothing");
   await ag.click("[data-pm-agent-cancel]");
   expect((await ag.locator("[data-pm-agent-panel]").count()) === 0, "Cancel should close the panel");
-  expect(queued().length === 0, "Cancel must send nothing");
+  expect(queued().length === q0, "Cancel must send nothing");
 
   // Signals: Support signals only
   await tab(ag, "sig");
@@ -495,7 +503,7 @@ try {
   await ag.waitForSelector(".pm-life .pm-agent-asked");
   expect((await btn("unstick").count()) === stuck - 1, "the sent row should lose its button");
   expect((await ag.locator("#toast").allInnerTexts()).join(" ").includes("Agent asked: the dispatcher launches it"), "toast after Send");
-  const q = queued();
+  const q = queued().slice(q0);
   expect(q.length === 1 && q[0].raw.startsWith("Launch a T3 worktree thread") && q[0].raw.includes(target.split(":").pop()), "exactly one message to the dispatcher");
   const sent = (await apiPm(ag)).lifecycle.find(r => r.id === target);
   expect(sent.agent.sent && sent.agent.sent.msgId === q[0].id, "the page data should carry the sent record");
@@ -574,14 +582,14 @@ try {
   expect(xs.length === 5 && xs[0] === "From the first customer ask to 30 days after launch." && xs[2] === "Checked at day 1, 7 and 30 after shipping.", `tile lines: ${xs}`);
   expect((await t6.locator("a.pm-stat").getAttribute("href")).endsWith("#/acme/inbox/waiting"), "the inbox tile links to the inbox");
   expect((await t6.locator(".pm-src").first().innerText()).includes("unreleased shop"), "sources list the failing read");
-  expect((await t6.locator(".pm-sw:not(:disabled)").count()) === 5 && (await t6.locator(".pm-lock").count()) === 4, "5 rules on or off, 4 that always ask");
+  expect((await t6.locator(".pm-sw:not(:disabled)").count()) === 7 && (await t6.locator(".pm-lock").count()) === 4, "7 rules on or off, 4 that always ask");
 
   // product x stage grid: 6 stage columns, first 2 are opt, clicking a cell opens drawer
   const grid = t6.locator(".pm-grid");
   await grid.waitFor();
   const ths = await grid.locator("th").allInnerTexts();
   expect(ths.join(",") === "Product,Roadmap draft,Building,In review,Merged, not live,Live, watching,Late", `stage grid headers: ${ths}`);
-  const optThs = await grid.locator("th.opt").allInnerTexts();
+  const optThs = await grid.locator("th.wide-col").allInnerTexts();
   expect(optThs.join(",") === "Roadmap draft,Building", `opt columns: ${optThs}`);
   const drawer = t6.locator(".pm-grid-drawer");
   expect((await drawer.innerText()).includes("Pick a number to see what is behind it."), "drawer default text");
@@ -1035,8 +1043,8 @@ try {
   }
   await tab(phone, "brief");
   expect(await phone.evaluate(() => {
-    const el = document.querySelector(".pm-grid th.opt");
-    return el ? window.getComputedStyle(el).display === "none" : true;
+    const el = document.querySelector(".pm-grid th.wide-col");
+    return !!el && window.getComputedStyle(el).display === "none";
   }), "opt columns hidden on mobile");
   await shot(phone, "pm-390.png");
   await tab(phone, "life");

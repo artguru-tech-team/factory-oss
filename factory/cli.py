@@ -3609,7 +3609,7 @@ def parser():
     p.add_argument("--undo", action="store_true")
 
     cmd(g, "lifecycle", pm_lifecycle, "list every followed feature's stage, days there and whether it is stuck")
-    p = cmd(g, "unstick", pm_unstick, "move a stuck feature on: send the agent its stage needs, or ask the owner to validate its prototype or ship it (--undo removes the nudge note)", write=True)
+    p = cmd(g, "unstick", pm_unstick, "move a stuck feature on: send the agent its stage needs, or ask the owner to validate its prototype (--undo removes the nudge note)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
     p = cmd(g, "send-agent", pm_send_agent, "ask the dispatcher session to launch an agent for a roadmap card, stuck feature, validated prototype, Support signal or failing source (spends tokens)", write=True)

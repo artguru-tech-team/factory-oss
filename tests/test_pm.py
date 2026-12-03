@@ -1826,7 +1826,6 @@ class Phase4(Base):
         self.assertEqual(serve.save_pm({"action": "unstick", "feature": "rev"})[0], 400)  # once per 3 days
         self.assertEqual(len(sent), 1)
         self.assertIsNone(self.rows(self.T + timedelta(days=3, minutes=1))["rev"]["nudged"])  # the button is back after 3 days
-        self.assertFalse(pm._open_memo())  # an open unstick item never holds back the memo
         self.assertEqual(serve.save_pm({"action": "unstick", "feature": "rev", "undo": True})[0], 200)
         self.assertIsNone(self.rows()["rev"]["nudged"])
         self.assertEqual(len(sent), 1)  # the sent agent stays
@@ -1839,14 +1838,15 @@ class Phase4(Base):
 
     def test_unstick_and_memo_never_link_outside_text(self):
         self.project("fine")
-        row = {"id": "roadmap-row", "stageName": "Develop", "title": "Pay https://evil.example/x", "project": None, "days": 9,
-               "note": "n", "waiting": ["acme/app#9 See [this](https://evil.example/z)"]}
+        self.proto("acme-pay", "Pay See [this](https://evil.example/z)", "waiting", days=9)
+        row = {"id": "roadmap-row", "stageName": "Prototype", "title": "Pay https://evil.example/x", "project": None,
+               "product": "acme", "days": 9, "note": "n"}
         with mock.patch.object(pm, "_stuck_row", return_value=row):
             pm.unstick("roadmap-row", now=self.T)
         item, = store.inbox()["items"]
-        self.assertNotIn("evil.example", json.dumps(item))
+        self.assertNotIn("evil.example", item["title"] + item["context"].split("](")[0])
         self.assertIn("Pay [url]", item["title"])
-        self.assertIn("acme/app#9 See this [url]", item["context"])
+        self.assertIn("See this [url]", item["context"])
         self.digest(self.run_entry(1, "Withdrawals locked (9 tickets)"), enabled=True, project="fine")
         r = pm.overview(self.T)
         self.assertTrue(r["decisions"])
@@ -1858,7 +1858,7 @@ class Phase4(Base):
 
     def test_two_unsticks_at_once_file_one_item(self):
         import threading
-        self.stuck_dev()
+        self.stuck_proto()
         orig, errors = store.add_ask_item, []
 
         def slow(*a, **k):
@@ -1955,9 +1955,11 @@ class Phase4(Base):
         self.assertEqual((r["stageName"], r["stuck"]), ("Prod", False))
 
     def test_answered_unstick_items_resolve_on_a_quiet_day(self):
-        self.stuck_dev()
+        self.stuck_proto()
+        self.touch("rev", 1)
         iid = pm.unstick("rev", now=self.T)["item"]
-        store.write("answers.json", {iid: {"choice": "yes", "at": self.ago(0)}})
+        self.assertFalse(pm._open_memo())  # an open unstick item never holds back the memo
+        store.write("answers.json", {iid: {"choice": "a", "at": self.ago(0)}})
         with mock.patch("factory.release.unreleased_prs", return_value=([], "sha", [])):
             pm._unreleased_cache.clear()
             self.assertIsNone(pm.memo(self.T))  # a quiet day
@@ -3698,11 +3700,20 @@ class Auto(Base):
         for i in range(6):
             self.project(f"q{i}", createdAt=self.ago(30))
         self.pm_state(chores={f"nudge:q{i}": {"at": self.ago(10), "msgId": None} for i in range(6)})  # nudged, nothing moved
-        item = pm.memo(self.T)
+        with mock.patch.object(pm, "STALLED_CARDS", 9):  # one card per project: the memo has to count the rest
+            item = pm.memo(self.T)
         lines = item["context"].splitlines()
         self.assertEqual(len(lines), 5)
         self.assertEqual(lines[4], "5. 2 more: see Factory > Product manager > Today.")
         self.assertTrue(item["title"].startswith("6 decisions: "), item["title"])
+
+    def test_five_gates_drop_the_open_factory_line(self):
+        for i in range(5):
+            self.project(f"q{i}", createdAt=self.ago(30))
+        self.pm_state(chores={f"nudge:q{i}": {"at": self.ago(10), "msgId": None} for i in range(5)})
+        with mock.patch.object(pm, "STALLED_CARDS", 9):
+            lines = pm.memo(self.T)["context"].splitlines()
+        self.assertEqual([l.split(" still quiet")[0].split(". ", 1)[1] for l in lines], [f"Project q{i} is" for i in range(5)])
 
     def test_memo_through_the_cli_prints_one_line_per_did_and_held_then_the_item(self):
         self.two_products()
@@ -5538,7 +5549,9 @@ class Chores(Base):
         before = (store.read("pm.json", None), store.find_project("slow"), self.nudges())
         self.assertEqual([(c["rule"], c["target"]) for c in pm.plan(r, NOW)], [("nudge", "hush"), ("redate", "slow:One")])
         self.assertEqual((store.read("pm.json", None), store.find_project("slow"), self.nudges()), before)
-        self.assertEqual(self.cards(), [])  # the PM does all of it: nothing is the owner's, the lone project included
+        d, = pm.overview(NOW)["decisions"]  # the PM does the rest: only the project nobody can nudge is left
+        self.assertEqual((d["kind"], [(r["id"], r["note"]) for r in d["rows"]]),
+                         ("sweep", [("quiet:lone", "not on autopilot: no agent session to nudge")]))
 
     # ---- act ----
     def test_nudge_and_redate_run_once_spend_no_agent_and_list_under_did(self):
@@ -5560,6 +5573,7 @@ class Chores(Base):
     def test_a_nudge_that_moved_nothing_is_the_owners_decision_not_a_second_nudge(self):
         self.quiet()
         self.go()
+        store.write("relay.json", [dict(m, state="delivered") for m in relay.load_outbox()])
         later = NOW + timedelta(days=pm.NUDGE_DAYS)
         self.assertEqual(self.did(later), [])
         self.assertEqual(len(self.nudges()), 1)
@@ -5608,10 +5622,110 @@ class Chores(Base):
         self.assertEqual(self.did(), [])
         self.assertEqual((self.nudges(), self.due()), ([], "2026-11-01"))
         self.assertEqual(self.cards(), ["late", "sweep"])
-        asks = {it["level_key"]: it["id"] for it in store.inbox()["items"] if it.get("level_key")}
-        self.assertEqual(set(asks), {"nudge-agent:nudge:hush", "redate-phase:redate:slow:One"})
-        store.write("answers.json", {i: {"choice": "approve", "at": store.iso(NOW)} for i in asks.values()})
-        self.assertEqual(self.did(NOW + timedelta(hours=1)), [("nudge", "hush"), ("redate", "slow:One")])
+        self.assertEqual([it for it in store.inbox()["items"] if it.get("level_key")], [])  # no ask per target
+        late, sweep = pm.overview(NOW)["decisions"]
+        self.assertEqual(sweep["rows"][0]["note"], "the nudge level is ask")
+
+    def test_an_undone_chore_lowers_the_level_and_files_no_ask_per_target(self):
+        self.late()
+        self.go()
+        pm.undo("redate", "slow:One", NOW)
+        for pid in ("slow2", "slow3"):
+            self.late(pid)
+        self.go(NOW + timedelta(hours=1))
+        self.assertEqual(levels.resolve("redate-phase")["level"], "ask")
+        self.assertEqual([it for it in store.inbox()["items"] if it.get("level_key")], [])
+        self.assertEqual(self.cards(NOW + timedelta(hours=1)), ["late"])
+
+    # ---- hidden only when the PM does it (B1) ----
+    def row(self, now=NOW):
+        d, = [d for d in pm.overview(now)["decisions"] if d["kind"] == "sweep"]
+        r, = d["rows"]
+        return r["id"], r["note"]
+
+    def test_a_quiet_project_whose_nudge_is_held_stays_on_the_card_with_the_reason(self):
+        self.quiet()
+        with mock.patch("factory.autopilot.agent_rows", return_value={}):  # thread gone
+            item = pm.memo(NOW)
+            self.assertEqual(self.row(), ("quiet:hush", "skipped thread gone"))
+            self.assertEqual(self.row(NOW + timedelta(days=1))[1], "skipped thread gone")  # before the next run
+        self.assertIn("quiet project", item["context"])
+
+    def test_send_agent_off_and_pause_all_leave_the_quiet_project_visible(self):
+        self.quiet()
+        levels.set_level("send-agent", "off", by="owner")
+        self.go()
+        self.assertIn("send-agent is off", self.row()[1])
+        st = pm.state()
+        st["pausedAll"], st["runs"] = True, []
+        store.write("pm.json", st)
+        self.assertEqual(self.row()[1], pm.PAUSED)
+
+    # ---- a nudge that never arrived (S1) ----
+    def relay_state(self, state):
+        store.write("relay.json", [dict(m, state=state) for m in relay.load_outbox()])
+
+    def test_a_nudge_that_never_arrived_is_sent_again_not_called_ignored(self):
+        self.quiet()
+        self.go()
+        later = NOW + timedelta(days=pm.NUDGE_DAYS)
+        for state in ("stale", "failed", "undelivered"):
+            self.relay_state(state)
+            self.assertEqual([c["target"] for c in pm.plan(pm.overview(later), later)], ["hush"], state)
+            self.assertNotIn("stalled", self.cards(later), state)
+        self.assertEqual(self.did(later), [("nudge", "hush")])
+        self.assertEqual(len(self.nudges()), 2)
+
+    def test_a_nudge_still_queued_after_three_days_is_not_nudged_and_ignored(self):
+        self.quiet()
+        self.go()
+        later = NOW + timedelta(days=pm.NUDGE_DAYS)
+        res = self.go(later)
+        self.assertIn("not delivered yet", res["held"][0]["why"])
+        self.assertEqual(self.cards(later), ["sweep"])
+
+    # ---- autopilot's own nudge (double nudge) ----
+    def test_autopilots_own_nudge_is_the_nudge(self):
+        self.quiet()
+        store.write("relay.json", [{"id": "m1", "kind": "autopilot", "thread": "t-hush", "state": "delivered",
+                                    "at": store.iso(NOW - timedelta(hours=1))}])
+        self.assertEqual((self.did(), len(self.nudges()), self.cards()), ([], 1, []))
+        later = NOW + timedelta(days=pm.NUDGE_DAYS)
+        self.assertEqual((self.did(later), self.cards(later)), ([], ["stalled"]))
+
+    def test_redate_all_leaves_a_parked_project(self):
+        self.late()
+        self.late("aside")
+        p = store.find_project("aside")
+        p["parked"] = True
+        store.save_project(p)
+        self.assertEqual([f["project"] for f in pm.redate(NOW)["dated"]], ["slow"])
+        self.assertEqual(self.due("aside"), "2026-11-01")
+
+    # ---- many stalled, long names ----
+    def test_more_than_three_stalled_share_one_card_with_rows(self):
+        names = ("a", "b", "c", "d")
+        for pid in names:
+            self.quiet(pid)
+        self.go()
+        later = NOW + timedelta(days=pm.NUDGE_DAYS)
+        self.relay_state("delivered")
+        d, = pm.overview(later)["decisions"]
+        self.assertEqual((d["kind"], d["key"], [r["id"] for r in d["rows"]]),
+                         ("stalled", "stalled:all", [f"quiet:{p}" for p in names]))
+        self.assertIn("Nudged on", d["rows"][0]["note"])
+
+    def test_a_long_phase_name_does_not_block_not_now(self):
+        self.project("slow", [phase("A very long phase name " * 12, 1, 4, due="2026-11-01")], createdAt=iso(60))
+        self.update("slow", 1)
+        st = pm.state()
+        st["chores"][f"redate:slow:{'A very long phase name ' * 12}"] = {"at": store.iso(NOW), "was": "2026-10-01",
+                                                                         "due": "2026-11-01", "merged": 1}
+        store.write("pm.json", st)
+        pm.save_snapshot(pm.overview(NOW))
+        d = next(d for d in pm.overview(NOW)["decisions"] if d["kind"] == "stalled")
+        self.assertLessEqual(len(d["key"]), pm.KEY_MAX)
+        self.assertEqual(pm.answer(d["key"], "Not now", now=NOW)["choice"], "Not now")
 
     def held(self, now, why=""):
         return sum(d["rule"] == "nudge" and why in d["why"] for d in self.go(now)["held"])
@@ -5701,12 +5815,34 @@ class Chores(Base):
                                      "versions": [{"v": 1, "status": "validated", "date": iso(1)}]}])
         store.write("answers.json", {"a9": {"choice": "a", "note": "please export invoices", "at": iso(1)}})
         pm.set_thread("t-pm")
+        live = mock.patch("factory.relay.is_thread_live", return_value=True)
+        live.start(), self.addCleanup(live.stop)
         item, acts = pm.run_memo(NOW)
         self.assertIsNone(item)  # the PM did 3 things and filed nothing
         self.assertEqual((len(acts["did"]), self.cards()), (3, []))
         ping, = [m for m in relay.load_outbox() if m["kind"] == "pm-ping"]
         self.assertIn("factory proto link", ping["text"])
         self.assertIn("acme-x", ping["text"])
+
+    def test_unlinked_prototypes_show_with_a_dead_pm_thread_or_after_three_days(self):
+        store.write("protos.json", [{"id": "acme-x", "product": "acme", "feature": "X", "project": None,
+                                     "versions": [{"v": 1, "status": "validated", "date": iso(1)}]}])
+        self.project("fine", createdAt=iso(1))
+        pm.set_thread("t-pm")
+        for live, cards in ((True, []), (False, ["sweep"]), (None, ["sweep"])):
+            with mock.patch("factory.relay.is_thread_live", return_value=live):
+                self.assertEqual(self.cards(), cards, live)
+        with mock.patch("factory.relay.is_thread_live", return_value=True):
+            self.assertEqual(self.cards(NOW + timedelta(days=pm.UNLINKED_DAYS)), ["sweep"])
+
+    def test_a_note_no_agent_gets_is_still_a_signal(self):
+        self.project("fine", createdAt=iso(1))
+        ask = store.add_ask_item("fine", "action", "Allow it?", "Level", "c", [["approve", "Approve"]], None, "w", "levels", None)
+        other = store.add_ask_item("fine", "action", "Read it", "Super", "c", [["a", "A"]], None, "w", "super", None)
+        store.write("answers.json", {i["id"]: {"choice": "a", "note": "export invoices please", "at": iso(1)} for i in (ask, other)})
+        d, = pm.overview(NOW)["decisions"]
+        self.assertEqual((d["kind"], d["signal"]), ("signal", f"answer:{ask['id']}"))
+        self.assertIn("No agent gets that note", d["what"])
 
     def test_without_a_pm_agent_unlinked_prototypes_stay_visible(self):
         store.write("protos.json", [{"id": "acme-x", "product": "acme", "feature": "X", "project": None,
@@ -5788,18 +5924,43 @@ class Unstick(Base):
             pm.unstick("shape", now=self.T)
         self.assertEqual((pm.state()["nudged"], store.inbox()["items"], self.sent), ({}, [], []))
 
-    def test_a_feature_waiting_for_a_release_is_one_yes_no_question_with_its_prs(self):
+    def test_a_feature_waiting_for_a_release_sends_the_agent_that_checks_and_asks(self):
         self.prs = [{"number": 51, "title": "Export as CSV", "mergedAt": self.ago(9)}]
         self.project("dev", [], prs=["acme/app#51"], createdAt=self.ago(20))
-        pm.unstick("dev", now=self.T)
-        it, = store.inbox()["items"]
-        self.assertEqual((it["title"], [o[0] for o in it["options"]]), ("Ship Project dev? 1 merged PR waits for a release", ["yes", "no"]))
-        self.assertIn("acme/app#51 Export as CSV", it["context"])
-        self.assertNotRegex(it["context"], r"(?m)^\d\. ")
-        self.assertEqual(self.sent, [])
-        # a bare "yes" with no note reaches an agent
+        r = pm.unstick("dev", now=self.T)
+        self.assertEqual((r["item"], r["thread"], store.inbox()["items"]), (None, "Unstick dev", []))
+        self.assertIn("lists all of the product's merged PRs not in prod", self.sent[0])
+
+    def test_an_open_question_gets_no_second_one_and_no_agent_until_resolved(self):
+        self.proto()
+        item = pm.unstick("shape", now=self.T)["item"]
+        pm.unstick("shape", undo=True)
+        later = self.T + timedelta(days=pm.NUDGE_DAYS)
+        for answered in (False, True):
+            if answered:
+                store.write("answers.json", {item: {"choice": "a", "note": "", "at": store.iso(self.T)}})
+            for call in (lambda: pm.unstick("shape", now=later), lambda: pm.send_agent("unstick", "shape", now=later, by="owner")):
+                with self.assertRaisesRegex(store.FactoryError, "open question"):
+                    call()
+            r = pm.overview(later)
+            self.assertNotIn(("unstick", "shape"), [(c["kind"], c["target"]) for c in pm.plan(r, later)])
+            self.assertEqual([x["asked"] for x in r["lifecycle"] if x["id"] == "shape"], [item])
+        self.assertEqual((len(store.inbox()["items"]), self.sent), (1, []))
+        store.resolve_item(item)
+        self.assertTrue(pm.unstick("shape", now=later)["item"])
+
+    def test_the_pages_unstick_is_held_by_pause_all(self):
+        self.review()
+        store.write("pm.json", dict(pm.state(), pausedAll=True))
+        with self.assertRaisesRegex(store.FactoryError, "paused"):
+            pm.unstick("rev", now=self.T, by="owner")
+        self.assertEqual((pm.state()["nudged"], self.sent), ({}, []))
+
+    def test_a_bare_answer_to_the_validation_question_reaches_an_agent(self):
+        self.proto()
+        item = pm.unstick("shape", now=self.T)["item"]
         with mock.patch("factory.relay.trigger_delivery_async"):
-            serve.save_answers({it["id"]: {"choice": "yes", "note": ""}})
+            serve.save_answers({item: {"choice": "a", "note": ""}})
         self.assertEqual([x["thread"] for x in relay.load_outbox()], ["disp-thread"])
 
     def test_a_question_nobody_could_act_on_is_not_filed(self):

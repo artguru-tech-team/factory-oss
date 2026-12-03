@@ -48,7 +48,7 @@ AGENT_DO = {"Roadmap": "Build a functional prototype of {t} as one self-containe
             "Validated": "Plan the build of {t} with `factory plan phase`",
             "Build": "Find what blocks {p}, then continue the build or post the blocker with `factory update`",
             "Review": "Run the review loop on its PR and fix what it finds; the merge stays the owner's (`factory ask`)",
-            "Develop": "Check its merged PRs and why they are not in prod, then ask the owner one yes/no `factory ask` that lists those PRs and what ships",
+            "Develop": "Check its merged PRs and why they are not in prod. A release ships every merged PR of the product, so ask the owner one yes/no `factory ask` that lists all of the product's merged PRs not in prod and what ships",
             "Prod": "Draft its comms and ask the owner with `factory ask` to send or skip them"}
 STUCK_NEXT = {"Roadmap": "no prototype yet", "Prototype": "not validated yet", "Validated": "build not started",
               "Build": "no update", "Review": "PR not merged", "Develop": "not in prod yet", "Prod": "not announced"}
@@ -222,7 +222,7 @@ def sweep(now=None):
                                     "actions": [_act("close", "Close"), _act("snooze", "Keep open", days=FINISHED_SNOOZE)]})
         if not finished and (t := last_touch(p)) and (age := (now - t).days) > qd:
             out["quiet"].append({"project": pid, "title": name, "evidence": f"no update, plan change or result since {_day(t)} ({age} days)",
-                                 "touched": store.iso(t), "session": pid in sessions,
+                                 "touched": store.iso(t), "session": pid in sessions, "thread": entries[pid].get("thread") if pid in sessions else None,
                                  "actions": [nudge_act(pid), _act("snooze", f"Snooze {SNOOZE}d", days=SNOOZE)]})
         late = sorted((ph for ph in p.get("phases") or [] if ph["merged"] < ph["total"] and ph["due"] < today.isoformat()),
                       key=lambda ph: ph["due"])
@@ -247,7 +247,7 @@ def sweep(now=None):
     for pr in protos:  # validated work no project knows about: `pm fill` would ask for a new prototype (#76)
         v = pr["versions"][0]
         if v.get("status") == "validated" and not pr.get("project") and not pr.get("no_project") and pr.get("product") in linkable:
-            out["unlinked"].append({"project": "", "key": pr["id"], "title": f"{pr.get('feature') or pr['id']} prototype v{v['v']}",
+            out["unlinked"].append({"project": "", "key": pr["id"], "validated": v.get("date"), "title": f"{pr.get('feature') or pr['id']} prototype v{v['v']}",
                                     "evidence": f"validated {str(v.get('date') or '')[:10]}, names no project: "
                                                 f"factory proto link {pr['id']} --project <id>",
                                     "actions": [_act("open-proto", "Open prototype", proto=pr["id"], v=v["v"])]})
@@ -430,7 +430,7 @@ def redate(now=None, dry=False):
     with store.lock():
         st = state()
         for p in store.projects():
-            late = [] if p.get("closedAt") else [ph for ph in p.get("phases") or [] if _late(ph, now.date())]
+            late = [] if p.get("closedAt") or p.get("parked") else [ph for ph in p.get("phases") or [] if _late(ph, now.date())]
             dated += [{"project": p["id"], "name": p["name"], **_redate(st, p, ph, now)} for ph in late]
             if late and not dry:
                 store.save_project(p)
@@ -459,16 +459,36 @@ def _redate_one(pid, name, now):
     return {"was": f["was"], "due": f["due"], "before": before}
 
 
+def _arrived(msg, at, now):
+    """False for a nudge sent at `at` that never reached its session: its outbox entry is stale, failed or
+    undelivered, or still queued NUDGE_DAYS on. No entry any more: delivered, and pruned since.
+    ponytail: a dead entry the relay pruned (7 days) reads as delivered; the weekday run re-sends well before."""
+    state = (msg or {}).get("state")
+    return state not in ("stale", "failed", "undelivered") \
+        and not (state in ("queued", "sending") and now - at >= timedelta(days=NUDGE_DAYS))
+
+
+def _nudged_at(f, st, outbox, now):
+    """When the nudge a quiet project still waits on went out, or None: the first one since it last moved that
+    arrived or may still arrive, the PM's, the owner's or autopilot's own."""
+    rec = (st.get("chores") or {}).get(f"nudge:{f['project']}") or {}
+    sent = [(rec.get("at"), next((m for m in outbox if m.get("id") == rec.get("msgId")), None))]
+    sent += [(m.get("at"), m) for m in outbox if f.get("thread") and m.get("kind") == "autopilot" and m.get("thread") == f["thread"]]
+    moved = _ts(f.get("touched"))
+    return min((at for s, m in sent if (at := _ts(s)) and at <= now and _arrived(m, at, now)
+                and not (moved and moved.date() >= at.date())), default=None)
+
+
 def _chores(findings, st, now):
     """(rule, target, finding, why, stuck) for each quiet project the PM can nudge and each late phase. stuck: it
     already did that and nothing moved, so it is the owner's decision, and why says what happened. why None: a nudge
     younger than NUDGE_DAYS still waits for an effect."""
     done = st.get("chores") or {}
+    outbox = [m for m in _guarded([], "relay.json", relay.load_outbox, []) if isinstance(m, dict)]
     for f in findings:
         pid = f["project"]
         if f["group"] == "quiet":
-            at = _ts((done.get(f"nudge:{pid}") or {}).get("at"))
-            if at and not ((t := _ts(f.get("touched"))) and t.date() >= at.date()):  # nothing moved since the nudge
+            if at := _nudged_at(f, st, outbox, now):
                 stuck = now - at >= timedelta(days=NUDGE_DAYS)
                 yield "nudge", pid, f, f"Nudged on {_day(at)} and nothing moved since." if stuck else None, stuck
             elif f.get("session"):
@@ -576,8 +596,11 @@ def signals(now=None):
 
     def answers():
         titles = {it["id"]: str(it.get("title") or "") for it in box["items"] + box["resolved"]}
+        # relay.threadless_route sends no agent a note on a threadless level ask or code-answered item (merges reads its own)
+        alone = {it["id"] for it in box["items"] + box["resolved"] if not it.get("thread") and it.get("from") != "merges"
+                 and (it.get("level_key") or relay.SENDER_ROUTING.get(it.get("from")) == "code")}
         return [{"id": f"answer:{iid}", "src": "You", "title": a["note"].strip(), "tickets": 0, "at": a["at"],
-                 "evidence": f"your note on {iid} ({titles.get(iid, '')[:60]}), {_day(at)}"}
+                 "evidence": f"your note on {iid} ({titles.get(iid, '')[:60]}), {_day(at)}", **({"noAgent": True} if iid in alone else {})}
                 for iid, a in store.read("answers.json", {}).items()
                 if isinstance(a, dict) and isinstance(a.get("note"), str) and a["note"].strip() and (at := _ts(a.get("at"))) and at >= since]
 
@@ -724,9 +747,12 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
     checks fail (the releases that fail together are one problem, not one decision each), each release email
     waiting for approval, a proposed Now reorder, merged PRs not in prod, drafted roadmaps, projects behind
     their date, the largest sweep group nobody else handles, and the strongest support or ticket signal no roadmap
-    row covers. Chores are not decisions: what the PM closes or marks built (will), the quiet projects and late
-    phases its nudge and redate levels let it handle, and unlinked prototypes while there is a PM agent to link
-    them. A nudge or re-date that moved nothing (_chores: stuck) is one, whatever the level. Each card carries
+    row covers. Chores are not decisions: a finished project or prototype the PM
+    closes or marks built (will), a quiet or late one it will nudge or re-date at the next run (will, and not held at the
+    last one) or whose nudge still waits for an effect, and an unlinked prototype younger than UNLINKED_DAYS while the PM
+    agent is live. Everything else stays visible; a quiet project's row says why nobody nudges it. A nudge or re-date
+    that moved nothing (_chores: stuck) is a decision whatever the level: one card each, one with rows above
+    STALLED_CARDS. Each card carries
     kind, key, title, what happened (`what`), why it matters (`why`), what the PM recommends (`reco`), `meta` (the
     header's one-line summary), `rows` (the list under it, where there is one), `mins` (the lede's time estimate)
     and `text` (the one-line form the inbox item uses). handled: the signal ids a prototype agent was started for
@@ -735,15 +761,28 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
     st = state() if st is None else st
     chores = list(_chores(sw["findings"], st, now))
     stuck = {(rule, target) for rule, target, _, _, s in chores if s}
+    last = next((x for x in reversed(st["runs"]) if isinstance(x, dict) and "held" in x), None)
+    held = {(e.get("kind"), e["target"]): e.get("why") for run in (last, *_today_runs(st, now)) for e in _entries(run, "held")}
+    handled_chores = {(rule, target) for rule, target, _, why, s in chores if not s and (
+        why is None or ((rule, target) in will and (rule, target) not in held and not (rule == "nudge" and paused_all(st))))}
 
-    def shown(rule, target, pid):
-        """True when the chore stays visible as before: the PM does not handle it (its level, or an undo), and it has
-        no card of its own (stuck)."""
-        if (rule, target) in stuck:
-            return False
-        until = _ts((st.get("skipped", {}).get(f"{rule}:{target}") or {}).get("until"))
-        return bool(until and until > now) or \
-            levels.peek(levels.PM_RULE_TO_ACTION[rule], f"{rule}:{target}", project=pid, now=now) not in ("allowed", "approved")
+    def shown(rule, target):
+        return (rule, target) not in stuck and (rule, target) not in handled_chores
+
+    def no_nudge(f):
+        """Why nobody nudges this quiet project."""
+        pid = f["project"]
+        if why := held.get(("nudge", pid)):
+            return why
+        if not f.get("session"):
+            return "not on autopilot: no agent session to nudge"
+        if paused_all(st):
+            return PAUSED
+        until = _ts((st.get("skipped", {}).get(f"nudge:{pid}") or {}).get("until"))
+        if until and until > now:
+            return f"a nudge was undone: none alone before {_day(until)}"
+        level = levels.resolve("nudge-agent", product=levels.product_for_project(pid), project=pid)["level"]
+        return f"the nudge level is {level}" if level != "allowed" else f["evidence"]
 
     money = {}  # one source card for the first service that needs money; the others are named in its `what`
     for s in unreadable(errors or {}):
@@ -824,17 +863,25 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                     "what": f"An agent drafted roadmaps for {', '.join(c['name'] for c in drafts)} ({n_rows} rows). Nothing is built from a draft until you approve rows.",
                     "why": "A product without an approved roadmap is not planned; the draft waits idle.",
                     "reco": f"Review {drafts[0]['name']}'s rows now (2 min each); the rest can wait for the weekend."})
+    stalled = []
     for rule, target, f, why, s in chores:
         if not s:
             continue
         title = f"{f['title']} is still quiet after a nudge" if rule == "nudge" else \
             f"{f['title']}: phase {target.partition(':')[2]} is late again"
-        out.append({"kind": "stalled", "tab": "sweep", "group": f["group"], "target": f"{rule}:{target}", "finding": f["id"],
+        stalled.append({"kind": "stalled", "tab": "sweep", "group": f["group"], "target": f"{rule}:{target}", "finding": f["id"],
                     "title": _clip(title, 80), "text": why, "meta": why, "what": f"{title}. {why}",
                     "why": "The PM's own step moved nothing, so repeating it changes nothing.",
                     "reco": "Snooze it, or open Projects to park, re-plan or close it (2 min)."})
+    if len(stalled) > STALLED_CARDS:
+        head = f"{len(stalled)} nudges or re-dates moved nothing"
+        text = ", ".join(c["title"] for c in stalled[:2]) + f" (+{len(stalled) - 2} more)"
+        stalled = [{"kind": "stalled", "tab": "sweep", "group": "late" if all(c["group"] == "late" for c in stalled) else "stalled",
+                    "target": "all", "rows": [{"title": c["title"], "note": c["text"], "id": c["finding"]} for c in stalled],
+                    "title": head, "text": text, "meta": head, "what": f"{head}.", "why": stalled[0]["why"], "reco": stalled[0]["reco"]}]
+    out += stalled
     late = [f for f in sw["findings"] if f["group"] == "late"
-            and any(shown("redate", f"{f['project']}:{ph['name']}", f["project"]) for ph in f.get("phases") or [])]
+            and any(shown("redate", f"{f['project']}:{ph['name']}") for ph in f.get("phases") or [])]
     if late:
         names = _pnames()
         rows = [{"title": f["title"], "note": f"{names.get(f['project'])} · {f['evidence']}", "id": f["id"]} for f in late]
@@ -852,31 +899,40 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
     alone = {t for k, t in will if k in ("close", "built")}
     left = {g: [f for f in sw["findings"] if f["group"] == g and f.get("key", f["project"]) not in alone and f["project"] not in alone]
             for g in ("finished", "proto", "unlinked", "quiet")}
-    left["quiet"] = [f for f in left["quiet"] if shown("nudge", f["project"], f["project"])]
-    if agent_thread():
-        left["unlinked"] = []  # a chore in the morning ping (ping_agent)
+    left["quiet"] = [f for f in left["quiet"] if shown("nudge", f["project"])]
+    if left["unlinked"] and (thread := agent_thread()) and relay.is_thread_live(thread) is True:
+        # a chore in the morning ping (ping_agent) while the PM agent can do it, and only for UNLINKED_DAYS
+        left["unlinked"] = [f for f in left["unlinked"]
+                            if not (at := _ts(f.get("validated"))) or now - at >= timedelta(days=UNLINKED_DAYS)]
     sizes = {g: len(v) for g, v in left.items()}
     if sizes[g := max(sizes, key=sizes.get)]:
         text = ", ".join(f["title"] for f in left[g][:4]) + (f" (+{len(left[g]) - 4} more)" if len(left[g]) > 4 else "")
         out.append({"kind": "sweep", "tab": "sweep", "group": g, "title": SWEEP_TITLES[g](sizes[g]), "text": text,
                     "meta": SWEEP_TITLES[g](sizes[g]),
-                    "what": f"{SWEEP_TITLES[g](sizes[g])}: {text}.", "why": SWEEP_WHY[g][0], "reco": SWEEP_WHY[g][1]})
-    # only what customers asked for: the owner's own note already reaches an agent, and an old inbox item or a message is no ask
-    if loose := [s for s in sig["signals"] if s["id"].startswith("support:") and not s.get("hidden") and not s["maps"]
+                    "what": f"{SWEEP_TITLES[g](sizes[g])}: {text}.", "why": SWEEP_WHY[g][0], "reco": SWEEP_WHY[g][1],
+                    **({"rows": [{"title": f["title"], "note": no_nudge(f), "id": f["id"]} for f in left[g]]} if g == "quiet" else {})})
+    # only what customers asked for, and a note of the owner's that no agent gets; an old inbox item or a message is no ask
+    if loose := [s for s in sig["signals"] if (s["id"].startswith("support:") or s.get("noAgent")) and not s.get("hidden") and not s["maps"]
                  and s["id"] not in handled]:
         s = max(loose, key=lambda s: (s["tickets"], _ts(s["at"])))
         out.append({"kind": "signal", "tab": "sig", "signal": s["id"], "title": f"No roadmap row covers: {_clip(s['title'], 50)}",
                     "text": f"{s['src']}, {s['evidence']}", "meta": f"{s['src']} · {s['evidence']}",
-                    "what": f"{s['src']} asked for \"{_clip(s['title'], 80)}\" ({s['evidence']}) and no roadmap row covers it.",
+                    "what": f"{s['src']} asked for \"{_clip(s['title'], 80)}\" ({s['evidence']}) and no roadmap row covers it."
+                            + (" No agent gets that note." if s.get("noAgent") else ""),
                     "why": "An ask nobody has planned is never built.", "reco": "Add a roadmap row for it, or ignore the signal (5 min)."})
     order = ("source", "launch", "comms", "reorder", "rel", "rm", "stalled", "late", "sweep", "signal")
     for d in out:  # a stable id per card, for the owner's answer (`answer`)
         d["key"] = f"{d['kind']}:{d[GATE_ID[d['kind']]]}"
+        if len(d["key"]) > KEY_MAX:  # a long phase name: cut, and keep it unique
+            d["key"] = f"{d['key'][:KEY_MAX - 13]}~{hashlib.sha1(d['key'].encode()).hexdigest()[:12]}"
         d["tag"], d["mins"] = QUEUE_TAG[d["kind"]], QUEUE_MINS[d["kind"]]
     return sorted(out, key=lambda d: order.index(d["kind"]))
 
 
 ANSWER_MAX = 80
+KEY_MAX = 200  # a gate key
+STALLED_CARDS = 3  # more stalled chores than this share one card
+UNLINKED_DAYS = 3  # a validated prototype with no project is the PM agent's chore this long, then the owner sees it
 
 
 def answers_today(st, now):
@@ -892,7 +948,7 @@ def answer(key, choice=None, undo=False, now=None):
     answered '<title>': <choice>. Act on it."; a relay failure keeps the answer. Returns {key, choice, told}: told is whether
     the PM was messaged; choice is None after an undo."""
     now = now or datetime.now(timezone.utc)
-    if not isinstance(key, str) or not key or len(key) > 200:
+    if not isinstance(key, str) or not key or len(key) > KEY_MAX:
         raise FactoryError("key must be a gate key")
     if not undo and (not isinstance(choice, str) or not choice.strip() or len(choice) > ANSWER_MAX):
         raise FactoryError(f"choice must be 1..{ANSWER_MAX} characters")
@@ -1831,10 +1887,9 @@ def _shipped_outside_release(k, repo, n, merged_at_str, src):
             or isinstance(cached, dict) and cached.get("state") == "MERGED" and not cached.get("mergedAt"))
 
 
-def _reached(title, product, p, row, src, now, unread, waiting_prs):
+def _reached(title, product, p, row, src, now, unread):
     """{stage: when it got there (None: unknown)} for every stage the feature reached. unread gets each PR whose
-    product's merged list could not be read (the feature's stage past Build is unknown), waiting_prs each merged PR
-    not in prod yet, as "repo#N title"."""
+    product's merged list could not be read (the feature's stage past Build is unknown)."""
     at, rel = {}, src["rel"]
     if row and (t := [_ts(s["at"]) for s in src["sigs"] if any((m["product"], m["id"]) == (row["product"], row["id"]) for m in s["maps"])]):
         at["Signal"] = _latest(t, now)
@@ -1888,8 +1943,6 @@ def _reached(title, product, p, row, src, now, unread, waiting_prs):
             else:
                 state_of[key] = None
     unread += [key[:3] for key, v in state_of.items() if v is None]
-    waiting_prs += [f"{repo}#{n} {next((t for k in ks if (t := src['titles'].get((k, n)))), '')}".rstrip()
-                    for (ks, repo, n, _), v in state_of.items() if v == "merged"]
     if "open" in state_of.values():
         at["Review"] = last_touch(p)
     if not (prs and all(v in ("merged", "shipped") for v in state_of.values())):
@@ -1935,19 +1988,21 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
            "repos": {r: tuple(ks) for r, ks in repos.items()},
            "shipped": {k: set(v) for k, v in rel["shipped_prs"].items()},
            "merged": {u["product"]: {x["number"]: x.get("mergedAt") for x in u["prs"]} for u in unrel if not u.get("error")},
-           "titles": {(u["product"], x["number"]): x.get("title") for u in unrel if not u.get("error") for x in u["prs"]},
            "unreleased_at": {u["product"]: read_at for u in unrel
                              if not u.get("error") and not u.get("unmapped") and (read_at := _ts(u.get("readAt"))) is not None},
            "prs_merged": sources.norm_cache(sources._merged_prs()),
            "prs_merged_at": sources.norm_cache(sources._merged_at()),
            "launched": list(_shipped(rel, now))}
     errs += [f"unreleased {u['product']}: {u['error']}" for u in unrel if u.get("error")]  # its PRs' stages are unknown
+    # an open unstick question (answered too, until its agent resolved it): no second one and no agent meanwhile
+    asked = _guarded(errs, "inbox.json", lambda: {it["feature"]: it["id"] for it in _inbox()
+                                                  if it.get("from") == UNSTICK_SENDER and it.get("feature")}, {})
     out = []
     for fid, tag, title, product, p, row in _features(projects, rows):
         if p and p.get("parked"):  # set aside on purpose: never stuck, never unstuck (its Now row stays claimed by it)
             continue
         try:
-            at = _reached(title, product, p, row, src, now, unread := [], waiting_prs := [])
+            at = _reached(title, product, p, row, src, now, unread := [])
             ups = sorted(store.read_lines(f"updates/{fid}.jsonl"), key=lambda u: str(u.get("at"))) if p else []
         except Exception as e:  # one malformed project or row costs its own line
             errs.append(f"lifecycle {fid}: {e or type(e).__name__}")
@@ -1966,9 +2021,9 @@ def lifecycle(sigs=(), unrel=(), now=None, errs=None, rel=None):
         n = _ts((st["nudged"].get(fid) or {}).get("at"))
         out.append({"id": fid, "tag": tag, "title": title, "product": product, "project": p["id"] if p else None,
                     "stage": k, "stageName": name, "reached": [s in at for s in STAGES], "days": days, "stuck": stuck, "unread": bool(unread),
-                    "limit": limit, "note": note, "waiting": waiting_prs,
+                    "limit": limit, "note": note, "asked": asked.get(fid),
                     "nudged": store.iso(n) if n and now - n < timedelta(days=NUDGE_DAYS) else None,
-                    **({"agent": _agent(st, "unstick", fid, now)} if stuck else {})})
+                    **({"agent": _agent(st, "unstick", fid, now)} if stuck and not asked.get(fid) else {})})
     out.sort(key=lambda r: (not r["stuck"], r["stage"], -(r["days"] or 0)))
     return out
 
@@ -1985,6 +2040,8 @@ def _stuck_row(fid, now):
         raise FactoryError(f"no followed feature {fid!r} (see: factory pm lifecycle)")
     if not r["stuck"]:
         raise FactoryError(f"{fid} is not stuck")
+    if r["asked"]:
+        raise FactoryError(f"{fid} has an open question ({r['asked']}): no second one and no agent until it is resolved")
     return r
 
 
@@ -2006,21 +2063,12 @@ def _validation_ask(r):
             [["a", "Validated in Prototypes"], ["b", "Sent back"]])
 
 
-def _ship_ask(r):
-    """(short, title, context, options): the one yes/no question of a feature that waits for a release."""
-    prs = r["waiting"]
-    n = len(prs)
-    return ("Ship a feature",
-            f"Ship {store.strip_links(r['title'])}? {_n(n, 'merged PR waits', 'merged PRs wait')} for a release",
-            "Yes ships this with the release manager:\n" + "\n".join(f"- {store.strip_links(p)}" for p in prs),
-            [["yes", "Yes, ship it"], ["no", "Not now"]])
-
-
 def unstick(fid, undo=False, now=None, by="pm"):
-    """Move a stuck feature on and note "nudged" in pm.json: a validation (Prototype) or a release (Develop) is the
-    owner's, so it files that one question; every other stage is an agent's, sent through send_as_pm (its level,
-    the daily cap and What I did with Undo; by="owner", the page's click, skips them). A refused send or a stage that
-    waits for something else leaves no note. undo: remove the note; an item or a sent agent stays."""
+    """Move a stuck feature on and note "nudged" in pm.json: a validation (Prototype) is the owner's, so it files that
+    one question; every other stage is an agent's, sent through send_as_pm (its level, the daily cap and What I did
+    with Undo; by="owner", the page's click, skips them, but not pause-all). A refused send or a stage that waits for
+    something else leaves no note, and a feature whose question is still open gets neither (_stuck_row).
+    undo: remove the note; an item or a sent agent stays."""
     now = now or datetime.now(timezone.utc)
     if undo:
         with store.lock():
@@ -2030,8 +2078,9 @@ def unstick(fid, undo=False, now=None, by="pm"):
             store.write(PM_REL, st)
         return {"feature": fid, "nudged": None}
     r = _stuck_row(fid, now)
-    make = {"Prototype": _validation_ask, "Develop": _ship_ask}.get(r["stageName"])
-    ask = make(r) if make else None
+    ask = _validation_ask(r) if r["stageName"] == "Prototype" else None
+    if not ask and by == "owner" and paused_all():
+        raise PausedAll(PAUSED)
     if ask:
         taker = agent_thread() or assign.dispatcher()  # an answer without a note reaches only an item's own thread
         if not taker:
@@ -2052,7 +2101,7 @@ def unstick(fid, undo=False, now=None, by="pm"):
         if ask:
             short, title, context, options = ask
             item = store.add_ask_item(anchor, "action", _clip(title, 80), short, context, options, None, r["note"],
-                                      UNSTICK_SENDER, taker)["id"]
+                                      UNSTICK_SENDER, taker, extra={"feature": fid})["id"]
         else:
             thread = send_as_pm("unstick", fid, now=now, why=r["note"], by=by)["title"]
     except Exception:
@@ -2986,14 +3035,16 @@ def act(r, now):
     `did` [{rule, kind, target, title, why, at, thread | verdictAt}] (thread: the agent's thread title, for undo;
     verdictAt: the `at` of the verdict a keep wrote, so undo removes only that one) and `held`
     [{rule, kind, target, title, why}] (the candidate could not run: the why says what stopped it). A candidate its
-    action level blocks is in neither: "off" is only logged, "ask" files one `factory ask` and waits.
+    action level blocks is in neither: "off" is only logged, "ask" files one `factory ask` and waits (a nudge or
+    re-date files none: decisions shows it).
     The PM sends at most `auto.cap` agents per local day (its own, `sent.by` "pm"; send_agent counts them under
     its lock); keep needs no agent. One failure never stops the loop. Call it only after record(r)."""
     st = state()
     pol = auto_policy(st)
     did, held, blocked = [], [], []
     runnable = plan(r, now, st, blocked=blocked)
-    for c in [*runnable, *blocked]:
+    # a nudge or re-date its level holds files no ask per target: it waits on the grouped quiet or late card
+    for c in [*runnable, *(c for c in blocked if c["rule"] not in ("nudge", "redate"))]:
         try:
             did.append(_run_candidate(c, r, now, pol["cap"]))
         except levels.ActionBlocked:
