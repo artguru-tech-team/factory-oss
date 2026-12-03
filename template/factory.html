@@ -5340,6 +5340,8 @@ function clTunisDayLabel(ymd) {
     return lbl;
   } catch { return ymd; }
 }
+// copied text may be pasted to somebody: it says which sentences nobody checked
+const clSent = it => it.sentence + (it.draft ? " (not reviewed)" : "");
 function clTunisRelDayTime(iso) {
   if (!iso) return "—";
   const refIso = (clData && clData.generatedAt) || new Date().toISOString();
@@ -5556,7 +5558,7 @@ function formatReleaseCopy(rel, fmt) {
     if (rel.pendingSync) {
       lines.push(`- Details for ${(rel.items || []).length} ${(rel.items || []).length === 1 ? "change" : "changes"} are still being read.`);
     } else {
-      for (const it of vis) lines.push(`- [${tagMap[it.group] || "Improved"}] ${it.sentence}`);
+      for (const it of vis) lines.push(`- [${tagMap[it.group] || "Improved"}] ${clSent(it)}`);
       if (intl.length) lines.push(`- (${intl.length} internal ${intl.length === 1 ? "change" : "changes"})`);
     }
     return lines.join("\n");
@@ -5566,7 +5568,7 @@ function formatReleaseCopy(rel, fmt) {
   if (rel.pendingSync) {
     lines.push(`• Details for ${(rel.items || []).length} ${(rel.items || []).length === 1 ? "change" : "changes"} are still being read.`);
   } else {
-    for (const it of vis) lines.push(`• ${tagMap[it.group] || "Improved"}: ${it.sentence}`);
+    for (const it of vis) lines.push(`• ${tagMap[it.group] || "Improved"}: ${clSent(it)}`);
     if (intl.length) lines.push(`• ${intl.length} internal ${intl.length === 1 ? "change" : "changes"}`);
   }
   return lines.join("\n");
@@ -5593,7 +5595,7 @@ function buildRangeCopyText(releases) {
       } else {
         const readable = (r.items || []).filter(x => !x.repoMismatch);
         for (const it of readable.filter(x => x.group !== "internal")) {
-          out.push(`- ${String(it.group || "improved").toUpperCase()}: ${it.sentence}`);
+          out.push(`- ${String(it.group || "improved").toUpperCase()}: ${clSent(it)}`);
         }
         const ic = readable.filter(x => x.group === "internal").length;
         if (ic) out.push(`- + ${ic} internal ${ic === 1 ? "change" : "changes"}`);
@@ -5995,7 +5997,7 @@ function paintClDrawer(entry, idx, total) {
       <div style="font-size:12px;color:var(--fog)">${esc(item.title || "Title unavailable (repo changed)")}</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button type="button" class="btn sm" data-cl-copy-one="${esc(`${p.name}: ${item.sentence}`)}">Copy sentence</button>
+      <button type="button" class="btn sm" data-cl-copy-one="${esc(`${p.name}: ${clSent(item)}`)}">Copy sentence</button>
     </div>
   `;
 }
@@ -6026,7 +6028,7 @@ function handleClClick(e) {
     const cn = (clData && clData.comingNext || {})[prod.id];
     if (cn) {
       const lines = [`${prod.name} — Coming next (${(cn.items || []).length})`, `Why it waits: ${cn.waitReason || ""}`, ""];
-      for (const it of (cn.items || []).filter(x => x.group !== "internal")) lines.push(`• ${it.group}: ${it.sentence}`);
+      for (const it of (cn.items || []).filter(x => x.group !== "internal")) lines.push(`• ${it.group}: ${clSent(it)}`);
       rcCopy(lines.join("\n"), `Copied ${prod.name} waiting list`);
     }
     return true;

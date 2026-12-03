@@ -17,6 +17,7 @@ DEFAULT_COMMS = {
     "deferred": {},
     "released": {},  # feature emails off: PRs a skipped feature job hands to the next digest, product -> {pr: date}
     "relayed": {},
+    "plain": {},  # "<owner/repo lower>#<n>" -> {text, by, at, checkedBy, checkedAt}: Ship > Changelog display only
 }
 
 def comms_products(rel_data: dict | None = None) -> dict[str, dict]:
@@ -484,6 +485,80 @@ def set_copy(changelog_key: str, copies: dict) -> dict:
         save_comms(c_data)
 
     return entry_data
+
+
+_NOT_PLAIN = (
+    ("a control character", re.compile("[\x00-\x1f\x7f-\x9f\ud800-\udfff]")),
+    ("a URL", re.compile(r"\[url\]|://")),
+    ("a PR or issue number", re.compile(r"#\s*\d|\b(?:PR|pull request|issue)\s*#?\d", re.IGNORECASE)),
+    ("code formatting", re.compile(r"`")),
+    ("a conventional prefix", re.compile(r"^(?:(?:feat|fix|chore|docs|refactor|perf|test|ci|build|style|revert)!?|\w+\([^)]*\)!?)\s*:", re.IGNORECASE)),
+    ("an em dash", re.compile("\u2014")),
+    # ponytail: a capital after . ! ? counts as a second sentence; "e.g. Paris" is refused too, reword it
+    ("more than one sentence", re.compile(r"[.!?]\s+[A-Z\u00c0-\u00de]")),
+)
+
+
+def _plain_sentence(raw) -> tuple[str, str]:
+    """(clean sentence, "") or ("", why it is refused)."""
+    if not isinstance(raw, str):
+        return "", "not a string"
+    if len(raw.strip().splitlines()) > 1:
+        return "", "more than one line"
+    s = store.strip_links(raw)
+    for why, rx in _NOT_PLAIN:
+        if rx.search(s):
+            return "", f"has {why}"
+    if not 15 <= len(s) <= 180:
+        return "", f"{len(s)} characters (15 to 180)"
+    return s, ""
+
+
+def _plain_write(entries: dict, caller: str, one) -> int:
+    """All or nothing: one(stored plain map, key, value) returns (new entry, "") or (None, why)."""
+    if not caller:
+        raise CommsValidationError("cannot tell which T3 thread is calling (see factory whoami): nothing written")
+    if not isinstance(entries, dict) or not entries:
+        raise CommsValidationError('the file must hold a JSON object {"<owner/repo>#<n>": "..."}')
+    with store.lock():
+        c_data = comms()
+        new, bad = {}, []
+        for raw_key, value in entries.items():
+            key = str(raw_key).strip().lower()
+            entry, why = (None, "listed twice") if key in new else one(c_data["plain"], key, value)
+            if why:
+                bad.append(f"{raw_key}: {why}")
+            else:
+                new[key] = entry
+        if bad:
+            raise CommsValidationError("nothing written. " + "; ".join(bad))
+        c_data["plain"].update(new)
+        save_comms(c_data)
+    return len(new)
+
+
+def set_plain(sentences: dict, known: set[str], caller: str) -> int:
+    """One plain sentence per change for Ship > Changelog. Nothing in comms reads it. Setting it again clears its check."""
+    def one(_plain, key, value):
+        if key not in known:
+            return None, "not a change of the changelog (see comms plain todo)"
+        text, why = _plain_sentence(value)
+        return {"text": text, "by": caller, "at": store.now_iso()}, why
+    return _plain_write(sentences, caller, one)
+
+
+def check_plain(verdicts: dict, caller: str) -> int:
+    """A second thread approves a sentence by sending it back word for word, or sends a better one. Sent back, not
+    just "ok": the writer may have changed it since the checker read it, and then what the checker read is stored."""
+    def one(plain, key, value):
+        old = plain.get(key)
+        if not isinstance(old, dict) or not isinstance(old.get("text"), str):
+            return None, "has no sentence to check"
+        if old.get("by") == caller:
+            return None, "the checker is the writer"
+        text, why = _plain_sentence(value)
+        return {**old, "text": text, "checkedBy": caller, "checkedAt": store.now_iso()}, why
+    return _plain_write(verdicts, caller, one)
 
 
 def _week_start(now_tunis: datetime) -> datetime:
