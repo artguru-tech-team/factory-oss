@@ -68,8 +68,14 @@ class QuickActionsApiTest(unittest.TestCase):
         self.assertEqual(store.find_project("gift-cards")["product"], "acme")
         # the id is unique across products, and fits 40 characters
         self.assertEqual(self.post("projects", {"product": "multi", "name": "Gift cards", "kind": "build"})[1]["id"], "gift-cards-2")
-        for _ in range(2):
-            code, p = self.post("projects", {"product": "acme", "name": "long name " * 14, "kind": "build"})
+        # the page may not show a new project yet: creating it again must not store a second one
+        code, res = self.post("projects", {"product": "acme", "name": "gift CARDS", "kind": "build"})
+        self.assertEqual(code, 400)
+        self.assertIn("already exists", res["error"])
+        store.save_project({**store.find_project("gift-cards"), "closedAt": store.now_iso()})
+        self.assertEqual(self.post("projects", {"product": "acme", "name": "Gift cards", "kind": "build"})[1]["id"], "gift-cards-3")
+        for product in ("acme", "multi"):
+            code, p = self.post("projects", {"product": product, "name": "long name " * 14, "kind": "build"})
             self.assertEqual(code, 200)
             store.check_id(p["id"])
 
@@ -96,6 +102,11 @@ class QuickActionsApiTest(unittest.TestCase):
         self.assertIn("needs-recording", issue["labels"])  # nothing to work from: the fix lane waits
         self.assertIn("not given", issue["body"])
         self.assertIn("Reported in: the dashboard", issue["body"])
+
+    def test_bug_with_only_comment_markers_as_steps_waits(self):
+        self.assertEqual(self.post("bugs", {"product": "acme", "title": TITLE, "steps": "<!-- -->\n"})[0], 200)
+        self.assertIn("needs-recording", self.created()["labels"])
+        self.assertIn("not given", self.created()["body"])
 
     def test_bug_with_steps_goes_to_triage(self):
         code, _ = self.post("bugs", {"product": "acme", "title": "Refund @someone twice", "steps": "just open the cart"})

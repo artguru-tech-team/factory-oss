@@ -89,6 +89,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.locator("#qaDlg a[href='https://github.com/orbit/app/issues/7']").waitFor();
   ok((await p.locator("[data-qa-go]").innerText()) === "Report anyway", "a duplicate offers Report anyway");
   await shot("bug-duplicate");
+  await p.selectOption("#qaRepo", "orbit/web");
+  ok((await p.locator("[data-qa-go]").innerText()) === "Report bug", "another repo is checked again");
+  await p.selectOption("#qaRepo", "orbit/app");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg a[href='https://github.com/orbit/app/issues/7']").waitFor();
   await p.locator("#qaText").press("End");
   await p.keyboard.type(" Server is down");
   ok((await p.locator("[data-qa-go]").innerText()) === "Report bug", "another title is checked again");
@@ -117,6 +122,36 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.click("[data-qa-go]");
   await toast("Added to Acme, Later");
   ok(readJson("roadmap.json").items.some(x => x.title === `Wallet refunds ${tag}` && x.lane === "later"), "saved on the roadmap");
+  await p.locator("#toast a").click();
+  await p.locator(".lane", { hasText: `Wallet refunds ${tag}` }).first().waitFor();
+  ok(true, "Open roadmap shows the new idea");
+
+  // an expired sign-in, with the text kept
+  await p.route("**/api/roadmap*", r => r.fulfill({ status: 403, json: { error: "Cloudflare Access login required" } }));
+  await act("r");
+  await p.selectOption("#qaProd", "acme");
+  await p.fill("#qaText", "Signed out idea");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg > .ff-err:not([hidden])").waitFor();
+  ok((await err()).includes("sign-in expired") && (await p.inputValue("#qaText")) === "Signed out idea", "an expired sign-in says so and keeps the text");
+  await p.unroute("**/api/roadmap*");
+  await p.evaluate(() => { signedOut = false; });
+  await p.click("[data-qa-x]");
+
+  // a half-typed answer in the inbox survives adding an idea
+  const lever = await p.evaluate(() => { location.hash = "#/all/inbox/waiting"; const l = DATA.levers[0]; return l && l.id; });
+  if (lever) {
+    await p.locator(`#main [data-lever="${lever}"]`).first().click();
+    await p.locator(`#main form[data-form="${lever}"] textarea`).fill("my long note");
+    await p.click("#qaBtn");
+    await p.keyboard.press("r");
+    await p.selectOption("#qaProd", "acme");
+    await p.fill("#qaText", `While answering ${tag}`);
+    await p.click("[data-qa-go]");
+    await toast("Added to Acme");
+    ok((await p.inputValue(`#main form[data-form="${lever}"] textarea`)) === "my long note", "a half-typed answer survives");
+    await p.evaluate(() => { dirty = false; openLever = null; render(); });
+  } else ok(false, "the test factory has an inbox item");
 
   // new project: build, then loop
   await p.evaluate(() => { location.hash = "#/acme/projects/cards"; });
@@ -137,6 +172,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.fill("#qaGoal", "20");
   await p.click("[data-qa-go]");
   ok((await err()).includes("digits"), "1,000 is refused, not read as 1");
+  await p.fill("#qaBase", "1.000");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("digits"), "1.000 is refused, not read as 1");
   await p.fill("#qaBase", "12");
   await shot("project-loop");
   await p.click("[data-qa-go]");
@@ -171,8 +209,23 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   ok((await p.locator(".qa-ctx").innerText()).includes("Gift cards"), "the open project is the context");
   ok(!(await p.evaluate(() => document.getElementById("drawer").open)), "the project panel closes behind the menu");
   await p.keyboard.press("m");
+  await p.fill("#qaMore", "nobody gets this");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("relay is not configured"), "no relay: the form does not say Sent");
+  await p.click("[data-qa-x]");
+  await p.evaluate(() => { DATA.relayConfigured = true; DATA.agents.push({ ...DATA.agents.find(a => a.thread === "t-live"), hc: "0THER", thread: "t-other", project: "orbit-inv", product: "orbit" }); });
+  await p.evaluate(() => { location.hash = "#/acme/projects/cards/healthy"; });
+  await p.waitForSelector("#drawer[open]");
+  await act("m");
   await p.click("[data-qa-go]");
   ok((await err()).includes("session"), "a message needs a session");
+  await p.fill("[data-qaq]", "0THER");
+  await p.click('[data-qa-sess="t-other"]');
+  await p.click("[data-ss-clear]");
+  ok(await p.locator('[data-qa-sess="t-other"]').count() === 0, "the project's sessions are listed again");
+  await p.fill("#qaMore", "stop now");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("session"), "a session the cleared search hides is not messaged");
   await p.click('[data-qa-sess="t-live"]');
   await p.fill("#qaMore", `Show me ${tag}`);
   await p.fill("[data-qaq]", "zzz");

@@ -12616,7 +12616,7 @@ const ffEtaPlain=(f,at)=>{const c={...f,at,cur:"run",since:Date.now()};const t=D
 function ffPostJson(url,body,keepalive=false){
  return fetch(url+Q,{method:"POST",headers:{"Content-Type":"application/json"},keepalive:!!keepalive,body:JSON.stringify(body)})
   .then(r=>r.json().catch(()=>({})).then(b=>{
-   if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;render();throw new Error(b.error||"Signed out")}
+   if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;renderPreservingDraft();throw new Error(b.error||"Signed out")}
    if(!r.ok){const e=new Error(b.error||("HTTP "+r.status));e.status=r.status;e.body=b;throw e}
    return b;
   }));
@@ -13076,7 +13076,7 @@ const FORM={
  feature:()=>["New feature","Continue",projSel()+next("you write the idea. An agent makes a prototype, and nothing is built before you validate it.")],
  bug:()=>["Report a bug",S.dups?"Report anyway":"Report bug",prodSel()+repoSel()+text("qaText","What broke","Example: the export button does nothing on iPhone")+area("qaMore","How to see it (optional)","1. Open the page\n2. Press the button")
   +(S.dups?`<p class="qa-next" role="alert"><b>It looks already reported:</b> ${S.dups.map(d=>`<a href="https://github.com/${esc(S.dupRepo)}/issues/${Number(d.number)}" target="_blank" rel="noopener" style="color:var(--paper);text-decoration:underline">#${Number(d.number)} ${esc(d.title)}</a>`).join(", ")}</p>`
-   :next("an issue opens on the product. Triage checks it, then the fix lane picks it up. Without steps it waits until someone adds them."))],
+   :next("an issue opens in the product's repo. Everyone who can read that repo can read it, so leave out customer names and private links. Triage checks it, then the fix lane picks it up. Without steps it waits: add them on the issue, then remove its needs-recording label."))],
  roadmap:()=>["Add to the roadmap","Add to roadmap",prodSel()+text("qaText","Title","Example: gift cards in the app")+seg("lane","When",[["now","Now"],["next","Next"],["later","Later"]])+next(S.lane==="now"?"it goes first in Now. No agent starts by itself.":"it waits there until you move it. No agent starts.")],
  project:()=>["New project","Create project",prodSel()+text("qaText","Name","Example: subscriptions")+seg("kind","Kind",[["build","Build: a list to finish"],["loop","Loop: a number to move"]])
   +(S.kind==="loop"?text("qaMetric","What is measured","Example: sign-ups per week")+`<div class="qa-two"><div>${text("qaBase","Today","120",'inputmode="decimal"')}</div><div>${text("qaGoal","Target","200",'inputmode="decimal"')}</div></div>`:"")
@@ -13087,6 +13087,7 @@ const FORM={
 // the open project's sessions first; a search looks at all of them
 function msgPick(){
  const all=lmSessions(),here=S.proj?all.filter(a=>a.project===S.proj):[],q=S.q||"";
+ if(!DATA.relayConfigured)return`<p class="qa-next">The T3 relay is not configured (factory relay set --webhook), so nothing can be delivered.</p>`;
  if(!all.length)return`<p class="qa-next">No open session can get a message. Use Start an agent.</p>`;
  return`<div class="as-lbl">Session${!q&&here.length?` on ${esc(proj(S.proj).name)}. Search to see all.`:""}</div>`+ssBox("data-qaq","qa",q,"Search by name or handle")+ssList(q||!here.length?all:here,q,S.thread,"data-qa-sess");
 }
@@ -13094,6 +13095,7 @@ function paint(err){
  const[t,go,body]=FORM[S.act](),top=dlg.scrollTop;
  dlg.innerHTML=`<h2 id="qaT">${t}</h2>${body}<div class="ff-err" role="alert" ${err?"":"hidden"}>${esc(err||"")}</div><div class="foot"><button class="btn" type="button" data-qa-back style="margin-right:auto">All actions</button><button class="btn" type="button" data-qa-x>Cancel</button><button class="btn primary" type="button" data-qa-go ${S.busy?"disabled":""}>${S.busy?"Saving…":go}</button></div>`;
  dlg.scrollTop=top;
+ if(S.thread&&!dlg.querySelector('[data-qa-sess][aria-pressed="true"]'))S.thread=null; // never send to a session you cannot see
 }
 function start(k){
  menu.hidePopover();
@@ -13110,10 +13112,10 @@ const saveDraft=()=>{keep();if(S.busy||FIELDS.some(f=>f!=="qaRepo"&&(S[f]||"").t
 const focusOn=sel=>dlg.querySelector(sel)?.focus();
 const pick=id=>{keep();S.proj=id;S.pq="";paint();focusOn("[data-qa-go]")};
 const retype=(el,key)=>{const at=el.selectionStart,sel=el.matches("[data-qapq]")?"[data-qapq]":"[data-qaq]";keep();S[key]=el.value;
- if(S.thread&&!lmSessions().some(a=>a.thread===S.thread&&ssMatch(a,S.q||"")))S.thread=null; // never send to a session you cannot see
  paint();const n=dlg.querySelector(sel);n.focus();n.setSelectionRange(at,at)};
 dlg.addEventListener("cancel",saveDraft);
-dlg.addEventListener("change",e=>{if(e.target.id==="qaProd"){keep();S.prod=e.target.value;S.qaRepo="";S.dups=null;paint();focusOn("#qaProd")}});
+dlg.addEventListener("change",e=>{if(e.target.id==="qaProd"){keep();S.prod=e.target.value;S.qaRepo="";S.dups=null;paint();focusOn("#qaProd")}
+ else if(e.target.id==="qaRepo"&&S.dups){keep();S.dups=null;paint();focusOn("#qaRepo")}}); // another repo: check again
 dlg.addEventListener("input",e=>{
  if(e.target.matches("[data-qapq]"))retype(e.target,"pq");
  else if(e.target.matches("[data-qaq]"))retype(e.target,"q");
@@ -13143,8 +13145,8 @@ dlg.addEventListener("keydown",e=>{
  if(e.key==="Enter"&&(e.target.matches("input:not([data-qaq])")||e.metaKey||e.ctrlKey)){e.preventDefault();e.stopPropagation();send()}
 });
 const bad=(m,f)=>{paint(m);focusOn(f)};
-// "1,000" can be a thousand or one: refused rather than guessed
-const num=v=>{const t=(v||"").replace(/\s/g,"");return /^-?\d+([.,]\d+)?$/.test(t)&&!/,\d{3}$/.test(t)?Number(t.replace(",",".")):NaN};
+// "1,000" and "1.000" can be a thousand or one: refused rather than guessed
+const num=v=>{const t=(v||"").replace(/\s/g,"");return /^-?\d+([.,]\d+)?$/.test(t)&&!/^-?[1-9]\d{0,2}[.,]\d{3}$/.test(t)?Number(t.replace(",",".")):NaN};
 function send(){
  if(S.busy)return;
  keep();const k=S.act,v=(S.qaText||"").trim();
@@ -13152,9 +13154,10 @@ function send(){
  let req;
  if(k==="message"){
   const t=(S.qaMore||"").trim();
+  if(!DATA.relayConfigured)return bad("Not sent: the T3 relay is not configured.","#qaMore");
   if(!S.thread)return bad("Pick a session.","[data-qaq]");
   if(!t)return bad("Write a message.","#qaMore");
-  req=()=>ffPostJson("api/messages",{thread:S.thread,text:t});
+  const thread=S.thread;req=()=>ffPostJson("api/messages",{thread,text:t});
  }else{
   if(!S.prod)return bad("Pick a product.","#qaProd");
   if(v.length<(k==="bug"?8:4))return bad("Write at least a few words.","#qaText");
@@ -13181,7 +13184,7 @@ function send(){
   if(dlg.open&&S===mine)dlg.close();
   tick();done(mine,b);
  },err=>{
-  mine.busy=false;const b=err.body||{};let m=err.status?`Not saved: ${err.message}`:"Not saved: the server did not answer. Your text is kept, try again.",f="[data-qa-go]";
+  mine.busy=false;const b=err.body||{};let m=err.status?`Not saved: ${err.message}`:"Not saved: the server did not answer, or your sign-in expired. Open the dashboard in a new tab to sign in, then try again here. Your text is kept.",f="[data-qa-go]";
   if(b.error==="now_full"){m=`Now is full (${(b.now||[]).length}). Pick Next, or move something out of Now first.`;f='[data-v="next"]'}
   if(b.duplicates){mine.dups=b.duplicates;mine.dupRepo=b.repo;m=""}
   if(dlg.open&&S===mine){keep();bad(m,f)}
@@ -13191,13 +13194,13 @@ function send(){
 function done(s,b){
  const P=s.prod&&DATA.products[s.prod].name,link=(h,l,out)=>` <a href="${esc(h)}" ${out?'target="_blank" rel="noopener"':""} style="color:var(--paper);text-decoration:underline;margin-left:8px;white-space:nowrap">${l}</a>`;
  if(s.act==="project"){
-  DATA.projects.push(b);render();
-  ffToast(`Project "${esc(b.name)}" created.`+link(cardHref(b.product,b.id),"Open project"),true);
+  DATA.projects.push(b);renderPreservingDraft();
+  ffToast(`Project "${esc(b.name)}" created. After a reload it can take up to 10 min to show again.`+link(cardHref(b.product,b.id),"Open project"),true);
  }else if(s.act==="roadmap"){
-  render();ffToast(`Added to ${esc(P)}, ${esc(roadLaneName(s.lane))}.${b.warning?" "+esc(b.warning):""}`+link(hrefOf(s.prod,"projects","lifecycle"),"Open roadmap"),true);
+  roadMobileLane=s.lane;renderPreservingDraft();ffToast(`Added to ${esc(P)}, ${esc(roadLaneName(s.lane))}.${b.warning?" "+esc(b.warning):""}`+link(hrefOf(s.prod,"projects","board","lanes"),"Open roadmap"),true);
  }else if(s.act==="bug"){
   const wait=(b.labels||[]).includes("needs-recording");
-  ffToast(`Reported on ${esc(P)} as #${Number(b.number)}. ${wait?"It waits for steps or a recording.":"Triage looks at it next."}`+link(`https://github.com/${b.repo}/issues/${Number(b.number)}`,"Open issue",true),true);
+  ffToast(`Reported on ${esc(P)} as #${Number(b.number)}. ${wait?"It waits: add the steps on the issue, then remove its needs-recording label.":"Triage looks at it next."}`+link(`https://github.com/${b.repo}/issues/${Number(b.number)}`,"Open issue",true),true);
  }else{
   const a=DATA.agents.find(x=>x.thread===s.thread);
   ffToast(`Sent to ${esc(a?a.hc:"the session")}.`+link(hrefOf("all","agents","sessions"),"Open sessions"),true);

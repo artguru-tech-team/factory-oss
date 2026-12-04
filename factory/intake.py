@@ -156,7 +156,9 @@ def _fields(cfg, product, title, steps, jam, no_recording, affected, group, owne
 
     numbers = [int(m.group(1)) for m in (STEP_RE.match(ln) for ln in steps.splitlines()) if m]
     if owner_repo:
-        no_recording = not steps.strip()
+        if not sweep._clean_source_text(steps).strip():  # only comment markers, from a pasted template
+            steps = ""
+        no_recording = not steps
     elif not steps.strip():
         missing.append("steps")
     elif len(numbers) < 2 or numbers[0] != 1 or 2 not in numbers:
