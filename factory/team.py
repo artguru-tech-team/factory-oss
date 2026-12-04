@@ -129,6 +129,7 @@ def person(email):
 # who may POST each route
 OWNER_ONLY = "owner"
 PROJECT_ASK = "owner, or a project's PM (then item by item: answer_refusal)"
+PROJECT_TEAM = "owner, or a project's PM (then only that project's reviewers and viewers: save)"
 ALERT = "owner, or the uptime monitor's service token"
 MACHINE = "the pushing machine's own token, checked by the handler"
 MACHINE_ROUTE = "/api/machines/{id}/agents"
@@ -159,7 +160,7 @@ RULES = {
     "/api/roadmap": OWNER_ONLY,
     "/api/supervisor": OWNER_ONLY,
     "/api/support-outputs": OWNER_ONLY,
-    "/api/team": OWNER_ONLY,
+    "/api/team": PROJECT_TEAM,
     MACHINE_ROUTE: MACHINE,
 }
 
@@ -179,9 +180,10 @@ def refusal(who, route):
         return None
     if who.service:
         return None if rule == ALERT else SERVICE_REFUSAL
-    if who.owner or (rule == PROJECT_ASK and who.pm):
+    for_pms = rule in (PROJECT_ASK, PROJECT_TEAM)
+    if who.owner or (for_pms and who.pm):
         return None
-    return _refused(who, "the owner or the project's PM" if rule == PROJECT_ASK else "the owner")
+    return _refused(who, "the owner or the project's PM" if for_pms else "the owner")
 
 
 def answer_refusal(who, item, prior):
@@ -209,7 +211,7 @@ def view(who):
     if who.email:  # this change may have just put the caller on the team
         who = person(who.email)
     return {"configured": people is not None, "problems": problems if who.owner else [],
-            "me": {"id": who.id, "email": who.email, "owner": who.owner},
+            "me": {"id": who.id, "email": who.email, "owner": who.owner, "pm": sorted(who.pm)},
             "people": [{**p, "email": p["email"] if who.owner or (who.id and p["id"] == who.id) else ""} for p in people or []]}
 
 
@@ -220,11 +222,13 @@ class _Refused(Exception):
 
 
 def save(who, patch):
-    """One change from the Team screen: (status, body). RULES lets only an owner get here."""
+    """One change from the Team screen: (status, body). RULES lets an owner or a project's PM get here; what a PM
+    may change is checked here, under the config lock."""
     if not isinstance(patch, dict) or patch.get("action") not in ("add", "assign", "remove"):
         return 400, {"error": "action must be add, assign or remove"}
     try:
-        config.update("team.people", lambda current: _changed(who, current, patch), by="team page")
+        by = f"team page ({who.id})" if who.id else "team page"
+        config.update("team.people", lambda current: _changed(who, current, patch), by=by)
         return 200, view(who)
     except _Refused as e:
         return e.status, e.body
@@ -234,9 +238,13 @@ def save(who, patch):
 
 def _changed(who, current, patch):
     """team.people after one change. Runs inside the config lock; raising leaves the config as it was."""
+    if who.email:
+        who = person(who.email)  # read again under the lock: another save may just have taken the role away
+    if not who.owner and (patch["action"] != "assign" or not who.pm):
+        raise _Refused(403, PM_LIMIT)
     team = config.get("team")
     if problems := parse(team)[1]:  # rewriting a broken map could drop what someone meant to keep
-        raise _Refused(400, "fix the team config first: " + "; ".join(problems))
+        raise _Refused(400, "fix the team config first: " + ("; ".join(problems) if who.owner else "ask the owner"))
     people = copy.deepcopy(current or {})
     action = patch["action"]
     if action == "add":
@@ -249,11 +257,25 @@ def _changed(who, current, patch):
             raise _Refused(404, "no person with that id (reload the page)")
         if patch.get("was") != people[pid].get("projects", {}):  # an old page must not undo a role it never showed
             raise _Refused(409, "this person's roles changed since the page loaded: check them and try again")
+        if not who.owner:
+            _pm_only(who, people[pid], patch)
         (_assign if action == "assign" else _remove)(people, pid, patch)
     # a login must not take away its own way in; this machine (no email) stays the owner whatever the team says
-    if who.email and not any(_email(e["email"]) == who.email and e.get("role") == "owner" for e in people.values()):
+    if who.owner and who.email and not any(
+            _email(e["email"]) == who.email and e.get("role") == "owner" for e in people.values()):
         raise _Refused(400, "that would take away your own owner access: ask another owner")
     return people
+
+
+PM_LIMIT = "as a project's PM you can only set the reviewers and viewers of that project"
+
+
+def _pm_only(who, entry, patch):
+    """Refuse a PM's change unless every project in it is one they manage and it moves nobody into or out of PM."""
+    changes, held = patch.get("projects"), entry.get("projects", {})
+    if not isinstance(changes, dict) or not changes or any(
+            k not in who.pm or v not in ("reviewer", "viewer", "none") or held.get(k) == "pm" for k, v in changes.items()):
+        raise _Refused(403, PM_LIMIT)
 
 
 def _new_id(name, people):

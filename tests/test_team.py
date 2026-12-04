@@ -122,7 +122,8 @@ class RouteTest(Base):
     def test_only_these_routes_are_not_owner_only(self):
         """Opening a route to anyone but the owner is a decision: it has to show up here."""
         self.assertEqual({r: rule for r, rule in team.RULES.items() if rule != team.OWNER_ONLY},
-                         {"/api/answers": team.PROJECT_ASK, "/api/alerts": team.ALERT, team.MACHINE_ROUTE: team.MACHINE})
+                         {"/api/answers": team.PROJECT_ASK, "/api/alerts": team.ALERT, "/api/team": team.PROJECT_TEAM,
+                          team.MACHINE_ROUTE: team.MACHINE})
 
     def test_no_other_write_verb(self):
         self.assertEqual(sorted(n for n in vars(serve.Handler) if n.startswith("do_")), ["do_GET", "do_POST"])
@@ -154,7 +155,7 @@ class RouteTest(Base):
         with self.recorded() as calls:
             for email in NOT_OWNERS:
                 for route, rule in team.RULES.items():
-                    if rule == team.MACHINE or (rule == team.PROJECT_ASK and email == "pat@example.com"):
+                    if rule == team.MACHINE or (rule in (team.PROJECT_ASK, team.PROJECT_TEAM) and email == "pat@example.com"):
                         continue
                     code, body = self.as_(email, url(route), {"x": 1})
                     self.assertEqual((code, body.get("refused")), (403, "role"), (email, route))
@@ -412,6 +413,49 @@ class ScreenTest(Base):
             self.refused({"action": "assign", "person": "val", "projects": {"checkout": "pm"}}, 403, "", email)
         self.assertEqual(self.post("/api/team", {"action": "add"}, tunnel(token(aud="aud-m")))[0], 403)
 
+    def test_a_pm_sets_who_reviews_and_views_their_project(self):
+        self.people()
+        for pid, role in (("mo", "reviewer"), ("rae", "viewer"), ("val", "none"), ("olive", "reviewer")):
+            code, out = self.edit({"action": "assign", "person": pid, "projects": {"checkout": role}}, "pat@example.com")
+            self.assertEqual(code, 200, out)
+            self.assertEqual(self.person(pid).get("projects", {}).get("checkout", "none"), role)
+        self.assertEqual(out["me"], {"id": "pat", "email": "pat@example.com", "owner": False, "pm": ["checkout"]})
+        self.assertEqual({p["email"] for p in out["people"]}, {"", "pat@example.com"})
+        self.assertEqual(config.history("team.people")[-1]["by"], "team page (pat)")
+
+    def test_a_pm_changes_nothing_else(self):
+        self.people()
+        assign = lambda pid, projects, **more: {"action": "assign", "person": pid, "projects": projects, **more}
+        for body in (assign("mo", {"checkout": "pm"}), assign("mo", {"checkout": "pm"}, replace={"checkout": "pat"}),
+                     assign("pat", {"checkout": "none"}), assign("pat", {"checkout": "reviewer"}),
+                     assign("mo", {"portal": "reviewer"}), assign("mo", {"checkout": "reviewer", "portal": "reviewer"}),
+                     assign("mo", {"billing": "viewer"}), assign("mo", {"checkout": "owner"}),
+                     assign("mo", {"checkout": ["reviewer"]}), assign("mo", {}), assign("mo", None),
+                     {"action": "add", "email": "new@example.com"}, {"action": "remove", "person": "mo"}):
+            self.refused(body, 403, "reviewers and viewers", "pat@example.com")
+        self.refused(assign("mo", {"checkout": "viewer"}, was={"portal": "pm"}), 409, "changed since", "pat@example.com")
+        for email in ("rae@example.com", "val@example.com", "mo@example.com", "stranger@example.com"):
+            self.refused(assign("mo", {"checkout": "viewer"}), 403, "", email)
+
+    def test_a_pm_role_taken_away_during_a_save_counts(self):
+        self.people()
+        stale = team.person("pat@example.com")  # who the request was before the owner's save landed
+        self.assertEqual(self.edit({"action": "assign", "person": "mo", "projects": {"checkout": "pm"},
+                                    "replace": {"checkout": "pat"}})[0], 200)
+        before = config.get("team")
+        code, out = team.save(stale, self.as_seen({"action": "assign", "person": "val", "projects": {"checkout": "none"}}))
+        self.assertEqual(code, 403, out)
+        self.assertEqual(config.get("team"), before)
+
+    def test_a_pm_is_not_told_what_is_wrong_with_the_config(self):
+        self.people()
+        cfg = store.read("config.json", {})
+        cfg["team"]["people"]["secret-id"] = {"email": "nope"}
+        store.write("config.json", cfg)
+        code, out = self.edit({"action": "assign", "person": "val", "projects": {"checkout": "none"}}, "pat@example.com")
+        self.assertEqual(code, 400, out)
+        self.assertNotIn("secret-id", out["error"])
+
     def test_other_peoples_emails_go_to_owners_only(self):
         self.people()
         emails = lambda v: {p["id"]: p["email"] for p in v["people"]}
@@ -419,19 +463,19 @@ class ScreenTest(Base):
         self.assertEqual(emails(self.view())["pat"], "pat@example.com")  # this machine
         mine = self.view(tunnel(token("pat@example.com")))
         self.assertEqual(emails(mine), {"olive": "", "pat": "pat@example.com", "rae": "", "val": "", "mo": ""})
-        self.assertEqual(mine["me"], {"id": "pat", "email": "pat@example.com", "owner": False})
+        self.assertEqual(mine["me"], {"id": "pat", "email": "pat@example.com", "owner": False, "pm": ["checkout"]})
         other = self.view(tunnel(token("stranger@example.com")))
         self.assertEqual(set(emails(other).values()), {""})
         self.assertNotIn("@example.com", json.dumps({**other, "me": None}))
 
     def test_the_first_person_added_makes_the_caller_an_owner(self):
         self.assertEqual(self.view(tunnel(token("olive@example.com")))["me"],
-                         {"id": "", "email": "olive@example.com", "owner": True})
+                         {"id": "", "email": "olive@example.com", "owner": True, "pm": []})
         code, out = self.edit({"action": "add", "email": " Pat@Example.com ", "name": "Pat", "role": "member"})
         self.assertEqual(code, 200, out)
         self.assertEqual({p["email"]: p["role"] for p in out["people"]},
                          {"olive@example.com": "owner", "pat@example.com": "member"})
-        self.assertEqual(out["me"], {"id": "owner", "email": "olive@example.com", "owner": True})
+        self.assertEqual(out["me"], {"id": "owner", "email": "olive@example.com", "owner": True, "pm": []})
         self.assertEqual(self.edit({"action": "remove", "person": "pat"}, "stranger@example.com")[0], 403)
 
     def test_adding_yourself_first_adds_you_once_as_owner(self):
@@ -494,7 +538,7 @@ class ScreenTest(Base):
         self.assertEqual(self.person("mo")["projects"], {"portal": "reviewer", "billing": "pm"})
         self.assertEqual(self.edit({"action": "assign", "person": "mo", "projects": {"portal": "none", "billing": "none"}})[0], 200)
         self.assertNotIn("projects", self.person("mo"))
-        self.assertEqual(config.history("team.people")[-1]["by"], "team page")
+        self.assertEqual(config.history("team.people")[-1]["by"], "team page (olive)")
 
     def test_one_pm_per_project(self):
         self.people()
@@ -566,7 +610,7 @@ class ScreenScriptTest(unittest.TestCase):
         script = """
 const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
-const ctx=vm.createContext({document:{addEventListener(){}},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
+const ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
   fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return Promise.reject(fail)},ffToast(){},toast(){},render(){},renderPreservingDraft(){}});
 vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign}",ctx);
 const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
@@ -578,6 +622,9 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
   tmAssign("rae",tmChanges(),TM.draft.was);await new Promise(r=>setImmediate(r));out.sent=sent.pop();
   for(const status of [undefined,500,409,404]){el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status});
     await tmSave({action:"assign"},"");out["open after "+status]=el("#teamDrawer").open}
+  TM.proj="a";  // the project drawer holds no draft: it stays open and reloads
+  el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status:409});await tmSave({action:"assign"},"");
+  out.project=el("#teamDrawer").open;
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -587,6 +634,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
         self.assertEqual(out["changes"], {"a": "reviewer", "b": "viewer"})  # against what the drawer opened with
         self.assertEqual(out["sent"]["was"], {"a": "viewer"})
         self.assertEqual([out[f"open after {s}"] for s in ("undefined", 500, 409, 404)], [True, True, False, False])
+        self.assertTrue(out["project"])
 
 
 class ReadTest(Base):
