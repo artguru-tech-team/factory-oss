@@ -514,6 +514,21 @@ class ScreenTest(Base):
         for secret in ("jane", "secret", "joe", "hidden", "corp"):
             self.assertNotIn(secret, json.dumps(seen))
 
+    def test_the_id_of_a_removed_person_is_not_given_again(self):
+        self.people()
+        for email in ("first@example.com", "second@example.com"):
+            self.assertEqual(self.edit({"action": "add", "email": email, "name": "Kim"})[0], 200)
+            if email == "first@example.com":
+                self.assertEqual(self.edit({"action": "remove", "person": "kim"})[0], 200)
+        self.assertEqual(self.person("kim-2")["email"], "second@example.com")
+        self.assertIsNone(self.person("kim"))
+
+    def test_a_caller_whose_address_cannot_be_listed_is_not_skipped(self):
+        who = team.person("jos\u00e9@example.com")
+        code, out = team.save(who, {"action": "add", "email": "sam@example.com", "role": "owner"})
+        self.assertEqual(code, 400, out)
+        self.assertIsNone(config.get("team"))
+
     def test_an_empty_id_shows_nobody_an_address(self):
         config.set_value("team.people", json.dumps({**PEOPLE, "": {"email": "secret@example.com"}}), as_json=True)
         people = team.view(team.person("stranger@example.com"))["people"]
@@ -611,7 +626,7 @@ class ScreenScriptTest(unittest.TestCase):
 const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
 const ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
-  fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return Promise.reject(fail)},ffToast(){},toast(){},render(){},renderPreservingDraft(){}});
+  fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(){},toast(){},render(){},renderPreservingDraft(){}});
 vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign}",ctx);
 const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
 (async()=>{
@@ -621,7 +636,10 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
   out.changes=tmChanges();
   tmAssign("rae",tmChanges(),TM.draft.was);await new Promise(r=>setImmediate(r));out.sent=sent.pop();
   for(const status of [undefined,500,409,404]){el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status});
-    await tmSave({action:"assign"},"");out["open after "+status]=el("#teamDrawer").open}
+    await tmSave({action:"assign",person:"rae"},"");out["open after "+status]=el("#teamDrawer").open}
+  fail=new Error("no");const one={action:"assign",person:"rae",n:1};
+  const first=tmSave(one,"");tmSave({...one},"");out.sameTwice=TM.skipped;tmSave({...one,n:2},"");out.otherWhileBusy=TM.skipped;await first;
+  el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status:409});await tmSave({action:"assign",person:"mo"},"");out.anotherDrawer=el("#teamDrawer").open;
   TM.proj="a";  // the project drawer holds no draft: it stays open and reloads
   el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status:409});await tmSave({action:"assign"},"");
   out.project=el("#teamDrawer").open;
@@ -635,6 +653,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
         self.assertEqual(out["sent"]["was"], {"a": "viewer"})
         self.assertEqual([out[f"open after {s}"] for s in ("undefined", 500, 409, 404)], [True, True, False, False])
         self.assertTrue(out["project"])
+        self.assertEqual((out["sameTwice"], out["otherWhileBusy"]), (False, True))  # a double click is one change
+        self.assertTrue(out["anotherDrawer"])  # a late reply about someone else leaves this drawer alone
 
 
 class ReadTest(Base):

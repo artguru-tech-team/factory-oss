@@ -114,9 +114,11 @@ def person(email):
         people = parse(config.get("team"))[0]
     except store.FactoryError:
         return NOBODY
-    email = _email(email)
+    raw, email = email, _email(email)
     if people is None:
-        return OWNER._replace(email=email)  # the email: whoever adds the first person is added too
+        # the email: whoever adds the first person is added too. One _email() refuses is kept, so that save is
+        # refused rather than leaving its own login off the new team
+        return OWNER._replace(email=email or str(raw or "").strip().lower())
     found = [p for p in people if email and p["email"] == email]
     # an owner entry wins; any other duplicate is a guess about who this is, so it grants nothing
     hit = next((p for p in found if p["role"] == "owner"), found[0] if len(found) == 1 else None)
@@ -279,10 +281,14 @@ def _pm_only(who, entry, patch):
 
 
 def _new_id(name, people):
-    """An id for a new entry, from the name only: every login reads ids and names, only owners read addresses."""
+    """An id for a new entry, from the name only: every login reads ids and names, only owners read addresses.
+    A removed person's id is not given again, so an old page cannot take the new entry for the removed one."""
     base = store.slug(name or "person")
+    used = set(people)
+    for change in config.history("team.people"):  # ponytail: 200 changes are kept, plenty for a page left open
+        used |= set(change.get("old") or ()) | set(change.get("new") or ())
     n, pid = 1, base
-    while pid in people:
+    while pid in used:
         n += 1
         pid = f"{base}-{n}"
     return pid

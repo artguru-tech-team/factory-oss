@@ -11342,7 +11342,7 @@ const tmPermsHtml=()=>`<div class="box" style="margin-top:14px"><h2>What each ro
 function viewTeam(sec){
   if(!TM.data)return TM.err?`<div class="banner stop"><span><b style="color:var(--paper)">The team did not load.</b> ${esc(TM.err)}</span>${tmBtn("data-tm-retry","Retry","Load the team again.")}</div>`:`<p class="status">Loading the team…</p>`;
   const d=TM.data,edit=tmCanEdit(),n=d.people.length;
-  const body=!n?`<div class="ff-empty" style="margin-top:12px"><div class="big">No team yet</div><div>${d.me.owner?`Today whoever passes the login is the owner. Adding the first person turns roles on: ${d.me.email?`you (${esc(d.me.email)}) stay an owner`:"the first person you add must be an owner"}, and every other login becomes read-only.`:"Nobody on this team can be shown."}</div></div>`
+  const body=!n?`<div class="ff-empty" style="margin-top:12px"><div class="big">${d.configured?"No person to show":"No team yet"}</div><div>${d.configured?"Roles are on, but no entry in the team config could be read.":`Today whoever passes the login is the owner. Adding the first person turns roles on: ${d.me.email?`you (${esc(d.me.email)}) stay an owner`:"the first person you add must be an owner"}, and every other login becomes read-only.`}</div></div>`
     :`<div class="panel" style="padding:0;overflow:hidden;margin-top:12px;min-width:0"><div class="panel-h"><h2>${sec==="matrix"?"Assignment matrix":"People and projects"} <span class="ct">${n}</span></h2></div>${sec==="matrix"?tmMatrixHtml(edit):tmListHtml(edit)}</div>`;
   return `<p class="status"><b>Team.</b> ${d.configured?`${n} ${n===1?"person":"people"}.`:"One owner: whoever passes the login."} Each person holds one role per project, and a project has one PM.</p>
    ${d.problems.length?`<div class="banner stop"><span><b style="color:var(--paper)">This screen cannot save until the team config is fixed:</b> ${esc(d.problems.join("; "))}</span></div>`:""}
@@ -11352,16 +11352,20 @@ function viewTeam(sec){
 }
 /* every change goes through here: the server checks it and returns the new team */
 function tmSave(body,done){
-  if(TM.busy){TM.skipped=true;ffToast("Still saving the last change: try again.",false,true);render();return Promise.resolve(false)}
-  TM.busy=true;TM.skipped=false;
+  const key=JSON.stringify(body),mine=()=>!TM.proj&&TM.draft?.pid===body.person; // only the drawer this came from closes with it
+  if(TM.busy){
+    if(TM.busy!==key){TM.skipped=true;ffToast("Still saving the last change: try again.",false,true);render()} // the same change twice (a double click) is one
+    return Promise.resolve(false);
+  }
+  TM.busy=key;TM.skipped=false;
   return ffPostJson("api/team",body)
-    .then(b=>{TM.busy=false;TM.data=b;$("#tmDlg").close();if(!TM.proj)$("#teamDrawer").close();render();
-      if(!TM.proj&&body.person&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-assign="${CSS.escape(body.person)}"]`)?.focus(); // the drawer's opener was redrawn
+    .then(b=>{TM.busy=false;TM.data=b;$("#tmDlg").close();if(mine())$("#teamDrawer").close();render();
+      if(mine()&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-assign="${CSS.escape(body.person)}"]`)?.focus(); // the drawer's opener was redrawn
       if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else toast(done);
       return true})
     .catch(e=>{TM.busy=false;$("#tmDlg").close();
       if(body.action==="add")TM.formErr=e.message;
-      else if(e.status===409||e.status===404){if(!TM.proj)$("#teamDrawer").close();teamLoad()} // what was shown is out of date
+      else if(e.status===409||e.status===404){if(mine())$("#teamDrawer").close();teamLoad()} // what was shown is out of date
       ffToast("Not saved: "+e.message,false,true);render();return false});
 }
 function tmDialog(title,html,okLabel,danger,onOk){
