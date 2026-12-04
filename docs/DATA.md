@@ -196,6 +196,8 @@ Estimated cost is calculated from a per-model pricing table in USD (`factory/tok
 
 `POST /api/machines/<id>/agents` accepts JSON `{"agents": [...rows...], "sentAt": <iso>}` from extra machines, validates `X-Factory-Machine-Token` against the stored hash, validates up to 300 rows keeping known agent keys cut to 500 characters, sets `canReceive: false` and `machine: <id>`, updates `lastPushAt` with the server timestamp, and returns `{"ok": true, "accepted": N}`.
 
+`GET /api/team` (Settings > Team; not in `DATA`, so a change shows at once) returns `{configured, problems, me: {id, email, owner}, people: [{id, name, email, role, projects: {"<project>": "pm"|"reviewer"|"viewer"}}]}`. For a caller who is not an owner, other people's `email` is `""` and `problems` is empty. `POST /api/team` (owner only) takes `{action: "add", email, name?, role?}`, `{action: "assign", person, projects: {"<project>": "pm"|"reviewer"|"viewer"|"none"}, replace?: {"<project>": "<current PM id>"}, keep_reviewer?}` or `{action: "remove", person, takeover?: {"<project>": "<person id>" or ""}}`. It answers 200 with the new view, 400 for a refused change, 404 for an unknown person, and 409 `{error, conflicts: [{project, person}]}` when a PM would be replaced and `replace` does not name them. Writes go to config `team.people` and its history.
+
 `GET /api/office` serves `site/office.json` merged dynamically with the latest `machines` online status and remote agent rows from `machines.json`, plus live `inbox` items and `answers`.
 `officeInstalled` in `DATA` is a boolean indicating whether `site/office.html` is installed, enabling the Office button.
 

@@ -192,6 +192,8 @@ Only the owner decides on money, production, merges and customer email: an urgen
 
 The server identifies the caller by the `email` claim of the Cloudflare Access JWT in `Cf-Access-Jwt-Assertion`, after checking its signature, issuer and audience. It reads no other identity header. A request from this machine with `?k=` is the owner, so the CLI, agents, cron jobs and a broken team config are unaffected. Every POST route is listed in `RULES` (`factory/team.py`), and a route without a rule is refused for everyone.
 
+**Team screen.** Settings > Team edits the same config from the dashboard: add a person, give each one role per project (by person or in a matrix), replace a PM after a confirmation, and remove someone while handing their projects to somebody else. Only an owner can save. Adding the first person turns roles on and makes the caller an owner. The screen sends no email and creates no login: grant access where your logins are managed. It never takes away the caller's own owner access, and it refuses to save while the team config has problems. Other people's email addresses are sent to owners only.
+
 ## Commands
 
 Every command prints JSON with `--json` and exits non-zero with a one-line error otherwise.

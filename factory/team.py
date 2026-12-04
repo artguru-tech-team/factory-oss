@@ -11,7 +11,10 @@ header. A request from this machine with the ?k= key is the owner (the CLI, agen
 bad team config cannot lock the owner out.
 
 RULES names every POST route of serve.py. A route with no rule there is refused for everyone.
+
+view() and save() are the Team screen: GET and POST /api/team.
 """
+import copy
 from typing import NamedTuple
 
 from . import config, store
@@ -111,9 +114,9 @@ def person(email):
         people = parse(config.get("team"))[0]
     except store.FactoryError:
         return NOBODY
-    if people is None:
-        return OWNER
     email = _email(email)
+    if people is None:
+        return OWNER._replace(email=email)  # the email: whoever adds the first person is added too
     found = [p for p in people if email and p["email"] == email]
     # an owner entry wins; any other duplicate is a guess about who this is, so it grants nothing
     hit = next((p for p in found if p["role"] == "owner"), found[0] if len(found) == 1 else None)
@@ -154,6 +157,7 @@ RULES = {
     "/api/roadmap": OWNER_ONLY,
     "/api/supervisor": OWNER_ONLY,
     "/api/support-outputs": OWNER_ONLY,
+    "/api/team": OWNER_ONLY,
     MACHINE_ROUTE: MACHINE,
 }
 
@@ -192,3 +196,141 @@ def answer_refusal(who, item, prior):
     if prior and not prior.get("by"):
         return f"the owner already answered {item.get('id')}"
     return None
+
+
+MAX_NAME = 80
+
+
+def view(who):
+    """What the Team screen shows `who`. Other people's emails, and what is wrong with the config, go to owners."""
+    people, problems = parse(config.get("team"))
+    if who.email:  # this change may have just put the caller on the team
+        who = person(who.email)
+    return {"configured": people is not None, "problems": problems if who.owner else [],
+            "me": {"id": who.id, "email": who.email, "owner": who.owner},
+            "people": [{**p, "email": p["email"] if who.owner or p["id"] == who.id else ""} for p in people or []]}
+
+
+class _Refused(Exception):
+    def __init__(self, status, error, **extra):
+        super().__init__(error)
+        self.status, self.body = status, {"error": error, **extra}
+
+
+def save(who, patch):
+    """One change from the Team screen: (status, body). RULES lets only an owner get here."""
+    if not isinstance(patch, dict) or patch.get("action") not in ("add", "assign", "remove"):
+        return 400, {"error": "action must be add, assign or remove"}
+    try:
+        config.update("team.people", lambda current: _changed(who, current, patch), by="team page")
+        return 200, view(who)
+    except _Refused as e:
+        return e.status, e.body
+    except store.FactoryError as e:  # check() refused the result
+        return 400, {"error": str(e)}
+
+
+def _changed(who, current, patch):
+    """team.people after one change. Runs inside the config lock; raising leaves the config as it was."""
+    team = config.get("team")
+    if problems := parse(team)[1]:  # rewriting a broken map could drop what someone meant to keep
+        raise _Refused(400, "fix the team config first: " + "; ".join(problems))
+    people = copy.deepcopy(current or {})
+    action = patch["action"]
+    if action == "add":
+        _add(who, people, patch, first=team is None)
+    elif team is None:
+        raise _Refused(404, "no people are configured yet")
+    else:
+        pid = patch.get("person")
+        if not isinstance(pid, str) or pid not in people:
+            raise _Refused(404, "no person with that id (reload the page)")
+        (_assign if action == "assign" else _remove)(people, pid, patch)
+    # a login must not take away its own way in; this machine (no email) stays the owner whatever the team says
+    if who.email and not any(_email(e["email"]) == who.email and e.get("role") == "owner" for e in people.values()):
+        raise _Refused(400, "that would take away your own owner access: ask another owner")
+    return people
+
+
+def _new_id(email, people):
+    base = store.slug(email.partition("@")[0])
+    n, pid = 1, base
+    while pid in people:
+        n += 1
+        pid = f"{base}-{n}"
+    return pid
+
+
+def _add(who, people, patch, first):
+    email, role, name = _email(patch.get("email")), patch.get("role", "member"), patch.get("name", "")
+    if not email:
+        raise _Refused(400, "give an email address (ASCII)")
+    if role not in ORG_ROLES:
+        raise _Refused(400, f"role must be one of {', '.join(ORG_ROLES)}")
+    if not isinstance(name, str) or len(name.strip()) > MAX_NAME or not name.strip().isprintable():
+        raise _Refused(400, f"name must be one line of at most {MAX_NAME} characters")
+    if any(_email(e["email"]) == email for e in people.values()):
+        raise _Refused(400, "that email is already on the team")
+    if first and who.email:  # without this the first save would lock out whoever made it
+        if email == who.email:
+            role = "owner"
+        else:
+            people[_new_id(who.email, people)] = {"email": who.email, "role": "owner"}
+    name = name.strip()
+    people[_new_id(email, people)] = {"email": email, "role": role, **({"name": name} if name else {})}
+
+
+def _set_role(entry, project, role):
+    projects = entry.get("projects", {})
+    if role == "none":
+        projects.pop(project, None)
+    else:
+        projects[project] = role
+    if projects:
+        entry["projects"] = projects
+    else:
+        entry.pop("projects", None)
+
+
+def _assign(people, pid, patch):
+    """Set one person's role on some projects. Taking a project from its PM needs `replace` to name that PM, so a
+    page that saw someone else there cannot do it unseen."""
+    changes, replace = patch.get("projects"), patch.get("replace", {})
+    if not isinstance(changes, dict) or not changes:
+        raise _Refused(400, "projects must map a project id to a role")
+    if not isinstance(replace, dict):
+        raise _Refused(400, "replace must map a project id to its current PM")
+    known = {p["id"] for p in store.projects()} | set(people[pid].get("projects", {}))
+    conflicts = []
+    for project, role in changes.items():
+        if project not in known:
+            raise _Refused(400, f"no project {project!r}")
+        if role not in PROJECT_ROLES and role != "none":
+            raise _Refused(400, f"role must be one of {', '.join(PROJECT_ROLES)}, none")
+        if role == "pm":
+            for other, entry in people.items():
+                if other == pid or entry.get("projects", {}).get(project) != "pm":
+                    continue
+                if replace.get(project) != other:
+                    conflicts.append({"project": project, "person": other})
+                _set_role(entry, project, "reviewer" if patch.get("keep_reviewer") is True else "none")
+        _set_role(people[pid], project, role)
+    if conflicts:
+        raise _Refused(409, "a project already has a PM: confirm who replaces whom", conflicts=conflicts)
+
+
+def _remove(people, pid, patch):
+    """Drop a person. takeover {project: person id, or "" for nobody} names who gets the projects they managed;
+    a project with no PM falls to the owner."""
+    takeover = patch.get("takeover", {})
+    if not isinstance(takeover, dict):
+        raise _Refused(400, "takeover must map a project id to a person id")
+    managed = people.pop(pid).get("projects", {})
+    for project, heir in takeover.items():
+        if managed.get(project) != "pm":
+            raise _Refused(400, f"that person is not the PM of {project!r}")
+        if heir == "":
+            continue
+        if not isinstance(heir, str) or heir not in people:
+            raise _Refused(400, "takeover must name someone who stays on the team")
+        _set_role(people[heir], project, "pm")

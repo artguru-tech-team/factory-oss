@@ -369,6 +369,156 @@ class AnswerTest(Base):
             self.assertEqual(len(store.inbox()["items"]), before)
 
 
+class ScreenTest(Base):
+    """GET and POST /api/team: what the Team screen reads and changes."""
+
+    def setUp(self):
+        super().setUp()
+        for pid in ("billing", "checkout", "portal"):
+            store.save_project({"id": pid, "product": "acme", "name": pid.title(), "kind": "build", "phases": []})
+
+    def view(self, headers=None):
+        url_ = self.base + "/api/team" + ("" if headers else "?k=" + self.key)
+        with urllib.request.urlopen(urllib.request.Request(url_, headers=headers or {}), timeout=5) as resp:
+            return json.loads(resp.read())
+
+    def edit(self, body, email="olive@example.com"):
+        return self.as_(email, "/api/team", body)
+
+    def person(self, pid):
+        return config.get("team.people").get(pid)
+
+    def refused(self, body, code, why, email="olive@example.com"):
+        before = config.get("team")
+        got, out = self.edit(body, email)
+        self.assertEqual(got, code, out)
+        self.assertIn(why, out["error"])
+        self.assertEqual(config.get("team"), before)
+        return out
+
+    def test_only_an_owner_changes_the_team(self):
+        self.people()
+        for email in NOT_OWNERS:
+            self.refused({"action": "assign", "person": "val", "projects": {"checkout": "pm"}}, 403, "", email)
+        self.assertEqual(self.post("/api/team", {"action": "add"}, tunnel(token(aud="aud-m")))[0], 403)
+
+    def test_other_peoples_emails_go_to_owners_only(self):
+        self.people()
+        emails = lambda v: {p["id"]: p["email"] for p in v["people"]}
+        self.assertEqual(emails(self.view(tunnel(token("olive@example.com"))))["pat"], "pat@example.com")
+        self.assertEqual(emails(self.view())["pat"], "pat@example.com")  # this machine
+        mine = self.view(tunnel(token("pat@example.com")))
+        self.assertEqual(emails(mine), {"olive": "", "pat": "pat@example.com", "rae": "", "val": "", "mo": ""})
+        self.assertEqual(mine["me"], {"id": "pat", "email": "pat@example.com", "owner": False})
+        other = self.view(tunnel(token("stranger@example.com")))
+        self.assertEqual(set(emails(other).values()), {""})
+        self.assertNotIn("@example.com", json.dumps({**other, "me": None}))
+
+    def test_the_first_person_added_makes_the_caller_an_owner(self):
+        self.assertEqual(self.view(tunnel(token("olive@example.com")))["me"],
+                         {"id": "", "email": "olive@example.com", "owner": True})
+        code, out = self.edit({"action": "add", "email": " Pat@Example.com ", "name": "Pat", "role": "member"})
+        self.assertEqual(code, 200, out)
+        self.assertEqual({p["email"]: p["role"] for p in out["people"]},
+                         {"olive@example.com": "owner", "pat@example.com": "member"})
+        self.assertEqual(out["me"], {"id": "olive", "email": "olive@example.com", "owner": True})
+        self.assertEqual(self.edit({"action": "remove", "person": "pat"}, "stranger@example.com")[0], 403)
+
+    def test_adding_yourself_first_adds_you_once_as_owner(self):
+        code, out = self.edit({"action": "add", "email": "olive@example.com", "role": "member"})
+        self.assertEqual(code, 200, out)
+        self.assertEqual([(p["email"], p["role"]) for p in out["people"]], [("olive@example.com", "owner")])
+
+    def test_from_this_machine_the_first_person_must_be_an_owner(self):
+        add = {"action": "add", "email": "pat@example.com", "role": "member"}
+        code, out = self.local("/api/team", add)
+        self.assertEqual(code, 400, out)
+        self.assertIn("needs at least one person", out["error"])
+        self.assertIsNone(config.get("team"))
+        self.assertEqual(self.local("/api/team", {**add, "role": "owner"})[0], 200)
+
+    def test_add(self):
+        self.people()
+        code, out = self.edit({"action": "add", "email": "pat@other.example.com", "role": "owner"})
+        self.assertEqual(code, 200, out)
+        self.assertEqual(self.person("pat-2"), {"email": "pat@other.example.com", "role": "owner"})
+        for body, why in (({"email": "PAT@example.com"}, "already on the team"),
+                          ({"email": "\u212aim@example.com"}, "email address"),  # KELVIN SIGN
+                          ({"email": "nope"}, "email address"),
+                          ({"email": "new@example.com", "role": "admin"}, "role must be"),
+                          ({"email": "new@example.com", "name": "x" * 81}, "name"),
+                          ({"email": "new@example.com", "name": 7}, "name")):
+            self.refused({"action": "add", **body}, 400, why)
+
+    def test_assign_sets_and_clears_roles(self):
+        self.people()
+        code, out = self.edit({"action": "assign", "person": "mo", "projects": {"portal": "reviewer", "billing": "pm"}})
+        self.assertEqual(code, 200, out)
+        self.assertEqual(self.person("mo")["projects"], {"portal": "reviewer", "billing": "pm"})
+        self.assertEqual(self.edit({"action": "assign", "person": "mo", "projects": {"portal": "none", "billing": "none"}})[0], 200)
+        self.assertNotIn("projects", self.person("mo"))
+        self.assertEqual(config.history("team.people")[-1]["by"], "team page")
+
+    def test_one_pm_per_project(self):
+        self.people()
+        take = {"action": "assign", "person": "rae", "projects": {"checkout": "pm", "billing": "pm"}}
+        for replace in ({}, {"checkout": "val"}):  # not confirmed, or confirmed against someone who is not the PM
+            out = self.refused({**take, "replace": replace}, 409, "already has a PM")
+            self.assertEqual(out["conflicts"], [{"project": "checkout", "person": "pat"}])
+        self.assertEqual(self.edit({**take, "replace": {"checkout": "pat"}})[0], 200)
+        self.assertEqual(self.person("pat")["projects"], {"portal": "viewer"})
+        self.assertEqual(self.person("rae")["projects"], {"checkout": "pm", "billing": "pm"})
+        back = {"action": "assign", "person": "pat", "projects": {"checkout": "pm"}, "replace": {"checkout": "rae"},
+                "keep_reviewer": True}
+        self.assertEqual(self.edit(back)[0], 200)
+        self.assertEqual(self.person("rae")["projects"], {"checkout": "reviewer", "billing": "pm"})
+        self.assertEqual(team.person("pat@example.com").pm, frozenset({"checkout"}))
+
+    def test_bad_assignments_save_nothing(self):
+        self.people()
+        for body, code, why in (({"person": "nobody", "projects": {"checkout": "pm"}}, 404, "no person"),
+                                ({"person": "mo", "projects": {}}, 400, "projects"),
+                                ({"person": "mo", "projects": ["checkout"]}, 400, "projects"),
+                                ({"person": "mo", "projects": {"portal": "reviewer", "nope": "pm"}}, 400, "no project"),
+                                ({"person": "mo", "projects": {"portal": "boss"}}, 400, "role"),
+                                ({"person": "mo", "projects": {"checkout": "pm"}, "replace": "pat"}, 400, "replace")):
+            self.refused({"action": "assign", **body}, code, why)
+        for body in ({"action": "promote"}, [1], {"action": "assign", "person": ["mo"], "projects": {"portal": "viewer"}}):
+            self.assertIn(self.edit(body)[0], (400, 404), body)
+
+    def test_a_role_on_a_project_that_is_gone_can_still_be_cleared(self):
+        self.people({**PEOPLE, "mo": {"email": "mo@example.com", "projects": {"retired": "viewer"}}})
+        self.assertEqual(self.edit({"action": "assign", "person": "mo", "projects": {"retired": "none"}})[0], 200)
+
+    def test_remove_hands_a_pm_project_to_someone(self):
+        self.people()
+        for takeover, why in (({"portal": "rae"}, "not the PM"), ({"checkout": "pat"}, "who stays"),
+                              ({"checkout": "nobody"}, "who stays"), ("rae", "takeover")):
+            self.refused({"action": "remove", "person": "pat", "takeover": takeover}, 400, why)
+        code, out = self.edit({"action": "remove", "person": "pat", "takeover": {"checkout": "rae"}})
+        self.assertEqual(code, 200, out)
+        self.assertIsNone(self.person("pat"))
+        self.assertEqual(self.person("rae")["projects"], {"checkout": "pm"})
+        self.assertEqual(self.edit({"action": "remove", "person": "rae", "takeover": {"checkout": ""}})[0], 200)
+        self.assertEqual(config.get("team.people.val.projects"), {"checkout": "viewer"})  # no PM is left: the owner covers
+
+    def test_nobody_removes_the_last_owner_or_their_own_access(self):
+        self.people()
+        self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
+        self.assertEqual(self.local("/api/team", {"action": "remove", "person": "olive"})[0], 400)
+        self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "role": "owner"})[0], 200)
+        self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
+        self.assertEqual(self.edit({"action": "remove", "person": "olive"}, "kim@example.com")[0], 200)
+
+    def test_a_broken_team_is_not_rewritten(self):
+        broken = {**PEOPLE, "bad": {"email": "nope"}}
+        store.write("config.json", {**config.load(), "team": {"people": broken}})
+        shown = self.view(tunnel(token("olive@example.com")))
+        self.assertIn("team.people.bad.email", shown["problems"][0])
+        self.assertEqual(self.view(tunnel(token("pat@example.com")))["problems"], [])
+        self.refused({"action": "remove", "person": "mo"}, 400, "fix the team config first")
+
+
 class ReadTest(Base):
     def test_reading_the_pm_page_never_stores_a_snapshot(self):
         self.people()
