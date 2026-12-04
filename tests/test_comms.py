@@ -892,16 +892,17 @@ class CommsRegressionTest(unittest.TestCase):
         refused("shipped from acme/old, not acme/new")
         journal(repo=None)
 
-        def job(status):
+        def jobs(**found):
             with store.lock():
                 c = comms.comms()
-                c["jobs"]["f-app-10"] = {"product": "app", "kind": "feature", "status": status,
-                                         "prs": [{"n": 10, "url": "https://github.com/acme/old/pull/10"}]}
+                c["jobs"] = found
                 comms.save_comms(c)
         gh("acme/new")
-        job("ready")
-        refused("skip f-app-10 first")
-        job("skipped")
+        wrong = [{"n": 10, "url": "https://github.com/acme/old/pull/10"}]
+        for job in ({"status": "ready", "prs": wrong}, {"status": "sent", "prs": [], "recap": wrong}):
+            jobs(j1={"product": "app", "kind": "digest", **job})
+            refused(r"made from the wrong PR \(j1\)")
+        jobs(j1={"product": "app", "kind": "digest", "status": "sent", "prs": [{"n": 10, "url": "https://github.com/acme/new/pull/10"}]})
 
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["comms", "changelog", "app", "--at", at, "--repo", "acme/new"]), 0)

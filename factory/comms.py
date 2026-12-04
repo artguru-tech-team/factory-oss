@@ -450,10 +450,11 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
             latest_stored = c_data.get("changelogs", {}).get(f"{product}@{entry_at}")
             if latest_stored:
                 wrong = {it.get("url") for it in latest_stored.get("items", []) if it.get("url") and not keeps_copy(it)}
-                held = [jid for jid, j in c_data.get("jobs", {}).items() if j.get("product") == product and j.get("status") not in DONE
+                # ponytail: refused, sent or not. A job keeps its own copy of the PR, and the next digest reads it.
+                held = [jid for jid, j in c_data.get("jobs", {}).items() if wrong and j.get("product") == product
                         and any(isinstance(p, dict) and p.get("url") in wrong for p in j.get("prs", []) + j.get("recap", []))]
                 if held:
-                    raise CommsValidationError(f"unsent comms still announce the wrong PR: skip {', '.join(held)} first")
+                    raise CommsValidationError(f"cannot repair {product}@{entry_at}: comms were made from the wrong PR ({', '.join(held)})")
                 for it in latest_stored.get("items", []):
                     if it.get("n") is not None and it.get("copy") and keeps_copy(it):
                         for target_it in items:
