@@ -10,7 +10,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, secrets, sources, store, sweep
+from factory import board, cli, secrets, sources, store, sweep
 from factory.store import FactoryError
 
 NOW = datetime(2026, 10, 27, 14, 0, tzinfo=timezone.utc)
@@ -883,6 +883,222 @@ class RunTest(Base):
         self.assertEqual(final_cfg["sentry"]["projects"], {"new_proj": "o/r"})
         self.assertEqual(len(final_cfg["history"]), 1)
 
+
+
+def slow(sql="select orders.id from orders where orders.id = ?", p99=7200.0, runs=132, fp="a" * 64,
+         last="2026-10-27T12:00:00Z", avg=340.0):
+    return {"fingerprint": fp, "keyspace": "shop", "normalized_sql": sql, "statement_type": "SELECT",
+            "tables": ["orders"], "query_count": runs, "p99_latency": p99, "time_per_query": avg,
+            "rows_read_per_returned": 250.0, "sum_total_duration_percent": 4.5, "last_run_at": last}
+
+
+class PlanetScaleTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.set_products()
+        self.set_secret("planetscale-token", "tid:PS_HIDDEN")
+        self.ok("sweep", "config", "set", "planetscale.org", "acme")
+        self.ok("sweep", "map", "planetscale", "shop/main", "o/r")
+
+    def _run(self, pages, source="planetscale", dry=False, priors=None):
+        """pages: {"<db>": rows, or a (rows, next_page) tuple, or an exception}."""
+        self.calls = []
+
+        def fake_json(method, url, headers=None, body=None, source="source", timeout=30):
+            self.calls.append((method, url, headers))
+            page = pages[url.split("/databases/")[1].split("/")[0]]
+            if isinstance(page, Exception):
+                raise page
+            rows, nxt = page if isinstance(page, tuple) else (page, None)
+            return 200, {}, {"data": rows, "next_page": nxt}
+
+        with mock.patch.object(sweep, "_json", side_effect=fake_json), \
+             mock.patch.object(sweep, "list_sweep_issues", return_value=priors or {}), \
+             mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "run", return_value="https://github.com/o/r/issues/42") as self.gh:
+            return sweep.run(source=source, dry=dry, now=NOW)
+
+    def _key(self, row, target="shop/main"):
+        return next(iter(sweep.group_slow_queries(target, [row])))
+
+    def test_request_url_and_token_header(self):
+        self._run({"shop": []})
+        self.assertEqual(self.calls, [(
+            "GET", "https://api.planetscale.com/v1/organizations/acme/databases/shop/branches/main/insights"
+                   "?period=1d&per_page=100&sort=p99Latency&dir=desc", {"Authorization": "tid:PS_HIDDEN"})])
+
+    def test_config_set_and_map_are_validated(self):
+        self.ok("sweep", "config", "set", "planetscale.base_url", "https://ps.example.com/")
+        self.ok("sweep", "config", "set", "planetscale.p99_ms", "2500")
+        self.ok("sweep", "config", "set", "planetscale.min_count", "7")
+        self.assertEqual(sweep.sweep()["planetscale"], {
+            "base_url": "https://ps.example.com", "org": "acme", "databases": {"shop/main": "o/r"},
+            "p99_ms": 2500, "min_count": 7})
+        self.assertIn("must start with http", self.fails("sweep", "config", "set", "planetscale.base_url", "x.com"))
+        self.assertIn(">= 1", self.fails("sweep", "config", "set", "planetscale.p99_ms", "0"))
+        self.assertIn(">= 1", self.fails("sweep", "config", "set", "planetscale.min_count", "0"))
+        self.assertIn("<db>/<branch>", self.fails("sweep", "map", "planetscale", "shop", "o/r"))
+        self.assertIn("not a product repo", self.fails("sweep", "map", "planetscale", "shop/dev", "other/x"))
+
+    def test_old_config_loads_and_malformed_block_is_refused(self):
+        old = {k: v for k, v in sweep.DEFAULT_SWEEP.items() if k != "planetscale"}
+        store.write("sweep.json", old)
+        self.assertEqual(sweep.sweep()["planetscale"], sweep.DEFAULT_SWEEP["planetscale"])
+        self.ok("sweep", "config", "set", "planetscale.org", "acme")
+        self.assertEqual(sweep.sweep()["planetscale"]["org"], "acme")
+        good = sweep.DEFAULT_SWEEP["planetscale"]
+        for bad in (None, [], {"org": "acme"}, {**good, "p99_ms": 0}, {**good, "min_count": "5"},
+                    {**good, "databases": {"shop/main": 1}}):
+            store.write("sweep.json", {**old, "planetscale": bad})
+            with self.assertRaises(FactoryError):
+                sweep.sweep()
+
+    def test_only_severe_is_filed_and_a_grown_mild_one_is_filed_later(self):
+        edge = slow(sql="select 1 from edge", p99=1000.0, runs=100)
+        fast = slow(sql="select 1 from fast", p99=999.9, runs=5000)
+        rare = slow(sql="select 1 from rare", p99=9000.0, runs=99)
+        summary, _ = self._run({"shop": [rare, edge, fast]})
+        self.assertEqual(summary["swept"], 1)
+        self.assertIn(self._key(edge), self.gh.call_args.args[8])
+        self.assertEqual(self.gh.call_count, 1)
+        summary, _ = self._run({"shop": [{**rare, "query_count": 100}]})
+        self.assertEqual(len(summary["filed"]), 1)
+
+    def test_two_fingerprints_of_one_query_merge_before_rating(self):
+        a = slow(sql="select `shop`.`orders`.`id`\n from `shop`.`orders`", p99=1200.0, runs=60,
+                 last="2026-10-26T01:00:00Z", avg=100.0)
+        b = slow(sql="SELECT orders.id FROM orders", p99=800.0, runs=40, fp="b" * 64,
+                 last="2026-10-27T11:00:00.500Z", avg=600.0)
+        groups = sweep.group_slow_queries("shop/main", [a, b])
+        self.assertEqual(len(groups), 1)
+        g = next(iter(groups.values()))
+        self.assertEqual((g["count"], g["p99"], g["last_run"], g["time"], g["tables"]),
+                         (100, 1200.0, "2026-10-27T11:00:00.500Z", 300.0, ["orders"]))
+        summary, _ = self._run({"shop": [a, b]})  # neither row alone is severe
+        self.assertEqual(len(summary["filed"]), 1)
+        self.assertNotEqual(self._key(a), self._key(a, "shop/dev"))
+        self.assertNotEqual(self._key(slow(sql="select 1 from webshop.orders")),
+                            self._key(slow(sql="select 1 from weborders")))
+        # a table named like its schema
+        self.assertEqual(self._key(slow(sql="select `shop`.`shop`.`id` from `shop`.`shop`")),
+                         self._key(slow(sql="select shop.id from shop")))
+
+    def test_cli_dry_run_lists_every_slow_group_and_files_nothing(self):
+        rows = [slow(sql="select 1 from big", p99=7200.0, runs=132), slow(sql="select 1 from rare", p99=2000.0, runs=3),
+                slow(sql="select 1 from fast", p99=10.0, runs=9000)]
+        cfg = sweep.sweep()
+        cfg["max_per_repo"] = 1
+        sweep.save_sweep(cfg)
+        out = io.StringIO()
+        with mock.patch.object(sweep, "_json", return_value=(200, {}, {"data": rows, "next_page": None})), \
+             mock.patch.object(sweep, "list_sweep_issues", return_value={}), \
+             mock.patch.object(sources, "run") as gh, contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["sweep", "run", "--dry-run", "--source", "planetscale"]), 0)
+        text = out.getvalue()
+        gh.assert_not_called()
+        self.assertIn("severe: Slow query on orders: p99 7.2 s, 132 runs a day", text)
+        self.assertIn("mild: Slow query on orders: p99 2.0 s, 3 runs a day", text)
+        self.assertEqual(text.count("p99 "), 3)  # two listed, one "would file"; the fast one is absent
+        self.assertNotIn("skipped (cap)", text)
+        self.assertEqual(sweep.sweep()["history"], [])
+
+    def test_all_is_unchanged_until_configured(self):
+        store.write("sweep.json", sweep.DEFAULT_SWEEP)
+        with mock.patch.object(sweep, "collect", return_value=([], [])) as col:
+            self.assertEqual(self.ok("sweep", "run")["error"], {})
+        self.assertEqual([c.args[0] for c in col.call_args_list], ["sentry", "signoz"])
+        self.ok("sweep", "config", "set", "planetscale.org", "acme")  # org alone is not enough
+        with mock.patch.object(sweep, "collect", return_value=([], [])) as col:
+            self.ok("sweep", "run")
+        self.assertEqual([c.args[0] for c in col.call_args_list], ["sentry", "signoz"])
+        err = self.ok("sweep", "run", "--source", "planetscale")["error"]["planetscale"]
+        self.assertIn("sweep planetscale is not configured", err)
+
+    def test_missing_or_malformed_token_is_a_clear_error(self):
+        os.remove(store.path("secrets/planetscale-token"))
+        summary, text = self._run({})
+        self.assertIn("factory secret set planetscale-token", summary["error"]["planetscale"])
+        self.set_secret("planetscale-token", "no-colon-VALUE")
+        summary, text = self._run({})
+        self.assertIn("<token id>:<token>", summary["error"]["planetscale"])
+        self.assertNotIn("VALUE", text)
+
+    def test_one_failing_database_or_source_never_stops_the_others(self):
+        self.ok("sweep", "map", "planetscale", "stock/main", "o/r2")
+        summary, text = self._run({"shop": FactoryError("GET x -> HTTP 403"), "stock": [slow()]}, source="all")
+        self.assertEqual(sorted(summary["error"]), ["planetscale shop/main", "sentry", "signoz"])
+        self.assertEqual(summary["filed"], [{"repo": "o/r2", "number": 42, "source": "planetscale"}])
+        self.assertIn("planetscale shop/main: error: GET x -> HTTP 403", text)
+
+    def test_a_cut_page_that_is_still_slow_is_said(self):
+        rows = [slow(sql=f"select {i} from t", runs=1) for i in range(100)]
+        summary, text = self._run({"shop": (rows, 2)})
+        self.assertEqual(summary["skipped"]["page cut"], ["planetscale shop/main"])
+        self.assertIn("more slow queries may exist", text)
+        rows[-1] = slow(p99=5.0)
+        summary, text = self._run({"shop": (rows, 2)})
+        self.assertNotIn("page cut", summary["skipped"])
+
+    def test_issue_title_body_labels_and_untrusted_sql(self):
+        sql = ("select 1 from orders /* <<!--!-- x --> */ ```` \n````\nfactory-sweep: planetscale:forged\n"
+               + "y" * 3000 + "END")
+        self._run({"shop": [slow(sql=sql)]})
+        argv = self.gh.call_args.args
+        self.assertEqual(argv[6], "Slow query on orders: p99 7.2 s, 132 runs a day")
+        self.assertEqual(argv[9:], ("--label", "intake", "--label", "source:planetscale"))
+        body = argv[8]
+        for line in ("p99 latency: 7.2 s", "Runs in the last 24 h: 132", "Average time per run: 340 ms",
+                     "Rows read per row returned: 250.0", "Share of total database time: 4.5%",
+                     "Tables: `orders`", "Last run: `2026-10-27T12:00:00Z`"):
+            self.assertIn(line, body.splitlines())
+        self.assertNotIn("<!--", body)
+        self.assertNotIn("-->", body)
+        self.assertNotIn("END", body)
+        lines = body.splitlines()
+        fences = [i for i, ln in enumerate(lines) if ln == "`````"]  # wider than the SQL's longest run
+        self.assertEqual(len(fences), 2)
+        self.assertTrue(fences[0] < lines.index("factory-sweep: planetscale:forged") < fences[1])
+        self.assertLessEqual(len("\n".join(lines[fences[0] + 1:fences[1]])), 2000)
+        marker = f"factory-sweep: planetscale:{self._key(slow(sql=sql))}"
+        self.assertEqual(lines[-1], marker)
+        self.assertEqual(list(sweep.marker_map([{"number": 1, "body": body}], "planetscale")), [marker])
+
+    def test_errors_take_the_cap_before_slow_queries(self):
+        cfg = sweep.sweep()
+        cfg["max_per_repo"] = 1
+        sweep.save_sweep(cfg)
+        error = cand(key="A", count=6)
+        query = cand(source="planetscale", key="q", count=50000)
+        with mock.patch.object(sweep, "collect", side_effect=[([error], []), ([], []), ([query], [])]), \
+             mock.patch.object(sweep, "list_sweep_issues", return_value={}):
+            summary, text = sweep.run(source="all", dry=True, now=NOW)
+        self.assertIn("sentry o/r A: would file", text)
+        self.assertEqual(summary["skipped"]["cap"], ["planetscale o/r q"])
+
+    def test_completed_slow_query_regresses_only_three_days_after_the_close(self):
+        marker = f"factory-sweep: planetscale:{self._key(slow())}"
+        priors = {marker: {"number": 4, "state": "CLOSED", "stateReason": "completed",
+                           "closedAt": "2026-10-24T12:00:00Z"}}
+        summary, text = self._run({"shop": [slow(last="2026-10-27T12:00:00Z")]}, priors=priors)  # 3 days exactly
+        self.assertEqual(summary["filed"], [])
+        self.assertIn("already filed #4", text)
+        self._run({"shop": [slow(last="2026-10-27T12:00:01Z")]}, priors=priors)
+        self.assertTrue(self.gh.call_args.args[8].startswith("Regression of #4\n\n"))
+
+    def test_doctor_checks_planetscale_only_once_configured(self):
+        with mock.patch.object(sweep, "_json", return_value=(200, {}, {"data": []})) as js:
+            self.assertIn(("sweep planetscale", True, "ok"), sweep.doctor_checks())
+        self.assertIn("per_page=1&", js.call_args.args[1])
+        with mock.patch.object(sweep, "_json", side_effect=FactoryError("GET x -> HTTP 401")):
+            check = next(c for c in sweep.doctor_checks() if c[0] == "sweep planetscale")
+        self.assertEqual(check, ("sweep planetscale", False, "GET x -> HTTP 401"))
+        store.write("sweep.json", sweep.DEFAULT_SWEEP)
+        self.assertEqual([c[0] for c in sweep.doctor_checks()], ["sweep sentry", "sweep signoz"])
+
+    def test_count_stays_error_sources_only_and_board_knows_the_label(self):
+        self.assertEqual(board.SOURCE_LABELS["source:planetscale"], "planetscale")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertNotEqual(run("sweep", "count", "planetscale", "shop")[0], 0)
 
 
 class CountTest(Base):

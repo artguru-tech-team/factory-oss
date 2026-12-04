@@ -62,6 +62,9 @@ ACTIONS = (
     {"id": "relaunch-agent", "group": "repo", "name": "Relaunch a stalled agent",
      "desc": "Re-send a brief when a supervised thread dies or goes silent past the grace window.",
      "hook": "pm.liveness", "default": "allowed", "locked": False},
+    {"id": "nudge-agent", "group": "repo", "name": "Nudge a quiet project",
+     "desc": "Send the project's agent session the autopilot nudge when it goes quiet; Send an agent still applies to the message.",
+     "hook": "pm.auto:nudge", "default": "allowed", "locked": False},
     {"id": "close-project", "group": "external", "name": "Close a finished project",
      "desc": "Archive a project once all planned units are merged.",
      "hook": "pm.auto:close", "default": "allowed", "locked": False},
@@ -71,6 +74,9 @@ ACTIONS = (
     {"id": "mark-built", "group": "external", "name": "Mark a validated prototype Built",
      "desc": "Promote a validated prototype once its shipping PR lands.",
      "hook": "pm.auto:built", "default": "allowed", "locked": False},
+    {"id": "redate-phase", "group": "external", "name": "Re-date a late phase",
+     "desc": "Give a late phase the due date its own pace predicts; a second slip with no unit merged is asked instead.",
+     "hook": "pm.auto:redate", "default": "allowed", "locked": False},
     {"id": "rollback-release", "enforced": False, "group": "external", "name": "Roll back a release",
      "desc": "Revert a live deployment back to the previous known-good release tag.",
      "hook": "release.rollback", "default": "ask", "locked": False,
@@ -123,10 +129,12 @@ ACTION_IDS = tuple(a["id"] for a in ACTIONS)
 LOCKED_ACTIONS = frozenset(a["id"] for a in ACTIONS if a["locked"])
 UNLOCKED = tuple(a for a, act in ACTION_BY_ID.items() if not act["locked"])
 
-PM_RULE_ORDER = ("close", "built", "keep", "fix", "unstick", "prototype", "roadmap")
+PM_RULE_ORDER = ("close", "built", "nudge", "redate", "keep", "fix", "unstick", "prototype", "roadmap")
 PM_RULE_TO_ACTION = {
     "close": "close-project",
     "built": "mark-built",
+    "nudge": "nudge-agent",
+    "redate": "redate-phase",
     "keep": "mark-keep",
     "fix": "fix-source",
     "unstick": "unstick-feature",
@@ -484,12 +492,8 @@ def set_pm_rules(on=(), off=(), by="pm"):
 
 
 def _pm_did_action(kind):
-    if kind == "keep":
-        return "mark-keep"
-    if kind == "close":
-        return "close-project"
-    if kind == "built":
-        return "mark-built"
+    if kind in ("keep", "close", "built", "nudge", "redate"):
+        return PM_RULE_TO_ACTION[kind]
     if kind == "relaunch":
         return "relaunch-agent"
     return PM_AGENT_KIND_TO_ACTION.get(kind)
@@ -1007,6 +1011,11 @@ def open_asks(prefix):
             if isinstance(it, dict) and str(it.get("level_key", "")).startswith(prefix) and not _answer(it, answers)}
 
 
+def ask_live(key, now):
+    """True while the newest ask under key still waits on the owner, or is approved and not used yet."""
+    return _ask_state(*_newest(key), now) in ("waiting", "approved")
+
+
 def log_skip(action, target, why, product=None, project=None, now=None):
     """Record a skipped autonomous action (level 'off') in the event log, once per target per day."""
     validate_action(action)
@@ -1023,7 +1032,7 @@ def log_skip(action, target, why, product=None, project=None, now=None):
     return store.emit("levels.skipped", action=action, target=target, why=why, product=product, project=project)
 
 
-def check_in(action, target, *, project=None, product=None, title=None, context="", now=None, consume=True):
+def check_in(action, target, *, project=None, product=None, title=None, context="", now=None, consume=True, extra=None):
     """gate() without the body: log the skip, file the ask, or (consume) use up an approval. Returns (verdict, ask id).
     Takes store.lock(): never call it while holding that lock."""
     now = now or datetime.now(timezone.utc)
@@ -1057,7 +1066,7 @@ def check_in(action, target, *, project=None, product=None, title=None, context=
             f"you ran yourself needs running again). Not now holds it for {SKIP_DAYS} days.".strip(),
             [["approve", "Approve"], ["notnow", "Not now"]], None,
             f"The level of {action} is ask first.", SENDER, None, at=store.iso(now),
-            extra={"level_key": key, "level_action": action,
+            extra={"level_key": key, "level_action": action, **(extra or {}),
                    **({"level_product": product} if product is not None else {}),
                    **({"level_project": project} if project is not None else {})})
         return "ask", item["id"]
@@ -1076,7 +1085,7 @@ def _mark_used(item_id, at, now):
 
 
 @contextmanager
-def gate(action, target, *, project=None, product=None, title=None, context="", now=None, by="pm"):
+def gate(action, target, *, project=None, product=None, title=None, context="", now=None, by="pm", extra=None):
     """The one check before an autonomous write; run the write in the body. by="owner" (the owner's own click) is never
     blocked. Yields who the action runs as: "pm" (allowed) or "owner" (the owner approved its ask: one use, handed back
     when the body raises). Otherwise raises ActionBlocked; at "ask" one item per action and target is filed."""
@@ -1084,7 +1093,7 @@ def gate(action, target, *, project=None, product=None, title=None, context="", 
         yield "owner"
         return
     now = now or datetime.now(timezone.utc)
-    verdict, ask_id = check_in(action, target, project=project, product=product, title=title, context=context, now=now)
+    verdict, ask_id = check_in(action, target, project=project, product=product, title=title, context=context, now=now, extra=extra)
     if verdict == "allowed":
         yield "pm"
     elif verdict == "approved":

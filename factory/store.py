@@ -343,8 +343,9 @@ def insert_ask_item(project, kind, title, short, context, options, reco, why, se
     return item
 
 
-def close_item(item_id, at=None):
+def close_item(item_id, at=None, superseded=False):
     """Move one open inbox item to the decision log. The caller holds store.lock() (it is not reentrant).
+    superseded: a newer item replaces it, nobody decided anything, so the log does not show it.
     Returns the item; raises FactoryError when no open item has that id."""
     box = inbox()
     item = next((x for x in box["items"] if x["id"] == item_id), None)
@@ -353,6 +354,8 @@ def close_item(item_id, at=None):
     box["items"].remove(item)
     item["resolvedAt"] = at or now_iso()
     item["answer"] = read("answers.json", {}).get(item_id)
+    if superseded:
+        item["superseded"] = True
     box["resolved"].append(item)
     write("inbox.json", box)
     return item

@@ -104,9 +104,12 @@ async function runMain() {
     ok(clText.includes("Cache key collision") || clText.includes("cache key collision"), "Non-comms product shows fixed item");
     ok(clText.includes("not reviewed"), "Unreviewed draft tag shown");
     ok(clText.includes("Added instant CSV export.") && !clText.includes("instant csv export"), "Reviewed copy overrides raw title");
+    const checkedRow = await page.locator(".cl-item", { hasText: "The badge count now clears once you open a message." }).first().innerText();
+    ok(!checkedRow.includes("not reviewed"), "Checked plain sentence has no mark");
     ok(clText.includes("1 internal change"), "Internal change collapsed by default");
     await page.locator(".cl-card", { hasText: "Added instant CSV export." }).locator("[data-cl-int]").click();
-    ok((await page.locator("#main").innerText()).includes("Update linter rules"), "Internal toggle reveals internal PR");
+    const uncheckedRow = await page.locator(".cl-item", { hasText: "Our code checks are stricter than before." }).first().innerText();
+    ok(uncheckedRow.includes("not reviewed"), "Unchecked plain sentence keeps the mark");
 
     // Drawer from Timeline row with FR language copy + commit code only in drawer
     await page.locator(".cl-item", { hasText: "Added instant CSV export." }).click();
@@ -263,6 +266,7 @@ async function runMain() {
     ok(!(await page.locator("#main").innerHTML()).includes("url(x)"), "invalid product colour is not put in a style");
     await page.unroute("**/api/changelog*");
 
+    ok(await page.evaluate(() => clSent({ sentence: "A", draft: true }) === "A (not reviewed)" && clSent({ sentence: "A", draft: false }) === "A"), "copied text marks a sentence nobody checked");
     // "All changes live" only right after a read; later the page says when it last looked
     const none = await page.evaluate(() => {
       const at = h => new Date(Date.parse(clData.generatedAt) - h * 3600000).toISOString();

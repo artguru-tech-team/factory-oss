@@ -1315,6 +1315,82 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
     return False
 
 
+def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: str, today) -> None:
+    """The product's one "waiting PRs" item (#78): closed when nothing waits or the release is paused, held or not
+    live. A changed PR list files it again under a new id, so an answer given on the older list is refused.
+    prs None = GitHub was not read. The caller holds store.lock() and saves state."""
+    prod = state["products"][name]
+    paused = state.get("paused") or {}
+    halted = bool(prod.get("mode") != "live" or paused.get(name) or paused.get("*") or name in (state.get("holds") or {}))
+    if prs is None and not halted:
+        return
+    stale = []
+    for pr in prs or []:
+        merged = _try_parse_utc(pr.get("mergedAt") or "")
+        if merged is None or "no-release" in (pr.get("labels") or []):
+            continue
+        day = merged.astimezone(TUNIS).date()
+        d = _working_days_between(day, today)
+        if d > 3:
+            stale.append((day, d, pr))
+    stale.sort(key=lambda x: (x[0], x[2]["number"]))  # the same PRs in another order are the same item
+    box, answers, asked = store.inbox(), store.read("answers.json", {}), state["stale_asked"]
+    per_pr = rf"Ship or hold PR #(\d+) on {re.escape(name)}: waiting \d+ days"  # the items filed before #78
+    old = {it["id"]: int(m[1]) for it in box["items"]
+           if it.get("from") == "release" and it["id"] not in answers
+           and (m := re.fullmatch(per_pr, it.get("title") or ""))}
+    mine = next((it for it in box["items"] if it.get("waiting_product") == name), None)
+    if halted:
+        if mine and mine["id"] not in answers:
+            old[mine["id"]] = None
+        for iid in old:
+            store.close_item(iid)
+        if old:  # nobody answered: ask again once the release resumes
+            for k in [k for k in asked if re.fullmatch(rf"{re.escape(name)}#\d+", k)]:
+                del asked[k]
+        return
+    if stale and verdict["verdict"] != "wait":
+        return
+    for iid in old:
+        store.close_item(iid)
+    if not stale:
+        if mine:
+            store.close_item(mine["id"])
+        return
+    keys = [f"{name}#{pr['number']}" for _, _, pr in stale]
+    if mine and mine["id"] in answers:
+        return  # the owner answered about the listed PRs: the list stays until the answer is applied
+    if not (mine or old) and all(k in asked for k in keys):
+        return
+    count = f"{len(stale)} waiting PR{'s' if len(stale) > 1 else ''}"
+    since, longest = min((day, -d) for day, d, _ in stale)
+    reason = store.strip_links("; ".join(verdict.get("reasons", [])))  # check details quote outside servers
+    lines = [f"{count} on {name}, the oldest since {since} ({-longest} working days). Why: {reason}"]
+    for _, d, pr in stale:
+        ref = f"{prod['repo']}#{pr['number']}"
+        link = f"[{ref}](https://github.com/{prod['repo']}/pull/{pr['number']})"
+        title = " ".join(store.strip_links(pr.get("title") or "").split())[:70]
+        lines.append(f"{link} {title} ({d} days)")
+    title, context = f"Ship or hold {count} on {name}", "\n".join(lines)
+    nums = ", ".join(f"#{pr['number']}" for _, _, pr in stale)  # in the labels: the relayed answer carries one
+    options = [["wait", f"Keep them all waiting for the next release window: {nums}"],
+               ["hold", f"Hold some: add the no-release label to the PRs my note names (no note: all of {nums})"]]
+    if mine and mine["options"] != options:  # never rewrite the options under the owner: "hold" means the listed PRs
+        store.close_item(mine["id"], superseded=True)
+    if mine and mine["options"] == options:
+        box = store.inbox()  # close_item rewrote it
+        next(it for it in box["items"] if it["id"] == mine["id"]).update(title=title, context=context)
+        store.write("inbox.json", box)
+    else:
+        store.insert_ask_item(
+            prod.get("project", ""), "applied", title, "Applied by default", context,
+            options,
+            "wait", "Release manager keeps waiting by default", "release", prod.get("thread"),
+            extra={"waiting_product": name})
+    for k in keys:
+        asked.setdefault(k, today.isoformat())
+
+
 def plan(now: datetime | None = None, only: str | None = None, dry: bool = False) -> dict:
     now_utc = _now_utc(now)
     today_tunis = now_utc.astimezone(TUNIS).strftime("%Y-%m-%d")
@@ -1336,6 +1412,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
     to_relay: list[str] = []
     to_queue_relay: list[str] = []
     to_ask: list[dict] = []
+    waiting: dict[str, tuple] = {}
     new_stale_asked: dict[str, str] = {}
 
     for name in products_to_process:
@@ -1343,6 +1420,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         today_stored = state.get("verdicts", {}).get(today_tunis, {}).get(name)
         if today_stored and (today_stored.get("relayed") is True or today_stored.get("queue_relayed")):
             computed_verdicts[name] = today_stored
+            if not dry:
+                waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
             continue
 
         if name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
@@ -1389,10 +1468,10 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                      "reasons": [f"production already failing {', '.join(names)}: "
                                  + "; ".join(f"{f['name']} {f['detail']}".strip() for f in failing)]}
 
+        read_ok = not str((v.get("reasons") or [""])[0]).startswith(("could not read", "other releases still in flight"))
         if not dry:
             try:
                 from . import queue as queue_mod
-                read_ok = not str((v.get("reasons") or [""])[0]).startswith(("could not read", "other releases still in flight"))
                 queue_mod.queue(product=name, now=now,
                                 dev_by_product={name: [{"number": p["number"], "title": p.get("title", ""),
                                                         "mergedAt": p.get("mergedAt")} for p in prs]} if read_ok else None)
@@ -1406,6 +1485,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
 
         mode = prod_cfg.get("mode")
         thread = prod_cfg.get("thread")
+        if not dry:
+            waiting[name] = (prs if read_ok else None, v)
         if not dry and mode == "live" and thread:
             if v.get("ship"):
                 to_relay.append(name)
@@ -1453,38 +1534,6 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     "ask_key": gate_key,
                 })
                 new_stale_asked[gate_key] = today_tunis
-            for pr in prs:
-                if "no-release" in (pr.get("labels") or []):
-                    continue
-                merged_at = pr.get("mergedAt")
-                if not merged_at:
-                    continue
-                m_dt = _try_parse_utc(merged_at)
-                if m_dt is None:
-                    continue
-                m_date = m_dt.astimezone(TUNIS).date()
-                d = _working_days_between(m_date, today_date)
-                if d > 3:
-                    n = pr["number"]
-                    ask_key = f"{name}#{n}"
-                    if ask_key not in state.get("stale_asked", {}):
-                        to_ask.append({
-                            "project": prod_cfg.get("project", ""),
-                            "kind": "applied",
-                            "title": f"Ship or hold PR #{n} on {name}: waiting {d} days",
-                            "short": "Applied by default",
-                            "context": wait_reason,
-                            "options": [
-                                ["wait", "Keep waiting for the next release window"],
-                                ["hold", "Hold it: add the no-release label"],
-                            ],
-                            "reco": "wait",
-                            "why": "Release manager keeps waiting by default",
-                            "sender": "release",
-                            "thread": prod_cfg.get("thread"),
-                            "ask_key": ask_key,
-                        })
-                        new_stale_asked[ask_key] = today_tunis
 
     if dry:
         return {
@@ -1513,6 +1562,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             if k not in cur_state["stale_asked"]:
                 cur_state["stale_asked"][k] = val
                 marked_ask_keys.add(k)
+        for name, (prs, v) in waiting.items():
+            _sync_waiting_item(cur_state, name, prs, v, today_date)
         save_release(cur_state)
 
     for item in to_ask:

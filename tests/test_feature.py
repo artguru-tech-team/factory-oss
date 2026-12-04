@@ -131,7 +131,7 @@ class FeatureTest(unittest.TestCase):
             f.write("<!doctype html><html><body>proto</body></html>")
         res = self.ok(
             "proto", "add", "--product", "app", "--feature", feature_arg,
-            "--file", html, "--look-at", "layout",
+            "--file", html, "--look-at", "layout", "--project", "p1",
         )
         if status != "waiting" or reason:
             with store.lock():

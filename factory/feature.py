@@ -27,7 +27,7 @@ PROTO_BRIEF = (
     "Feature {id} (project: {project}, product: {product}):\n"
     "{idea}\n\n"
     "Build the interactive HTML prototype for this idea and register it with:\n"
-    'factory proto add --product {product} --feature "{id} {idea_short}" --file <path> --look-at "<what to check>"\n'
+    'factory proto add --product {product} --project {project} --feature "{id} {idea_short}" --file <path> --look-at "<what to check>"\n'
     "Then stop."
 )
 
@@ -596,7 +596,7 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
                 msg = (
                     f"Prototype {rec['proto_id']} was sent back (rev {new_rev}): {reason}\n"
                     f"Update the prototype and register the new version with:\n"
-                    f'factory proto add --product {rec["product"]} --feature "{fid} {_idea_short(rec["idea"])}" '
+                    f'factory proto add --product {rec["product"]} --project {rec["project"]} --feature "{fid} {_idea_short(rec["idea"])}" '
                     f'--file <path> --look-at "<what to check>"\nThen stop.'
                 )
                 r.send(run_id, msg)

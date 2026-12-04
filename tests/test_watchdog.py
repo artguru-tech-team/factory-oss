@@ -73,7 +73,7 @@ class WatchdogTest(unittest.TestCase):
         # Serve keeps running and answers 401 on the spare port
         url = f"http://127.0.0.1:{self.port}/"
         answered = False
-        for _ in range(50):
+        for _ in range(200):  # up to 20 s: a loaded CI runner is slow to start the server
             try:
                 with urllib.request.urlopen(url, timeout=1) as resp:
                     code = resp.status

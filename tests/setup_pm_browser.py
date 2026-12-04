@@ -112,7 +112,9 @@ def seed_release():
          "why": "Day 7: sentry: 2 (baseline 3).", "at": ago(0), "verdictAt": ago(0)}],
         "held": [{"rule": "fix", "kind": "fix", "target": "unreleased shop", "title": "Fix the unreleased shop source",
                   "why": "the limit of 3 agents per day is reached"}]}
-    store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "runs": [run], "stages": stages, "launches": {"shop:5e1f00d": {"at": ago(8), "checks": {"d1": {
+    # the owner undid a re-date of disputes: it is theirs again, so the Dates card shows
+    skipped = {"redate:disputes:Build": {"at": ago(1), "until": ago(-13)}}
+    store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "runs": [run], "skipped": skipped, "stages": stages, "launches": {"shop:5e1f00d": {"at": ago(8), "checks": {"d1": {
         "at": ago(7), "chips": [{"name": "Comms sent", "state": "w", "detail": "no comms configured"},
                                 {"name": "Errors since launch", "state": "y", "detail": "sentry: 2 (baseline 3)"},
                                 {"name": "Support tickets", "state": "y", "detail": "0 mention it"}]}}}},

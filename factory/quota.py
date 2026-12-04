@@ -30,6 +30,7 @@ MAX_BACK = timedelta(days=35)                 # the longest plan window is a mon
 LOW_UNDER = 15.0                             # under this percent left a route is kept for small tasks
 MARKS_REL = "quota-marks.json"
 ERRORS_KEPT = 50
+NEVER = "never"                              # a mark's `until` for an account switched off for good
 FREE_ID = "opencode-free"                    # free models have no meter: a fixed row that only a mark can close
 FREE_NAME = "OpenCode free"
 
@@ -116,6 +117,14 @@ def _families(windows, now, stale, driver=None):
             for fam, v in got.items()}
 
 
+def _offered(d, driver):
+    """The families the provider offers a model of on this account (the cache file's `models`), or None when
+    that cannot be told: no list, an empty one, or no slug that names a family."""
+    models = d.get("models") if isinstance(d.get("models"), list) else []
+    got = {family_of(m["slug"], driver) for m in models if isinstance(m, dict) and isinstance(m.get("slug"), str)}
+    return got - {None, "all"} or None
+
+
 def _account(d, path, now):
     """One account row, or None when the file carries no reading: disabled, no windows, unreadable."""
     ul = d.get("usageLimits") if isinstance(d.get("usageLimits"), dict) else {}
@@ -125,6 +134,8 @@ def _account(d, path, now):
     stale = checked is None or (now - checked) > STALE_AFTER
     driver = d.get("driver") if isinstance(d.get("driver"), str) else None
     families = _families(windows, now, stale, driver)
+    if offered := _offered(d, driver):  # a window for a family with no model on offer cannot be launched
+        families = {f: c for f, c in families.items() if f == "all" or f in offered}
     if not families:
         return None
     stem = os.path.basename(path)[:-len(".json")]
@@ -187,9 +198,10 @@ def _apply_marks(rows, marks, now):
             if not m:
                 continue
             at, until = _ts(m.get("at")), _ts(m.get("until"))
+            forever = m.get("until") == NEVER
             if at is None or (until is not None and until <= now):
                 continue
-            if checked is not None and checked > at and not (m.get("source") == "run" and until):
+            if checked is not None and checked > at and not (forever or (m.get("source") == "run" and until)):
                 continue
             out = m.get("state") == "out"
             left = 0.0 if out else _pct(m.get("left"))
@@ -204,7 +216,8 @@ def _apply_marks(rows, marks, now):
 def set_mark(account, family, out=False, left=None, until=None, source="hand", error=None, who=None, did=None, now=None):
     """Mark one family of one account out (`out`) or at `left` percent, from a run error or by hand.
 
-    `until` is when the family is back, as an ISO timestamp. With `error` the run error is also kept
+    `until` is when the family is back, as an ISO timestamp, or `never` (with `out`): switched off until a
+    hand entry or a clear replaces it. With `error` the run error is also kept
     in the board's feed, with `did` saying what was done about it."""
     now = now or datetime.now(timezone.utc)
     known = {r["id"]: list(r["families"]) for r in _cache_rows(now)}
@@ -219,7 +232,10 @@ def set_mark(account, family, out=False, left=None, until=None, source="hand", e
         raise FactoryError("say either out or a percent left")
     if left is not None and ((left := _pct(left)) is None or not 0 <= left <= 100):
         raise FactoryError("percent left is a number from 0 to 100")
-    if until is not None:
+    if until == NEVER:
+        if not out:
+            raise FactoryError("until never goes with out: it switches the family off for good")
+    elif until is not None:
         if (u := _ts(until)) is None:
             raise FactoryError(f"bad time {until!r}: use ISO 8601, e.g. 2026-01-31T12:00:00Z")
         if u <= now:
@@ -231,7 +247,10 @@ def set_mark(account, family, out=False, left=None, until=None, source="hand", e
             "source": source, "at": iso(now)}
     with store.lock():
         d = _read_marks()
-        d["marks"][f"{account}|{family}"] = mark
+        key = f"{account}|{family}"
+        if d["marks"].get(key, {}).get("until") == NEVER and (source == "run" or (out and until is None)):
+            mark = d["marks"][key]  # switched off for good: a run error, or "out" saved again without a date, keeps it so
+        d["marks"][key] = mark
         if error:
             d["errors"].append({"at": iso(now), "who": (who or "").strip()[:160], "account": account, "family": family,
                                 "error": error.strip()[:200], "until": until, "did": (did or "").strip()[:300]})
@@ -394,6 +413,30 @@ def route(rows, needs_claude=False, private=False, account_budgets=None, now=Non
     return {"pick": ok[0] if ok else None, "later": ok[1:], "skipped": skipped, "open": len(ok), "total": len(cands)}
 
 
+def launch_check(now=None):
+    """(why no worker can run a build launch, a warning), each None when there is nothing to say. Asks the same
+    route choice as `factory quota route`, so "enough left" is its LOW_UNDER floor. The free models do not count:
+    their limit ends after a few small tasks. An old reading under the floor still holds until its reset time.
+    Fails open: when no account's quota can be told it is a warning, never a block."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        b = board(now)
+        if any(r["id"] != FREE_ID for r in [b["route"]["pick"], *b["route"]["later"]] if r):
+            return None, None
+        # only what the route choice could ever pick: other drivers say nothing about the workers
+        cells = [c for r in b["accounts"] if r["id"] != FREE_ID for f, c in r["families"].items() if (r["driver"], f) in RANKS]
+        resets = [_ts(c["resetsAt"]) for c in cells]
+        resets = [t for t in resets if t and t > now]
+        unknown = [c for c in cells if c["status"] == "unknown"
+                   and not (c["left"] is not None and c["left"] < LOW_UNDER and (t := _ts(c["resetsAt"])) and t > now)]
+        if len(unknown) == len(cells):  # nothing is known; one unknown account next to spent ones is never picked
+            return None, f"worker quota unreadable ({cache_dir()}): not blocking"
+    except Exception as e:
+        return None, f"worker quota unreadable ({e or type(e).__name__}): not blocking"
+    when = f"next reset {iso(min(resets))}" if resets else "no reset time known"
+    return f"no worker route is open with at least {LOW_UNDER:g}% left (factory quota route); {when}", None
+
+
 def free_route_usable(now=None, private=False):
     """True when quota.board would consider opencode-free open (ignores spend budgets so check_accounts never recurses)."""
     if private:
@@ -405,7 +448,7 @@ def free_route_usable(now=None, private=False):
     return _status(row, row["families"]["all"]) in ("free", "ok")
 
 
-def board(now=None, needs_claude=False, private=False):
+def board(now=None, needs_claude=False, private=False, account_budgets=None):
     """Everything the Quota board shows: the accounts with the free-model row added, each cell with its
     status and source, the default route, and the run errors of the last 24 hours."""
     now = now or datetime.now(timezone.utc)
@@ -418,4 +461,4 @@ def board(now=None, needs_claude=False, private=False):
         for cell in r["families"].values():
             cell["status"] = _status(r, cell)
     recent = [e for e in reversed(m["errors"]) if (t := _ts(e.get("at"))) and now - t <= timedelta(hours=24)]
-    return {"builtAt": iso(now), "accounts": rows, "route": route(rows, needs_claude, private, now=now), "errors": recent}
+    return {"builtAt": iso(now), "accounts": rows, "route": route(rows, needs_claude, private, account_budgets=account_budgets, now=now), "errors": recent}

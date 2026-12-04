@@ -8,7 +8,7 @@ systemd user timers.
 
 ## What the audit found
 
-- **30 factory lines**: 27 installed (24 timed jobs and the 3 `@reboot` watchdogs) plus the 3
+- **31 factory lines**: 28 installed (25 timed jobs and the 3 `@reboot` watchdogs) plus the 3
   support lines, which are `#off` until the owner says go. Every installed line runs through
   `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
   the `#off` lines carry the wrapper too, so they turn on already recording.
@@ -64,7 +64,7 @@ stop the jobs it measures.
 | `release-self` | Mon-Fri 11:00 | 74 h | the release plan for the factory itself | `release.log` |
 | `release-self-2` | Mon-Fri 14:00 | 74 h | second factory release-plan pass | `release.log` |
 | `fixlane-triage` | daily 06:00 | 25 h | triage the board into the fix lane | `fixlane.log` |
-| `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, collect results | `fixlane.log` |
+| `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, hand blocked agent PRs to the review agent (owner item after 3 days), collect results | `fixlane.log` |
 | `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
@@ -72,6 +72,7 @@ stop the jobs it measures.
 | `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
 | `pm-fit` | Mon 08:15 | 7.5 d | weekly fit check for overlapping open PRs | `pm.log` |
+| `retro` | Mon 08:30 | 7.5 d | weekly retro over the last 100 agent runs | `retro.log` |
 | `pm-fill` | `*/30` | 60 min | keep the busy target agents working | `pm.log` |
 | `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
 | `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |

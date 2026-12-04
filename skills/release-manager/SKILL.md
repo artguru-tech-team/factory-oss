@@ -131,8 +131,8 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
 
 ### Step 7: Reporting
 1. `factory update <project> --health on-track --agent <handle> "Shipped <product> release: PRs <numbers...> (SHA <merge-sha>)"`
-2. Release comms (section below): the changelog for every product, the rest when the product has a
-   comms config.
+2. Release comms (section below): the changelog and the plain sentences for every product, the rest
+   when the product has a comms config.
 3. After `shipped`, run the after-release steps of `RELEASE.md`, if it has any (for example: update
    the roadmap).
 4. The inbox is for urgent blockers and rollbacks only; a normal release posts no ask.
@@ -170,8 +170,9 @@ always gives the current list.
 
 ## Release comms (changelog, what's-new emails, video)
 
-Every product gets the changelog (the first command of step 1). The rest is for products registered
-with `--comms-*` flags: `factory comms copy` refuses the others, whose changelog uses the PR titles.
+Every product gets the changelog (the first command of step 1) and the plain sentences (step 9). The
+rest is for products registered with `--comms-*` flags: `factory comms copy` refuses the others, whose
+changelog uses the PR titles.
 
 1. **After every `shipped`:** `factory comms changelog <product>`. Write one plain-words line per
    user-facing PR from its body (never beyond what the body says), in each of the product's
@@ -203,7 +204,14 @@ with `--comms-*` flags: `factory comms copy` refuses the others, whose changelog
    test (`factory ask --project <project-id> --kind action`).
 8. **Record:** `factory comms sent <job> --count <recipients the sender reported>`, or
    `factory comms failed <job> --reason "..."` when nothing went out (it stays due).
-9. **Report** in the thread: changelog built, jobs drafted, approvals asked, sends with counts.
+9. **Plain sentences** (Ship > Changelog), every product, also when nothing was due: `factory comms changelog
+   <product>` stores the release, then `factory comms plain todo --product <product> --json` lists the changes
+   without a sentence. For the PR numbers of this release, write one sentence a non-technical person understands,
+   from the title and body, never beyond them, into `{"<repo>#<n>": "sentence"}`, and run `factory comms plain set
+   --file <plain.json>`. They show "not reviewed" until somebody else checked them: start one delegate that runs
+   `plain todo --check --json`, compares each sentence with the PR, and sends every sentence it approves back word
+   for word, or a better one, with `plain check --file <checked.json>`.
+10. **Report** in the thread: changelog built, jobs drafted, approvals asked, sends with counts.
 
 ## Watch window
 

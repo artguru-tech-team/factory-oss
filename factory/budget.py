@@ -9,6 +9,7 @@ from .store import FactoryError
 
 WARN_PCT = 80.0
 CAP_PCT = 100.0
+OWNER_CONTROL = "the Change control on Usage > Spend"
 
 
 def fmt_usd(amount):
@@ -54,18 +55,28 @@ def _info_product(info, proj_product):
     return prod
 
 
+def _finite(v):
+    """float(v) when v is a finite number (not bool), else None. A JSON integer too large for a float is not one."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
 def _positive_usd(v):
     """Return float(v) when v is a finite positive number (not bool), else None."""
-    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
-        return None
-    return float(v)
+    f = _finite(v)
+    return f if f is not None and f > 0 else None
 
 
 def _validate_usd(monthly):
     """Validate a monthly budget USD value (>= 0; 0 clears and returns None)."""
-    if isinstance(monthly, bool) or not isinstance(monthly, (int, float)) or not math.isfinite(monthly):
+    val = _finite(monthly)
+    if val is None:
         raise FactoryError("monthly budget must be a finite USD amount")
-    val = float(monthly)
     if val < 0:
         raise FactoryError("monthly budget must be >= 0 USD (0 clears the budget)")
     if val == 0:
@@ -91,9 +102,9 @@ def configured_budgets(products=None):
 
 
 def set_monthly(product, monthly, by="owner"):
-    """Set or clear (0) a product's monthly USD budget via config.set_value."""
-    products = store.products()
-    if product not in products:
+    """Set, lower, or (for owner only) raise/clear (0) a product's monthly USD budget.
+    A product removed from products.json keeps its cap, which can still be changed here."""
+    if product not in store.products() and get_monthly(product) is None:
         raise FactoryError(f"unknown product {product!r} (see: factory product list)")
     stored = _validate_usd(monthly)
     if stored is None:
@@ -116,26 +127,38 @@ def _accounts_from_cfg(cfg, strict=True):
     return raw
 
 
+def _caps(cfg, strict):
+    """{(kind, id): raw cap} for every product and worker account budget in a full config object."""
+    b = cfg.get("budget") if isinstance(cfg, dict) else None
+    out = {("product", k): v.get("monthly")
+           for k, v in (b.items() if isinstance(b, dict) else ()) if k != "accounts" and isinstance(v, dict)}
+    out.update({("account", k): v for k, v in _accounts_from_cfg(cfg, strict).items()})
+    return out
+
+
 def refuse_loosening(old_cfg, new_cfg, by="cli"):
-    """Refuse raising or clearing any worker account monthly budget unless by == 'owner'."""
+    """Refuse raising or clearing any product or worker account monthly budget unless by == 'owner'."""
     if by == "owner":
         return
-    old_accts = _accounts_from_cfg(old_cfg, strict=False)
-    new_accts = _accounts_from_cfg(new_cfg, strict=True)
-    for aid in sorted(set(old_accts) | set(new_accts)):
-        old_lim = _positive_usd(old_accts.get(aid))
-        new_lim = _positive_usd(new_accts.get(aid))
+    old_accts, new_accts = (config._get_in(c, ["budget", "accounts"], None) for c in (old_cfg, new_cfg))
+    # strict: a hand-edited, malformed budget.accounts stops only the writes that change it
+    old_caps, new_caps = _caps(old_cfg, strict=False), _caps(new_cfg, strict=old_accts != new_accts)
+    for (kind, name), raw in sorted(old_caps.items()):
+        old_lim = _positive_usd(raw)
+        new_lim = _positive_usd(new_caps.get((kind, name)))
         if old_lim is None:
             continue
         if new_lim is None:
-            raise FactoryError(
-                f"cannot remove {aid} monthly budget from CLI: only the owner can raise or remove an account budget"
-            )
+            raise _owner_only(kind, f"remove {name} monthly budget")
         if new_lim > old_lim:
-            raise FactoryError(
-                f"cannot raise {aid} monthly budget from ${fmt_usd(old_lim)} to ${fmt_usd(new_lim)} USD from CLI: "
-                "only the owner can raise or remove an account budget"
-            )
+            raise _owner_only(kind, f"raise {name} monthly budget from ${fmt_usd(old_lim)} to ${fmt_usd(new_lim)} USD")
+
+
+def _owner_only(kind, what):
+    return FactoryError(
+        f"cannot {what} from CLI: only the owner can raise or remove {'an account' if kind == 'account' else 'a product'} "
+        f"budget, with {OWNER_CONTROL}"
+    )
 
 
 def _raw_account_budgets():
@@ -199,14 +222,9 @@ def set_account_monthly(account, monthly, by="owner", now=None):
         current = _positive_usd(cur_map.get(account))
         if by != "owner":
             if stored is None:
-                raise FactoryError(
-                    f"cannot remove {account} monthly budget from CLI: only the owner can raise or remove an account budget"
-                )
+                raise _owner_only("account", f"remove {account} monthly budget")
             if current is not None and stored > current:
-                raise FactoryError(
-                    f"cannot raise {account} monthly budget from ${fmt_usd(current)} to ${fmt_usd(stored)} USD from CLI: "
-                    "only the owner can raise or remove an account budget"
-                )
+                raise _owner_only("account", f"raise {account} monthly budget from ${fmt_usd(current)} to ${fmt_usd(stored)} USD")
         if stored is None:
             cur_map.pop(account, None)
         else:
@@ -582,8 +600,8 @@ def warn_message(product, pct, monthly_usd):
 
 
 def cap_message(product):
-    """100% dispatch cap error: '<product> reached its monthly budget: raise it with factory budget set'."""
-    return f"{product} reached its monthly budget: raise it with factory budget set"
+    """100% dispatch cap error: what happened and what the owner can do."""
+    return f"{product} has used its monthly budget. Raise it with {OWNER_CONTROL} or wait for next month."
 
 
 def accounts_cap_message():

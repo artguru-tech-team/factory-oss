@@ -291,8 +291,18 @@ def pm_lifecycle(a):
 
 
 def pm_unstick(a):
-    r = pm.unstick(a.id, a.undo)  # refuses, naming them, when a source it needs could not be read
-    return r, f"ok: {a.id} " + ("nudge removed (the inbox item stays)" if a.undo else f"nudged, inbox item {r['item']}")
+    try:
+        r = pm.unstick(a.id, a.undo)  # refuses, naming them, when a source it needs could not be read
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    if a.undo:
+        return r, f"ok: {a.id} nudge removed (an inbox item or a sent agent stays)"
+    if r["thread"]:
+        try:
+            relay.send_queued()  # deliver now, like send-agent
+        except Exception as e:
+            sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    return r, f"ok: {a.id} " + (f"asked the owner, inbox item {r['item']}" if r["item"] else f"agent asked: {r['thread']}")
 
 
 def pm_send_agent(a):
@@ -385,6 +395,90 @@ def pm_fill(a):
     return r, "\n".join(r["lines"])
 
 
+def _deliver_queued():
+    try:
+        relay.send_queued()
+    except Exception as e:
+        sys.stderr.write(f"queued; delivery will retry: {e}\n")
+
+
+def control_status(a):
+    v = pm.control_view()
+    c = v["counts"]
+    lines = [
+        f"working {c['working']}/{c['busyTarget']} · waiting {c['waiting']} · stalled {c['stalled']} · idle {c['idle']} · free {c['freeSlots']}",
+        f"pausedAll={v['pausedAll']} · dispatcher={'online' if v['dispatcherOnline'] else 'offline'} · cap {v['usedToday']}/{v['dailyCap']}",
+    ]
+    if v["emptyReasons"]:
+        lines.append("empty reasons:")
+        for r in v["emptyReasons"]:
+            lines.append(f"  {r['project']}: {r['why']}")
+    if v["agents"]:
+        lines.append("agents:")
+        for ag in v["agents"]:
+            lines.append(f"  {ag['id']}\t{ag.get('project') or '-'}\t{ag['state']}\t{ag['accountLabel']}\t{ag['task']}")
+    if v["queue"]:
+        lines.append("queue:")
+        for q in v["queue"]:
+            sk = " [skipped]" if q["skipped"] else ""
+            lines.append(f"  #{q['position']}{sk}\t{q['key']}\t{q['title']}")
+    return v, "\n".join(lines)
+
+
+def control_stop(a):
+    try:
+        r = pm.control_stop(a.thread, by="pm")
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    _deliver_queued()
+    ap = f"; paused autopilot for {', '.join(r['autopilotPaused'])}" if r["autopilotPaused"] else ""
+    return r, f"ok: asked dispatcher to stop {r['thread']}{ap}"
+
+
+def control_relaunch(a):
+    try:
+        r = pm.control_relaunch(a.thread, a.account, family=a.family, private=a.private, by="pm")
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    _deliver_queued()
+    return r, f"ok: asked dispatcher to relaunch {r['thread']} on {r['account']} ({r['family']})"
+
+
+def control_message(a):
+    entry = pm.control_message(a.thread, a.text, by="pm")
+    _deliver_queued()
+    return entry, f"ok: queued message {entry['id']} for {entry['thread']}"
+
+
+def control_pause_autopilot(a):
+    try:
+        r = pm.control_project_autopilot(a.project, paused=True, by="pm")
+    except KeyError as e:
+        raise FactoryError(e.args[0] if e.args else str(e))
+    return r, f"ok: paused autopilot for {r['project']}"
+
+
+def control_pause_all(a):
+    r = pm.control_pause_all(paused=True, by="pm")
+    return r, ("ok: paused every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; "
+               "running threads keep running. Resume from the Agents > Control page.")
+
+
+def control_queue(a):
+    if a.queue_sub == "skip":
+        r = pm.control_queue_skip(a.target, skipped=True, by="pm")  # restoring is the owner's: Agents > Control page
+        return r, f"ok: skipped {r['key']} (restore it on the Agents > Control page)"
+    r = pm.control_queue_move(a.target, a.to, by="pm")
+    return r, f"ok: moved {r['key']} to #{r['position']}"
+
+
+def control_fill_now(a):
+    r = pm.fill(dry=a.dry_run, by="pm")
+    if not a.dry_run and r.get("sent"):
+        _deliver_queued()
+    return r, "\n".join(r["lines"])
+
+
 def pm_declined(a):
     r = pm.declined(a.kind, a.target, a.why)
     return r, f"ok: {a.kind} {a.target} declined"
@@ -395,14 +489,16 @@ def pm_undo(a):
         r = pm.undo(a.kind, a.target)
     except pm.DispatcherOffline as e:
         raise FactoryError(f"{e}: {assign.FIX}")
-    if a.kind not in ("keep", "close", "built"):
+    if a.kind not in pm.CHEAP_KINDS:
         try:
             relay.send_queued()  # deliver now, like send-agent
         except Exception as e:  # the stop message is queued and recorded: the delivery worker retries
             sys.stderr.write(f"queued; delivery will retry: {e}\n")
     done = {"keep": lambda r: "verdict removed" if r["removed"] else "the owner's verdict stays",
             "close": lambda r: "project reopened",
-            "built": lambda r: "prototype back to validated"}.get(a.kind, lambda r: "the dispatcher was asked to stop the thread")
+            "built": lambda r: "prototype back to validated",
+            "nudge": lambda r: "the queued message was dropped" if r["dropped"] else "the nudge had already left the queue",
+            "redate": lambda r: "the old due date is back" if r["restored"] else "the date was changed since: it stays"}.get(a.kind, lambda r: "the dispatcher was asked to stop the thread")
     return r, f"ok: {a.kind} {a.target} undone: {done(r)}; the PM leaves it alone for {pm.SKIP_DAYS} days"
 
 
@@ -1398,7 +1494,7 @@ def budget_set(a):
         if val is None:
             return {"account": a.account, "monthlyUsd": None}, f"ok: {a.account} monthly budget cleared (no limit)"
         return {"account": a.account, "monthlyUsd": val}, f"ok: {a.account} monthly budget set to ${budget.fmt_usd(val)} USD"
-    val = budget.set_monthly(a.product, a.monthly)
+    val = budget.set_monthly(a.product, a.monthly, by="cli")
     if val is None:
         return {"product": a.product, "monthlyUsd": None}, f"ok: {a.product} monthly budget cleared (no limit)"
     return {"product": a.product, "monthlyUsd": val}, f"ok: {a.product} monthly budget set to ${budget.fmt_usd(val)} USD"
@@ -1947,6 +2043,8 @@ def proto_add(a):
         raise FactoryError(f"no such file {path!r}")
     if not path.lower().endswith(".html"):
         raise FactoryError(f"{path!r} is not a .html file")
+    if a.project and store.find_project(a.project)["product"] != a.product:
+        raise FactoryError(f"project {a.project!r} is not a project of {a.product}")
     pid = slug(f"{a.product} {a.feature}")
     try:
         with open(path, encoding="utf-8") as f:
@@ -1960,9 +2058,24 @@ def proto_add(a):
             raise FactoryError(f"id {pid!r} is already {proto.get('product')} / {proto.get('feature')!r}: "
                                f"reuse that exact --product and --feature for a new version, or rename the feature")
         if proto is None:
-            proto = {"id": pid, "product": a.product, "feature": a.feature,
-                     "project": a.project or None, "versions": []}
+            proto = {"id": pid, "product": a.product, "feature": a.feature, "project": None, "versions": []}
             protos.append(proto)
+        if a.project and proto.get("project") not in (None, a.project):
+            raise FactoryError(f"{pid} belongs to project {proto['project']}: move it with "
+                               f"`factory proto link {pid} --project {a.project}`")
+        proto["project"] = proto.get("project") or a.project or None
+        if a.no_project and proto["project"]:
+            raise FactoryError(f"{pid} belongs to project {proto['project']}: unlink it with "
+                               f"`factory proto link {pid} --no-project`")
+        if a.project:
+            proto.pop("no_project", None)
+        if a.no_project:
+            proto["no_project"] = True
+        elif not proto["project"] and not proto.get("no_project"):
+            opened = [p["id"] for p in store.projects() if p["product"] == a.product and not p.get("closedAt")]
+            if opened:
+                raise FactoryError(f"name its project with --project, one of: {', '.join(sorted(opened))} "
+                                   "(--no-project if it belongs to none)")
         n = max((v.get("v", 0) for v in proto["versions"]), default=0) + 1
         for v in proto["versions"]:
             if v.get("status") in ("waiting", "sent-back"):
@@ -1975,6 +2088,24 @@ def proto_add(a):
         store.write_text(os.path.join("protos", pid, f"v{n}.html"), content)
         store.save_protos(protos)
     return {"id": pid, **version}, f"ok: proto {pid} v{n} ({a.feature})"
+
+
+def proto_link(a):
+    p = None if a.no_project else store.find_project(a.project)
+    with lock():
+        protos = store.protos()
+        proto = store.find_proto(protos, a.id)
+        if proto is None:
+            raise FactoryError(f"no prototype {a.id!r} (see: factory proto list)")
+        if p and p["product"] != proto.get("product"):
+            raise FactoryError(f"project {a.project!r} belongs to {p['product']}, {a.id} to {proto.get('product')}")
+        proto["project"] = a.project
+        if a.no_project:
+            proto["no_project"] = True
+        else:
+            proto.pop("no_project", None)
+        store.save_protos(protos)
+    return proto, f"ok: {a.id} " + (f"linked to {a.project}" if a.project else "belongs to no project")
 
 
 def proto_list(a):
@@ -2303,21 +2434,11 @@ def autopilot_cap(a):
 
 
 def autopilot_pause(a):
-    with lock():
-        cfg = store.autopilot()
-        cfg["paused"] = True
-        cfg["pausedAt"] = now_iso()
-        store.save_autopilot(cfg)
-    return cfg, "ok: autopilot paused"
+    return autopilot.set_paused(True), "ok: autopilot paused"
 
 
 def autopilot_resume(a):
-    with lock():
-        cfg = store.autopilot()
-        cfg["paused"] = False
-        cfg["pausedAt"] = None
-        store.save_autopilot(cfg)
-    return cfg, "ok: autopilot resumed"
+    return autopilot.set_paused(False), "ok: autopilot resumed"
 
 
 def autopilot_done(a):
@@ -2462,6 +2583,10 @@ def sweep_map(a):
         cfg = sweep_mod.sweep()
         if a.source == "sentry":
             cfg.setdefault("sentry", {}).setdefault("projects", {})[a.name] = a.repo
+        elif a.source == "planetscale":
+            if not re.fullmatch(r"[^/\s]+/[^/\s]+", a.name):
+                raise FactoryError(f"bad planetscale database {a.name!r}: use <db>/<branch>")
+            cfg["planetscale"]["databases"][a.name] = a.repo
         else:
             cfg.setdefault("signoz", {}).setdefault("services", {})[a.name] = a.repo
         sweep_mod.save_sweep(cfg)
@@ -2471,10 +2596,11 @@ def sweep_map(a):
 def sweep_config_set(a):
     from . import sweep as sweep_mod
     allowed = ("sentry.base_url", "sentry.org", "signoz.base_url", "signoz.default_repo",
+               "planetscale.base_url", "planetscale.org", "planetscale.p99_ms", "planetscale.min_count",
                "min_events", "max_per_repo", "include_performance", "foreign_filter", "ignore")
     if a.key not in allowed:
         raise FactoryError(f"unknown sweep config key {a.key!r} (one of {', '.join(allowed)})")
-    if a.key in ("min_events", "max_per_repo"):
+    if a.key in ("min_events", "max_per_repo", "planetscale.p99_ms", "planetscale.min_count"):
         val = count(a.value)
         if val < 1:
             raise FactoryError(f"bad {a.key} {a.value!r}: a whole number >= 1")
@@ -2486,7 +2612,7 @@ def sweep_config_set(a):
             val = False
         else:
             raise FactoryError(f"bad {a.key} {a.value!r}: use true or false")
-    elif a.key in ("sentry.base_url", "signoz.base_url"):
+    elif a.key in ("sentry.base_url", "signoz.base_url", "planetscale.base_url"):
         if not (a.value.startswith("http://") or a.value.startswith("https://")):
             raise FactoryError(f"bad {a.key} {a.value!r}: must start with http:// or https://")
         val = a.value.rstrip("/")
@@ -2705,6 +2831,47 @@ def comms_copy(a):
         raise CommsValidationError(f"invalid JSON in {a.file}: {e}")
     res = comms.set_copy(a.product_at, copies)
     return res, f"copy saved for {a.product_at}"
+
+
+def _json_file(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        raise CommsValidationError(f"cannot read JSON from {path}: {e}")
+
+
+def _caller_thread():
+    try:
+        return t3.whoami(store.products(), store.projects())["thread"]
+    except Exception:
+        return ""  # comms refuses an unknown caller
+
+
+def comms_plain_todo(a):
+    from . import serve
+    rows = []
+    for r in serve.plain_todo(a.product):
+        p = r.pop("plain")
+        if a.check and p and not p.get("checkedBy"):
+            rows.append({**r, "sentence": p.get("text")})
+        elif not a.check and not p:
+            rows.append(r)
+    if a.limit is not None:
+        rows = rows[:max(a.limit, 0)]
+    lines = [f"{r['key']}\t{r['product']}\t{r['group']}\t{r.get('sentence') or r['title']}" for r in rows]
+    return rows, "\n".join(lines) or ("nothing to check" if a.check else "every change has a sentence")
+
+
+def comms_plain_set(a):
+    from . import serve
+    n = comms.set_plain(_json_file(a.file), {r["key"] for r in serve.plain_todo()}, _caller_thread())
+    return {"written": n}, f"{n} plain sentence(s) saved, not reviewed until a second thread checks them"
+
+
+def comms_plain_check(a):
+    n = comms.check_plain(_json_file(a.file), _caller_thread())
+    return {"checked": n}, f"{n} plain sentence(s) checked"
 
 
 def comms_due(a):
@@ -3405,8 +3572,8 @@ def parser():
     p.add_argument("id", nargs="?")
     p = cmd(g, "reply", pm_reply, "answer the owner in the Today tab's talk box (the PM agent runs it; at most 4000 characters)", write=True)
     p.add_argument("text")
-    p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, or ask the dispatcher to stop an agent's thread", write=True)
-    p.add_argument("kind", choices=["keep", "close", "built", *pm.AGENT_KINDS, pm.RELAUNCH_KIND])
+    p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, restore a re-dated phase, drop a queued nudge, or ask the dispatcher to stop an agent's thread", write=True)
+    p.add_argument("kind", choices=[*pm.CHEAP_KINDS, *pm.AGENT_KINDS, pm.RELAUNCH_KIND])
     p.add_argument("target", help="the launch id, the project or prototype id, or the agent's target, as `pm memo` printed it")
     p = cmd(g, "redate", pm_redate, "give every late phase a due date from its own pace, so late means late again (nothing when no phase is late)", write=True)
     p.add_argument("--dry-run", action="store_true", help="print the new dates; write nothing")
@@ -3442,7 +3609,7 @@ def parser():
     p.add_argument("--undo", action="store_true")
 
     cmd(g, "lifecycle", pm_lifecycle, "list every followed feature's stage, days there and whether it is stuck")
-    p = cmd(g, "unstick", pm_unstick, "file one inbox item for a stuck feature (--undo removes the nudge note; no agent starts: see send-agent)", write=True)
+    p = cmd(g, "unstick", pm_unstick, "move a stuck feature on: send the agent its stage needs, or ask the owner to validate its prototype (--undo removes the nudge note)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
     p = cmd(g, "send-agent", pm_send_agent, "ask the dispatcher session to launch an agent for a roadmap card, stuck feature, validated prototype, Support signal or failing source (spends tokens)", write=True)
@@ -3475,6 +3642,33 @@ def parser():
     cmd(g, "fit-restore", pm_fit_restore, "restore all dismissed fit check pairs", write=True)
     p = cmd(g, "fit-ask", pm_fit_ask, "file one inbox Decision to reconcile a fit check pair (idempotent)", write=True)
     p.add_argument("pair", help="pair id (e.g. proj-a:proj-b)")
+
+    g = group("control", "Agents > Control: see and steer running agents, fill queue, and pauses")
+    cmd(g, "status", control_status, "show live counts, empty-slot reasons, agent rows, and fill queue")
+    p = cmd(g, "stop", control_stop, "ask the dispatcher to interrupt a thread and pause the autopilot that drives it", write=True)
+    p.add_argument("thread", help="T3 thread id (or handle)")
+    p = cmd(g, "relaunch", control_relaunch, "relaunch a thread with the same brief on a quota-eligible account, as the PM (the daily cap and pause-all apply; the page relaunch bypasses the cap)", write=True)
+    p.add_argument("thread", help="T3 thread id (or handle)")
+    p.add_argument("--account", required=True, help="target account id from `factory quota`")
+    p.add_argument("--family", help="specific quota family on that account")
+    p.add_argument("--private", action="store_true", help="treat brief as containing private code (refuse free tier)")
+    p = cmd(g, "message", control_message, "relay a steering message to a live thread", write=True)
+    p.add_argument("thread", help="T3 thread id (or handle)")
+    p.add_argument("text", help="message text (1..2000 chars)")
+    p = cmd(g, "pause-autopilot", control_pause_autopilot, "pause autopilot for one project", write=True)
+    p.add_argument("project", help="project id")
+    cmd(g, "pause-all", control_pause_all, "pause every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; running agents keep running (resume on the Control page)", write=True)
+    cq = g.add_parser("queue", parents=[common], help="manage the fill queue").add_subparsers(
+        dest="queue_sub", required=True, parser_class=Parser)
+    p = cq.add_parser("skip", parents=[common], help="skip a target in the fill queue (restore it on the Agents > Control page)")
+    p.set_defaults(fn=control_queue, write=True, cmdname="control queue skip")
+    p.add_argument("target", help="target project id or kind:project")
+    p = cq.add_parser("move", parents=[common], help="move a target to 1-based position N in the fill queue")
+    p.set_defaults(fn=control_queue, write=True, cmdname="control queue move")
+    p.add_argument("target", help="target project id or kind:project")
+    p.add_argument("--to", type=int, required=True, help="1-based position")
+    p = cmd(g, "fill-now", control_fill_now, "run pm fill once now", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print what it would send without sending")
 
     g = group("plan", "build plans")
     p = cmd(g, "phase", plan_phase, "add or change a phase", write=True)
@@ -3598,7 +3792,9 @@ def parser():
     p.add_argument("--product", required=True, help="product key")
     p.add_argument("--feature", required=True, help="what the prototype is")
     p.add_argument("--file", required=True, help="path to the .html file to copy")
-    p.add_argument("--project", help="FEAT-N it belongs to")
+    own = p.add_mutually_exclusive_group()
+    own.add_argument("--project", help="project id it belongs to (required when the product has open projects)")
+    own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
     p.add_argument("--agent", help="agent handle")
     p.add_argument("--thread", help="T3 thread id to message on validate/send back")
     p.add_argument("--note", help="what the agent wants the reviewer to check")
@@ -3606,6 +3802,11 @@ def parser():
     cmd(g, "list", proto_list, "list prototypes")
     p = cmd(g, "show", proto_show, "show one prototype and its versions")
     p.add_argument("id")
+    p = cmd(g, "link", proto_link, "link an existing prototype to its project", write=True)
+    p.add_argument("id")
+    own = p.add_mutually_exclusive_group(required=True)
+    own.add_argument("--project", help="project id")
+    own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
     p = cmd(g, "built", proto_built, "mark the latest validated version built", write=True)
     p.add_argument("id")
     p.add_argument("--pr", required=True, help="PR number")
@@ -3758,16 +3959,16 @@ def parser():
 
     g = group("sweep", "file production errors as intake issues")
     p = cmd(g, "map", sweep_map, "map an error source to a product repo", write=True)
-    p.add_argument("source", choices=["sentry", "signoz"], help="sentry: a project slug; signoz: a service name")
-    p.add_argument("name", help="Sentry project slug, or SigNoz service name")
+    p.add_argument("source", choices=["sentry", "signoz", "planetscale"], help="sentry: a project slug; signoz: a service name; planetscale: <db>/<branch>")
+    p.add_argument("name", help="Sentry project slug, SigNoz service name, or PlanetScale <db>/<branch>")
     p.add_argument("repo", help="owner/repo")
     gc = g.add_parser("config", parents=[common], help="sweep configuration").add_subparsers(
         dest="sub2", required=True, parser_class=Parser)
     p = cmd(gc, "set", sweep_config_set, "set a sweep config value", write=True)
-    p.add_argument("key", help="sentry.base_url / sentry.org / signoz.base_url / signoz.default_repo / min_events / max_per_repo / include_performance / foreign_filter / ignore (comma-separated substrings)")
+    p.add_argument("key", help="sentry.base_url / sentry.org / signoz.base_url / signoz.default_repo / planetscale.base_url / planetscale.org / planetscale.p99_ms / planetscale.min_count / min_events / max_per_repo / include_performance / foreign_filter / ignore (comma-separated substrings)")
     p.add_argument("value")
     p = cmd(g, "run", sweep_run, "read errors and file intake issues", write=True)
-    p.add_argument("--source", choices=["sentry", "signoz", "all"], default="all", help="which source to read")
+    p.add_argument("--source", choices=["sentry", "signoz", "planetscale", "all"], default="all", help="which source to read (all: planetscale only once configured)")
     p.add_argument("--dry-run", action="store_true", help="decide without filing or recording")
     p = cmd(g, "count", sweep_count, "print errors in the last hour (a release errors check)")
     p.add_argument("source", choices=["sentry", "signoz"])
@@ -3895,6 +4096,17 @@ def parser():
     p = cmd(g, "copy", comms_copy, "set plain-words copy for changelog PRs", write=True)
     p.add_argument("product_at", help="product@at (e.g. app@2026-11-10T08:00:00Z)")
     p.add_argument("--file", required=True, help="path to copies JSON file")
+
+    gp = g.add_parser("plain", parents=[common], help="one plain sentence per change on Ship > Changelog (display only)").add_subparsers(
+        dest="sub2", required=True, parser_class=Parser)
+    p = cmd(gp, "todo", comms_plain_todo, "list changes with no plain sentence, newest first, then coming next")
+    p.add_argument("--product", help="filter by product")
+    p.add_argument("--check", action="store_true", help="list sentences nobody checked instead")
+    p.add_argument("--limit", type=int, help="at most N changes")
+    p = cmd(gp, "set", comms_plain_set, "save plain sentences, all or nothing", write=True)
+    p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": "sentence"}')
+    p = cmd(gp, "check", comms_plain_check, "check another thread's sentences", write=True)
+    p.add_argument("--file", required=True, help='JSON {"<owner/repo>#<n>": the sentence you approve, word for word, or a better one}')
 
     p = cmd(g, "due", comms_due, "list comms jobs due")
     p.add_argument("product", nargs="?", default=None, help="product name")
@@ -4077,7 +4289,7 @@ def parser():
     p.add_argument("--error", help="mark: the limit message the run died with")
     p.add_argument("--who", help="mark: the agent or run that hit it")
     p.add_argument("--did", help="mark: what was done about it")
-    p.add_argument("--until", help="mark/set: when the family is back, ISO 8601")
+    p.add_argument("--until", help="mark/set: when the family is back, ISO 8601, or never (with out): off for good")
     p.add_argument("--out", action="store_true", help="set: the family is out")
     p.add_argument("--left", type=float, help="set: percent left, 0 to 100")
     p.add_argument("--needs-claude", action="store_true", help="route: the task needs a Claude model")
@@ -4141,10 +4353,10 @@ def parser():
     p.add_argument("--project", help="filter by project ID")
 
     g = group("budget", "monthly spend budgets per product and per worker account")
-    p = cmd(g, "set", budget_set, "set or clear a product or worker account monthly spend budget in USD", write=True)
+    p = cmd(g, "set", budget_set, "set a first product or worker account monthly spend budget in USD, or lower one", write=True)
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
-    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (0 clears)")
+    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (only the owner raises or clears one, on Usage > Spend)")
     p = cmd(g, "show", budget_show, "show monthly spend budget and month-to-date spend for a product or --account")
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")

@@ -7,7 +7,7 @@ color: yellow
 
 You build the prototype, not the feature. The prototype-first policy applies (see `${CLAUDE_PLUGIN_ROOT}/skills/factory-policies/SKILL.md` (the factory plugin's install directory)).
 
-- Write one self-contained HTML file (inline CSS and JS, mock data only) and register it under `~/.factory/protos/` via `factory proto add --product <key> --feature "<name>" --file <path> --thread <id> --look-at "..."` (run `factory proto --help` for the real subcommands and flags). The owner validates it on the dashboard served by `factory serve` (127.0.0.1). Never hand over a Claude artifact.
+- Write one self-contained HTML file (inline CSS and JS, mock data only) and register it under `~/.factory/protos/` via `factory proto add --product <key> --project <id> --feature "<name>" --file <path> --thread <id> --look-at "..."` (run `factory proto --help` for the real subcommands and flags). The owner validates it on the dashboard served by `factory serve` (127.0.0.1). Never hand over a Claude artifact.
 - Functional, not a picture: real screens, realistic mock data, the key interactions working, every state reachable (empty, loading, error, toggled).
 - Render it and click through it yourself (Playwright) before handing it over.
 - List what the owner should look at (and pass the key checks with `--look-at`), and the open product decisions as questions.

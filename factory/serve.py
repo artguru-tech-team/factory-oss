@@ -86,11 +86,11 @@ def save_answers(patch):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if it.get("thread"):
-                relay_queue.append((it, v["choice"], note, now, None, None, None))
+                relay_queue.append((it, v["choice"], note, now, None, None))
             elif note.strip():
-                action, target_thread, route_reason, last_err = routes.get(k) or relay.threadless_route(it)
+                action, target_thread, route_reason = routes.get(k) or relay.threadless_route(it)
                 if action != "skip":
-                    relay_queue.append((it, v["choice"], note, now, target_thread, route_reason, last_err))
+                    relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
             else:
                 close_threadless.append(k)
         store.write("answers.json", data)
@@ -101,10 +101,10 @@ def save_answers(patch):
                 sys.stderr.write(f"relay close failed: {e}\n")
         enqueued_any = False
         if relay_queue:
-            for it, choice, note, at, target_thread, route_reason, last_err in relay_queue:
+            for it, choice, note, at, target_thread, route_reason in relay_queue:
                 try:
                     entry = relay.enqueue(it, choice, note, at, thread=target_thread,
-                                          route_reason=route_reason, last_error=last_err)
+                                          route_reason=route_reason)
                     if not isinstance(entry, dict) or entry.get("state") == "queued":
                         enqueued_any = True
                 except Exception as e:
@@ -439,25 +439,17 @@ def save_autopilot(patch):
         return 400, {"error": "expected a JSON object"}
     action = patch.get("action")
     if action in ("pause", "resume"):
-        with store.lock():
-            cfg = store.autopilot()
-            cfg["paused"] = action == "pause"
-            cfg["pausedAt"] = store.now_iso() if cfg["paused"] else None
-            store.save_autopilot(cfg)
-        return 200, {"paused": cfg["paused"], "pausedAt": cfg["pausedAt"]}
+        return 200, autopilot.set_paused(action == "pause")
     if action == "toggle":
         pid, enabled = patch.get("project"), patch.get("enabled")
         if not isinstance(pid, str) or not isinstance(enabled, bool):
             return 400, {"error": "project (string) and enabled (boolean) are required"}
-        with store.lock():
-            cfg = store.autopilot()
-            entry = cfg.get("projects", {}).get(pid)
-            if entry is None:
-                return 404, {"error": f"no autopilot project {pid!r}"}
-            if enabled and entry.get("goal_status") != "set" and not entry.get("goal"):
-                return 400, {"error": "cannot enable autopilot without a set goal"}
-            entry["enabled"] = enabled
-            store.save_autopilot(cfg)
+        try:
+            autopilot.set_enabled(pid, enabled)
+        except KeyError as e:
+            return 404, {"error": e.args[0]}
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
         return 200, {"project": pid, "enabled": enabled}
     if action == "save":
         pid = patch.get("project")
@@ -1227,9 +1219,12 @@ def changelog_data() -> dict:
 
     comms_err = None
     changelogs = {}
+    plain = {}
     seen_repos: dict[str, set[str]] = {}
     try:
-        raw_cl = comms.comms().get("changelogs", {})
+        c_data = comms.comms()
+        plain = c_data["plain"]
+        raw_cl = c_data.get("changelogs", {})
         if isinstance(raw_cl, dict):
             for k, cl in raw_cl.items():
                 if not isinstance(k, str) or not isinstance(cl, dict):
@@ -1368,9 +1363,13 @@ def changelog_data() -> dict:
                 raw_title = (raw_it.get("title") or "") or (q_pr.get("title") if isinstance(q_pr.get("title"), str) else "") or f"PR #{n}"
                 raw_copy = raw_it.get("copy") if (isinstance(raw_it.get("copy"), dict) and not is_unreadable) else {}
                 primary = (raw_copy.get(first_lang) or "").strip() if isinstance(raw_copy.get(first_lang), str) else ""
+                pl = plain.get(f"{item_repo}#{n}".lower()) if item_repo else None
+                pl = pl if isinstance(pl, dict) and isinstance(pl.get("text"), str) and pl["text"].strip() else {}
+                # a written sentence wins over the product's user copy only once somebody checked it
+                shown = (pl.get("text") or "").strip() if pl.get("checkedBy") or not primary else ""
                 others = {k: v.strip() for k, v in raw_copy.items()
-                          if k != first_lang and isinstance(v, str) and v.strip()}
-                sentence = primary or (f"PR #{n} (could not be read)" if is_unreadable else (comms.clean_pr_title(raw_title) or f"PR #{n}"))
+                          if (k != first_lang or shown) and isinstance(v, str) and v.strip()}
+                sentence = shown or primary or (f"PR #{n} (could not be read)" if is_unreadable else (comms.clean_pr_title(raw_title) or f"PR #{n}"))
                 grp = comms.display_group(prod, {**raw_it, "title": raw_title, "unreadable": is_unreadable}, rel)
                 pr_url = f"https://github.com/{item_repo}/pull/{n}" if (release._REPO_RE.fullmatch(item_repo) and type(n) is int and n > 0) else ""
                 merged_at = raw_it.get("mergedAt") or (q_pr.get("mergedAt") if isinstance(q_pr.get("mergedAt"), str) else None)
@@ -1381,7 +1380,7 @@ def changelog_data() -> dict:
                     "title": raw_title,
                     "sentence": sentence,
                     "copies": others,
-                    "draft": not bool(primary),
+                    "draft": not (pl.get("checkedBy") if shown else primary),
                     "group": grp,
                     "big": bool(raw_it.get("big")) if cfg else False,
                     "mergedAt": merged_at,
@@ -1512,6 +1511,37 @@ def changelog_data() -> dict:
         "comingNext": coming_out,
         "commsError": comms_err,
     }
+
+
+def plain_todo(product: str | None = None) -> list[dict]:
+    """Every change the changelog page shows with a known repo, newest release first, then "coming next",
+    each once, with its plain sentence entry (or None) and the stored PR body (never fetched here)."""
+    data = changelog_data()
+    if data.get("error") or data.get("commsError"):
+        raise store.FactoryError(data.get("error") or data["commsError"])
+    if product and product not in {p["id"] for p in data["products"]}:
+        raise store.FactoryError(f"unknown product {product!r}")
+    c_data = comms.comms()
+    bodies = {}
+    for cl in c_data["changelogs"].values():
+        for it in (cl.get("items") or []) if isinstance(cl, dict) else []:
+            if isinstance(it, dict) and isinstance(it.get("body"), str):
+                repo = it.get("repo") or _pr_url_repo(it.get("url")) or cl.get("repo")
+                bodies[f"{repo}#{it.get('n')}".lower()] = it["body"]
+    rows = [(r["product"], it) for r in data["releases"] for it in r["items"]]
+    rows += [(prod, it) for prod, cn in data["comingNext"].items() for it in cn["items"]]
+    out = {}
+    for prod, it in rows:
+        if (product and prod != product) or not it["repo"] or it["repoMismatch"] or it["unreadable"]:
+            continue
+        key = f"{it['repo']}#{it['n']}".lower()
+        if it["title"] == f"PR #{it['n']}":
+            continue  # its changelog is not stored yet: nothing to write a sentence from
+        stored = c_data["plain"].get(key)
+        stored = stored if isinstance(stored, dict) and isinstance(stored.get("text"), str) and stored["text"].strip() else None
+        out.setdefault(key, {"key": key, "product": prod, "repo": it["repo"], "number": it["n"], "title": it["title"],
+                             "group": it["group"], "body": bodies.get(key, "")[:600], "plain": stored})
+    return list(out.values())
 
 
 PM_ACTIONS = ("close", "reopen", "snooze", "nudge", "proto-built")
@@ -1794,9 +1824,14 @@ def save_pm(patch):
         if not isinstance(undo, bool):
             return 400, {"error": "undo must be true or false"}
         try:
-            return 200, {"ok": True, **pm.unstick(fid, undo)}
+            r = pm.unstick(fid, undo, by="owner")
+        except pm.DispatcherOffline as e:
+            return 409, {"error": str(e), "fix": assign.FIX}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
+        if r.get("thread"):
+            relay.trigger_delivery_async()
+        return 200, {"ok": True, **r}
     if action == "restart-agent":
         try:
             r = pm.restart_agent()
@@ -1828,13 +1863,15 @@ def save_pm(patch):
             relay.trigger_delivery_async()
         return 200, {"ok": True, **r}
     if action == "auto":
-        on, off, cap = patch.get("on", []), patch.get("off", []), patch.get("cap")
+        on, off, cap, busy = patch.get("on", []), patch.get("off", []), patch.get("cap"), patch.get("busy")
         if any(not isinstance(x, list) or not all(isinstance(i, str) for i in x) for x in (on, off)):
             return 400, {"error": "on and off must be lists of rule names"}
         if cap is not None and type(cap) is not int:
             return 400, {"error": "cap must be a whole number"}
+        if busy is not None and type(busy) is not int:
+            return 400, {"error": "busy must be a whole number"}
         try:
-            return 200, {"ok": True, **pm.set_auto(on, off, cap, by="owner")}
+            return 200, {"ok": True, **pm.set_auto(on, off, cap, busy, by="owner")}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
     if action == "undo":
@@ -1847,7 +1884,7 @@ def save_pm(patch):
             return 409, {"error": str(e), "fix": assign.FIX}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
-        if kind not in ("keep", "close", "built"):  # those three undid nothing a dispatcher delivered
+        if kind not in pm.CHEAP_KINDS:  # those undid nothing a dispatcher delivers
             relay.trigger_delivery_async()
         return 200, {"ok": True, **r}
     if action == "redate":
@@ -2111,6 +2148,99 @@ def save_machine_agents(machine_id, patch, headers):
 
 
 
+CONTROL_ACTIONS = (
+    "stop", "relaunch", "message", "pause-autopilot", "resume-autopilot",
+    "pause-all", "resume-all", "queue-skip", "queue-move", "fill-now",
+)
+
+
+def control_data():
+    """GET /api/control: live Agents > Control snapshot."""
+    try:
+        return 200, pm.control_view()
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
+
+
+def save_control(patch):
+    """POST /api/control: owner actions on Agents > Control. Returns (status, body)."""
+    if not isinstance(patch, dict):
+        return 400, {"error": "expected a JSON object"}
+    action = patch.get("action")
+    if not isinstance(action, str) or action not in CONTROL_ACTIONS:
+        return 400, {"error": f"action must be one of {', '.join(CONTROL_ACTIONS)}"}
+    try:
+        if action == "stop":
+            thread = patch.get("thread")
+            if not isinstance(thread, str) or not thread.strip():
+                return 400, {"error": "thread is required"}
+            r = pm.control_stop(thread, by="owner")
+            relay.trigger_delivery_async()
+            return 200, {"ok": True, **r}
+        if action == "relaunch":
+            thread, account = patch.get("thread"), patch.get("account")
+            family, private = patch.get("family"), patch.get("private", False)
+            if not isinstance(thread, str) or not thread.strip():
+                return 400, {"error": "thread is required"}
+            if not isinstance(account, str) or not account.strip():
+                return 400, {"error": "account is required"}
+            if family is not None and not isinstance(family, str):
+                return 400, {"error": "family must be a string"}
+            if type(private) is not bool:
+                return 400, {"error": "private must be true or false"}
+            r = pm.control_relaunch(thread, account, family=family, private=private, by="owner")
+            relay.trigger_delivery_async()
+            return 200, {"ok": True, **r}
+        if action == "message":
+            thread, text = patch.get("thread"), patch.get("text")
+            if not isinstance(thread, str) or not thread.strip():
+                return 400, {"error": "thread is required"}
+            if not isinstance(text, str) or not text.strip():
+                return 400, {"error": "text must be 1..2000 characters"}
+            entry = pm.control_message(thread, text, by="owner")
+            relay.trigger_delivery_async()
+            return 200, {"ok": True, "entry": entry, **({"warning": entry["warning"]} if entry.get("warning") else {})}
+        if action in ("pause-autopilot", "resume-autopilot"):
+            project = patch.get("project")
+            if not isinstance(project, str) or not project.strip():
+                return 400, {"error": "project is required"}
+            r = pm.control_project_autopilot(project, paused=(action == "pause-autopilot"), by="owner")
+            return 200, {"ok": True, **r}
+        if action in ("pause-all", "resume-all"):
+            r = pm.control_pause_all(paused=(action == "pause-all"), by="owner")
+            return 200, {"ok": True, **r}
+        if action == "queue-skip":
+            target, skipped = patch.get("target"), patch.get("skipped", True)
+            if not isinstance(target, str) or not target.strip():
+                return 400, {"error": "target is required"}
+            if type(skipped) is not bool:
+                return 400, {"error": "skipped must be true or false"}
+            r = pm.control_queue_skip(target, skipped=skipped, by="owner")
+            return 200, {"ok": True, **r}
+        if action == "queue-move":
+            target, to = patch.get("target"), patch.get("to")
+            if not isinstance(target, str) or not target.strip():
+                return 400, {"error": "target is required"}
+            if type(to) is not int:
+                return 400, {"error": "to must be a whole number"}
+            r = pm.control_queue_move(target, to, by="owner")
+            return 200, {"ok": True, **r}
+        if action == "fill-now":
+            dry = patch.get("dry", False)
+            if type(dry) is not bool:
+                return 400, {"error": "dry must be true or false"}
+            r = pm.fill(dry=dry, by="owner")
+            if not dry and r.get("sent"):
+                relay.trigger_delivery_async()
+            return 200, {"ok": True, **r}
+    except pm.DispatcherOffline as e:
+        return 409, {"error": str(e), "fix": assign.FIX}
+    except KeyError as e:
+        return 404, {"error": e.args[0] if e.args else str(e)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
 def _no_constant(name):
     raise ValueError(f"{name} is not JSON")  # NaN / Infinity would be saved and then fail to write
 
@@ -2223,6 +2353,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*pm_data(live=parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"))
         if p == "/api/pm/talk":
             return self._json(*pm_talk_data())
+        if p == "/api/control":
+            return self._json(*control_data())
         if p == "/api/growth":
             return self._json(*growth_data())
         if p == "/api/support-outputs":
@@ -2311,7 +2443,7 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/budget", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
+        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/budget", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
             return self._json(404, {"error": "not found"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
@@ -2356,6 +2488,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(*save_pm(patch))
         elif p == "/api/pm/talk":
             self._json(*save_pm_talk(patch))
+        elif p == "/api/control":
+            self._json(*save_control(patch))
         elif p == "/api/growth":
             self._json(*save_growth(patch))
         elif p == "/api/support-outputs":

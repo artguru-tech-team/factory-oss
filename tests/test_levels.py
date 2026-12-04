@@ -44,13 +44,13 @@ class CatalogueAndPolicyTest(LevelsBase):
     EXPECTED_IDS = (
         "read-repo", "read-t3",
         "open-pr", "design-default", "fix-source", "prototype-ask",
-        "draft-roadmap", "send-agent", "relaunch-agent",
-        "close-project", "mark-keep", "mark-built", "rollback-release",
+        "draft-roadmap", "send-agent", "relaunch-agent", "nudge-agent",
+        "close-project", "mark-keep", "mark-built", "redate-phase", "rollback-release",
         "merge-pr", "change-now", "deploy-prod", "email-customer", "spend-money",
     )
 
-    def test_catalogue_matches_18_prototype_rows_and_validates(self):
-        self.assertEqual(len(levels.ACTIONS), 18)
+    def test_catalogue_matches_20_rows_and_validates(self):
+        self.assertEqual(len(levels.ACTIONS), 20)
         self.assertEqual(levels.ACTION_IDS, self.EXPECTED_IDS)
         self.assertEqual(
             levels.LOCKED_ACTIONS,
@@ -728,7 +728,7 @@ class CliAndBuildLevelsTest(LevelsBase):
     def test_cli_levels_and_pm_auto(self):
         code, data, err = run_cli("levels", "list")
         self.assertEqual(code, 0, err)
-        self.assertEqual(len(data["actions"]), 18)
+        self.assertEqual(len(data["actions"]), 20)
 
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
@@ -783,7 +783,7 @@ class CliAndBuildLevelsTest(LevelsBase):
             data = build.collect(NOW)
 
         self.assertIn("levels", data)
-        self.assertEqual(len(data["levels"]["actions"]), 18)
+        self.assertEqual(len(data["levels"]["actions"]), 20)
         notes = {a["id"]: a["note"] for a in data["levels"]["actions"]}
         self.assertEqual(notes["merge-pr"], "governed by the release plan")
         self.assertEqual(notes["deploy-prod"], "governed by the release plan")

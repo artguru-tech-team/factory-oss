@@ -4,11 +4,12 @@ name: public-scan
 # The terms are a regex in the PRIVATE_TERMS_REGEX secret, so this file stays
 # neutral. The log never prints a matched term: content hits show file:line
 # (a path that holds a term is redacted), the other checks print counts.
-# pull_request_target gives fork PRs the secret; it is safe because the job
-# only greps the PR tree and never runs its code.
+# GitHub no longer starts pull_request_target on public repos by default, so this uses
+# pull_request. A PR from a fork gets no secret and the job fails on purpose: a maintainer
+# pushes the branch to this repo to have it scanned. Every push to main is scanned again.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, edited]
     branches: [main]
   push:
@@ -35,7 +36,7 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
         run: |
-          if [ -z "$TERMS" ]; then echo "PRIVATE_TERMS_REGEX secret is not set"; exit 1; fi
+          if [ -z "$TERMS" ]; then echo "PRIVATE_TERMS_REGEX secret is not set (a PR from a fork never gets it: push the branch to this repo)"; exit 1; fi
           g() { git -c core.quotePath=false "$@"; }  # print non-ASCII paths as they are
           fail=0
           rc=0

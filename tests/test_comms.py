@@ -607,6 +607,12 @@ class CommsTest(unittest.TestCase):
         finally:
             factory.sources.gh_json = self._orig_gh
 
+    def test_an_issue_number_in_a_release_does_not_fail_the_other_prs(self):
+        res = {"data": {"repository": {"pr_1558": {}, "pr_1591": {"number": 1591, "title": "feat: invites", "author": {"login": "a", "__typename": "User"}}}}}
+        with mock.patch("factory.sources.gh_json", return_value=res):
+            facts = comms.pr_facts("acme/app", [1558, 1591])
+        self.assertEqual({n: f["title"] for n, f in facts.items()}, {1591: "feat: invites"})
+
     def test_pr_facts_graphql_query_and_errors(self):
         recorded_args = []
         def fake_gh_json(*args):
@@ -641,8 +647,8 @@ class CommsTest(unittest.TestCase):
             facts = comms.pr_facts("acme/app", [1, 2])
             self.assertEqual(len(recorded_args), 1)
             query_arg = [a for a in recorded_args[0] if a.startswith("query=")][0]
-            self.assertIn("pr_1: pullRequest(number: 1)", query_arg)
-            self.assertIn("pr_2: pullRequest(number: 2)", query_arg)
+            self.assertIn("pr_1: issueOrPullRequest(number: 1) { ... on PullRequest {", query_arg)
+            self.assertIn("pr_2: issueOrPullRequest(number: 2) { ... on PullRequest {", query_arg)
 
             self.assertEqual(facts[1]["title"], "feat: one")
             self.assertFalse(facts[1]["is_bot"])
