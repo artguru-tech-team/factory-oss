@@ -4496,6 +4496,17 @@ class Fill(Base):
         self.assertIn("Prototype for bare", self.sent[0][1])
         self.assertIn("has a plan with nothing built", self.sent[0][1])
 
+    def test_an_unanswered_item_holds_the_prototype_agent_of_a_project_with_no_plan(self):
+        self.bare()  # its prototype was registered with no project from another project's thread: only the item names it
+        items = lambda title: store.write("inbox.json", {"items": [{"id": "a1", "project": "bare", "title": title, "kind": "action"}], "resolved": [], "seq": 1})
+        items("Validate the welcome step prototype")
+        self.assertEqual((pm.fill(self.T)["sent"], self.reason()["kind"], self.reason()["itemId"]), ([], "waiting_owner", "a1"))
+        items("Merge #12")
+        self.assertIsNone(self.reason())
+        items("Validate the welcome step prototype")
+        store.write("answers.json", {"a1": {"choice": "a", "note": "", "at": self.ago(1)}})  # not resolved: its agent may be gone
+        self.assertEqual(len(pm.fill(self.T)["sent"]), 1)
+
     def handed(self, thread="t-proto", days=1, status="sent-back"):
         self.protos(status, handed={"thread": thread, "at": self.ago(days)})
 

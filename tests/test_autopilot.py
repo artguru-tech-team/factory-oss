@@ -152,6 +152,23 @@ class AutopilotRunTest(Base):
             self.assertEqual(summary["results"], {"ds": "skipped waiting on you: answer a1"})
             me.assert_not_called()
 
+    def test_a_nudge_says_the_project_may_not_build_before_its_prototype_is_validated(self):
+        self.seed("ds", "idle1")
+        ds = {"id": "ds", "product": "acme", "phases": [{"name": "One", "merged": 0, "total": 2}]}
+        texts = []
+        for k, status in enumerate(("sent-back", "validated")):
+            store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "ds",
+                                         "versions": [{"v": 1, "status": status}]}])
+            with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+                 mock.patch("factory.store.find_project", return_value=ds), \
+                 mock.patch("factory.relay.enqueue_message") as me, mock.patch("factory.relay.trigger_delivery_async"):
+                autopilot.run(now=NOW + timedelta(hours=4 * k))
+            texts.append(me.call_args[0][1])
+        plain = autopilot.nudge_text("build the thing", "ds")
+        self.assertEqual(texts[1], plain)
+        self.assertTrue(texts[0].startswith("Project ds may not build yet. Its prototype acme-panel v1 was sent back"), texts[0])
+        self.assertTrue(texts[0].endswith(plain))
+
     def test_running_workers_block_a_re_nudge(self):
         self.seed("ds", "idle1")
         agents = self.agents(idle1="done")
