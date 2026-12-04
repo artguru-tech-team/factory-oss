@@ -118,7 +118,7 @@ def person(email):
     if people is None:
         # the email: whoever adds the first person is added too. One _email() refuses is kept, so that save is
         # refused rather than leaving its own login off the new team
-        return OWNER._replace(email=email or str(raw or "").strip().lower())
+        return OWNER._replace(email=email or str(raw or "").strip())  # not lower(): it folds some letters onto ASCII
     found = [p for p in people if email and p["email"] == email]
     # an owner entry wins; any other duplicate is a guess about who this is, so it grants nothing
     hit = next((p for p in found if p["role"] == "owner"), found[0] if len(found) == 1 else None)
@@ -243,7 +243,7 @@ def _changed(who, current, patch):
     if who.email:
         who = person(who.email)  # read again under the lock: another save may just have taken the role away
     if not who.owner and (patch["action"] != "assign" or not who.pm):
-        raise _Refused(403, PM_LIMIT)
+        raise _Refused(403, PM_LIMIT, refused="role")
     team = config.get("team")
     if problems := parse(team)[1]:  # rewriting a broken map could drop what someone meant to keep
         raise _Refused(400, "fix the team config first: " + ("; ".join(problems) if who.owner else "ask the owner"))
@@ -277,21 +277,36 @@ def _pm_only(who, entry, patch):
     changes, held = patch.get("projects"), entry.get("projects", {})
     if not isinstance(changes, dict) or not changes or any(
             k not in who.pm or v not in ("reviewer", "viewer", "none") or held.get(k) == "pm" for k, v in changes.items()):
-        raise _Refused(403, PM_LIMIT)
+        raise _Refused(403, PM_LIMIT, refused="role")
 
 
 def _new_id(name, people):
     """An id for a new entry, from the name only: every login reads ids and names, only owners read addresses.
     A removed person's id is not given again, so an old page cannot take the new entry for the removed one."""
-    base = store.slug(name or "person")
-    used = set(people)
-    for change in config.history("team.people"):  # ponytail: 200 changes are kept, plenty for a page left open
-        used |= set(change.get("old") or ()) | set(change.get("new") or ())
+    base = store.slug(name) if any(c.isascii() and c.isalnum() for c in name) else "person"
+    used = set(people) | _past_ids()
     n, pid = 1, base
     while pid in used:
         n += 1
         pid = f"{base}-{n}"
     return pid
+
+
+def _past_ids():
+    """Every id the config history mentions, whichever level of `team` was written."""
+    ids = set()
+    for change in config.history():  # ponytail: 200 changes are kept, plenty for a page left open
+        parts = change["key"].split(".")
+        if parts[0] != "team":
+            continue
+        if len(parts) > 2:  # team.people.<id>...
+            ids.add(parts[2])
+            continue
+        for value in (change.get("old"), change.get("new")):
+            if len(parts) == 1:
+                value = (value or {}).get("people")
+            ids.update(value or ())
+    return ids
 
 
 def _add(who, people, patch, first):

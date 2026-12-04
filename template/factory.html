@@ -11361,11 +11361,11 @@ function tmSave(body,done){
   return ffPostJson("api/team",body)
     .then(b=>{TM.busy=false;TM.data=b;$("#tmDlg").close();if(mine())$("#teamDrawer").close();render();
       if(mine()&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-assign="${CSS.escape(body.person)}"]`)?.focus(); // the drawer's opener was redrawn
-      if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else toast(done);
+      if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else ffToast(done); // ff: also inside an open drawer
       return true})
     .catch(e=>{TM.busy=false;$("#tmDlg").close();
       if(body.action==="add")TM.formErr=e.message;
-      else if(e.status===409||e.status===404){if(mine())$("#teamDrawer").close();teamLoad()} // what was shown is out of date
+      if(e.status===403||body.action!=="add"&&(e.status===409||e.status===404)){if(mine())$("#teamDrawer").close();teamLoad()} // what was shown is out of date
       ffToast("Not saved: "+e.message,false,true);render();return false});
 }
 function tmDialog(title,html,okLabel,danger,onOk){

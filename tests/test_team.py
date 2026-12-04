@@ -432,7 +432,8 @@ class ScreenTest(Base):
                      assign("mo", {"billing": "viewer"}), assign("mo", {"checkout": "owner"}),
                      assign("mo", {"checkout": ["reviewer"]}), assign("mo", {}), assign("mo", None),
                      {"action": "add", "email": "new@example.com"}, {"action": "remove", "person": "mo"}):
-            self.refused(body, 403, "reviewers and viewers", "pat@example.com")
+            out = self.refused(body, 403, "reviewers and viewers", "pat@example.com")
+            self.assertEqual(out["refused"], "role")  # any other 403 reads as an expired login on the page
         self.refused(assign("mo", {"checkout": "viewer"}, was={"portal": "pm"}), 409, "changed since", "pat@example.com")
         for email in ("rae@example.com", "val@example.com", "mo@example.com", "stranger@example.com"):
             self.refused(assign("mo", {"checkout": "viewer"}), 403, "", email)
@@ -444,7 +445,7 @@ class ScreenTest(Base):
                                     "replace": {"checkout": "pat"}})[0], 200)
         before = config.get("team")
         code, out = team.save(stale, self.as_seen({"action": "assign", "person": "val", "projects": {"checkout": "none"}}))
-        self.assertEqual(code, 403, out)
+        self.assertEqual((code, out["refused"]), (403, "role"))
         self.assertEqual(config.get("team"), before)
 
     def test_a_pm_is_not_told_what_is_wrong_with_the_config(self):
@@ -523,11 +524,22 @@ class ScreenTest(Base):
         self.assertEqual(self.person("kim-2")["email"], "second@example.com")
         self.assertIsNone(self.person("kim"))
 
+    def test_ids_removed_by_hand_are_not_given_again_either(self):
+        olive = PEOPLE["olive"]
+        config.set_value("team", json.dumps({"people": {"olive": olive, "kim": {"email": "a@example.com"},
+                                                        "lee": {"email": "b@example.com"}}}), as_json=True)
+        config.set_value("team", json.dumps({"people": {"olive": olive, "lee": {"email": "b@example.com"}}}), as_json=True)
+        config.set_value("team.people.zed", json.dumps({"email": "c@example.com"}), as_json=True)
+        config.undo("team.people.zed")
+        for name in ("Kim", "Zed", "\u0633\u0627\u0645"):
+            self.assertEqual(self.edit({"action": "add", "email": f"new{len(config.get('team.people'))}@example.com", "name": name})[0], 200)
+        self.assertEqual(list(config.get("team.people")), ["olive", "lee", "kim-2", "zed-2", "person"])
+
     def test_a_caller_whose_address_cannot_be_listed_is_not_skipped(self):
-        who = team.person("jos\u00e9@example.com")
-        code, out = team.save(who, {"action": "add", "email": "sam@example.com", "role": "owner"})
-        self.assertEqual(code, 400, out)
-        self.assertIsNone(config.get("team"))
+        for email in ("jos\u00e9@example.com", "\u212aim@example.com"):  # the second lower-cases to ASCII
+            code, out = team.save(team.person(email), {"action": "add", "email": "sam@example.com", "role": "owner"})
+            self.assertEqual(code, 400, (email, out))
+            self.assertIsNone(config.get("team"))
 
     def test_an_empty_id_shows_nobody_an_address(self):
         config.set_value("team.people", json.dumps({**PEOPLE, "": {"email": "secret@example.com"}}), as_json=True)
@@ -635,8 +647,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
   TM.draft={pid:"rae",was:{a:"viewer"},roles:{a:"reviewer",b:"viewer"}};
   out.changes=tmChanges();
   tmAssign("rae",tmChanges(),TM.draft.was);await new Promise(r=>setImmediate(r));out.sent=sent.pop();
-  for(const status of [undefined,500,409,404]){el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status});
-    await tmSave({action:"assign",person:"rae"},"");out["open after "+status]=el("#teamDrawer").open}
+  for(const status of [undefined,500,409,404,403]){el("#teamDrawer").open=true;TM.loaded=false;fail=Object.assign(new Error("no"),{status});
+    await tmSave({action:"assign",person:"rae"},"");out["open after "+status]=el("#teamDrawer").open;out["reload after "+status]=TM.loaded}
   fail=new Error("no");const one={action:"assign",person:"rae",n:1};
   const first=tmSave(one,"");tmSave({...one},"");out.sameTwice=TM.skipped;tmSave({...one,n:2},"");out.otherWhileBusy=TM.skipped;await first;
   el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status:409});await tmSave({action:"assign",person:"mo"},"");out.anotherDrawer=el("#teamDrawer").open;
@@ -651,7 +663,9 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
         self.assertEqual((out["dirtyHere"], out["dirtyElsewhere"]), (True, False))
         self.assertEqual(out["changes"], {"a": "reviewer", "b": "viewer"})  # against what the drawer opened with
         self.assertEqual(out["sent"]["was"], {"a": "viewer"})
-        self.assertEqual([out[f"open after {s}"] for s in ("undefined", 500, 409, 404)], [True, True, False, False])
+        statuses = ("undefined", 500, 409, 404, 403)
+        self.assertEqual([out[f"open after {s}"] for s in statuses], [True, True, False, False, False])
+        self.assertEqual([out[f"reload after {s}"] for s in statuses], [False, False, True, True, True])
         self.assertTrue(out["project"])
         self.assertEqual((out["sameTwice"], out["otherWhileBusy"]), (False, True))  # a double click is one change
         self.assertTrue(out["anotherDrawer"])  # a late reply about someone else leaves this drawer alone
