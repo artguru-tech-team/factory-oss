@@ -321,6 +321,28 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   ok((await err()).includes("unfinished feature for Gift cards") && (await p.locator(".qa-prog").innerText()).includes("2 of 3"), "an unfinished feature of another project comes back and says so");
   await p.click("[data-qa-x]");
 
+  // a draft with no project takes this one, without the repo of the last one; a double click on Next does not add the feature
+  await p.evaluate(() => qaFeature("orbit-inv"));
+  await p.selectOption("#qaRepo", "orbit/app");
+  await p.fill("#qaText", `Writer down again ${tag}`);
+  await p.click("[data-qa-chg]");
+  await p.keyboard.press("Escape");
+  await p.evaluate(() => qaFeature("healthy"));
+  const sends = [];
+  await p.route("**/api/features**", r => { sends.push(r.request().postDataJSON()); return r.fulfill({ status: 400, json: { error: "stopped by the test" } }); });
+  await p.click("[data-qa-go]");
+  await p.locator("[data-q-again]").waitFor();
+  await p.fill("#qaOwn", "It must work on a phone");
+  await p.locator("[data-q-next]").dblclick();
+  await p.locator(".qa-sum").waitFor();
+  await p.evaluate(() => new Promise(ok => setTimeout(ok, 100)));
+  ok(sends.length === 0, "a double click on Next stops at the summary");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg > .ff-err:not([hidden])").waitFor();
+  ok(sends.length === 1 && sends[0].project === "healthy" && !sends[0].repo, `no repo of another project: ${JSON.stringify(sends[0])}`);
+  await p.unroute("**/api/features**");
+  await p.click("[data-qa-x]");
+
   // a project name that is taken is refused before the questions
   await act("p");
   await p.selectOption("#qaProd", "orbit");

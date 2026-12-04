@@ -13295,7 +13295,7 @@ function start(k,note){
  paint(note);dlg.showModal();
  ([...dlg.querySelectorAll("select,input:not([type=file]),textarea")].find(x=>!x.value)||dlg.querySelector("select,button")).focus();
 }
-qaFeature=id=>{const p=proj(id);C={p,prod:p.product};const d=qaDraft.feature;if(d&&!d.proj)d.proj=id;
+qaFeature=id=>{const p=proj(id);C={p,prod:p.product};const d=qaDraft.feature;if(d&&!d.proj){d.proj=id;d.qaRepo=""} // the repo was of another project
  start("feature",d&&d.proj!==id?`This is your unfinished feature for ${ffPname(d.proj)}. Finish it or cancel it, then add one here.`:"")};
 const FIELDS=["qaText","qaMore","qaMetric","qaBase","qaGoal","qaRepo"];
 const keep=()=>{FIELDS.forEach(id=>{const x=document.getElementById(id);if(x)S[id]=x.value});const o=dlg.querySelector("#qaOwn");if(o)S.typed={at:S.step,v:o.value}};
@@ -13314,7 +13314,7 @@ dlg.addEventListener("input",e=>{
 });
 dlg.addEventListener("click",e=>{
  const at=sel=>e.target.closest(sel);let x;
- if(e.detail>1&&(e.target===dlg||at("[data-q-opt],[data-q-auto]")))return; // a double click: its second half lands on what came next
+ if(e.detail>1&&(e.target===dlg||at("[data-q-opt],[data-q-auto],[data-q-next],[data-qa-go]")))return; // a double click: its second half lands on what came next
  if(e.target===dlg){saveDraft();dlg.close();return}
  if(at("[data-qa-x]")){attDrop(S.files);dlg.close();return}
  if(at("[data-qa-back]")){saveDraft();dlg.close();openMenu(true);return}
