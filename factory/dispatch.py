@@ -47,6 +47,7 @@ DEADLINE = 15         # seconds one connection may last, however slowly it sends
 MAX_CONNECTIONS = 32  # connections handled at once; one more is closed unread
 SEEN_REL = "dispatch-seen.json"
 STARTED_REL = "dispatch-runs.json"
+SCHEDULES_REL = "dispatch-schedules.json"  # {job: [cron, timezone]} as last written to the scheduler
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 TRIGGER_API = "https://api.trigger.dev"
@@ -132,6 +133,8 @@ def _start(job, run_id, command):
 def _run(job, run_id, poll, command):
     proc, refusal = _start(job, run_id, None if poll else command)
     if proc is None:
+        if refusal[0] == 423:
+            jobs.skipped(job)  # nothing started to record it, and a hung run must still count as failing
         return refusal
     try:
         code = proc.wait(timeout=0 if poll else HOLD)
@@ -324,6 +327,8 @@ def _create_schedule(job, when):
     # window "0m": trigger.dev would otherwise start each run at a time spread over the next hour
     answer = _api("POST", "/api/v1/schedules", {"task": TASK, "cron": when, "timezone": timezone(), "window": "0m",
                                                 "externalId": job, "deduplicationKey": _dedup(job)})
+    with store.lock():
+        store.write(SCHEDULES_REL, {**store.read(SCHEDULES_REL, {}), job: [when, timezone()]})
     policy = answer.get("appliedSchedulePolicy")
     return policy.get("minimumWindowSeconds") if isinstance(policy, dict) else None
 
@@ -339,6 +344,23 @@ def _delete_schedule(job):
     for schedule in found:
         _api("DELETE", f"/api/v1/schedules/{urllib.parse.quote(schedule, safe='')}")
     return len(found)
+
+
+def refresh():
+    """Rewrite the schedule of each moved job whose cron line or timezone changed since it was written
+    (`factory cron sync`, so every release, calls this). One line per job rewritten or left behind."""
+    moved, lines = jobs.moved(), []
+    for job, (when, _) in _lines().items():
+        if job not in moved:
+            continue
+        try:
+            if store.read(SCHEDULES_REL, {}).get(job) == [when, timezone()]:
+                continue
+            _create_schedule(job, when)
+            lines.append(f"schedule: {job} now runs at {when}")
+        except FactoryError as e:  # the job keeps running on its old timing: say so, never fail the sync
+            lines.append(f"warning: the schedule for {job} still has its old timing ({e})")
+    return lines
 
 
 def _probe(job):

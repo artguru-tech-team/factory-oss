@@ -193,6 +193,18 @@ class RouteTest(Base):
         with store.lock("job-relay.lock", wait=False):
             self.assertEqual(self.call("relay")[0], 423)
         self.assertEqual((self.ran(), jobs.load()), (0, {}))
+        self.assertEqual(self.call("relay")[0], 200)  # nothing ran, so the same run id may start
+
+    def test_a_hung_dispatched_job_still_counts_as_failing(self):
+        with mock.patch.object(dispatch, "HOLD", 0.1):
+            self.assertEqual(self.call("build", run="one")[0], 202)
+        self.until(lambda: self.ran() == 1)
+        recs = jobs.load()
+        recs["build"]["started"] = "2020-01-01T00:00:00Z"
+        store.write(jobs.REL, recs)
+        for run in ("two", "three", "four"):
+            self.assertEqual(self.call("build", run=run)[0], 423)
+        self.assertEqual(jobs.load()["build"]["fails"], jobs.FAILS_MAX)
 
     def test_poll_for_an_unknown_run_starts_nothing(self):
         self.assertEqual(self.call("relay", poll=True), (410, {"error": "unknown run"}))

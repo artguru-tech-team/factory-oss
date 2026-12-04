@@ -124,7 +124,8 @@ dispatch route included, so they must not depend on it.
    host (`openssl rand -hex 32`), `FACTORY_DISPATCH_KEY` in the project's production environment.
 3. The route: remove `#off` from the `factory-dispatch-watchdog` and `factory-dispatch-boot` lines
    and release.
-4. A public hostname for `127.0.0.1:3048`, with no login in front (the signature is the login):
+4. A public hostname for `127.0.0.1:3048`, with no login in front (the signature is the login) and
+   a rate limit at the edge, because strangers' connections count against the route's cap of 32:
    `factory config set dispatch.url https://<host>`, and `FACTORY_DISPATCH_URL` (the same address)
    in the project's production environment.
 5. The task: `cd scheduler && npm ci && TRIGGER_PROJECT_REF=<proj_...> npm run deploy`, then add an
@@ -156,9 +157,9 @@ command prints it.
 - A run that failed on the host fails in trigger.dev and is not run again there. Retries cover only
   a host that did not answer. They attach to the process already started; if the route restarted in
   between, the run fails with "unknown run" and the job is not started again: read its log.
-- After a release that changes a moved job's line in `deploy/crontab.txt`, run
-  `factory dispatch move <job>` again: it updates the one schedule. Until then trigger.dev keeps the
-  old timing, while `factory dispatch list` shows the new one.
+- A release that changes a moved job's timing in `deploy/crontab.txt` updates its schedule: `factory
+  cron sync` does it. If trigger.dev cannot be reached then, the sync prints a warning and the job
+  keeps its old timing until the next sync or `factory dispatch move <job>`.
 - trigger.dev spreads runs over an hour unless a schedule asks for no window, which `move` does. Its
   free plan may still apply a 60-minute window (never past the next run); `move` prints a warning
   when it does.

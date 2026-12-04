@@ -123,12 +123,29 @@ class MoveTest(Base):
         self.api.extra = {"appliedSchedulePolicy": {"minimumWindowSeconds": 3600, "reason": "free_schedule"}}
         self.assertIn("60 minutes", dispatch.move("relay")["warning"])
 
-    def test_a_cron_sync_waits_for_the_one_in_progress(self):
+    def test_a_cron_sync_reads_the_switch_only_once_it_holds_the_lock(self):
+        jobs.switch("relay", True)
         done = threading.Event()
         with store.lock("cron.lock"):
             threading.Thread(target=lambda: (cron.sync(), done.set()), daemon=True).start()
             self.assertFalse(done.wait(0.3))
+            jobs.switch("relay", False)  # a rollback while this sync waits: it must see it
         self.assertTrue(done.wait(10))
+        self.assertTrue(self.installed("relay"))
+
+    def test_cron_sync_rewrites_the_schedule_of_a_moved_job_whose_timing_changed(self):
+        dispatch.move("relay")
+        calls = len(self.api.calls)
+        self.assertEqual(cli_run("cron", "sync")[0], 0)
+        self.assertEqual((dispatch.refresh(), len(self.api.calls)), ([], calls))  # unchanged: no request
+        self.crontab.write_text(self.crontab.read_text().replace("*/5", "*/7"))
+        self.assertEqual(cli_run("cron", "sync", "--dry-run")[0], 0)
+        self.assertEqual(len(self.api.calls), calls)
+        self.api.status["POST"] = 503
+        self.assertIn("still has its old timing", dispatch.refresh()[0])
+        del self.api.status["POST"]
+        self.assertEqual(cli_run("cron", "sync")[0], 0)
+        self.assertEqual(self.api.schedules["factory-job-relay"]["cron"], "*/7 * * * *")
 
     def test_a_later_cron_sync_keeps_a_moved_job_out(self):
         dispatch.move("relay")
