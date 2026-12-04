@@ -387,7 +387,22 @@ def dispatch_serve(a):
 def dispatch_list(a):
     r = dispatch.status()
     head = "the route is on" if r["on"] else f"the route is off (secret {dispatch.SECRET} not set or too short)"
-    return r, "\n".join([head] + [f"{j['job']}\t{j['cron']}" for j in r["jobs"]])
+    return r, "\n".join([head] + [f"{j['job']}\t{j['cron']}\t{j['at']}" for j in r["jobs"]])
+
+
+def _crontab_lines(changes):
+    return [f"crontab: {kind} {tag}" for kind, tag in changes] or ["crontab: no change"]
+
+
+def dispatch_move(a):
+    r = dispatch.move(a.job)
+    return r, "\n".join([f"ok: {a.job} runs from trigger.dev ({r['cron']}, {r['timezone']})"] + _crontab_lines(r["crontab"]))
+
+
+def dispatch_back(a):
+    r = dispatch.back(a.job)
+    return r, "\n".join([f"ok: {a.job} runs from cron"] + _crontab_lines(r["crontab"])
+                        + ([f"warning: {r['warning']}"] if r["warning"] else []))
 
 
 def pm_fill(a):
@@ -4358,7 +4373,11 @@ def parser():
     g = group("dispatch", "the signed route a remote scheduler calls to run the factory's own jobs")
     p = cmd(g, "serve", dispatch_serve, "serve POST /dispatch on 127.0.0.1 (refuses everything until its secret is set)")
     p.add_argument("--port", type=int, default=3048, help="port to bind (default 3048)")
-    cmd(g, "list", dispatch_list, "whether the route is on, and the jobs it may run")
+    cmd(g, "list", dispatch_list, "whether the route is on, and where each job it may run is scheduled")
+    p = cmd(g, "move", dispatch_move, "hand one job to trigger.dev: switch it on, create its schedule, remove its cron line", write=True)
+    p.add_argument("job", help="job id, as in `factory dispatch list`")
+    p = cmd(g, "back", dispatch_back, "rollback: put one job's cron line back and delete its schedule", write=True)
+    p.add_argument("job", help="job id, as in `factory dispatch list`")
 
     g = group("tokens", "token telemetry, model pricing, and cost accounting")
     p = cmd(g, "cost", tokens_cost, "cost accounting: token spend joined with PRs, plan units, and goals")

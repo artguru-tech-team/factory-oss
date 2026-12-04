@@ -31,6 +31,25 @@ MOVABLE = frozenset("""
     supervise support support-outputs support-weekly sweep uptime-escalate""".split())
 
 
+def moved():
+    """The jobs switched to the remote scheduler (config dispatch.moved). `cron sync` leaves their lines
+    out of the crontab, and the dispatch route starts no other job."""
+    value = config.get("dispatch.moved")
+    if value is None:
+        return set()
+    if not isinstance(value, list) or not all(isinstance(j, str) for j in value):
+        raise store.FactoryError("config dispatch.moved must be a list of job ids")
+    return MOVABLE & set(value)
+
+
+def switch(name, on):
+    """Move one job to the remote scheduler (on) or back to cron (off), in the config history."""
+    if name not in MOVABLE:
+        raise store.FactoryError(f"job {name!r} cannot move: only {', '.join(sorted(MOVABLE))}")
+    moved()  # a value that is not a list is refused, never rewritten
+    config.update("dispatch.moved", lambda cur: sorted(set(cur or []) | {name} if on else set(cur or []) - {name}))
+
+
 def load():
     """jobs.json as {name: record}, never raising: a damaged file reads as empty and is rebuilt."""
     try:

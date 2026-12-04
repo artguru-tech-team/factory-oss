@@ -15,7 +15,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from factory import cron, dispatch, jobs, store, supervisor
+from factory import config, cron, dispatch, jobs, store, supervisor
 
 ROOT = Path(__file__).resolve().parent.parent
 KEY = b"k" * 40
@@ -55,6 +55,7 @@ class Base(unittest.TestCase):
             self.addCleanup(patch.stop)
         self.addCleanup(self.release)
         self.set_key(KEY)
+        config.set_value("dispatch.moved", '["relay", "build", "sweep", "support"]', as_json=True)
         self.seq = 0
 
     def release(self):
@@ -157,6 +158,21 @@ class RouteTest(Base):
                      {"job": "relay", "run": "r1", "poll": "yes"}):
             self.assertEqual(dispatch.handle(*self.request(body))[0], 400, body)
         self.assertEqual(self.ran(), 0)
+
+    def test_a_job_still_on_cron_is_not_started(self):
+        jobs.switch("relay", False)
+        self.assertEqual(self.call("relay"), (403, {"error": dispatch.ON_CRON}))
+        config.set_value("dispatch.moved", "relay")  # not a list: refuse loudly, never guess
+        with self.assertRaises(store.FactoryError):
+            self.call("relay", run="r2")
+        self.assertEqual(self.ran(), 0)
+
+    def test_a_run_started_before_a_rollback_can_still_be_read(self):
+        with mock.patch.object(dispatch, "HOLD", 0.1):
+            self.assertEqual(self.call("build")[0], 202)
+        jobs.switch("build", False)
+        self.assertEqual(self.call("build", poll=True)[0], 202)
+        self.assertEqual(self.call("build", run="r2")[0], 403)
 
     def test_a_running_job_is_never_started_twice(self):
         with mock.patch.object(dispatch, "HOLD", 0.1):

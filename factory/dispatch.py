@@ -12,6 +12,10 @@ and serves nothing else.
 The answer is the run's state: 202 while the job runs (ask again with "poll": true), 200 with its exit
 code when it ended, 423 when the job was already running. The same run id never starts a second process
 while this server lives.
+
+A job starts only after the owner moved it (`factory dispatch move <job>`): that switches it on here,
+creates its schedule at the remote scheduler (trigger.dev, scheduler/ in this repo) and removes its
+cron line. `factory dispatch back <job>` is the rollback.
 """
 import hashlib
 import hmac
@@ -22,10 +26,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from . import cron, jobs, secrets, store
+from . import config, cron, jobs, secrets, store
 from .store import FactoryError
+from .suggest_look import _OPENER  # refuses redirects, so a key or a signed request never follows one
 
 SECRET = "dispatch-signing-key"
 MIN_KEY = 32          # characters: a shorter key leaves the route off
@@ -35,6 +43,11 @@ HOLD = 4              # seconds a first request waits for the job to end before 
 KEEP_RUNS = 1000      # run ids remembered, so a retried request attaches instead of starting again
 SEEN_REL = "dispatch-seen.json"
 RUN_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+TRIGGER_API = "https://api.trigger.dev"
+TRIGGER_KEY = "trigger-secret-key"   # the scheduler project's own secret key, used to write schedules
+TASK = "factory-job"                 # the one task in scheduler/; a schedule's externalId names the job
+ON_CRON = "job is still on cron"     # scheduler/src/dispatch.ts matches this text
 
 _runs = {}            # (job, run id) -> the process this server started for it
 _guard = threading.Lock()
@@ -127,6 +140,8 @@ def handle(headers, body, now=None):
     command = commands().get(job)
     if command is None:
         return 404, {"error": "unknown job"}
+    if not poll and job not in jobs.moved():  # a poll only reads a run, so it still works after a rollback
+        return 403, {"error": ON_CRON}
     status, answer = _run(job, run_id, poll, command)
     if status != 202:
         sys.stderr.write(f"dispatch: {job} run {run_id}: {status}\n")
@@ -180,8 +195,134 @@ def serve(port=3048):
         server.server_close()
 
 
+def _schedules():
+    """[(job id, cron schedule)] for every job the route may run."""
+    return [(job, when) for job, when, _ in cron.job_lines(cron.FILE.read_text()) if job in jobs.MOVABLE]
+
+
 def status():
-    """What the route would run now: {"on": bool, "jobs": [{"job", "cron"}]}."""
+    """What the route may run and where each job is scheduled: {"on", "jobs": [{"job", "cron", "at"}]}."""
+    moved = jobs.moved()
     return {"on": _key() is not None,
-            "jobs": [{"job": job, "cron": when} for job, when, _ in cron.job_lines(cron.FILE.read_text())
-                     if job in jobs.MOVABLE]}
+            "jobs": [{"job": job, "cron": when, "at": "trigger.dev" if job in moved else "cron"}
+                     for job, when in _schedules()]}
+
+
+def timezone():
+    """The IANA zone the schedules are written in: the host's, as cron reads them."""
+    zone = config.get("dispatch.timezone")
+    if isinstance(zone, str) and zone.strip():
+        return zone.strip()
+    target = os.path.realpath("/etc/localtime")
+    if "/zoneinfo/" not in target:
+        raise FactoryError("cannot tell the host's timezone: factory config set dispatch.timezone <IANA name>")
+    return target.split("/zoneinfo/", 1)[1]
+
+
+def _http(method, url, headers, body=None):
+    """(status, parsed JSON or {}) of one request; FactoryError naming only the host when none came back."""
+    req = urllib.request.Request(url, data=body, method=method,
+                                 headers={"User-Agent": "factory-dispatch", "Content-Type": "application/json",
+                                          **headers})
+    try:
+        try:
+            with _OPENER.open(req, timeout=20) as res:
+                status, raw = res.status, res.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                status, raw = e.code, e.read()
+    except (OSError, ValueError) as e:
+        raise FactoryError(f"no answer from {urllib.parse.urlparse(url).netloc} ({type(e).__name__})")
+    try:
+        answer = json.loads(raw)
+    except ValueError:
+        answer = {}
+    return status, answer if isinstance(answer, dict) else {}
+
+
+def _api(method, path, body=None):
+    """One call to the scheduler's management API."""
+    status, answer = _http(method, TRIGGER_API + path, {"Authorization": f"Bearer {secrets.get_secret(TRIGGER_KEY)}"},
+                           None if body is None else json.dumps(body).encode("utf-8"))
+    if status >= 300:
+        raise FactoryError(f"the scheduler answered {status} for {method} {path.split('?')[0]}")
+    return answer
+
+
+def _dedup(job):
+    return f"{TASK}-{job}"
+
+
+def _create_schedule(job, when):
+    # the deduplication key makes a second create update the same schedule
+    _api("POST", "/api/v1/schedules", {"task": TASK, "cron": when, "timezone": timezone(),
+                                       "externalId": job, "deduplicationKey": _dedup(job)})
+
+
+def _delete_schedule(job):
+    """Delete this job's schedule; the number deleted."""
+    found, page, pages = [], 1, 1
+    while page <= pages:
+        answer = _api("GET", f"/api/v1/schedules?page={page}&perPage=100")
+        found += [s["id"] for s in answer.get("data", []) if s.get("deduplicationKey") == _dedup(job)]
+        pages = answer.get("pagination", {}).get("totalPages", 1)
+        page += 1
+    for schedule in found:
+        _api("DELETE", f"/api/v1/schedules/{urllib.parse.quote(schedule, safe='')}")
+    return len(found)
+
+
+def _probe(job):
+    """Prove the public route accepts this host's signature before a job depends on it: a signed poll of
+    a run that does not exist starts nothing and must answer 410."""
+    key = _key()
+    if key is None:
+        raise FactoryError(f"the route is off: set the secret {SECRET} ({MIN_KEY} characters or more)")
+    base = config.get("dispatch.url")
+    if not isinstance(base, str) or not base.startswith(("https://", "http://127.0.0.1:")):
+        raise FactoryError("set the route's public address: factory config set dispatch.url https://<host>")
+    body = json.dumps({"job": job, "run": f"probe-{time.time_ns()}", "poll": True}).encode("utf-8")
+    stamp = str(int(time.time()))
+    status, _ = _http("POST", base.rstrip("/") + "/dispatch",
+                      {"X-Factory-Timestamp": stamp, "X-Factory-Signature": sign(key, stamp, body)}, body)
+    if status != 410:
+        raise FactoryError(f"the route at dispatch.url answered {status} to a signed probe, not 410: "
+                           "is `factory dispatch serve` running there with the same secret?")
+
+
+def move(job):
+    """Hand one job to the remote scheduler: switch it on, create its schedule, remove its cron line.
+    Nothing stays changed when a step fails."""
+    when = dict(_schedules()).get(job)
+    if when is None:
+        raise FactoryError(f"job {job!r} has no live line in deploy/crontab.txt that the route may run")
+    secrets.get_secret(TRIGGER_KEY)
+    _probe(job)
+    was = job in jobs.moved()
+    jobs.switch(job, True)
+    try:
+        _create_schedule(job, when)
+        changes = cron.sync()
+    except BaseException:
+        if not was:
+            jobs.switch(job, False)
+            try:
+                _delete_schedule(job)
+            except FactoryError as e:  # the route refuses the job now, so a left schedule runs nothing
+                sys.stderr.write(f"factory: the schedule for {job} may be left behind: {e}\n")
+        raise
+    return {"job": job, "at": "trigger.dev", "cron": when, "timezone": timezone(), "crontab": changes}
+
+
+def back(job):
+    """Rollback: refuse the job on the route, put its cron line back, then delete its schedule. The
+    scheduler being down never blocks the first two."""
+    jobs.switch(job, False)
+    changes = cron.sync()
+    result = {"job": job, "at": "cron", "crontab": changes, "schedulesDeleted": None, "warning": None}
+    try:
+        result["schedulesDeleted"] = _delete_schedule(job)
+    except FactoryError as e:
+        result["warning"] = (f"the job is back on cron, but its schedule was not deleted ({e}); the route "
+                             f"refuses it meanwhile. Run `factory dispatch back {job}` again later")
+    return result

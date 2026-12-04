@@ -106,11 +106,54 @@ cache) and a few expired one-off lines. The audit counted them; they stay listed
 completeness. Each product owns its own schedules and their migration — the factory neither
 installs nor watches them, and a few already carry their own watchdogs.
 
-## Where this goes next (d1112)
+## Moving a job to trigger.dev (d1112)
 
-The long-term plan, decided when the prototype for this project was validated: move the
-factory's own schedules to a cloud scheduler (trigger.dev), which holds the schedule, retries
-and alerts, and calls a signed HTTPS route on the host that runs the job and reports back.
-That move needs an account and a signing secret on the host (filed as one owner action); until
-it is answered nothing moves, and the heartbeat records landed first so the migration can never
-leave a silent window behind it.
+trigger.dev holds the schedule, the retries and the alerts. The job still runs on the host: the one
+task in `scheduler/` calls the signed dispatch route (`factory dispatch serve`, README "Dispatch"),
+which runs that job's own line from `deploy/crontab.txt`. Jobs move one at a time, and a job that
+was not moved stays on cron.
+
+What stays on cron for good: the watchdogs and the `@reboot` lines. They restart the services, the
+dispatch route included, so they must not depend on it.
+
+### Set up once (each step is a production change that waits for the owner's go)
+
+1. A trigger.dev project for the factory alone, with its own secret key:
+   `factory secret set trigger-secret-key`.
+2. The signing key, the same value on both sides: `factory secret set dispatch-signing-key` on the
+   host (`openssl rand -hex 32`), `FACTORY_DISPATCH_KEY` in the project's production environment.
+3. The route: remove `#off` from the `factory-dispatch-watchdog` and `factory-dispatch-boot` lines
+   and release.
+4. A public hostname for `127.0.0.1:3048`, with no login in front (the signature is the login):
+   `factory config set dispatch.url https://<host>`, and `FACTORY_DISPATCH_URL` (the same address)
+   in the project's production environment.
+5. The task: `cd scheduler && npm ci && TRIGGER_PROJECT_REF=<proj_...> npm run deploy`, then add an
+   alert destination for failed runs in the project.
+
+### Move one job
+
+1. `factory supervisor silence <job> --why "moving to trigger.dev"`
+2. `factory dispatch move <job>`: it first proves the public route accepts this host's signature,
+   then switches the job on, creates its schedule (its own cron line, in the host's timezone) and
+   runs `cron sync`, which removes the cron line. If a step fails, nothing stays changed.
+3. Watch the first run end in the trigger.dev dashboard and in `factory job list`.
+4. `factory supervisor silence <job> --off`: the missed-window and failure findings watch the job
+   exactly as before.
+
+Start with `build` (running it twice is harmless) and move `supervise` last.
+
+### Rollback
+
+`factory dispatch back <job>` switches the job off (the route refuses it at once), puts the cron
+line back with `cron sync`, and deletes the schedule. The first two work while trigger.dev is
+unreachable. A line someone commented out by hand in the installed crontab stays paused: the
+command prints it.
+
+### While jobs are moved
+
+- trigger.dev or the public hostname down means moved jobs do not run. The missed-window findings
+  and any Uptime Kuma heartbeat report it; `factory dispatch back <job>` brings a job home.
+- A run that failed on the host fails in trigger.dev and is not run again there. Retries cover only
+  a host that did not answer, and they attach to the process already started.
+- The running route keeps the code it started with. After a factory release, stop the process on
+  port 3048 and its watchdog starts the new one.

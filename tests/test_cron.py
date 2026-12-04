@@ -1,4 +1,6 @@
+import os
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
@@ -46,6 +48,13 @@ class Plan(unittest.TestCase):
 
 
 class Sync(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()  # sync reads the moved jobs from the config
+        self.addCleanup(tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": tmp.name})
+        env.start()
+        self.addCleanup(env.stop)
+
     def run_sync(self, dry, current=OLD, rc=0, stderr=""):
         calls = []
 
