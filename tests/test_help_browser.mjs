@@ -520,7 +520,7 @@ try {
       await page.goto(url + "#/acme/projects/cards/acme-build", { waitUntil: "networkidle" });
       await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
       await auditDrawer('#drawer [data-assign="acme-build"]', "#assignDrawer[open]", "#assignDrawer", "#assignDrawer", "#asClose");
-      await auditDrawer('#drawer [data-ff-new="acme-build"]', "#ffDlg[open]", "#ffDlg", "#ffDlg", "#ffDlg [data-ff-cancel]");
+      await auditDrawer('#drawer [data-ff-new="acme-build"]', "#qaDlg[open]", "#qaDlg", "#qaDlg", "#qaDlg [data-qa-x]");
 
       // Roadmap card drawer
       await page.goto(url + "#/acme/projects/board/lanes", { waitUntil: "networkidle" });

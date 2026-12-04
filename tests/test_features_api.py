@@ -75,6 +75,8 @@ class FeaturesApiTest(unittest.TestCase):
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
 
     def req(self, path, body=None, headers=None):
+        if isinstance(body, dict) and body.get("action") == "create":
+            body = {"answers": [{"q": "Which export?", "a": "CSV", "need": True}], **body}
         data = json.dumps(body).encode() if body is not None else None
         hdrs = {"Content-Type": "application/json", **(headers or {})} if data is not None else (headers or {})
         r = urllib.request.Request(self.base + path, data=data, headers=hdrs)
@@ -131,6 +133,16 @@ class FeaturesApiTest(unittest.TestCase):
         code, err_501 = self.req("/api/features" + k, {"action": "create", "project": "proj-one", "idea": "x" * 501})
         self.assertEqual(code, 400)
         self.assertIn("500", err_501["error"])
+
+    def test_an_idea_alone_is_refused(self):
+        k = "?k=" + self.key
+        for answers in (None, [], "x", [{"q": "Which?", "a": None, "need": True}], [{"q": "Which?", "a": "  ", "need": True}],
+                        [{"q": "Which?", "a": "CSV", "need": False}], [{"q": "", "a": "CSV", "need": True}],
+                        [{"q": "Which?", "a": "x" * 1001, "need": True}], [{"q": "Which?", "a": "CSV", "need": True}] * 5):
+            code, err = self.req("/api/features" + k, {"action": "create", "project": "proj-one", "idea": "Export", "answers": answers})
+            self.assertEqual(code, 400, answers)
+            self.assertIn("answer", err["error"])
+        self.assertEqual(self.fake_runner.launches, [])
 
     def test_bad_inputs_return_400(self):
         k = "?k=" + self.key

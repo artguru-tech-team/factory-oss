@@ -62,6 +62,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   const act = async k => { await p.keyboard.press("n"); await p.locator("#qaMenu [data-qa]").first().waitFor(); await p.keyboard.press(k); };
   const closed = () => p.waitForFunction(() => !document.getElementById("qaDlg").open);
   const tag = w < 720 ? "phone" : "desk";
+  const answerAll = async () => {
+    for (let i = 1; i <= 3; i++) {
+      await p.waitForFunction(i => document.querySelector("#qaDlg .qa-prog")?.textContent.includes(`Question ${i} of`), i);
+      await p.locator("[data-q-opt]").first().click();
+    }
+    await p.locator("#qaDlg .qa-sum").waitFor();
+  };
   await p.goto(at("#/all/projects/cards"));
   // a live session for Message an agent: the test database has none
   const seedAgent = () => p.evaluate(() => DATA.agents.push({ hc: "7C1E2", who: "x", task: "Balance email", thread: "t-live", project: "healthy", product: "acme", state: "running", canReceive: true, provider: "claude", model: "", since: new Date().toISOString(), updated: new Date().toISOString() }));
@@ -121,7 +128,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.click('[data-v="later"]');
   ok((await p.inputValue("#qaText")) === `Wallet refunds ${tag}`, "the title survives picking a lane");
   await shot("roadmap");
-  await p.click("[data-qa-go]");
+  await p.evaluate(() => { document.querySelector("[data-qa-go]").click(); attAdd(attOpen(), [new File(["x"], "late.txt")]); });
+  ok((await p.locator("#qaDlg [data-f-err]").innerText()).includes("being sent"), "a file added while the form is sent is refused");
   await toast("Added to Acme, Later");
   ok(readJson("roadmap.json").items.some(x => x.title === `Wallet refunds ${tag}` && x.lane === "later"), "saved on the roadmap");
   await p.locator("#toast a").click();
@@ -162,7 +170,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.selectOption("#qaProd", "acme");
   await p.fill("#qaText", `Subscriptions ${tag}`);
   await p.keyboard.press("Enter");
+  await answerAll();
+  await p.click("[data-qa-go]");
   await toast("created");
+  ok(readJson(`products/acme/projects/subscriptions-${tag}.json`).answers[0].a === "Shop owners", "the project keeps the answers");
   ok(exists(`products/acme/projects/subscriptions-${tag}.json`), "project saved");
   ok(await p.locator(`.card[data-open="subscriptions-${tag}"]`).count() > 0, "the new project has its card");
   await act("p");
@@ -180,20 +191,96 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.fill("#qaBase", "12");
   await shot("project-loop");
   await p.click("[data-qa-go]");
+  await answerAll();
+  await p.click("[data-qa-go]");
   await p.locator(`.card[data-open="sign-ups-${tag}"]`).waitFor();
   ok(readJson(`products/acme/projects/sign-ups-${tag}.json`).exps[0][1] === 12, "the loop starts at the number today");
 
   await p.evaluate(() => { location.hash = "#/all/projects/cards"; });
   await p.waitForFunction(() => route.product === "all");
-  // feature and agent: search a project, then the form that exists
+  // feature: search a project, write the idea, answer questions made for it
   await act("f");
   await p.fill("[data-qapq]", "orbit invit");
   ok(await p.locator("[data-qa-proj]").count() === 1, "project search reads product and name");
   await shot("feature-pick");
   await p.keyboard.press("Enter");
+  ok(await p.locator("#qaRepo option").count() === 3, "a product with two repos asks where the code is");
+  await p.click("[data-qa-chg]");
+  await p.fill("[data-qapq]", "gift cards for");
+  await p.keyboard.press("Enter");
+  const idea = `Gift notes ${tag}`;
+  await p.fill("#qaText", idea);
+  let release, seen = 0;
+  await p.route("**/api/questions**", async r => { seen++; await new Promise(ok => { release = ok; }); await r.continue(); });
   await p.click("[data-qa-go]");
-  await p.waitForSelector("#ffDlg[open] #ffIdea");
-  await p.click("#ffDlg [data-ff-cancel]");
+  await p.locator("#qaDlg [role=status]").waitFor();
+  await shot("question-loading");
+  await p.click("[data-q-back]");
+  ok((await p.inputValue("#qaText")) === idea, "Back during the wait keeps the idea");
+  await p.click("[data-qa-go]");
+  ok(seen === 1, "the same idea is asked once");
+  release();
+  await p.locator("[data-q-opt]").first().waitFor();
+  await p.unroute("**/api/questions**");
+  ok((await p.locator("#qaDlg").innerText()).includes(`Who uses ${idea}?`), "the question is about this idea");
+  ok(await p.locator("[data-q-auto]").count() === 0, "the required question has no Decide for me");
+  ok((await p.locator("[data-q-opt]").nth(1).innerText()) === "Buyers <b>", "the model's text is shown as text");
+  await shot("question-1");
+  await p.click("[data-q-next]");
+  ok((await err()).includes("needs an answer"), "the required question cannot be skipped");
+  await p.fill("#qaOwn", "Only people who pay");
+  await p.keyboard.press("Enter");
+  await p.locator("[data-q-auto]").waitFor();
+  await p.locator("#qaDlg [data-f-link]").fill("example.com/email");
+  await p.click("[data-q-auto]");
+  await p.waitForFunction(() => document.querySelector(".qa-prog").textContent.includes("3 of 3"));
+  ok(await p.locator("#qaDlg .qa-fl li").count() === 0, "a link belongs to the question it was added on");
+  await p.keyboard.press("Escape");
+  await act("f");
+  ok((await p.locator(".qa-prog").innerText()).includes("3 of 3"), "a closed form comes back at its question");
+  await p.click("[data-q-back]");
+  ok((await p.getAttribute("[data-q-auto]", "aria-pressed")) === "true" && await p.locator("#qaDlg .qa-fl li").count() === 1, "Back shows the answer and its link");
+  await p.click("[data-q-next]");
+  await p.locator("[data-q-opt]").last().click();
+  await p.locator(".qa-sum").waitFor();
+  const sum = await p.locator("#qaDlg").innerText();
+  ok([idea, "Only people who pay", "The agent decides and tells you", "With example.com/email", "Home"].every(x => sum.includes(x)), "the summary shows every answer");
+  await shot("question-summary");
+  await p.locator("[data-q-edit]").nth(1).click();
+  ok((await p.inputValue("#qaOwn")) === "Only people who pay", "Edit opens that answer");
+  await p.fill("#qaOwn", "");
+  await p.click("[data-q-next]");
+  ok((await err()).includes("needs an answer"), "a cleared answer is no answer");
+  await p.locator("[data-q-opt]").first().click();
+  await p.locator(".qa-sum").waitFor();
+  ok(await p.evaluate(() => { const d = document.getElementById("qaDlg"); return d.scrollWidth <= d.clientWidth; }), "the summary does not widen the form");
+  await p.click("[data-qa-go]");
+  await toast("the prototyper started");
+  const f = fs.readdirSync(path.join(info.factoryHome, "features")).filter(n => /^f\d+\.json$/.test(n)).map(n => readJson("features/" + n)).find(x => x.idea === idea);
+  ok(f && f.answers.map(x => x.a).join() === "Shop owners,,Home" && f.files[0].about === 2, `saved with the feature: ${JSON.stringify(f)}`);
+
+  // the writer is down: no template, the owner says what matters
+  await act("f");
+  await p.fill("[data-qapq]", "gift cards for");
+  await p.keyboard.press("Enter");
+  await p.fill("#qaText", `Writer down ${tag}`);
+  await p.click("[data-qa-go]");
+  await p.locator("[data-q-again]").waitFor();
+  ok((await p.locator("#qaDlg").innerText()).includes("no network"), "it says why");
+  await shot("question-down");
+  await p.click("[data-q-next]");
+  ok((await err()).includes("few words"), "the idea alone is still not enough");
+  await p.fill("#qaOwn", "It must work on a phone");
+  await p.click("[data-q-next]");
+  await p.locator("[data-qa-go]").waitFor();
+  ok((await p.locator(".qa-sum").innerText()).includes("It must work on a phone"), "the owner's note is the answer");
+  await p.click("[data-qa-x]");
+  ok(!(await p.evaluate(() => hasMsgDraft())), "Cancel drops the questions");
+
+  // the button in a project opens the same form
+  await p.evaluate(() => qaFeature("healthy"));
+  ok((await p.locator(".qa-picked").innerText()).includes("Gift cards") && await p.locator("#qaText").isVisible(), "+ New feature in a project starts there");
+  await p.click("[data-qa-x]");
   await act("a");
   await p.fill("[data-qapq]", "zzz");
   ok((await p.locator("#qaDlg").innerText()).includes("No project matches"), "no match says so");
@@ -323,21 +410,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await toast("#431");
   await closed();
 
-  // the two forms that were there before take files too
-  await p.evaluate(() => openNew("healthy"));
-  await p.fill("#ffIdea", `Gift notes ${tag}`);
-  await drop("body", { data: { "text/uri-list": "https://example.com/sketch" } });
-  ok((await names("ff")).join() === "example.com/sketch", "a dragged link lands in New feature");
-  await unpick("#ffDlg");
-  ok((await p.inputValue("#ffIdea")) === `Gift notes ${tag}` && (await names("ff")).length === 1, "closing the file picker keeps New feature open");
-  await shot("feature-files");
-  const req = p.waitForRequest(r => r.url().includes("api/features") && r.method() === "POST");
-  await p.route("**/api/features**", r => r.fulfill({ status: 400, json: { error: "stopped by the test" } }));
-  await p.evaluate(() => { document.querySelector("#ffDlg button[type=submit]").click(); attAdd(attOpen(), [new File(["x"], "late.txt")]); });
-  ok((await names("ff")).length === 1 && (await p.locator("#ffDlg [data-f-err]").innerText()).includes("being sent"), "a file added while the form is sent is refused");
-  ok((await req).postDataJSON().files[0].url === "https://example.com/sketch", "New feature sends it");
-  await p.unroute("**/api/features**");
-  await p.click("#ffDlg [data-ff-cancel]");
+  // Start an agent has its own form and takes files too
   await p.evaluate(() => { DATA.assign.dispatcher = "online"; DATA.relayConfigured = true; openAssign("healthy"); });
   await p.setInputFiles("#assignDrawer input[type=file]", { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("plan") });
   await done("as");
