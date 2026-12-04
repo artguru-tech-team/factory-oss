@@ -3900,13 +3900,13 @@ function viewTokens(prod,sec="by-day"){
       const capStr=hasCap?fmtCost(b.monthlyUsd):"No limit";
       const pctStr=pct!=null?`${Math.round(pct)}%`:"";
       const tagLabel=status==="cap"?"100% cap reached":status==="warn"?"80%+ warning":status==="ok"?"Within budget":"No limit";
-      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with factory budget set.")
+      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with Change on Usage > Spend.")
         :status==="warn"?"At or above 80% of monthly budget: warning issued."
         :status==="ok"?"Under 80% of monthly budget."
         :"No monthly budget set (no dispatch limit).";
       const nameTip=isAcct?` ${Tf(`Worker account id: ${idVal}`)}`:"";
       const mtdTip=isAcct?"Estimated month-to-date USD spend for this worker account.":"Estimated month-to-date USD spend for this product.";
-      const capTip=hasCap?(isAcct?"Configured monthly spend budget in USD for this worker account.":"Configured monthly spend budget in USD."):(isAcct?"No monthly budget configured (set via factory budget set --account).":"No monthly budget configured (set via factory budget set).");
+      const capTip=hasCap?(isAcct?"Configured monthly spend budget in USD for this worker account.":"Configured monthly spend budget in USD."):(isAcct?"No monthly budget configured (set a first one with factory budget set --account).":"No monthly budget configured (set a first one with factory budget set).");
       const barTip=hasCap?`${b.name||idVal}: ${mtdStr} of ${capStr} (${pctStr}) in ${b.month||month}.`:`${b.name||idVal}: ${mtdStr} spent month-to-date with no monthly cap.`;
       const isEditing=Boolean(BGT.editing&&BGT.editing.kind===kind&&BGT.editing.id===idVal);
       return `<div class="budget-row ${esc(status)}" ${attr} data-budget-status="${esc(status)}">
