@@ -180,13 +180,13 @@ def refusal(who, route):
 def answer_refusal(who, item, prior):
     """Why `who` may not answer this open inbox item, or None. prior is the saved answer, if any.
     Money, production, merge and customer email gates are the owner's. A PM answers only on a project they
-    manage, and only an `applied` item its author filed for the PM (`factory ask --kind applied --for-pm`):
-    a reversible choice the agent already made. `urgent` is a gate and `action` is the owner's own to do."""
+    manage, and only an `applied` or `action` item its author filed for the PM (`factory ask --for-pm`):
+    a scope, date or unblock question. `urgent` is a gate, and nothing the factory files by itself is marked."""
     if who.owner:
         return None
     if item.get("project") not in who.pm:
         return _refused(who, "the owner or that project's PM")
-    if item.get("for_pm") is not True or item.get("kind") != "applied":
+    if item.get("for_pm") is not True or item.get("kind") not in ("applied", "action"):
         return f"{item.get('id')} is the owner's to answer: it was not filed for the project's PM"
     if prior and not prior.get("by"):
         return f"the owner already answered {item.get('id')}"

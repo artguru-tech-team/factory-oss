@@ -183,12 +183,12 @@ factory doctor   # the "team" line names broken entries and unknown project ids
 | Who | Dashboard writes |
 |---|---|
 | Owner (`"role": "owner"`) | Everything |
-| PM of a project (`"pm"`, one per project) | Overrides or confirms a choice an agent already applied on that project and filed with `factory ask --kind applied --for-pm`, and never replaces the owner's answer. The saved answer, the agent's message and the decision log name the PM |
+| PM of a project (`"pm"`, one per project) | Answers inbox items on that project that were filed with `factory ask --for-pm` (a choice the agent already applied, or a scope, date or unblock question), and never replaces the owner's answer. The saved answer, the agent's message and the decision log name the PM |
 | Reviewer, viewer, a member with no project role | None |
 | A login that is not listed | None |
 | Uptime monitor's service token | `POST /api/alerts` and the machine push |
 
-Only the owner decides on money, production, merges and customer email: `urgent` and `action` items cannot be filed with `--for-pm`, and nothing the factory files by itself is. Roles limit writes only. Whoever passes the Access login still reads the whole dashboard.
+Only the owner decides on money, production, merges and customer email: an urgent item cannot be filed with `--for-pm`, nothing the factory files by itself is, and the agent that marks any other item answers for keeping those four out of it. Roles limit writes only. Whoever passes the Access login still reads the whole dashboard.
 
 The server identifies the caller by the `email` claim of the Cloudflare Access JWT in `Cf-Access-Jwt-Assertion`, after checking its signature, issuer and audience. It reads no other identity header. A request from this machine with `?k=` is the owner, so the CLI, agents, cron jobs and a broken team config are unaffected. Every POST route is listed in `RULES` (`factory/team.py`), and a route without a rule is refused for everyone.
 

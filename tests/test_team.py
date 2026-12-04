@@ -64,7 +64,8 @@ class Base(unittest.TestCase):
             item("d2", kind="applied", for_pm=True),
             item("d3", kind="applied"),  # not filed for the PM
             item("d4", kind="urgent", for_pm=True),  # hand-edited state: still a gate
-            item("a5", for_pm=True),  # hand-edited state: an action is the owner's own to do
+            item("a3"),  # not filed for the PM: a login, a payment, a review
+            item("a5", for_pm=True),  # a scope, date or unblock question filed for the PM
             item("d6", kind="applied", project="billing", for_pm=True),
         ]})
         self.key = store.key()
@@ -314,12 +315,16 @@ class AnswerTest(Base):
         row = next(r for r in build.log_rows(store.inbox(), [], {"checkout"}) if r["text"] == "d1")
         self.assertEqual((row["by"], row["who"]), ("pm", "Pat"))
 
+    def test_pm_answers_a_question_filed_for_the_pm(self):
+        self.assertEqual(self.answer("pat@example.com", "a5")[0], 200)
+        self.assertEqual(self.saved()["a5"]["by"]["id"], "pat")
+
     def test_owner_answers_everything_unmarked(self):
-        self.assertEqual(self.answer("olive@example.com", "d1", "d2", "d3", "d4", "a5", "d6")[0], 200)
+        self.assertEqual(self.answer("olive@example.com", "d1", "d2", "a3", "d3", "d4", "a5", "d6")[0], 200)
         self.assertEqual({"by" in v for v in self.saved().values()}, {False})
 
     def test_pm_is_refused_gates_other_projects_and_unmarked_asks(self):
-        for iid in ("d3", "d4", "a5", "d6"):
+        for iid in ("a3", "d3", "d4", "d6"):
             code, body = self.answer("pat@example.com", iid)
             self.assertEqual((code, body["refused"]), (403, "role"), iid)
         self.assertEqual(self.saved(), {})
@@ -344,7 +349,7 @@ class AnswerTest(Base):
         self.assertEqual(self.answer("olive@example.com", "d1")[0], 200)
         self.assertNotIn("by", self.saved()["d1"])
 
-    def test_ask_for_pm_is_opt_in_and_only_for_applied(self):
+    def test_ask_for_pm_is_opt_in_and_never_urgent(self):
         def ask(kind, *extra):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -356,10 +361,10 @@ class AnswerTest(Base):
         with mock.patch.object(cli.t3, "whoami", return_value={}):
             self.assertEqual(ask("applied")[0], 0)
             self.assertNotIn("for_pm", ask("applied")[1])
-            self.assertIs(ask("applied", "--for-pm")[1]["for_pm"], True)
+            for kind in ("applied", "action"):
+                self.assertIs(ask(kind, "--for-pm")[1]["for_pm"], True, kind)
             before = len(store.inbox()["items"])
-            for kind in ("urgent", "action"):
-                self.assertEqual(ask(kind, "--for-pm")[0], 1, kind)
+            self.assertEqual(ask("urgent", "--for-pm")[0], 1)
             self.assertEqual(len(store.inbox()["items"]), before)
 
 
