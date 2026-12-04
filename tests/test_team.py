@@ -382,8 +382,15 @@ class ScreenTest(Base):
         with urllib.request.urlopen(urllib.request.Request(url_, headers=headers or {}), timeout=5) as resp:
             return json.loads(resp.read())
 
+    def as_seen(self, body):
+        """body as a page with fresh data sends it: `was` is the roles it showed for that person."""
+        pid = body.get("person") if isinstance(body, dict) else None
+        if not isinstance(pid, str) or "was" in body:
+            return body
+        return {**body, "was": ((config.get("team.people") or {}).get(pid) or {}).get("projects", {})}
+
     def edit(self, body, email="olive@example.com"):
-        return self.as_(email, "/api/team", body)
+        return self.as_(email, "/api/team", self.as_seen(body))
 
     def person(self, pid):
         return config.get("team.people").get(pid)
@@ -421,7 +428,7 @@ class ScreenTest(Base):
         self.assertEqual(code, 200, out)
         self.assertEqual({p["email"]: p["role"] for p in out["people"]},
                          {"olive@example.com": "owner", "pat@example.com": "member"})
-        self.assertEqual(out["me"], {"id": "olive", "email": "olive@example.com", "owner": True})
+        self.assertEqual(out["me"], {"id": "owner", "email": "olive@example.com", "owner": True})
         self.assertEqual(self.edit({"action": "remove", "person": "pat"}, "stranger@example.com")[0], 403)
 
     def test_adding_yourself_first_adds_you_once_as_owner(self):
@@ -441,7 +448,7 @@ class ScreenTest(Base):
         self.people()
         code, out = self.edit({"action": "add", "email": "pat@other.example.com", "role": "owner"})
         self.assertEqual(code, 200, out)
-        self.assertEqual(self.person("pat-2"), {"email": "pat@other.example.com", "role": "owner"})
+        self.assertEqual(self.person("person"), {"email": "pat@other.example.com", "role": "owner"})
         for body, why in (({"email": "PAT@example.com"}, "already on the team"),
                           ({"email": "\u212aim@example.com"}, "email address"),  # KELVIN SIGN
                           ({"email": "nope"}, "email address"),
@@ -449,6 +456,28 @@ class ScreenTest(Base):
                           ({"email": "new@example.com", "name": "x" * 81}, "name"),
                           ({"email": "new@example.com", "name": 7}, "name")):
             self.refused({"action": "add", **body}, 400, why)
+
+    def test_ids_and_names_never_carry_an_address(self):
+        self.people()
+        for email in ("jane.secret@corp.example.com", "joe.hidden@corp.example.com"):
+            self.assertEqual(self.edit({"action": "add", "email": email})[0], 200)
+        self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "name": "Kim Lee"})[0], 200)
+        seen = self.view(tunnel(token("mo@example.com")))
+        self.assertEqual([p["id"] for p in seen["people"][-3:]], ["person", "person-2", "kim-lee"])
+        for secret in ("jane", "secret", "joe", "hidden", "corp"):
+            self.assertNotIn(secret, json.dumps(seen))
+
+    def test_a_page_with_old_roles_changes_nothing(self):
+        self.people()
+        old = {"checkout": "reviewer"}  # what the page showed for rae, before someone else made rae the PM
+        self.assertEqual(self.edit({"action": "assign", "person": "pat", "projects": {"checkout": "none"}})[0], 200)
+        self.assertEqual(self.edit({"action": "assign", "person": "rae", "projects": {"checkout": "pm"}})[0], 200)
+        for body in ({"action": "assign", "person": "rae", "projects": {"checkout": "viewer"}, "was": old},
+                     {"action": "assign", "person": "rae", "projects": {"portal": "viewer"}, "was": old},
+                     {"action": "remove", "person": "rae", "was": old},
+                     {"action": "remove", "person": "rae", "was": None}):
+            self.refused(body, 409, "changed since")
+        self.assertEqual(self.as_("olive@example.com", "/api/team", {"action": "remove", "person": "rae"})[0], 409)
 
     def test_assign_sets_and_clears_roles(self):
         self.people()
@@ -505,7 +534,7 @@ class ScreenTest(Base):
     def test_nobody_removes_the_last_owner_or_their_own_access(self):
         self.people()
         self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
-        self.assertEqual(self.local("/api/team", {"action": "remove", "person": "olive"})[0], 400)
+        self.assertEqual(self.local("/api/team", self.as_seen({"action": "remove", "person": "olive"}))[0], 400)
         self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "role": "owner"})[0], 200)
         self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
         self.assertEqual(self.edit({"action": "remove", "person": "olive"}, "kim@example.com")[0], 200)

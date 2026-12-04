@@ -245,6 +245,8 @@ def _changed(who, current, patch):
         pid = patch.get("person")
         if not isinstance(pid, str) or pid not in people:
             raise _Refused(404, "no person with that id (reload the page)")
+        if patch.get("was") != people[pid].get("projects", {}):  # an old page must not undo a role it never showed
+            raise _Refused(409, "this person's roles changed since the page loaded: check them and try again")
         (_assign if action == "assign" else _remove)(people, pid, patch)
     # a login must not take away its own way in; this machine (no email) stays the owner whatever the team says
     if who.email and not any(_email(e["email"]) == who.email and e.get("role") == "owner" for e in people.values()):
@@ -252,8 +254,9 @@ def _changed(who, current, patch):
     return people
 
 
-def _new_id(email, people):
-    base = store.slug(email.partition("@")[0])
+def _new_id(name, people):
+    """An id for a new entry, from the name only: every login reads ids and names, only owners read addresses."""
+    base = store.slug(name or "person")
     n, pid = 1, base
     while pid in people:
         n += 1
@@ -271,13 +274,13 @@ def _add(who, people, patch, first):
         raise _Refused(400, f"name must be one line of at most {MAX_NAME} characters")
     if any(_email(e["email"]) == email for e in people.values()):
         raise _Refused(400, "that email is already on the team")
+    name = name.strip()
     if first and who.email:  # without this the first save would lock out whoever made it
         if email == who.email:
             role = "owner"
         else:
-            people[_new_id(who.email, people)] = {"email": who.email, "role": "owner"}
-    name = name.strip()
-    people[_new_id(email, people)] = {"email": email, "role": role, **({"name": name} if name else {})}
+            people[_new_id("Owner", people)] = {"email": who.email, "role": "owner", "name": "Owner"}
+    people[_new_id(name, people)] = {"email": email, "role": role, **({"name": name} if name else {})}
 
 
 def _set_role(entry, project, role):
@@ -293,8 +296,8 @@ def _set_role(entry, project, role):
 
 
 def _assign(people, pid, patch):
-    """Set one person's role on some projects. Taking a project from its PM needs `replace` to name that PM, so a
-    page that saw someone else there cannot do it unseen."""
+    """Set one person's role on some projects. Taking a project from another PM needs `replace` to name that PM, so
+    a page that saw someone else there cannot do it unseen."""
     changes, replace = patch.get("projects"), patch.get("replace", {})
     if not isinstance(changes, dict) or not changes:
         raise _Refused(400, "projects must map a project id to a role")
