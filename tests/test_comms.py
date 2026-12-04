@@ -9,7 +9,7 @@ from unittest import mock
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
-from factory import cli, comms, release, store
+from factory import cli, comms, release, sources, store
 from factory.comms import CommsValidationError
 from factory.store import FactoryError
 
@@ -848,46 +848,69 @@ class CommsRegressionTest(unittest.TestCase):
 
     def test_changelog_repo_repairs_a_release_from_before_a_repo_move(self):
         """The product moved, so #10 was read in the wrong repo: `--repo` rebuilds that one entry."""
-        def pr(repo, title, merged):
-            return {10: {"number": 10, "title": title, "body": "", "url": f"https://github.com/{repo}/pull/10",
-                         "mergedAt": merged, "labels": {"nodes": []}}}
-        at = "2026-11-10T08:00:00Z"
-        self._gh(pr("acme/old", "feat: another change", "2026-10-01T08:00:00Z"))
+        at, sha = "2026-11-10T08:00:00Z", "a" * 40
+        titles = {"acme/old": "feat: another change", "acme/new": "fix: the real change"}
+
+        def gh(repo):  # acme/new holds the release's commit; acme/before is its former name
+            def fake(*args):
+                if args[1] == "graphql":
+                    return {"data": {"repository": {"pr_10": {
+                        "number": 10, "title": titles[repo], "body": "", "url": f"https://github.com/{repo}/pull/10",
+                        "mergedAt": "2026-10-01T08:00:00Z", "labels": {"nodes": []}}}}}
+                if args[1] in (f"repos/acme/new/commits/{sha}", f"repos/acme/before/commits/{sha}"):
+                    return {"html_url": f"https://github.com/acme/new/commit/{sha}"}
+                raise FactoryError("No commit found for SHA")
+            sources.gh_json = fake
+        self.addCleanup(setattr, sources, "gh_json", sources.gh_json)
+
+        def journal(**fields):
+            with store.lock():
+                rel = store.read("release.json", {})
+                rel["journal"][-1].update(fields)
+                store.write("release.json", rel)
+
+        def refused(message, at=at, repo="acme/new"):
+            before = comms.comms()
+            with self.assertRaisesRegex(comms.CommsValidationError, message):
+                comms.changelog("app", at=at, from_repo=repo)
+            self.assertEqual(comms.comms(), before)
+
+        gh("acme/old")
         self._ship([10], at)
-        with store.lock():  # the journal did not record the repo then
-            rel = store.read("release.json", {})
-            for e in rel["journal"]:
-                e.pop("repo", None)
-            store.write("release.json", rel)
+        journal(repo=None)  # not recorded then
         comms.changelog("app", at=at)
         comms.set_copy(f"app@{at}", {"10": {"en": "Words about another change"}})
-        before = comms.comms()["changelogs"]
+        refused("no recorded commit")
+        journal(sha=sha)
+        refused("use owner/name", repo="acme")
+        refused("use owner/name", repo="../..")
+        refused("name it with --at", at=None)
+        refused("cannot find the release's commit aaaaaaaa in acme/old", repo="acme/old")
+        journal(prs=[])
+        refused("cannot find the release's commit", repo="no/such")
+        journal(prs=[10], repo="acme/old")
+        refused("shipped from acme/old, not acme/new")
+        journal(repo=None)
 
-        self._gh(pr("acme/new", "fix: merged later", "2026-11-11T08:00:00Z"))
-        for args in (["--at", at, "--repo", "acme/new"], ["--at", at, "--repo", "acme"], ["--repo", "acme/new"]):
-            with contextlib.redirect_stderr(io.StringIO()):
-                self.assertNotEqual(cli.main(["comms", "changelog", "app", *args]), 0)
-        self._gh({})
-        with self.assertRaisesRegex(comms.CommsValidationError, "none of its PRs"):
-            comms.changelog("app", at=at, from_repo="acme/new")
-        self.assertEqual(comms.comms()["changelogs"], before)
+        def job(status):
+            with store.lock():
+                c = comms.comms()
+                c["jobs"]["f-app-10"] = {"product": "app", "kind": "feature", "status": status,
+                                         "prs": [{"n": 10, "url": "https://github.com/acme/old/pull/10"}]}
+                comms.save_comms(c)
+        gh("acme/new")
+        job("ready")
+        refused("skip f-app-10 first")
+        job("skipped")
 
-        self._gh(pr("acme/new", "fix: the real change", "2026-11-10T07:00:00Z"))
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(cli.main(["comms", "changelog", "app", "--at", at, "--repo", "acme/new"]), 0)
         entry, _ = comms.changelog("app", at=at)
         self.assertEqual((entry["repo"], entry["items"][0]["title"]), ("acme/new", "fix: the real change"))
         self.assertNotIn("copy", entry["items"][0])
         comms.set_copy(f"app@{at}", {"10": {"en": "Words about the real change"}})
-        entry, _ = comms.changelog("app", at=at, from_repo="acme/new")
-        self.assertEqual(entry["items"][0]["copy"]["en"], "Words about the real change")
-
-        with store.lock():
-            rel = store.read("release.json", {})
-            rel["journal"][-1]["repo"] = "acme/new"
-            store.write("release.json", rel)
-        with self.assertRaisesRegex(comms.CommsValidationError, "shipped from acme/new"):
-            comms.changelog("app", at=at, from_repo="acme/old")
+        entry, _ = comms.changelog("app", at=at, from_repo="acme/before")  # the old name of the same repo
+        self.assertEqual((entry["repo"], entry["items"][0]["copy"]["en"]), ("acme/new", "Words about the real change"))
 
     def test_changelog_refresh_preserves_copy(self):
         self._gh({
