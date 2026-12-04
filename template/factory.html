@@ -11829,8 +11829,7 @@ const apGoalDirty=()=>{
 const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
-function qaHasDraft(){return Object.keys(qaDraft).length>0}
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||qaHasDraft()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -13180,7 +13179,7 @@ function send(){
  req().then(b=>{
   mine.busy=false;if(qaDraft[k]===mine)delete qaDraft[k];
   if(dlg.open&&S===mine)dlg.close();
-  tick();done(mine,v,b);
+  tick();done(mine,b);
  },err=>{
   mine.busy=false;const b=err.body||{};let m=err.status?`Not saved: ${err.message}`:"Not saved: the server did not answer. Your text is kept, try again.",f="[data-qa-go]";
   if(b.error==="now_full"){m=`Now is full (${(b.now||[]).length}). Pick Next, or move something out of Now first.`;f='[data-v="next"]'}
@@ -13189,7 +13188,7 @@ function send(){
   else{if(!qaDraft[k])qaDraft[k]=mine;tick();ffToast(m||"Not reported: it looks already reported. Open + New, Report a bug to see it.",false,true)}
  });
 }
-function done(s,v,b){
+function done(s,b){
  const P=s.prod&&DATA.products[s.prod].name,link=(h,l,out)=>` <a href="${esc(h)}" ${out?'target="_blank" rel="noopener"':""} style="color:var(--paper);text-decoration:underline;margin-left:8px;white-space:nowrap">${l}</a>`;
  if(s.act==="project"){
   DATA.projects.push(b);render();

@@ -693,8 +693,7 @@ def loop_meta(a):
             p["baseline"] = number(a.baseline)
             row = ["Baseline", p["baseline"], 1]
             p["exps"] = [row] + p["exps"][1:] if p["exps"] else [row]
-        if p["baseline"] is not None and p["target"] is not None:
-            store.check_target(p["baseline"], p["target"])
+        store.check_target(p["baseline"], p["target"])
         store.save_project(p)
     return p, f"ok: {a.project} metric {p['metric']!r}, baseline {p['baseline']}, target {p['target']}"
 

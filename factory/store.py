@@ -447,8 +447,7 @@ def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", un
         raise FactoryError(f"no product {product!r} (add it: factory product set {product} --name ...)")
     if pid is not None:
         check_id(pid, "project id")
-    if baseline is not None and target is not None:
-        check_target(baseline, target)
+    check_target(baseline, target)
     with lock():
         taken = {p["id"] for p in projects()}
         if pid is None:
@@ -470,7 +469,7 @@ def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", un
 
 
 def check_target(baseline, target):
-    if target <= baseline:
+    if baseline is not None and target is not None and target <= baseline:
         raise FactoryError("the target must be above the baseline: the page only draws metrics where higher "
                            "is better (for a lower-is-better metric, record its inverse or the saving)")
 
