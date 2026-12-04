@@ -67,10 +67,11 @@ def sign(key, timestamp, body):
     return "v1=" + mac.hexdigest()
 
 
-def commands():
-    """{job id: shell command} for every movable job with a live line in deploy/crontab.txt. A line
-    commented out there (a job the owner has not switched on yet) cannot be run from here either."""
-    return {job: command for job, _, command in cron.job_lines(cron.FILE.read_text())
+def _lines():
+    """{job id: (cron schedule, shell command)} for every movable job with a live line in
+    deploy/crontab.txt. A line commented out there (a job the owner has not switched on yet) cannot be
+    run or moved from here either."""
+    return {job: (when, command) for job, when, command in cron.job_lines(cron.FILE.read_text())
             if job in jobs.MOVABLE}
 
 
@@ -137,12 +138,12 @@ def handle(headers, body, now=None):
             raise ValueError
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return 400, {"error": "bad request"}
-    command = commands().get(job)
-    if command is None:
+    line = _lines().get(job)
+    if line is None:
         return 404, {"error": "unknown job"}
     if not poll and job not in jobs.moved():  # a poll only reads a run, so it still works after a rollback
         return 403, {"error": ON_CRON}
-    status, answer = _run(job, run_id, poll, command)
+    status, answer = _run(job, run_id, poll, line[1])
     if status != 202:
         sys.stderr.write(f"dispatch: {job} run {run_id}: {status}\n")
     return status, answer
@@ -195,17 +196,12 @@ def serve(port=3048):
         server.server_close()
 
 
-def _schedules():
-    """[(job id, cron schedule)] for every job the route may run."""
-    return [(job, when) for job, when, _ in cron.job_lines(cron.FILE.read_text()) if job in jobs.MOVABLE]
-
-
 def status():
     """What the route may run and where each job is scheduled: {"on", "jobs": [{"job", "cron", "at"}]}."""
     moved = jobs.moved()
     return {"on": _key() is not None,
             "jobs": [{"job": job, "cron": when, "at": "trigger.dev" if job in moved else "cron"}
-                     for job, when in _schedules()]}
+                     for job, (when, _) in _lines().items()]}
 
 
 def timezone():
@@ -293,7 +289,7 @@ def _probe(job):
 def move(job):
     """Hand one job to the remote scheduler: switch it on, create its schedule, remove its cron line.
     Nothing stays changed when a step fails."""
-    when = dict(_schedules()).get(job)
+    when = _lines().get(job, (None,))[0]
     if when is None:
         raise FactoryError(f"job {job!r} has no live line in deploy/crontab.txt that the route may run")
     secrets.get_secret(TRIGGER_KEY)
@@ -316,9 +312,16 @@ def move(job):
 
 def back(job):
     """Rollback: refuse the job on the route, put its cron line back, then delete its schedule. The
-    scheduler being down never blocks the first two."""
+    scheduler being down never blocks the first two. If the crontab cannot be written, the job stays
+    moved, so it is never left running nowhere."""
+    was = job in jobs.moved()
     jobs.switch(job, False)
-    changes = cron.sync()
+    try:
+        changes = cron.sync()
+    except BaseException:
+        if was:
+            jobs.switch(job, True)
+        raise
     result = {"job": job, "at": "cron", "crontab": changes, "schedulesDeleted": None, "warning": None}
     try:
         result["schedulesDeleted"] = _delete_schedule(job)

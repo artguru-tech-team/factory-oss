@@ -44,7 +44,7 @@ class FakeApi(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def serve_one(self):
-        api = self.server.api
+        api = self.api
         api.calls.append((self.command, self.path))
         if self.headers.get("Authorization") != f"Bearer {API_KEY}":
             return self.reply(401, {})
@@ -88,14 +88,8 @@ class MoveTest(Base):
             l for l in self.crontab.read_text().splitlines(True) if not l.startswith("#")))
         self.before = self.crontab_now.text
         self.api = types.SimpleNamespace(schedules={}, calls=[], status={})
-        handler = type("Api", (FakeApi,), {})
-        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
-        server.api = self.api
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
         self.route = serve(self, dispatch.Handler)
-        for patch in (mock.patch.object(dispatch, "TRIGGER_API", f"http://127.0.0.1:{server.server_address[1]}"),
+        for patch in (mock.patch.object(dispatch, "TRIGGER_API", serve(self, type("Api", (FakeApi,), {"api": self.api}))),
                       mock.patch.object(cron, "subprocess", types.SimpleNamespace(run=self.crontab_now.run))):
             patch.start()
             self.addCleanup(patch.stop)
@@ -177,6 +171,13 @@ class MoveTest(Base):
         with self.assertRaisesRegex(FactoryError, "route is off"):
             dispatch.move("relay")
         self.assert_untouched()
+
+    def test_a_failed_rollback_leaves_the_job_moved(self):
+        dispatch.move("relay")
+        self.crontab_now.broken = True
+        with self.assertRaisesRegex(FactoryError, "no space left"):
+            dispatch.back("relay")
+        self.assertEqual((jobs.moved(), list(self.api.schedules)), ({"relay"}, ["factory-job-relay"]))
 
     def test_a_redirect_is_never_followed_with_the_key(self):
         self.api.status["POST"] = 307
