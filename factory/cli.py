@@ -3793,7 +3793,7 @@ def parser():
     p.add_argument("--feature", required=True, help="what the prototype is")
     p.add_argument("--file", required=True, help="path to the .html file to copy")
     own = p.add_mutually_exclusive_group()
-    own.add_argument("--project", help="project id it belongs to (required when the product has open projects)")
+    own.add_argument("--project", help="project id (not a FEAT-N) it belongs to (required when the product has open projects)")
     own.add_argument("--no-project", action="store_true", help="it belongs to no project, on purpose")
     p.add_argument("--agent", help="agent handle")
     p.add_argument("--thread", help="T3 thread id to message on validate/send back")

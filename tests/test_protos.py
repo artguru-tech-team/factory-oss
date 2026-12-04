@@ -11,7 +11,8 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import build, cli, serve, sources, store, t3
+from factory import build, cli, levels, office_public, serve, sources, store, t3
+from tests.test_supervisor import make_fake_t3_db
 
 NOW = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
 
@@ -128,6 +129,11 @@ class ProtoServeTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["FACTORY_HOME"] = self.tmp.name
+        db = os.path.join(self.tmp.name, "statev2.sqlite")  # never the host's T3: an empty, readable one
+        make_fake_t3_db(db)
+        env = mock.patch.dict(os.environ, {"FACTORY_T3_DB": db})
+        env.start()
+        self.addCleanup(env.stop)
         add_products()
         self.key = store.key()
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
@@ -221,7 +227,7 @@ class ProtoServeTest(unittest.TestCase):
     def test_sendback_saves_reason_and_relays_it(self):
         self._add(thread="thread-1")
         with mock.patch("factory.relay.enqueue_message") as me, mock.patch("factory.relay.trigger_delivery_async"), \
-             mock.patch.object(serve, "live_agent_threads", return_value={"thread-1"}):
+             mock.patch("factory.relay.is_thread_live", return_value=True):
             code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "sendback", "reason": " too dense "})
         self.assertEqual(code, 200)
         v = store.protos()[0]["versions"][0]
@@ -243,25 +249,144 @@ class ProtoServeTest(unittest.TestCase):
 
     def test_dead_or_subagent_thread_is_not_delivered(self):
         self._add(thread="ended-thread")
-        with mock.patch("factory.relay.enqueue_message") as me, \
-             mock.patch.object(serve, "live_agent_threads", return_value={"other"}):
+        with mock.patch("factory.relay.enqueue_message") as me:
             code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "validate"})
-        self.assertEqual((code, body["delivered"], body["why"]), (200, False, "not in T3"))
+        self.assertEqual((code, body["delivered"]), (200, False))
+        self.assertIn("not in T3", body["why"])
         me.assert_not_called()
         self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
 
-    def test_unreadable_t3_keeps_decision_and_says_so(self):
-        self._add(thread="thread-1")
-        with mock.patch.object(serve, "live_agent_threads", side_effect=store.FactoryError("T3 database not found")):
-            code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "validate"})
-        self.assertEqual((code, body["delivered"]), (200, False))
-        self.assertIn("not queued", body["why"])
-        self.assertEqual(store.protos()[0]["versions"][0]["status"], "validated")
+    def _send_back(self, thread, live, project=None):
+        """Send back a fresh prototype with `live` the threads open in T3; returns (body, [(thread, text)])."""
+        store.write("protos.json", [{"id": "shop-pay-link", "product": "shop", "feature": "Pay link", "project": project,
+                                     "versions": [{"v": 1, "status": "waiting", "thread": thread}]}])
+        sent = []
+        with mock.patch("factory.relay.enqueue_message", side_effect=lambda t, x: sent.append((t, x))), \
+             mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.is_thread_live", side_effect=lambda t: t in live):
+            code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "sendback", "reason": "too dense"})
+        self.assertEqual(code, 200)
+        return body, sent
+
+    def _routes(self):
+        store.save_project({"id": "pay", "product": "shop", "kind": "build", "name": "Pay", "feat": "", "prio": None,
+                            "next": [], "prs": [], "match": [], "createdAt": NOW.isoformat(), "phases": [], "scopes": [],
+                            "added": 0, "history": {}})
+        store.write("config.json", {"pm": {"thread": "t-pm"}, "assign": {"dispatcher": "t-disp"}})
+
+    def test_idle_original_thread_still_gets_the_note(self):
+        body, sent = self._send_back("t-idle", ("t-idle",))
+        self.assertEqual((body["to"], [t for t, _ in sent]), ("the agent", ["t-idle"]))
+
+    def test_a_note_for_a_gone_agent_falls_back_in_order(self):
+        self._routes()
+        store.write("thread-projects.json", {"t-old": "pay", "t-new": "pay", "t-gone": "pay"})
+        store.write("autopilot.json", {"paused": False, "projects": {"pay": {
+            "thread": "t-auto", "goal": "g", "every_hours": 3, "max_per_day": 1, "enabled": True}}})
+        live = ["t-auto", "t-old", "t-new", "t-pm", "t-disp"]
+        for to, who in (("t-auto", "the project's thread"), ("t-new", "the project's thread"),
+                        ("t-old", "the project's thread"), ("t-pm", "the PM agent"), ("t-disp", "the dispatcher")):
+            body, sent = self._send_back("t-gone", live, project="pay")
+            self.assertEqual((body["delivered"], body["to"], body["thread"], [t for t, _ in sent]), (True, who, to, [to]))
+            for part in ("sent back: too dense", "prototype shop-pay-link (project pay)", "original agent (t-gone) is gone"):
+                self.assertIn(part, sent[0][1])
+            live.remove(to)
+        body, sent = self._send_back("t-gone", live, project="pay")
+        self.assertEqual((body["delivered"], sent), (False, []))
+        self.assertIn("dispatcher can take it", body["why"])
+        self.assertEqual(store.protos()[0]["versions"][0]["sent_back_reason"], "too dense")
+
+    def test_no_thread_and_subagent_thread_fall_back(self):
+        self._routes()
+        for thread, said in ((None, "No original agent thread is recorded"), ("thread:provider:x", "(thread:provider:x) is gone")):
+            body, sent = self._send_back(thread, ("t-pm", "thread:provider:x"))
+            self.assertEqual((body["to"], [t for t, _ in sent]), ("the PM agent", ["t-pm"]), thread)
+            self.assertIn(said, sent[0][1])
+        self.assertIn("(project none)", sent[0][1])
+
+    def _feature(self, at=2, cur="wait", **kw):
+        store.write("features/f1.json", {"id": "f1", "idea": "Pay link", "product": "shop", "project": "pay",
+                                         "proto_id": "shop-pay-link", "at": at, "cur": cur, **kw})
+
+    def test_a_feature_takes_its_own_prototype_from_here(self):
+        self._routes()
+        self._feature()
+        for thread in (None, "t-feat"):  # a live version thread gets nothing either: the feature sends to its own run
+            body, sent = self._send_back(thread, ("t-pm", "t-feat"))
+            self.assertEqual((body["delivered"], body["feature"], body["why"], body["waits"], sent),
+                             (False, "f1", "feature f1 takes it from here", False, []), thread)
+
+    def test_a_held_feature_says_what_has_to_end(self):
+        self._routes()
+        self._feature()
+        store.write("autopilot.json", {"paused": True, "projects": {}})
+        body, _ = self._send_back(None, ())
+        self.assertEqual((body["waits"], body["why"]),
+                         (True, "feature f1 takes it from here when autopilot is no longer paused"))
+        store.write("autopilot.json", {"paused": False, "projects": {}})
+        levels.set_level("send-agent", "off", by="owner")
+        body, _ = self._send_back(None, ())
+        self.assertEqual(body["why"], "feature f1 takes it from here when the send-agent level is no longer off")
+
+    def test_a_failed_feature_owns_nothing_and_is_named(self):
+        self._routes()
+        self._feature(cur="fail")
+        for thread, live, to in ((None, ("t-pm",), "t-pm"), ("t-own", ("t-own",), "t-own")):
+            body, sent = self._send_back(thread, live)
+            self.assertEqual((body["delivered"], [t for t, _ in sent]), (True, [to]))
+            self.assertIn("Its feature f1 failed: Retry on its page.", sent[0][1])
+        body, _ = self._send_back(None, ())
+        self.assertIn("feature f1 failed: Retry on its page", body["why"])
+
+    def test_a_malformed_feature_record_loses_no_note(self):
+        self._routes()
+        self._feature(at=5, idea=7, proto_id="other")
+        body, sent = self._send_back("t-gone", ("t-pm",))
+        self.assertEqual((body["delivered"], [t for t, _ in sent]), (True, ["t-pm"]))
+
+    def test_a_stopped_or_relaunched_thread_never_gets_the_note(self):
+        self._routes()
+        for act in ("stopped", "relaunched"):
+            store.write("pm.json", {"snoozed": {}, "lastSweep": {}, "threads": {"t-old": {"act": act, "at": NOW.isoformat()}}})
+            body, sent = self._send_back("t-old", ("t-old", "t-pm"))
+            self.assertEqual((body["to"], [t for t, _ in sent]), ("the PM agent", ["t-pm"]), act)
+
+    def test_who_got_the_decision_is_recorded_on_the_version(self):
+        self._routes()
+        body, _ = self._send_back("t-gone", ("t-pm",))
+        handed = store.protos()[0]["versions"][0]["handed"]
+        self.assertEqual((handed["thread"], body["version"]["handed"]), ("t-pm", handed))
+        self._send_back("t-gone", ())
+        self.assertNotIn("handed", store.protos()[0]["versions"][0])
+        store.save_protos([{**store.protos()[0], "versions": [{**store.protos()[0]["versions"][0], "handed": handed}]}])
+        feed = office_public.build_public_feed(build.public_view({"protos": store.protos(), "products": {}, "builtAt": NOW.isoformat()}), "salt")
+        self.assertNotIn("t-pm", json.dumps(feed))
+
+    def test_unreadable_t3_is_said_with_or_without_a_thread(self):
+        self._routes()
+        for thread in ("thread-1", None):
+            store.write("protos.json", [{"id": "shop-pay-link", "product": "shop", "feature": "Pay link", "project": None,
+                                         "versions": [{"v": 1, "status": "waiting", "thread": thread}]}])
+            with mock.patch.dict(os.environ, {"FACTORY_T3_DB": os.path.join(self.tmp.name, "gone.sqlite")}):
+                code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "validate"})
+            self.assertEqual((code, body["delivered"], body["why"]), (200, False, "message not queued (FactoryError)"), thread)
+            v = store.protos()[0]["versions"][0]
+            self.assertEqual((v["status"], "handed" in v), ("validated", False))
+
+    def test_a_feature_past_the_prototype_stage_does_not_swallow_the_note(self):
+        self._add()
+        store.write("features/f1.json", {"id": "f1", "idea": "x", "product": "shop", "project": "p", "at": 3, "cur": "run",
+                                         "proto_id": "shop-pay-link"})
+        with mock.patch.object(serve, "proto_route", return_value=("t-x", "the agent", [])), \
+             mock.patch("factory.relay.enqueue_message") as q, mock.patch("factory.relay.trigger_delivery_async"):
+            code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "sendback", "reason": "too dense"})
+        self.assertTrue(body["delivered"])
+        self.assertIn("too dense", q.call_args[0][1])
 
     def test_relay_failure_keeps_decision_and_says_so(self):
         self._add(thread="thread-1")
         with mock.patch("factory.relay.enqueue_message", side_effect=store.FactoryError("outbox corrupt")), \
-             mock.patch.object(serve, "live_agent_threads", return_value={"thread-1"}):
+             mock.patch("factory.relay.is_thread_live", return_value=True):
             code, body = serve.save_proto({"id": "shop-pay-link", "v": 1, "action": "validate"})
         self.assertEqual(code, 200)
         self.assertFalse(body["delivered"])
@@ -275,7 +400,7 @@ class ProtoServeTest(unittest.TestCase):
         self.assertEqual(code, 200)
         b = json.loads(body)
         self.assertEqual(b["delivered"], False)
-        self.assertEqual(b["why"], "not in T3")
+        self.assertTrue(b["why"].startswith("not in T3"), b["why"])
         v = store.protos()[0]["versions"][0]
         self.assertEqual(v["status"], "validated")
         self.assertEqual(len(v["decisions"]), 1)
@@ -286,7 +411,7 @@ class ProtoServeTest(unittest.TestCase):
         k = "?k=" + self.key
         with mock.patch("factory.relay.enqueue_message") as me, \
              mock.patch("factory.relay.trigger_delivery_async") as tr, \
-             mock.patch.object(serve, "live_agent_threads", return_value={"thread-1"}):
+             mock.patch("factory.relay.is_thread_live", side_effect=lambda t: t in ("-", "thread-1")):
             code, body, _ = self.req("/api/protos" + k, {"id": "shop-pay-link", "v": 1, "action": "validate"})
         self.assertEqual(code, 200)
         b = json.loads(body)

@@ -55,6 +55,11 @@ def _idea_short(idea):
     return " ".join(cleaned.split())[:60].strip()
 
 
+def expected_proto_id(rec):
+    """The id the prototyper of rec is asked to register (PROTO_BRIEF: product, feature id, short idea)."""
+    return store.slug(f"{rec['product']} {rec['id']} {_idea_short(rec['idea'])}")
+
+
 def stage_name(at):
     if isinstance(at, int) and 0 <= at < len(STAGES):
         return STAGES[at]
@@ -111,6 +116,20 @@ def _list_features(project=None):
         if project is None or rec.get("project") == project:
             out.append(rec)
     return out
+
+
+def owner_of(pid, failed=False, recs=None):
+    """The unfinished feature prototype pid belongs to, or None: its proto_id, or at stage 1 the id its prototyper is
+    asked to register. A failed feature owns nothing: failed=True looks among those instead. Skips a malformed record."""
+    for rec in _list_features() if recs is None else recs:
+        try:
+            at = rec.get("at") or 0
+            if at < 7 and rec.get("cur") != "done" and (rec.get("cur") == "fail") == failed and (
+                    rec.get("proto_id") == pid or (at == 1 and expected_proto_id(rec) == pid)):
+                return rec
+        except (KeyError, TypeError):
+            continue
+    return None
 
 
 def _next_id():
@@ -528,29 +547,39 @@ def _fail(fid, stage, msg, now_iso, **fields):
     return _advance_result(rec, "failed", msg)
 
 
+def _ready_version(rec, proto):
+    """The version of a stage 1 feature's prototype that stage 2 can read, or None: waiting for the owner, or decided
+    before this run. A send-back the feature already acted on (sent_v) still waits for its next version."""
+    v = max((proto or {}).get("versions") or [], key=lambda v: v.get("v", 0), default={})
+    seen = rec.get("sent_v", None if rec.get("rev") else 0)  # None: sent back before sent_v was stored, no telling
+    if v.get("status") in ("waiting", "validated") or (v.get("status") == "sent-back" and seen not in (None, v.get("v"))):
+        return v
+    return None
+
+
 def _advance_proto(rec, now_dt, now_iso, by="pm"):
     fid = rec["id"]
-    expected_proto_id = store.slug(f"{rec['product']} {fid} {_idea_short(rec['idea'])}")
-    proto = store.find_proto(store.protos(), expected_proto_id)
-    versions = (proto.get("versions") or []) if proto else []
-    if any(v.get("status") == "waiting" for v in versions):
-        ask_item = _file_validate_ask({**rec, "proto_id": expected_proto_id})
+    pid = expected_proto_id(rec)
+    proto = store.find_proto(store.protos(), pid)
+    if v := _ready_version(rec, proto):
+        waiting = v["status"] == "waiting"
+        ask_id = _file_validate_ask({**rec, "proto_id": pid})["id"] if waiting else None  # decided: nothing to ask
+        said = f"ready; ask {ask_id} filed" if waiting else f"already {v['status']}"
         updated = _move(
-            fid, now_dt, now_iso,
-            f"prototype {expected_proto_id} ready; ask {ask_item['id']} filed", "validated",
+            fid, now_dt, now_iso, f"prototype {pid} {said}", "validated",
             acct=("took", "proto"),
-            at=2, cur="wait", proto_id=expected_proto_id, ask_id=ask_item["id"],
+            at=2, cur="wait", proto_id=pid, ask_id=ask_id,
             msg=None, since=now_iso,
         )
-        return _advance_result(updated, "advanced", f"proto {expected_proto_id} waiting; ask {ask_item['id']}")
+        return _advance_result(updated, "advanced", f"proto {pid} " + (f"waiting; ask {ask_id}" if waiting else said))
 
     st = runner.get().status(rec["run_id"])
     if st == "failed":
         return _fail(fid, "proto", "prototyper run failed", now_iso)
     if st == "done":
         why = (
-            f"prototyper finished without a waiting version for {expected_proto_id}"
-            if proto else f"prototyper finished without creating proto {expected_proto_id}"
+            f"prototyper finished without a waiting version for {pid}"
+            if proto else f"prototyper finished without creating proto {pid}"
         )
         return _fail(fid, "proto", why, now_iso)
     if st == "waiting" and _stopped(st):  # a headless run stopped to ask instead of registering a prototype
@@ -613,20 +642,20 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
             fid, now_dt, now_iso,
             f"sent back (rev {new_rev}): {reason}", "proto",
             accts=(("took", "validated"), ("own", "validated")),
-            rev=new_rev, at=1, cur="run", run_id=new_run_id, ask_id=None,
+            rev=new_rev, sent_v=latest.get("v"), at=1, cur="run", run_id=new_run_id, ask_id=None,
             msg=None, since=now_iso,
         )
         return _advance_result(updated, "sent-back", f"sent back (rev {new_rev})")
 
     ask_id = rec.get("ask_id")
-    if _ask_dismissed(ask_id):
+    if _ask_dismissed(ask_id) or (not ask_id and status == "waiting"):  # no ask: it came here already decided
         ask_item = _file_validate_ask(rec)
         updated = _move(
             fid, now_dt, now_iso,
-            "ask dismissed; filed again", "validated",
+            (said := "ask dismissed; filed again" if ask_id else "new version waiting; ask filed"), "validated",
             ask_id=ask_item["id"],
         )
-        return _advance_result(updated, "asked", f"ask dismissed; filed again ({ask_item['id']})")
+        return _advance_result(updated, "asked", f"{said} ({ask_item['id']})")
 
     return _advance_result(rec, "none", f"waiting on prototype validation ({status})")
 
@@ -1026,6 +1055,11 @@ def retry(fid, now=None, by="pm"):
                             at=6, cur="wait", ask_id=ask_item["id"], msg=None, since=now_iso,
                         )
                         return updated, f"ok: {fid} retried (released)"
+
+        if at == 1 and _ready_version(rec, store.find_proto(store.protos(), expected_proto_id(rec))):
+            updated = _move(fid, None, now_iso, "retried proto: its version is there, checking again", "proto",
+                            cur="run", msg=None)  # a new prototyper would race the owner's decision on this one
+            return updated, f"ok: {fid} retried (proto, checking again)"
 
         # the stage's agent finished or still works: check again, never start a second one
         # the first retry after errors re-checks the agent it has; the second retry in a row, or a run the

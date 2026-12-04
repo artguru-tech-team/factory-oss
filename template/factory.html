@@ -5269,10 +5269,10 @@ function doProtoAction(id,action){
       const proto=DATA.protos.find(p=>p.id===id);
       const same=b.version&&proto&&b.version.v===proto.versions[0].v;
       if(same)proto.versions[0]={...b.version,token:proto.versions[0].token};
-      if(r.status===409){render();toast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
+      if(r.status===409){render();ffToast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
       render();
-      toast(b.delivered?(action==="validate"?"Sent to the agent: validated":"Sent to the agent with your note"):`Saved (${b.why||"no message sent"})`);
+      ffToast(b.delivered?`Sent to ${b.to||"the agent"}${action==="validate"?": validated":" with your note"}`:`Saved (${b.why||"no message sent"})`);
     }))
     .catch(err=>{alert("Not saved: "+err.message)});
 }
@@ -6862,14 +6862,14 @@ function viewControl(){
       ${measuredLbl("pm.fill order")}
       <span class="right">Now lane → effort level → oldest touch</span>
     </div>
-    <p class="fog" style="margin:0 0 10px;font-size:12.5px">Reorder or skip what <b>Fill now</b> sends into free slots. Projects with no plan queue a prototype agent instead of a next unit.</p>
+    <p class="fog" style="margin:0 0 10px;font-size:12.5px">Reorder or skip what <b>Fill now</b> sends into free slots. A project with no plan, or with a sent-back prototype and nothing built, queues a prototype agent instead of a next unit.</p>
     <div class="ctrl-q-list">
       ${queue.length?queue.map((q,idx)=>{
         const qKey=q.key||q.target||q.project;
         return `<div class="ctrl-q-row ${q.skipped?"skipped":""}" data-ctrl-q="${esc(qKey)}">
           <div class="ctrl-q-idx" ${Tf("Queue priority position for pm.fill.")}>${q.skipped?"—":"#"+(idx+1)}</div>
           <div class="ctrl-q-proj">
-            <div class="nm" ${Tf("Queued project and dispatch kind.")}>${esc(q.project)} ${q.kind==="prototype"?`<span class="badge ctrl-proto">prototype · no plan</span>`:`<span class="badge ctrl-unit">next unit</span>`}</div>
+            <div class="nm" ${Tf("Queued project and dispatch kind.")}>${esc(q.project)} ${q.kind==="prototype"?`<span class="badge ctrl-proto">prototype</span>`:`<span class="badge ctrl-unit">next unit</span>`}</div>
             <div class="sub" ${Tf("Repository, roadmap rank, effort level, and progress.")}>${q.repo?esc(q.repo)+" · ":""}${esc(q.why||"")}</div>
           </div>
           <div class="ctrl-q-brief">
@@ -12588,7 +12588,9 @@ function ffDecideProto(raw,action,reason,msg){
  if(action==="validate"){pv.status="validated";pv.validatedAt=new Date().toISOString()}
  else{pv.status="sent-back";pv.sent_back_reason=reason;ffSbOpen.delete(raw.id);delete ffSbDraft[raw.id]}
  const commit=keepalive=>ffPostJson("api/protos",{id:proto.id,v:snap.v,action,reason:reason||""},keepalive)
-  .then(b=>{if(b&&b.version&&proto.versions&&proto.versions[0])proto.versions[0]={...b.version,token:proto.versions[0].token};if(!keepalive)render()})
+  .then(b=>{if(b&&b.version&&proto.versions&&proto.versions[0])proto.versions[0]={...b.version,token:proto.versions[0].token};if(keepalive)return;render();
+   if(b&&b.feature){if(b.waits)ffToast(`Saved: ${b.why}.`,false,true)}
+   else if(action==="sendback"&&b&&b.to!=="the agent")ffToast(b.delivered?`Its prototyper cannot be reached: your note went to ${b.to}.`:`Saved, but nobody got your note (${b.why||"no message sent"}).`,false,true)})
   .catch(err=>{
    if(keepalive)return;
    if(err.status===409&&err.body&&err.body.version&&proto.versions&&proto.versions[0]){
@@ -12693,7 +12695,7 @@ document.addEventListener("click",e=>{
  if(a==="sendback"){
   const note=(x.closest(".ff-gate,.pm-gate")?.querySelector("[data-ff-note]")?.value||"").trim();
   if(!note){ffToast("Add a short note so the prototyper knows what to change.",false,true);return}
-  return ffDecideProto(raw,"sendback",note,"Sent back to the prototyper with your note.");
+  return ffDecideProto(raw,"sendback",note,"Sent back with your note.");
  }
  if(a==="merge")return ffDecideMerge(raw,"merge","Merged. The release manager ships it (~2 h) and publishes the release note.");
  if(a==="notnow")return ffDecideMerge(raw,"notnow","Not now. It comes back tomorrow.");

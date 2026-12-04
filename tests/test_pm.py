@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sqlite3
 import tempfile
 import threading
@@ -11,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import assign, autopilot, cli, config, levels, pm, quota, relay, release, roadmap, serve, sources, store, t3
+from factory import assign, autopilot, cli, config, feature, levels, pm, quota, relay, release, roadmap, serve, sources, store, t3
 
 from tests.test_supervisor import make_fake_t3_db
 
@@ -4397,6 +4398,283 @@ class Fill(Base):
     def proj(self, pid, feat, merged=1, total=4, **kw):
         return self.project(pid, [phase("One", merged, total)], feat=feat, **kw)
 
+    def protos(self, status, project="bare", thread="t-proto", pid="acme-panel", handed=None, **kw):
+        pr = {"id": pid, "product": "acme", "feature": "Panel", "project": project, **kw, "versions": [
+            {"v": 2, "status": status, "date": self.ago(1), "thread": thread, "sent_back_reason": "too dense",
+             **({"handed": handed} if handed else {})}]}
+        store.write("protos.json", [pr])
+
+    def bare(self, live=(), **kw):
+        pm.set_auto(busy=1, cap=30, by="owner")
+        self.project("bare", [], **kw)
+        p = mock.patch("factory.relay.is_thread_live", side_effect=lambda t: t in live)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def reason(self):
+        return pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"][1]
+
+    def test_the_continue_brief_names_every_sent_back_prototype(self):
+        self.bare()
+        v = lambda status, days: [{"v": 1, "status": status, "date": self.ago(days), "sent_back_reason": "too dense"}]
+        store.write("protos.json", [{"id": "acme-old", "product": "acme", "project": "bare", "versions": v("sent-back", 5)},
+                                    {"id": "acme-new", "product": "acme", "project": "bare", "versions": v("validated", 1)}])
+        self.assertIn("handle it too: prototype acme-old v1", pm._agent_brief("prototype", "bare", self.T)[1])
+
+    def test_a_waiting_prototype_waits_for_the_owner(self):
+        self.bare()
+        self.protos("waiting")
+        self.assertEqual(pm.fill(self.T)["sent"], [])
+        r = self.reason()
+        self.assertEqual((r["kind"], "itemId" in r), ("waiting_owner", False))
+        self.assertIn("acme-panel v2", r["why"])
+        v = pm.control_view(self.T)
+        self.assertEqual([(x["kind"], x["why"]) for x in v["emptyReasons"] if x["project"] == "bare"], [("waiting_owner", r["why"])])
+        self.assertEqual((v["queue"], self.sent), ([], []))
+        code, _, err = run("control", "status")
+        self.assertEqual(code, 0, err)
+
+    def test_no_second_agent_is_sent_for_a_running_features_prototype_even_by_the_owner(self):
+        self.bare()
+        self.protos("sent-back")
+        store.write("features/f1.json", {"id": "f1", "idea": "x", "product": "acme", "project": "bare", "at": 2, "cur": "run", "proto_id": "acme-panel"})
+        with self.assertRaisesRegex(store.FactoryError, "running feature f1"):
+            pm.send_agent("prototype", "bare", now=self.T, by="owner")
+
+    def test_no_first_unit_before_the_prototype_is_validated(self):
+        pm.set_auto(busy=1, cap=30, by="owner")
+        def fill_of(merged, *versions, in_pr=0):
+            self.project("bare", [dict(phase("One", merged, 4), inPR=in_pr)])
+            store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "bare", "versions": [
+                {"v": len(versions) - i, "status": st, "date": self.ago(1)} for i, st in enumerate(versions)]}])
+            return pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"]
+        for status in ("waiting", "sent-back"):
+            k, held = fill_of(0, status, "superseded")
+            self.assertEqual((k, held and held["kind"]), ("unit", "waiting_owner") if status == "waiting" else ("prototype", None))
+            with self.assertRaisesRegex(store.FactoryError, "acme-panel v2"):  # the owner's or the CLI's send too
+                pm.send_agent("unit", "bare", now=self.T, by="owner")
+            self.assertEqual(fill_of(1, status), ("unit", None))  # already being built: this one is for a later part
+            self.assertEqual(fill_of(0, status, in_pr=1), ("unit", None))
+            self.assertEqual(fill_of(0, status, "validated"), ("unit", None))
+        self.assertEqual(fill_of(0, "validated"), ("unit", None))
+        pm.set_auto(off=["prototype"])
+        self.assertEqual(fill_of(0, "sent-back")[1]["kind"], "proto_sent_back")  # nobody redoes it: the page says so
+
+    def test_a_planned_project_with_a_sent_back_prototype_gets_the_agent_that_redoes_it(self):
+        self.bare(live=("t-proto",))
+        self.project("bare", [phase("One", 0, 4, due="2026-01-01")])
+        self.handed(days=1)
+        self.assertEqual((pm.fill(self.T)["sent"], self.reason()["kind"]), ([], "proto_thread"))
+        brief = pm._agent_brief("drift", "bare", self.T)[1]
+        self.assertIn("Open no build PR before a version is validated", brief)
+        self.assertNotIn("open the PRs", brief)
+        row = {"title": "Bare", "note": "", "stageName": "Build", "days": 12, "limit": 10, "project": "bare"}
+        with mock.patch.object(pm, "_stuck_row", return_value=row):
+            brief = pm._agent_brief("unstick", "bare", self.T)[1]
+            self.assertIn("Open no build PR before a version is validated", brief)
+            self.assertNotIn("continue the build", brief)
+            self.assertNotIn("file one `factory ask`", brief)
+            row["stageName"] = "Review"
+            self.assertIn("Run the review loop", pm._agent_brief("unstick", "bare", self.T)[1])  # its open PR still needs one
+            row["stageName"] = "Build"
+            self.handed(status="validated")
+            self.assertIn("continue the build", pm._agent_brief("unstick", "bare", self.T)[1])
+        self.handed(days=4)
+        self.project("bare", [phase("Design", 0, 0)])  # a plan with no unit yet is not a finished one
+        self.assertEqual(pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"], ("prototype", None))
+        store.write("inbox.json", {"items": [{"id": "a1", "project": "bare", "title": "Pick a layout", "kind": "action"}], "resolved": [], "seq": 1})
+        self.assertEqual(self.reason()["itemId"], "a1")
+        store.write("inbox.json", {"items": [], "resolved": [], "seq": 1})
+        self.protos("waiting")
+        self.assertEqual(self.reason()["kind"], "waiting_owner")
+        self.handed(days=4)
+        self.project("bare", [phase("One", 0, 4, due="2026-01-01")])
+        store.write("inbox.json", {"items": [{"id": "a1", "project": "bare", "title": "Pick a layout", "kind": "action"}], "resolved": [], "seq": 1})
+        self.assertEqual(self.reason()["itemId"], "a1")
+        store.write("inbox.json", {"items": [], "resolved": [], "seq": 1})
+        self.assertEqual(len(pm.fill(self.T)["sent"]), 1)
+        self.assertIn("Prototype for bare", self.sent[0][1])
+        self.assertIn("has a plan with nothing built", self.sent[0][1])
+
+    def handed(self, thread="t-proto", days=1, status="sent-back"):
+        self.protos(status, handed={"thread": thread, "at": self.ago(days)})
+
+    def test_the_thread_that_got_the_decision_holds_the_project_for_three_days(self):
+        self.bare(live=("t-proto",))
+        for status in ("sent-back", "validated"):
+            self.handed(status=status)
+            self.assertEqual(pm.fill(self.T)["sent"], [], status)
+            r = self.reason()
+            self.assertEqual((r["kind"], r["thread"]), ("proto_thread", "t-proto"))
+            self.assertIn(f"t-proto got the owner's decision on {self.ago(1)[:10]}", r["why"])
+        self.assertEqual(self.sent, [])
+        self.handed(days=pm.SENT_DAYS)  # silent that long: a live thread holds nothing forever
+        self.assertIsNone(self.reason())
+        self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
+
+    def test_a_decision_nobody_got_is_fillable_at_once(self):
+        self.bare(live=("t-proto",))
+        self.protos("sent-back")  # older data, or the message was never queued
+        self.assertIsNone(self.reason())
+        self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
+
+    def test_a_gone_stopped_or_subagent_thread_holds_nothing(self):
+        self.bare(live=("t-stopped", "thread:provider:sub"))
+        for tid in ("t-gone", "thread:provider:sub", None):
+            self.handed(tid)
+            self.assertIsNone(self.reason(), tid)
+        self.handed("t-stopped")
+        for act in ("stopped", "relaunched"):
+            store.write("pm.json", {**store.read("pm.json", {}), "threads": {"t-stopped": {"act": act, "at": self.ago(5)}}})
+            self.assertIsNone(self.reason(), act)
+
+    def feat(self, at, cur="run", proto_id="acme-panel", fid="f1", **kw):
+        store.write(f"features/{fid}.json", {"id": fid, "idea": "Panel", "repo": "acme/app", "project": "bare",
+                                             "product": "acme", "at": at, "cur": cur, "proto_id": proto_id, **kw})
+
+    def test_a_running_feature_owns_its_prototype(self):
+        self.bare()
+        for at, status, proto_id in ((2, "sent-back", "acme-f1-panel"), (1, "sent-back", None), (3, "validated", "acme-f1-panel")):
+            self.feat(at, proto_id=proto_id)
+            self.protos(status, thread=None, pid="acme-f1-panel")
+            self.assertEqual(pm.fill(self.T)["sent"], [], (at, status))
+            r = self.reason()
+            self.assertEqual((r["kind"], r["feature"]), ("proto_feature", "f1"))
+            self.assertIn("feature f1 is still running", r["why"])
+        self.assertEqual(self.sent, [])
+        self.feat(1, proto_id=None)  # the owner decides before the feature has read the version
+        self.protos("waiting", thread=None, pid="acme-f1-panel")
+        _, body = serve.save_proto({"id": "acme-f1-panel", "v": 2, "action": "sendback", "reason": "too dense"})
+        self.assertEqual((body["feature"], self.sent), ("f1", []))
+        self.protos("sent-back", thread=None, pid="acme-f1-panel")
+        for at, cur in ((2, "fail"), (7, "done")):  # neither owns anything
+            self.feat(at, cur, proto_id="acme-f1-panel")
+            self.assertIsNone(self.reason(), (at, cur))
+
+    def test_a_malformed_feature_record_is_skipped(self):
+        self.bare()
+        self.feat(1, proto_id=None, fid="f1", idea=7)
+        self.feat("x", fid="f2")
+        store.write("features/f3.json", {"id": "f3", "at": 1})
+        self.feat(2, fid="f4")
+        self.assertEqual(feature.owner_of("acme-panel")["id"], "f4")
+
+    def test_the_brief_command_survives_a_shell(self):
+        self.bare()
+        marker = os.path.join(self.tmp.name, "ran")
+        for name in (f"Panel $(touch {marker})", "Tip $USD pricing", "Panel `id -un`", "Two\nlines panel", "It's here"):
+            store.write("protos.json", [{"id": "acme-x", "product": "acme", "feature": name, "project": "bare",
+                                         "versions": [{"v": 1, "status": "sent-back", "date": self.ago(1)}]}])
+            text = pm._agent_brief("prototype", "bare", self.T)[1]
+            cmd = text[text.index("factory proto add"):text.index("` (the same")]
+            cmd = cmd.replace("factory proto add", "printf '%s\\0'").replace("<path>", "p").replace("<your thread id>", "t")
+            argv = subprocess.run(["bash", "-c", cmd], capture_output=True, text=True, check=True).stdout.split("\0")
+            self.assertEqual(argv[argv.index("--feature") + 1], name)
+        self.assertFalse(os.path.exists(marker))
+
+    def test_another_products_prototype_holds_nothing_through_a_thread_link(self):
+        self.bare()
+        self.protos("waiting", project=None)
+        store.write("protos.json", [{**store.protos()[0], "product": "other"}])
+        store.write("thread-projects.json", {"t-proto": "bare"})
+        self.assertIsNone(self.reason())
+
+    def test_no_agent_is_sent_for_a_waiting_prototype_even_by_the_owner(self):
+        self.bare()
+        self.protos("waiting")
+        with self.assertRaisesRegex(store.FactoryError, "acme-panel v2 waits for the owner"):
+            pm.send_agent("prototype", "bare", now=self.T, by="owner")
+        self.assertEqual(self.sent, [])
+
+    def test_ten_days_of_fill_after_a_send_back(self):
+        live = set()
+        self.bare(live=live)
+        store.write("config.json", {"pm": {"thread": "t-pm"}})
+        cases = (("a silent live thread", {"t-proto"}, False, ["t-proto"], [3, 6, 9]),
+                 ("a gone thread, a live PM agent", {"t-pm"}, False, ["t-pm"], [3, 6, 9]),
+                 ("a running feature", {"t-proto", "t-pm"}, True, [], []))
+        for name, up, owned, told, days in cases:
+            with self.subTest(name):
+                live.clear()
+                live.update(up)
+                self.sent.clear()
+                store.write("pm.json", {**pm.state(), "sent": {}, "runs": []})
+                self.protos("waiting")
+                if owned:
+                    self.feat(2, "wait")
+                code, _ = serve.save_proto({"id": "acme-panel", "v": 2, "action": "sendback", "reason": "too dense"})
+                self.assertEqual((code, [t for t, _ in self.sent]), (200, told))
+                agents = [k / 48 for k in range(1, 481) if pm.fill(self.T + timedelta(minutes=30 * k))["sent"]]
+                self.assertEqual([round(d) for d in agents], days)
+                self.assertEqual(len(self.sent), len(told) + len(days))
+
+    def test_the_fallback_note_promises_an_agent_only_when_fill_would_send_one(self):
+        self.bare(live=("t-pm",))
+        store.write("config.json", {"pm": {"thread": "t-pm"}})
+        promise = f"pm fill sends an agent after {pm.SENT_DAYS} days"
+        for busy, promised in ((1, True), (0, False)):
+            pm.set_auto(busy=busy, by="owner")
+            self.sent.clear()
+            self.protos("waiting", thread="t-gone")
+            serve.save_proto({"id": "acme-panel", "v": 2, "action": "validate"})
+            self.assertEqual(promise in self.sent[0][1], promised, busy)
+        pm.set_auto(busy=1, by="owner")
+        self.project("bare", [phase("One", 1, 4)])  # a planned project gets units, never this
+        self.sent.clear()
+        self.protos("waiting", thread="t-gone")
+        serve.save_proto({"id": "acme-panel", "v": 2, "action": "validate"})
+        self.assertNotIn(promise, self.sent[0][1])
+
+    def test_the_brief_continues_the_prototype_of_a_gone_thread(self):
+        self.bare()
+        self.protos("sent-back", thread="t-gone")
+        self.assertEqual(pm.fill(self.T)["sent"], ["bare"])
+        text = self.sent[0][1]  # the command is shell-quoted, so a plain name is bare
+        for part in ("do not start from zero", "factory proto show acme-panel", "protos/acme-panel/v2.html",
+                     json.dumps("too dense"), "--feature Panel "):
+            self.assertIn(part, text)
+        self.assertNotIn("write a one-page problem brief", text)
+        self.assertNotIn("--project", text)  # it already names its project
+        self.protos("validated", thread="t-gone")
+        self.assertIn("factory plan phase bare", pm._agent_brief("prototype", "bare", self.T)[1])
+
+    def test_a_built_prototype_changes_nothing(self):
+        self.bare(live=("t-proto",))
+        self.protos("built", handed={"thread": "t-proto", "at": self.ago(1)})
+        self.assertIsNone(self.reason())
+        self.assertIn("write a one-page problem brief", pm._agent_brief("prototype", "bare", self.T)[1])
+
+    def test_a_prototype_matches_by_feat_row_or_by_its_thread(self):
+        self.bare(feat="FEAT-7")
+        self.protos("waiting", project="FEAT-7")
+        self.assertEqual(self.reason()["kind"], "waiting_owner")
+        self.protos("waiting", project=None)
+        self.assertIsNone(self.reason())  # no link: nobody's
+        store.write("thread-projects.json", {"t-proto": "bare"})
+        self.assertEqual(self.reason()["kind"], "waiting_owner")
+        self.protos("sent-back", project=None)
+        self.assertIn("--project bare", pm._agent_brief("prototype", "bare", self.T)[1])
+        self.protos("waiting", project=None, no_project=True)
+        self.assertIsNone(self.reason())
+
+    def test_unreadable_prototypes_send_no_prototype_agent_and_keep_the_page(self):
+        self.bare()
+        self.proj("planned", "R1")
+        pm.set_auto(busy=3, cap=30, by="owner")
+        for rel, bad in (("protos.json", '{"not": "a list"}'), ("protos.json", "{"), ("thread-projects.json", "{")):
+            for f, ok in (("protos.json", "[]"), ("thread-projects.json", "{}")):
+                with open(store.path(f), "w") as fh:
+                    fh.write(bad if f == rel else ok)
+            r = pm.fill(self.T, dry=True)
+            self.assertTrue(any(l.startswith("held\tprototype bare\t") and rel in l for l in r["lines"]), r["lines"])
+            self.assertEqual(self.reason()["kind"], "protos_unreadable")
+            with self.assertRaisesRegex(store.FactoryError, "could not read"):
+                pm._agent_brief("prototype", "bare", self.T)
+            self.assertIn("planned", str(r["sent"]))  # being built: goes on
+        v = pm.control_view(self.T)
+        self.assertIn("protos_unreadable", [x["kind"] for x in v["emptyReasons"]])
+        self.assertNotIn("prototype:bare", [q["key"] for q in v["queue"]])
+
     def test_busy_zero_returns_off_at_once_and_sends_nothing(self):
         self.proj("p1", "R1")
         r = pm.fill(self.T)
@@ -6223,6 +6501,27 @@ class Unstick(Base):
             seen = self.runs(12, start=21)
         self.assertEqual(seen, [(2, [])] * 3 + [(3, [])] * pm.SENT_DAYS + [(3, ["stalled:unstick:dev"])] * (9 - pm.SENT_DAYS))
         self.assertEqual(pm.state()["sent"]["unstick:dev"]["stage"], "Prod")
+
+    def test_an_agent_held_by_a_prototype_does_not_use_up_the_stage(self):
+        self.project("dev", [phase("One", 0, 4)], createdAt=self.ago(20))
+        pm.set_auto(off=[r for r in pm.AUTO_RULES if r != "unstick"])
+        proto = lambda status: store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "dev",
+                                                            "versions": [{"v": 1, "status": status, "date": self.ago(20)}]}])
+        proto("sent-back")
+        self.assertIn("Open no build PR", pm.send_agent("unstick", "dev", now=self.T, by="pm", dry=True)["text"])
+        pm.send_agent("unstick", "dev", now=self.T, by="pm")
+        self.assertEqual(pm.state()["sent"]["unstick:dev"]["held"], "dev")
+        later = self.T + timedelta(days=pm.SENT_DAYS)
+        spent = lambda: pm._spent(pm.state(), "dev", "Build", later)
+        self.assertIn("it has not left Build", spent())  # still held: no second agent
+        proto("validated")
+        self.assertIsNone(spent())  # the build step was never asked for
+        self.assertIn(("unstick", "dev"), [(c["kind"], c["target"]) for c in pm.plan(pm.overview(later), later)])
+        with mock.patch.object(pm, "_row_hold", side_effect=store.FactoryError("unreadable")):
+            self.assertIn("it has not left Build", spent())
+        proto("validated")
+        pm.send_agent("unstick", "dev", now=later, by="pm")
+        self.assertNotIn("held", pm.state()["sent"]["unstick:dev"])
 
     def test_a_stage_it_left_and_came_back_to_gets_a_new_agent(self):
         self.review()
