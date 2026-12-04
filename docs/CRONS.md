@@ -9,7 +9,8 @@ systemd user timers.
 ## What the audit found
 
 - **31 factory lines**: 28 installed (25 timed jobs and the 3 `@reboot` watchdogs) plus the 3
-  support lines, which are `#off` until the owner says go. Every installed line runs through
+  support lines, which are `#off` until the owner says go. The dispatch route added two more
+  `#off` lines on 2026-12-05 (its watchdog and boot line). Every installed line runs through
   `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
   the `#off` lines carry the wrapper too, so they turn on already recording.
 - **Drift, now closed**: the installed crontab had four factory lines the repo file lacked
@@ -77,6 +78,8 @@ stop the jobs it measures.
 | `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
 | `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
+| `dispatch-watchdog` | `*/5` (`#off`) | 10 min | the dispatch route watchdog | `dispatch.log` |
+| `dispatch-boot` | `@reboot` (`#off`) | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
 | `watchdog-boot` | `@reboot` | — | the watchdog after a reboot | cron mail / script |
 | `public-watchdog` | `*/5` | 10 min | the public-office watchdog | `serve-public.log` |
@@ -84,12 +87,15 @@ stop the jobs it measures.
 | `suggest-watchdog` | `*/5` | 10 min | the suggestions write service watchdog | `serve-suggest.log` |
 | `suggest-boot` | `@reboot` | — | boot the suggestions write service | `serve-suggest.log` |
 
+Every job above except the watchdogs and `@reboot` lines holds a per-job lock while it runs: a
+run that finds it held starts nothing (exit 75), and past the job's window counts as a failure.
+
 Windows worth noting: weekday-only jobs get a 74-hour window (a Friday run covers the weekend
 and still counts as on time until Monday mid-morning — a weekend gap is the schedule, not an
 outage). Daily jobs get 25 hours, weekly 7.5 days (half a day of slack over the week). `@reboot` jobs record runs but have no window:
 nothing is "late" about a job that only runs at boot; their every-5-minute watchdogs are the
 health check. Jobs whose own steps hold a lock (the fix lane, the supervisor) keep it: the
-wrapper adds no serialization beyond the state's own short write lock.
+wrapper's per-job lock sits outside theirs.
 
 ## Timers on the host the factory does not own
 

@@ -3,6 +3,7 @@
 Lines tagged `# factory-<name>` belong to the file: sync replaces them all with the file's lines.
 Every other crontab line is kept as it is.
 """
+import re
 import subprocess
 from pathlib import Path
 
@@ -15,6 +16,20 @@ TAG = "# factory-"
 def _tag(line: str) -> str | None:
     i = line.rfind(TAG)
     return line[i + 2:].strip() if i >= 0 else None
+
+
+def job_lines(text: str) -> list[tuple[str, str, str]]:
+    """(job id, schedule, command) for every live line that runs through `factory job run` on a five-field
+    schedule (not @reboot, not commented out)."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 6 or line.lstrip().startswith(("#", "@")):
+            continue
+        job = re.search(r" job run ([a-z0-9-]+) ", parts[5])
+        if job:
+            out.append((job.group(1), " ".join(parts[:5]), parts[5]))
+    return out
 
 
 def plan(current: str, wanted: str) -> tuple[str, list[tuple[str, str]]]:

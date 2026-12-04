@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, budget, comms, config, cron, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
+from . import assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -377,6 +377,17 @@ def cron_sync(a):
     changes = cron.sync(dry=a.dry_run)
     lines = [f"{'would ' if a.dry_run else ''}{kind} {tag}" for kind, tag in changes] or ["crontab already matches deploy/crontab.txt"]
     return [{"change": k, "tag": t} for k, t in changes], "\n".join(lines)
+
+
+def dispatch_serve(a):
+    dispatch.serve(port=a.port)
+    return None, ""
+
+
+def dispatch_list(a):
+    r = dispatch.status()
+    head = "the route is on" if r["on"] else f"the route is off (secret {dispatch.SECRET} not set or too short)"
+    return r, "\n".join([head] + [f"{j['job']}\t{j['cron']}" for j in r["jobs"]])
 
 
 def pm_fill(a):
@@ -2515,7 +2526,7 @@ def job_run(a):
         raise FactoryError("--grace is slack over --every: give --every too, or neither")
     code = jobs.run(store.check_id(a.name), a.cmd, every=a.every, grace=a.grace)
     a.exit_code = code  # cron logs show a failed run; the supervisor raises the finding
-    rec = jobs.load()[a.name]
+    rec = jobs.load().get(a.name, {})  # empty when the run holding the lock has not written yet
     return ({"name": a.name, "exit": code, "started": rec.get("started"), "ended": rec.get("ended"),
              "fails": rec.get("fails", 0)},
             f"job {a.name}: exit {code}, failed {rec.get('fails', 0)} time(s) in a row")
@@ -4344,6 +4355,11 @@ def parser():
     p = cmd(g, "sync", cron_sync, "install deploy/crontab.txt: replace every '# factory-' line of the crontab with the file's lines, keep the others")
     p.add_argument("--dry-run", action="store_true", help="print the changes; touch nothing")
 
+    g = group("dispatch", "the signed route a remote scheduler calls to run the factory's own jobs")
+    p = cmd(g, "serve", dispatch_serve, "serve POST /dispatch on 127.0.0.1 (refuses everything until its secret is set)")
+    p.add_argument("--port", type=int, default=3048, help="port to bind (default 3048)")
+    cmd(g, "list", dispatch_list, "whether the route is on, and the jobs it may run")
+
     g = group("tokens", "token telemetry, model pricing, and cost accounting")
     p = cmd(g, "cost", tokens_cost, "cost accounting: token spend joined with PRs, plan units, and goals")
     p.add_argument("--project", help="filter by project ID")
@@ -4473,7 +4489,7 @@ def main(argv=None):
         return 1
     if getattr(a, "write", False):
         log_write(a)
-    if a.fn not in (serve, office_serve_public, office_serve_suggest):
+    if a.fn not in (serve, office_serve_public, office_serve_suggest, dispatch_serve):
         print(json.dumps(obj, ensure_ascii=False, indent=2) if a.json else text)
     return getattr(a, "exit_code", 0)
 

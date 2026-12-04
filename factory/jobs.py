@@ -20,6 +20,15 @@ from .secrets import get_secret, list_secrets
 
 REL = "jobs.json"
 FAILS_MAX = 3  # consecutive failed runs that make the supervisor raise a finding
+BUSY = 75  # EX_TEMPFAIL: the job was already running, so this run started nothing
+# The jobs a remote scheduler may run (dispatch.py). A fixed list: a new cron line is not remotely
+# runnable until it is named here. Only these take a per-job lock. The watchdogs and @reboot lines
+# stay on cron, because they restart the services (the dispatch route too), and an overlapping or
+# hung watchdog run must never hold back the next one.
+MOVABLE = frozenset("""
+    autopilot build chatscan comms-relay digest fixlane-collect fixlane-run fixlane-triage merges-apply
+    merges-ask pm-fill pm-fit pm-memo relay release release-self release-self-2 retro suggest-digest
+    supervise support support-outputs support-weekly sweep uptime-escalate""".split())
 
 
 def load():
@@ -172,7 +181,40 @@ def _heartbeat(name, code, ms, fetch):
           + urllib.parse.urlencode({"status": "up", "msg": msg, "ping": int(ms)}), timeout=5)
 
 
+def skipped(name, now=None):
+    """A run that found its job already running. It records nothing, unless the running one started
+    longer ago than its window: that is a hung job holding the lock, and each skipped run then counts as
+    a failure, so the supervisor files the "3 in a row" finding instead of the job stopping quietly."""
+    now = release._now_utc() if now is None else now
+    with store.lock():
+        recs = load()
+        rec = recs.get(name)
+        if not isinstance(rec, dict):
+            return
+        win = window(rec)
+        started = release._try_parse_utc(rec["started"]) if isinstance(rec.get("started"), str) else None
+        if win is None or started is None or now - started <= timedelta(minutes=win):
+            return
+        fails = rec.get("fails") if isinstance(rec.get("fails"), int) else 0
+        rec.update(exit=BUSY, fails=fails + 1)
+        store.write(REL, recs)
+
+
 def run(name, argv, every=None, grace=None, now=None):
+    """Run one job and return its exit code. A MOVABLE job holds its own lock while it runs, so cron
+    and the dispatch route never run it twice at once; a run that finds it held returns BUSY."""
+    if name not in MOVABLE:
+        return _run(name, argv, every, grace, now)
+    # the lock file is not inherited by the command (Python opens it close-on-exec)
+    with store.lock(f"job-{name}.lock", wait=False) as got:
+        if got:
+            return _run(name, argv, every, grace, now)
+    print(f"factory: job {name}: already running, skipped", file=sys.stderr)
+    skipped(name, now)
+    return BUSY
+
+
+def _run(name, argv, every, grace, now):
     """Record the start, run argv (no shell), record the end, return the command's exit code."""
     record(name, every=every, grace=grace, now=now)
     started = time.monotonic()
