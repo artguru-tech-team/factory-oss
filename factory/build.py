@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -880,12 +880,18 @@ def collect(now=None):
     except Exception as e:
         warnings.append(f"control: {e}")
         control_block = None
+    try:
+        bug_repos = intake.intake()["repos"]
+    except FactoryError as e:
+        warnings.append(str(e))
+        bug_repos = {}
     data = {
         "builtAt": iso(now),
         "t3": t3_cfg,
         "assign": assign_block,
         "products": {k: {"name": v.get("name", k)} for k, v in products.items()},
         "productRepos": {k: list(v.get("repos") or []) for k, v in products.items()},
+        "bugRepos": bug_repos,
         "projects": projects, "agents": agents, "tokens": tok,
         "agentRates": agent_rates, "agentsDown": agents_down,
         "tokenHistory": token_history, "agentTokens": agent_tokens,

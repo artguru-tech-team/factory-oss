@@ -90,18 +90,7 @@ def product_list(a):
 
 def project_add(a):
     check_id(a.id, "project id")
-    if a.product not in store.products():
-        raise FactoryError(f"no product {a.product!r} (add it: factory product set {a.product} --name ...)")
-    with lock():
-        if any(p["id"] == a.id for p in store.projects()):
-            raise FactoryError(f"project {a.id!r} already exists")
-        p = {"id": a.id, "product": a.product, "kind": a.kind, "name": a.name, "feat": a.feat or "",
-             "prio": a.prio, "next": [], "prs": [], "match": [], "createdAt": now_iso()}
-        if a.kind == "build":
-            p.update(phases=[], scopes=[], added=0, history={})
-        elif a.kind == "loop":
-            p.update(metric="", unit="", baseline=None, target=None, exps=[], running=None, lastActive=None)
-        store.save_project(p)
+    p = store.add_project(a.product, a.kind, a.name, pid=a.id, feat=a.feat or "", prio=a.prio)
     return p, f"ok: project {a.id} ({a.kind}, {a.product})"
 
 
@@ -704,9 +693,7 @@ def loop_meta(a):
             p["baseline"] = number(a.baseline)
             row = ["Baseline", p["baseline"], 1]
             p["exps"] = [row] + p["exps"][1:] if p["exps"] else [row]
-        if p["baseline"] is not None and p["target"] is not None and p["target"] <= p["baseline"]:
-            raise FactoryError("the target must be above the baseline: the page only draws metrics where higher "
-                               "is better (for a lower-is-better metric, record its inverse or the saving)")
+        store.check_target(p["baseline"], p["target"])
         store.save_project(p)
     return p, f"ok: {a.project} metric {p['metric']!r}, baseline {p['baseline']}, target {p['target']}"
 

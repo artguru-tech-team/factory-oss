@@ -27,11 +27,13 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uptime
+from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
 MAX_FEATURE_IDEA = 500
+MAX_NAME = 140
+MAX_STEPS = 2000
 MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><body style='font:16px system-ui;"
                b"padding:2rem;background:#08090a;color:#d0d6e0'><p>Open the dashboard's public URL and sign in "
                b"with Cloudflare Access. From this machine, add <code>?k=</code> and the key in "
@@ -504,6 +506,71 @@ def save_features(patch):
     except Exception as e:
         sys.stderr.write(f"feature relay trigger failed: {e}\n")
     return 200, rec
+
+
+def _named(patch, field):
+    """A product and one line of text, or an error message."""
+    if not isinstance(patch, dict):
+        return None, None, "expected a JSON object"
+    product, text = patch.get("product"), patch.get(field)
+    if not isinstance(product, str) or product not in store.products():
+        return None, None, "unknown product"
+    text = " ".join(text.split()) if isinstance(text, str) else ""
+    if not 4 <= len(text) <= MAX_NAME:
+        return None, None, f"{field} must be 4 to {MAX_NAME} characters"
+    return product, text, None
+
+
+def create_project(patch):
+    """POST /api/projects {product, name, kind, metric, baseline, target}: returns (status, the project as the page
+    draws it). A loop needs its metric, baseline and target: the build does not show one without them."""
+    product, name, err = _named(patch, "name")
+    if err:
+        return 400, {"error": err}
+    kind, extra = patch.get("kind"), {}
+    if kind == "loop":
+        metric = patch.get("metric")
+        if not isinstance(metric, str) or not metric.strip() or len(metric) > MAX_NAME:
+            return 400, {"error": "say what is measured"}
+        extra["metric"] = " ".join(metric.split())
+        for k in ("baseline", "target"):
+            v = patch.get(k)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+                return 400, {"error": f"{k} must be a number"}
+            extra[k] = v
+    elif kind != "build":
+        return 400, {"error": "kind must be build or loop"}
+    try:
+        p = store.add_project(product, kind, name, **extra)
+        return 200, build.project_data(p, store.products()[product], datetime.now(timezone.utc).date(), [])
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def report_bug(patch):
+    """POST /api/bugs {product, title, steps, repo, new}: file an intake issue for the owner. 409 with the open
+    issues that look the same, unless new is true. Returns (status, body)."""
+    product, title, err = _named(patch, "title")
+    if err:
+        return 400, {"error": err}
+    steps, repo = patch.get("steps") or "", patch.get("repo")
+    if not isinstance(steps, str) or len(steps) > MAX_STEPS:
+        return 400, {"error": f"steps must be at most {MAX_STEPS} characters"}
+    try:
+        mapped = intake.intake()["repos"].get(product)
+        repos = store.products()[product].get("repos") or []
+        if repo is None:
+            repo = mapped or (repos[0] if len(repos) == 1 else None)
+        elif repo not in repos and repo != mapped:
+            return 400, {"error": "this repo is not one of the product's"}
+        if not repo:
+            return 400, {"error": "pick the repo" if repos else f"no repo is set for {product}, so there is nowhere to file a bug"}
+        res, _ = intake.run(product, title, steps, group="the dashboard", new=patch.get("new") is True, owner_repo=repo)
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    if not res["filed"]:
+        return 409, {"error": "already reported", **res}
+    return 200, res
 
 
 def save_autopilot(patch):
@@ -2320,6 +2387,7 @@ POST_ROUTES = {
     "/api/autopilot": lambda h, b: save_autopilot(b),
     "/api/board": lambda h, b: save_board(b),
     "/api/budget": lambda h, b: save_budget(b),
+    "/api/bugs": lambda h, b: report_bug(b),
     "/api/control": lambda h, b: save_control(b),
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
@@ -2328,6 +2396,7 @@ POST_ROUTES = {
     "/api/messages": lambda h, b: save_message(b),
     "/api/pm": lambda h, b: save_pm(b),
     "/api/pm/talk": lambda h, b: save_pm_talk(b),
+    "/api/projects": lambda h, b: create_project(b),
     "/api/protos": lambda h, b: save_proto(b),
     "/api/queue": lambda h, b: save_queue(b),
     "/api/quota": lambda h, b: save_quota(b),

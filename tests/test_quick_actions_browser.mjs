@@ -1,0 +1,257 @@
+// Playwright browser test for the + New menu: the six actions from the topbar and the N key, at 1440 and 390 px.
+// Usage: PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_quick_actions_browser.mjs
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+let resolvedPlaywright = process.env.PLAYWRIGHT;
+if (!resolvedPlaywright) {
+  console.error("Set PLAYWRIGHT to the path of playwright/index.mjs");
+  process.exit(2);
+}
+if (!resolvedPlaywright.endsWith(".mjs") && !resolvedPlaywright.endsWith(".js")) {
+  resolvedPlaywright = path.join(resolvedPlaywright, "index.mjs");
+}
+const { chromium } = await import(resolvedPlaywright);
+
+const outDir = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "quick-actions-shots-"));
+fs.mkdirSync(outDir, { recursive: true });
+
+const serverProc = spawn("python3", [path.join(__dirname, "setup_quick_actions_browser.py")], {
+  cwd: repoRoot,
+  env: { ...process.env, PYTHONPATH: repoRoot },
+  stdio: ["ignore", "pipe", "inherit"],
+});
+const info = await new Promise((resolve, reject) => {
+  let buf = "";
+  serverProc.stdout.on("data", chunk => {
+    buf += chunk.toString();
+    const i = buf.indexOf("\n");
+    if (i !== -1) {
+      try { resolve(JSON.parse(buf.slice(0, i))); } catch (e) { reject(e); }
+    }
+  });
+  serverProc.on("exit", code => { if (code) reject(new Error(`setup exited ${code}`)); });
+});
+const cleanup = () => { try { serverProc.kill("SIGTERM"); } catch (_) {} };
+process.on("exit", cleanup);
+process.on("SIGINT", () => { cleanup(); process.exit(1); });
+process.on("SIGTERM", () => { cleanup(); process.exit(1); });
+
+const base = new URL(info.url);
+const at = hash => `${base.origin}/${base.search}${hash}`;
+const browser = await chromium.launch({ args: ["--no-sandbox"] });
+const problems = [];
+let checks = 0;
+const expect = (ok, msg) => { checks++; if (!ok) problems.push(msg); };
+const readJson = rel => JSON.parse(fs.readFileSync(path.join(info.factoryHome, rel), "utf8"));
+const exists = rel => fs.existsSync(path.join(info.factoryHome, rel));
+
+for (const [w, h] of [[1440, 900], [390, 844]]) {
+  const p = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: w < 720, isMobile: w < 720 });
+  const ok = (c, m) => expect(c, `${w}: ${m}`);
+  p.on("pageerror", e => problems.push(`${w}: page error: ${e.message}`));
+  const shot = n => p.screenshot({ path: path.join(outDir, `${n}-${w}.png`) });
+  const err = () => p.locator("#qaDlg > .ff-err").innerText();
+  const toast = t => p.waitForFunction(t => { const e = document.getElementById("toast"); return e.style.display !== "none" && e.textContent.includes(t); }, t);
+  const act = async k => { await p.keyboard.press("n"); await p.locator("#qaMenu [data-qa]").first().waitFor(); await p.keyboard.press(k); };
+  const closed = () => p.waitForFunction(() => !document.getElementById("qaDlg").open);
+  const tag = w < 720 ? "phone" : "desk";
+  await p.goto(at("#/all/projects/cards"));
+  // a live session for Message an agent: the test database has none
+  const seedAgent = () => p.evaluate(() => DATA.agents.push({ hc: "7C1E2", who: "x", task: "Balance email", thread: "t-live", project: "healthy", product: "acme", state: "running", canReceive: true, provider: "claude", model: "", since: new Date().toISOString(), updated: new Date().toISOString() }));
+  await seedAgent();
+
+  // menu
+  await p.click("#qaBtn");
+  ok(await p.locator("#qaMenu [data-qa]").count() === 6, "the menu has 6 actions");
+  await shot("menu");
+  await p.click("#qaBtn", { force: true });
+  if (w > 720) ok(!(await p.locator("#qaMenu").isVisible()), "a second press closes the menu");
+  await p.keyboard.press("Escape");
+  ok(!(await p.locator("#qaMenu").isVisible()), "Escape closes the menu");
+
+  // bug: two repos, a duplicate, a server error, then filed
+  await act("b");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("product"), "a bug needs a product");
+  await p.selectOption("#qaProd", "orbit");
+  ok((await p.inputValue("#qaRepo")) === "orbit/web", "the repo set for bug reports is picked");
+  await p.selectOption("#qaRepo", "");
+  await p.fill("#qaText", "Export button does nothing");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("repo"), "two repos: the form asks which");
+  await p.selectOption("#qaRepo", "orbit/app");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg a[href='https://github.com/orbit/app/issues/7']").waitFor();
+  ok((await p.locator("[data-qa-go]").innerText()) === "Report anyway", "a duplicate offers Report anyway");
+  await shot("bug-duplicate");
+  await p.selectOption("#qaRepo", "orbit/web");
+  ok((await p.locator("[data-qa-go]").innerText()) === "Report bug", "another repo is checked again");
+  await p.selectOption("#qaRepo", "orbit/app");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg a[href='https://github.com/orbit/app/issues/7']").waitFor();
+  await p.locator("#qaText").press("End");
+  await p.keyboard.type(" Server is down");
+  ok((await p.locator("[data-qa-go]").innerText()) === "Report bug", "another title is checked again");
+  ok((await p.inputValue("#qaText")) === "Export button does nothing Server is down", "typing goes on after the redraw");
+  await p.fill("#qaMore", "1. open it");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg > .ff-err:not([hidden])").waitFor();
+  ok((await err()).includes("no network") && (await p.inputValue("#qaMore")) === "1. open it", "a failure says why and keeps the text");
+  await p.keyboard.press("Escape");
+  ok((await p.evaluate(() => hasMsgDraft())), "a closed form with text pauses the page reload");
+  await act("b");
+  ok((await p.inputValue("#qaMore")) === "1. open it", "the draft is back");
+  await p.fill("#qaText", "Export button is slow");
+  await p.click("[data-qa-go]");
+  await toast("#431");
+  await closed();
+  ok(!(await p.evaluate(() => hasMsgDraft())), "no draft left after saving");
+
+  // roadmap
+  await act("r");
+  await p.selectOption("#qaProd", "acme");
+  await p.fill("#qaText", `Wallet refunds ${tag}`);
+  await p.click('[data-v="later"]');
+  ok((await p.inputValue("#qaText")) === `Wallet refunds ${tag}`, "the title survives picking a lane");
+  await shot("roadmap");
+  await p.click("[data-qa-go]");
+  await toast("Added to Acme, Later");
+  ok(readJson("roadmap.json").items.some(x => x.title === `Wallet refunds ${tag}` && x.lane === "later"), "saved on the roadmap");
+  await p.locator("#toast a").click();
+  await p.locator(".lane", { hasText: `Wallet refunds ${tag}` }).first().waitFor();
+  ok(true, "Open roadmap shows the new idea");
+
+  // an expired sign-in, with the text kept
+  await p.route("**/api/roadmap*", r => r.fulfill({ status: 403, json: { error: "Cloudflare Access login required" } }));
+  await act("r");
+  await p.selectOption("#qaProd", "acme");
+  await p.fill("#qaText", "Signed out idea");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg > .ff-err:not([hidden])").waitFor();
+  ok((await err()).includes("sign-in expired") && (await p.inputValue("#qaText")) === "Signed out idea", "an expired sign-in says so and keeps the text");
+  await p.unroute("**/api/roadmap*");
+  await p.evaluate(() => { signedOut = false; });
+  await p.click("[data-qa-x]");
+
+  // a half-typed answer in the inbox survives adding an idea
+  const lever = await p.evaluate(() => { location.hash = "#/all/inbox/waiting"; const l = DATA.levers[0]; return l && l.id; });
+  if (lever) {
+    await p.locator(`#main [data-lever="${lever}"]`).first().click();
+    await p.locator(`#main form[data-form="${lever}"] textarea`).fill("my long note");
+    await p.click("#qaBtn");
+    await p.keyboard.press("r");
+    await p.selectOption("#qaProd", "acme");
+    await p.fill("#qaText", `While answering ${tag}`);
+    await p.click("[data-qa-go]");
+    await toast("Added to Acme");
+    ok((await p.inputValue(`#main form[data-form="${lever}"] textarea`)) === "my long note", "a half-typed answer survives");
+    await p.evaluate(() => { dirty = false; openLever = null; render(); });
+  } else ok(false, "the test factory has an inbox item");
+
+  // new project: build, then loop
+  await p.evaluate(() => { location.hash = "#/acme/projects/cards"; });
+  await p.waitForSelector(".card[data-open=healthy]");
+  await act("p");
+  await p.selectOption("#qaProd", "acme");
+  await p.fill("#qaText", `Subscriptions ${tag}`);
+  await p.keyboard.press("Enter");
+  await toast("created");
+  ok(exists(`products/acme/projects/subscriptions-${tag}.json`), "project saved");
+  ok(await p.locator(`.card[data-open="subscriptions-${tag}"]`).count() > 0, "the new project has its card");
+  await act("p");
+  await p.selectOption("#qaProd", "acme");
+  await p.fill("#qaText", `Sign-ups ${tag}`);
+  await p.click('[data-v="loop"]');
+  await p.fill("#qaMetric", "sign-ups per week");
+  await p.fill("#qaBase", "1,000");
+  await p.fill("#qaGoal", "20");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("digits"), "1,000 is refused, not read as 1");
+  await p.fill("#qaBase", "1.000");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("digits"), "1.000 is refused, not read as 1");
+  await p.fill("#qaBase", "12");
+  await shot("project-loop");
+  await p.click("[data-qa-go]");
+  await p.locator(`.card[data-open="sign-ups-${tag}"]`).waitFor();
+  ok(readJson(`products/acme/projects/sign-ups-${tag}.json`).exps[0][1] === 12, "the loop starts at the number today");
+
+  await p.evaluate(() => { location.hash = "#/all/projects/cards"; });
+  await p.waitForFunction(() => route.product === "all");
+  // feature and agent: search a project, then the form that exists
+  await act("f");
+  await p.fill("[data-qapq]", "orbit invit");
+  ok(await p.locator("[data-qa-proj]").count() === 1, "project search reads product and name");
+  await shot("feature-pick");
+  await p.keyboard.press("Enter");
+  await p.click("[data-qa-go]");
+  await p.waitForSelector("#ffDlg[open] #ffIdea");
+  await p.click("#ffDlg [data-ff-cancel]");
+  await act("a");
+  await p.fill("[data-qapq]", "zzz");
+  ok((await p.locator("#qaDlg").innerText()).includes("No project matches"), "no match says so");
+  await p.fill("[data-qapq]", "gift");
+  await p.keyboard.press("Enter");
+  await p.click("[data-qa-go]");
+  await p.waitForSelector("#assignDrawer[open]");
+  await p.click("#asClose");
+
+  // message, from an open project
+  await p.evaluate(() => { location.hash = "#/acme/projects/cards/healthy"; });
+  await p.waitForSelector("#drawer[open]");
+  await p.keyboard.press("n");
+  await p.waitForSelector("#qaMenu:popover-open");
+  ok((await p.locator(".qa-ctx").innerText()).includes("Gift cards"), "the open project is the context");
+  ok(!(await p.evaluate(() => document.getElementById("drawer").open)), "the project panel closes behind the menu");
+  await p.keyboard.press("m");
+  await p.fill("#qaMore", "nobody gets this");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("relay is not configured"), "no relay: the form does not say Sent");
+  await p.click("[data-qa-x]");
+  await p.evaluate(() => { DATA.relayConfigured = true; DATA.agents.push({ ...DATA.agents.find(a => a.thread === "t-live"), hc: "0THER", thread: "t-other", project: "orbit-inv", product: "orbit" }); });
+  await p.evaluate(() => { location.hash = "#/acme/projects/cards/healthy"; });
+  await p.waitForSelector("#drawer[open]");
+  await act("m");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("session"), "a message needs a session");
+  await p.fill("[data-qaq]", "0THER");
+  await p.click('[data-qa-sess="t-other"]');
+  await p.click("[data-ss-clear]");
+  ok(await p.locator('[data-qa-sess="t-other"]').count() === 0, "clearing the search goes back to this project");
+  await p.fill("#qaMore", "stop now");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("session"), "a session the cleared search hides is not messaged");
+  await p.click('[data-qa-sess="t-live"]');
+  await p.fill("#qaMore", `Show me ${tag}`);
+  await p.fill("[data-qaq]", "zzz");
+  await p.click("[data-qa-go]");
+  ok((await err()).includes("session") && (await p.inputValue("#qaMore")) === `Show me ${tag}`, "a hidden session is not messaged");
+  await p.fill("[data-qaq]", "7C1");
+  await p.click('[data-qa-sess="t-live"]');
+  await shot("message");
+  await p.click("[data-qa-go]");
+  await toast("Sent to 7C1E2");
+  ok(readJson("relay.json").some(x => x.thread === "t-live" && JSON.stringify(x).includes(`Show me ${tag}`)), "the message is queued");
+
+  // the N key stays out of text fields, and nothing scrolls sideways
+  await act("r");
+  await p.locator("#qaText").focus();
+  await p.keyboard.type("n");
+  ok((await p.inputValue("#qaText")) === "n" && !(await p.locator("#qaMenu").isVisible()), "n types in a field");
+  await p.click("[data-qa-x]");
+  ok(!(await p.evaluate(() => hasMsgDraft())), "Cancel drops the draft");
+  ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "no sideways scroll");
+  await shot("end");
+  await p.close();
+}
+await browser.close();
+cleanup();
+console.log(`quick actions browser test: ${checks - problems.length}/${checks} checks passed\n${outDir}`);
+if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
