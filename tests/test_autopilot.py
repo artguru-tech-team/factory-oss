@@ -162,6 +162,16 @@ class AutopilotRunTest(Base):
             result, text, deliver = run(phases)
             self.assertEqual((result, deliver), ("nudged", True))  # the relay's own check agrees
             self.assertIn("Still waiting on the owner: a1. Do not file them again", text)
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+             mock.patch.object(store, "projects", return_value=[{"id": "ds", "product": "acme", "kind": "build", "phases": [later]}]), \
+             mock.patch("factory.relay.enqueue_message") as me, mock.patch("factory.relay.trigger_delivery_async"):
+            self.assertTrue(autopilot.nudge_project("ds", now=NOW)["delivered"])
+        self.assertIn("Still waiting on the owner: a1.", me.call_args[0][1])
+        box["items"][-1]["from"] = "scan"  # chatscan would close it unanswered after any new message in the session
+        store.write("inbox.json", box)
+        self.assertEqual(run([later]), waits)
+        box["items"][-1].pop("from")
+        store.write("inbox.json", box)
         self.assertEqual(run([stuck, later], "waiting"), ("skipped waiting on you: answer a1", None, False))  # T3's own question
         store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "ds",
                                      "versions": [{"v": 1, "status": "waiting", "url": "https://proto.acme.test/p"}]}])

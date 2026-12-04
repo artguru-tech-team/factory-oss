@@ -218,22 +218,20 @@ def deliverable(thread, forced=False):
         cfg = store.autopilot()
     except store.FactoryError:
         return False
-    if not drivable(thread) or _all_paused(cfg) or not any(e.get("enabled") and e.get("thread") == thread
-                                    for e in cfg.get("projects", {}).values()):
+    mine = [pid for pid, e in cfg.get("projects", {}).items() if e.get("enabled") and e.get("thread") == thread]
+    if not drivable(thread) or _all_paused(cfg) or not mine:
         return False
     from . import effort
-    for pid, e in cfg.get("projects", {}).items():
-        if e.get("enabled") and e.get("thread") == thread:
-            if effort.is_paused(pid) and not forced:
-                return False
+    if not forced and any(map(effort.is_paused, mine)):
+        return False
     try:
         rows = agent_rows(store.products(), store.projects())
     except Exception:
         return None
     row = rows.get(thread) or {}
     state = row.get("state")
-    if state == "done" and (thread not in open_inbox_threads() or any(
-            _other_work(pid) for pid, e in cfg["projects"].items() if e.get("enabled") and e.get("thread") == thread)):
+    asks = open_inbox_threads().get(thread)
+    if state == "done" and not all(_held_by_asks(pid, asks) for pid in mine):
         return not row.get("workers_running")
     return forced and state in ("done", "waiting") and not row.get("workers_running")
 
@@ -272,11 +270,21 @@ def _other_work(pid):
         return False
 
 
+def _held_by_asks(pid, ids):
+    """True when the open inbox items `ids` of project pid's session stop its nudge: the plan has nothing else to do, or
+    one is a question chatscan found in the chat (it closes that item, unanswered, once the session gets a new message)."""
+    if not ids:
+        return False
+    scans = {it.get("id") for it in store.inbox()["items"] if it.get("from") == "scan"}
+    return bool(scans & set(ids)) or not _other_work(pid)
+
+
 def _asks_line(ids, pid):
     """What a nudge says about the items its session already has open with the owner, or ""."""
     return (f" Still waiting on the owner: {', '.join(ids)}. Do not file them again and do not do what they ask "
-            "approval for: work on a unit they do not block. If every unit left is blocked, record it with "
-            f"`factory plan units {pid} <phase> --blocked N` and stop.") if ids else ""
+            "approval for: work on a unit they do not block. If your last message asked the owner something else, file that "
+            "with `factory ask` first. If every unit left is blocked, record it with "
+            f"`factory plan units {pid} <phase> --blocked N` and stop; lower N once the answer is in.") if ids else ""
 
 
 def name_ids(ids, shown=3):
@@ -450,7 +458,7 @@ def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting
         return fin("skipped no goal set"), None
     state = agents[thread]["state"]
     # an open item stops the nudge only when the plan has nothing else to do; a question open in T3 itself always does
-    waiting = state == "waiting" or (thread in inbox_threads and not _other_work(pid))
+    waiting = state == "waiting" or _held_by_asks(pid, inbox_threads.get(thread))
     if waiting and not allow_waiting:
         return fin(waiting_result(inbox_threads.get(thread))), None
     if state in SKIP and state != "waiting":
