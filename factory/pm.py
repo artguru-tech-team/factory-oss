@@ -2082,6 +2082,12 @@ def _spent(st, fid, stage, now):
     at = _ts(rec.get("at"))
     if rec.get("stage") != stage or not at or now - at < timedelta(days=SENT_DAYS):
         return None
+    if rec.get("held"):
+        try:
+            if not _row_hold({"project": rec["held"], "stageName": stage}):
+                return None
+        except FactoryError:
+            pass  # prototypes cannot be read: still held, as far as anyone knows
     if rec.get("declined"):
         return f"The dispatcher declined the agent asked for on {_day(at)}: {_clip(str(rec.get('why') or 'no reason given'), 120)}"
     return f"An agent was asked for on {_day(at)} and it has not left {stage}."
@@ -2487,6 +2493,12 @@ def _hold_line(p):
     return f"Its {held['why']}. Open no build PR before a version is validated. " if held else ""
 
 
+def _row_hold(r):
+    """_hold_line for a Lifecycle row: "" once it has a PR, which needs its own step whatever the prototype says."""
+    p = next((p for p in store.projects() if p["id"] == r.get("project")), None)
+    return _hold_line(p) if p and r["stageName"] not in ("Review", "Develop", "Prod") else ""
+
+
 def _unit_phase(p, now_items, open_items):
     """(the first unfinished phase, the project's place: its Now row's rank, or after every Now row) of an eligible
     `unit` target, or a FactoryError naming why it is not: closed, parked, not a build project, no phase with units left,
@@ -2542,10 +2554,9 @@ def _agent_brief(kind, target, now, errors=None, row=None):
         r = row or _stuck_row(target, now)
         title = _data(r["title"])
         step = AGENT_DO[r["stageName"]].format(t=title, p=r["project"] or title)
-        p = next((p for p in store.projects() if p["id"] == r.get("project")), None)
-        hold = _hold_line(p) if p and r["stageName"] not in ("Review", "Develop", "Prod") else ""
+        hold = _row_hold(r)
         if hold:
-            step = f"Post with `factory update {p['id']}` what its prototype waits for"
+            step = f"Post with `factory update {r['project']}` what its prototype waits for"
         rev_mention = ""
         if r["stageName"] == "Review" and r.get("project"):
             from . import effort
@@ -2940,6 +2951,8 @@ def send_agent(kind, target, dry=False, now=None, text=None, by="pm", errors=Non
         row = _stuck_row(target, now) if kind == "unstick" else None
         if row:
             stage["stage"] = row["stageName"]
+            if _row_hold(row):
+                stage["held"] = row["project"]  # it may not do the stage's work: _spent drops it once the hold lifts
         title, brief = _agent_brief(kind, target, now, errors, row)
         return title, (f"Launch a T3 worktree thread (pick an account with quota, per the workhorse policy), titled \"{title}\", "
                        f"or if you decide not to launch it, run `factory pm declined {kind} {json.dumps(target)} --why \"<one sentence>\"` "

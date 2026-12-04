@@ -6502,6 +6502,27 @@ class Unstick(Base):
         self.assertEqual(seen, [(2, [])] * 3 + [(3, [])] * pm.SENT_DAYS + [(3, ["stalled:unstick:dev"])] * (9 - pm.SENT_DAYS))
         self.assertEqual(pm.state()["sent"]["unstick:dev"]["stage"], "Prod")
 
+    def test_an_agent_held_by_a_prototype_does_not_use_up_the_stage(self):
+        self.project("dev", [phase("One", 0, 4)], createdAt=self.ago(20))
+        pm.set_auto(off=[r for r in pm.AUTO_RULES if r != "unstick"])
+        proto = lambda status: store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "dev",
+                                                            "versions": [{"v": 1, "status": status, "date": self.ago(20)}]}])
+        proto("sent-back")
+        self.assertIn("Open no build PR", pm.send_agent("unstick", "dev", now=self.T, by="pm", dry=True)["text"])
+        pm.send_agent("unstick", "dev", now=self.T, by="pm")
+        self.assertEqual(pm.state()["sent"]["unstick:dev"]["held"], "dev")
+        later = self.T + timedelta(days=pm.SENT_DAYS)
+        spent = lambda: pm._spent(pm.state(), "dev", "Build", later)
+        self.assertIn("it has not left Build", spent())  # still held: no second agent
+        proto("validated")
+        self.assertIsNone(spent())  # the build step was never asked for
+        self.assertIn(("unstick", "dev"), [(c["kind"], c["target"]) for c in pm.plan(pm.overview(later), later)])
+        with mock.patch.object(pm, "_row_hold", side_effect=store.FactoryError("unreadable")):
+            self.assertIn("it has not left Build", spent())
+        proto("validated")
+        pm.send_agent("unstick", "dev", now=later, by="pm")
+        self.assertNotIn("held", pm.state()["sent"]["unstick:dev"])
+
     def test_a_stage_it_left_and_came_back_to_gets_a_new_agent(self):
         self.review()
         pm.set_auto(off=[r for r in pm.AUTO_RULES if r != "unstick"])
