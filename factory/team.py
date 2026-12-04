@@ -319,15 +319,17 @@ def _add(who, people, patch, first):
         raise _Refused(400, f"role must be one of {', '.join(ORG_ROLES)}")
     if not isinstance(name, str) or len(name.strip()) > MAX_NAME or not name.strip().isprintable():
         raise _Refused(400, f"name must be one line of at most {MAX_NAME} characters")
+    name = name.strip()
+    if not name:  # the screen cannot rename, and other logins never see the address
+        raise _Refused(400, "give a name")
     if any(_email(e["email"]) == email for e in people.values()):
         raise _Refused(400, "that email is already on the team")
-    name = name.strip()
     if first and who.email:  # without this the first save would lock out whoever made it
         if email == who.email:
             role = "owner"
         else:
             people[_new_id("Owner", people)] = {"email": who.email, "role": "owner", "name": "Owner"}
-    people[_new_id(name, people)] = {"email": email, "role": role, **({"name": name} if name else {})}
+    people[_new_id(name, people)] = {"email": email, "role": role, "name": name}
 
 
 def _set_role(entry, project, role):

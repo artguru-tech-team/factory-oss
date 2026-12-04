@@ -480,12 +480,12 @@ class ScreenTest(Base):
         self.assertEqual(self.edit({"action": "remove", "person": "pat"}, "stranger@example.com")[0], 403)
 
     def test_adding_yourself_first_adds_you_once_as_owner(self):
-        code, out = self.edit({"action": "add", "email": "olive@example.com", "role": "member"})
+        code, out = self.edit({"action": "add", "email": "olive@example.com", "name": "Olive", "role": "member"})
         self.assertEqual(code, 200, out)
         self.assertEqual([(p["email"], p["role"]) for p in out["people"]], [("olive@example.com", "owner")])
 
     def test_from_this_machine_the_first_person_must_be_an_owner(self):
-        add = {"action": "add", "email": "pat@example.com", "role": "member"}
+        add = {"action": "add", "email": "pat@example.com", "name": "Pat", "role": "member"}
         code, out = self.local("/api/team", add)
         self.assertEqual(code, 400, out)
         self.assertIn("needs at least one person", out["error"])
@@ -494,10 +494,12 @@ class ScreenTest(Base):
 
     def test_add(self):
         self.people()
-        code, out = self.edit({"action": "add", "email": "pat@other.example.com", "role": "owner"})
+        code, out = self.edit({"action": "add", "email": "pat@other.example.com", "name": " Pat Other ", "role": "owner"})
         self.assertEqual(code, 200, out)
-        self.assertEqual(self.person("person"), {"email": "pat@other.example.com", "role": "owner"})
-        for body, why in (({"email": "PAT@example.com"}, "already on the team"),
+        self.assertEqual(self.person("pat-other"), {"email": "pat@other.example.com", "role": "owner", "name": "Pat Other"})
+        for body, why in (({"email": "PAT@example.com", "name": "Pat"}, "already on the team"),
+                          ({"email": "new@example.com"}, "give a name"),
+                          ({"email": "new@example.com", "name": "  "}, "give a name"),
                           ({"email": "\u212aim@example.com"}, "email address"),  # KELVIN SIGN
                           ({"email": "nope"}, "email address"),
                           ({"email": "new@example.com", "role": "admin"}, "role must be"),
@@ -508,7 +510,7 @@ class ScreenTest(Base):
     def test_ids_and_names_never_carry_an_address(self):
         self.people()
         for email in ("jane.secret@corp.example.com", "joe.hidden@corp.example.com"):
-            self.assertEqual(self.edit({"action": "add", "email": email})[0], 200)
+            self.assertEqual(self.edit({"action": "add", "email": email, "name": "\u0633\u0627\u0645"})[0], 200)
         self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "name": "Kim Lee"})[0], 200)
         seen = self.view(tunnel(token("mo@example.com")))
         self.assertEqual([p["id"] for p in seen["people"][-3:]], ["person", "person-2", "kim-lee"])
@@ -548,7 +550,7 @@ class ScreenTest(Base):
 
     def test_a_caller_whose_address_cannot_be_listed_is_not_skipped(self):
         for email in ("jos\u00e9@example.com", "\u212aim@example.com"):  # the second lower-cases to ASCII
-            code, out = team.save(team.person(email), {"action": "add", "email": "sam@example.com", "role": "owner"})
+            code, out = team.save(team.person(email), {"action": "add", "email": "sam@example.com", "name": "Sam", "role": "owner"})
             self.assertEqual(code, 400, (email, out))
             self.assertIsNone(config.get("team"))
 
@@ -625,7 +627,7 @@ class ScreenTest(Base):
         self.people()
         self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
         self.assertEqual(self.local("/api/team", self.as_seen({"action": "remove", "person": "olive"}))[0], 400)
-        self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "role": "owner"})[0], 200)
+        self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "name": "Kim", "role": "owner"})[0], 200)
         self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
         self.assertEqual(self.edit({"action": "remove", "person": "olive"}, "kim@example.com")[0], 200)
 
@@ -669,6 +671,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
   fail=null;TM.proj="a";el("#teamDrawer").open=true;toasts.length=0;await tmSave({action:"assign",person:"rae",n:3},"Saved: Rae");
   out.saved=[el("#teamDrawer").open,toasts];
   TM.proj=null;TM.form.name="Sam";TM.data={me:{owner:false},people:[]};out.dirtyWithoutForm=(el("#teamDrawer").open=false,el("#tmDlg").open=false,teamDirty());
+  TM.data={me:{owner:true},problems:["broken"],people:[]};out.dirtyWithBrokenTeam=teamDirty();
+  TM.data={me:{owner:true},problems:[],people:[]};out.dirtyWithForm=teamDirty();
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -685,6 +689,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
         self.assertTrue(out["anotherDrawer"])  # a late reply about someone else leaves this drawer alone
         self.assertEqual(out["saved"], [True, ["Saved: Rae"]])  # the message that also shows inside an open drawer
         self.assertFalse(out["dirtyWithoutForm"])  # no add form on screen: its old text holds nothing back
+        self.assertFalse(out["dirtyWithBrokenTeam"])
+        self.assertTrue(out["dirtyWithForm"])
 
 
 class ReadTest(Base):

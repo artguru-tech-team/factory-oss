@@ -11259,7 +11259,7 @@ document.addEventListener("input",e=>{
 const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null};
 const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
 const TM_RANK={pm:0,reviewer:1,viewer:2};
-const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||route.view==="team"&&TM.data?.me?.owner!==false&&(TM.form.email.trim()||TM.form.name.trim()));
+const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||route.view==="team"&&(!TM.data||tmCanEdit())&&(TM.form.email.trim()||TM.form.name.trim()));
 function teamLoad(){
   TM.loaded=true;TM.err="";
   fetch("api/team"+Q)
@@ -11329,7 +11329,7 @@ function tmAddHtml(){
    <p class="fog" style="font-size:12.5px;margin:0 0 12px">This gives them a role here. It sends no email and creates no login: give them access to the dashboard where your logins are managed.</p>
    <form class="tm-form" data-tm-add>
     <div class="fld"><label for="tmEmail">Email</label><input id="tmEmail" type="email" required placeholder="sam@example.com" data-tm-f="email" value="${esc(f.email)}" autocomplete="off"></div>
-    <div class="fld"><label for="tmName">Name (optional)</label><input id="tmName" maxlength="80" data-tm-f="name" value="${esc(f.name)}" autocomplete="off"></div>
+    <div class="fld"><label for="tmName">Name</label><input id="tmName" required maxlength="80" data-tm-f="name" value="${esc(f.name)}" autocomplete="off"></div>
     <div class="fld"><label for="tmRole">Org role</label><select id="tmRole" data-tm-f="role"><option value="member" ${f.role==="member"?"selected":""}>Member</option><option value="owner" ${f.role==="owner"?"selected":""}>Owner</option></select></div>
     <button type="submit" class="btn primary" ${TM.busy?"disabled":""} ${T(first?"Add the first person. You are asked to confirm.":"Add this person to the team.")}>Add person</button>
    </form>
