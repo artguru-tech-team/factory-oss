@@ -208,7 +208,7 @@ def view(who):
         who = person(who.email)
     return {"configured": people is not None, "problems": problems if who.owner else [],
             "me": {"id": who.id, "email": who.email, "owner": who.owner},
-            "people": [{**p, "email": p["email"] if who.owner or p["id"] == who.id else ""} for p in people or []]}
+            "people": [{**p, "email": p["email"] if who.owner or (who.id and p["id"] == who.id) else ""} for p in people or []]}
 
 
 class _Refused(Exception):

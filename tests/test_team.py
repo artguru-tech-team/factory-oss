@@ -3,12 +3,15 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 from unittest import mock
 
 import jwt
@@ -467,6 +470,11 @@ class ScreenTest(Base):
         for secret in ("jane", "secret", "joe", "hidden", "corp"):
             self.assertNotIn(secret, json.dumps(seen))
 
+    def test_an_empty_id_shows_nobody_an_address(self):
+        config.set_value("team.people", json.dumps({**PEOPLE, "": {"email": "secret@example.com"}}), as_json=True)
+        people = team.view(team.person("stranger@example.com"))["people"]
+        self.assertEqual({p["email"] for p in people}, {""})
+
     def test_a_page_with_old_roles_changes_nothing(self):
         self.people()
         old = {"checkout": "reviewer"}  # what the page showed for rae, before someone else made rae the PM
@@ -546,6 +554,39 @@ class ScreenTest(Base):
         self.assertIn("team.people.bad.email", shown["problems"][0])
         self.assertEqual(self.view(tunnel(token("pat@example.com")))["problems"], [])
         self.refused({"action": "remove", "person": "mo"}, 400, "fix the team config first")
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class ScreenScriptTest(unittest.TestCase):
+    """The Team screen's own script, run in node: what pauses the reload, what a save sends, what a failure keeps."""
+
+    def test_drafts_and_failed_saves(self):
+        page = (Path(__file__).resolve().parent.parent / "template" / "factory.html").read_text()
+        block = page[page.index("/* --- Team: GET"):page.index("/* --- End Team --- */", page.index("/* --- Team: GET"))]
+        script = """
+const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
+const el=id=>els[id]||={open:false,close(){this.open=false}};
+const ctx=vm.createContext({document:{addEventListener(){}},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
+  fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return Promise.reject(fail)},ffToast(){},toast(){},render(){},renderPreservingDraft(){}});
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
+(async()=>{
+  TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
+  TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
+  TM.draft={pid:"rae",was:{a:"viewer"},roles:{a:"reviewer",b:"viewer"}};
+  out.changes=tmChanges();
+  tmAssign("rae",tmChanges(),TM.draft.was);await new Promise(r=>setImmediate(r));out.sent=sent.pop();
+  for(const status of [undefined,500,409,404]){el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status});
+    await tmSave({action:"assign"},"");out["open after "+status]=el("#teamDrawer").open}
+  process.stdout.write(JSON.stringify(out));
+})();
+"""
+        out = json.loads(subprocess.run(["node", "-e", script], input=block, capture_output=True, text=True,
+                                        check=True, timeout=30).stdout)
+        self.assertEqual((out["dirtyHere"], out["dirtyElsewhere"]), (True, False))
+        self.assertEqual(out["changes"], {"a": "reviewer", "b": "viewer"})  # against what the drawer opened with
+        self.assertEqual(out["sent"]["was"], {"a": "viewer"})
+        self.assertEqual([out[f"open after {s}"] for s in ("undefined", 500, 409, 404)], [True, True, False, False])
 
 
 class ReadTest(Base):

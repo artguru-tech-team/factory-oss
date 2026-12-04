@@ -2541,6 +2541,7 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
 .tm-check{display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 4px}
 .tm-form{display:grid;grid-template-columns:2fr 1.4fr 1fr auto;gap:10px;align-items:end}
 @media(max-width:900px){#teamDrawer{width:calc(100vw - 16px)}.tm-form{grid-template-columns:1fr}.tm-sel{height:44px}.tm-chips .btn,.tm-bulk .btn,.tm-foot .btn{min-height:44px}.tm-matrix .tm-pin{min-width:120px;max-width:150px}}
+@media(max-width:720px){#teamDrawer{width:100vw}}
 /* --- End Team --- */
 </style>
 </head>
@@ -11215,7 +11216,7 @@ document.addEventListener("input",e=>{
 const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null};
 const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
 const TM_RANK={pm:0,reviewer:1,viewer:2};
-const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||TM.form.email.trim()||TM.form.name.trim());
+const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||route.view==="team"&&(TM.form.email.trim()||TM.form.name.trim()));
 function teamLoad(){
   TM.loaded=true;TM.err="";
   fetch("api/team"+Q)
@@ -11233,7 +11234,7 @@ function tmPlace(root){
   }
   return ()=>{
     const m=root.querySelector(".tm-matrix");if(m)m.scrollLeft=left;
-    const el=sel&&root.querySelector(sel);if(!el)return;
+    const el=sel&&root.querySelector(sel);if(!el||el===document.activeElement)return;
     el.focus({preventScroll:true});
     if(el.tagName==="INPUT"&&el.type!=="checkbox"){const v=el.value;el.value="";el.value=v} // caret back at the end
   };
@@ -11305,13 +11306,16 @@ function viewTeam(sec){
 }
 /* every change goes through here: the server checks it and returns the new team */
 function tmSave(body,done){
-  if(TM.busy){ffToast("Still saving the last change: try again.",false,true);render();return Promise.resolve(false)}
-  TM.busy=true;
+  if(TM.busy){TM.skipped=true;ffToast("Still saving the last change: try again.",false,true);render();return Promise.resolve(false)}
+  TM.busy=true;TM.skipped=false;
   return ffPostJson("api/team",body)
-    .then(b=>{TM.busy=false;TM.data=b;$("#teamDrawer").close();$("#tmDlg").close();render();toast(done);return true})
+    .then(b=>{TM.busy=false;TM.data=b;$("#tmDlg").close();$("#teamDrawer").close();render();
+      if(body.person&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-assign="${CSS.escape(body.person)}"]`)?.focus(); // the drawer's opener was redrawn
+      if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else toast(done);
+      return true})
     .catch(e=>{TM.busy=false;$("#tmDlg").close();
       if(body.action==="add")TM.formErr=e.message;
-      else{$("#teamDrawer").close();teamLoad()} // what they showed may be out of date: show the team as it is now
+      else if(e.status===409||e.status===404){$("#teamDrawer").close();teamLoad()} // what it showed is out of date
       ffToast("Not saved: "+e.message,false,true);render();return false});
 }
 function tmDialog(title,html,okLabel,danger,onOk){
@@ -11363,10 +11367,11 @@ function tmChanges(){
 }
 function tmPaintList(){
   const dr=TM.draft,q=dr.q.trim().toLowerCase(),back=tmPlace($("#tmDwBody"));
-  const groups=tmByProduct(tmProjects()).map(([k,name,list])=>[k,name,list.filter(p=>!q||(p.name+" "+name).toLowerCase().includes(q))]).filter(x=>x[2].length);
+  const held=DATA.projects.filter(p=>p.closedAt&&dr.was[p.id]); // closed, but this person still has a role there
+  const groups=tmByProduct([...tmProjects(),...held]).map(([k,name,list])=>[k,name,list.filter(p=>!q||(p.name+" "+name).toLowerCase().includes(q))]).filter(x=>x[2].length);
   $("#tmList").innerHTML=groups.map(([k,name,list])=>`<div class="tm-prod"><div class="tm-prod-h"><b>${esc(name)}</b><span class="badge">${list.length}</span><div class="tm-bulk"><select class="tm-sel" data-tm-bulk="${esc(k)}" aria-label="Role for every listed project of ${esc(name)}">${tmOpts(dr.bulk[k]||"reviewer")}</select>${tmBtn(`data-tm-bulk-go="${esc(k)}"`,"Set all listed","Give this role on every project listed here.")}</div></div>${list.map(p=>{
     const role=dr.roles[p.id]||"none",pm=tmPm(p.id),mine=pm&&pm.id===dr.pid;
-    return `<div class="tm-row"><label><input type="checkbox" data-tm-on="${esc(p.id)}" ${role!=="none"?"checked":""}><span><span class="tm-nm">${esc(p.name)}</span><small>${pm?"PM: "+esc(pm.name)+(mine?" (current)":""):"No PM"}${role==="pm"&&pm&&!mine?" · will be replaced":""}</small></span></label><select class="tm-sel ${role}" data-tm-role="${esc(p.id)}" aria-label="Role on ${esc(p.name)}">${tmOpts(role)}</select></div>`}).join("")}</div>`).join("")
+    return `<div class="tm-row"><label><input type="checkbox" data-tm-on="${esc(p.id)}" ${role!=="none"?"checked":""}><span><span class="tm-nm">${esc(p.name)}</span><small>${p.closedAt?"Closed · ":""}${pm?"PM: "+esc(pm.name)+(mine?" (current)":""):"No PM · owner fallback"}${role==="pm"&&pm&&!mine?" · will be replaced":""}</small></span></label><select class="tm-sel ${role}" data-tm-role="${esc(p.id)}" aria-label="Role on ${esc(p.name)}">${tmOpts(role)}</select></div>`}).join("")}</div>`).join("")
     ||`<div class="ff-empty"><div class="big">No project matches</div><div>Clear the search to see them all.</div></div>`;
   const n=Object.keys(tmChanges()).length,by=tmCounts(dr.roles).join(" · ");
   $("#tmFoot").innerHTML=`<span class="fog" style="font-size:12.5px">${by||"No projects"} · ${n?n+" change"+(n===1?"":"s"):"no changes"}</span><span style="margin-left:auto"></span>${tmBtn("data-tm-close","Cancel","Close without saving.")}${tmBtn("data-tm-save","Save assignments","Send these changes.","btn sm primary",!n)}`;
@@ -12005,7 +12010,7 @@ function render(){
   pmTalkSyncModal();
   if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="levels"&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
-  if(route.view!=="team")TM.loaded=false;
+  if(route.view!=="team"){TM.loaded=false;TM.formErr="";$("#tmDlg")?.close?.();$("#teamDrawer")?.close?.()}
   else if(!TM.loaded)teamLoad();
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
