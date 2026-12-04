@@ -673,14 +673,26 @@ def event_nudge_text(held, goal, workers=1, reviewer=None):
                     + ([WORKERS.format(n=workers).strip()] if workers > 1 else []))
 
 
+def _proto_hold(pid):
+    """What a nudge starts with while project pid may not build yet: its prototype waits or was sent back."""
+    from . import pm  # late: pm imports autopilot
+    try:
+        hold = pm._hold_line(store.find_project(pid))
+    except store.FactoryError:  # no such project, or prototypes cannot be read: the nudge goes out as before
+        return ""
+    return f"Project {pid} may not build yet. {hold}" if hold else ""
+
+
 def _queue(action, entry, pid, nudges, forced=False):
     if action == "nudge":
         from . import effort
-        workers = effort.project_workers(pid) or entry.get("workers", 1)
+        hold = _proto_hold(pid)
+        workers = 1 if hold else effort.project_workers(pid) or entry.get("workers", 1)
         rev = effort.project_reviewer(pid)
         rev_name = rev.get("name") if rev else None
         held = pending(entry)
         text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
+        text = hold + text
         for h in held:
             h["nudge"] = text  # kept until settle() sees how the nudge ended
         nudges.append((entry["thread"], text, forced, pid))
