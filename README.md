@@ -986,8 +986,8 @@ It reads the sources, applies the rules and each product's autonomy, and files a
 
 The page checks `GET /api/inbox/open` every 30 seconds. An item an agent has closed (`factory resolve`) disappears from every list (home, project drawer, All) within that interval, and the counts follow, with no page reload.
 
-- **Typing an answer.** Closed items still disappear while the owner types in another item; the open answer keeps its text, chosen option and cursor. If the item being typed in is the one that closed, it stays on screen with the notice "Already handled by the agent (closed at HH:MM UTC). Your draft is kept; saving will not change anything." ("your answer was applied at HH:MM UTC" when the agent applied an earlier answer). If the Cloudflare login expires while typing, the page shows "Signed out" and keeps the draft so it can be copied before reloading.
-- **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (your answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
+- **Typing an answer.** Closed items still disappear while the owner types in another item; the open answer keeps its text, chosen option and cursor. If the item being typed in is the one that closed, it stays on screen with the notice "Already handled by the agent (closed at HH:MM UTC). Your draft is kept; saving will not change anything." ("the answer was applied at HH:MM UTC" when the agent applied an earlier answer). If the Cloudflare login expires while typing, the page shows "Signed out" and keeps the draft so it can be copied before reloading.
+- **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (the answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
 - **Full reload.** The page reloads itself only when nothing is being typed (no answer draft, no message draft, no 409 notice showing).
 
 ## Tests

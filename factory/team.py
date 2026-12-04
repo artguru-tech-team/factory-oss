@@ -59,6 +59,7 @@ def parse(team):
         if not isinstance(entry, dict):
             problems.append(f"{at} must be an object")
             continue
+        problems += [f"{at}.{k} is not a known key" for k in entry if k not in ("email", "name", "role", "projects")]
         email, role, projects = _email(entry.get("email")), entry.get("role", "member"), entry.get("projects", {})
         if not email:
             problems.append(f"{at}.email must be an email address (ASCII)")

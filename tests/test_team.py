@@ -235,6 +235,7 @@ class ConfigTest(Base):
                 ({"olive": owner, "pat": {"email": "pat@example.com", "role": "admin"}}, "role must be"),
                 ({"olive": owner, "pat": {"email": "pat@example.com", "projects": {"checkout": "boss"}}}, "projects.checkout"),
                 ({"olive": owner, "pat": {"email": "OLIVE@example.com"}}, "share the email"),
+                ({"olive": owner, "pat": {"email": "pat@example.com", "projets": {"checkout": "pm"}}}, "projets is not a known key"),
                 ({"olive": owner, "pat": {"email": "pat@example.com", "projects": {"checkout": "pm"}},
                   "rae": {"email": "rae@example.com", "projects": {"checkout": "pm"}}}, "more than one pm"),
                 ([owner], "must be an object")):
