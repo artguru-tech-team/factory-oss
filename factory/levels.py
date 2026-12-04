@@ -62,6 +62,9 @@ ACTIONS = (
     {"id": "relaunch-agent", "group": "repo", "name": "Relaunch a stalled agent",
      "desc": "Re-send a brief when a supervised thread dies or goes silent past the grace window.",
      "hook": "pm.liveness", "default": "allowed", "locked": False},
+    {"id": "nudge-agent", "group": "repo", "name": "Nudge a quiet project",
+     "desc": "Send the project's agent session the autopilot nudge when it goes quiet; Send an agent still applies to the message.",
+     "hook": "pm.auto:nudge", "default": "allowed", "locked": False},
     {"id": "close-project", "group": "external", "name": "Close a finished project",
      "desc": "Archive a project once all planned units are merged.",
      "hook": "pm.auto:close", "default": "allowed", "locked": False},
@@ -71,6 +74,9 @@ ACTIONS = (
     {"id": "mark-built", "group": "external", "name": "Mark a validated prototype Built",
      "desc": "Promote a validated prototype once its shipping PR lands.",
      "hook": "pm.auto:built", "default": "allowed", "locked": False},
+    {"id": "redate-phase", "group": "external", "name": "Re-date a late phase",
+     "desc": "Give a late phase the due date its own pace predicts; a second slip with no unit merged is asked instead.",
+     "hook": "pm.auto:redate", "default": "allowed", "locked": False},
     {"id": "rollback-release", "enforced": False, "group": "external", "name": "Roll back a release",
      "desc": "Revert a live deployment back to the previous known-good release tag.",
      "hook": "release.rollback", "default": "ask", "locked": False,
@@ -123,10 +129,12 @@ ACTION_IDS = tuple(a["id"] for a in ACTIONS)
 LOCKED_ACTIONS = frozenset(a["id"] for a in ACTIONS if a["locked"])
 UNLOCKED = tuple(a for a, act in ACTION_BY_ID.items() if not act["locked"])
 
-PM_RULE_ORDER = ("close", "built", "keep", "fix", "unstick", "prototype", "roadmap")
+PM_RULE_ORDER = ("close", "built", "nudge", "redate", "keep", "fix", "unstick", "prototype", "roadmap")
 PM_RULE_TO_ACTION = {
     "close": "close-project",
     "built": "mark-built",
+    "nudge": "nudge-agent",
+    "redate": "redate-phase",
     "keep": "mark-keep",
     "fix": "fix-source",
     "unstick": "unstick-feature",
@@ -484,12 +492,8 @@ def set_pm_rules(on=(), off=(), by="pm"):
 
 
 def _pm_did_action(kind):
-    if kind == "keep":
-        return "mark-keep"
-    if kind == "close":
-        return "close-project"
-    if kind == "built":
-        return "mark-built"
+    if kind in ("keep", "close", "built", "nudge", "redate"):
+        return PM_RULE_TO_ACTION[kind]
     if kind == "relaunch":
         return "relaunch-agent"
     return PM_AGENT_KIND_TO_ACTION.get(kind)
