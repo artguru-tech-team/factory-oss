@@ -316,8 +316,29 @@ def _moved_products(products: dict, journal: list, changelogs_map: dict) -> set[
     return moved
 
 
-def changelog(product: str, at: str | None = None, titles: bool = False, refresh: bool = False) -> tuple[dict, str]:
-    """Generate or retrieve stored changelog for latest (or specified at) shipped release."""
+def _shipped_repo(repo: str, entry: dict) -> str:
+    """`repo` under its current name, once the release's commit is found in it."""
+    sha = entry.get("sha")
+    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{7,40}", sha):
+        raise CommsValidationError(f"the release of {entry['at']} has no recorded commit, so its repo cannot be checked")
+    try:
+        url = sources.gh_json("api", f"repos/{repo}/commits/{sha}")["html_url"]
+    except Exception as e:
+        raise CommsValidationError(f"cannot find the release's commit {sha[:8]} in {repo}: {e}") from e
+    return url.removeprefix("https://github.com/").split("/commit/")[0]
+
+
+def changelog(product: str, at: str | None = None, titles: bool = False, refresh: bool = False,
+              from_repo: str | None = None) -> tuple[dict, str]:
+    """Generate or retrieve stored changelog for latest (or specified at) shipped release.
+
+    `from_repo` rebuilds one entry from the repo its PRs came from: the repair for a release shipped before the
+    journal recorded the repo, when the product has moved since."""
+    if from_repo is not None:
+        if not release._REPO_RE.fullmatch(from_repo) or any(p in (".", "..") for p in from_repo.split("/")):
+            raise CommsValidationError(f"invalid repo {from_repo!r}: use owner/name")
+        if not at:
+            raise CommsValidationError("--repo repairs one release: name it with --at")
     rel_data = release.release()
     journal = rel_data.get("journal", [])
     shipped_events = [
@@ -336,6 +357,11 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
         entry = shipped_events[-1]
 
     entry_at = entry["at"]
+    entry_repo = entry.get("repo") if isinstance(entry.get("repo"), str) else ""
+    if from_repo:
+        from_repo = _shipped_repo(from_repo, entry)
+        if entry_repo and entry_repo.lower() != from_repo.lower():
+            raise CommsValidationError(f"the release journal says {product}@{entry_at} shipped from {entry_repo}, not {from_repo}")
     entry_dt = release._parse_utc(entry_at).astimezone(release.TUNIS)
     entry_tunis_date = entry_dt.date()
     date_str = entry_tunis_date.isoformat()
@@ -359,19 +385,21 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
         changelogs_map = c_data.get("changelogs", {})
         stored = changelogs_map.get(f"{product}@{entry_at}")
 
-    if stored and not refresh:
+    def keeps_copy(it):  # copy written for another repo's PR with the same number is about another change
+        return not from_repo or str(it.get("url")).lower() == f"https://github.com/{from_repo}/pull/{it.get('n')}".lower()
+
+    if stored and not refresh and not from_repo:
         entry_data = stored
     else:
         existing_copies = {}
         if stored:
             for it in stored.get("items", []):
-                if it.get("n") is not None and it.get("copy"):
+                if it.get("n") is not None and it.get("copy") and keeps_copy(it):
                     existing_copies[it["n"]] = it["copy"]
 
-        entry_repo = entry.get("repo") if isinstance(entry.get("repo"), str) else ""
         stored_repo = stored.get("repo") if isinstance(stored, dict) and isinstance(stored.get("repo"), str) else ""
-        if entry_repo or stored_repo:
-            repo = entry_repo or stored_repo
+        if from_repo or entry_repo or stored_repo:
+            repo = from_repo or entry_repo or stored_repo
         elif product in _moved_products(rel_data.get("products", {}), journal, changelogs_map):
             repo = ""
         else:
@@ -421,8 +449,14 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
             c_data = comms()
             latest_stored = c_data.get("changelogs", {}).get(f"{product}@{entry_at}")
             if latest_stored:
+                wrong = {it.get("url") for it in latest_stored.get("items", []) if it.get("url") and not keeps_copy(it)}
+                # ponytail: refused, sent or not. A job keeps its own copy of the PR, and the next digest reads it.
+                held = [jid for jid, j in c_data.get("jobs", {}).items() if wrong and j.get("product") == product
+                        and any(isinstance(p, dict) and p.get("url") in wrong for p in j.get("prs", []) + j.get("recap", []))]
+                if held:
+                    raise CommsValidationError(f"cannot repair {product}@{entry_at}: comms were made from the wrong PR ({', '.join(held)})")
                 for it in latest_stored.get("items", []):
-                    if it.get("n") is not None and it.get("copy"):
+                    if it.get("n") is not None and it.get("copy") and keeps_copy(it):
                         for target_it in items:
                             if target_it.get("n") == it["n"]:
                                 target_it.setdefault("copy", {}).update(it["copy"])
