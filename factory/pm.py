@@ -45,7 +45,7 @@ COMMS_GRACE = timedelta(days=1)  # a comms job not sent a day after its ship (or
 _launch_cache = {}
 STAGES = ("Signal", "Roadmap", "Prototype", "Validated", "Build", "Review", "Develop", "Prod", "Announced", "Day 7", "Day 30")
 STUCK_DAYS = {"Roadmap": 14, "Prototype": 7, "Validated": 7, "Build": 10, "Review": 3, "Develop": 5, "Prod": 3}  # Prod: days to announce
-AGENT_DO = {"Roadmap": "Build a functional prototype of {t} as one self-contained HTML file, register it with `factory proto` and stop for the owner's validation",
+AGENT_DO = {"Roadmap": "Build a functional prototype of {t} as one self-contained HTML file, register it with `factory proto add` (`--project <id>`, or `--no-project`) and stop for the owner's validation",
             "Prototype": "Ask the owner with `factory ask` to validate its prototype or send it back",
             "Validated": "Plan the build of {t} with `factory plan phase`",
             "Build": "Find what blocks {p}, then continue the build or post the blocker with `factory update`",
@@ -2070,10 +2070,17 @@ def _reached(title, product, p, row, src, now, unread):
 def _open_questions(now):
     """{feature: (item id, the stage it was asked in)} for each open unstick question: no second one and no agent
     meanwhile. An answered one waits for its agent for NUDGE_DAYS, then holds nothing."""
+    return {it["feature"]: (it["id"], it.get("stage")) for it in _still_asking(_inbox(), now)
+            if it.get("from") == UNSTICK_SENDER and it.get("feature")}
+
+
+def _still_asking(items, now):
+    """The inbox items not answered yet, or answered less than NUDGE_DAYS ago: the agent that asked applies the answer
+    and resolves the item, and after that long it may be gone."""
     answers = store.read("answers.json", {})
-    return {it["feature"]: (it["id"], it.get("stage")) for it in _inbox()
-            if it.get("from") == UNSTICK_SENDER and it.get("feature")
-            and not ((at := _ts((answers.get(it["id"]) or {}).get("at"))) and now - at >= timedelta(days=NUDGE_DAYS))}
+    answers = answers if isinstance(answers, dict) else {}
+    at = lambda it: _ts((answers.get(it["id"]) or {}).get("at"))
+    return [it for it in items if not ((t := at(it)) and now - t >= timedelta(days=NUDGE_DAYS))]
 
 
 def _spent(st, fid, stage, now):
@@ -2455,9 +2462,10 @@ def _phase_brief_line(ph):
             f"{in_pr}, due {ph.get('due') or 'no date'}.")
 
 def _blocking_inbox_item(p, ph, open_items):
-    """The first open inbox item blocking the next unit of `p` (plain merge asks stay non-blocking while a unit is free)."""
+    """The first open inbox item blocking the next unit of `p`, or its prototype (ph None). Plain merge asks stay
+    non-blocking while a unit is free."""
     pid = p["id"]
-    free = ph["merged"] + ph.get("inPR", 0) + ph.get("blocked", 0) < ph["total"]
+    free = ph is None or ph["merged"] + ph.get("inPR", 0) + ph.get("blocked", 0) < ph["total"]
     return next((it for it in open_items if it.get("project") == pid
                  and not it.get("level_key")  # an action level's own ask never blocks the unit
                  and not (free and MERGE_ASK.match(str(it.get("title") or "")))), None)
@@ -3836,6 +3844,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     empty-slot reasons all read. busy: the project ids an agent holds."""
     from . import effort
     open_items = store.inbox()["items"] if open_items is None else open_items
+    asking = _still_asking(open_items, now)
     live = lambda until: (_ts(until) or now) > now
     unread = []
     protos = _guarded(unread, "protos.json", store.protos, None)
@@ -3865,7 +3874,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
             reason = held
         elif (ph := _first_unfinished_phase(p)) is None and kind == "unit" and (_building(p) or not _unvalidated_proto(p, protos, links)):
             reason = {"kind": "complete", "why": "every unit is merged"}
-        elif (ph or redo) and (it := _blocking_inbox_item(p, ph or p["phases"][0], open_items)):
+        elif (ph or kind == "prototype") and (it := _blocking_inbox_item(p, ph, open_items if kind == "unit" else asking)):
             reason = {"kind": "waiting_owner", "itemId": it["id"],
                       "why": f"waiting on owner item {it['id']} ({_clip(it.get('title') or '', 60)})"}
         elif kind == "unit" and not _building(p) and (held := _unvalidated_proto(p, protos, links)):
