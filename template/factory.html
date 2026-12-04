@@ -13045,8 +13045,11 @@ async function attUp(L,f){
  for(let tries=0;f.have<f.size&&!f.gone;){
   const q=new URLSearchParams(f.uid?{id:f.uid,offset:f.have}:{name:f.name,size:f.size,type:f.type});if(K)q.set("k",K);
   let r,b={};
+  let part;
+  try{part=await f.file.slice(f.have,f.have+ATT_SLICE).arrayBuffer()}
+  catch{f.err="the file changed or moved on your device. Remove it and add it again";f.state="bad";attDraw(L);return}
   try{
-   r=await fetch("api/uploads?"+q,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:f.file.slice(f.have,f.have+ATT_SLICE)});
+   r=await fetch("api/uploads?"+q,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:part});
    b=await r.json().catch(()=>({}));
   }catch{}
   if(r?.ok&&b.have>f.have){f.uid=b.id;f.have=b.have;tries=0;if(f.have<f.size)attDraw(L)}
@@ -13059,7 +13062,10 @@ async function attUp(L,f){
  }
  f.state="ok";attDraw(L);
 }
+// what is added while the form is being sent would be lost
+const attBusy=box=>Boolean(box.closest("dialog")?.querySelector("button:disabled:not(#asGo)"))&&(attErr(box,"Not added: the form is being sent."),true);
 function attAdd(box,files,pasted){
+ if(attBusy(box))return;
  const L=attOf(box),no=[];
  for(const x of files){
   if(x.size>ATT_MB*1e6){no.push(`${x.name} is over ${ATT_MB} MB. Paste a link to it instead.`);continue}
@@ -13074,6 +13080,7 @@ function attAdd(box,files,pasted){
 const attUrls=t=>{const w=(t||"").trim().split(/\s+/);return w.every(x=>/^https?:\/\/[^/]+\.[^/]/i.test(x))?w:[]};
 // false when the text is not a link, or the list is full
 function attLink(box,v){
+ if(attBusy(box))return false;
  const L=attOf(box);let u;try{u=new URL(/^[a-z]+:/i.test(v)?v:"https://"+v)}catch{}
  if(!u||!/^https?:$/.test(u.protocol)||!u.hostname.includes(".")||/\s/.test(v)||u.href.length>2000){attErr(box,"This is not a link. Example: https://example.com/video");return false}
  if(L.length>=ATT_MAX){attErr(box,`${ATT_MAX} files and links at most.`);return false}
@@ -13098,6 +13105,8 @@ function attReady(form){
 }
 const attSend=L=>L.length?{files:L.map(f=>f.link?{url:f.url}:{id:f.uid})}:{};
 const attDrop=L=>{L.forEach(f=>{f.gone=true;if(!f.link)URL.revokeObjectURL(f.url)});L.length=0;L.txt=""};
+// closing the file picker without a choice fires a cancel event that bubbles, and the dialogs close on cancel
+document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input"))e.stopPropagation()},true);
 document.addEventListener("change",e=>{const b=e.target.closest?.(".qa-att");if(b&&e.target.type==="file"){attAdd(b,[...e.target.files]);e.target.value=""}});
 document.addEventListener("input",e=>{if(e.target.matches?.("[data-f-link]"))attOf(e.target.closest(".qa-att")).txt=e.target.textContent});
 document.addEventListener("click",e=>{

@@ -351,7 +351,7 @@ def _brief_vars(rec):
         "id": rec["id"],
         "idea": rec["idea"],
         "idea_short": _idea_short(rec["idea"]),
-        "material": uploads.agent_text(rec.get("files")),
+        "material": uploads.agent_text(uploads.project_files(rec["project"]) + (rec.get("files") or [])),
         "repo": rec["repo"],
         "project": rec["project"],
         "product": rec["product"],

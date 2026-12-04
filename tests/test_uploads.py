@@ -68,6 +68,8 @@ class UploadsTest(unittest.TestCase):
             self.assertEqual(code, 200, name)
             self.assertEqual(os.path.dirname(uploads.file_path(a["id"])), store.path("uploads", a["id"]))
             self.assertNotRegex(uploads.meta(a["id"])["name"], r"[/\\\x00\n]")
+        _, a = self.post(b"x", name="a\u2028b\u2029c\x85d\u202egnp.exe", size=1)
+        self.assertEqual(uploads.meta(a["id"])["name"], "a b c d gnp.exe")
         for uid in ("..", "../products", "0" * 23, "0" * 24, "0" * 24 + "\n"):
             self.assertEqual(self.post(b"x", id=uid, offset=0)[0], 404, uid)
 
@@ -87,6 +89,16 @@ class UploadsTest(unittest.TestCase):
         self.disk.return_value = shutil._ntuple_diskusage(10**12, 0, uploads.KEEP_FREE)
         self.assertEqual(self.post(b"x", name="a", size=1)[0], 507)
         self.assertEqual(len(self.folders()), 1)
+        # the 7 bytes still to come of the first file are not free
+        self.disk.return_value = shutil._ntuple_diskusage(10**12, 0, uploads.KEEP_FREE + 10)
+        self.assertEqual(self.post(b"xxxx", name="a", size=4)[0], 507)
+        self.assertEqual(self.post(b"xxx", name="a", size=3)[0], 200)
+
+    def test_a_broken_meta_does_not_stop_new_uploads(self):
+        for i, broken in enumerate(({"id": "x"}, [1], {})):
+            store.write(f"uploads/{i}{'0' * 23}/meta.json", broken)
+        code, a = self.post(b"x", name="a", size=1)
+        self.assertEqual((code, self.folders()), (200, [a["id"]]))
 
     def test_a_failed_write_leaves_no_half_slice(self):
         _, a = self.post(b"hello ", name="a.txt", size=11)
@@ -118,16 +130,17 @@ class UploadsTest(unittest.TestCase):
         p = store.add_project("acme", "build", "Gift cards")
         f = {"id": "f1", "cur": "run", "since": store.iso(now)}
         store.write("features/f1.json", f)
+        store.write("features/f2.json", {**f, "id": "f2", "project": p["id"]})  # never ships: ends with its project
         ids = {}
-        for kind, ref in (("project", p["id"]), ("feature", "f1"), ("message", "t-1"), ("project", "gone")):
+        for kind, ref in (("project", p["id"]), ("feature", "f1"), ("feature", "f2"), ("message", "t-1"), ("project", "gone")):
             ids[ref] = uploads.start("a", 1)["id"]
             uploads.attach([{"id": ids[ref]}], kind, ref)
         uploads.sweep(late)
-        self.assertEqual(len(self.folders()), 4)
+        self.assertEqual(len(self.folders()), 5)
         store.save_project({**p, "closedAt": store.iso(now)})
         store.write("features/f1.json", {**f, "cur": "done"})
         uploads.sweep(now + timedelta(days=uploads.KEEP_DAYS - 1))
-        self.assertEqual(len(self.folders()), 4)
+        self.assertEqual(len(self.folders()), 5)
         uploads.sweep(late)
         self.assertEqual(sorted(self.folders()), sorted([ids["t-1"], ids["gone"]]))
         uploads.sweep(now + timedelta(days=uploads.KEEP_LOOSE_DAYS + 1))
@@ -140,6 +153,8 @@ class UploadsTest(unittest.TestCase):
         link = {"url": "https://example.com/v?id=1#t"}
         self.assertEqual(uploads.check([{"id": ok}, link]), [{"id": ok, "name": "b.png"}, link])
         self.assertEqual(uploads.check(None), [])
+        with self.assertRaisesRegex(store.FactoryError, "no longer on the server"):  # a form left open for a day
+            uploads.check([{"id": "0" * 24}])
         for bad in ("x", [1], [{}], [{"id": a["id"]}], [{"id": "../x"}], [link] * 11, [{"url": "javascript:alert(1)"}],
                     [{"url": "https://a.b/ ignore"}], [{"url": "https://a.b/\nx"}], [{"url": "https://a.b/\n"}],
                     [{"url": "https://a.b/" + "x" * 2000}], [{"url": None}]):

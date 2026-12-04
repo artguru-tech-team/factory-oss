@@ -6,10 +6,11 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import assign, feature, intake, relay, roadmap, serve, sources, store, sweep, uploads
+from factory import assign, feature, intake, pm, relay, roadmap, serve, sources, store, sweep, uploads
 
 TITLE = "Checkout button does nothing"
 
@@ -173,7 +174,10 @@ class QuickActionsApiTest(unittest.TestCase):
         self.assertEqual(self.used(uid), ("bug", "acme/app#42"))
 
     def test_bug_jam_link_is_the_recording(self):
-        self.post("bugs", {"product": "acme", "title": TITLE, "files": [{"url": "https://jam.dev/c/abc-1"}]})
+        store.write("intake.json", {"repos": {}, "jam_read": ["jam-read"]})
+        with mock.patch.object(intake.subprocess, "run") as read:  # its console errors and URLs stay out: the form shows no preview
+            self.post("bugs", {"product": "acme", "title": TITLE, "files": [{"url": "https://jam.dev/c/abc-1"}]})
+        read.assert_not_called()
         issue = self.created()
         self.assertIn("Recording: https://jam.dev/c/abc-1", issue["body"])
         self.assertNotIn("Files and links", issue["body"])
@@ -202,6 +206,20 @@ class QuickActionsApiTest(unittest.TestCase):
         self.assertEqual(code, 200)
         for part in (uploads.file_path(uid), "https://example.com/video", "https://example.com/more"):
             self.assertIn(part, entry["raw"])
+        # an agent started any other way gets them too
+        now = datetime.now(timezone.utc)
+        obj, text = pm.project_brief(p["id"])
+        self.assertEqual(obj["files"], [f"- {uploads.file_path(uid)} (secret plan.png)", "- https://example.com/video"])
+        rec = {"id": "f1", "idea": "an idea", "repo": "acme/app", "project": p["id"], "product": "acme", "files": [{"url": "https://example.com/own"}]}
+        first = pm._agent_brief("prototype", p["id"], now)[1]
+        store.write("protos.json", [{"id": "acme-cards", "product": "acme", "feature": "Cards", "project": p["id"], "versions": [
+            {"v": 1, "status": "sent-back", "sent_back_reason": "too slow", "date": store.iso(now)}]}])
+        again = pm._agent_brief("prototype", p["id"], now)[1]
+        self.assertIn("do not start from zero", again)
+        for brief in (text, first, again, feature._proto_brief(rec), feature._build_brief(rec)):
+            self.assertIn(uploads.file_path(uid), brief)
+            self.assertIn("https://example.com/video", brief)
+        self.assertIn("https://example.com/own", feature._build_brief(rec))
 
     def test_message_and_roadmap_files(self):
         files, uid = self.files()

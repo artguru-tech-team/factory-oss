@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, feature, levels, quota, relay, release, roadmap, sources, store, t3
+from . import assign, autopilot, budget, comms, config, digest, feature, levels, quota, relay, release, roadmap, sources, store, t3, uploads
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -2622,7 +2622,7 @@ def _agent_brief(kind, target, now, errors=None, row=None):
         return f"Build prototype {target}", (
             f"Build the UI of prototype {target} ({_data(label)} v{v['v']}, validated {str(v.get('date') or '')[:10]}) "
             f"for project {f['project']}. Follow the validated prototype (`factory proto` shows it). Open a PR. Run the review loop. "
-            "Mark it built with `factory proto built` only after the merge.")
+            "Mark it built with `factory proto built` only after the merge.") + uploads.agent_text(uploads.project_files(f["project"]))
     if not target.startswith("support:") and (p := next((p for p in store.projects() if p["id"] == target), None)):
         from . import effort
         if p.get("closedAt"):
@@ -2643,11 +2643,11 @@ def _agent_brief(kind, target, now, errors=None, row=None):
             also = "".join(f" Also sent back on this project, handle it too: prototype {x['id']} v{x['versions'][0]['v']}, "
                            f"reason {_data(x['versions'][0].get('sent_back_reason'))}." for x in mine[1:]
                            if x["versions"][0]["status"] == "sent-back" and not feature.owner_of(x["id"]))
-            return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0]) + also
+            return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0]) + also + uploads.agent_text(p.get("files"))
         return f"{PROTO_TITLE}{target}", (
             f"Project {target} ({_data(p.get('name'))}) has no plan: write a one-page problem brief, "
             "build a functional prototype as one self-contained HTML file, register it with `factory proto add`, "
-            f"and stop for the owner's validation. No product code. Register it under `--project {target}`.")
+            f"and stop for the owner's validation. No product code. Register it under `--project {target}`.") + uploads.agent_text(p.get("files"))
     sig = _read("signals", lambda: signals(now))
     s = next((s for s in sig["signals"] if s["id"] == target and s["src"] == "Support" and not s.get("hidden")), None)
     if not s:
@@ -2777,6 +2777,7 @@ def project_brief(pid, unit=None):
     from . import build
     decs = sorted(build.log_rows(box, [p], {pid}), key=lambda r: str(r.get("at") or ""), reverse=True)
 
+    material = uploads.agent_text(p.get("files")).strip()
     obj = {
         "product": {"id": prod_id, "name": prod_name},
         "roadmap": rm_info,
@@ -2793,6 +2794,7 @@ def project_brief(pid, unit=None):
         "openPrs": open_prs,
         "openItems": open_items,
         "decisions": decs,
+        "files": material.splitlines()[1:],
         "warnings": warnings,
     }
 
@@ -2847,6 +2849,9 @@ def project_brief(pid, unit=None):
             lines.append(f"  - {str(d.get('at') or '')[:10]} [{d.get('by')}] {_data(d.get('text'))} -> {_data(d.get('choice'))}")
     else:
         lines.append("  (none)")
+
+    if material:
+        lines.append(material)
 
     if warnings:
         lines.append("Warnings:")

@@ -329,7 +329,8 @@ def run(product, title, steps, jam=None, no_recording=False, affected=None, grou
         return ({"filed": False, "repo": fields["repo"], "joined": join},
                 f"joined {fields['repo']}#{join}: recording and steps added")
 
-    body = issue_body(fields, jam_enrichment(cfg, fields["jam"]))
+    # the owner's form shows no preview, so no console error or request URL goes into a public issue from it
+    body = issue_body(fields, [] if owner_repo else jam_enrichment(cfg, fields["jam"]))
     if dry:
         return ({"dry": True, "repo": fields["repo"], "title": fields["title"], "body": body,
                  "labels": fields["all_labels"], "duplicates": dups},

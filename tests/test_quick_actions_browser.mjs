@@ -252,6 +252,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     return e.defaultPrevented;
   }, [sel, o, ev]);
   const names = f => p.locator(`dialog[open] [data-att=${f}] .qa-fl b`).allInnerTexts();
+  const unpick = d => p.evaluate(d => document.querySelector(`${d} input[type=file]`).dispatchEvent(new Event("cancel", { bubbles: true })), d); // what a browser sends
   const done = f => p.waitForFunction(f => attList[f]().every(x => x.state === "ok"), f);
   const fErr = () => p.locator("dialog[open] [data-f-err]").innerText();
   const big = Buffer.alloc(20 * 1024 * 1024, 7);
@@ -291,6 +292,15 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   ok(file && big.equals(fs.readFileSync(file)), "the agent's file is the same, byte for byte");
   ok(["example.com/a", "example.com/b", "https://example.com/typed"].every(x => sent.includes(x)) && !sent.includes("notes.pdf"), "links sent, the removed file not");
 
+  // closing the file picker is not closing the form, and a file that changed on disk says so
+  await act("r");
+  await unpick("#qaDlg");
+  await p.evaluate(() => { const f = new File(["x"], "moved.txt"); f.slice = () => ({ arrayBuffer: () => Promise.reject(new Error("NotReadableError")) }); attAdd(attOpen(), [f]); });
+  await p.locator("#qaDlg [data-f-retry]").waitFor();
+  ok((await p.locator("#qaDlg .qa-fl small").innerText()).includes("changed or moved"), "a file that changed on disk says so");
+  await p.click("[data-qa-x]");
+  ok(!(await p.evaluate(() => hasMsgDraft())), "no draft is left after closing the picker, then Cancel");
+
   // an upload that cannot finish says so, stops the send, and Retry goes on
   await act("b");
   await p.selectOption("#qaProd", "acme");
@@ -318,16 +328,21 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.fill("#ffIdea", `Gift notes ${tag}`);
   await drop("body", { data: { "text/uri-list": "https://example.com/sketch" } });
   ok((await names("ff")).join() === "example.com/sketch", "a dragged link lands in New feature");
+  await unpick("#ffDlg");
+  ok((await p.inputValue("#ffIdea")) === `Gift notes ${tag}` && (await names("ff")).length === 1, "closing the file picker keeps New feature open");
   await shot("feature-files");
   const req = p.waitForRequest(r => r.url().includes("api/features") && r.method() === "POST");
   await p.route("**/api/features**", r => r.fulfill({ status: 400, json: { error: "stopped by the test" } }));
-  await p.click("#ffDlg button[type=submit]");
+  await p.evaluate(() => { document.querySelector("#ffDlg button[type=submit]").click(); attAdd(attOpen(), [new File(["x"], "late.txt")]); });
+  ok((await names("ff")).length === 1 && (await p.locator("#ffDlg [data-f-err]").innerText()).includes("being sent"), "a file added while the form is sent is refused");
   ok((await req).postDataJSON().files[0].url === "https://example.com/sketch", "New feature sends it");
   await p.unroute("**/api/features**");
   await p.click("#ffDlg [data-ff-cancel]");
   await p.evaluate(() => { DATA.assign.dispatcher = "online"; DATA.relayConfigured = true; openAssign("healthy"); });
   await p.setInputFiles("#assignDrawer input[type=file]", { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("plan") });
   await done("as");
+  await unpick("#assignDrawer");
+  ok((await names("as")).join() === "plan.txt", "closing the file picker keeps Start an agent open");
   await p.locator("[data-as-prov]").last().click();
   ok((await names("as")).join() === "plan.txt", "Start an agent keeps its files when it redraws");
   await p.locator("#assignDrawer .qa-att").scrollIntoViewIfNeeded();
