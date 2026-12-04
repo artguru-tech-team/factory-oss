@@ -128,9 +128,9 @@ class UploadsTest(unittest.TestCase):
         now = datetime.now(timezone.utc)
         late = now + timedelta(days=uploads.KEEP_DAYS + 1)
         p = store.add_project("acme", "build", "Gift cards")
-        f = {"id": "f1", "cur": "run", "since": store.iso(now)}
-        store.write("features/f1.json", f)
-        store.write("features/f2.json", {**f, "id": "f2", "project": p["id"]})  # never ships: ends with its project
+        f = {"id": "f1", "cur": "run", "since": store.iso(now), "project": p["id"]}
+        store.write("features/f1.json", {**f, "project": store.add_project("acme", "build", "Open one")["id"]})
+        store.write("features/f2.json", {**f, "id": "f2"})  # never ships: ends with its project
         ids = {}
         for kind, ref in (("project", p["id"]), ("feature", "f1"), ("feature", "f2"), ("message", "t-1"), ("project", "gone")):
             ids[ref] = uploads.start("a", 1)["id"]
@@ -144,6 +144,19 @@ class UploadsTest(unittest.TestCase):
         uploads.sweep(late)
         self.assertEqual(sorted(self.folders()), sorted([ids["t-1"], ids["gone"]]))
         uploads.sweep(now + timedelta(days=uploads.KEEP_LOOSE_DAYS + 1))
+        self.assertEqual(self.folders(), [])
+
+    def test_a_file_added_to_a_project_closed_long_ago_is_kept(self):
+        store.write("products.json", {"acme": {"name": "Acme", "repos": [], "workspaces": [], "run_labels": []}})
+        now = datetime.now(timezone.utc)
+        p = store.add_project("acme", "build", "Gift cards")
+        store.save_project({**p, "closedAt": store.iso(now - timedelta(days=uploads.KEEP_DAYS + 10))})
+        store.write("features/f1.json", {"id": "f1", "cur": "run", "since": store.iso(now), "project": p["id"]})
+        for kind, ref in (("project", p["id"]), ("feature", "f1")):
+            uploads.attach([{"id": uploads.start("a", 1)["id"]}], kind, ref)
+        uploads.sweep(now)
+        self.assertEqual(len(self.folders()), 2)
+        uploads.sweep(now + timedelta(days=uploads.KEEP_DAYS + 1))
         self.assertEqual(self.folders(), [])
 
     def test_check(self):

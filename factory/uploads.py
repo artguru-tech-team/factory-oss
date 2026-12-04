@@ -67,11 +67,9 @@ def _delete_at(m, projects):
         if rec.get("cur") == "done":
             return rec["since"], timedelta(days=KEEP_DAYS)
         pid = rec.get("project")  # a feature that never ships ends with its project
-        if pid not in projects:
-            return None
     if pid in projects:
-        closed = projects[pid].get("closedAt")
-        return (closed, timedelta(days=KEEP_DAYS)) if closed else None
+        closed = projects[pid].get("closedAt")  # work can still start on a closed project: never count from before the file came
+        return (max(closed, used["at"]), timedelta(days=KEEP_DAYS)) if closed else None
     return used["at"], timedelta(days=KEEP_LOOSE_DAYS)
 
 
