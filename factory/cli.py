@@ -2822,6 +2822,7 @@ def comms_changelog(a):
         at=a.at,
         titles=getattr(a, "titles", False),
         refresh=getattr(a, "refresh", False),
+        from_repo=getattr(a, "repo", None),
     )
     return entry, md
 
@@ -4099,6 +4100,7 @@ def parser():
     p.add_argument("--at", help="shipped event ISO timestamp")
     p.add_argument("--titles", action="store_true", help="show PR titles instead of plain copy")
     p.add_argument("--refresh", action="store_true", help="re-fetch from GitHub and re-classify while keeping stored copy")
+    p.add_argument("--repo", metavar="OWNER/NAME", help="rebuild the --at release from this repo (it shipped before the product changed repo)")
 
     p = cmd(g, "copy", comms_copy, "set plain-words copy for changelog PRs", write=True)
     p.add_argument("product_at", help="product@at (e.g. app@2026-11-10T08:00:00Z)")

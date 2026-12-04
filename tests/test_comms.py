@@ -846,6 +846,49 @@ class CommsRegressionTest(unittest.TestCase):
         self.assertEqual(it10_cli["copy"]["en"], "CLI copy update")
         self.assertIn("- CLI copy update (#10)", md_cli)
 
+    def test_changelog_repo_repairs_a_release_from_before_a_repo_move(self):
+        """The product moved, so #10 was read in the wrong repo: `--repo` rebuilds that one entry."""
+        def pr(repo, title, merged):
+            return {10: {"number": 10, "title": title, "body": "", "url": f"https://github.com/{repo}/pull/10",
+                         "mergedAt": merged, "labels": {"nodes": []}}}
+        at = "2026-11-10T08:00:00Z"
+        self._gh(pr("acme/old", "feat: another change", "2026-10-01T08:00:00Z"))
+        self._ship([10], at)
+        with store.lock():  # the journal did not record the repo then
+            rel = store.read("release.json", {})
+            for e in rel["journal"]:
+                e.pop("repo", None)
+            store.write("release.json", rel)
+        comms.changelog("app", at=at)
+        comms.set_copy(f"app@{at}", {"10": {"en": "Words about another change"}})
+        before = comms.comms()["changelogs"]
+
+        self._gh(pr("acme/new", "fix: merged later", "2026-11-11T08:00:00Z"))
+        for args in (["--at", at, "--repo", "acme/new"], ["--at", at, "--repo", "acme"], ["--repo", "acme/new"]):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertNotEqual(cli.main(["comms", "changelog", "app", *args]), 0)
+        self._gh({})
+        with self.assertRaisesRegex(comms.CommsValidationError, "none of its PRs"):
+            comms.changelog("app", at=at, from_repo="acme/new")
+        self.assertEqual(comms.comms()["changelogs"], before)
+
+        self._gh(pr("acme/new", "fix: the real change", "2026-11-10T07:00:00Z"))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(["comms", "changelog", "app", "--at", at, "--repo", "acme/new"]), 0)
+        entry, _ = comms.changelog("app", at=at)
+        self.assertEqual((entry["repo"], entry["items"][0]["title"]), ("acme/new", "fix: the real change"))
+        self.assertNotIn("copy", entry["items"][0])
+        comms.set_copy(f"app@{at}", {"10": {"en": "Words about the real change"}})
+        entry, _ = comms.changelog("app", at=at, from_repo="acme/new")
+        self.assertEqual(entry["items"][0]["copy"]["en"], "Words about the real change")
+
+        with store.lock():
+            rel = store.read("release.json", {})
+            rel["journal"][-1]["repo"] = "acme/new"
+            store.write("release.json", rel)
+        with self.assertRaisesRegex(comms.CommsValidationError, "shipped from acme/new"):
+            comms.changelog("app", at=at, from_repo="acme/old")
+
     def test_changelog_refresh_preserves_copy(self):
         self._gh({
             10: {"number": 10, "title": "feat: studio editor v1", "body": "Roadmap: FEAT-1", "url": "http://gh/10", "labels": {"nodes": []}},

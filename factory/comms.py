@@ -316,8 +316,17 @@ def _moved_products(products: dict, journal: list, changelogs_map: dict) -> set[
     return moved
 
 
-def changelog(product: str, at: str | None = None, titles: bool = False, refresh: bool = False) -> tuple[dict, str]:
-    """Generate or retrieve stored changelog for latest (or specified at) shipped release."""
+def changelog(product: str, at: str | None = None, titles: bool = False, refresh: bool = False,
+              from_repo: str | None = None) -> tuple[dict, str]:
+    """Generate or retrieve stored changelog for latest (or specified at) shipped release.
+
+    `from_repo` rebuilds one entry from the repo its PRs came from: the repair for a release shipped before the
+    journal recorded the repo, when the product has moved since."""
+    if from_repo is not None:
+        if not release._REPO_RE.fullmatch(from_repo):
+            raise CommsValidationError(f"invalid repo {from_repo!r}: use owner/name")
+        if not at:
+            raise CommsValidationError("--repo repairs one release: name it with --at")
     rel_data = release.release()
     journal = rel_data.get("journal", [])
     shipped_events = [
@@ -336,6 +345,9 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
         entry = shipped_events[-1]
 
     entry_at = entry["at"]
+    entry_repo = entry.get("repo") if isinstance(entry.get("repo"), str) else ""
+    if from_repo and entry_repo and entry_repo.lower() != from_repo.lower():
+        raise CommsValidationError(f"the release journal says {product}@{entry_at} shipped from {entry_repo}, not {from_repo}")
     entry_dt = release._parse_utc(entry_at).astimezone(release.TUNIS)
     entry_tunis_date = entry_dt.date()
     date_str = entry_tunis_date.isoformat()
@@ -359,19 +371,21 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
         changelogs_map = c_data.get("changelogs", {})
         stored = changelogs_map.get(f"{product}@{entry_at}")
 
-    if stored and not refresh:
+    def keeps_copy(it):  # copy written for another repo's PR with the same number is about another change
+        return not from_repo or str(it.get("url")).lower() == f"https://github.com/{from_repo}/pull/{it.get('n')}".lower()
+
+    if stored and not refresh and not from_repo:
         entry_data = stored
     else:
         existing_copies = {}
         if stored:
             for it in stored.get("items", []):
-                if it.get("n") is not None and it.get("copy"):
+                if it.get("n") is not None and it.get("copy") and keeps_copy(it):
                     existing_copies[it["n"]] = it["copy"]
 
-        entry_repo = entry.get("repo") if isinstance(entry.get("repo"), str) else ""
         stored_repo = stored.get("repo") if isinstance(stored, dict) and isinstance(stored.get("repo"), str) else ""
-        if entry_repo or stored_repo:
-            repo = entry_repo or stored_repo
+        if from_repo or entry_repo or stored_repo:
+            repo = from_repo or entry_repo or stored_repo
         elif product in _moved_products(rel_data.get("products", {}), journal, changelogs_map):
             repo = ""
         else:
@@ -379,6 +393,12 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
         raw_prs = entry.get("prs")
         prs = [n for n in raw_prs if type(n) is int and n > 0] if isinstance(raw_prs, list) else []
         facts = pr_facts(repo, prs) if (repo and prs) else {}
+        if from_repo and prs:  # a wrong repo must not replace the stored entry
+            late = [n for n, f in facts.items() if (m := release._try_parse_utc(f["mergedAt"])) is None or m > release._parse_utc(entry_at)]
+            if late or not facts:
+                raise CommsValidationError(f"{from_repo} is not where {product}@{entry_at} shipped from: "
+                                           + (f"not merged before the release: {', '.join(f'#{n}' for n in late)}" if late
+                                              else "none of its PRs is there"))
 
         items = []
         for n in prs:
@@ -422,7 +442,7 @@ def changelog(product: str, at: str | None = None, titles: bool = False, refresh
             latest_stored = c_data.get("changelogs", {}).get(f"{product}@{entry_at}")
             if latest_stored:
                 for it in latest_stored.get("items", []):
-                    if it.get("n") is not None and it.get("copy"):
+                    if it.get("n") is not None and it.get("copy") and keeps_copy(it):
                         for target_it in items:
                             if target_it.get("n") == it["n"]:
                                 target_it.setdefault("copy", {}).update(it["copy"])
