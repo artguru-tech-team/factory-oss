@@ -37,7 +37,7 @@ The agents run through T3 Code, which stays the control surface (launching, stee
 - Projects are Notion Product Roadmap rows (FEAT-N); each has a plan file that agents update through the factory CLI. A project-management skill enforces that agents keep plans, journals and status current.
 - Failed or quota-blocked agents are marked explicitly; no ghost "running" rows.
 - Undecided: Mission Control fork vs T3-as-registry; skills registry placement.
-- Access: Cloudflare Access login (email code, owner only) in front of the public dashboards; serve.py checks the Access JWT; local agents use 127.0.0.1 with ?k=.
+- Access: Cloudflare Access login (email code) in front of the public dashboards; serve.py checks the Access JWT and, once `team.people` is configured, limits each person's writes by role (README "Team and roles"); local agents use 127.0.0.1 with ?k=.
 
 ## Evidence on Hand
 

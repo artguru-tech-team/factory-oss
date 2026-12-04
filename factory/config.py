@@ -172,6 +172,9 @@ def _apply_change(key, parts, val, hist, cfg=None, by="set", loosen=False):
         if need_budget:
             from . import budget  # late: budget imports this module
             budget.refuse_loosening(before, cfg, by=by)
+    if parts[0] == "team":
+        from . import team  # late: team imports this module
+        team.check(cfg)
     store.write(CONFIG_REL, cfg)
     entry = {
         "key": key,

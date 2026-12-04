@@ -6,8 +6,10 @@ GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 
-Every request needs ?k=KEY (~/.factory/.key). Requests that came through the Cloudflare tunnel
-must also carry a valid Access JWT (access_jwt.py); local ones skip that check.
+Every POST route is in POST_ROUTES, and team.RULES says who may call it.
+
+Requests from this machine need ?k=KEY (~/.factory/.key). Requests that came through the Cloudflare
+tunnel need a valid Access JWT (access_jwt.py) instead.
 """
 import base64
 import hashlib
@@ -24,7 +26,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, uptime
+from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -45,8 +47,9 @@ def csp(page):
             "connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % hashes)
 
 
-def save_answers(patch):
-    """Validate and merge answers; returns (status, body)."""
+def save_answers(patch, who=team.OWNER):
+    """Validate and merge answers; returns (status, body). who (team.Who) is the caller: anyone but the owner
+    answers only what team.answer_refusal allows, and the saved answer names them."""
     if not isinstance(patch, dict) or not 0 < len(patch) <= 50:
         return 400, {"error": "expected {id: {choice, note}}"}
     now = store.now_iso()
@@ -77,6 +80,8 @@ def save_answers(patch):
                         "resolvedAt": resolved_at,
                     }
                 return 404, {"error": f"no open inbox item {k!r}"}
+            if why := team.answer_refusal(who, it, data.get(k)):
+                return 403, {"error": why, "refused": "role"}
             if not isinstance(v, dict) or not isinstance(v.get("choice"), str) or v["choice"] not in {o[0] for o in it["options"]}:
                 return 400, {"error": f"{k}: choice must be one of the item's options"}
             note = v.get("note") or ""
@@ -85,6 +90,8 @@ def save_answers(patch):
             if it.get("from") == "scan" and v["choice"] == "c" and not note.strip():
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
+            if not who.owner:  # no "by" means the owner answered: agents and the decision log read it
+                data[k]["by"] = {"id": who.id, "name": who.name}
             if it.get("thread"):
                 relay_queue.append((it, v["choice"], note, now, None, None))
             elif note.strip():
@@ -104,7 +111,7 @@ def save_answers(patch):
             for it, choice, note, at, target_thread, route_reason in relay_queue:
                 try:
                     entry = relay.enqueue(it, choice, note, at, thread=target_thread,
-                                          route_reason=route_reason)
+                                          route_reason=route_reason, by=data[it["id"]].get("by"))
                     if not isinstance(entry, dict) or entry.get("state") == "queued":
                         enqueued_any = True
                 except Exception as e:
@@ -257,7 +264,7 @@ def link_item(item_id, thread):
                 for x in relay.load_outbox()
             )
             if not already_routed:
-                relay.enqueue(it, ans["choice"], ans.get("note") or "", ans_at or store.now_iso())
+                relay.enqueue(it, ans["choice"], ans.get("note") or "", ans_at or store.now_iso(), by=ans.get("by"))
         return thread
 
 
@@ -1620,17 +1627,11 @@ PM_RM_ACTIONS = ("roadmap-row", "roadmap-all")
 PM_FIT_ACTIONS = ("fit-dismiss", "fit-restore", "fit-ask")
 
 
-def pm_data(live=False):
+def pm_data():
     """GET /api/pm: the product manager page, served from the morning run's precomputed snapshot merged with the
-    cheap live reads (see pm.serve_payload), so the page opens without computing anything. `?live=1` recomputes
-    now (the GitHub reads and probes fill the in-process caches while it runs) and stores what it read as the
-    new snapshot: the page's Run now and Retry use it, and so does the first open of the day while the snapshot
-    is stale."""
+    cheap live reads (see pm.serve_payload), so the page opens without computing anything. Reading it never
+    stores a snapshot: a GET has no role rule, so it writes nothing."""
     try:
-        if live:
-            r = pm.overview()
-            pm.save_snapshot(r)
-            return 200, r
         return 200, pm.serve_payload()
     except store.FactoryError as e:
         return 500, {"error": str(e)}
@@ -2310,6 +2311,35 @@ def _no_constant(name):
     raise ValueError(f"{name} is not JSON")  # NaN / Infinity would be saved and then fail to write
 
 
+# every POST route: (handler, parsed body) -> (status, body). Each needs a rule in team.RULES.
+POST_ROUTES = {
+    "/api/alerts": lambda h, b: uptime.handle_alert(b),
+    "/api/answers": lambda h, b: save_answers(b, h.who),
+    "/api/assign": lambda h, b: save_assign(b),
+    "/api/autopilot": lambda h, b: save_autopilot(b),
+    "/api/board": lambda h, b: save_board(b),
+    "/api/budget": lambda h, b: save_budget(b),
+    "/api/control": lambda h, b: save_control(b),
+    "/api/effort": lambda h, b: save_effort(b),
+    "/api/features": lambda h, b: save_features(b),
+    "/api/growth": lambda h, b: save_growth(b),
+    "/api/levels": lambda h, b: save_levels(b),
+    "/api/messages": lambda h, b: save_message(b),
+    "/api/pm": lambda h, b: save_pm(b),
+    "/api/pm/talk": lambda h, b: save_pm_talk(b),
+    "/api/protos": lambda h, b: save_proto(b),
+    "/api/queue": lambda h, b: save_queue(b),
+    "/api/quota": lambda h, b: save_quota(b),
+    "/api/release": lambda h, b: save_release(b),
+    "/api/review-routing": lambda h, b: save_review_routing(b),
+    "/api/roadmap": lambda h, b: save_roadmap(b),
+    "/api/supervisor": lambda h, b: save_supervisor(b),
+    "/api/support-outputs": lambda h, b: save_support_outputs(b),
+    team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
+        MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),
+}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "factory"
     timeout = 15  # a client that sends less than its Content-Length cannot hold a thread
@@ -2330,7 +2360,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _gate(self):
-        """Returns the URL path when the request may go on, else answers it and returns None."""
+        """Returns the URL path when the request may go on, with self.who set to the caller, else answers it
+        and returns None."""
         if not access_jwt.allowed(self.headers):
             self._json(403, {"error": "Cloudflare Access login required"})
             return None
@@ -2338,9 +2369,12 @@ class Handler(BaseHTTPRequestHandler):
         # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.
         if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"):
-            if not access_jwt.is_person(self.headers) and not (
-                    self.command == "POST" and (MACHINE_AGENTS_PATH.fullmatch(url.path) or url.path == "/api/alerts")):
-                self._json(403, {"error": "a service token may only push machine agents or uptime alerts"})
+            if access_jwt.is_person(self.headers):
+                self.who = team.person(access_jwt.person_email(self.headers))
+            elif self.command == "POST":
+                self.who = team.SERVICE  # team.refusal limits what it may post
+            else:
+                self._json(403, {"error": team.SERVICE_REFUSAL})
                 return None
             return url.path
         q = parse_qs(url.query)
@@ -2348,6 +2382,7 @@ class Handler(BaseHTTPRequestHandler):
         token = q.get("t", [""])[0].encode()
         if token and PROTO_PATH.fullmatch(url.path) and hmac.compare_digest(
                 token, store.proto_token(url.path.lstrip("/")).encode()):
+            self.who = team.NOBODY  # the token opens one prototype file, nothing else
             return url.path
         if not given or not hmac.compare_digest(given, store.key().encode()):
             if url.path.startswith("/api/") or self.command != "GET":
@@ -2355,6 +2390,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send(401, MISSING_KEY, "text/html; charset=utf-8", [("Content-Security-Policy", csp(MISSING_KEY))])
             return None
+        self.who = team.OWNER
         return url.path
 
     def do_GET(self):
@@ -2415,7 +2451,7 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/levels":
             return self._json(200, levels.data())
         if p == "/api/pm":
-            return self._json(*pm_data(live=parse_qs(urlparse(self.path).query).get("live", [""])[0] == "1"))
+            return self._json(*pm_data())
         if p == "/api/pm/talk":
             return self._json(*pm_talk_data())
         if p == "/api/control":
@@ -2508,8 +2544,12 @@ class Handler(BaseHTTPRequestHandler):
         if p is None:
             return
         m_push = MACHINE_AGENTS_PATH.fullmatch(p)
-        if p not in ("/api/answers", "/api/messages", "/api/protos", "/api/features", "/api/autopilot", "/api/board", "/api/budget", "/api/assign", "/api/queue", "/api/release", "/api/supervisor", "/api/roadmap", "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/quota", "/api/support-outputs", "/api/effort", "/api/levels", "/api/alerts", "/api/review-routing") and not m_push:
+        route = team.MACHINE_ROUTE if m_push else p
+        if route not in POST_ROUTES or p == team.MACHINE_ROUTE:  # the placeholder itself is not a path
             return self._json(404, {"error": "not found"})
+        # the one role check every write passes, before the body is read
+        if why := team.refusal(self.who, route):
+            return self._json(403, {"error": why, "refused": "role"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
@@ -2527,52 +2567,7 @@ class Handler(BaseHTTPRequestHandler):
             patch = json.loads(self.rfile.read(length), parse_constant=_no_constant)
         except (ValueError, RecursionError):
             return self._json(400, {"error": "body is not JSON"})
-        if m_push:
-            self._json(*save_machine_agents(m_push.group(1), patch, self.headers))
-        elif p == "/api/alerts":
-            self._json(*uptime.handle_alert(patch))
-        elif p == "/api/answers":
-            self._json(*save_answers(patch))
-        elif p == "/api/messages":
-            self._json(*save_message(patch))
-        elif p == "/api/autopilot":
-            self._json(*save_autopilot(patch))
-        elif p == "/api/board":
-            self._json(*save_board(patch))
-        elif p == "/api/budget":
-            self._json(*save_budget(patch))
-        elif p == "/api/quota":
-            self._json(*save_quota(patch))
-        elif p == "/api/roadmap":
-            self._json(*save_roadmap(patch))
-        elif p == "/api/assign":
-            self._json(*save_assign(patch))
-        elif p == "/api/queue":
-            self._json(*save_queue(patch))
-        elif p == "/api/pm":
-            self._json(*save_pm(patch))
-        elif p == "/api/pm/talk":
-            self._json(*save_pm_talk(patch))
-        elif p == "/api/control":
-            self._json(*save_control(patch))
-        elif p == "/api/growth":
-            self._json(*save_growth(patch))
-        elif p == "/api/support-outputs":
-            self._json(*save_support_outputs(patch))
-        elif p == "/api/effort":
-            self._json(*save_effort(patch))
-        elif p == "/api/levels":
-            self._json(*save_levels(patch))
-        elif p == "/api/release":
-            self._json(*save_release(patch))
-        elif p == "/api/supervisor":
-            self._json(*save_supervisor(patch))
-        elif p == "/api/review-routing":
-            self._json(*save_review_routing(patch))
-        elif p == "/api/features":
-            self._json(*save_features(patch))
-        else:
-            self._json(*save_proto(patch))
+        self._json(*POST_ROUTES[route](self, patch))
 
     def log_message(self, fmt, *args):
         # never log the query string: it carries the key

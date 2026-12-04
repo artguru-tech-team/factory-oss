@@ -378,7 +378,7 @@ def _map_event(e, role_by_thread=None, role_by_hc=None):
     if typ == "relay.delivered":
         item = e.get("item")
         out = [{"agent": "relay", "kind": "deliver", "text": str(item or "")}]
-        if isinstance(item, str) and OWNER_ITEM.match(item):
+        if isinstance(item, str) and OWNER_ITEM.match(item) and not e.get("pm"):  # "pm": a project PM answered
             out.append({"agent": "owner", "kind": "answered", "text": f"Answered {item}"})
         return out
     if typ == "relay.failed":

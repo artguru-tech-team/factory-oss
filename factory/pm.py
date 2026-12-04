@@ -667,7 +667,8 @@ def signals(now=None):
                  # an option plus a bare "yes, go ahead" says nothing the option did not: no agent needs it
                  **({"noAgent": True} if iid in alone and not (a.get("choice") and _bare_yes(a["note"])) else {})}
                 for iid, a in store.read("answers.json", {}).items()
-                if isinstance(a, dict) and isinstance(a.get("note"), str) and a["note"].strip() and (at := _ts(a.get("at"))) and at >= since]
+                if isinstance(a, dict) and not a.get("by")  # a project PM's note is not the owner's signal
+                and isinstance(a.get("note"), str) and a["note"].strip() and (at := _ts(a.get("at"))) and at >= since]
 
     def messages():
         return [{"id": f"message:{m['id']}", "src": "You", "title": m["raw"].strip(), "tickets": 0, "at": m["at"],
@@ -1320,8 +1321,8 @@ SNAP_REL = "pm-snapshot.json"  # the page payload the memo run precomputes (serv
 
 
 def save_snapshot(r):
-    """Store the page payload for the next open: the memo run writes it after acting, and so does a live read
-    (`?live=1`). A failure never breaks the run: the page falls back to computing live."""
+    """Store the page payload for the next open, after the memo run has acted. A failure never breaks the run:
+    the page falls back to computing live."""
     try:
         store.write(SNAP_REL, r)
     except Exception as e:
@@ -2761,7 +2762,8 @@ def project_brief(pid, unit=None):
         }
         if a:
             label = next((t for k, t in it.get("options", []) if k == a.get("choice")), a.get("choice"))
-            rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at")}
+            rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at"),
+                             **({"by": a["by"]} if a.get("by") else {})}
         open_items.append(rec)
 
     from . import build
@@ -2824,7 +2826,9 @@ def project_brief(pid, unit=None):
     lines.append("Open owner items:")
     if open_items:
         for it in open_items:
-            ans_str = f" (answered: {_data(it['answer']['label'])})" if it.get("answer") else ""
+            a = it.get("answer")
+            by = f", by {_data(a['by']['name'])} (project PM, not the owner)" if a and a.get("by") else ""
+            ans_str = f" (answered: {_data(a['label'])}{by})" if a else ""
             lines.append(f"  - {it['id']} [{it['kind']}] {_data(it['title'])}{ans_str}")
     else:
         lines.append("  (none)")

@@ -119,6 +119,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `access.team` | Cloudflare Access team domain (e.g. `https://<team>.cloudflareaccess.com`) | Unset (no Cloudflare Access configured; fail-closed on tunnelled requests carrying `Cf-Ray` or `Cf-Connecting-Ip`, local requests allowed) |
 | `access.aud` | Cloudflare Access Application Audience (AUD) tag | Unset |
 | `access.machine_aud` | AUD tag of the Access app that covers only `/api/machines` (service tokens, see "Office: more machines") | Unset (machine pushes through the tunnel are refused, unless the service token is on the dashboard app itself) |
+| `team.people` | The people who may log in and what each may do, one entry per person (see "Team and roles") | Unset (one owner: whoever passes the login) |
 | `office.public_frame_ancestors` | List of origins allowed in `frame-ancestors` CSP header for the public office server | Unset (`'self'` only) |
 | `runner.backend` | How the factory launches, reads and messages agent sessions (`factory/runner.py`): `t3` (T3 threads) or `claude` (headless `claude -p` sessions); an unknown name is an error | `t3` |
 | `runner.claude.bin` | Executable name or path for the `claude` runner backend | `claude` |
@@ -167,6 +168,29 @@ factory config set kit.bases --as-json '["<branch>", "develop"]'
 ```
 
 Values are stored as strings; pass `--as-json` for lists and numbers. Upgrading from a version without `config.json`: set `access.*` and `kit.*` right after checking out the new version, or every tunnelled request is refused and the DS kit project shows empty (the build warns and `factory doctor` fails until `kit.repo` is set).
+
+### Team and roles
+
+With no `team.people`, anyone who passes Cloudflare Access gets owner rights, as before. Configure it to give other people a login without them. The owner goes in the first write: a config without a valid owner is refused. Once there is a team, no config command (`config undo` included) empties or removes it, because every login would be the owner again. To keep the dashboard to one person, list only the owner.
+
+```bash
+factory config set team.people --as-json '{
+  "olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"},
+  "sam": {"name": "Sam", "email": "sam@example.com", "projects": {"checkout": "pm", "portal": "viewer"}}}'
+factory doctor   # the "team" line names broken entries and unknown project ids
+```
+
+| Who | Dashboard writes |
+|---|---|
+| Owner (`"role": "owner"`) | Everything |
+| PM of a project (`"pm"`, one per project) | Answers inbox items on that project that were filed with `factory ask --for-pm` (a choice the agent already applied, or a scope, date or unblock question), and never replaces the owner's answer. The saved answer, the agent's message and the decision log name the PM |
+| Reviewer, viewer, a member with no project role | None |
+| A login that is not listed | None |
+| Uptime monitor's service token | `POST /api/alerts` and the machine push |
+
+Only the owner decides on money, production, merges and customer email: an urgent item cannot be filed with `--for-pm`, nothing the factory files by itself is, and the agent that marks any other item answers for keeping those four out of it. Roles limit writes only. Whoever passes the Access login still reads the whole dashboard.
+
+The server identifies the caller by the `email` claim of the Cloudflare Access JWT in `Cf-Access-Jwt-Assertion`, after checking its signature, issuer and audience. It reads no other identity header. A request from this machine with `?k=` is the owner, so the CLI, agents, cron jobs and a broken team config are unaffected. Every POST route is listed in `RULES` (`factory/team.py`), and a route without a rule is refused for everyone.
 
 ## Commands
 
@@ -486,7 +510,7 @@ factory key rotate                      # replaces .key with a new random key (m
 
 `GET /api/control` returns the live `pm.control_view()` snapshot. `POST /api/control` drives Agents > Control under the same gate and same-origin/JSON checks (`stop` `{thread}`, `relaunch` `{thread, account, family?, private?}`, `message` `{thread, text}`, `pause-autopilot` / `resume-autopilot` `{project}`, `pause-all` / `resume-all`, `queue-skip` `{target, skipped?}`, `queue-move` `{target, to}`, `fill-now` `{dry?}`; the PM's `auto` stays on `/api/pm`): returns 200 on success, 400 on validation or quota/unverified account refusal, 404 when a project is not on autopilot, and 409 `{error, fix}` when `assign.dispatcher` is offline.
 
-`GET /protos/<id>/v<n>.html` serves a prototype with `Content-Security-Policy: sandbox allow-scripts`; the page links it with `?t=`, a token that opens only that file, so the prototype's scripts never see the `?k=` key. The token derives from the key: after `factory key rotate`, run `factory build` or the links answer 401 until the next build. A `POST /api/answers` on an item an agent already closed answers 409 `{"error": "already handled", ...}` and the page shows the "Already handled" notice (see "The inbox on the page"), then removes the item. A POST must be `application/json` and, from a browser, same-origin (no cross-site forms or scripts). Requests that arrive through the Cloudflare tunnel (they carry `Cf-Ray` or `Cf-Connecting-Ip`) need a valid Cloudflare Access JWT (`factory/access_jwt.py`, team and AUD from `access.*` config; it fails closed, also when unconfigured), and that login is enough. Requests from this machine need `?k=`. The cron schedule and the public hostname are in "Running live" below.
+`GET /protos/<id>/v<n>.html` serves a prototype with `Content-Security-Policy: sandbox allow-scripts`; the page links it with `?t=`, a token that opens only that file, so the prototype's scripts never see the `?k=` key. The token derives from the key: after `factory key rotate`, run `factory build` or the links answer 401 until the next build. A `POST /api/answers` on an item an agent already closed answers 409 `{"error": "already handled", ...}` and the page shows the "Already handled" notice (see "The inbox on the page"), then removes the item. A POST must be `application/json` and, from a browser, same-origin (no cross-site forms or scripts). Requests that arrive through the Cloudflare tunnel (they carry `Cf-Ray` or `Cf-Connecting-Ip`) need a valid Cloudflare Access JWT (`factory/access_jwt.py`, team and AUD from `access.*` config; it fails closed, also when unconfigured), and that login is enough to read. What it may write depends on the role (see "Team and roles"). Requests from this machine need `?k=`. The cron schedule and the public hostname are in "Running live" below.
 
 ### Uptime alerts and status page
 
@@ -963,8 +987,8 @@ It reads the sources, applies the rules and each product's autonomy, and files a
 
 The page checks `GET /api/inbox/open` every 30 seconds. An item an agent has closed (`factory resolve`) disappears from every list (home, project drawer, All) within that interval, and the counts follow, with no page reload.
 
-- **Typing an answer.** Closed items still disappear while the owner types in another item; the open answer keeps its text, chosen option and cursor. If the item being typed in is the one that closed, it stays on screen with the notice "Already handled by the agent (closed at HH:MM UTC). Your draft is kept; saving will not change anything." ("your answer was applied at HH:MM UTC" when the agent applied an earlier answer). If the Cloudflare login expires while typing, the page shows "Signed out" and keeps the draft so it can be copied before reloading.
-- **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (your answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
+- **Typing an answer.** Closed items still disappear while the owner types in another item; the open answer keeps its text, chosen option and cursor. If the item being typed in is the one that closed, it stays on screen with the notice "Already handled by the agent (closed at HH:MM UTC). Your draft is kept; saving will not change anything." ("the answer was applied at HH:MM UTC" when the agent applied an earlier answer). If the Cloudflare login expires while typing, the page shows "Signed out" and keeps the draft so it can be copied before reloading.
+- **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (the answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
 - **Full reload.** The page reloads itself only when nothing is being typed (no answer draft, no message draft, no 409 notice showing).
 
 ## Tests

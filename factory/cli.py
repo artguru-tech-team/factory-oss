@@ -775,6 +775,8 @@ def ask(a):
         raise FactoryError(f"--reco {a.reco!r} is not an option key")
     if a.kind == "applied" and not a.reco:
         raise FactoryError("an applied item needs --reco (the option the agent applied)")
+    if a.for_pm and a.kind == "urgent":
+        raise FactoryError("an urgent item is a gate: it is the owner's, never --for-pm")
     thread, warning = a.thread, None
     try:
         thread = t3.whoami(store.products(), store.projects(), a.thread).get("thread")
@@ -784,7 +786,8 @@ def ask(a):
         warning = f"cannot record T3 thread: {e}"
     item = store.add_ask_item(a.project, a.kind, a.title,
                               a.short or {"urgent": "Decision", "applied": "Applied by default", "action": "Action for you"}[a.kind],
-                              a.context or "", opts, a.reco, a.why or "", a.sender, thread)
+                              a.context or "", opts, a.reco, a.why or "", a.sender, thread,
+                              extra={"for_pm": True} if a.for_pm else None)
     out_text = item["id"]
     if warning:
         out_text += f"\nwarning: {warning}"
@@ -815,7 +818,8 @@ def answered(since=None, ids=None, sender=None):
         if a and (not since or when(a["at"]) > since):
             label = next((t for k, t in it["options"] if k == a["choice"]), a["choice"])
             out.append({"id": it["id"], "project": it["project"], "title": it["title"], "choice": a["choice"],
-                        "choiceLabel": label, "note": a.get("note", ""), "at": a["at"], "from": it.get("from")})
+                        "choiceLabel": label, "note": a.get("note", ""), "at": a["at"], "from": it.get("from"),
+                        **({"by": a["by"]} if a.get("by") else {})})
     return sorted(out, key=lambda x: x["at"])
 
 
@@ -838,7 +842,8 @@ def answers(a):
         if out or time.time() >= deadline:
             break
         time.sleep(min(2, max(0.1, deadline - time.time())))
-    text = "\n".join(f"{x['id']}\t{x['choice']}\t{x['choiceLabel']}\t{x['note']}" for x in out) or "no answers"
+    text = "\n".join(f"{x['id']}\t{x['choice']}\t{x['choiceLabel']}\t{x['note']}"
+                     + (f"\tby {x['by']['name']} (project PM, not the owner)" if x.get("by") else "") for x in out) or "no answers"
     return out, text
 
 
@@ -3739,6 +3744,8 @@ def parser():
     p.add_argument("--why")
     p.add_argument("--from", dest="sender")
     p.add_argument("--thread", help="override T3 thread id")
+    p.add_argument("--for-pm", action="store_true",
+                   help="the project's PM may answer it too (scope, dates, unblocking); never for money, production, a merge or a customer email")
     p = cmd(sub, "answers", answers, "print answered, unresolved items")
     p.add_argument("--since")
     p.add_argument("--wait", type=float, help="seconds to wait for an answer")

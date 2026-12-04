@@ -10,7 +10,7 @@ import threading
 from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 
-from . import config, ds_kit, store
+from . import config, ds_kit, store, team
 from .store import FactoryError
 
 # ---------- commands ----------
@@ -434,12 +434,23 @@ def doctor_checks():
             raise FactoryError("access.machine_aud must be the machines app AUD tag: not empty, no spaces around it, not access.aud")
         return team + " (+ machines app)"
 
+    def team_config():
+        people, problems = team.parse(config.get("team"))
+        known = {p["id"] for p in store.projects()}
+        problems += [f"team.people.{p['id']}.projects.{k} is not a project" for p in people or [] for k in p["projects"] if k not in known]
+        if problems:
+            raise FactoryError("; ".join(problems))
+        if people is None:
+            return "no people configured: whoever passes the login is the owner"
+        return f"{len(people)} people, {sum(p['role'] == 'owner' for p in people)} owner(s)"
+
     def board_labels():
         from . import board
         missing = board.missing_labels_for_products()
         return "; ".join(missing) if missing else "all labels present"
 
     check("access", access)
+    check("team", team_config)
     check("board labels", board_labels)
     if any(p.get("source") == "ds-kit" for p in store.projects()):
         def kit():
