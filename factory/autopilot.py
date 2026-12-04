@@ -686,12 +686,13 @@ def _proto_hold(pid):
 def _queue(action, entry, pid, nudges, forced=False):
     if action == "nudge":
         from . import effort
-        workers = effort.project_workers(pid) or entry.get("workers", 1)
+        hold = _proto_hold(pid)
+        workers = 1 if hold else effort.project_workers(pid) or entry.get("workers", 1)
         rev = effort.project_reviewer(pid)
         rev_name = rev.get("name") if rev else None
         held = pending(entry)
         text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
-        text = _proto_hold(pid) + text
+        text = hold + text
         for h in held:
             h["nudge"] = text  # kept until settle() sees how the nudge ended
         nudges.append((entry["thread"], text, forced, pid))

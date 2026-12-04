@@ -161,11 +161,12 @@ class AutopilotRunTest(Base):
                                          "versions": [{"v": 1, "status": status}]}])
             with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
                  mock.patch("factory.store.find_project", return_value=ds), \
+                 mock.patch("factory.effort.project_workers", return_value=3), \
                  mock.patch("factory.relay.enqueue_message") as me, mock.patch("factory.relay.trigger_delivery_async"):
                 autopilot.run(now=NOW + timedelta(hours=4 * k))
             texts.append(me.call_args[0][1])
         plain = autopilot.nudge_text("build the thing", "ds")
-        self.assertEqual(texts[1], plain)
+        self.assertEqual(texts[1], autopilot.nudge_text("build the thing", "ds", workers=3))
         self.assertTrue(texts[0].startswith("Project ds may not build yet. Its prototype acme-panel v1 was sent back"), texts[0])
         self.assertTrue(texts[0].endswith(plain))
 

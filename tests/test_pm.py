@@ -4504,7 +4504,9 @@ class Fill(Base):
         items("Merge #12")
         self.assertIsNone(self.reason())
         items("Validate the welcome step prototype")
-        store.write("answers.json", {"a1": {"choice": "a", "note": "", "at": self.ago(1)}})  # not resolved: its agent may be gone
+        store.write("answers.json", {"a1": {"choice": "a", "note": "", "at": self.ago(1)}})  # its agent applies it
+        self.assertEqual(self.reason()["itemId"], "a1")
+        store.write("answers.json", {"a1": {"choice": "a", "note": "", "at": self.ago(pm.NUDGE_DAYS)}})  # not resolved: its agent may be gone
         self.assertEqual(len(pm.fill(self.T)["sent"]), 1)
 
     def handed(self, thread="t-proto", days=1, status="sent-back"):
