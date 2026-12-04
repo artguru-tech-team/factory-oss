@@ -4406,7 +4406,18 @@ class Fill(Base):
         self.assertEqual((pm.fill(self.T)["sent"], self.reason()["kind"]), ([], "proto_thread"))
         brief = pm._agent_brief("drift", "bare", self.T)[1]
         self.assertIn("Open no build PR before a version is validated", brief)
+        self.assertNotIn("open the PRs", brief)
+        row = {"title": "Bare", "note": "", "stageName": "Build", "days": 12, "limit": 10, "project": "bare"}
+        with mock.patch.object(pm, "_stuck_row", return_value=row):
+            brief = pm._agent_brief("unstick", "bare", self.T)[1]
+            self.assertIn("Open no build PR before a version is validated", brief)
+            self.assertNotIn("continue the build", brief)
+            self.handed(status="validated")
+            self.assertIn("continue the build", pm._agent_brief("unstick", "bare", self.T)[1])
         self.handed(days=4)
+        self.project("bare", [phase("Design", 0, 0)])  # a plan with no unit yet is not a finished one
+        self.assertEqual(pm._slot_status(self.T, pm.state(), pm.auto_policy(), set(), store.projects())["bare"], ("prototype", None))
+        self.project("bare", [phase("One", 0, 4, due="2026-01-01")])
         store.write("inbox.json", {"items": [{"id": "a1", "project": "bare", "title": "Pick a layout", "kind": "action"}], "resolved": [], "seq": 1})
         self.assertEqual(self.reason()["itemId"], "a1")
         store.write("inbox.json", {"items": [], "resolved": [], "seq": 1})

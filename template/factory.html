@@ -6861,14 +6861,14 @@ function viewControl(){
       ${measuredLbl("pm.fill order")}
       <span class="right">Now lane → effort level → oldest touch</span>
     </div>
-    <p class="fog" style="margin:0 0 10px;font-size:12.5px">Reorder or skip what <b>Fill now</b> sends into free slots. Projects with no plan queue a prototype agent instead of a next unit.</p>
+    <p class="fog" style="margin:0 0 10px;font-size:12.5px">Reorder or skip what <b>Fill now</b> sends into free slots. A project with no plan, or with a sent-back prototype and nothing built, queues a prototype agent instead of a next unit.</p>
     <div class="ctrl-q-list">
       ${queue.length?queue.map((q,idx)=>{
         const qKey=q.key||q.target||q.project;
         return `<div class="ctrl-q-row ${q.skipped?"skipped":""}" data-ctrl-q="${esc(qKey)}">
           <div class="ctrl-q-idx" ${Tf("Queue priority position for pm.fill.")}>${q.skipped?"—":"#"+(idx+1)}</div>
           <div class="ctrl-q-proj">
-            <div class="nm" ${Tf("Queued project and dispatch kind.")}>${esc(q.project)} ${q.kind==="prototype"?`<span class="badge ctrl-proto">prototype · no plan</span>`:`<span class="badge ctrl-unit">next unit</span>`}</div>
+            <div class="nm" ${Tf("Queued project and dispatch kind.")}>${esc(q.project)} ${q.kind==="prototype"?`<span class="badge ctrl-proto">prototype</span>`:`<span class="badge ctrl-unit">next unit</span>`}</div>
             <div class="sub" ${Tf("Repository, roadmap rank, effort level, and progress.")}>${q.repo?esc(q.repo)+" · ":""}${esc(q.why||"")}</div>
           </div>
           <div class="ctrl-q-brief">
