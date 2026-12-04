@@ -590,7 +590,7 @@ class ServerTest(unittest.TestCase):
         # GET is the same block, fresh, behind the same key
         self.assertEqual(self.req("/api/levels")[0], 403)
         code, out = self.req("/api/levels" + k)
-        self.assertEqual((code, len(json.loads(out)["actions"])), (200, 18))
+        self.assertEqual((code, len(json.loads(out)["actions"])), (200, 20))
 
         # global set, product override, reset; the answer is the fresh levels block
         code, out = self.req("/api/levels" + k, body)

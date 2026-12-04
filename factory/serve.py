@@ -1889,9 +1889,14 @@ def save_pm(patch):
         if not isinstance(undo, bool):
             return 400, {"error": "undo must be true or false"}
         try:
-            return 200, {"ok": True, **pm.unstick(fid, undo)}
+            r = pm.unstick(fid, undo, by="owner")
+        except pm.DispatcherOffline as e:
+            return 409, {"error": str(e), "fix": assign.FIX}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
+        if r.get("thread"):
+            relay.trigger_delivery_async()
+        return 200, {"ok": True, **r}
     if action == "restart-agent":
         try:
             r = pm.restart_agent()
@@ -1944,7 +1949,7 @@ def save_pm(patch):
             return 409, {"error": str(e), "fix": assign.FIX}
         except store.FactoryError as e:
             return 400, {"error": str(e)}
-        if kind not in ("keep", "close", "built"):  # those three undid nothing a dispatcher delivered
+        if kind not in pm.CHEAP_KINDS:  # those undid nothing a dispatcher delivers
             relay.trigger_delivery_async()
         return 200, {"ok": True, **r}
     if action == "redate":

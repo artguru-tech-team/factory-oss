@@ -129,12 +129,12 @@ def _prune_empty(cfg, parts):
 
 def _apply_change(key, parts, val, hist, cfg=None, by="set", loosen=False):
     """Apply one config write and append a bounded history entry; caller holds store.lock() and passes validated hist.
-    A write under `levels` that makes any action level looser, or under `budget.accounts` that raises or removes any
+    A write under `levels` that makes any action level looser, or under `budget` that raises or removes any product or
     account cap, is refused unless loosen (the owner's page): the CLI, which agents run too, and an undo only tighten."""
     if cfg is None:
         cfg = load()
     need_levels = parts[0] == "levels"
-    need_budget = parts == ["budget"] or parts[:2] == ["budget", "accounts"]
+    need_budget = parts[0] == "budget"
     before = copy.deepcopy(cfg) if not loosen and (need_levels or need_budget) else None
     old_raw = _get_in(cfg, parts, _MISSING)
     old_set = old_raw is not _MISSING

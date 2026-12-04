@@ -1051,6 +1051,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-memo{background:var(--carbon);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:6px}
 .pm-memo ol{margin:8px 0 0;padding-left:20px}.pm-memo li{margin-bottom:10px}.pm-memo li .pm-acts{margin-top:6px}
 .pm-memo .t,.pm-sig .t{font-weight:500;color:var(--paper)}.pm-memo .e{color:var(--fog);font-size:12px;margin-top:2px}
+.pm-gline{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;align-items:center;padding:7px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
 .pm-memo.flat{background:none;border:0;padding:0;margin:0}.pm-memo ol.pm-gates{list-style:none;padding:0;margin:0}
 .pm-gate{background:var(--carbon);border:1px solid var(--line);border-left:3px solid var(--lime);border-radius:12px;padding:14px 16px;margin-bottom:10px}
 .pm-kind{font:600 10px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:var(--lime);margin-bottom:4px}
@@ -1147,7 +1148,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-grid-drawer h4{margin:0 0 6px;color:var(--paper);font-weight:510;font-size:14px}
 .pm-grid-drawer p{margin:0;font-size:13px;color:var(--fog);line-height:1.45}
 @media(max-width:860px){
-  .pm-grid .opt{display:none}
+  .pm-grid .wide-col{display:none}
   .pm-grid th,.pm-grid td button,.pm-grid td:first-child{padding:10px 6px}
   .pm-grid th{white-space:normal}
 }
@@ -3900,13 +3901,13 @@ function viewTokens(prod,sec="by-day"){
       const capStr=hasCap?fmtCost(b.monthlyUsd):"No limit";
       const pctStr=pct!=null?`${Math.round(pct)}%`:"";
       const tagLabel=status==="cap"?"100% cap reached":status==="warn"?"80%+ warning":status==="ok"?"Within budget":"No limit";
-      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with factory budget set.")
+      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with Change on Usage > Spend.")
         :status==="warn"?"At or above 80% of monthly budget: warning issued."
         :status==="ok"?"Under 80% of monthly budget."
         :"No monthly budget set (no dispatch limit).";
       const nameTip=isAcct?` ${Tf(`Worker account id: ${idVal}`)}`:"";
       const mtdTip=isAcct?"Estimated month-to-date USD spend for this worker account.":"Estimated month-to-date USD spend for this product.";
-      const capTip=hasCap?(isAcct?"Configured monthly spend budget in USD for this worker account.":"Configured monthly spend budget in USD."):(isAcct?"No monthly budget configured (set via factory budget set --account).":"No monthly budget configured (set via factory budget set).");
+      const capTip=hasCap?(isAcct?"Configured monthly spend budget in USD for this worker account.":"Configured monthly spend budget in USD."):(isAcct?"No monthly budget configured (set a first one with factory budget set --account).":"No monthly budget configured (set a first one with factory budget set).");
       const barTip=hasCap?`${b.name||idVal}: ${mtdStr} of ${capStr} (${pctStr}) in ${b.month||month}.`:`${b.name||idVal}: ${mtdStr} spent month-to-date with no monthly cap.`;
       const isEditing=Boolean(BGT.editing&&BGT.editing.kind===kind&&BGT.editing.id===idVal);
       return `<div class="budget-row ${esc(status)}" ${attr} data-budget-status="${esc(status)}">
@@ -9546,12 +9547,15 @@ function pmUndo(id){
 function pmCloseAll(){
   pmOpen().filter(f=>f.group==="finished").reduce((p,f)=>p.then(()=>pmDo(f.id,f.actions.findIndex(a=>a.action==="close"))),Promise.resolve());
 }
-function pmRow(f){
+function pmFindingActs(f,main=(f.actions[0]||{}).action){
   const h=pmHandled[f.id],busy=pmBusy.has(f.id);
-  const acts=h?`<span class="pm-done">✓ ${esc(h.msg)}</span>${h.undo?`<button class="btn" type="button" data-pm-undo="${esc(f.id)}" ${busy?"disabled":""}>Undo</button>`:""}`
+  return h?`<span class="pm-done">✓ ${esc(h.msg)}</span>${h.undo?`<button class="btn" type="button" data-pm-undo="${esc(f.id)}" ${busy?"disabled":""}>Undo</button>`:""}`
     :f.actions.map((a,i)=>a.action==="open-proto"
       ?`<button class="btn" type="button" data-pm-proto="${esc(a.proto)}" data-v="${a.v}" ${T("Open the prototype drawer.")}>${esc(a.label)}</button>`
-      :`<button class="btn${i===0?" primary":""}" type="button" data-pm-act="${esc(f.id)}" data-i="${i}" ${busy||a.disabled?"disabled":""} ${a.disabled?T(a.disabled):T(`Apply PM sweep action: ${a.label}.`)}>${esc(a.label)}</button>`).join("");
+      :`<button class="btn${a.action===main?" primary":""}" type="button" data-pm-act="${esc(f.id)}" data-i="${i}" ${busy||a.disabled?"disabled":""} ${a.disabled?T(a.disabled):T(`Apply PM sweep action: ${a.label}.`)}>${esc(a.label)}</button>`).join("");
+}
+function pmRow(f){
+  const h=pmHandled[f.id],acts=pmFindingActs(f);
   return `<div class="pm-row${h?" gone":""}"><div class="main"><div class="t">${esc(f.title)}</div><div class="e" ${Tf("Measured evidence behind this PM sweep finding.")}>${f.project?`<span class="pm-tag">${esc(f.project)}</span>`:""}${esc(f.evidence)}</div></div><div class="pm-acts">${acts}${h?"":pmAgentBtn(f.agent)}</div>${h?"":pmAgentPanel(f.agent)}</div>`;
 }
 /* phase 5: Send agent. A button asks the dispatcher session to launch an agent; the first click only previews the
@@ -9645,7 +9649,7 @@ function pmPatchLocal(body,r){
     if(body.cap!==undefined&&body.cap!==null)d.auto.cap=+body.cap;
   }
   if(a==="redate"){
-    d.decisions=(d.decisions||[]).filter(x=>x.kind!=="late");
+    d.decisions=(d.decisions||[]).filter(x=>x.kind!=="late"&&!(x.kind==="stalled"&&x.group==="late"));
     d.findings=(d.findings||[]).filter(x=>x.group!=="late");
   }
   if(a==="verdict"||a==="unverdict"){
@@ -9682,7 +9686,7 @@ function pmPatchLocal(body,r){
       if(body.undo)delete f.nudged;
       else{
         f.nudged=(r&&r.nudged)||new Date().toISOString();
-        if(d.stats)d.stats.inbox=(d.stats.inbox||0)+1;
+        if(r&&r.item){f.asked=r.item;delete f.agent;if(d.stats)d.stats.inbox=(d.stats.inbox||0)+1}
       }
     }
   }
@@ -9766,18 +9770,21 @@ function pmDecActs(x){
   if(x.kind==="reorder")return pmActs("prioall:"+x.product,[["Approve the new order",`data-pm-prioall="${esc(x.product)}"`]])+A("Keep the order")+later+see;
   if(x.kind==="signal")return pmActs("sig:"+x.signal,pmSigBtns(x.signal))+later+see;
   if(x.kind==="late")return `<button class="btn primary" type="button" data-pm-redate>Re-date all</button>`+later+see;
+  if(x.kind==="stalled"){const f=pmRows().find(r=>r.id===x.finding);return (f?pmFindingActs(f,"snooze"):"")+later+see}
   if(x.group==="finished")return (pmOpen().some(f=>f.group==="finished")?`<button class="btn primary" type="button" data-pm-closeall>Close all</button>`:`<span class="pm-done">✓ Closed</span>`)+later+see;
   return later+see;
 }
 /* phase 6b: Today follows prototype v7. Gates first, then what the PM did alone (with Undo), what it held back, the numbers,
    the sources it reads and the rules it may act on. The talk box above the tabs messages the PM agent thread. */
-const PM_KIND={source:"Money · source broken",launch:"Production · launch",comms:"Customer email",reorder:"Priority",rel:"Shipping",rm:"Roadmaps",late:"Dates",sweep:"Projects",signal:"Customer ask"};
-const PM_PAST={keep:[/^Keep /,"Marked Keep: "],fix:[/^Fix /,"Sent an agent to fix "],unstick:[/^Unstick /,"Sent an agent to unstick "],prototype:[/^Prototype for:/,"Sent an agent to prototype for:"],roadmap:[/^Draft a roadmap/,"Sent an agent to draft a roadmap"],unit:[/^Next unit on /,"Sent an agent on the next unit of "]};
-const PM_IC={keep:["mark","K"],fix:["fix","F"],unstick:["agent","A"],prototype:["agent","A"],roadmap:["agent","A"],unit:["agent","A"]};
-const PM_DID_TAB={keep:"after",unstick:"life",prototype:"sig",roadmap:"rm"};
-const PM_RULES=[["keep","Mark a launch Keep","At day 7, when every check is green (no new errors, no support tickets, comms sent)."],
+const PM_KIND={source:"Money · source broken",launch:"Production · launch",comms:"Customer email",reorder:"Priority",rel:"Shipping",rm:"Roadmaps",stalled:"Nothing moved · your call",late:"Dates",sweep:"Projects",signal:"Customer ask"};
+const PM_PAST={nudge:[/^Nudge /,"Nudged "],redate:[/^Re-date /,"Re-dated "],keep:[/^Keep /,"Marked Keep: "],fix:[/^Fix /,"Sent an agent to fix "],unstick:[/^Unstick /,"Sent an agent to unstick "],prototype:[/^Prototype for:/,"Sent an agent to prototype for:"],roadmap:[/^Draft a roadmap/,"Sent an agent to draft a roadmap"],unit:[/^Next unit on /,"Sent an agent on the next unit of "]};
+const PM_IC={nudge:["agent","N"],redate:["mark","D"],keep:["mark","K"],fix:["fix","F"],unstick:["agent","A"],prototype:["agent","A"],roadmap:["agent","A"],unit:["agent","A"]};
+const PM_DID_TAB={nudge:"sweep",redate:"sweep",keep:"after",unstick:"life",prototype:"sig",roadmap:"rm"};
+const PM_RULES=[["nudge","Nudge a quiet project","Only one with an agent session. If nothing moves in 3 days, it asks you instead. A nudge that never arrives is sent once more."],
+ ["redate","Re-date a late phase","From the phase's own pace. Late again with no unit merged since, it asks you instead."],
+ ["keep","Mark a launch Keep","At day 7, when every check is green (no new errors, no support tickets, comms sent)."],
  ["fix","Send an agent to fix a broken source","A source that fails 2 days in a row, unless the error is about money. The agent opens a PR and the merge stays yours."],
- ["unstick","Send an agent to a stuck feature","The agent does the next step or files one question for you. It never merges."],
+ ["unstick","Send an agent to a stuck feature","One agent per stage: it does the next step or files one question for you, and never merges. Still stuck after 3 days, it is your call."],
  ["prototype","Prototype a support ask","Only when 3 or more tickets ask for it and no roadmap row covers it. The prototype waits for your validation."],
  ["roadmap","Draft a roadmap","For a product with no roadmap. The drafted rows wait for you on the Roadmaps tab."]];
 const PM_LOCKED=[["Roll back a release","This changes production."],["Change the Now priority","Your call. The PM proposes the change and says why."],["Spend money (credits, plans)","Your call."],["Send a customer email","Your call."]];
@@ -9790,21 +9797,27 @@ const pmFirst=t=>{  // v7 bolds the action phrase of the recommendation: the tex
 const pmAns=(d,x)=>{const a=(d.answers||{})[x.key];return a&&a.title===x.title?a:null};  // a different proposal under the same key is open again
 const pmOpenNeeds=d=>d.decisions.filter(x=>PM_NEEDS.includes(x.kind)&&!pmAns(d,x)).length;
 function pmGate(x,d){
-  const ans=pmAns(d,x),head=`<div class="pm-kind">${esc(PM_KIND[x.kind]||x.kind)}</div><div class="t" ${Tf("Decision gate flagged by the PM sweep.")}>${esc(x.title)}</div>`;
+  const ans=pmAns(d,x),head=`<div class="pm-kind">${esc(x.noAgent?"Your note":PM_KIND[x.kind]||x.kind)}</div><div class="t" ${Tf("Decision gate flagged by the PM sweep.")}>${esc(x.title)}</div>`;
   if(ans)return `<li class="pm-gate answered">${head}<div class="pm-done" style="margin-top:6px">You answered: ${esc(ans.choice)}. ${ans.told?"The PM takes it from here.":"Noted for today."}</div><div class="pm-acts" style="margin-top:8px"><button class="btn" type="button" data-pm-unanswer="${esc(x.key)}">Change my answer</button></div></li>`;
   return `<li class="pm-gate">${head}
     <dl class="pm-dl"><dt>What happened</dt><dd ${Tf("Measured condition triggering this gate.")}>${esc(x.what)}</dd><dt>Why it matters</dt><dd ${Tf("Impact of waiting on this decision.")}>${esc(x.why)}</dd><dt>I recommend</dt><dd class="pm-reco" ${Tf("Suggested action and estimated time/impact.")}>${pmFirst(x.reco)}</dd></dl>
-    <div class="pm-acts">${pmDecActs(x)}</div></li>`;
+    ${(x.kind==="stalled"||x.kind==="sweep")&&x.rows?x.rows.map(r=>pmGateRow(r,x.kind==="stalled")).join(""):""}<div class="pm-acts">${pmDecActs(x)}</div></li>`;
+}
+// one line of a grouped quiet or stalled card; a stalled line carries its finding's buttons
+function pmGateRow(r,stalled){
+  const f=stalled?pmRows().find(x=>x.id===r.id):null;
+  const acts=f?pmFindingActs(f,"snooze"):stalled&&r.tab==="life"?`<button class="btn" type="button" data-pm-tab="life">See lifecycle</button>`:"";
+  return `<div class="pm-gline"><div><b>${esc(r.title)}</b> <span class="ash" ${Tf("Why this line waits for you.")}>${esc(r.note)}</span></div>${acts?`<div class="pm-acts">${acts}</div>`:""}</div>`;
 }
 function pmDidRow(e){
   const ic=PM_IC[e.kind]||["agent","A"],busy=pmBusy.has("did:"+e.kind+":"+e.target),tab=PM_DID_TAB[e.kind],u=!!e.undone;
-  const see=tab?`<button class="btn" type="button" data-pm-tab="${tab}">See ${{after:"launch",life:"lifecycle",sig:"signals",rm:"roadmaps"}[tab]}</button>`:"";
-  const state=u?"Undone.":e.kind==="keep"?"Now: the launch is marked Keep.":`Now: the agent was sent${e.thread?`. Thread: ${esc(e.thread)}`:""}.`;
+  const see=tab?`<button class="btn" type="button" data-pm-tab="${tab}">See ${{after:"launch",life:"lifecycle",sig:"signals",rm:"roadmaps",sweep:"projects"}[tab]}</button>`:"";
+  const state=u?"Undone.":e.kind==="nudge"?"The nudge was queued for the project's agent session.":e.kind==="redate"?`Now: due ${esc(e.due)} (was ${esc(e.was)}).`:e.kind==="keep"?"Now: the launch is marked Keep.":`Now: the agent was sent${e.thread?`. Thread: ${esc(e.thread)}`:""}.`;
   const acts=u?"":see+`<button class="btn" type="button" data-pm-did-undo="${esc(e.kind)}" data-t="${esc(e.target)}" ${busy?"disabled":""}>Undo</button>`;
   return `<div class="pm-li${u?" undone":""}" data-pm-did="${esc(e.kind)}"><div class="pm-ic ${ic[0]}" ${Tf("Autonomous PM action category.")}>${ic[1]}</div><div class="m"><div class="t">${esc(pmPast(e))}</div><div class="w" ${Tf("Reason the PM chose this action.")}>Why: ${esc(e.why)}</div>${state?`<div class="st">${state}</div>`:""}</div><div class="pm-acts">${acts}</div></div>`;
 }
 function pmHeldRow(e){
-  const agent=e.kind!=="keep",off=DATA.pm.dispatcher==="offline",busy=pmBusy.has("now:"+e.kind+":"+e.target);
+  const agent=!["close","built","nudge","redate","keep"].includes(e.kind),off=DATA.pm.dispatcher==="offline",busy=pmBusy.has("now:"+e.kind+":"+e.target);
   return `<div class="pm-li held"><div class="pm-ic">…</div><div class="m"><div class="t">${esc(e.title)}</div><div class="w" ${Tf("Reason this action was held back.")}>${esc(e.why)}</div></div>
     <div class="pm-acts">${agent?`<button class="btn" type="button" data-pm-now="${esc(e.kind)}" data-t="${esc(e.target)}" data-why="${esc(e.why)}" ${off||busy?"disabled":""}>Start it now</button>`:""}</div></div>`;
 }
@@ -9830,7 +9843,7 @@ function pmRules(d){
      <select data-pm-cap aria-label="Agents per day" ${pmBusy.has("rule:cap")?"disabled":""} style="background:var(--obsidian);color:var(--bone);border:1px solid var(--line);border-radius:6px;padding:4px">${Array.from({length:31},(_,i)=>`<option${i===a.cap?" selected":""}>${i}</option>`).join("")}</select></div>`;
 }
 const pmN=(n,w)=>`${n||0} ${w}${n===1?"":"s"}`;
-const PM_NEEDS=["source","launch","comms","reorder"];  // production, money, customer emails and the Now priority: the rest can wait
+const PM_NEEDS=["source","launch","comms","reorder","stalled"];  // production, money, customer emails, the Now priority and a chore that moved nothing: the rest can wait
 let pmGridCell=null;
 function pmStageGrid(d){
   const g=d.stageGrid||{stages:[],rows:[],cells:{}};
@@ -9839,7 +9852,7 @@ function pmStageGrid(d){
     const tds=stages.map(([k],i)=>{
       const key=name+":"+k,c=(v||{})[k]||0;
       const cls=!c?"z":((hot||{})[k]||"");
-      return `<td class="${i<2?"opt":""}"><button type="button" class="${cls}" data-pm-cell="${esc(key)}" aria-pressed="${pmGridCell===key}" ${c?T(`${c} item${c===1?"":"s"} in ${name} (${stages[i][1]}). Click to see details.`):`disabled ${T("No items in this stage.")}`}>${c?c:"–"}</button></td>`;
+      return `<td class="${i<2?"wide-col":""}"><button type="button" class="${cls}" data-pm-cell="${esc(key)}" aria-pressed="${pmGridCell===key}" ${c?T(`${c} item${c===1?"":"s"} in ${name} (${stages[i][1]}). Click to see details.`):`disabled ${T("No items in this stage.")}`}>${c?c:"–"}</button></td>`;
     }).join("");
     return `<tr><td>${esc(name)}</td>${tds}</tr>`;
   }).join("");
@@ -9847,7 +9860,7 @@ function pmStageGrid(d){
   const dr=info
     ?`<div class="pm-grid-drawer"><h4>${esc(info[0])}</h4><p>${esc(info[1])}</p></div>`
     :`<div class="pm-grid-drawer"><p>Pick a number to see what is behind it.</p></div>`;
-  return `<div class="pm-grid-wrap"><table class="pm-grid"><thead><tr><th>Product</th>${stages.map(([k,l],i)=>`<th class="${i<2?"opt":""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>${rows||'<tr><td colspan="7" class="pm-none">No active products</td></tr>'}</tbody></table>
+  return `<div class="pm-grid-wrap"><table class="pm-grid"><thead><tr><th>Product</th>${stages.map(([k,l],i)=>`<th class="${i<2?"wide-col":""}">${esc(l)}</th>`).join("")}</tr></thead><tbody>${rows||'<tr><td colspan="7" class="pm-none">No active products</td></tr>'}</tbody></table>
   <div class="pm-grid-legend"><span><i style="background:rgba(235,87,87,.5)"></i>needs you</span><span><i style="background:#f4c27f"></i>over its limit, PM is on it</span><span class="ash">On a phone, Roadmap draft and Building are hidden.</span></div>${dr}</div>`;
 }
 function viewPmToday(d){
@@ -9870,9 +9883,9 @@ function viewPmToday(d){
     :`<div class="pm-empty" style="padding:28px 16px;border:1px dashed var(--line);border-radius:12px" ${Tf("Summary of tracked features, signals this week, and next scheduled PM sweep (UTC).")}><div class="big">Nothing needs you today.</div>${st.followed} feature${s(st.followed)} moving. ${st.signals?`${st.signals} signal${s(st.signals)}, all on the roadmap.`:"No new customer signal."} Next run ${next}. No inbox item filed.</div>`;
   return `<p class="pm-lead" style="margin-top:14px">${lead}</p>
    <div class="pm-mode"><span class="pm-ldot${allOff?" off":""}"></span>${allOff?"Every rule is off: nothing runs alone and nothing is proposed":"Acts alone on undoable steps"} · <a href="#" data-pm-rules style="color:inherit">what may it do?</a></div>
-   <div class="pm-h2"><h2>Needs you</h2><span class="n" ${Tf("Decision gates awaiting your answer.")}>${open}</span></div><p class="pm-lead">Only decisions the PM may not make alone: production, money, merges, priority, customer emails.</p>${needs}
+   <div class="pm-h2"><h2>Needs you</h2><span class="n" ${Tf("Decision gates awaiting your answer.")}>${open}</span></div><p class="pm-lead">Only what needs you: production, money, merges, priority, customer emails, and a step of the PM's that moved nothing.</p>${needs}
    <div class="pm-h2"><h2>What I did this morning</h2><span class="n" ${Tf("Autonomous PM actions already applied today.")}>${did.length}</span><span class="cap" ${Tf("PM agent starts used out of daily cap.")}>agents today: ${a.usedToday} / ${a.cap}</span></div>
-   <p class="pm-lead">All of these can be undone. Undo stops the agent or reverts the mark.</p>
+   <p class="pm-lead">All of these can be undone. Undo stops the agent, drops an unsent nudge, puts the old date back or reverts the mark.</p>
    ${did.length?`<div class="pm-did">${did.map(pmDidRow).join("")}</div>`:`<div class="pm-none">The PM did nothing alone in the last run.</div>`}
    ${held.length?`<div class="pm-h2"><h2>Held back</h2><span class="n" ${Tf("Actions skipped because the daily agent cap or another limit was reached.")}>${held.length}</span></div><p class="pm-lead">The PM wanted to do these, but something stopped it.</p><div class="pm-did">${held.map(pmHeldRow).join("")}</div>`:""}
    ${later.length?`<div class="pm-h2"><h2>Can wait</h2><span class="n" ${Tf("Non-urgent findings for your awareness.")}>${later.length}</span></div><p class="pm-lead">Worth a look, but nothing breaks if they wait.</p><div class="pm-memo flat"><ol class="pm-gates">${later.map(x=>pmGate(x,d)).join("")}</ol></div>`:""}
@@ -9899,7 +9912,7 @@ function pmAgentNow(kind,target,why){
 function pmDidUndo(kind,target){
   const key="did:"+kind+":"+target;if(pmBusy.has(key))return;
   pmBusy.add(key);render();
-  pmPost({action:"undo",kind,target}).then(r=>{pmPatchLocal({action:"undo",kind,target},r);if(route.view==="levels")loadLevelsFromServer();toast(kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):"Undone: the dispatcher is asked to stop the agent")})
+  pmPost({action:"undo",kind,target}).then(r=>{pmPatchLocal({action:"undo",kind,target},r);if(route.view==="levels")loadLevelsFromServer();toast(kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):kind==="nudge"?(r.dropped?"Undone: the nudge was dropped before it left":"The nudge had already left the queue. No new one for 14 days"):kind==="redate"?(r.restored?"Undone: the old date is back":"The date was changed since: it stays"):kind==="close"?"Undone: the project is open again":kind==="built"?"Undone: the prototype is back to validated":"Undone: the dispatcher is asked to stop the agent")})
     .catch(pmFail).finally(()=>{pmBusy.delete(key);render()});
 }
 function pmRule(body,key,msg){
@@ -10029,7 +10042,7 @@ function pmTalkActs(m,d){
     }
   }
   if(/\b(stuck|over limit|unstick)\b/i.test(txt)&&!/\b(sent an unstick|yesterday's)\b/i.test(txt)){
-    const stuck=life.filter(x=>x.stuck&&(!x.agent||x.agent.sent==null)&&x.id&&pmTalkHasId(txt,x.id)&&!pmTalkNegated(txt,"unstick",x.id));
+    const stuck=life.filter(x=>x.stuck&&!x.asked&&(!x.agent||x.agent.sent==null)&&x.id&&pmTalkHasId(txt,x.id)&&!pmTalkNegated(txt,"unstick",x.id));
     if(stuck.length){
       const ts=stuck.map(x=>x.id);
       const lbl=ts.length===1?ts[0]:`${ts.slice(0,-1).join(", ")} and ${ts[ts.length-1]}`;
@@ -10221,8 +10234,8 @@ function pmTalkRestart(){
   pmPost({action:"restart-agent"}).then(()=>{pmTalk.restarted=true;pmTalk.restartedAt=Date.now();toast("Asked the dispatcher to relaunch the PM agent");pmTalkLoad()}).catch(pmFail).finally(()=>{pmBusy.delete("restart");render()});
 }
 function pmTalkRunRow(m,ctx){
-  const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?)?$/i);
-  const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · ")):pmTalkInline(txt,ctx);
+  const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?(\s+Chore:.*)?)?$/i);
+  const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · "))+(mm[2]?pmTalkInline(mm[2],ctx):""):pmTalkInline(txt,ctx);
   const fail=(m.state==="failed"||m.state==="stale"||m.state==="undelivered")?` · <span class="fail">not sent · <button type="button" data-pm-retry="${esc(m.id)}">Retry</button></span>`:"";
   return `<div class="pm-ev" ${Tf("Morning PM run notice.")}><span class="t">${esc(pmTalkTime(m.at))}</span><b>Morning run</b><span>${body}</span> · <a class="pm-ref pr" href="${esc(hrefOf(route.product,"agents","pm","run"))}" data-pm-see-today ${T("Scroll to Today's PM memo")}>see Today</a>${fail}</div>`;
 }
@@ -10374,14 +10387,15 @@ function pmVerdict(id,by){
     .then(r=>{pmPatchLocal(by?{action:"verdict",launch:id,verdict:by}:{action:"unverdict",launch:id},r);toast(by?(r.command?`Verdict: roll back (${r.command})`:"Verdict: "+by):"Undone")})
     .catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete(key);render()});
 }
-/* phase 4a: Lifecycle. Unstick files one inbox item and notes "nudged" on the server; Send agent (phase 5) asks the dispatcher to start one. */
+/* phase 4a: Lifecycle. Unstick sends the stage's agent, or files one validate question, and notes "nudged" on the server; Send agent (phase 5) previews the message first. */
 function viewPmLife(d){
-  const why=`<div class="pm-why">Where each feature is right now, from the first customer ask to 30 days after launch. Red = in its stage past that stage's limit. Unstick files one inbox item. Send agent asks the dispatcher to start one. ${measuredLbl("PM sweep & roadmap stage tracker")}</div>`;
+  const why=`<div class="pm-why">Where each feature is right now, from the first customer ask to 30 days after launch. Red = in its stage past that stage's limit. Unstick sends the agent the stage needs, or asks you to validate a prototype. Send agent previews the message first. ${measuredLbl("PM sweep & roadmap stage tracker")}</div>`;
   if(!d.lifecycle.length)return why+`<div class="pm-empty"><div class="big">No features followed</div>Open projects and Now rows show here.</div>`;
   const S=d.lifeStages;
   const dot=(f,j)=>`<span class="pm-st ${j===f.stage?(f.stuck?"stuck":"now"):j<f.stage?(f.reached[j]?"ok":"skip"):""}" role="img" ${(t=>`aria-label="${esc(t)}" `+T(t))(S[j]+(j===f.stage?(f.stuck?" (current, over limit)":" (current)"):j<f.stage?(f.reached[j]?" (reached)":" (skipped)"):" (ahead)"))}></span>`;
   const acts=f=>{const busy=pmBusy.has("life:"+f.id)?"disabled":"";
     return (f.nudged?`<span class="pm-done">✓ nudged ${pmDay(f.nudged)}</span><button class="btn" type="button" data-pm-unstick-undo="${esc(f.id)}" ${busy}>Undo</button>`
+      :f.asked?`<span class="pm-done">asked you (${esc(f.asked)})</span>`
       :f.stuck&&!f.unread?`<button class="btn primary" type="button" data-pm-unstick="${esc(f.id)}" ${busy}>Unstick</button>`:"")+pmAgentBtn(f.agent)};
   return why+`<div class="pm-lc"><table class="pm-prio pm-life"><tr><th>Feature</th>${S.map(s=>`<th ${Tf(`Lifecycle stage: ${s}.`)}>${esc(s)}</th>`).join("")}<th>Days</th><th></th></tr>${d.lifecycle.map(f=>{const p=pmAgentPanel(f.agent);return `<tr class="${f.nudged?"gone":""}"><td><div class="t">${esc(f.title)}</div><div class="e" ${Tf("Roadmap tag and current stage summary.")}><span class="pm-tag">${esc(f.tag)}</span>${esc(f.note)}</div></td>${S.map((_,j)=>`<td>${dot(f,j)}</td>`).join("")}<td class="mono${f.stuck?" n":""}" ${Tf(f.stuck?"Days in current stage (exceeds stage limit).":"Days in current stage.")}>${f.days==null?"–":(f.stuck?"stuck ":"")+f.days+"d"}</td><td><div class="pm-acts">${acts(f)}</div></td></tr>${p?`<tr class="pm-agent-row"><td colspan="${S.length+3}">${p}</td></tr>`:""}`}).join("")}</table></div>`;
 }
@@ -10389,7 +10403,7 @@ function pmUnstick(id,undo){
   const key="life:"+id;if(pmBusy.has(key))return;
   pmBusy.add(key);render();
   pmPost({action:"unstick",feature:id,undo})
-    .then(r=>{pmPatchLocal({action:"unstick",feature:id,undo},r);toast(undo?"Undone":`Nudged: inbox item ${r.item}`)})
+    .then(r=>{pmPatchLocal({action:"unstick",feature:id,undo},r);toast(undo?"Undone":r.item?`Asked you: inbox item ${r.item}`:"Agent asked: the dispatcher launches it")})
     .catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete(key);render()});
 }
 /* phase 4d: Roadmaps. An agent proposes a first roadmap (factory pm propose-roadmap); Approve adds a row to the
@@ -11552,7 +11566,7 @@ const HOW_TO_READ={
  "projects/board/lanes":"The roadmap lanes (Now, Next, Later, Done). Order inside Now is the priority agents follow; drag cards or use the menu to move them. Yellow badges flag rows where agent activity disagrees with the lane.",
  "projects/board/drafts":"First-draft roadmaps proposed by the PM agent for products without one. Each row shows the goal and evidence behind it; approve rows individually or all at once to add them to the roadmap.",
  "projects/board/signals":"Customer asks and unanswered items from the last 7 days, matched to roadmap rows. Mark OK or Ignore, or queue a prototype when enough tickets ask for something new.",
- "projects/lifecycle/stages":"Every followed feature and which stage it is in, from idea to day-30 watch. Red numbers mean a feature has stayed in its stage past the limit; Unstick files an Inbox question.",
+ "projects/lifecycle/stages":"Every followed feature and which stage it is in, from idea to day-30 watch. Red numbers mean a feature has stayed in its stage past the limit; Unstick sends an agent, or asks you to validate a prototype.",
  "projects/lifecycle/flow":"Every followed feature as a strip of seven steps, from Idea to Release. Steps you own (Validate, Release) are marked; a red step failed. Each row says who acts next and the time a step usually takes.",
  "projects/lifecycle/sweep":"What the PM sweep found: finished projects still open, validated prototypes not marked built or with no project, quiet projects, and late phases. Tiles filter by group; Merged, not in prod lists PRs waiting to ship.",
  "projects/prototypes":"Clickable HTML prototypes built before product code is written. Purple dots wait on your OK, green are validated, and red were sent back. Open any row to preview and validate or send feedback.",

@@ -697,14 +697,17 @@ def _file_level(pid, goal, now):
                            title=f"Nudge autopilot on {pid}", context=f"Goal: {goal or ''}")[1]
 
 
-def _apply(nudges, now, by="pm"):
+def _apply(nudges, now, by="pm", queued=None):
     """Side effects after store.lock() is released (the relay takes its own lock). A nudge the outbox
-    or its level's gate refused puts its events back on hold and gives back its daily slot. Returns {pid: error}."""
+    or its level's gate refused puts its events back on hold and gives back its daily slot. Returns {pid: error};
+    queued, when given, gets {pid: the message's id}."""
     failed = {}
     for thread, text, forced, pid in nudges:
         try:
             with _nudge_gate(pid, None, now, by):
-                runner.get().send(thread, text, kind="autopilot", label="forced" if forced else None)
+                entry = runner.get().send(thread, text, kind="autopilot", label="forced" if forced else None)
+            if queued is not None:
+                queued[pid] = (entry or {}).get("id")
         except Exception as e:
             failed[pid] = str(e)
             with store.lock():
@@ -820,8 +823,10 @@ def nudge_project(pid, now=None, allow_waiting=False, by="pm"):
         store.save_autopilot(cfg)
     if action == "blocked" and (ask_id := _file_level(pid, entry.get("goal"), now)):
         res += f" ({ask_id})"
-    failed = _apply(nudges, now, by)
+    queued = {}
+    failed = _apply(nudges, now, by, queued)
     if pid in failed:
         return {"result": f"the outbox refused it ({failed[pid]})", "delivered": False}
     relay.trigger_delivery_async()
-    return {"result": res, "delivered": action == "nudge", "waitingOn": inbox_threads.get(entry.get("thread"), [])}
+    return {"result": res, "delivered": action == "nudge", "waitingOn": inbox_threads.get(entry.get("thread"), []),
+            **({"msgId": queued[pid]} if queued.get(pid) else {})}

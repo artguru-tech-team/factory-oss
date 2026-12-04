@@ -360,6 +360,17 @@ def enqueue_message(thread, text, kind="message", label=None):
     return entry
 
 
+def drop(entry_id, why):
+    """Take a message that is still queued out of the outbox (marked stale, never sent). False when it already left."""
+    with store.lock():
+        items = load_outbox()
+        it = next((x for x in items if x.get("id") == entry_id and x.get("state") == "queued"), None)
+        if it:
+            _mark_stale(it, now_iso(), why)
+            _save_outbox(items)
+    return bool(it)
+
+
 def thread_history(thread):
     """Return history for a thread: the owner's messages and sent answers."""
     return sorted(

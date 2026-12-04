@@ -291,8 +291,18 @@ def pm_lifecycle(a):
 
 
 def pm_unstick(a):
-    r = pm.unstick(a.id, a.undo)  # refuses, naming them, when a source it needs could not be read
-    return r, f"ok: {a.id} " + ("nudge removed (the inbox item stays)" if a.undo else f"nudged, inbox item {r['item']}")
+    try:
+        r = pm.unstick(a.id, a.undo)  # refuses, naming them, when a source it needs could not be read
+    except pm.DispatcherOffline as e:
+        raise FactoryError(f"{e}: {assign.FIX}")
+    if a.undo:
+        return r, f"ok: {a.id} nudge removed (an inbox item or a sent agent stays)"
+    if r["thread"]:
+        try:
+            relay.send_queued()  # deliver now, like send-agent
+        except Exception as e:
+            sys.stderr.write(f"queued; delivery will retry: {e}\n")
+    return r, f"ok: {a.id} " + (f"asked the owner, inbox item {r['item']}" if r["item"] else f"agent asked: {r['thread']}")
 
 
 def pm_send_agent(a):
@@ -479,14 +489,16 @@ def pm_undo(a):
         r = pm.undo(a.kind, a.target)
     except pm.DispatcherOffline as e:
         raise FactoryError(f"{e}: {assign.FIX}")
-    if a.kind not in ("keep", "close", "built"):
+    if a.kind not in pm.CHEAP_KINDS:
         try:
             relay.send_queued()  # deliver now, like send-agent
         except Exception as e:  # the stop message is queued and recorded: the delivery worker retries
             sys.stderr.write(f"queued; delivery will retry: {e}\n")
     done = {"keep": lambda r: "verdict removed" if r["removed"] else "the owner's verdict stays",
             "close": lambda r: "project reopened",
-            "built": lambda r: "prototype back to validated"}.get(a.kind, lambda r: "the dispatcher was asked to stop the thread")
+            "built": lambda r: "prototype back to validated",
+            "nudge": lambda r: "the queued message was dropped" if r["dropped"] else "the nudge had already left the queue",
+            "redate": lambda r: "the old due date is back" if r["restored"] else "the date was changed since: it stays"}.get(a.kind, lambda r: "the dispatcher was asked to stop the thread")
     return r, f"ok: {a.kind} {a.target} undone: {done(r)}; the PM leaves it alone for {pm.SKIP_DAYS} days"
 
 
@@ -1482,7 +1494,7 @@ def budget_set(a):
         if val is None:
             return {"account": a.account, "monthlyUsd": None}, f"ok: {a.account} monthly budget cleared (no limit)"
         return {"account": a.account, "monthlyUsd": val}, f"ok: {a.account} monthly budget set to ${budget.fmt_usd(val)} USD"
-    val = budget.set_monthly(a.product, a.monthly)
+    val = budget.set_monthly(a.product, a.monthly, by="cli")
     if val is None:
         return {"product": a.product, "monthlyUsd": None}, f"ok: {a.product} monthly budget cleared (no limit)"
     return {"product": a.product, "monthlyUsd": val}, f"ok: {a.product} monthly budget set to ${budget.fmt_usd(val)} USD"
@@ -3560,8 +3572,8 @@ def parser():
     p.add_argument("id", nargs="?")
     p = cmd(g, "reply", pm_reply, "answer the owner in the Today tab's talk box (the PM agent runs it; at most 4000 characters)", write=True)
     p.add_argument("text")
-    p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, or ask the dispatcher to stop an agent's thread", write=True)
-    p.add_argument("kind", choices=["keep", "close", "built", *pm.AGENT_KINDS, pm.RELAUNCH_KIND])
+    p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, restore a re-dated phase, drop a queued nudge, or ask the dispatcher to stop an agent's thread", write=True)
+    p.add_argument("kind", choices=[*pm.CHEAP_KINDS, *pm.AGENT_KINDS, pm.RELAUNCH_KIND])
     p.add_argument("target", help="the launch id, the project or prototype id, or the agent's target, as `pm memo` printed it")
     p = cmd(g, "redate", pm_redate, "give every late phase a due date from its own pace, so late means late again (nothing when no phase is late)", write=True)
     p.add_argument("--dry-run", action="store_true", help="print the new dates; write nothing")
@@ -3597,7 +3609,7 @@ def parser():
     p.add_argument("--undo", action="store_true")
 
     cmd(g, "lifecycle", pm_lifecycle, "list every followed feature's stage, days there and whether it is stuck")
-    p = cmd(g, "unstick", pm_unstick, "file one inbox item for a stuck feature (--undo removes the nudge note; no agent starts: see send-agent)", write=True)
+    p = cmd(g, "unstick", pm_unstick, "move a stuck feature on: send the agent its stage needs, or ask the owner to validate its prototype (--undo removes the nudge note)", write=True)
     p.add_argument("id")
     p.add_argument("--undo", action="store_true")
     p = cmd(g, "send-agent", pm_send_agent, "ask the dispatcher session to launch an agent for a roadmap card, stuck feature, validated prototype, Support signal or failing source (spends tokens)", write=True)
@@ -4341,10 +4353,10 @@ def parser():
     p.add_argument("--project", help="filter by project ID")
 
     g = group("budget", "monthly spend budgets per product and per worker account")
-    p = cmd(g, "set", budget_set, "set or clear a product or worker account monthly spend budget in USD", write=True)
+    p = cmd(g, "set", budget_set, "set a first product or worker account monthly spend budget in USD, or lower one", write=True)
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
-    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (0 clears)")
+    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (only the owner raises or clears one, on Usage > Spend)")
     p = cmd(g, "show", budget_show, "show monthly spend budget and month-to-date spend for a product or --account")
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
