@@ -127,8 +127,10 @@ def _slug(title):
 # ---------- the rules ----------
 
 
-def _fields(cfg, product, title, steps, jam, no_recording, affected, group):
-    """Validated, sanitised fields, or (None, missing, problems). Reads no GitHub."""
+def _fields(cfg, product, title, steps, jam, no_recording, affected, group, owner_repo=None):
+    """Validated, sanitised fields, or (None, missing, problems). Reads no GitHub.
+    owner_repo: the owner reports from the dashboard, to this repo. A title is enough; a report with no
+    steps is labelled needs-recording, so the fix lane waits."""
     missing, problems = [], []
     product = (product or "").strip()
     title = _one_line(title)
@@ -139,6 +141,8 @@ def _fields(cfg, product, title, steps, jam, no_recording, affected, group):
     repo = None
     if not product:
         missing.append("product")
+    elif owner_repo:
+        repo = owner_repo
     elif product not in cfg["repos"]:
         problems.append(f"product {product!r} is not configured "
                         f"(factory intake config set repos.{product} owner/repo)")
@@ -151,7 +155,11 @@ def _fields(cfg, product, title, steps, jam, no_recording, affected, group):
         problems.append(f"title {title!r} is too short: say what broke in at least {MIN_TITLE} characters")
 
     numbers = [int(m.group(1)) for m in (STEP_RE.match(ln) for ln in steps.splitlines()) if m]
-    if not steps.strip():
+    if owner_repo:
+        if not sweep._clean_source_text(steps).strip():  # only comment markers, from a pasted template
+            steps = ""
+        no_recording = not steps
+    elif not steps.strip():
         missing.append("steps")
     elif len(numbers) < 2 or numbers[0] != 1 or 2 not in numbers:
         problems.append("steps need 2 or more numbered lines, starting at 1. and 2. "
@@ -159,7 +167,7 @@ def _fields(cfg, product, title, steps, jam, no_recording, affected, group):
 
     if jam and no_recording:
         problems.append("--jam and --no-recording together: give the recording, or say there is none")
-    elif not jam and not no_recording:
+    elif not jam and not no_recording and not owner_repo:
         missing.append("recording")
     elif jam and not JAM_RE.match(jam):
         problems.append(f"bad --jam {jam!r}: record it again with Jam "
@@ -196,7 +204,7 @@ def issue_body(fields, enrichment=()):
     if fields["affected"]:
         lines.append(f"Affected: {sweep._safe_inline(fields['affected'])}")
     lines += [f"Reported in: {fields['group']}", f"Recording: {fields['recording']}", "", "Steps:"]
-    lines += sweep._safe_fence(fields["steps"].splitlines())
+    lines += sweep._safe_fence(fields["steps"].splitlines() or ["not given"])
     for title, items in enrichment:
         lines += ["", f"{title}:"]
         lines += [f"- {sweep._safe_inline(x)}" for x in items]
@@ -280,13 +288,13 @@ def check_text(res):
 
 
 def run(product, title, steps, jam=None, no_recording=False, affected=None, group=None,
-        new=False, join=None, dry=False):
+        new=False, join=None, dry=False, owner_repo=None):
     if new and join is not None:
         raise FactoryError("--new and --join together: file it as a new issue, or add this recording to one")
     if join is not None and join < 1:
         raise FactoryError(f"bad --join {join}: use a positive issue number")
     cfg = intake()
-    fields, missing, problems = _fields(cfg, product, title, steps, jam, no_recording, affected, group)
+    fields, missing, problems = _fields(cfg, product, title, steps, jam, no_recording, affected, group, owner_repo)
     if missing or problems:
         raise FactoryError(problems[0] if problems else MISSING_REASONS[missing[0]])
 

@@ -2078,6 +2078,44 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .ff-dlg h2{font-size:15px;margin-bottom:4px}.ff-dlg p{font-size:13px;color:var(--fog);margin:0 0 12px}
 .ff-dlg .as-lbl{display:block;margin:0 0 6px}.ff-dlg .ff-err{color:#f3a3a3;font-size:12px;margin-top:6px}
 .ff-dlg .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+/* quick actions */
+#qaBtn{height:30px;padding:0 12px}
+#qaBtn kbd{font:11px var(--mono);opacity:.65;margin-left:2px}
+.qa-menu{position:fixed;inset:auto;margin:0;border:0;border-radius:12px;background:var(--carbon);color:var(--mist);box-shadow:0 0 0 1px var(--smoke),0 16px 48px rgba(0,0,0,.6);width:340px;max-width:calc(100vw - 24px);padding:6px}
+.qa-ctx{font-size:12px;color:var(--fog);padding:8px 10px 6px}
+.qa-ctx b{color:var(--mist);font-weight:510}
+.qa-it{display:grid;grid-template-columns:20px 1fr auto;gap:2px 10px;align-items:center;width:100%;text-align:left;border:0;background:transparent;color:var(--paper);font:inherit;font-size:14px;padding:9px 10px;border-radius:8px;cursor:pointer}
+.qa-it svg{color:var(--fog);grid-row:1;grid-column:1}
+.qa-it small{grid-column:2;color:var(--fog);font-size:12px;line-height:1.35}
+.qa-it kbd{grid-column:3;grid-row:1;font:11px var(--mono);color:var(--fog);border:1px solid var(--graphite);border-radius:4px;padding:1px 6px}
+.qa-it:hover,.qa-it:focus-visible{background:var(--wash);outline:none}
+.qa-it:focus-visible{box-shadow:inset 0 0 0 1px var(--smoke)}
+.qa-dlg .as-lbl{margin-top:12px}
+.qa-dlg select.ff-in{appearance:auto}
+.qa-next{font-size:12px;color:var(--fog);margin:12px 0 0!important;padding:8px 10px;background:var(--wash2);border-radius:6px}
+.qa-next b{color:var(--mist);font-weight:510}
+.qa-dlg .ss-list{max-height:220px;overflow-y:auto}
+.qa-picked{display:flex;align-items:center;gap:10px;background:var(--obsidian);border:1px solid var(--line);border-radius:6px;padding:7px 8px 7px 10px;color:var(--paper);font-size:14px}
+.qa-picked small{color:var(--fog);font-size:12px;margin-left:8px}.qa-picked .btn{margin-left:auto}
+.qa-plist{max-height:min(240px,34dvh);overflow-y:auto;border:1px solid var(--graphite);border-radius:8px;padding:4px}
+.qa-pg{font-size:11px;color:var(--fog);padding:8px 8px 3px}
+.qa-p{display:block;width:100%;text-align:left;border:0;border-radius:6px;background:none;color:var(--paper);font:inherit;font-size:13.5px;padding:7px 8px;cursor:pointer}
+.qa-p:hover,.qa-p:focus-visible{background:var(--wash);outline:none}.qa-p mark{background:rgba(214,235,58,.25);color:var(--paper);border-radius:2px}
+@media(max-width:720px){.qa-p{min-height:44px}.qa-dlg .srch input{height:44px;font-size:16px}.qa-dlg .srch svg{top:15px}.qa-dlg .srch .clr{top:11px}}
+.qa-dlg .foot{position:sticky;bottom:-18px;background:var(--carbon);margin:14px -18px -18px;padding:10px 18px 18px;border-top:.5px solid var(--graphite)}
+.qa-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.qa-seg{display:flex;gap:6px}
+.qa-seg button{flex:1;min-height:36px;border:1px solid var(--graphite);border-radius:6px;background:transparent;color:var(--mist);font:inherit;font-size:13px;cursor:pointer}
+.qa-seg button[aria-pressed=true]{border-color:var(--paper);color:var(--paper);background:var(--wash)}
+@media(max-width:720px){
+ #qaBtn kbd,.qa-it kbd{display:none}
+ #qaBtn{min-height:36px}
+ .qa-menu{left:0!important;right:0!important;top:auto!important;bottom:0!important;width:100%;max-width:none;border-radius:14px 14px 0 0;padding:8px 8px calc(12px + env(safe-area-inset-bottom))}
+ .qa-menu::backdrop{background:rgba(8,9,10,.55)}
+ .qa-it{min-height:56px}
+ .qa-dlg .btn,.qa-seg button,.qa-dlg .ff-in{min-height:44px}
+ .qa-dlg .ff-in{font-size:16px}
+}
 .toast.ff-toast{display:flex;gap:10px;align-items:center}
 /* --- End Features --- */
 
@@ -2512,7 +2550,7 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
     <header class="topbar"><div class="topbar-in">
       <svg class="brand-m" width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>
       <h1 id="title"></h1><span class="sub" id="subtitle"></span>
-      <div class="right"><button class="linkbtn how-restore" type="button" id="howRestoreBtn" hidden data-tip="Show the how-to-read help banner for this page.">How to read this page</button><a class="btn" id="officeBtn" aria-disabled="true" data-tip="Habblaud is not wired to the factory yet" tabindex="0" style="opacity:.45;cursor:not-allowed"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V4l6-2 6 2v10" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7h2M9 7h2M5 10h2M9 10h2" stroke="currentColor" stroke-width="1.3"/></svg>Office</a><button class="icon-btn" type="button" id="settingsBtn" aria-label="Settings" data-tip="Settings: team, policies, access, office and the Coverage table"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></div>
+      <div class="right"><button class="linkbtn how-restore" type="button" id="howRestoreBtn" hidden data-tip="Show the how-to-read help banner for this page.">How to read this page</button><a class="btn" id="officeBtn" aria-disabled="true" data-tip="Habblaud is not wired to the factory yet" tabindex="0" style="opacity:.45;cursor:not-allowed"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V4l6-2 6 2v10" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7h2M9 7h2M5 10h2M9 10h2" stroke="currentColor" stroke-width="1.3"/></svg>Office</a><button class="icon-btn" type="button" id="settingsBtn" aria-label="Settings" data-tip="Settings: team, policies, access, office and the Coverage table"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button><button class="btn primary" type="button" id="qaBtn" popovertarget="qaMenu" aria-haspopup="menu" aria-expanded="false" data-tip="Add a feature, bug, roadmap idea or project, or put an agent to work. Key: N">+ New<kbd>N</kbd></button></div>
     </div><nav class="ptabs" id="ptabs" aria-label="Products"></nav></header>
     <main id="main"></main>
   </div>
@@ -2584,6 +2622,8 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
   <div class="dw-body" id="costDwBody" tabindex="-1"><div class="dw-slide" id="costDwSlide"></div></div>
 </dialog>
 <dialog class="ff-dlg" id="ffDlg" aria-labelledby="ffNewT"></dialog>
+<div class="qa-menu" id="qaMenu" popover role="menu" aria-label="New"></div>
+<dialog class="ff-dlg qa-dlg" id="qaDlg" aria-labelledby="qaT"></dialog>
 <dialog class="ff-dlg ctrl-dlg" id="ctrlRelaunchDlg" aria-labelledby="ctrlRelaunchTitle"></dialog>
 <div class="scrim" id="scrim"></div>
 <aside class="dq-panel" id="panel" inert aria-label="PR details"></aside>
@@ -3115,7 +3155,7 @@ function card(p){
 const SS_RANK={running:0,waiting:1,stalled:2,done:3,quota:4,unknown:5,failed:6};
 const ssMatch=(s,q)=>!q||(s.title+" "+s.hc).toLowerCase().includes(q.toLowerCase());
 function ssMark(t,q){t=String(t||"");const i=q?t.toLowerCase().indexOf(q.toLowerCase()):-1;return i<0?esc(t):esc(t.slice(0,i))+"<mark>"+esc(t.slice(i,i+q.length))+"</mark>"+esc(t.slice(i+q.length))}
-function ssBox(attr,key,q,ph){return `<div class="srch"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input type="text" ${attr}="${esc(key)}" autocomplete="off" aria-label="Search sessions" placeholder="${ph}" value="${esc(q)}">${q?`<button class="clr" type="button" data-ss-clear="${esc(key)}" aria-label="Clear search">×</button>`:""}</div>`}
+function ssBox(attr,key,q,ph,label="Search sessions"){return `<div class="srch"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5l3 3"/></svg><input type="text" ${attr}="${esc(key)}" autocomplete="off" aria-label="${label}" placeholder="${ph}" value="${esc(q)}">${q?`<button class="clr" type="button" data-ss-clear="${esc(key)}" aria-label="Clear search">×</button>`:""}</div>`}
 function ssList(list,q,sel,attr){
   const hits=list.filter(s=>ssMatch(s,q)).sort((a,b)=>(SS_RANK[a.state]??5)-(SS_RANK[b.state]??5));
   return `<div class="ss-count" ${Tf("Matching live T3 sessions.")}>${q?`${hits.length} of ${list.length} match`:`${list.length} session${list.length===1?"":"s"} · running first`}</div>`+(hits.length?`<div class="ss-list">${hits.map(x=>`<button type="button" class="as-sess" ${attr}="${esc(x.thread)}" aria-pressed="${sel===x.thread}"><span class="agent">${ssMark(x.hc,q)}</span><span style="min-width:0">${ssMark(x.title,q)}<small>${esc(ST[x.state]||x.state)}${x.project?" · on "+esc(proj(x.project)?.name||x.project):""}</small></span></button>`).join("")}</div>`:`<div class="as-note">No session matches “${esc(q)}”. Search looks at the title and the handle.</div>`);
@@ -11788,7 +11828,8 @@ const apGoalDirty=()=>{
 // a failed message holds the reload for 5 minutes after it failed, long enough to retry; a picked session alone never holds it
 const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -12575,7 +12616,7 @@ const ffEtaPlain=(f,at)=>{const c={...f,at,cur:"run",since:Date.now()};const t=D
 function ffPostJson(url,body,keepalive=false){
  return fetch(url+Q,{method:"POST",headers:{"Content-Type":"application/json"},keepalive:!!keepalive,body:JSON.stringify(body)})
   .then(r=>r.json().catch(()=>({})).then(b=>{
-   if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;render();throw new Error(b.error||"Signed out")}
+   if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;renderPreservingDraft();throw new Error(b.error||"Signed out")}
    if(!r.ok){const e=new Error(b.error||("HTTP "+r.status));e.status=r.status;e.body=b;throw e}
    return b;
   }));
@@ -12916,24 +12957,22 @@ document.addEventListener("keydown",e=>{
   if(document.querySelector("dialog[open]"))return; // each dialog closes itself on cancel
   if(pmAg){pmAg=null;render();}
 });
+function roadAdd(product,lane,title){
+  return ffPostJson("api/roadmap",{action:"add",product,lane,title}).then(b=>{
+    const R=DATA.roadmap=DATA.roadmap||{},L=R.items=R.items||[];
+    L.forEach(x=>{if(x.product===product&&x.lane===lane)x.rank=(x.rank||1)+1});
+    L.push(b.item);return b.item;
+  });
+}
 document.addEventListener("submit",e=>{
   const f=e.target.closest("[data-add]");if(!f)return;e.preventDefault();
   const inp=f.querySelector("input");
   const v=inp.value.trim();if(!v){inp.focus();return}
   const p=route.product,l=f.dataset.add;
-  fetch("api/roadmap"+Q,{
-    method:"POST",
-    headers:{"Content-Type":"application/json", "Sec-Fetch-Site":"same-origin"},
-    body:JSON.stringify({action:"add", product:p, lane:l, title:v})
+  roadAdd(p,l,v).then(it=>{
+    inp.value="";render();
+    toast(it.warning?`Added ${roadShortT(it)}. ${it.warning}`:`Added ${roadShortT(it)} to ${roadLaneName(l)}. Agents see it at their next session start.`, false, !!it.warning);
   })
-  .then(r=>r.json().catch(()=>({})).then(b=>{
-    if(!r.ok) throw new Error(b.error||("HTTP "+r.status));
-    inp.value="";
-    (DATA.roadmap.items||[]).forEach(x=>{if(x.product===p&&x.lane===l)x.rank=(x.rank||1)+1});
-    (DATA.roadmap.items=DATA.roadmap.items||[]).push(b.item);
-    render();
-    toast(b.item.warning?`Added ${roadShortT(b.item)}. ${b.item.warning}`:`Added ${roadShortT(b.item)} to ${roadLaneName(l)}. Agents see it at their next session start.`, false, !!b.item.warning);
-  }))
   .catch(err=>{ toast("Add failed: "+err.message); });
 });
 document.addEventListener("dragstart",e=>{
@@ -12965,6 +13004,210 @@ document.addEventListener("drop",e=>{
   roadMove(id,to,before?.dataset.id);
 });
 
+/* ---------- + New: quick actions on every page ---------- */
+(()=>{
+const I=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const ACT=[
+ ["feature","f","New feature","Your idea. An agent makes a prototype first.",I("M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z")],
+ ["bug","b","Report a bug","Opens an issue. Triage checks it, the fix lane takes it.",I("M5 6.5a3 3 0 016 0v3a3 3 0 01-6 0zM8 4V2.5M5 8H2.5M13.5 8H11M5 10.5L3 12M11 10.5l2 1.5M5 6L3 4.5M11 6l2-1.5")],
+ ["roadmap","r","Add to the roadmap","Keep an idea for later. Nothing starts.",I("M2.5 4h7M2.5 8h11M2.5 12h5")],
+ ["project","p","New project","A bigger piece of work with its own plan and dates.",I("M2 4.5h4l1.5 1.5H14v7H2z")],
+ ["agent","a","Start an agent","Send a session to work on a project now.",I("M5 3l8 5-8 5z")],
+ ["message","m","Message an agent","Write to a session that is already open.",I("M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z")],
+];
+const btn=$("#qaBtn"),menu=$("#qaMenu"),dlg=$("#qaDlg");
+const live=p=>!p.closedAt;
+let C=null; // where the owner was when the menu opened: the open project, then the product tab
+function ctx(){
+ const id=route.id||(location.hash.match(/projects\/cards\/([^/?]+)/)||[])[1],p=id&&proj(id);
+ return{p:p&&live(p)?p:null,prod:p?p.product:DATA.products[route.product]?route.product:null};
+}
+function openMenu(back){
+ if(!back)C=ctx();
+ const dw=$("#drawer");
+ if(dw.open){if(dirty&&!confirm("Discard your unsaved answer?"))return;dirty=false;dw.close();closeDrawer()}
+ const where=C.p?C.p.name:C.prod?DATA.products[C.prod].name:null;
+ menu.innerHTML=`<div class="qa-ctx">${where?`In <b>${esc(where)}</b>`:"You pick the product in the next step."}</div>`+ACT.map(([k,key,t,d,ic])=>`<button class="qa-it" type="button" role="menuitem" data-qa="${k}">${ic}<span>${t}</span><kbd>${key.toUpperCase()}</kbd><small>${d}</small></button>`).join("");
+ menu.showPopover();
+ const b=btn.getBoundingClientRect();
+ menu.style.top=b.bottom+6+"px";menu.style.left=Math.max(12,b.right-menu.offsetWidth)+"px";
+ menu.querySelector("[data-qa]").focus();
+}
+// popovertarget only stops the light dismiss from closing the menu just before this click reopens it
+btn.addEventListener("click",e=>{e.preventDefault();menu.matches(":popover-open")?menu.hidePopover():openMenu()});
+menu.addEventListener("toggle",e=>btn.setAttribute("aria-expanded",e.newState==="open"));
+menu.addEventListener("click",e=>{const b=e.target.closest("[data-qa]");if(b)start(b.dataset.qa)});
+menu.addEventListener("keydown",e=>{
+ const L=[...menu.querySelectorAll("[data-qa]")],i=L.indexOf(document.activeElement);
+ if(e.key==="ArrowDown"||e.key==="ArrowUp"){e.preventDefault();L[(i+(e.key==="ArrowDown"?1:-1)+L.length)%L.length].focus();return}
+ if(e.metaKey||e.ctrlKey||e.altKey)return;
+ const a=ACT.find(x=>x[1]===e.key.toLowerCase());if(a){e.preventDefault();e.stopPropagation();start(a[0])}
+});
+document.addEventListener("keydown",e=>{
+ if(e.key?.toLowerCase()!=="n"||e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.defaultPrevented)return;
+ if(/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)||document.querySelector("dialog[open]:not(#drawer),.rm-drawer,.modal")||menu.matches(":popover-open"))return;
+ e.preventDefault();openMenu();
+});
+
+let S={};
+const prodSel=()=>`<label class="as-lbl" for="qaProd">Product</label><select class="ff-in" id="qaProd">${S.prod?"":`<option value="">Pick a product</option>`}${Object.entries(DATA.products).map(([k,v])=>`<option value="${esc(k)}" ${k===S.prod?"selected":""}>${esc(v.name)}</option>`).join("")}</select>`;
+const pname=p=>DATA.products[p.product]?.name||p.product;
+function projSel(){
+ const p=S.proj&&proj(S.proj);
+ if(p)return`<div class="as-lbl">Project</div><div class="qa-picked"><span>${esc(p.name)}<small>${esc(pname(p))}</small></span><button class="btn sm" type="button" data-qa-chg>Change</button></div>`;
+ const q=(S.pq||"").trim(),words=q.toLowerCase().split(/\s+/),all=DATA.projects.filter(live);
+ const L=all.filter(x=>words.every(w=>(x.name+" "+pname(x)).toLowerCase().includes(w)))
+  .sort((a,b)=>(b.product===S.prod)-(a.product===S.prod)||pname(a).localeCompare(pname(b)));
+ let g="";
+ return`<div class="as-lbl">Project</div>`+ssBox("data-qapq","qap",S.pq||"","Search by project or product","Search projects")
+  +`<div class="ss-count" style="margin:4px 0">${q?`${L.length} of ${all.length} match`:`${all.length} projects`}</div>`
+  +(L.length?`<div class="qa-plist">${L.map(x=>{const h=x.product!==g?`<div class="qa-pg">${esc(pname(x))}</div>`:"";g=x.product;return h+`<button type="button" class="qa-p" data-qa-proj="${esc(x.id)}">${ssMark(x.name,q)}</button>`}).join("")}</div>`
+  :`<p class="qa-next" style="margin-top:0!important">No project matches "${esc(q)}". <button class="linkbtn" type="button" data-qa-newproj style="color:var(--paper);text-decoration:underline">Create it as a new project</button></p>`);
+}
+const text=(id,l,ph,more="")=>`<label class="as-lbl" for="${id}">${l}</label><input class="ff-in" id="${id}" maxlength="140" autocomplete="off" placeholder="${ph}" value="${esc(S[id]||"")}" ${more}>`;
+const area=(id,l,ph)=>`<label class="as-lbl" for="${id}">${l}</label><textarea class="ff-in" id="${id}" maxlength="2000" placeholder="${ph}">${esc(S[id]||"")}</textarea>`;
+const seg=(name,label,opts)=>`<div class="as-lbl">${label}</div><div class="qa-seg" role="group" aria-label="${label}">${opts.map(([v,l])=>`<button type="button" data-seg="${name}" data-v="${v}" aria-pressed="${S[name]===v}">${l}</button>`).join("")}</div>`;
+const next=t=>`<p class="qa-next"><b>What happens next:</b> ${t}</p>`;
+function repoSel(){
+ const L=(DATA.productRepos||{})[S.prod]||[],set=(DATA.bugRepos||{})[S.prod];
+ if(S.qaRepo==null&&L.includes(set))S.qaRepo=set; // the repo bug reports already go to
+ return L.length>1?`<label class="as-lbl" for="qaRepo">Where is the code</label><select class="ff-in" id="qaRepo"><option value="">Pick the repo</option>${L.map(x=>`<option ${x===S.qaRepo?"selected":""}>${esc(x)}</option>`).join("")}</select>`:"";
+}
+const FORM={
+ feature:()=>["New feature","Continue",projSel()+next("you write the idea. An agent makes a prototype, and nothing is built before you validate it.")],
+ bug:()=>["Report a bug",S.dups?"Report anyway":"Report bug",prodSel()+repoSel()+text("qaText","What broke","Example: the export button does nothing on iPhone")+area("qaMore","How to see it (optional)","1. Open the page\n2. Press the button")
+  +(S.dups?`<p class="qa-next" role="alert"><b>It looks already reported:</b> ${S.dups.map(d=>`<a href="https://github.com/${esc(S.dupRepo)}/issues/${Number(d.number)}" target="_blank" rel="noopener" style="color:var(--paper);text-decoration:underline">#${Number(d.number)} ${esc(d.title)}</a>`).join(", ")}</p>`
+   :next("an issue opens in the product's repo. Everyone who can read that repo can read it, so leave out customer names and private links. Triage checks it, then the fix lane picks it up. Without steps it waits: add them on the issue, then remove its needs-recording label."))],
+ roadmap:()=>["Add to the roadmap","Add to roadmap",prodSel()+text("qaText","Title","Example: gift cards in the app")+seg("lane","When",[["now","Now"],["next","Next"],["later","Later"]])+next(S.lane==="now"?"it goes first in Now. No agent starts by itself.":"it waits there until you move it. No agent starts.")],
+ project:()=>["New project","Create project",prodSel()+text("qaText","Name","Example: subscriptions")+seg("kind","Kind",[["build","Build: a list to finish"],["loop","Loop: a number to move"]])
+  +(S.kind==="loop"?text("qaMetric","What is measured","Example: sign-ups per week")+`<div class="qa-two"><div>${text("qaBase","Today","120",'inputmode="decimal"')}</div><div>${text("qaGoal","Target","200",'inputmode="decimal"')}</div></div>`:"")
+  +next("the project gets its card on the product's page. Then start an agent on it, or add its first feature.")],
+ agent:()=>["Start an agent","Continue",projSel()+next("you check the brief and pick who does the work, then it starts.")],
+ message:()=>["Message an agent","Send message",msgPick()+area("qaMore","Message","Example: stop after the tests pass and show me a screenshot")+next("the session gets it as your message. If it is working, it reads it when the current step ends.")],
+};
+// the open project's sessions first; a search looks at all of them
+function msgPick(){
+ const all=lmSessions(),here=S.proj?all.filter(a=>a.project===S.proj):[],q=S.q||"";
+ if(!DATA.relayConfigured)return`<p class="qa-next">The T3 relay is not configured (factory relay set --webhook), so nothing can be delivered.</p>`;
+ if(!all.length)return`<p class="qa-next">No open session can get a message. Use Start an agent.</p>`;
+ return`<div class="as-lbl">Session${!q&&here.length?` on ${esc(proj(S.proj).name)}. Search to see all.`:""}</div>`+ssBox("data-qaq","qa",q,"Search by name or handle")+ssList(q||!here.length?all:here,q,S.thread,"data-qa-sess");
+}
+function paint(err){
+ const[t,go,body]=FORM[S.act](),top=dlg.scrollTop;
+ dlg.innerHTML=`<h2 id="qaT">${t}</h2>${body}<div class="ff-err" role="alert" ${err?"":"hidden"}>${esc(err||"")}</div><div class="foot"><button class="btn" type="button" data-qa-back style="margin-right:auto">All actions</button><button class="btn" type="button" data-qa-x>Cancel</button><button class="btn primary" type="button" data-qa-go ${S.busy?"disabled":""}>${S.busy?"Saving…":go}</button></div>`;
+ dlg.scrollTop=top;
+ if(S.thread&&!dlg.querySelector('[data-qa-sess][aria-pressed="true"]'))S.thread=null; // never send to a session you cannot see
+}
+function start(k){
+ menu.hidePopover();
+ if(qaDraft[k]){S=qaDraft[k];delete qaDraft[k];tick()}
+ else S={act:k,proj:C.p?C.p.id:"",prod:C.prod||"",lane:"next",kind:"build"};
+ if(S.proj&&(k==="agent"||k==="feature"))return go2(k);
+ paint();dlg.showModal();
+ ([...dlg.querySelectorAll("select,input,textarea")].find(x=>!x.value)||dlg.querySelector("select,button")).focus();
+}
+const go2=k=>k==="agent"?openAssign(S.proj):openNew(S.proj); // these two have their own form
+const FIELDS=["qaText","qaMore","qaMetric","qaBase","qaGoal","qaRepo"];
+const keep=()=>FIELDS.forEach(id=>{const x=document.getElementById(id);if(x)S[id]=x.value});
+const saveDraft=()=>{keep();if(S.busy||FIELDS.some(f=>f!=="qaRepo"&&(S[f]||"").trim()))qaDraft[S.act]=S;tick()};
+const focusOn=sel=>dlg.querySelector(sel)?.focus();
+const pick=id=>{keep();S.proj=id;S.pq="";paint();focusOn("[data-qa-go]")};
+const retype=(el,key)=>{const at=el.selectionStart,sel=el.matches("[data-qapq]")?"[data-qapq]":"[data-qaq]";keep();S[key]=el.value;
+ paint();const n=dlg.querySelector(sel);n.focus();n.setSelectionRange(at,at)};
+dlg.addEventListener("cancel",saveDraft);
+dlg.addEventListener("change",e=>{if(e.target.id==="qaProd"){keep();S.prod=e.target.value;S.qaRepo=null;S.dups=null;paint();focusOn("#qaProd")}
+ else if(e.target.id==="qaRepo"&&S.dups){keep();S.dups=null;paint();focusOn("#qaRepo")}}); // another repo: check again
+dlg.addEventListener("input",e=>{
+ if(e.target.matches("[data-qapq]"))retype(e.target,"pq");
+ else if(e.target.matches("[data-qaq]"))retype(e.target,"q");
+ else if(e.target.id==="qaText"&&S.dups){const at=e.target.selectionStart;keep();S.dups=null;paint();focusOn("#qaText");$("#qaText").setSelectionRange(at,at)} // another title: check again
+});
+dlg.addEventListener("click",e=>{
+ const at=sel=>e.target.closest(sel);let x;
+ if(e.target===dlg){saveDraft();dlg.close();return}
+ if(at("[data-qa-x]")){dlg.close();return}
+ if(at("[data-qa-back]")){saveDraft();dlg.close();openMenu(true);return}
+ if(at("[data-qa-go]"))return send();
+ if(x=at("[data-qa-sess]")){keep();S.thread=x.dataset.qaSess;paint();focusOn("#qaMore");return}
+ if(x=at("[data-qa-proj]"))return pick(x.dataset.qaProj);
+ if(at("[data-qa-chg]")){keep();S.proj="";paint();focusOn("[data-qapq]");return}
+ if(at("[data-qa-newproj]")){S={act:"project",prod:S.prod,lane:"next",kind:"build",qaText:S.pq};paint();focusOn("#qaText");return}
+ if(x=at("[data-ss-clear]")){e.stopPropagation();keep();const p=x.dataset.ssClear==="qap";S[p?"pq":"q"]="";paint();focusOn(p?"[data-qapq]":"[data-qaq]");return}
+ if(x=at("[data-seg]")){keep();S[x.dataset.seg]=x.dataset.v;paint();focusOn(`[data-v="${x.dataset.v}"]`)}
+});
+dlg.addEventListener("keydown",e=>{
+ if(e.isComposing)return;
+ if(e.target.matches("[data-qapq],[data-qa-proj]")){
+  const L=[...dlg.querySelectorAll("[data-qa-proj]")],i=L.indexOf(e.target);
+  if(e.key==="Enter"&&i<0){e.preventDefault();e.stopPropagation();if(L[0])pick(L[0].dataset.qaProj);return}
+  if(e.key==="ArrowDown"){e.preventDefault();L[Math.min(i+1,L.length-1)]?.focus();return}
+  if(e.key==="ArrowUp"){e.preventDefault();(i>0?L[i-1]:dlg.querySelector("[data-qapq]")).focus();return}
+ }
+ if(e.key==="Enter"&&(e.target.matches("input:not([data-qaq])")||e.metaKey||e.ctrlKey)){e.preventDefault();e.stopPropagation();send()}
+});
+const bad=(m,f)=>{paint(m);focusOn(f)};
+// "1,000" and "1.000" can be a thousand or one: refused rather than guessed
+const num=v=>{const t=(v||"").replace(/\s/g,"");return /^-?\d+([.,]\d+)?$/.test(t)&&!/^-?[1-9]\d{0,2}[.,]\d{3}$/.test(t)?Number(t.replace(",",".")):NaN};
+function send(){
+ if(S.busy)return;
+ keep();const k=S.act,v=(S.qaText||"").trim();
+ if(k==="feature"||k==="agent"){if(!S.proj)return bad("Pick a project.","[data-qapq]");dlg.close();return go2(k)}
+ let req;
+ if(k==="message"){
+  const t=(S.qaMore||"").trim();
+  if(!DATA.relayConfigured)return bad("Not sent: the T3 relay is not configured.","#qaMore");
+  if(!S.thread)return bad("Pick a session.","[data-qaq]");
+  if(!t)return bad("Write a message.","#qaMore");
+  const thread=S.thread;req=()=>ffPostJson("api/messages",{thread,text:t});
+ }else{
+  if(!S.prod)return bad("Pick a product.","#qaProd");
+  if(v.length<(k==="bug"?8:4))return bad("Write at least a few words.","#qaText");
+  if(k==="roadmap")req=()=>roadAdd(S.prod,S.lane,v);
+  else if(k==="bug"){
+   if($("#qaRepo")&&!S.qaRepo)return bad("Pick the repo.","#qaRepo");
+   req=()=>ffPostJson("api/bugs",{product:S.prod,title:v,steps:S.qaMore||"",new:!!S.dups,...(S.qaRepo?{repo:S.qaRepo}:{})});
+  }else{
+   const b={product:S.prod,name:v,kind:S.kind};
+   if(S.kind==="loop"){
+    b.metric=(S.qaMetric||"").trim();b.baseline=num(S.qaBase);b.target=num(S.qaGoal);
+    if(!b.metric)return bad("Say what is measured.","#qaMetric");
+    if(!isFinite(b.baseline))return bad("Write the number today in digits only, like 1200.","#qaBase");
+    if(!isFinite(b.target))return bad("Write the target in digits only, like 2000.","#qaGoal");
+    if(b.target<=b.baseline)return bad("Write a target above the number today.","#qaGoal");
+   }
+   req=()=>ffPostJson("api/projects",b);
+  }
+ }
+ const mine=S; // the owner may close the form, or open another one, before the answer comes
+ mine.busy=true;paint();
+ req().then(b=>{
+  mine.busy=false;if(qaDraft[k]===mine)delete qaDraft[k];
+  if(dlg.open&&S===mine)dlg.close();
+  tick();done(mine,b);
+ },err=>{
+  mine.busy=false;const b=err.body||{};let m=err.status?`Not saved: ${err.message}`:"Not saved: the server did not answer, or your sign-in expired. Open the dashboard in a new tab to sign in, then try again here. Your text is kept.",f="[data-qa-go]";
+  if(b.error==="now_full"){m=`Now is full (${(b.now||[]).length}). Pick Next, or move something out of Now first.`;f='[data-v="next"]'}
+  if(b.duplicates){mine.dups=b.duplicates;mine.dupRepo=b.repo;m=""}
+  if(dlg.open&&S===mine){keep();bad(m,f)}
+  else{if(!qaDraft[k])qaDraft[k]=mine;tick();ffToast(m||"Not reported: it looks already reported. Open + New, Report a bug to see it.",false,true)}
+ });
+}
+function done(s,b){
+ const P=s.prod&&DATA.products[s.prod].name,link=(h,l,out)=>` <a href="${esc(h)}" ${out?'target="_blank" rel="noopener"':""} style="color:var(--paper);text-decoration:underline;margin-left:8px;white-space:nowrap">${l}</a>`;
+ if(s.act==="project"){
+  DATA.projects.push(b);renderPreservingDraft();
+  ffToast(`Project "${esc(b.name)}" created. After a reload it can take up to 10 min to show again.`+link(cardHref(b.product,b.id),"Open project"),true);
+ }else if(s.act==="roadmap"){
+  roadMobileLane=s.lane;renderPreservingDraft();ffToast(`Added to ${esc(P)}, ${esc(roadLaneName(s.lane))}.${b.warning?" "+esc(b.warning):""}`+link(hrefOf(s.prod,"projects","board","lanes"),"Open roadmap"),true);
+ }else if(s.act==="bug"){
+  const wait=(b.labels||[]).includes("needs-recording");
+  ffToast(`Reported on ${esc(P)} as #${Number(b.number)}. ${wait?"It waits: add the steps on the issue, then remove its needs-recording label.":"Triage looks at it next."}`+link(`https://github.com/${b.repo}/issues/${Number(b.number)}`,"Open issue",true),true);
+ }else{
+  const a=DATA.agents.find(x=>x.thread===s.thread);
+  ffToast(`Sent to ${esc(a?a.hc:"the session")}.`+link(hrefOf("all","agents","sessions"),"Open sessions"),true);
+ }
+}
+})();
 </script>
 </body>
 </html>

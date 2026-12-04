@@ -991,6 +991,14 @@ The page checks `GET /api/inbox/open` every 30 seconds. An item an agent has clo
 - **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (the answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
 - **Full reload.** The page reloads itself only when nothing is being typed (no answer draft, no message draft, no 409 notice showing).
 
+## The + New menu
+
+The **+ New** button, or the N key, starts one of six things from any page: a feature, a bug report, a roadmap idea, a project, an agent, or a message to an agent. It starts from the open project or product.
+
+- **Report a bug** (`POST /api/bugs`) files an intake issue. It needs a product and a title only, unlike `factory intake file`, which the team chat uses. With no steps the issue gets `needs-recording`, so the fix lane waits until someone adds them on the issue and removes the label. The repo is the one the owner picks, else the one in `intake.json`, else the product's only repo. It carries the `source:team-chat` label, so the board and the weekly summary count it with the team chat, and only open issues with that label are checked: one with the same title answers 409, and the form offers to report it anyway.
+- **New project** (`POST /api/projects`) makes the id from the name, and refuses the name of an open project of the same product. A loop project also needs what is measured, the number today and a target above it, because the page does not draw one without them.
+- A form closed without Cancel keeps its text until you reload the page, and pauses the automatic reload.
+
 ## Tests
 
 ```sh
@@ -1000,6 +1008,7 @@ PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_inbox_draft_poll.mjs [/
 PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_pm_browser.mjs
 PLAYWRIGHT=/path/to/playwright/index.mjs SCREENSHOT_DIR=/tmp/shots node tests/test_release_browser.mjs
 PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_supervisor_browser.mjs
+PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_quick_actions_browser.mjs
 bin/public-scan
 ```
 
