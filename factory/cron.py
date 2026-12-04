@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import jobs
+from . import jobs, store
 from .store import FactoryError
 
 FILE = Path(__file__).resolve().parent.parent / "deploy" / "crontab.txt"
@@ -75,11 +75,14 @@ def _read() -> str:
 
 
 def sync(dry: bool = False, path: Path | None = None) -> list[tuple[str, str]]:
-    moved = jobs.moved()
-    wanted = "".join(l for l in (path or FILE).read_text().splitlines(True) if _job(l) not in moved)
-    text, changes = plan(_read(), wanted)
-    if [c for c in changes if c[0] != "paused"] and not dry:
-        r = subprocess.run(["crontab", "-"], input=text, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise FactoryError(f"crontab - failed: {r.stderr.strip()}")
+    # one sync at a time, from reading the switch to writing the crontab: a release's sync that read an
+    # older switch must never write after a rollback's sync
+    with store.lock("cron.lock"):
+        moved = jobs.moved()
+        wanted = "".join(l for l in (path or FILE).read_text().splitlines(True) if _job(l) not in moved)
+        text, changes = plan(_read(), wanted)
+        if [c for c in changes if c[0] != "paused"] and not dry:
+            r = subprocess.run(["crontab", "-"], input=text, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise FactoryError(f"crontab - failed: {r.stderr.strip()}")
     return changes

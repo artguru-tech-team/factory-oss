@@ -154,6 +154,13 @@ command prints it.
 - trigger.dev or the public hostname down means moved jobs do not run. The missed-window findings
   and any Uptime Kuma heartbeat report it; `factory dispatch back <job>` brings a job home.
 - A run that failed on the host fails in trigger.dev and is not run again there. Retries cover only
-  a host that did not answer, and they attach to the process already started.
+  a host that did not answer. They attach to the process already started; if the route restarted in
+  between, the run fails with "unknown run" and the job is not started again: read its log.
+- After a release that changes a moved job's line in `deploy/crontab.txt`, run
+  `factory dispatch move <job>` again: it updates the one schedule. Until then trigger.dev keeps the
+  old timing, while `factory dispatch list` shows the new one.
+- trigger.dev spreads runs over an hour unless a schedule asks for no window, which `move` does. Its
+  free plan may still apply a 60-minute window (never past the next run); `move` prints a warning
+  when it does.
 - The running route keeps the code it started with. After a factory release, stop the process on
   port 3048 and its watchdog starts the new one.

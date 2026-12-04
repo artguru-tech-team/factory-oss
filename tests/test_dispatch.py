@@ -5,13 +5,13 @@ import json
 import os
 import re
 import shlex
+import socket
 import sys
 import tempfile
 import threading
 import time
 import unittest
 from datetime import datetime, timedelta, timezone
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -198,6 +198,26 @@ class RouteTest(Base):
         self.assertEqual(self.call("relay", poll=True), (410, {"error": "unknown run"}))
         self.assertEqual(self.ran(), 0)
 
+    def test_a_run_id_never_starts_twice_even_after_a_restart(self):
+        self.assertEqual(self.call("relay")[0], 200)
+        dispatch._runs.clear()  # what a restart forgets: the started run ids are on disk
+        self.assertEqual(self.call("relay"), (410, {"error": "unknown run"}))
+        self.assertEqual(self.ran(), 1)
+        self.assertEqual(self.call("relay", run="r2")[0], 200)
+
+    def test_one_process_per_job_without_spawning_a_second(self):
+        with mock.patch.object(dispatch, "HOLD", 0.1):
+            self.assertEqual(self.call("build", run="one")[0], 202)
+        with mock.patch.object(dispatch, "_spawn", side_effect=AssertionError("spawned")):
+            for run in ("two", "three"):
+                self.assertEqual(self.call("build", run=run), (423, {"error": "already running"}))
+        self.assertEqual(len(dispatch._runs), 1)
+
+    def test_a_job_that_exits_75_itself_is_a_failure_not_a_skip(self):
+        self.crontab.write_text(line(self.tmp, "sweep", "raise SystemExit(75)"))
+        self.assertEqual(self.call("sweep"), (200, {"job": "sweep", "done": True, "exit": 1}))
+        self.assertEqual(jobs.load()["sweep"]["fails"], 1)
+
     def test_old_run_ids_are_forgotten_but_running_ones_are_kept(self):
         with mock.patch.object(dispatch, "KEEP_RUNS", 1):
             with mock.patch.object(dispatch, "HOLD", 0.1):
@@ -211,7 +231,7 @@ class RouteTest(Base):
 class HttpTest(Base):
     def setUp(self):
         super().setUp()
-        server = ThreadingHTTPServer(("127.0.0.1", 0), dispatch.Handler)
+        self.server = server = dispatch.Server(("127.0.0.1", 0), dispatch.Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
@@ -234,6 +254,29 @@ class HttpTest(Base):
         self.assertEqual(self.http("POST", "/dispatch", b"", headers)[0], 413)
         self.assertEqual(self.http("GET", "/dispatch")[0], 501)
         self.assertEqual(self.ran(), 1)
+
+    def test_a_trickling_connection_is_cut_at_the_deadline(self):
+        with mock.patch.object(dispatch, "DEADLINE", 0.5), socket.create_connection(("127.0.0.1", self.port), 5) as s:
+            s.sendall(b"POST /dispatch HTTP/1.1\r\nContent-Length: 1000\r\n\r\n")
+            started = time.time()
+            with contextlib.suppress(OSError):
+                for _ in range(40):
+                    s.sendall(b"x")
+                    time.sleep(0.2)
+            self.assertLess(time.time() - started, 5)
+
+    def test_connections_past_the_cap_are_closed_unread(self):
+        taken = 0
+        while self.server.slots.acquire(blocking=False):
+            taken += 1
+        self.assertEqual(taken, dispatch.MAX_CONNECTIONS)
+        headers, body = self.request({"job": "relay", "run": "r1"})
+        with self.assertRaises((OSError, http.client.HTTPException)):
+            self.http("POST", "/dispatch", body, headers)
+        self.server.slots.release()
+        self.assertEqual(self.http("POST", "/dispatch", body, headers)[0], 200)
+        for _ in range(taken - 1):
+            self.server.slots.release()
 
     def test_an_unexpected_error_says_only_internal_error(self):
         store.write_text(dispatch.SEEN_REL, "not json")

@@ -54,7 +54,7 @@ class FakeApi(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             key = body["deduplicationKey"]
             api.schedules[key] = {"id": f"sched_{key}", **body}
-            return self.reply(200, api.schedules[key])
+            return self.reply(200, {**api.schedules[key], **api.extra})
         if self.command == "GET":
             rows = list(api.schedules.values())
             page = int(self.path.split("page=")[1].split("&")[0])
@@ -87,7 +87,7 @@ class MoveTest(Base):
         self.crontab_now = FakeCrontab("0 1 * * * backup.sh\n" + "".join(
             l for l in self.crontab.read_text().splitlines(True) if not l.startswith("#")))
         self.before = self.crontab_now.text
-        self.api = types.SimpleNamespace(schedules={}, calls=[], status={})
+        self.api = types.SimpleNamespace(schedules={}, calls=[], status={}, extra={})
         self.route = serve(self, dispatch.Handler)
         for patch in (mock.patch.object(dispatch, "TRIGGER_API", serve(self, type("Api", (FakeApi,), {"api": self.api}))),
                       mock.patch.object(cron, "subprocess", types.SimpleNamespace(run=self.crontab_now.run))):
@@ -111,12 +111,24 @@ class MoveTest(Base):
         self.assertIn(("remove", "factory-relay"), result["crontab"])
         sent = self.api.schedules["factory-job-relay"]
         self.assertEqual({k: sent[k] for k in sent if k != "id"},
-                         {"task": "factory-job", "cron": "*/5 * * * *", "timezone": "Europe/Paris",
+                         {"task": "factory-job", "cron": "*/5 * * * *", "timezone": "Europe/Paris", "window": "0m",
                           "externalId": "relay", "deduplicationKey": "factory-job-relay"})
+        self.assertIsNone(result["warning"])
         dispatch.move("relay")  # again: the same one schedule
         self.assertEqual((len(self.api.schedules), jobs.moved()), (1, {"relay"}))
         self.assertEqual([j["at"] for j in dispatch.status()["jobs"] if j["job"] == "relay"], ["trigger.dev"])
         self.assertEqual(self.ran(), 0)  # a move runs nothing
+
+    def test_a_delay_the_plan_imposes_is_reported(self):
+        self.api.extra = {"appliedSchedulePolicy": {"minimumWindowSeconds": 3600, "reason": "free_schedule"}}
+        self.assertIn("60 minutes", dispatch.move("relay")["warning"])
+
+    def test_a_cron_sync_waits_for_the_one_in_progress(self):
+        done = threading.Event()
+        with store.lock("cron.lock"):
+            threading.Thread(target=lambda: (cron.sync(), done.set()), daemon=True).start()
+            self.assertFalse(done.wait(0.3))
+        self.assertTrue(done.wait(10))
 
     def test_a_later_cron_sync_keeps_a_moved_job_out(self):
         dispatch.move("relay")

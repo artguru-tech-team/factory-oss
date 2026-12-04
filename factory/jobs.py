@@ -244,6 +244,9 @@ def _run(name, argv, every, grace, now):
         code = 127
     if code < 0:  # killed by a signal: report it the way a shell does (137 for SIGKILL), not -9
         code = 128 - code
+    if code == BUSY and name in MOVABLE:  # BUSY means "nothing ran": a command's own 75 is a failure
+        print(f"factory: job {name}: the command exited {BUSY}, recorded as 1", file=sys.stderr)
+        code = 1
     finish(name, code, now=now)
     heartbeat(name, code, int((time.monotonic() - started) * 1000))
     return code

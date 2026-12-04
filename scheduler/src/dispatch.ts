@@ -14,7 +14,8 @@ export function sign(key: string, timestamp: string, body: string): string {
 }
 
 /**
- * One run of one job. The same `run` id on a retry attaches to the process the host already started.
+ * One run of one job. A retry sends the same `run` id: the host attaches it to the process it already
+ * started, or answers 410 if it restarted since, and never runs the job a second time for that id.
  * A thrown plain Error is worth a retry (the host did not answer); a Permanent one is not, so a job
  * that ran and failed is never run again here: it fails the run, which raises the alert.
  */

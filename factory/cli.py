@@ -396,7 +396,8 @@ def _crontab_lines(changes):
 
 def dispatch_move(a):
     r = dispatch.move(a.job)
-    return r, "\n".join([f"ok: {a.job} runs from trigger.dev ({r['cron']}, {r['timezone']})"] + _crontab_lines(r["crontab"]))
+    return r, "\n".join([f"ok: {a.job} runs from trigger.dev ({r['cron']}, {r['timezone']})"] + _crontab_lines(r["crontab"])
+                        + ([f"warning: {r['warning']}"] if r["warning"] else []))
 
 
 def dispatch_back(a):
