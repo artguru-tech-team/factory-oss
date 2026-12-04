@@ -535,6 +535,17 @@ class ScreenTest(Base):
             self.assertEqual(self.edit({"action": "add", "email": f"new{len(config.get('team.people'))}@example.com", "name": name})[0], 200)
         self.assertEqual(list(config.get("team.people")), ["olive", "lee", "kim-2", "zed-2", "person"])
 
+    def test_an_add_works_after_a_broken_team_was_repaired_by_hand(self):
+        olive = PEOPLE["olive"]
+        for broken in ({"people": [olive]}, {"people": "olive"}, [olive], "olive", 7):
+            cfg = store.read("config.json", {})
+            cfg["team"] = broken
+            store.write("config.json", cfg)
+            key, value = ("team.people", {"olive": olive}) if isinstance(broken, dict) else ("team", {"people": {"olive": olive}})
+            config.set_value(key, json.dumps(value), as_json=True)
+            code, out = self.edit({"action": "add", "email": f"new{len(config.history())}@example.com", "name": "New"})
+            self.assertEqual(code, 200, (broken, out))
+
     def test_a_caller_whose_address_cannot_be_listed_is_not_skipped(self):
         for email in ("jos\u00e9@example.com", "\u212aim@example.com"):  # the second lower-cases to ASCII
             code, out = team.save(team.person(email), {"action": "add", "email": "sam@example.com", "role": "owner"})
@@ -637,8 +648,8 @@ class ScreenScriptTest(unittest.TestCase):
         script = """
 const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
-const ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
-  fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(){},toast(){},render(){},renderPreservingDraft(){}});
+const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
+  fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
 vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign}",ctx);
 const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
 (async()=>{
@@ -655,6 +666,9 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
   TM.proj="a";  // the project drawer holds no draft: it stays open and reloads
   el("#teamDrawer").open=true;fail=Object.assign(new Error("no"),{status:409});await tmSave({action:"assign"},"");
   out.project=el("#teamDrawer").open;
+  fail=null;TM.proj="a";el("#teamDrawer").open=true;toasts.length=0;await tmSave({action:"assign",person:"rae",n:3},"Saved: Rae");
+  out.saved=[el("#teamDrawer").open,toasts];
+  TM.proj=null;TM.form.name="Sam";TM.data={me:{owner:false},people:[]};out.dirtyWithoutForm=(el("#teamDrawer").open=false,el("#tmDlg").open=false,teamDirty());
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -669,6 +683,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
         self.assertTrue(out["project"])
         self.assertEqual((out["sameTwice"], out["otherWhileBusy"]), (False, True))  # a double click is one change
         self.assertTrue(out["anotherDrawer"])  # a late reply about someone else leaves this drawer alone
+        self.assertEqual(out["saved"], [True, ["Saved: Rae"]])  # the message that also shows inside an open drawer
+        self.assertFalse(out["dirtyWithoutForm"])  # no add form on screen: its old text holds nothing back
 
 
 class ReadTest(Base):

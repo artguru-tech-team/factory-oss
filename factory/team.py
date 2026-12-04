@@ -293,7 +293,8 @@ def _new_id(name, people):
 
 
 def _past_ids():
-    """Every id the config history mentions, whichever level of `team` was written."""
+    """Every id the config history mentions, whichever level of `team` was written. History also keeps the broken
+    values a repair replaced: those mention nobody."""
     ids = set()
     for change in config.history():  # ponytail: 200 changes are kept, plenty for a page left open
         parts = change["key"].split(".")
@@ -304,8 +305,9 @@ def _past_ids():
             continue
         for value in (change.get("old"), change.get("new")):
             if len(parts) == 1:
-                value = (value or {}).get("people")
-            ids.update(value or ())
+                value = value.get("people") if isinstance(value, dict) else None
+            if isinstance(value, dict):
+                ids.update(value)
     return ids
 
 

@@ -11259,7 +11259,7 @@ document.addEventListener("input",e=>{
 const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null};
 const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
 const TM_RANK={pm:0,reviewer:1,viewer:2};
-const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||route.view==="team"&&(TM.form.email.trim()||TM.form.name.trim()));
+const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||route.view==="team"&&TM.data?.me?.owner!==false&&(TM.form.email.trim()||TM.form.name.trim()));
 function teamLoad(){
   TM.loaded=true;TM.err="";
   fetch("api/team"+Q)
