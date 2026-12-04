@@ -81,6 +81,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.click("[data-qa-go]");
   ok((await err()).includes("product"), "a bug needs a product");
   await p.selectOption("#qaProd", "orbit");
+  ok((await p.inputValue("#qaRepo")) === "orbit/web", "the repo set for bug reports is picked");
+  await p.selectOption("#qaRepo", "");
   await p.fill("#qaText", "Export button does nothing");
   await p.click("[data-qa-go]");
   ok((await err()).includes("repo"), "two repos: the form asks which");
@@ -222,7 +224,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.fill("[data-qaq]", "0THER");
   await p.click('[data-qa-sess="t-other"]');
   await p.click("[data-ss-clear]");
-  ok(await p.locator('[data-qa-sess="t-other"]').count() === 0, "the project's sessions are listed again");
+  ok(await p.locator('[data-qa-sess="t-other"]').count() === 0, "clearing the search goes back to this project");
   await p.fill("#qaMore", "stop now");
   await p.click("[data-qa-go]");
   ok((await err()).includes("session"), "a session the cleared search hides is not messaged");

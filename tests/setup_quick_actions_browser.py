@@ -16,6 +16,7 @@ def more():
     ps = store.products()
     store.write("products.json", {**ps, "orbit": {"name": "Orbit", "workspaces": [], "repos": ["orbit/web", "orbit/app"],
                                                   "run_labels": []}})
+    store.write("intake.json", {"repos": {"orbit": "orbit/web"}, "jam_read": None})
     base.save_proj("orbit-inv", "Team invitations", [base.phase("Build", 1, 4, base.day(9))], product="orbit")
 
 

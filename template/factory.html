@@ -13069,7 +13069,8 @@ const area=(id,l,ph)=>`<label class="as-lbl" for="${id}">${l}</label><textarea c
 const seg=(name,label,opts)=>`<div class="as-lbl">${label}</div><div class="qa-seg" role="group" aria-label="${label}">${opts.map(([v,l])=>`<button type="button" data-seg="${name}" data-v="${v}" aria-pressed="${S[name]===v}">${l}</button>`).join("")}</div>`;
 const next=t=>`<p class="qa-next"><b>What happens next:</b> ${t}</p>`;
 function repoSel(){
- const L=(DATA.productRepos||{})[S.prod]||[];
+ const L=(DATA.productRepos||{})[S.prod]||[],set=(DATA.bugRepos||{})[S.prod];
+ if(S.qaRepo==null&&L.includes(set))S.qaRepo=set; // the repo bug reports already go to
  return L.length>1?`<label class="as-lbl" for="qaRepo">Where is the code</label><select class="ff-in" id="qaRepo"><option value="">Pick the repo</option>${L.map(x=>`<option ${x===S.qaRepo?"selected":""}>${esc(x)}</option>`).join("")}</select>`:"";
 }
 const FORM={
@@ -13114,7 +13115,7 @@ const pick=id=>{keep();S.proj=id;S.pq="";paint();focusOn("[data-qa-go]")};
 const retype=(el,key)=>{const at=el.selectionStart,sel=el.matches("[data-qapq]")?"[data-qapq]":"[data-qaq]";keep();S[key]=el.value;
  paint();const n=dlg.querySelector(sel);n.focus();n.setSelectionRange(at,at)};
 dlg.addEventListener("cancel",saveDraft);
-dlg.addEventListener("change",e=>{if(e.target.id==="qaProd"){keep();S.prod=e.target.value;S.qaRepo="";S.dups=null;paint();focusOn("#qaProd")}
+dlg.addEventListener("change",e=>{if(e.target.id==="qaProd"){keep();S.prod=e.target.value;S.qaRepo=null;S.dups=null;paint();focusOn("#qaProd")}
  else if(e.target.id==="qaRepo"&&S.dups){keep();S.dups=null;paint();focusOn("#qaRepo")}}); // another repo: check again
 dlg.addEventListener("input",e=>{
  if(e.target.matches("[data-qapq]"))retype(e.target,"pq");

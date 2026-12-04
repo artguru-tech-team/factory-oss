@@ -126,6 +126,11 @@ class QuickActionsApiTest(unittest.TestCase):
         self.assertEqual(self.post("bugs", {"product": "multi", "title": TITLE, "repo": "acme/two"})[0], 200)
         self.assertEqual(self.created()["repo"], "acme/two")
 
+    def test_bug_repo_from_intake_json(self):
+        store.write("intake.json", {"repos": {"multi": "acme/one"}, "jam_read": None})
+        self.assertEqual(self.post("bugs", {"product": "multi", "title": TITLE})[0], 200)
+        self.assertEqual(self.created()["repo"], "acme/one")
+
     def test_bug_already_reported(self):
         self.rows = [{"number": 7, "title": TITLE, "body": "", "state": "open", "state_reason": None, "closed_at": None}]
         code, res = self.post("bugs", {"product": "acme", "title": TITLE.upper()})
