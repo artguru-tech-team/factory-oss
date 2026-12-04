@@ -6,6 +6,7 @@ owner what the agent must know."""
 from datetime import datetime, timezone
 import re
 import subprocess
+import threading
 import time
 
 from . import digest, secrets, store, uploads
@@ -78,7 +79,7 @@ def context(idea, product, project=None, repo=None):
         lines += [f"PROJECT: {project['name']}", f"GOAL: {goal or 'not written'}" + agent_text(project.get("answers")),
                   "PLAN: " + "; ".join(f"{p['name']} {p.get('merged', 0)}/{p.get('total', 0)}" for p in project.get("phases") or []),
                   "NEXT: " + "; ".join(map(str, project.get("next") or [])),
-                  "LAST UPDATES:\n" + "\n".join("- " + str(u.get("text", ""))[:400] for u in ups)]
+                  "LAST UPDATES:\n" + "\n".join("- " + digest.scrub(str(u.get("text", "")))[:400] for u in ups)]
     else:
         lines.append("OPEN PROJECTS: " + "; ".join(p["name"] for p in store.projects()
                                                    if p["product"] == product and not p.get("closedAt")))
@@ -89,9 +90,9 @@ def context(idea, product, project=None, repo=None):
 # ---------- the reply ----------
 
 
-def _line(v, most, what):
+def _line(v, most, what, least=2):
     v = " ".join(store.strip_links(v).split()) if isinstance(v, str) else ""
-    if not 2 <= len(v) <= most:
+    if not least <= len(v) <= most:
         raise FactoryError(f"model reply rejected: {what}")
     return v
 
@@ -109,7 +110,7 @@ def validate(reply):
         opts = q.get("options")
         if not isinstance(opts, list) or not 2 <= len(opts) <= 4:
             raise FactoryError("model reply rejected: 2 to 4 options expected")
-        opts = [_line(o, MAX_OPTION, "bad option") for o in opts]
+        opts = [_line(o, MAX_OPTION, "bad option", 1) for o in opts]
         if len({o.casefold() for o in opts}) != len(opts):
             raise FactoryError("model reply rejected: the same option twice")
         out.append({"q": _line(q.get("q"), MAX_Q, "bad question"), "why": _line(q.get("why"), MAX_Q, "bad why"),
@@ -140,6 +141,25 @@ def _used_today():
     return sum(isinstance(h, dict) and str(h.get("at", "")).startswith(day) for h in _history())
 
 
+def _call(left, *args):
+    """urllib's timeout is for each read, and a gateway may send spaces while the model thinks: stop waiting for it."""
+    got = []
+
+    def call():
+        try:
+            got.append(digest.call_model(*args, system=SYSTEM, job="factory-questions", timeout=left))
+        except Exception as e:
+            got.append(e)
+    t = threading.Thread(target=call, daemon=True)
+    t.start()
+    t.join(left)
+    if not got:
+        raise FactoryError("no answer in time")
+    if isinstance(got[0], Exception):
+        raise got[0]
+    return got[0]
+
+
 def ask(idea, product, project=None, repo=None):
     """{found, questions} for this idea. One form at a time; a second one waits for the first."""
     end = time.monotonic() + DEADLINE
@@ -156,6 +176,7 @@ def _ask(idea, product, project, repo, end):
     settings = digest.digest()
     try:
         key = secrets.get_secret("llm-key")
+        digest._llm_conf(settings)  # a missing setting is not a model call
     except FactoryError as e:
         raise QuestionsError(f"the question writer is not set up: {e}", 503)
     what = "IDEA" if project else "IDEA FOR A NEW PROJECT (several weeks of features)"
@@ -169,10 +190,10 @@ def _ask(idea, product, project, repo, end):
             raise QuestionsError(f"{DAILY_MAX} calls today, the daily limit. It starts again at 00:00 UTC", 429)
         cost = 0.0
         try:
-            reply, cost, _h = digest.call_model(settings, prompt, key, system=SYSTEM, job="factory-questions", timeout=left)
+            reply, cost, _h = _call(left, settings, prompt, key)
             out = validate(reply)
         except Exception as e:
-            err = str(e) if isinstance(e, FactoryError) else type(e).__name__
+            err = re.sub(r"^\S+ https?://\S+ -> ", "", str(e)) if isinstance(e, FactoryError) else type(e).__name__
             _record(cost or getattr(e, "cost", 0.0), err)
             continue
         _record(cost)

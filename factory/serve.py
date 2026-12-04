@@ -576,6 +576,11 @@ def ask_questions(patch):
     product, idea, err = _named(patch, "idea")
     if err:
         return 400, {"error": err}
+    if not project:
+        try:  # before the questions, not after the owner answered them
+            store.refuse_same_name(product, idea, store.projects())
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
     repos = store.products()[product].get("repos") or []
     repo = patch.get("repo") if patch.get("repo") in repos else repos[0] if repos else None
     try:

@@ -34,6 +34,9 @@ class QuestionsTest(unittest.TestCase):
         store.write("products.json", {"acme": {"name": "Acme", "workspaces": [], "repos": ["acme/app"], "run_labels": []}})
         store.add_project("acme", "build", "Gift cards")
         store.write("roadmap.json", {"items": [{"id": "r1", "product": "acme", "title": "Wallet refunds", "lane": "next"}], "sources": {}})
+        conf = deepcopy(digest.DEFAULT_DIGEST)
+        conf["llm"].update(base_url="https://llm.example.com/v1", model="m")
+        store.write(digest.DIGEST_REL, conf)
         questions._trees.clear()
         self.model = self.patch(digest, "call_model", return_value=(GOOD, 0.002, {}))
         self.patch(secrets, "get_secret", return_value="k")
@@ -106,6 +109,7 @@ class QuestionsTest(unittest.TestCase):
         self.assertNotIn("evil.example", r["questions"][1]["q"])
         self.assertNotIn("\n", r["questions"][1]["q"])
         self.assertEqual(questions.validate(changed(lambda r: r.pop("found")))["found"], [])
+        self.assertEqual(questions.validate(changed(lambda r: q(r).update(options=["5", "10"])))["questions"][1]["options"], ["5", "10"])
 
     def test_a_bad_reply_is_asked_once_more_then_fails_with_no_template(self):
         self.model.side_effect = [({}, 0.001, {}), (GOOD, 0.002, {})]
@@ -116,6 +120,30 @@ class QuestionsTest(unittest.TestCase):
         self.assertIn("no choices", res["error"])
         self.assertEqual([h["cost_usd"] for h in self.history()], [0.001, 0.002, 0.003, 0.003])
         self.assertIn("error", self.history()[0])
+
+    def test_a_slow_gateway_and_a_missing_setting(self):
+        self.model.side_effect = lambda *a, **k: time.sleep(7)
+        with mock.patch.object(questions, "DEADLINE", 3.2):
+            at = time.monotonic()
+            code, res = self.post({"product": "acme", "idea": "Mobile app"})
+        self.assertLess(time.monotonic() - at, 6)
+        self.assertEqual((code, "no answer in time" in res["error"]), (502, True))
+        self.model.side_effect = store.FactoryError("POST https://llm.example.com/v1/chat/completions -> HTTP 500")
+        code, res = self.post({"product": "acme", "idea": "Mobile app"})
+        self.assertIn("(HTTP 500)", res["error"])
+        n = len(self.history())
+        store.write(digest.DIGEST_REL, digest.DEFAULT_DIGEST)
+        code, res = self.post({"product": "acme", "idea": "Mobile app"})
+        self.assertEqual((code, len(self.history())), (503, n))  # no call was made, so none is counted
+
+    def test_a_taken_name_is_refused_before_the_questions(self):
+        code, res = self.post({"product": "acme", "idea": "gift cards"})
+        self.assertEqual((code, "already exists" in res["error"]), (400, True))
+        self.model.assert_not_called()
+
+    def test_an_email_on_the_cut_of_an_update_is_masked(self):
+        store.append_line("updates/gift-cards.jsonl", {"at": store.now_iso(), "text": "x " * 193 + "jo.doe@example.com"})
+        self.assertNotIn("jo.doe", questions.context("an idea", "acme", store.find_project("gift-cards")))
 
     def test_limits(self):
         with mock.patch.object(questions, "DAILY_MAX", 1):

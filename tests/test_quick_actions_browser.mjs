@@ -270,12 +270,65 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await shot("question-down");
   await p.click("[data-q-next]");
   ok((await err()).includes("few words"), "the idea alone is still not enough");
-  await p.fill("#qaOwn", "It must work on a phone");
+  const note = "It must work on a phone\nand offline";
+  await p.fill("#qaOwn", note);
   await p.click("[data-q-next]");
   await p.locator("[data-qa-go]").waitFor();
   ok((await p.locator(".qa-sum").innerText()).includes("It must work on a phone"), "the owner's note is the answer");
+  await p.click("[data-q-back]");
+  ok((await p.inputValue("#qaOwn")) === note, "Back keeps the lines of the note");
+  await p.click("[data-q-next]");
+  await p.locator("[data-q-edit=form]").click();
+  await p.click("[data-qa-go]");
+  ok((await p.inputValue("#qaOwn")) === note, "so does Edit on the idea, then Next");
+  let again = 0;
+  await p.route("**/api/questions**", r => { again++; return r.continue(); });
+  await p.click("[data-q-again]");
+  await p.locator("[data-q-again]").waitFor();
+  ok(again === 1 && (await p.inputValue("#qaOwn")) === note, "Try again asks the writer again, and the note stays");
+  await p.unroute("**/api/questions**");
   await p.click("[data-qa-x]");
   ok(!(await p.evaluate(() => hasMsgDraft())), "Cancel drops the questions");
+
+  // a slow reply for another idea does not replace the questions on screen
+  await p.evaluate(() => qaFeature("healthy"));
+  await p.fill("#qaText", `Alpha ${tag}`);
+  await p.click("[data-qa-go]");
+  await p.locator("[data-q-opt]").first().waitFor();
+  let late;
+  await p.route("**/api/questions**", async r => { await new Promise(ok => { late = ok; }); await r.continue(); });
+  await p.click("[data-q-back]");
+  await p.fill("#qaText", `Beta ${tag}`);
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg [role=status]").waitFor();
+  await p.click("[data-q-back]");
+  await p.fill("#qaText", `Alpha ${tag}`);
+  await p.click("[data-qa-go]");
+  const beta = p.waitForResponse(r => r.url().includes("api/questions"));
+  late();
+  await (await beta).finished();
+  await p.evaluate(() => new Promise(ok => setTimeout(ok, 50)));
+  await p.unroute("**/api/questions**");
+  await p.locator("[data-q-opt]").first().dblclick();
+  ok((await p.locator(".qa-prog").innerText()).includes("2 of 3"), "a double click answers one question");
+  await p.click("[data-q-back]");
+  ok((await p.locator("#qaT").innerText()) === `Who uses Alpha ${tag}?`, "a late reply for another idea changes nothing");
+  await p.click("[data-q-next]");
+
+  // + New feature in another project keeps that draft
+  await p.keyboard.press("Escape");
+  await p.evaluate(() => qaFeature("orbit-inv"));
+  ok((await err()).includes("unfinished feature for Gift cards") && (await p.locator(".qa-prog").innerText()).includes("2 of 3"), "an unfinished feature of another project comes back and says so");
+  await p.click("[data-qa-x]");
+
+  // a project name that is taken is refused before the questions
+  await act("p");
+  await p.selectOption("#qaProd", "orbit");
+  await p.fill("#qaText", "Team invitations");
+  await p.click("[data-qa-go]");
+  await p.locator("#qaDlg > .ff-err:not([hidden])").waitFor();
+  ok((await err()).includes("already exists") && await p.locator("#qaText").isVisible(), "a taken project name is refused on the form");
+  await p.click("[data-qa-x]");
 
   // the button in a project opens the same form
   await p.evaluate(() => qaFeature("healthy"));

@@ -441,9 +441,17 @@ def snapshot(p):
                                              sum(x["merged"] for x in p["phases"])]
 
 
+def refuse_same_name(product, name, existing):
+    """The page shows a new project only after the next build, so the owner may create it again."""
+    same = next((p for p in existing if p["product"] == product and not p.get("closedAt")
+                 and p["name"].casefold() == name.casefold()), None)
+    if same:
+        raise FactoryError(f"{same['name']!r} already exists on this product. A new project can take up to "
+                           "10 min to show after a reload")
+
+
 def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", unit="", baseline=None, target=None, files=(), answers=()):
-    """Create a project. With no pid, one is made from the name, and an open project of the product with that name
-    is refused: the page shows a new project only after the next build, so the owner may create it again."""
+    """Create a project. With no pid, one is made from the name, and the name of an open project is refused."""
     if product not in products():
         raise FactoryError(f"no product {product!r} (add it: factory product set {product} --name ...)")
     if pid is not None:
@@ -453,11 +461,7 @@ def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", un
         existing = projects()
         taken = {p["id"] for p in existing}
         if pid is None:
-            same = next((p for p in existing if p["product"] == product and not p.get("closedAt")
-                         and p["name"].casefold() == name.casefold()), None)
-            if same:
-                raise FactoryError(f"{same['name']!r} already exists on this product. A new project can take up to "
-                                   "10 min to show after a reload")
+            refuse_same_name(product, name, existing)
             base = slug(name)[:36].strip("-")  # room for "-999"
             pid, n = base, 2
             while pid in taken:

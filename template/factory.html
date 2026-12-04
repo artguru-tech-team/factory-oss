@@ -12434,6 +12434,7 @@ const ffSame=(a,b)=>new Date(a).toISOString().slice(0,10)===new Date(b).toISOStr
 const ffFmt=h=>{if(h<1)return Math.max(1,Math.round(h*60))+" min";if(h<10){const m=Math.round((h%1)*60);return Math.floor(h)+" h"+(m?" "+m+" min":"")}return h<48?Math.round(h)+" h":(Math.round(h/24*10)/10)+" d"};
 const ffTs=v=>typeof v==="number"?v:(v?Date.parse(v):0)||0;
 const ffTitle=f=>f.idea||f.title||"";
+const ffPname=id=>(proj(id)||{name:id}).name;
 const ffPprod=f=>f.product||(proj(f.project)||{product:""}).product;
 const ffRawList=()=>Array.isArray(DATA.features)?DATA.features:[];
 const ffProtoOf=f=>f.proto_id?(DATA.protos||[]).find(p=>p.id===f.proto_id)||null:null;
@@ -13126,7 +13127,7 @@ document.addEventListener("drop",e=>{
 (()=>{
 const I=attIco;
 const ACT=[
- ["feature","f","New feature","Your idea. An agent makes a prototype first.",I("M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z")],
+ ["feature","f","New feature","Your idea, a few questions, then an agent makes a prototype.",I("M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z")],
  ["bug","b","Report a bug","Opens an issue. Triage checks it, the fix lane takes it.",I("M5 6.5a3 3 0 016 0v3a3 3 0 01-6 0zM8 4V2.5M5 8H2.5M13.5 8H11M5 10.5L3 12M11 10.5l2 1.5M5 6L3 4.5M11 6l2-1.5")],
  ["roadmap","r","Add to the roadmap","Keep an idea for later. Nothing starts.",I("M2.5 4h7M2.5 8h11M2.5 12h5")],
  ["project","p","New project","A bigger piece of work with its own plan and dates.",I("M2 4.5h4l1.5 1.5H14v7H2z")],
@@ -13218,8 +13219,10 @@ const FN=()=>S.act==="feature",guided=()=>FN()||S.act==="project";
 const where=()=>FN()?proj(S.proj).name:DATA.products[S.prod].name;
 const ideaKey=()=>[S.act,FN()?S.proj:S.prod,S.qaText.trim(),FN()?S.qaRepo:""].join("|");
 const qWait=()=>S.asking&&S.asking===ideaKey();
+// the owner's note in place of questions is edited where it was written: a one-line field would join its lines
+const openQ=i=>{if(S.Q[i].options.length){S.step=i;return}S.step="down";if(S.typed?.at!=="down")S.typed={at:"down",v:S.A[0]}};
 function ask(){
- if(S.Q&&S.key===ideaKey()){S.step=0;paint();return}
+ if(S.Q&&S.key===ideaKey()){S.asking=null;openQ(0);paint();return} // a reply still on its way is for another idea
  S.step="load";paint();
  if(qWait())return; // the same idea is already with the model
  const mine=S,key=S.asking=ideaKey();
@@ -13233,7 +13236,8 @@ function ask(){
   if(mine.asking!==key)return;
   mine.asking=null;mine.why=e.status?e.message:"the server did not answer";
   if(mine.step!=="load")return;
-  mine.step="down";if(dlg.open&&S===mine)paint();
+  const no=e.status===400;mine.step=no?undefined:"down"; // the idea or the name itself is refused: back to the form
+  if(dlg.open&&S===mine){paint(no?mine.why:"");if(no)focusOn("#qaText")}
  });
 }
 const own_=i=>S.typed?.at===i?S.typed.v:S.A[i]&&!S.Q[i].options.includes(S.A[i])?S.A[i]:"";
@@ -13263,6 +13267,7 @@ function qNext(){
  if(S.step==="down"){
   if(v.length<4)return bad("Write a few words, or try again.","#qaOwn");
   if(!attTyped(dlg.querySelector(".qa-att")))return;
+  S.files.forEach(f=>delete f.at);
   Object.assign(S,{Q:[{q:"What must the agent know?",why:"",options:[],need:true}],found:[],A:[v],key:ideaKey(),typed:null,step:"sum"});paint();return;
  }
  if(v)return answer(v);
@@ -13271,7 +13276,7 @@ function qNext(){
  answer(a);
 }
 function qBack(){
- keep();S.step=S.step==="sum"?S.Q.length-1:typeof S.step==="number"&&S.step?S.step-1:undefined;
+ keep();if(S.step==="sum")openQ(S.Q.length-1);else S.step=typeof S.step==="number"&&S.step?S.step-1:undefined;
  paint();if(S.step===undefined)focusOn("#qaText");
 }
 function paint(err){
@@ -13282,15 +13287,16 @@ function paint(err){
  dlg.scrollTop=top;
  if(S.thread&&!dlg.querySelector('[data-qa-sess][aria-pressed="true"]'))S.thread=null; // never send to a session you cannot see
 }
-function start(k){
+function start(k,note){
  menu.hidePopover();
  if(qaDraft[k]){S=qaDraft[k];delete qaDraft[k];tick()}
  else S={act:k,proj:C.p?C.p.id:"",prod:C.prod||"",lane:"next",kind:"build",files:[]};
  if(S.proj&&k==="agent")return openAssign(S.proj);
- paint();dlg.showModal();
+ paint(note);dlg.showModal();
  ([...dlg.querySelectorAll("select,input:not([type=file]),textarea")].find(x=>!x.value)||dlg.querySelector("select,button")).focus();
 }
-qaFeature=id=>{const p=proj(id);C={p,prod:p.product};const d=qaDraft.feature;if(d&&d.proj!==id&&!d.busy)delete qaDraft.feature;start("feature")};
+qaFeature=id=>{const p=proj(id);C={p,prod:p.product};const d=qaDraft.feature;if(d&&!d.proj)d.proj=id;
+ start("feature",d&&d.proj!==id?`This is your unfinished feature for ${ffPname(d.proj)}. Finish it or cancel it, then add one here.`:"")};
 const FIELDS=["qaText","qaMore","qaMetric","qaBase","qaGoal","qaRepo"];
 const keep=()=>{FIELDS.forEach(id=>{const x=document.getElementById(id);if(x)S[id]=x.value});const o=dlg.querySelector("#qaOwn");if(o)S.typed={at:S.step,v:o.value}};
 const saveDraft=()=>{keep();if(S.busy||S.files.length||S.files.txt||FIELDS.some(f=>f!=="qaRepo"&&(S[f]||"").trim()))qaDraft[S.act]=S;tick()};
@@ -13308,6 +13314,7 @@ dlg.addEventListener("input",e=>{
 });
 dlg.addEventListener("click",e=>{
  const at=sel=>e.target.closest(sel);let x;
+ if(e.detail>1&&(e.target===dlg||at("[data-q-opt],[data-q-auto]")))return; // a double click: its second half lands on what came next
  if(e.target===dlg){saveDraft();dlg.close();return}
  if(at("[data-qa-x]")){attDrop(S.files);dlg.close();return}
  if(at("[data-qa-back]")){saveDraft();dlg.close();openMenu(true);return}
@@ -13316,8 +13323,8 @@ dlg.addEventListener("click",e=>{
  if(at("[data-q-auto]"))return answer(null);
  if(at("[data-q-next]"))return qNext();
  if(at("[data-q-back]"))return qBack();
- if(at("[data-q-again]")){keep();return ask()}
- if(x=at("[data-q-edit]")){const n=x.dataset.qEdit;S.step=n==="form"?undefined:S.Q[0].options.length?+n:"down";if(S.step==="down")S.typed={at:"down",v:S.A[0]};paint();if(n==="form")focusOn("#qaText");return}
+ if(at("[data-q-again]")){keep();S.key=null;return ask()}
+ if(x=at("[data-q-edit]")){const n=x.dataset.qEdit;if(n==="form")S.step=undefined;else openQ(+n);paint();if(n==="form")focusOn("#qaText");return}
  if(x=at("[data-qa-sess]")){keep();S.thread=x.dataset.qaSess;paint();focusOn("#qaMore");return}
  if(x=at("[data-qa-proj]"))return pick(x.dataset.qaProj);
  if(at("[data-qa-chg]")){keep();S.proj="";paint();focusOn("[data-qapq]");return}
