@@ -127,10 +127,10 @@ def _slug(title):
 # ---------- the rules ----------
 
 
-def _fields(cfg, product, title, steps, jam, no_recording, affected, group, owner_repo=None):
+def _fields(cfg, product, title, steps, jam, no_recording, affected, group, owner_repo=None, material=()):
     """Validated, sanitised fields, or (None, missing, problems). Reads no GitHub.
     owner_repo: the owner reports from the dashboard, to this repo. A title is enough; a report with no
-    steps is labelled needs-recording, so the fix lane waits."""
+    steps, recording or material (links and upload ids) is labelled needs-recording, so the fix lane waits."""
     missing, problems = [], []
     product = (product or "").strip()
     title = _one_line(title)
@@ -158,7 +158,7 @@ def _fields(cfg, product, title, steps, jam, no_recording, affected, group, owne
     if owner_repo:
         if not sweep._clean_source_text(steps).strip():  # only comment markers, from a pasted template
             steps = ""
-        no_recording = not steps
+        no_recording = not (steps or jam or material)
     elif not steps.strip():
         missing.append("steps")
     elif len(numbers) < 2 or numbers[0] != 1 or 2 not in numbers:
@@ -186,7 +186,7 @@ def _fields(cfg, product, title, steps, jam, no_recording, affected, group, owne
         "title": _safe_title(title), "title_text": title,
         "steps": steps, "jam": jam or None,
         "recording": jam or "none yet",
-        "affected": affected, "group": group or "team chat",
+        "affected": affected, "group": group or "team chat", "material": list(material),
         "money": money, "labels": labels,
         "all_labels": [sweep.INTAKE_LABEL, f"source:{SOURCE}"] + labels,
         "slug": slug, "marker": sweep.marker(SOURCE, slug),
@@ -205,7 +205,7 @@ def issue_body(fields, enrichment=()):
         lines.append(f"Affected: {sweep._safe_inline(fields['affected'])}")
     lines += [f"Reported in: {fields['group']}", f"Recording: {fields['recording']}", "", "Steps:"]
     lines += sweep._safe_fence(fields["steps"].splitlines() or ["not given"])
-    for title, items in enrichment:
+    for title, items in [*enrichment, *([("Files and links", fields["material"])] if fields["material"] else [])]:
         lines += ["", f"{title}:"]
         lines += [f"- {sweep._safe_inline(x)}" for x in items]
     lines += ["", fields["marker"]]
@@ -288,13 +288,13 @@ def check_text(res):
 
 
 def run(product, title, steps, jam=None, no_recording=False, affected=None, group=None,
-        new=False, join=None, dry=False, owner_repo=None):
+        new=False, join=None, dry=False, owner_repo=None, material=()):
     if new and join is not None:
         raise FactoryError("--new and --join together: file it as a new issue, or add this recording to one")
     if join is not None and join < 1:
         raise FactoryError(f"bad --join {join}: use a positive issue number")
     cfg = intake()
-    fields, missing, problems = _fields(cfg, product, title, steps, jam, no_recording, affected, group, owner_repo)
+    fields, missing, problems = _fields(cfg, product, title, steps, jam, no_recording, affected, group, owner_repo, material)
     if missing or problems:
         raise FactoryError(problems[0] if problems else MISSING_REASONS[missing[0]])
 

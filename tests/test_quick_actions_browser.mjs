@@ -240,6 +240,102 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await toast("Sent to 7C1E2");
   ok(readJson("relay.json").some(x => x.thread === "t-live" && JSON.stringify(x).includes(`Show me ${tag}`)), "the message is queued");
 
+  // files and links: picker, paste, drop, a slice that fails, and what reaches the agent
+  const drop = (sel, o, ev = "drop") => p.evaluate(([sel, o, ev]) => {
+    const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    const d = new DataTransfer();
+    for (const [n, t, body] of o.files || []) d.items.add(new File([t === "image/png" ? Uint8Array.from(atob(PNG), c => c.charCodeAt(0)) : body], n, { type: t }));
+    for (const k in o.data || {}) d.setData(k, o.data[k]);
+    const e = ev === "paste" ? new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })
+      : new DragEvent(ev, { dataTransfer: d, bubbles: true, cancelable: true });
+    document.querySelector(sel).dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [sel, o, ev]);
+  const names = f => p.locator(`dialog[open] [data-att=${f}] .qa-fl b`).allInnerTexts();
+  const done = f => p.waitForFunction(f => attList[f]().every(x => x.state === "ok"), f);
+  const fErr = () => p.locator("dialog[open] [data-f-err]").innerText();
+  const big = Buffer.alloc(20 * 1024 * 1024, 7);
+  let fail = 2;
+  await p.route("**/api/uploads**", async r => (r.request().url().includes("offset=") && fail-- > 0 ? r.abort() : r.continue()));
+  await act("m");
+  await p.setInputFiles("#qaDlg input[type=file]", { name: "demo.mp4", mimeType: "video/mp4", buffer: big });
+  await p.fill("#qaMore", `With files ${tag}`);
+  await p.fill("[data-qaq]", "7C1");
+  await p.click('[data-qa-sess="t-live"]');
+  ok((await names("qa")).join() === "demo.mp4", "the file stays in the list when the form redraws");
+  await done("qa");
+  ok(fail < 0, "two failed slices were sent again");
+  ok(await drop("body", { files: [["image.png", "image/png", "x"]] }, "paste"), "a photo pasted with nothing focused");
+  await drop("body", { files: [["notes.pdf", "application/pdf", "y"]] }, "dragover");
+  ok(await p.locator("#qaDlg.qa-drag").count() === 1, "a dragged file lights the form");
+  ok(await drop("body", { files: [["notes.pdf", "application/pdf", "y"]] }), "a file dropped beside the form does not open");
+  await drop("#qaDlg [data-f-link]", { data: { "text/plain": "https://example.com/a https://example.com/b" } }, "paste");
+  ok((await names("qa")).slice(1).join().replace(/\d+/, "N") === "Pasted image N.png,notes.pdf,example.com/a,example.com/b", `all are in the list: ${await names("qa")}`);
+  ok(!(await drop("#qaMore", { files: [["image.png", "image/png", "x"]], data: { "text/plain": "a b", "text/html": "<b>a</b>" } }, "paste")), "text from Word stays text");
+  await drop("body", { data: { "text/plain": "just words" } }, "paste");
+  ok((await fErr()).includes("That is text"), "pasted words outside a field are explained");
+  await p.locator("#qaDlg [data-f-link]").fill("not a link");
+  await p.click("[data-qa-go]");
+  ok((await fErr()).includes("not a link"), "a wrong link stops the send");
+  await p.locator("#qaDlg [data-f-link]").fill("example.com/typed");
+  await p.locator('[aria-label="Remove notes.pdf"]').click();
+  await done("qa");
+  ok(await p.evaluate(() => [...document.querySelectorAll("#qaDlg img.qa-th")].every(i => i.complete && i.naturalWidth)), "the photo shows its thumbnail");
+  await p.locator("#qaDlg .qa-att").scrollIntoViewIfNeeded();
+  await shot("message-files");
+  ok(await p.evaluate(() => { const d = document.getElementById("qaDlg"); return d.scrollWidth <= d.clientWidth; }), "the file list does not widen the form");
+  await p.click("[data-qa-go]");
+  await toast("Sent to 7C1E2");
+  const sent = readJson("relay.json").map(x => x.raw).find(x => x && x.includes(`With files ${tag}`)) || "";
+  const file = (sent.match(/- (\/.*\.mp4) \(demo\.mp4\)/) || [])[1];
+  ok(file && big.equals(fs.readFileSync(file)), "the agent's file is the same, byte for byte");
+  ok(["example.com/a", "example.com/b", "https://example.com/typed"].every(x => sent.includes(x)) && !sent.includes("notes.pdf"), "links sent, the removed file not");
+
+  // an upload that cannot finish says so, stops the send, and Retry goes on
+  await act("b");
+  await p.selectOption("#qaProd", "acme");
+  await p.fill("#qaText", `Files fail ${tag}`);
+  await p.unroute("**/api/uploads**");
+  await p.route("**/api/uploads**", r => r.fulfill({ status: 507, json: { error: "the server disk is almost full: add a link instead" } }));
+  await p.setInputFiles("#qaDlg input[type=file]", { name: "shot.txt", mimeType: "text/plain", buffer: Buffer.from("hi") });
+  await p.locator("#qaDlg [data-f-retry]").waitFor();
+  ok((await names("qa")).length === 1 && (await p.locator("#qaDlg .qa-fl small").innerText()).includes("disk is almost full"), "the reason is on the file");
+  await p.click("[data-qa-go]");
+  ok((await fErr()).includes("did not upload"), "a failed file stops the send");
+  await shot("upload-failed");
+  await p.unroute("**/api/uploads**");
+  await p.keyboard.press("Escape");
+  ok(await p.evaluate(() => hasMsgDraft()), "files alone make a draft");
+  await act("b");
+  await p.click("#qaDlg [data-f-retry]");
+  await done("qa");
+  await p.click("[data-qa-go]");
+  await toast("#431");
+  await closed();
+
+  // the two forms that were there before take files too
+  await p.evaluate(() => openNew("healthy"));
+  await p.fill("#ffIdea", `Gift notes ${tag}`);
+  await drop("body", { data: { "text/uri-list": "https://example.com/sketch" } });
+  ok((await names("ff")).join() === "example.com/sketch", "a dragged link lands in New feature");
+  await shot("feature-files");
+  const req = p.waitForRequest(r => r.url().includes("api/features") && r.method() === "POST");
+  await p.route("**/api/features**", r => r.fulfill({ status: 400, json: { error: "stopped by the test" } }));
+  await p.click("#ffDlg button[type=submit]");
+  ok((await req).postDataJSON().files[0].url === "https://example.com/sketch", "New feature sends it");
+  await p.unroute("**/api/features**");
+  await p.click("#ffDlg [data-ff-cancel]");
+  await p.evaluate(() => { DATA.assign.dispatcher = "online"; DATA.relayConfigured = true; openAssign("healthy"); });
+  await p.setInputFiles("#assignDrawer input[type=file]", { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("plan") });
+  await done("as");
+  await p.locator("[data-as-prov]").last().click();
+  ok((await names("as")).join() === "plan.txt", "Start an agent keeps its files when it redraws");
+  await p.locator("#assignDrawer .qa-att").scrollIntoViewIfNeeded();
+  await shot("agent-files");
+  await p.click("#asClose");
+  ok(await p.evaluate(() => AS.files.length === 0), "closing Start an agent drops its files");
+  ok(await drop("body", { files: [["a.png", "image/png", "x"]] }), "with no form open, a dropped file does not replace the page");
+
   // the N key stays out of text fields, and nothing scrolls sideways
   await act("r");
   await p.locator("#qaText").focus();
