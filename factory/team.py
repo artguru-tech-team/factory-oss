@@ -129,12 +129,12 @@ def person(email):
 
 
 def reviewers(project_id):
-    """Names of the people with the reviewer role on a project."""
+    """Names of the people with the reviewer role on a project, each on one line: they go into agents' instructions."""
     try:
         people = parse(config.get("team"))[0]
     except store.FactoryError:
         return []
-    return [p["name"] for p in people or [] if p["projects"].get(project_id) == "reviewer"]
+    return [" ".join(p["name"].split()) for p in people or [] if p["projects"].get(project_id) == "reviewer"]
 
 
 # who may POST each route

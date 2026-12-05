@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, budget, comms, config, cron, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens, uploads
+from . import assign, autopilot, budget, comms, config, cron, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1793,14 +1793,19 @@ def effort_levels(a):
     return {"projects": rows}, "\n".join(lines)
 
 
+def _team_reviewers_note(project):
+    names = team.reviewers(project)
+    return f"; agents are told the team's reviewers: {', '.join(names)}" if names else ""
+
+
 def effort_assign(a):
     """Assign a reviewer to a project, or show current assignment."""
     if a.reviewer is None:
         who = effort.get_reviewer_assignment(a.project)
         rev = effort.project_reviewer(a.project)
-        return {"project": a.project, "reviewer": who, "name": rev["name"], "rate": rev["rate"]}, f"{a.project}: reviewer {who} ({rev['name']})"
+        return {"project": a.project, "reviewer": who, "name": rev["name"], "rate": rev["rate"]}, f"{a.project}: reviewer {who} ({rev['name']}){_team_reviewers_note(a.project)}"
     who = effort.set_reviewer_assignment(a.project, a.reviewer)
-    return {"project": a.project, "reviewer": who}, f"ok: {a.project} assigned to reviewer {who}"
+    return {"project": a.project, "reviewer": who}, f"ok: {a.project} assigned to reviewer {who}{_team_reviewers_note(a.project)}"
 
 
 def effort_reviewer(a):
