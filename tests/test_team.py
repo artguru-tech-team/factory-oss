@@ -708,7 +708,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
   out.cardA=tmCard("a");out.cardB=tmCard("b");out.rows=[tmRowPm("a"),tmRowPm("b")];
   out.wanted=[["team","acme"],["home","acme"],["home","all"],["inbox","acme"]].map(([view,product])=>(Object.assign(ctx.route,{view,product}),tmWanted()));
   let asked=0;ctx.fetch=()=>{asked++;return new Promise(()=>{})};TM.at="";
-  out.visits=["home","home","team","team","home","inbox","home"].map(view=>(Object.assign(ctx.route,{view,product:"acme"}),tmVisit(),asked));
+  out.visits=["home all","home all","home acme","home beta","team beta","team acme","home acme","inbox acme","home acme"].map(r=>{const [view,product]=r.split(" ");Object.assign(ctx.route,{view,product});tmVisit();return asked});
   ctx.location.protocol="file:";Object.assign(ctx.route,{view:"home",product:"acme"});out.wantedFile=tmWanted();
   process.stdout.write(JSON.stringify(out));
 })();
@@ -732,7 +732,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
         self.assertEqual(out["rowNoTeam"], "")  # an All products row, before roles are on
         self.assertIn("PM: Sam &lt;i>", out["rows"][0])
         self.assertIn("No PM · owner fallback", out["rows"][1])
-        self.assertEqual(out["visits"], [1, 1, 2, 2, 3, 3, 4])  # each visit to the cards or the screen asks again
+        self.assertEqual(out["visits"], [1, 1, 2, 3, 4, 4, 5, 5, 6])  # each project list, and the screen, asks again
         self.assertEqual(out["steps"], ["b", "a", "b", "a", "b"])  # open projects only; from a closed one: first or last
         self.assertEqual(out["load"], [2, 0])
         self.assertEqual(out["cardNoTeam"], "")  # an install with no team keeps its cards as they were

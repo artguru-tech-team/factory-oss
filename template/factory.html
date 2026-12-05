@@ -11342,9 +11342,9 @@ function tmCard(id){
   return `<div class="tm-card tm-chips">${chips("pm")||TM_NO_PM}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
 }
 const tmWanted=()=>route.view==="team"||route.view==="home"&&location.protocol!=="file:"; // the screen, and the project lists
-/* every visit to the cards or to the screen asks the server again */
+/* every visit to a project list or to the screen asks the server again */
 function tmVisit(){
-  const at=tmWanted()?route.view:"";
+  const at=tmWanted()?route.view+(route.view==="home"?" "+route.product:""):""; // All and each product are separate lists
   if(at!==TM.at){TM.at=at;TM.loaded=false}
   if(at&&!TM.loaded)teamLoad();
   return at;
