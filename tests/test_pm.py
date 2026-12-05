@@ -4762,6 +4762,17 @@ class Fill(Base):
         store.add_ask_item("gated", "action", "Merge the 5 emails into one", "s", "c", [["a", "A"]], "a", "", "agent", None)
         self.assertEqual(pm.fill(self.T)["sent"], ["merging"])
 
+    def test_no_agent_for_a_phase_whose_units_left_are_in_a_pr_or_blocked(self):
+        pm.set_auto(busy=6, cap=30, by="owner")
+        self.project("in-pr", [dict(phase("One", 0, 1), inPR=1), phase("Two", 0, 2)], feat="R1")  # phases go in order
+        self.project("blocked", [dict(phase("One", 5, 6), blocked=1)], feat="R2")
+        self.project("one-free", [dict(phase("One", 1, 4), inPR=1, blocked=1)], feat="R3")
+        why = {r["project"]: r["why"] for r in pm.control_view(self.T)["emptyReasons"] if r["kind"] == "no_free_unit"}
+        self.assertEqual(why, {"in-pr": "no unit left to start in One: 1 in open PRs, 0 blocked",
+                               "blocked": "no unit left to start in One: 0 in open PRs, 1 blocked"})
+        self.assertEqual(pm.fill(self.T)["sent"], ["one-free"])
+        self.assertIn("0 of 1 units merged", pm._agent_brief("unit", "in-pr", self.T)[1])  # a relaunch still gets its brief
+
     def test_now_projects_go_first_then_the_others_and_a_row_may_name_its_project(self):
         pm.set_auto(busy=6, cap=30, by="owner")
         self.proj("later", "R9", createdAt=self.ago(30))  # the R9 row sits in the next lane: after every Now project
