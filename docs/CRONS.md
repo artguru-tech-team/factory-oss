@@ -118,8 +118,8 @@ dispatch route included, so they must not depend on it.
 
 ### Set up once (each step is a production change that waits for the owner's go)
 
-1. A trigger.dev project for the factory alone, with its own secret key:
-   `factory secret set trigger-secret-key`.
+1. A trigger.dev project for the factory alone, and a production API key of that project (it can
+   write schedules and deploy, and reaches no other project): `factory secret set trigger-secret-key`.
 2. The signing key, the same value on both sides: `factory secret set dispatch-signing-key` on the
    host (`openssl rand -hex 32`), `FACTORY_DISPATCH_KEY` in the project's production environment.
 3. The route: remove `#off` from the `factory-dispatch-watchdog` and `factory-dispatch-boot` lines
@@ -128,8 +128,9 @@ dispatch route included, so they must not depend on it.
    a rate limit at the edge, because strangers' connections count against the route's cap of 32:
    `factory config set dispatch.url https://<host>`, and `FACTORY_DISPATCH_URL` (the same address)
    in the project's production environment.
-5. The task: `cd scheduler && npm ci && TRIGGER_PROJECT_REF=<proj_...> npm run deploy`, then add an
-   alert destination for failed runs in the project.
+5. The task: `cd scheduler && npm ci`, then
+   `TRIGGER_ACCESS_TOKEN=<that API key> TRIGGER_PROJECT_REF=<proj_...> npm run deploy -- --env prod`,
+   then add an alert destination for failed runs in the project.
 
 ### Move one job
 
