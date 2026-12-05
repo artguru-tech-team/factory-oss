@@ -8,7 +8,7 @@ import datetime
 import math
 import re
 
-from . import config, store
+from . import config, store, team
 from .store import FactoryError
 
 DEFAULT_POOL = 12
@@ -403,7 +403,6 @@ def project_reviewer(project_id):
 def reviewer_name(project_id):
     """Who agents are told reviews a project's PRs: the team's reviewers, else the dial's collaborator.
     Capacity and ETA stay with the collaborator."""
-    from . import team  # late: team reads config, which this module must not need at load
     return ", ".join(team.reviewers(project_id)) or project_reviewer(project_id)["name"]
 
 

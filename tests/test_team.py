@@ -641,7 +641,6 @@ class ScreenTest(Base):
         self.refused({"action": "remove", "person": "mo"}, 400, "fix the team config first")
 
 
-@unittest.skipUnless(shutil.which("node"), "needs node")
 class ReviewerRoleTest(Base):
     def test_the_teams_reviewers_are_who_agents_are_told_review(self):
         effort.add_reviewer("Alex")
@@ -657,6 +656,7 @@ class ReviewerRoleTest(Base):
         self.assertEqual(effort.project_reviewer("checkout")["id"], "alex")  # capacity and ETA stay with the dial
 
 
+@unittest.skipUnless(shutil.which("node"), "needs node")
 class ScreenScriptTest(unittest.TestCase):
     """The Team screen's own script, run in node: what pauses the reload, what a save sends, what a failure keeps."""
 
@@ -692,7 +692,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}=ctx.t,ou
   TM.data={me:{owner:true},problems:[],people:[]};out.dirtyWithForm=teamDirty();
   TM.data={me:{owner:true},problems:[],people:[{id:"sam",name:"Sam",projects:{a:"reviewer",b:"reviewer"}},{id:"kim",name:"Kim",projects:{a:"viewer"}}]};
   out.handover=[tmHandover({a:"sam",b:""}),tmHandover({})];
-  out.steps=[tmStep("a",1),tmStep("b",1),tmStep("a",-1),tmStep("z",1)];
+  out.steps=[tmStep("a",1),tmStep("b",1),tmStep("a",-1),tmStep("z",1),tmStep("z",-1)];
   out.load=[tmLoad(TM.data.people[0]),tmLoad(TM.data.people[1])];
   process.stdout.write(JSON.stringify(out));
 })();
@@ -713,7 +713,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}=ctx.t,ou
         self.assertFalse(out["dirtyWithBrokenTeam"])
         self.assertTrue(out["dirtyWithForm"])
         self.assertEqual(out["handover"], ["Alpha to Sam, Beta to the owner", ""])
-        self.assertEqual(out["steps"], ["b", "a", "b", "a"])  # open projects only, round the ends
+        self.assertEqual(out["steps"], ["b", "a", "b", "a", "b"])  # open projects only; from a closed one: first or last
         self.assertEqual(out["load"], [2, 0])
 
 
