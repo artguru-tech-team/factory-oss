@@ -230,6 +230,13 @@ class AutopilotRunTest(Base):
         self.assertEqual(len(nudges), 1)
         self.assertIn("Assigned reviewer for this project is Alex.", nudges[0][1])
 
+        # the team's reviewer comes first
+        store.write("config.json", {**store.read("config.json", {}), "team": {"people": {
+            "sam": {"email": "sam@example.com", "name": "Sam", "role": "owner", "projects": {"ds": "reviewer"}}}}})
+        nudges = []
+        autopilot._queue("nudge", cfg["projects"]["ds"], "ds", nudges)
+        self.assertIn("Assigned reviewer for this project is Sam.", nudges[0][1])
+
     def test_nudge_skips_paused_project_in_effort_dial(self):
         from factory import effort
         self.seed("ds_paused", "idle_p")

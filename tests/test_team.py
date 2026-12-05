@@ -17,7 +17,7 @@ from unittest import mock
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from factory import access_jwt, build, cli, config, org, pm, relay, serve, sources, store, team
+from factory import access_jwt, assign, build, cli, config, effort, org, pm, relay, serve, sources, store, team
 
 TEAM_URL = "https://team.cloudflareaccess.com"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -641,6 +641,21 @@ class ScreenTest(Base):
 
 
 @unittest.skipUnless(shutil.which("node"), "needs node")
+class ReviewerRoleTest(Base):
+    def test_the_teams_reviewers_are_who_agents_are_told_review(self):
+        effort.add_reviewer("Alex")
+        effort.set_reviewer_assignment("checkout", "alex", check_project=False)
+        self.assertEqual(effort.reviewer_name("checkout"), "Alex")  # no team: the effort dial's collaborator
+        self.people()
+        self.assertEqual(effort.reviewer_name("checkout"), "Rae")
+        config.set_value("team.people.mo.projects", json.dumps({"checkout": "reviewer"}), as_json=True)
+        self.assertEqual(effort.reviewer_name("checkout"), "Rae, Mo")
+        self.assertEqual(effort.reviewer_name("portal"), "You")  # nobody has the role there: the dial's default
+        self.assertIn("PRs for this project are reviewed by Rae, Mo.",
+                      assign.dispatch_text({"id": "checkout", "name": "Checkout"}, "claude", "Do the work"))
+        self.assertEqual(effort.project_reviewer("checkout")["id"], "alex")  # capacity and ETA stay with the dial
+
+
 class ScreenScriptTest(unittest.TestCase):
     """The Team screen's own script, run in node: what pauses the reload, what a save sends, what a failure keeps."""
 
@@ -650,10 +665,11 @@ class ScreenScriptTest(unittest.TestCase):
         script = """
 const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
-const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:[],products:{}},Q:"",
+const names={a:{id:"a",name:"Alpha"},b:{id:"b",name:"Beta"},z:{id:"z",name:"Zulu",closedAt:"2026-01-01"}};
+const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",
   fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
-vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign}",ctx);
-const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}=ctx.t,out={};
 (async()=>{
   TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
   TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
@@ -673,6 +689,10 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
   TM.proj=null;TM.form.name="Sam";TM.data={me:{owner:false},people:[]};out.dirtyWithoutForm=(el("#teamDrawer").open=false,el("#tmDlg").open=false,teamDirty());
   TM.data={me:{owner:true},problems:["broken"],people:[]};out.dirtyWithBrokenTeam=teamDirty();
   TM.data={me:{owner:true},problems:[],people:[]};out.dirtyWithForm=teamDirty();
+  TM.data={me:{owner:true},problems:[],people:[{id:"sam",name:"Sam",projects:{a:"reviewer",b:"reviewer"}},{id:"kim",name:"Kim",projects:{a:"viewer"}}]};
+  out.handover=[tmHandover({a:"sam",b:""}),tmHandover({})];
+  out.steps=[tmStep("a",1),tmStep("b",1),tmStep("a",-1),tmStep("z",1)];
+  out.load=[tmLoad(TM.data.people[0]),tmLoad(TM.data.people[1])];
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -691,6 +711,9 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign}=ctx.t,out={};
         self.assertFalse(out["dirtyWithoutForm"])  # no add form on screen: its old text holds nothing back
         self.assertFalse(out["dirtyWithBrokenTeam"])
         self.assertTrue(out["dirtyWithForm"])
+        self.assertEqual(out["handover"], ["Alpha to Sam, Beta to the owner", ""])
+        self.assertEqual(out["steps"], ["b", "a", "b", "a"])  # open projects only, round the ends
+        self.assertEqual(out["load"], [2, 0])
 
 
 class ReadTest(Base):

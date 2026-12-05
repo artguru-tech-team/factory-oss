@@ -128,6 +128,15 @@ def person(email):
                pm=frozenset(k for k, v in hit["projects"].items() if v == "pm"))
 
 
+def reviewers(project_id):
+    """Names of the people with the reviewer role on a project."""
+    try:
+        people = parse(config.get("team"))[0]
+    except store.FactoryError:
+        return []
+    return [p["name"] for p in people or [] if p["projects"].get(project_id) == "reviewer"]
+
+
 # who may POST each route
 OWNER_ONLY = "owner"
 PROJECT_ASK = "owner, or a project's PM (then item by item: answer_refusal)"

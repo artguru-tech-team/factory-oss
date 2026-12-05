@@ -42,15 +42,15 @@ def dispatch_text(project, provider, brief):
     from . import effort
     lvl = effort.get_level(project["id"])
     workers = effort.project_workers(project["id"])
-    rev = effort.project_reviewer(project["id"])
-    effort_line = f"Effort dial: level {lvl} (up to {workers} workers, assigned reviewer: {rev['name']})\n" if lvl else ""
+    rev = effort.reviewer_name(project["id"])
+    effort_line = f"Effort dial: level {lvl} (up to {workers} workers, assigned reviewer: {rev})\n" if lvl else ""
     return (f"Assign an agent to project {project['id']} ({project['name']}).\n"
             f"{effort_line}"
             f"Provider: {provider}\nBrief:\n{brief}\n\n"
             f"Launch a T3 worktree thread for this project with that provider ({quota_hint(provider)}), "
             "titled with the project, give it the brief, then run "
             f"`factory agent assign {project['id']} --thread <new thread id>`. "
-            f"PRs for this project are reviewed by {rev['name']}. "
+            f"PRs for this project are reviewed by {rev}. "
             "If the thread dies on a limit message, run `factory quota mark <account id> <family> --error \"<message>\"` "
             "(the id and family are the first two columns of `factory quota route`) and relaunch on the next pick of "
             "`factory quota route`, adding `--private` when the brief has private code and `--needs-claude` for a Claude model. "

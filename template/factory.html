@@ -2580,7 +2580,14 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
 .tm-form{display:grid;grid-template-columns:2fr 1.4fr 1fr auto;gap:10px;align-items:end}
 @media(max-width:900px){#teamDrawer{width:calc(100vw - 16px)}.tm-form{grid-template-columns:1fr}.tm-sel{height:44px}.tm-chips .btn,.tm-bulk .btn,.tm-foot .btn{min-height:44px}.tm-matrix .tm-pin{min-width:120px;max-width:150px}button.tm-chip,.tm-link{min-height:44px}}
 button.tm-chip{font-family:inherit;cursor:pointer;text-align:left}
-.tm-link{background:none;border:0;padding:0;font-family:inherit;font-size:inherit;text-align:left;cursor:pointer}
+.tm-link{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;font-family:inherit;font-size:inherit;text-align:left;cursor:pointer}
+.tm-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px;font-size:12.5px}
+.tm-steps{display:flex;gap:6px;margin-left:auto}
+.tm-kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:7px 12px;margin:0;padding:10px 12px;font-size:12.5px;border-top:.5px solid var(--graphite)}
+.tm-kv dt{color:var(--fog)} .tm-kv dd{margin:0;overflow-wrap:anywhere}
+.tm-lbl{display:none;color:var(--fog)}
+@media(max-width:900px){.tm-steps .btn{min-height:44px}}
+@media(max-width:720px){.tm-lbl{display:inline}.tm-kv{grid-template-columns:1fr;gap:2px}.tm-kv dd{margin-bottom:8px}}
 .tm-link:hover{text-decoration:underline;text-underline-offset:3px}
 @media(max-width:720px){#teamDrawer{width:100vw}}
 /* --- End Team --- */
@@ -11292,9 +11299,12 @@ const tmProjects=()=>DATA.projects.filter(p=>!p.closedAt);
 const tmByProduct=list=>Object.keys(DATA.products).map(k=>[k,DATA.products[k].name,list.filter(p=>p.product===k)]).filter(x=>x[2].length);
 const tmProjName=id=>proj(id)?.name||id;
 const tmMatches=(p,name,q)=>!q||(p.name+" "+name).toLowerCase().includes(q);
+const tmLoad=m=>tmProjects().filter(p=>m.projects[p.id]==="reviewer").length;
+const tmStep=(id,by)=>{const ids=tmProjects().map(p=>p.id);return ids[(ids.indexOf(id)+by+ids.length)%ids.length]};
+const tmHandover=takeover=>Object.entries(takeover).map(([id,heir])=>`${tmProjName(id)} to ${heir?tmGet(heir).name:"the owner"}`).join(", ");
 const tmBtn=(attr,label,tip,cls="btn sm",off=false)=>`<button type="button" class="${cls}" ${attr} ${off?"disabled":""} ${T(tip)}>${label}</button>`;
 const tmOpts=(cur,pmLabel="PM")=>[["none","None"],["viewer","Viewer"],["reviewer","Reviewer"],["pm",pmLabel]].map(([v,l])=>`<option value="${v}" ${cur===v?"selected":""}>${esc(l)}</option>`).join("");
-const tmPmOpts=(list,cur)=>`<option value="">No PM: the owner covers it</option>${list.map(m=>`<option value="${esc(m.id)}" ${cur===m.id?"selected":""}>${esc(m.name)}</option>`).join("")}`;
+const tmPmOpts=(list,cur)=>`<option value="">No PM: the owner covers it</option>${list.map(m=>`<option value="${esc(m.id)}" ${cur===m.id?"selected":""}>${esc(m.name)}${m.role==="owner"?" (owner)":""}</option>`).join("")}`;
 function tmChips(m){
   const ids=Object.keys(m.projects).sort((a,b)=>TM_RANK[m.projects[a]]-TM_RANK[m.projects[b]]||tmProjName(a).localeCompare(tmProjName(b)));
   if(!ids.length)return `<span class="fog" style="font-size:12.5px">Not on any project yet</span>`;
@@ -11305,7 +11315,7 @@ function tmListHtml(edit){
   const owners=tmPeople().filter(m=>m.role==="owner").length;
   return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
     const you=m.id===TM.data.me.id,stuck=you&&TM.data.me.email?"You cannot remove your own access: ask another owner.":m.role==="owner"&&owners<2?"A team needs at least one owner.":"";
-    return `<tr><td><div class="tm-who"><span class="tm-av" aria-hidden="true">${esc(tmInitials(m))}</span><div style="min-width:0"><span class="tm-nm">${esc(m.name)}</span> ${you?`<span class="badge">You</span>`:""} ${m.role==="owner"?`<span class="badge tm-owner">Owner</span>`:""}${m.email?`<div class="tm-mail">${esc(m.email)}</div>`:""}</div></div></td>
+    return `<tr><td><div class="tm-who"><span class="tm-av" aria-hidden="true">${esc(tmInitials(m))}</span><div style="min-width:0"><span class="tm-nm">${esc(m.name)}</span> ${you?`<span class="badge">You</span>`:""} ${m.role==="owner"?`<span class="badge tm-owner">Owner</span> <span class="badge tm-none" ${T("Decides money, production, merge and customer email, and covers projects with no PM.")}>Owner fallback + gates</span>`:""}${m.email?`<div class="tm-mail">${esc(m.email)}</div>`:""}</div></div></td>
      <td class="full"><div class="tm-chips">${tmChips(m)}</div></td>
      <td class="full"><div class="tm-chips">${tmBtn(`data-tm-assign="${esc(m.id)}"`,"Assign projects","Pick this person's role on each project.","btn sm tm-go",!edit)}${tmBtn(`data-tm-remove="${esc(m.id)}"`,"Remove",stuck||"Take this person off the team.","btn sm danger",!edit||Boolean(stuck))}</div></td></tr>`}).join("")}</tbody></table>`;
 }
@@ -11319,7 +11329,7 @@ function tmMatrixHtml(edit){
   const people=tmPeople();
   return `<div class="tm-matrix"><table><thead><tr><th class="tm-pin">Project</th>${people.map(m=>`<th><div class="tm-who"><span class="tm-av sm" aria-hidden="true">${esc(tmInitials(m))}</span><span>${esc(m.name)}<small class="fog" style="display:block;font-size:10.5px;font-weight:400">${esc(tmSummary(m))}</small></span></div></th>`).join("")}</tr></thead><tbody>${tmByProduct(tmProjects()).map(([,name,list])=>`<tr class="tm-grp"><td class="tm-pin">${esc(name)}</td><td colspan="${people.length}"></td></tr>${list.map(p=>{
     const pm=tmPm(p.id);
-    return `<tr><td class="tm-pin"><button type="button" class="tm-nm tm-link" data-tm-proj="${esc(p.id)}" ${T("Who manages, reviews and views this project.")}>${esc(p.name)}</button><div>${pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:`<span class="badge tm-none">No PM · owner fallback</span>`}</div></td>${people.map(m=>{
+    return `<tr><td class="tm-pin"><button type="button" class="tm-nm tm-link" data-tm-proj="${esc(p.id)}" ${T("Who manages, reviews and views this project.")}>${healthIcon(stats(p).health,12)}${esc(p.name)}</button><div>${pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:`<span class="badge tm-none">No PM · owner fallback</span>`}</div></td>${people.map(m=>{
       const cur=m.projects[p.id]||"none";
       return `<td><select class="tm-sel ${cur}" data-tm-cell="${esc(p.id)}" data-tm-who="${esc(m.id)}" aria-label="${esc(m.name+" on "+p.name)}" ${edit?"":"disabled"}>${tmOpts(cur,pm&&pm.id!==m.id?"PM (replaces "+pm.name+")":"PM")}</select></td>`}).join("")}</tr>`}).join("")}`).join("")}</tbody></table></div>`;
 }
@@ -11333,12 +11343,15 @@ function tmAddHtml(){
     <div class="fld"><label for="tmRole">Org role</label><select id="tmRole" data-tm-f="role"><option value="member" ${f.role==="member"?"selected":""}>Member</option><option value="owner" ${f.role==="owner"?"selected":""}>Owner</option></select></div>
     <button type="submit" class="btn primary" ${TM.busy?"disabled":""} ${T(first?"Add the first person. You are asked to confirm.":"Add this person to the team.")}>Add person</button>
    </form>
+   <p class="fog" style="font-size:12px;margin:8px 0 0">An owner makes every change, decides money, production, merge and customer email, and covers projects with no PM. A member gets a role per project: PM, reviewer or viewer.</p>
    ${TM.formErr?`<p style="color:#f3a3a3;font-size:12.5px;margin:8px 0 0" role="alert">${esc(TM.formErr)}</p>`:""}</div>`;
 }
-const TM_PERMS=[["Owner","Every change on the dashboard, including this screen.","Yes"],
- ["PM, one per project","Sets who reviews and views that project. Answers its inbox items that an agent filed for the PM: choices already applied, scope, dates, unblocking.","No"],
- ["Reviewer, viewer, no project role","Read only.","No"]];
-const tmPermsHtml=()=>`<div class="box" style="margin-top:14px"><h2>What each role can do</h2><table class="tbl stack"><thead><tr><th>Role</th><th>Can do</th><th>Money, production, merge and customer email</th></tr></thead><tbody>${TM_PERMS.map(r=>`<tr><td><span class="tm-nm">${r[0]}</span></td><td class="full">${r[1]}</td><td class="full"><span class="fog">Decides these: </span>${r[2]}</td></tr>`).join("")}</tbody></table><p class="fog" style="font-size:12px;margin:10px 0 0">Everyone who can log in reads the whole dashboard. Roles limit what they can change.</p></div>`;
+const TM_PERM_COLS=["Project asks","Money, production, merge and customer email","PR reviews","Project roles"];
+const TM_PERMS=[["Owner","All of them. Covers projects with no PM.","Yes, only an owner","When set as reviewer","Every change, including this screen"],
+ ["PM, one per project","Items an agent filed for the PM: choices already applied, scope, dates, unblocking","No","No","Reviewers and viewers of their project"],
+ ["Reviewer","Read only","No","Named to agents as the project's reviewer","Read only"],
+ ["Viewer, or no role on the project","Read only","No","No","Read only"]];
+const tmPermsHtml=()=>`<div class="box" style="margin-top:14px"><h2>What each role can do</h2><table class="tbl stack"><thead><tr><th>Role</th>${TM_PERM_COLS.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${TM_PERMS.map(([role,...can])=>`<tr><td class="full"><span class="tm-nm">${role}</span></td>${can.map((c,i)=>`<td class="full"><span class="tm-lbl">${TM_PERM_COLS[i]}: </span>${c}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 function viewTeam(sec){
   if(!TM.data)return TM.err?`<div class="banner stop"><span><b style="color:var(--paper)">The team did not load.</b> ${esc(TM.err)}</span>${tmBtn("data-tm-retry","Retry","Load the team again.")}</div>`:`<p class="status">Loading the team…</p>`;
   const d=TM.data,edit=tmCanEdit(),n=d.people.length;
@@ -11394,7 +11407,8 @@ function tmRemove(pid){
   const was={...m.projects},managed=Object.keys(was).filter(id=>was[id]==="pm");
   const others=tmPeople().filter(x=>x.id!==pid);
   tmDialog("Remove "+m.name+"?",`<p>Their login keeps working until you remove it where logins are managed, but it becomes read-only.</p>${managed.map(id=>`<div class="fld" style="margin-bottom:8px"><label>New PM for ${esc(tmProjName(id))}</label><select data-tm-heir="${esc(id)}">${tmPmOpts(others)}</select></div>`).join("")}`,
-    "Remove",true,d=>tmSave({action:"remove",person:pid,was,takeover:Object.fromEntries([...d.querySelectorAll("[data-tm-heir]")].map(s=>[s.dataset.tmHeir,s.value]))},"Removed "+m.name));
+    "Remove",true,d=>{const takeover=Object.fromEntries([...d.querySelectorAll("[data-tm-heir]")].map(s=>[s.dataset.tmHeir,s.value])),moved=tmHandover(takeover);
+      tmSave({action:"remove",person:pid,was,takeover},"Removed "+m.name+(moved?": "+moved:""))});
 }
 function tmAdd(){
   const f=TM.form,body={action:"add",email:f.email.trim(),name:f.name.trim(),role:f.role};
@@ -11411,21 +11425,25 @@ function tmOpenDrawer(pid){
   tmPaintList();$("#teamDrawer").showModal();
 }
 /* the project's own drawer: who manages (owner only), reviews and views (owner or its PM). Saved at once, like the matrix */
+function tmShowProj(id){
+  TM.proj=id;$("#tmDwTitle").innerHTML=`<b>Project roles</b> · ${esc(tmProjName(id))}`;tmPaintProj();
+}
 function tmOpenProj(id){
   if(!proj(id))return;
-  TM.proj=id;TM.draft=null;
-  $("#tmDwTitle").innerHTML=`<b>Project roles</b> · ${esc(tmProjName(id))}`;
-  $("#tmDwBody").innerHTML="";tmPaintProj();$("#teamDrawer").showModal();
+  TM.draft=null;$("#tmDwBody").innerHTML="";tmShowProj(id);
+  if(!$("#teamDrawer").open)$("#teamDrawer").showModal();
 }
 function tmPaintProj(){
-  const id=TM.proj,p=proj(id),pm=tmPm(id),owner=tmCanEdit(),edit=!TM.data.problems.length&&(owner||tmManages(id)),back=tmPlace($("#tmDwBody"));
-  const list=(role,attr)=>tmPeople().map(m=>{const cur=m.projects[id]||"none",blocked=cur==="pm"||role==="viewer"&&cur==="reviewer";
-    return `<div class="tm-row"><label><input type="checkbox" ${attr}="${esc(m.id)}" ${cur===role?"checked":""} ${edit&&!blocked?"":"disabled"}><span><span class="tm-nm">${esc(m.name)}</span>${blocked?`<small>${TM_ROLE[cur]} here</small>`:""}</span></label></div>`}).join("")||`<div class="tm-row"><span class="fog">Nobody on the team yet.</span></div>`;
-  $("#tmDwBody").innerHTML=`${edit?"":`<div class="banner warn" style="margin:0 0 12px"><b style="color:var(--paper)">Read only.</b> The owner changes this, and the project's PM changes its reviewers and viewers.</div>`}
+  const id=TM.proj,p=proj(id),s=p&&stats(p),pm=tmPm(id),owner=tmCanEdit(),edit=!TM.data.problems.length&&(owner||tmManages(id)),back=tmPlace($("#tmDwBody"));
+  const list=(role,attr)=>tmPeople().map(m=>{const cur=m.projects[id]||"none",blocked=cur==="pm"||role==="viewer"&&cur==="reviewer",reviews=role==="reviewer";
+    return `<div class="tm-row"><label><input type="checkbox" ${attr}="${esc(m.id)}" ${cur===role?"checked":""} ${edit&&!blocked?"":"disabled"}><span><span class="tm-nm">${esc(m.name)}</span>${reviews&&m.email?`<small class="tm-mail">${esc(m.email)}</small>`:""}${blocked?`<small>${TM_ROLE[cur]} here</small>`:""}</span></label>${reviews?`<span class="fog" style="font-size:11.5px" ${T("Open projects this person reviews.")}>${tmLoad(m)} rev</span>`:""}</div>`}).join("")||`<div class="tm-row"><span class="fog">Nobody on the team yet.</span></div>`;
+  const reviewing=tmPeople().filter(m=>m.projects[id]==="reviewer").map(m=>m.name).join(", ");
+  $("#tmDwBody").innerHTML=`${p?`<div class="tm-head">${health(s.health)}<span class="badge">${esc(DATA.products[p.product]?.name||p.product)}</span>${p.closedAt?`<span class="badge">Closed</span>`:""}${p.kind==="build"&&s.t?`<span class="fog">${s.d}/${s.t} units merged</span>`:""}<span class="fog">${esc(targetOf(p,s))}</span>${pm?"":`<span class="badge tm-none">No PM · owner fallback</span>`}<span class="tm-steps">${tmBtn(`data-tm-step="-1"`,"Previous","Roles of the project before this one.")}${tmBtn(`data-tm-step="1"`,"Next","Roles of the project after this one.")}</span></div>`:""}
+   ${edit?"":`<div class="banner warn" style="margin:0 0 12px"><b style="color:var(--paper)">Read only.</b> The owner changes this, and the project's PM changes its reviewers and viewers.</div>`}
    <div class="fld" style="margin-bottom:12px"><label for="tmPmSel">PM for this project</label><select id="tmPmSel" class="tm-sel" style="width:100%" ${owner?"":"disabled"}>${tmPmOpts(tmPeople(),pm?.id)}</select></div>
    <div class="tm-prod"><div class="tm-prod-h"><b>Who reviews</b></div>${list("reviewer","data-tm-rev")}</div>
    <div class="tm-prod"><div class="tm-prod-h"><b>Who views</b></div>${list("viewer","data-tm-view")}</div>
-   <p class="fog" style="font-size:12px;margin:0 0 4px">Money, production, merge and customer email stay with the owner.</p>
+   <div class="tm-prod"><div class="tm-prod-h"><b>Who answers here</b></div><dl class="tm-kv"><dt>Project asks</dt><dd>${pm?`${esc(pm.name)} (PM) for the items an agent filed for the PM, an owner for the rest`:"An owner: there is no PM"}</dd><dt>Money, production, merge and customer email</dt><dd>Owners only</dd><dt>PR reviews</dt><dd>${reviewing?esc(reviewing):"Nobody on the team: the effort dial's reviewer"}</dd></dl></div>
    <div class="tm-foot">${p?`<a class="btn sm" href="${esc(cardHref(p.product,id))}" ${T("The project's plan, updates and pull requests.")}>Open project page</a>`:""}<span style="margin-left:auto"></span>${tmBtn("data-tm-close","Close","Changes here are already saved.")}</div>`;
   back();
 }
@@ -11440,7 +11458,7 @@ function tmPaintList(){
   const groups=tmByProduct([...tmProjects(),...held]).map(([k,name,list])=>[k,name,list.filter(p=>tmMatches(p,name,q))]).filter(x=>x[2].length);
   $("#tmList").innerHTML=groups.map(([k,name,list])=>`<div class="tm-prod"><div class="tm-prod-h"><b>${esc(name)}</b><span class="badge">${list.length}</span><div class="tm-bulk"><select class="tm-sel" data-tm-bulk="${esc(k)}" aria-label="Role for every listed project of ${esc(name)}">${tmOpts(dr.bulk[k]||"reviewer")}</select>${tmBtn(`data-tm-bulk-go="${esc(k)}"`,"Set all listed","Give this role on every project listed here.")}</div></div>${list.map(p=>{
     const role=dr.roles[p.id]||"none",pm=tmPm(p.id),mine=pm&&pm.id===dr.pid;
-    return `<div class="tm-row"><label><input type="checkbox" data-tm-on="${esc(p.id)}" ${role!=="none"?"checked":""}><span><span class="tm-nm">${esc(p.name)}</span><small>${p.closedAt?"Closed · ":""}${pm?"PM: "+esc(pm.name)+(mine?" (current)":""):"No PM · owner fallback"}${role==="pm"&&pm&&!mine?" · will be replaced":""}</small></span></label><select class="tm-sel ${role}" data-tm-role="${esc(p.id)}" aria-label="Role on ${esc(p.name)}">${tmOpts(role)}</select></div>`}).join("")}</div>`).join("")
+    return `<div class="tm-row"><label><input type="checkbox" data-tm-on="${esc(p.id)}" ${role!=="none"?"checked":""}><span><span class="tm-nm">${healthIcon(stats(p).health,12)} ${esc(p.name)}</span><small>${p.closedAt?"Closed · ":""}${pm?"PM: "+esc(pm.name)+(mine?" (current)":""):"No PM · owner fallback"}${role==="pm"&&pm&&!mine?" · will be replaced":""}</small></span></label><select class="tm-sel ${role}" data-tm-role="${esc(p.id)}" aria-label="Role on ${esc(p.name)}">${tmOpts(role)}</select></div>`}).join("")}</div>`).join("")
     ||`<div class="ff-empty"><div class="big">No project matches</div><div>Clear the search to see them all.</div></div>`;
   const n=Object.keys(tmChanges()).length,by=tmCounts(dr.roles).join(" · ");
   $("#tmFoot").innerHTML=`<span class="fog" style="font-size:12.5px">${by||"No projects"} · ${n?n+" change"+(n===1?"":"s"):"no changes"}</span><span style="margin-left:auto"></span>${tmBtn("data-tm-close","Cancel","Close without saving.")}${tmBtn("data-tm-save","Save assignments","Send these changes.","btn sm primary",!n)}`;
@@ -11452,6 +11470,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-tm-retry]")){teamLoad();render();return}
   if(x=e.target.closest("[data-tm-assign]")){tmOpenDrawer(x.dataset.tmAssign);return}
   if(x=e.target.closest("[data-tm-proj]")){tmOpenProj(x.dataset.tmProj);return}
+  if(x=e.target.closest("[data-tm-step]")){tmShowProj(tmStep(TM.proj,Number(x.dataset.tmStep)));return}
   if(x=e.target.closest("[data-tm-remove]")){tmRemove(x.dataset.tmRemove);return}
   if(e.target.closest("[data-tm-close]")){$("#teamDrawer").close();return}
   if(e.target.closest("[data-tm-save]")){tmAssign(TM.draft.pid,tmChanges(),TM.draft.was);return}
