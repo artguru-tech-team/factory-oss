@@ -172,6 +172,7 @@ RULES = {
     "/api/supervisor": OWNER_ONLY,
     "/api/support-outputs": OWNER_ONLY,
     "/api/team": PROJECT_TEAM,
+    "/api/uploads": OWNER_ONLY,
     MACHINE_ROUTE: MACHINE,
 }
 

@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from . import budget, config, levels, review, review_trust, runner, sources, store
+from . import budget, config, levels, review, review_trust, runner, sources, store, uploads
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -25,7 +25,7 @@ PROTO_BRIEF = (
     "Follow the factory-prototyper agent and the factory-policies skill.\n"
     "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
     "Feature {id} (project: {project}, product: {product}):\n"
-    "{idea}\n\n"
+    "{idea}{material}\n\n"
     "Build the interactive HTML prototype for this idea and register it with:\n"
     'factory proto add --product {product} --project {project} --feature "{id} {idea_short}" --file <path> --look-at "<what to check>"\n'
     "Then stop."
@@ -35,7 +35,7 @@ BUILD_BRIEF = (
     "Follow the factory-builder agent and the factory-policies skill.\n"
     "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
     "Feature {id} (project: {project}, product: {product}):\n"
-    "{idea}\n\n"
+    "{idea}{material}\n\n"
     "Implement what the validated prototype {proto_id} shows (read `factory proto show {proto_id}` "
     "and its decisions), on branch factory/feat/{id} from the repo's default branch, with tests.\n"
     "Push the branch and open a PR to the repo's default branch with `gh pr create -R {repo}`; never merge."
@@ -351,6 +351,7 @@ def _brief_vars(rec):
         "id": rec["id"],
         "idea": rec["idea"],
         "idea_short": _idea_short(rec["idea"]),
+        "material": uploads.agent_text(uploads.project_files(rec["project"]) + (rec.get("files") or [])),
         "repo": rec["repo"],
         "project": rec["project"],
         "product": rec["product"],
@@ -421,7 +422,7 @@ def _launching(rec, key, title, context, now_dt=None, by="pm"):
                        title=title, context=context, now=now_dt, by=by)
 
 
-def create(idea, repo, project, now=None, by="pm"):
+def create(idea, repo, project, now=None, by="pm", files=()):
     """Create a feature record at stage 1 (proto) and launch the prototyper. Gated as send-agent unless by="owner"."""
     clean_idea = (idea or "").strip()
     if not clean_idea:
@@ -458,12 +459,14 @@ def create(idea, repo, project, now=None, by="pm"):
             "history": [{"at": now_iso, "event": "created", "stage": "idea"}],
             "own": {},
             "took": {"idea": 0},
+            "files": list(files),
         }
         warn = _check_budget(product, now=now, allow_over=True)  # after the level gate
         run_id = _launch(_proto_brief(rec), f"feature {fid}: prototype", fid)
     rec["run_id"] = run_id
     rec["history"].append({"at": now_iso, "event": f"launched prototyper ({run_id})", "stage": "proto"})
     _write_feature(rec)
+    uploads.attach(rec["files"], "feature", fid)
     return ({**rec, "warning": warn} if warn else rec), fid
 
 

@@ -135,6 +135,48 @@ class AutopilotRunTest(Base):
         self.assertEqual(summary["results"], {"ds": "nudged"})
         me.assert_called_once()
 
+    def test_an_open_item_does_not_stop_a_project_with_other_work(self):
+        self.seed("ds", "idle1")
+        box = store.inbox()
+        box["items"].append({"id": "a1", "project": "ds", "kind": "action", "title": "T",
+                             "thread": "idle1", "options": [["done", "Done"], ["blocked", "Blocked"]]})
+        store.write("inbox.json", box)
+
+        def run(phases, state="done"):
+            ds = {"id": "ds", "product": "acme", "kind": "build", "phases": phases}
+            cfg = store.autopilot()
+            cfg["projects"]["ds"].pop("last_nudge_at", None)
+            store.save_autopilot(cfg)
+            with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1=state)), \
+                 mock.patch.object(store, "projects", return_value=[ds]), \
+                 mock.patch("factory.relay.enqueue_message") as me, \
+                 mock.patch("factory.relay.trigger_delivery_async"):
+                summary, _ = autopilot.run(now=NOW)
+                return summary["results"]["ds"], me.call_args and me.call_args[0][1], autopilot.deliverable("idle1")
+
+        stuck = {"name": "One", "merged": 1, "inPR": 1, "blocked": 1, "total": 3}
+        later = {"name": "Two", "merged": 0, "total": 1}
+        waits = ("skipped waiting on you: answer a1", None, False)
+        self.assertEqual(run([stuck]), waits)
+        for phases in ([{**stuck, "blocked": 0}], [stuck, later]):  # free in the current phase, or in a later one
+            result, text, deliver = run(phases)
+            self.assertEqual((result, deliver), ("nudged", True))  # the relay's own check agrees
+            self.assertIn("Still waiting on the owner: a1. Do not file them again", text)
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+             mock.patch.object(store, "projects", return_value=[{"id": "ds", "product": "acme", "kind": "build", "phases": [later]}]), \
+             mock.patch("factory.relay.enqueue_message") as me, mock.patch("factory.relay.trigger_delivery_async"):
+            self.assertTrue(autopilot.nudge_project("ds", now=NOW)["delivered"])
+        self.assertIn("Still waiting on the owner: a1.", me.call_args[0][1])
+        box["items"][-1]["from"] = "scan"  # chatscan would close it unanswered after any new message in the session
+        store.write("inbox.json", box)
+        self.assertEqual(run([later]), waits)
+        box["items"][-1].pop("from")
+        store.write("inbox.json", box)
+        self.assertEqual(run([stuck, later], "waiting"), ("skipped waiting on you: answer a1", None, False))  # T3's own question
+        store.write("protos.json", [{"id": "acme-panel", "product": "acme", "feature": "Panel", "project": "ds",
+                                     "versions": [{"v": 1, "status": "waiting", "url": "https://proto.acme.test/p"}]}])
+        self.assertEqual(run([later]), waits)  # nothing may be built before the prototype is validated
+
     def test_skips_waiting_on_delegated_child_thread_inbox_item(self):
         from tests import test_t3
         db = os.path.join(self.tmp.name, "statev2.sqlite")

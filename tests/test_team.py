@@ -83,7 +83,8 @@ class Base(unittest.TestCase):
 
     def post(self, path, body, headers=None):
         req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json", **(headers or {})})
+                                     headers={"Content-Type": "application/octet-stream" if path.startswith("/api/uploads") else "application/json",
+                                              **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status, json.loads(resp.read())

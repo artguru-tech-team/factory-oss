@@ -27,7 +27,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uptime
+from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -46,7 +46,7 @@ def csp(page):
     this header keeps those scripts and their requests off the dashboard."""
     hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(m).digest()).decode()
                       for m in re.findall(rb"<script(?![^>]*\bsrc\b)[^>]*>(.*?)</script>", page, re.S | re.I)) or "'none'"
-    return ("default-src 'none'; script-src %s; style-src 'unsafe-inline'; font-src data:; img-src data:; "
+    return ("default-src 'none'; script-src %s; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src blob:; "
             "connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % hashes)
 
 
@@ -217,6 +217,10 @@ def save_message(patch):
     if not isinstance(text, str) or not text.strip() or len(text) > 2000:
         return 400, {"error": "text must be 1..2000 characters"}
     text = text.strip()
+    try:
+        files = uploads.check(patch.get("files"))
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
     item_id = patch.get("item")
     if item_id is not None:
         # a message sent from a Waiting on you row quotes the question it is about
@@ -231,7 +235,8 @@ def save_message(patch):
             return 400, {"error": f"{item_id} belongs to another session; message that one", "itemThread": it["thread"]}
         title = str(it.get("title") or "")
         text = f"About {item_id} ({title[:120]}): {text}"
-    entry = relay.enqueue_message(thread, text)
+    entry = relay.enqueue_message(thread, text + uploads.agent_text(files))
+    uploads.attach(files, "message", thread)
     if item_id is not None:
         item_thread = it.get("thread")
         if patch.get("link") is True and not item_thread:
@@ -291,6 +296,11 @@ def save_assign(patch):
         project = None
     if not project:
         return 404, {"error": f"no project {pid!r}"}
+    try:
+        files = uploads.check(patch.get("files"))
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    brief += uploads.agent_text(project.get("files", []) + files)
     if mode == "new":
         from . import effort
         if effort.is_paused(pid) and patch.get("force") is not True:
@@ -325,6 +335,7 @@ def save_assign(patch):
                 return 409, {"error": f"thread already works on project {linked!r}"}
             store.set_thread_link(thread, pid)
         entry = relay.enqueue_message(thread, brief)
+    uploads.attach(files, "project", pid)
     relay.trigger_delivery_async()
     return 200, entry
 
@@ -483,7 +494,7 @@ def save_features(patch):
                     return 400, {"error": f"repo is required (product {proj['product']!r} has no configured repos)"}
                 else:
                     return 400, {"error": f"repo is required (product {proj['product']!r} has multiple repos)"}
-            rec, _ = feature.create(idea, repo, project, by="owner")
+            rec, _ = feature.create(idea, repo, project, by="owner", files=uploads.check(patch.get("files")))
         except store.FactoryError as e:
             return 400, {"error": str(e)}
     elif action == "retry":
@@ -541,7 +552,9 @@ def create_project(patch):
     elif kind != "build":
         return 400, {"error": "kind must be build or loop"}
     try:
-        p = store.add_project(product, kind, name, **extra)
+        files = uploads.check(patch.get("files"))
+        p = store.add_project(product, kind, name, files=files, **extra)
+        uploads.attach(files, "project", p["id"])
         return 200, build.project_data(p, store.products()[product], datetime.now(timezone.utc).date(), [])
     except store.FactoryError as e:
         return 400, {"error": str(e)}
@@ -565,12 +578,36 @@ def report_bug(patch):
             return 400, {"error": "this repo is not one of the product's"}
         if not repo:
             return 400, {"error": "pick the repo" if repos else f"no repo is set for {product}, so there is nowhere to file a bug"}
-        res, _ = intake.run(product, title, steps, group="the dashboard", new=patch.get("new") is True, owner_repo=repo)
+        files = uploads.check(patch.get("files"))
+        jam = next((x["url"] for x in files if intake.JAM_RE.match(x.get("url", ""))), None)
+        res, _ = intake.run(product, title, steps, jam=jam, group="the dashboard", new=patch.get("new") is True, owner_repo=repo,
+                            material=uploads.ref_lines([x for x in files if not jam or x.get("url") != jam]))
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     if not res["filed"]:
         return 409, {"error": "already reported", **res}
+    uploads.attach(files, "bug", f"{res['repo']}#{res['number']}")
     return 200, res
+
+
+def save_upload(query, data):
+    """POST /api/uploads?name=&size=&type= with the first slice, then ?id=&offset= with each next one.
+    Returns (status, {id, have, size})."""
+    def arg(k):
+        return query.get(k, [""])[0]
+
+    def num(k):
+        if not re.fullmatch(r"[0-9]{1,12}", arg(k)):
+            raise uploads.UploadError(f"{k} must be a whole number")
+        return int(arg(k))
+    try:
+        if arg("id"):
+            uid, offset = arg("id"), num("offset")
+        else:
+            uid, offset = uploads.start(arg("name"), num("size"), arg("type"))["id"], 0
+        return 200, {"id": uid, "have": uploads.append(uid, offset, data), "size": uploads.meta(uid)["size"]}
+    except uploads.UploadError as e:
+        return e.status, {"error": str(e), **e.extra}
 
 
 def save_autopilot(patch):
@@ -1020,7 +1057,17 @@ def save_roadmap(patch):
             title = patch.get("title")
             if not prod or not lane or not title:
                 return 400, {"error": "product, lane, and title are required"}
+            try:
+                files = uploads.check(patch.get("files"))
+            except uploads.UploadError as e:
+                return 400, {"error": str(e)}
             item = roadmap.add(prod, lane, title)
+            if files:
+                warning = item.get("warning")
+                item = roadmap.update(item["id"], note="Files and links:\n" + "\n".join(uploads.ref_lines(files)))
+                uploads.attach(files, "roadmap", item["id"])
+                if warning:
+                    item = {**item, "warning": warning}
             return 200, {"ok": True, "item": item}
         elif action == "set":
             iid = patch.get("id")
@@ -2406,6 +2453,7 @@ POST_ROUTES = {
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
     "/api/team": lambda h, b: team.save(h.who, b),
+    "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
         MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),
 }
@@ -2625,17 +2673,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(403, {"error": why, "refused": "role"})
         # no key in the URL, so the Access cookie is the only credential: refuse what another page can forge.
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
-        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
-            return self._json(415, {"error": "send application/json"})
+        # octet-stream needs that preflight too
+        want = "application/octet-stream" if p == "/api/uploads" else "application/json"
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != want:
+            return self._json(415, {"error": f"send {want}"})
         if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
             return self._json(403, {"error": "cross-site request refused"})
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        max_body = MAX_MACHINE_BODY if m_push else MAX_BODY
+        max_body = MAX_MACHINE_BODY if m_push else uploads.SLICE if p == "/api/uploads" else MAX_BODY
         if not 0 < length <= max_body:
             return self._json(413, {"error": "body too large or empty"})
+        if p == "/api/uploads":
+            data = self.rfile.read(length)
+            if len(data) != length:
+                return self._json(400, {"error": "the slice was cut off"})
+            return self._json(*POST_ROUTES[route](self, data))
         try:
             patch = json.loads(self.rfile.read(length), parse_constant=_no_constant)
         except (ValueError, RecursionError):
