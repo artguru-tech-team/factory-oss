@@ -5,6 +5,7 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
+GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
@@ -2482,6 +2483,7 @@ POST_ROUTES = {
     "/api/roadmap": lambda h, b: save_roadmap(b),
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
+    "/api/team": lambda h, b: team.save(h.who, b),
     "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
         MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),
@@ -2618,6 +2620,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, comms_data())
         if p == "/api/changelog":
             return self._json(200, changelog_data())
+        if p == "/api/team":
+            return self._json(200, team.view(self.who))
         if p == "/api/office":
             office_file = store.path("site", "office.json")
             try:

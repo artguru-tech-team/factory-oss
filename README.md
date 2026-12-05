@@ -185,7 +185,7 @@ factory doctor   # the "team" line names broken entries and unknown project ids
 | Who | Dashboard writes |
 |---|---|
 | Owner (`"role": "owner"`) | Everything |
-| PM of a project (`"pm"`, one per project) | Answers inbox items on that project that were filed with `factory ask --for-pm` (a choice the agent already applied, or a scope, date or unblock question), and never replaces the owner's answer. The saved answer, the agent's message and the decision log name the PM |
+| PM of a project (`"pm"`, one per project) | Sets who reviews and views that project. Answers inbox items on it that were filed with `factory ask --for-pm` (a choice the agent already applied, or a scope, date or unblock question), and never replaces the owner's answer. The saved answer, the agent's message and the decision log name the PM |
 | Reviewer, viewer, a member with no project role | None |
 | A login that is not listed | None |
 | Uptime monitor's service token | `POST /api/alerts` and the machine push |
@@ -193,6 +193,8 @@ factory doctor   # the "team" line names broken entries and unknown project ids
 Only the owner decides on money, production, merges and customer email: an urgent item cannot be filed with `--for-pm`, nothing the factory files by itself is, and the agent that marks any other item answers for keeping those four out of it. Roles limit writes only. Whoever passes the Access login still reads the whole dashboard.
 
 The server identifies the caller by the `email` claim of the Cloudflare Access JWT in `Cf-Access-Jwt-Assertion`, after checking its signature, issuer and audience. It reads no other identity header. A request from this machine with `?k=` is the owner, so the CLI, agents, cron jobs and a broken team config are unaffected. Every POST route is listed in `RULES` (`factory/team.py`), and a route without a rule is refused for everyone.
+
+**Team screen.** Settings > Team edits the same config from the dashboard: add a person, give each one role per project (by person or in a matrix), replace a PM after a confirmation, and remove someone while handing their projects to somebody else. Once roles are on, the project cards of a product also show who manages, reviews and views each one. Each project has its own drawer, opened from its card or from the Team screen: its health, progress and due date, its PM, reviewers and viewers, who answers what, and buttons to the previous and next project. The people with the reviewer role on a project are the ones agents are told review its PRs (the pm briefs, autopilot nudges and assign text); with nobody in that role it is the effort dial's reviewer, whose capacity still drives the ETA either way. An owner can save everything. A project's PM can only add or remove that project's reviewers and viewers, and the server checks that again while it holds the config lock. Adding the first person turns roles on and makes the caller an owner. The screen sends no email and creates no login: grant access where your logins are managed. It never takes away the caller's own owner access, and it refuses to save while the team config has problems. A save that names a person is refused when the page shows that person's old project roles, and the screen reloads the team. That check does not cover a PM being replaced or whoever takes over a removed person's projects. Other people's email addresses are sent to owners only.
 
 ## Commands
 

@@ -4808,6 +4808,9 @@ class Fill(Base):
         effort.set_reviewer_assignment("p_rev", "alex", check_project=False)
         title, brief = pm._agent_brief("unit", "p_rev", self.T)
         self.assertIn("reviewer: Alex", brief)
+        store.write("config.json", {**store.read("config.json", {}), "team": {"people": {
+            "sam": {"email": "sam@example.com", "name": "Sam", "role": "owner", "projects": {"p_rev": "reviewer"}}}}})
+        self.assertIn("reviewer: Sam", pm._agent_brief("unit", "p_rev", self.T)[1])
 
     def test_the_daily_cap_stops_the_fill_and_nothing_more_is_sent(self):
         pm.set_auto(busy=3, cap=1, by="owner")

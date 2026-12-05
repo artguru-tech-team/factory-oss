@@ -716,8 +716,7 @@ def _queue(action, entry, pid, nudges, forced=False, asks=None):
         from . import effort
         hold = _proto_hold(pid)
         workers = 1 if hold else effort.project_workers(pid) or entry.get("workers", 1)
-        rev = effort.project_reviewer(pid)
-        rev_name = rev.get("name") if rev else None
+        rev_name = effort.reviewer_name(pid)
         held = pending(entry)
         text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
         text = hold + text + _asks_line(asks, pid)
