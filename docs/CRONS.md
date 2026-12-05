@@ -1,6 +1,6 @@
 # The factory's schedules (audited 2026-11-26)
 
-One audit of everything the factory runs on a timer, and how each run is watched. The source of
+One audit of everything the factory runs on a timer on its host, and how each run is watched. The source of
 truth for the factory's own schedules is `deploy/crontab.txt` — installed on the host by
 `factory cron sync`, which every factory release runs (a file line starting with `#` is not
 installed). The audit compared that file with the installed host crontab (read-only) and the
@@ -19,6 +19,9 @@ systemd user timers.
   list.
 - **Nothing else factory-owned runs on a timer**: the one systemd user timer on the host
   (a package cache cleaner) belongs to the operating system, not the factory.
+- **Other machines**: `deploy/collector-crontab.txt` (`factory-collect`, every minute) is installed
+  by hand on machines that push telemetry to the host. It is not in the counts above and does not
+  move.
 
 ## How a run is watched
 
@@ -149,12 +152,18 @@ Start with `build` (running it twice is harmless) and move `supervise` last.
 `factory dispatch back <job>` switches the job off (the route refuses it at once), puts the cron
 line back with `cron sync`, and deletes the schedule. The first two work while trigger.dev is
 unreachable. A line someone commented out by hand in the installed crontab stays paused: the
-command prints it.
+command prints it, and `move` refuses a job paused that way.
+
+Before rolling a release back to a version without this route, run `factory dispatch back` for every
+moved job and stop the process on port 3048. The older `cron sync` puts every cron line back and the
+older `job run` takes no lock, so a job could otherwise run twice at once.
 
 ### While jobs are moved
 
-- trigger.dev or the public hostname down means moved jobs do not run. The missed-window findings
-  and any Uptime Kuma heartbeat report it; `factory dispatch back <job>` brings a job home.
+- trigger.dev or the public hostname down means moved jobs do not run. While `supervise` is still on
+  cron, its missed-window findings show it on the page (they file no inbox item). An Uptime Kuma
+  heartbeat alerts where one is configured: set one up before moving `supervise`.
+  `factory dispatch back <job>` brings a job home.
 - A run that failed on the host fails in trigger.dev and is not run again there. Retries cover only
   a host that did not answer. They attach to the process already started; if the route restarted in
   between, the run fails with "unknown run" and the job is not started again: read its log.

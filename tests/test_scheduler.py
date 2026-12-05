@@ -197,6 +197,30 @@ class MoveTest(Base):
             dispatch.move("relay")
         self.assert_untouched()
 
+    def test_move_refuses_a_job_paused_by_hand(self):
+        paused = "".join("#" + l if l.endswith("# factory-relay\n") else l
+                         for l in self.crontab_now.text.splitlines(True))
+        self.crontab_now.text = self.before = paused
+        with self.assertRaisesRegex(FactoryError, "paused by hand"):
+            dispatch.move("relay")
+        self.assert_untouched()
+
+    def test_refresh_waits_for_a_move_or_a_back(self):
+        with store.lock("dispatch.lock"):
+            other = threading.Thread(target=dispatch.refresh, daemon=True)
+            other.start()
+            other.join(0.3)
+            self.assertTrue(other.is_alive())
+        other.join(5)
+        self.assertFalse(other.is_alive())
+
+    def test_back_reports_a_schedule_list_it_cannot_read(self):
+        dispatch.move("relay")
+        with mock.patch.object(dispatch, "_api", return_value={"data": [], "pagination": None}):
+            result = dispatch.back("relay")
+        self.assertIn("shape", result["warning"])
+        self.assertTrue(self.installed("relay"))
+
     def test_move_refuses_until_everything_is_in_place(self):
         for job in ("watchdog", "support", "nope"):  # stays on cron, switched off in the file, unknown
             with self.assertRaisesRegex(FactoryError, "no live line"):

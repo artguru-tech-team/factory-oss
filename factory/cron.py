@@ -74,6 +74,11 @@ def _read() -> str:
     raise FactoryError(f"crontab -l failed: {r.stderr.strip()}")
 
 
+def paused_jobs() -> set[str]:
+    """Job ids whose tagged line is commented out in the installed crontab: paused by hand."""
+    return {job for l in _read().splitlines() if _tag(l) and l.lstrip().startswith("#") and (job := _job(l))}
+
+
 def sync(dry: bool = False, path: Path | None = None) -> list[tuple[str, str]]:
     # one sync at a time, from reading the switch to writing the crontab: a release's sync that read an
     # older switch must never write after a rollback's sync

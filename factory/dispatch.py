@@ -340,14 +340,19 @@ def _delete_schedule(job):
     found, page, pages = [], 1, 1
     while page <= pages:
         answer = _api("GET", f"/api/v1/schedules?page={page}&perPage=100")
-        found += [s["id"] for s in answer.get("data", []) if s.get("deduplicationKey") == _dedup(job)]
-        pages = answer.get("pagination", {}).get("totalPages", 1)
+        try:
+            found += [s["id"] for s in answer.get("data", []) if s.get("deduplicationKey") == _dedup(job)]
+            pages = int(answer.get("pagination", {}).get("totalPages", 1))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise FactoryError("the scheduler's list of schedules has a shape this code does not know")
         page += 1
     for schedule in found:
         _api("DELETE", f"/api/v1/schedules/{urllib.parse.quote(schedule, safe='')}")
     return len(found)
 
 
+# move, back and refresh run one at a time: a release's refresh must not rewrite a schedule `back` just deleted
+@store.lock("dispatch.lock")
 def refresh():
     """Rewrite the schedule of each moved job whose cron line or timezone changed since it was written
     (`factory cron sync`, so every release, calls this). One line per job rewritten or left behind."""
@@ -383,12 +388,16 @@ def _probe(job):
                            "is `factory dispatch serve` running there with the same secret?")
 
 
+@store.lock("dispatch.lock")
 def move(job):
     """Hand one job to the remote scheduler: switch it on, create its schedule, remove its cron line.
     Nothing stays changed when a step fails."""
     when = _lines().get(job, (None,))[0]
     if when is None:
         raise FactoryError(f"job {job!r} has no live line in deploy/crontab.txt that the route may run")
+    if job in cron.paused_jobs():
+        raise FactoryError(f"job {job!r} is paused by hand in the installed crontab: moving it would start it again; "
+                           "uncomment its line first")
     secrets.get_secret(TRIGGER_KEY)
     _probe(job)
     was = job in jobs.moved()
@@ -412,6 +421,7 @@ def move(job):
             "warning": warning}
 
 
+@store.lock("dispatch.lock")
 def back(job):
     """Rollback: refuse the job on the route, put its cron line back, then delete its schedule. The
     scheduler being down never blocks the first two. If the crontab cannot be written, the job stays
