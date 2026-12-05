@@ -441,7 +441,7 @@ def snapshot(p):
                                              sum(x["merged"] for x in p["phases"])]
 
 
-def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", unit="", baseline=None, target=None):
+def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", unit="", baseline=None, target=None, files=()):
     """Create a project. With no pid, one is made from the name, and an open project of the product with that name
     is refused: the page shows a new project only after the next build, so the owner may create it again."""
     if product not in products():
@@ -466,6 +466,8 @@ def add_project(product, kind, name, pid=None, feat="", prio=None, metric="", un
             raise FactoryError(f"project {pid!r} already exists")
         p = {"id": pid, "product": product, "kind": kind, "name": name, "feat": feat,
              "prio": prio, "next": [], "prs": [], "match": [], "createdAt": now_iso()}
+        if files:
+            p["files"] = list(files)
         if kind == "build":
             p.update(phases=[], scopes=[], added=0, history={})
         elif kind == "loop":

@@ -156,6 +156,7 @@ RULES = {
     "/api/roadmap": OWNER_ONLY,
     "/api/supervisor": OWNER_ONLY,
     "/api/support-outputs": OWNER_ONLY,
+    "/api/uploads": OWNER_ONLY,
     MACHINE_ROUTE: MACHINE,
 }
 

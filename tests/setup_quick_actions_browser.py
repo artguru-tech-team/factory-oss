@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import build, serve, sources, store
+from factory import build, serve, sources, store, uploads
 from tests import setup_features_browser as base
 
 seed, agents_data = base.seed, build.agents_data
@@ -33,6 +33,7 @@ sources.run = fake_run
 sources.gh_json = lambda *a, **k: [{"number": 7, "title": "Export button does nothing", "body": "", "state": "open",
                                     "state_reason": None, "closed_at": None}]
 serve.live_agent_threads = lambda: {"t-live"}
+uploads.KEEP_FREE = 0  # the test machine's disk is not the subject
 
 if __name__ == "__main__":
     base.main()
