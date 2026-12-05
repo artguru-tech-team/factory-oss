@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens
+from . import assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1444,6 +1444,15 @@ def relay_retry(a):
         return res, (f"not configured ({u} undelivered)" if u else "not configured")
     extra = f", {u} undelivered" if u else ""
     return res, f"ok: {res['sent']} sent, {res['failed']} failed, {res['queued']} queued{extra}"
+
+
+# ---------- uploads ----------
+
+
+def upload_path(a):
+    m = uploads.meta(a.id)
+    p = uploads.file_path(a.id)
+    return {"id": a.id, "path": p, "name": m["name"], "size": m["size"]}, p
 
 
 # ---------- events ----------
@@ -3500,6 +3509,10 @@ def parser():
     p.add_argument("id")
     p.add_argument("--note", help="why it is closed")
     p = cmd(g, "reopen", project_reopen, "reopen a closed project", write=True)
+    p.add_argument("id")
+
+    g = group("upload", "files the owner added to a form on the page")
+    p = cmd(g, "path", upload_path, "print where a file is on this machine (an issue names files by upload id)")
     p.add_argument("id")
 
     g = group("growth", "the growth agent: ranked experiment ideas per product")

@@ -6,10 +6,11 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import serve, sources, store
+from factory import assign, feature, intake, pm, relay, roadmap, serve, sources, store, sweep, uploads
 
 TITLE = "Checkout button does nothing"
 
@@ -145,6 +146,107 @@ class QuickActionsApiTest(unittest.TestCase):
             code, res = self.post("bugs", {"product": "acme", "title": TITLE})
         self.assertEqual(code, 400)
         self.assertIn("no network", res["error"])
+
+    def files(self):
+        """One uploaded file and one link, as the page sends them, and the file's id."""
+        disk = mock.patch.object(uploads, "KEEP_FREE", 0)
+        disk.start()
+        self.addCleanup(disk.stop)
+        uid = uploads.start("secret plan.png", 1)["id"]
+        uploads.append(uid, 0, b"x")
+        return [{"id": uid}, {"url": "https://example.com/video"}], uid
+
+    def used(self, uid):
+        u = uploads.meta(uid)["used"]
+        return u["kind"], u["id"]
+
+    def test_bug_files_show_links_and_ids_only(self):
+        files, uid = self.files()
+        code, res = self.post("bugs", {"product": "acme", "title": TITLE, "files": files})
+        self.assertEqual(code, 200)
+        issue = self.created()
+        self.assertIn("https://example.com/video", issue["body"])
+        self.assertIn(f"factory upload path {uid}", issue["body"])
+        self.assertNotIn("secret plan", issue["body"])
+        self.assertNotIn(self.tmp.name, issue["body"])
+        self.assertNotIn("needs-recording", issue["labels"])
+        self.assertEqual(issue["body"].splitlines()[-1], sweep.marker(intake.SOURCE, intake._slug(TITLE)))  # still last
+        self.assertEqual(self.used(uid), ("bug", "acme/app#42"))
+
+    def test_bug_jam_link_is_the_recording(self):
+        store.write("intake.json", {"repos": {}, "jam_read": ["jam-read"]})
+        with mock.patch.object(intake.subprocess, "run") as read:  # its console errors and URLs stay out: the form shows no preview
+            self.post("bugs", {"product": "acme", "title": TITLE, "files": [{"url": "https://jam.dev/c/abc-1"}]})
+        read.assert_not_called()
+        issue = self.created()
+        self.assertIn("Recording: https://jam.dev/c/abc-1", issue["body"])
+        self.assertNotIn("Files and links", issue["body"])
+
+    def test_bad_files_stop_every_action(self):
+        store.add_project("acme", "build", "Gift cards")
+        bad = [{"url": "javascript:alert(1)"}]
+        with mock.patch.object(serve, "live_agent_threads", return_value={"t-1"}):
+            for path, body in (("bugs", {"product": "acme", "title": TITLE}),
+                               ("projects", {"product": "acme", "name": "Other", "kind": "build"}),
+                               ("roadmap", {"action": "add", "product": "acme", "lane": "next", "title": "Idea"}),
+                               ("messages", {"thread": "t-1", "text": "hello"}),
+                               ("features", {"action": "create", "project": "gift-cards", "idea": "an idea"}),
+                               ("assign", {"project": "gift-cards", "mode": "new", "provider": "claude", "brief": "go"})):
+                code, res = self.post(path, {**body, "files": bad})
+                self.assertEqual((code, "link" in res["error"]), (400, True), path)
+        self.assertEqual((len(store.projects()), self.gh, roadmap.load()["items"], relay.load_outbox()), (1, [], [], []))
+
+    def test_project_files_reach_its_agents(self):
+        files, uid = self.files()
+        _, p = self.post("projects", {"product": "acme", "name": "Gift cards", "kind": "build", "files": files})
+        self.assertEqual(self.used(uid), ("project", "gift-cards"))
+        with mock.patch.object(assign, "dispatcher", return_value="t-disp"), mock.patch.object(relay, "trigger_delivery_async"):
+            code, entry = self.post("assign", {"project": p["id"], "mode": "new", "provider": "claude", "brief": "go",
+                                               "files": [{"url": "https://example.com/more"}]})
+        self.assertEqual(code, 200)
+        for part in (uploads.file_path(uid), "https://example.com/video", "https://example.com/more"):
+            self.assertIn(part, entry["raw"])
+        # an agent started any other way gets them too
+        now = datetime.now(timezone.utc)
+        obj, text = pm.project_brief(p["id"])
+        self.assertEqual(obj["files"], [f"- {uploads.file_path(uid)} (secret plan.png)", "- https://example.com/video"])
+        rec = {"id": "f1", "idea": "an idea", "repo": "acme/app", "project": p["id"], "product": "acme", "files": [{"url": "https://example.com/own"}]}
+        first = pm._agent_brief("prototype", p["id"], now)[1]
+        store.write("protos.json", [{"id": "acme-cards", "product": "acme", "feature": "Cards", "project": p["id"], "versions": [
+            {"v": 1, "status": "sent-back", "sent_back_reason": "too slow", "date": store.iso(now)}]}])
+        again = pm._agent_brief("prototype", p["id"], now)[1]
+        self.assertIn("do not start from zero", again)
+        for brief in (text, first, again, feature._proto_brief(rec), feature._build_brief(rec)):
+            self.assertIn(uploads.file_path(uid), brief)
+            self.assertIn("https://example.com/video", brief)
+        self.assertIn("https://example.com/own", feature._build_brief(rec))
+
+    def test_message_and_roadmap_files(self):
+        files, uid = self.files()
+        with mock.patch.object(serve, "live_agent_threads", return_value={"t-1"}), mock.patch.object(relay, "trigger_delivery_async"):
+            code, entry = self.post("messages", {"thread": "t-1", "text": "look", "files": files})
+        self.assertEqual(code, 200)
+        self.assertTrue(entry["raw"].startswith("look\n\nFiles and links"))
+        self.assertIn(uploads.file_path(uid), entry["raw"])
+        code, res = self.post("roadmap", {"action": "add", "product": "acme", "lane": "next", "title": "Idea", "files": files})
+        self.assertEqual((code, res["item"]["note"]),
+                         (200, f"Files and links:\nfactory upload path {uid}\nhttps://example.com/video"))
+        self.assertEqual(self.used(uid), ("roadmap", res["item"]["id"]))
+
+    def test_feature_files_are_in_both_briefs(self):
+        store.add_project("acme", "build", "Gift cards", pid="gift")
+        store.save_project({**store.find_project("gift"), "phases": [
+            {"name": "Build", "merged": 0, "total": 1, "start": "2026-01-01", "due": "2026-02-01", "inPR": 0, "blocked": 0}]})
+        files, uid = self.files()
+        with mock.patch.object(feature, "_launch", return_value="run-1") as launch, mock.patch.object(relay, "trigger_delivery_async"):
+            code, rec = self.post("features", {"action": "create", "project": "gift", "idea": "use {braces}", "files": files})
+        self.assertEqual(code, 200, rec)
+        for brief in (launch.call_args[0][0], feature._build_brief(rec)):
+            self.assertIn("use {braces}\n\nFiles and links", brief)
+            self.assertIn(uploads.file_path(uid), brief)
+        self.assertEqual(self.used(uid), ("feature", rec["id"]))
+        rec.pop("files")  # a feature from before this field
+        self.assertNotIn("Files and links", feature._build_brief(rec))
 
 
 if __name__ == "__main__":

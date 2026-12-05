@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uptime
+from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -1055,6 +1055,10 @@ def build(now=None):
         roadmap.sync()  # a failing source is recorded in roadmap.json sources and shown on the page
     except Exception as e:
         print(f"warning: roadmap sync: {e}", file=sys.stderr)
+    try:
+        uploads.sweep(now)
+    except Exception as e:
+        print(f"warning: uploads sweep: {e}", file=sys.stderr)
     data = collect(now)
     path = render(data)
     if data["written"]:

@@ -2103,6 +2103,18 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .qa-p:hover,.qa-p:focus-visible{background:var(--wash);outline:none}.qa-p mark{background:rgba(214,235,58,.25);color:var(--paper);border-radius:2px}
 @media(max-width:720px){.qa-p{min-height:44px}.qa-dlg .srch input{height:44px;font-size:16px}.qa-dlg .srch svg{top:15px}.qa-dlg .srch .clr{top:11px}}
 .qa-dlg .foot{position:sticky;bottom:-18px;background:var(--carbon);margin:14px -18px -18px;padding:10px 18px 18px;border-top:.5px solid var(--graphite)}
+.qa-att{scroll-margin:12px 0 80px}.qa-att .as-lbl{margin:12px 0 6px!important}.qa-att .ff-err{color:#f3a3a3;font-size:12px;margin-top:6px}.qa-fl li{scroll-margin-bottom:80px}
+.qa-zone{border:1px dashed var(--fog);border-radius:8px;padding:10px;display:grid;gap:8px}
+.qa-ar{display:flex;gap:10px;align-items:center}.qa-ar .btn{height:36px;flex:none}.qa-ar label:focus-visible{outline:2px solid var(--paper);outline-offset:1px}
+.qa-hint{font-size:12.5px;color:var(--mist)}.qa-now{display:none;font-weight:510;font-size:13px;color:var(--paper)}
+.qa-paste{min-height:36px;height:auto;line-height:20px;padding-top:7px;padding-bottom:7px;overflow-wrap:anywhere;cursor:text}.qa-paste:empty::before{content:attr(data-ph);color:var(--fog)}
+.qa-drag{outline:2px solid var(--lav);outline-offset:-2px}.qa-drag .qa-zone{border:1px solid var(--lav);background:var(--wash2)}.qa-drag .qa-hint{display:none}.qa-drag .qa-now{display:inline}
+@media(pointer:coarse){.qa-hint{display:none}}
+.qa-fl{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:4px}.qa-fl:empty{display:none}
+.qa-fl li{display:flex;align-items:center;gap:10px;background:var(--wash2);border-radius:6px;padding:5px 6px}
+.qa-th{width:36px;height:36px;border-radius:4px;object-fit:cover;background:var(--obsidian);display:grid;place-items:center;color:var(--fog);flex:none}
+.qa-fn{min-width:0;flex:1}.qa-fn b{display:block;font-weight:400;font-size:13px;color:var(--paper);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qa-fn small{font-size:11.5px;color:var(--fog)}
+@media(max-width:720px){.qa-fl .icon-btn{min-width:44px;min-height:44px}.qa-ar .btn{height:44px}.qa-paste{min-height:44px;padding-top:11px;padding-bottom:11px;font-size:16px}}
 .qa-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .qa-seg{display:flex;gap:6px}
 .qa-seg button{flex:1;min-height:36px;border:1px solid var(--graphite);border-radius:6px;background:transparent;color:var(--mist);font:inherit;font-size:13px;cursor:pointer}
@@ -11833,7 +11845,7 @@ const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-ag
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
-const AS={pid:null,tab:"new",provider:"claude",thread:null,brief:"",phase:"edit",err:"",entry:null,hc:"",q:""};
+const AS={pid:null,tab:"new",provider:"claude",thread:null,brief:"",phase:"edit",err:"",entry:null,hc:"",q:"",files:[]};
 function assignOpen(){const d=$("#assignDrawer");return Boolean(d&&d.open)}
 function assignBrief(p){
   const u=(p.updates||[])[0],nx=(p.next||[]).slice(0,5);
@@ -11862,12 +11874,12 @@ function paintAssign(){
   b.push(`<div class="seg" role="tablist"><button type="button" data-as-tab="new" aria-selected="${AS.tab==="new"}">New agent</button><button type="button" data-as-tab="existing" aria-selected="${AS.tab==="existing"}">Existing session</button></div>`);
   if(AS.tab==="new"){
     if(!on)b.push(`<div class="as-note err" id="asOffline">The dispatcher session is offline, so the page cannot start a new agent. Tell the factory which T3 session is the dispatcher: <code>${esc(A.fix)}</code>, or use <b>Existing session</b>.</div>`);
-    else b.push(`<div class="as-lbl">Who does the work</div><div class="as-opts">${A.providers.map(id=>`<button type="button" class="as-opt" data-as-prov="${id}" aria-pressed="${AS.provider===id}">${esc(PROV_NAME[id]||id)}<small>${esc(PROV_NOTE[id]||"")}</small></button>`).join("")}</div><label class="as-lbl" for="asBrief">Brief (pre-filled from the latest update and Next, edit freely)</label><textarea id="asBrief" maxlength="2000">${esc(AS.brief)}</textarea><div class="as-lbl">Starts in its own worktree, titled with the project.</div>`);
+    else b.push(`<div class="as-lbl">Who does the work</div><div class="as-opts">${A.providers.map(id=>`<button type="button" class="as-opt" data-as-prov="${id}" aria-pressed="${AS.provider===id}">${esc(PROV_NAME[id]||id)}<small>${esc(PROV_NOTE[id]||"")}</small></button>`).join("")}</div><label class="as-lbl" for="asBrief">Brief (pre-filled from the latest update and Next, edit freely)</label><textarea id="asBrief" maxlength="2000">${esc(AS.brief)}</textarea>${attBox("as")}<div class="as-lbl">Starts in its own worktree, titled with the project.</div>`);
   }else if(!A.free.length){
     b.push(`<div class="as-note" id="asNoFree">No live session is free. Every open T3 session already works on a project. Use <b>New agent</b>.</div>`);
   }else{
     b.push(`<div class="as-lbl">Live sessions with no project</div>`+ssBox("data-asq","as",AS.q,"Search by name or handle · Enter picks the first")+ssList(A.free,AS.q,AS.thread,"data-as-sess"));
-    b.push(`<label class="as-lbl" for="asBrief">Message</label><textarea id="asBrief" maxlength="2000">${esc(AS.brief)}</textarea>`);
+    b.push(`<label class="as-lbl" for="asBrief">Message</label><textarea id="asBrief" maxlength="2000">${esc(AS.brief)}</textarea>`+attBox("as"));
   }
   if(AS.err)b.push(`<div class="as-note err" id="asErr">${esc(AS.err)}</div>`);
   if(!DATA.relayConfigured)b.push(`<div class="as-note err">The T3 relay is not configured (factory relay set --webhook), so nothing can be delivered.</div>`);
@@ -11897,7 +11909,7 @@ function assignPoll(entry,n){
 function assignSend(){
   const retryId=AS.phase==="failed"&&AS.entry?AS.entry.id:null;
   AS.phase="sending";AS.err="";paintAssign();
-  const body=AS.tab==="new"?{project:AS.pid,mode:"new",provider:AS.provider,brief:AS.brief,force:AS.force}:{project:AS.pid,mode:"existing",thread:AS.thread,brief:AS.brief};
+  const body=AS.tab==="new"?{project:AS.pid,mode:"new",provider:AS.provider,brief:AS.brief,force:AS.force,...attSend(AS.files)}:{project:AS.pid,mode:"existing",thread:AS.thread,brief:AS.brief,...attSend(AS.files)};
   (retryId?relayRetry(retryId):fetch("api/assign"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(!r.ok){
@@ -11933,11 +11945,12 @@ document.addEventListener("click",e=>{
   if(e.target.closest('[data-ss-clear="as"]')){AS.q="";paintAssign();$("[data-asq]")?.focus();return}
   const pv=e.target.closest("[data-as-prov]");if(pv){AS.provider=pv.dataset.asProv;paintAssign();return}
   const se=e.target.closest("[data-as-sess]");if(se){AS.thread=se.dataset.asSess;paintAssign();return}
-  if(e.target.closest("[data-as-go],[data-as-retry]")){assignSend();return}
+  if(e.target.closest("[data-as-go],[data-as-retry]")){if(attReady("as"))assignSend();return}
   if(e.target.closest("[data-as-edit]")){AS.phase="edit";AS.entry=null;paintAssign();return}
   if(e.target.closest("[data-as-cancel],[data-as-done]")){d.close()}
 });
 $("#asClose").onclick=()=>$("#assignDrawer").close();
+$("#assignDrawer").addEventListener("close",()=>attDrop(AS.files));
 $("#assignDrawer").addEventListener("cancel",e=>{e.preventDefault();const d=$("#assignDrawer");if(d.open)d.close()});
 $("#assignDrawer").addEventListener("input",e=>{if(e.target.id==="asBrief")AS.brief=e.target.value;
   if(e.target.matches("[data-asq]")){const pos=e.target.selectionStart;AS.q=e.target.value;paintAssign();const n=$("[data-asq]");n.focus();n.setSelectionRange(pos,pos)}});
@@ -12671,7 +12684,8 @@ function ffRetry(raw){
   .catch(err=>{ffBusy.delete(raw.id);render();ffToast("Not saved: "+err.message,false,true)});
 }
 
-const ffDlg=document.getElementById("ffDlg");
+const ffDlg=document.getElementById("ffDlg"),ffFiles=[];
+ffDlg?.addEventListener("close",()=>attDrop(ffFiles));
 ffDlg?.addEventListener("cancel",e=>{e.preventDefault();ffDlg.close()});
 ffDlg?.addEventListener("click",e=>{if(e.target===ffDlg||e.target.closest("[data-ff-cancel]"))ffDlg.close()});
 function openNew(pid){
@@ -12682,17 +12696,18 @@ function openNew(pid){
   :`<label class="as-lbl" for="ffRepo" style="margin-top:10px">Repository (owner/name)</label><input class="ff-in" id="ffRepo" autocomplete="off" placeholder="owner/name">`;
  ffDlg.innerHTML=`<form data-ff-form="${esc(pid)}"><h2 id="ffNewT">New feature</h2><p>Project: <b style="color:var(--paper);font-weight:510">${esc(ffPname(pid))}</b>. One line is enough. The dispatcher turns it into a prototype and asks you to validate it before anything is built.</p>
   <label class="as-lbl" for="ffIdea">The idea, in one line</label><input class="ff-in" id="ffIdea" maxlength="140" autocomplete="off" placeholder="Example: let admins import users from a CSV file">
-  ${repoField}<div class="ff-err" hidden></div><div class="foot"><button class="btn" type="button" data-ff-cancel>Cancel</button><button class="btn primary" type="submit">Add feature</button></div></form>`;
+  ${repoField}${attBox("ff")}<div class="ff-err" data-ff-err hidden></div><div class="foot"><button class="btn" type="button" data-ff-cancel>Cancel</button><button class="btn primary" type="submit">Add feature</button></div></form>`;
  ffDlg.showModal();document.querySelector("#ffIdea",ffDlg)?.focus();
 }
 ffDlg?.addEventListener("submit",e=>{
  e.preventDefault();
- const form=e.target,pid=form.dataset.ffForm,v=(form.querySelector("#ffIdea")?.value||"").trim(),er=form.querySelector(".ff-err"),btn=form.querySelector("button[type=submit]");
+ const form=e.target,pid=form.dataset.ffForm,v=(form.querySelector("#ffIdea")?.value||"").trim(),er=form.querySelector("[data-ff-err]"),btn=form.querySelector("button[type=submit]");
  if(v.length<4){er.hidden=false;er.textContent="Write at least a few words, so the dispatcher can tell what you mean.";return}
  const repoEl=form.querySelector("#ffRepo"),repo=repoEl?repoEl.value.trim():"";
  if(repoEl&&!repo){er.hidden=false;er.textContent="Enter a repository as owner/name.";return}
- er.hidden=true;if(btn){btn.disabled=true;btn.textContent="Adding…"}
- const body={action:"create",project:pid,idea:v};if(repo)body.repo=repo;
+ er.hidden=true;if(!attReady("ff"))return;
+ if(btn){btn.disabled=true;btn.textContent="Adding…"}
+ const body={action:"create",project:pid,idea:v,...attSend(ffFiles)};if(repo)body.repo=repo;
  ffFlushPending();
  ffPostJson("api/features",body)
   .then(rec=>{
@@ -12957,8 +12972,8 @@ document.addEventListener("keydown",e=>{
   if(document.querySelector("dialog[open]"))return; // each dialog closes itself on cancel
   if(pmAg){pmAg=null;render();}
 });
-function roadAdd(product,lane,title){
-  return ffPostJson("api/roadmap",{action:"add",product,lane,title}).then(b=>{
+function roadAdd(product,lane,title,files){
+  return ffPostJson("api/roadmap",{action:"add",product,lane,title,...files}).then(b=>{
     const R=DATA.roadmap=DATA.roadmap||{},L=R.items=R.items||[];
     L.forEach(x=>{if(x.product===product&&x.lane===lane)x.rank=(x.rank||1)+1});
     L.push(b.item);return b.item;
@@ -13004,9 +13019,140 @@ document.addEventListener("drop",e=>{
   roadMove(id,to,before?.dataset.id);
 });
 
+/* ---------- files and links, in every form that starts work ---------- */
+// attList[form] -> its list. A row is {id,name,link:true,url} or {id,name,type,size,url,file,state:"up"|"ok"|"bad",have,uid,err}
+const attList={as:()=>AS.files,ff:()=>ffFiles};
+const ATT_MAX=10,ATT_MB=200,ATT_SLICE=8*1024*1024;
+const attIco=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+let attId=0,attPaste=0;
+const attSize=b=>b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
+function attRow(f){
+ const th=f.link?`<i class="qa-th">${attIco("M6.5 9.5l3-3M7 4.5l1.5-1.5a3 3 0 014.5 4.5L11.5 9M9 11.5L7.5 13A3 3 0 013 8.5L4.5 7")}</i>`:/^image\//.test(f.type)?`<img class="qa-th" src="${esc(f.url)}" alt="">`:/^video\//.test(f.type)?`<video class="qa-th" src="${esc(f.url)}" muted preload="metadata"></video>`:`<i class="qa-th">${attIco("M4 2h5l3 3v9H4zM9 2v3h3")}</i>`;
+ const st=f.link?"Link":f.state==="up"?`Uploading ${Math.floor(100*f.have/f.size)}%`:f.state==="bad"?`<span style="color:#f3a3a3">Not uploaded: ${esc(f.err)}</span>`:attSize(f.size);
+ return`<li data-f="${f.id}">${th}<span class="qa-fn"><b>${esc(f.name)}</b><small>${st}</small></span>${f.state==="bad"?`<button class="btn sm" type="button" data-f-retry>Retry</button>`:""}<button class="icon-btn" type="button" data-f-del aria-label="Remove ${esc(f.name)}">×</button></li>`;
+}
+function attBox(form){
+ const L=attList[form]();
+ return`<div class="qa-att" data-att="${form}"><div class="as-lbl">Files or links (optional)</div><div class="qa-zone"><div class="qa-ar"><label class="btn" tabindex="0" role="button">${attIco("M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1 0 01-1.5-1.4l4.6-4.6")}Add files<input type="file" multiple hidden></label><span class="qa-hint">or drop them here, or press ${/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V"}</span><b class="qa-now">Drop to add</b></div><div class="ff-in qa-paste" data-f-link contenteditable="true" role="textbox" aria-label="Paste a link, a photo or a video" data-ph="Paste a link, a photo or a video" spellcheck="false" autocapitalize="off">${esc(L.txt||"")}</div></div><div class="ff-err" data-f-err role="alert" hidden></div><ul class="qa-fl">${L.map(attRow).join("")}</ul></div>`;
+}
+const attOf=box=>attList[box.dataset.att]();
+function attDraw(L){document.querySelectorAll(".qa-att").forEach(b=>{if(attOf(b)===L)b.querySelector(".qa-fl").innerHTML=L.map(attRow).join("")});tick()}
+const attShow=box=>(box.querySelector(".qa-fl li:last-child")||box).scrollIntoView({block:"nearest"});
+const attErr=(box,m)=>{const e=box.querySelector("[data-f-err]");e.hidden=!m;e.textContent=m||""};
+// slices, because a proxy may refuse a large request. A slice that fails is sent again, then Retry goes on from there
+async function attUp(L,f){
+ f.state="up";attDraw(L);
+ for(let tries=0;f.have<f.size&&!f.gone;){
+  const q=new URLSearchParams(f.uid?{id:f.uid,offset:f.have}:{name:f.name,size:f.size,type:f.type});if(K)q.set("k",K);
+  let r,b={};
+  let part;
+  try{part=await f.file.slice(f.have,f.have+ATT_SLICE).arrayBuffer()}
+  catch{f.err="the file changed or moved on your device. Remove it and add it again";f.state="bad";attDraw(L);return}
+  try{
+   r=await fetch("api/uploads?"+q,{method:"POST",headers:{"Content-Type":"application/octet-stream"},body:part});
+   b=await r.json().catch(()=>({}));
+  }catch{}
+  if(r?.ok&&b.have>f.have){f.uid=b.id;f.have=b.have;tries=0;if(f.have<f.size)attDraw(L)}
+  else if(r?.status===409&&b.have!==undefined&&++tries<9)f.have=b.have; // the server has more, or less, than we know
+  else if((!r||r.status>501&&r.status!==507)&&++tries<4)await new Promise(ok=>setTimeout(ok,1000*tries));
+  else{
+   if(r?.status===404)f.uid=null,f.have=0;
+   f.err=b.error||(r?"HTTP "+r.status:"the server did not answer");f.state="bad";attDraw(L);return;
+  }
+ }
+ f.state="ok";attDraw(L);
+}
+// what is added while the form is being sent would be lost
+const attBusy=box=>Boolean(box.closest("dialog")?.querySelector("button:disabled:not(#asGo)"))&&(attErr(box,"Not added: the form is being sent."),true);
+function attAdd(box,files,pasted){
+ if(attBusy(box))return;
+ const L=attOf(box),no=[];
+ for(const x of files){
+  if(x.size>ATT_MB*1e6){no.push(`${x.name} is over ${ATT_MB} MB. Paste a link to it instead.`);continue}
+  if(!x.size){no.push(`${x.name} is empty.`);continue}
+  if(L.length>=ATT_MAX){no.push(`${ATT_MAX} files and links at most.`);break}
+  const f={id:++attId,name:pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name,type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0};
+  L.push(f);attUp(L,f);
+ }
+ attErr(box,no.join(" "));attDraw(L);attShow(box);
+}
+// "a b" or one per line: every word must be a web link, else it is plain text
+const attUrls=t=>{const w=(t||"").trim().split(/\s+/);return w.every(x=>/^https?:\/\/[^/]+\.[^/]/i.test(x))?w:[]};
+// false when the text is not a link, or the list is full
+function attLink(box,v){
+ if(attBusy(box))return false;
+ const L=attOf(box);let u;try{u=new URL(/^[a-z]+:/i.test(v)?v:"https://"+v)}catch{}
+ if(!u||!/^https?:$/.test(u.protocol)||!u.hostname.includes(".")||/\s/.test(v)||u.href.length>2000){attErr(box,"This is not a link. Example: https://example.com/video");return false}
+ if(L.length>=ATT_MAX){attErr(box,`${ATT_MAX} files and links at most.`);return false}
+ L.push({id:++attId,link:true,name:u.hostname.replace(/^www\./,"")+(u.pathname==="/"?"":u.pathname),url:u.href,state:"ok"});
+ attErr(box,"");attDraw(L);attShow(box);return true;
+}
+// the link still in the field counts too. Returns false when it is not one
+function attTyped(box){
+ const k=box?.querySelector("[data-f-link]"),v=k?.textContent.trim();
+ if(!v)return true;
+ if(!attLink(box,v)){k.focus();return false}
+ k.textContent="";attOf(box).txt="";return true;
+}
+// before a form is sent: true when its files are ready, else it says why not
+function attReady(form){
+ const box=document.querySelector(`dialog[open] [data-att="${form}"]`),L=attList[form]();
+ if(!attTyped(box))return false;
+ const m=L.some(f=>f.state==="up")?"A file is still uploading. Wait until it is done.":L.some(f=>f.state==="bad")?"A file did not upload. Retry it or remove it.":"";
+ if(box)attErr(box,m);
+ if(m)box?.scrollIntoView({block:"nearest"});
+ return!m;
+}
+const attSend=L=>L.length?{files:L.map(f=>f.link?{url:f.url}:{id:f.uid})}:{};
+const attDrop=L=>{L.forEach(f=>{f.gone=true;if(!f.link)URL.revokeObjectURL(f.url)});L.length=0;L.txt=""};
+// closing the file picker without a choice fires a cancel event that bubbles, and the dialogs close on cancel
+document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input"))e.stopPropagation()},true);
+document.addEventListener("change",e=>{const b=e.target.closest?.(".qa-att");if(b&&e.target.type==="file"){attAdd(b,[...e.target.files]);e.target.value=""}});
+document.addEventListener("input",e=>{if(e.target.matches?.("[data-f-link]"))attOf(e.target.closest(".qa-att")).txt=e.target.textContent});
+document.addEventListener("click",e=>{
+ const x=e.target.closest?.("[data-f-del],[data-f-retry]");if(!x)return;e.stopPropagation();
+ const L=attOf(x.closest(".qa-att")),i=L.findIndex(f=>f.id===+x.closest("[data-f]").dataset.f);if(i<0)return;
+ if(x.matches("[data-f-retry]")){attUp(L,L[i]);return}
+ attDrop(L.splice(i,1));attErr(x.closest(".qa-att"),"");attDraw(L);
+},true);
+document.addEventListener("keydown",e=>{
+ if(e.target.matches?.("[data-f-link]")){
+  if(e.key!=="Escape")e.stopPropagation(); // the page's one-key shortcuts
+  if(e.key==="Enter"&&!e.isComposing){e.preventDefault();attTyped(e.target.closest(".qa-att"))}
+ }
+ if(e.target.matches?.(".qa-ar label")&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();e.target.querySelector("input").click()}
+},true);
+// on the document, not the form: after a click on empty space a paste goes to the page body, and a file
+// dropped beside the form would open in place of the page
+const attOpen=()=>document.querySelector("dialog[open] .qa-att");
+document.addEventListener("paste",e=>{
+ const b=attOpen(),c=e.clipboardData;if(!b||!c)return;
+ const f=[...c.files],t=c.getData("text/plain"),k=e.target.closest?.("[data-f-link]"),field=e.target.closest?.("input,textarea");
+ // Word and Excel copy the text and a picture of it: keep the text
+ if(f.length&&!(t.trim()&&c.types.includes("text/html"))){e.preventDefault();attAdd(b,f,true);return}
+ if(field)return;
+ const L=attUrls(t);e.preventDefault();
+ if(L.length)L.every(u=>attLink(b,u));else if(k)document.execCommand("insertText",false,t.replace(/\s+/g," "));
+ else if(t.trim())attErr(b,"That is text, not a file or a link. Click a text field first, then paste.");
+});
+let attDragT=0;
+const attDragEnd=()=>document.querySelectorAll(".qa-drag").forEach(d=>d.classList.remove("qa-drag"));
+const attCarries=e=>{const T=e.dataTransfer?.types||[];return T.includes("Files")||T.includes("text/uri-list")&&Boolean(attOpen())};
+document.addEventListener("dragover",e=>{
+ if(!attCarries(e))return;e.preventDefault();const b=attOpen();e.dataTransfer.dropEffect=b?"copy":"none";if(!b)return;
+ const d=b.closest("dialog");if(!d.classList.contains("qa-drag")){d.classList.add("qa-drag");b.scrollIntoView({block:"nearest"})}
+ clearTimeout(attDragT);attDragT=setTimeout(attDragEnd,500); // dragleave is unreliable between children
+});
+document.addEventListener("drop",e=>{
+ if(!attCarries(e))return;e.preventDefault();clearTimeout(attDragT);attDragEnd();const b=attOpen();if(!b)return;
+ const D=e.dataTransfer,dir=[...D.items].map(i=>i.kind==="file"&&i.webkitGetAsEntry?.()).filter(x=>x&&x.isDirectory).map(x=>x.name),f=[...D.files].filter(x=>!dir.includes(x.name));
+ if(f.length)attAdd(b,f);else if(!dir.length)attUrls(D.getData("text/uri-list").replace(/^#.*$/gm,"")).every(u=>attLink(b,u));
+ if(dir.length)attErr(b,`${dir.join(", ")} is a folder. Zip it, or drop the files inside it.`);
+});
+
 /* ---------- + New: quick actions on every page ---------- */
 (()=>{
-const I=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const I=attIco;
 const ACT=[
  ["feature","f","New feature","Your idea. An agent makes a prototype first.",I("M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z")],
  ["bug","b","Report a bug","Opens an issue. Triage checks it, the fix lane takes it.",I("M5 6.5a3 3 0 016 0v3a3 3 0 01-6 0zM8 4V2.5M5 8H2.5M13.5 8H11M5 10.5L3 12M11 10.5l2 1.5M5 6L3 4.5M11 6l2-1.5")],
@@ -13049,7 +13195,7 @@ document.addEventListener("keydown",e=>{
  e.preventDefault();openMenu();
 });
 
-let S={};
+let S={files:[]};attList.qa=()=>S.files;
 const prodSel=()=>`<label class="as-lbl" for="qaProd">Product</label><select class="ff-in" id="qaProd">${S.prod?"":`<option value="">Pick a product</option>`}${Object.entries(DATA.products).map(([k,v])=>`<option value="${esc(k)}" ${k===S.prod?"selected":""}>${esc(v.name)}</option>`).join("")}</select>`;
 const pname=p=>DATA.products[p.product]?.name||p.product;
 function projSel(){
@@ -13075,15 +13221,15 @@ function repoSel(){
 }
 const FORM={
  feature:()=>["New feature","Continue",projSel()+next("you write the idea. An agent makes a prototype, and nothing is built before you validate it.")],
- bug:()=>["Report a bug",S.dups?"Report anyway":"Report bug",prodSel()+repoSel()+text("qaText","What broke","Example: the export button does nothing on iPhone")+area("qaMore","How to see it (optional)","1. Open the page\n2. Press the button")
+ bug:()=>["Report a bug",S.dups?"Report anyway":"Report bug",prodSel()+repoSel()+text("qaText","What broke","Example: the export button does nothing on iPhone")+area("qaMore","How to see it (optional)","1. Open the page\n2. Press the button")+attBox("qa")
   +(S.dups?`<p class="qa-next" role="alert"><b>It looks already reported:</b> ${S.dups.map(d=>`<a href="https://github.com/${esc(S.dupRepo)}/issues/${Number(d.number)}" target="_blank" rel="noopener" style="color:var(--paper);text-decoration:underline">#${Number(d.number)} ${esc(d.title)}</a>`).join(", ")}</p>`
-   :next("an issue opens in the product's repo. Everyone who can read that repo can read it, so leave out customer names and private links. Triage checks it, then the fix lane picks it up. Without steps it waits: add them on the issue, then remove its needs-recording label."))],
- roadmap:()=>["Add to the roadmap","Add to roadmap",prodSel()+text("qaText","Title","Example: gift cards in the app")+seg("lane","When",[["now","Now"],["next","Next"],["later","Later"]])+next(S.lane==="now"?"it goes first in Now. No agent starts by itself.":"it waits there until you move it. No agent starts.")],
+   :next("an issue opens in the product's repo. Everyone who can read that repo can read it, so leave out customer names and private links. Triage checks it, then the fix lane picks it up. The issue shows the links, the files stay on this server. Without steps, files or links it waits: add them on the issue, then remove its needs-recording label."))],
+ roadmap:()=>["Add to the roadmap","Add to roadmap",prodSel()+text("qaText","Title","Example: gift cards in the app")+seg("lane","When",[["now","Now"],["next","Next"],["later","Later"]])+attBox("qa")+next(S.lane==="now"?"it goes first in Now. No agent starts by itself.":"it waits there until you move it. No agent starts.")],
  project:()=>["New project","Create project",prodSel()+text("qaText","Name","Example: subscriptions")+seg("kind","Kind",[["build","Build: a list to finish"],["loop","Loop: a number to move"]])
   +(S.kind==="loop"?text("qaMetric","What is measured","Example: sign-ups per week")+`<div class="qa-two"><div>${text("qaBase","Today","120",'inputmode="decimal"')}</div><div>${text("qaGoal","Target","200",'inputmode="decimal"')}</div></div>`:"")
-  +next("the project gets its card on the product's page. Then start an agent on it, or add its first feature.")],
+  +attBox("qa")+next("the project gets its card on the product's page. Then start an agent on it, or add its first feature.")],
  agent:()=>["Start an agent","Continue",projSel()+next("you check the brief and pick who does the work, then it starts.")],
- message:()=>["Message an agent","Send message",msgPick()+area("qaMore","Message","Example: stop after the tests pass and show me a screenshot")+next("the session gets it as your message. If it is working, it reads it when the current step ends.")],
+ message:()=>["Message an agent","Send message",msgPick()+area("qaMore","Message","Example: stop after the tests pass and show me a screenshot")+attBox("qa")+next("the session gets it as your message. If it is working, it reads it when the current step ends.")],
 };
 // the open project's sessions first; a search looks at all of them
 function msgPick(){
@@ -13101,7 +13247,7 @@ function paint(err){
 function start(k){
  menu.hidePopover();
  if(qaDraft[k]){S=qaDraft[k];delete qaDraft[k];tick()}
- else S={act:k,proj:C.p?C.p.id:"",prod:C.prod||"",lane:"next",kind:"build"};
+ else S={act:k,proj:C.p?C.p.id:"",prod:C.prod||"",lane:"next",kind:"build",files:[]};
  if(S.proj&&(k==="agent"||k==="feature"))return go2(k);
  paint();dlg.showModal();
  ([...dlg.querySelectorAll("select,input,textarea")].find(x=>!x.value)||dlg.querySelector("select,button")).focus();
@@ -13109,7 +13255,7 @@ function start(k){
 const go2=k=>k==="agent"?openAssign(S.proj):openNew(S.proj); // these two have their own form
 const FIELDS=["qaText","qaMore","qaMetric","qaBase","qaGoal","qaRepo"];
 const keep=()=>FIELDS.forEach(id=>{const x=document.getElementById(id);if(x)S[id]=x.value});
-const saveDraft=()=>{keep();if(S.busy||FIELDS.some(f=>f!=="qaRepo"&&(S[f]||"").trim()))qaDraft[S.act]=S;tick()};
+const saveDraft=()=>{keep();if(S.busy||S.files.length||S.files.txt||FIELDS.some(f=>f!=="qaRepo"&&(S[f]||"").trim()))qaDraft[S.act]=S;tick()};
 const focusOn=sel=>dlg.querySelector(sel)?.focus();
 const pick=id=>{keep();S.proj=id;S.pq="";paint();focusOn("[data-qa-go]")};
 const retype=(el,key)=>{const at=el.selectionStart,sel=el.matches("[data-qapq]")?"[data-qapq]":"[data-qaq]";keep();S[key]=el.value;
@@ -13125,13 +13271,13 @@ dlg.addEventListener("input",e=>{
 dlg.addEventListener("click",e=>{
  const at=sel=>e.target.closest(sel);let x;
  if(e.target===dlg){saveDraft();dlg.close();return}
- if(at("[data-qa-x]")){dlg.close();return}
+ if(at("[data-qa-x]")){attDrop(S.files);dlg.close();return}
  if(at("[data-qa-back]")){saveDraft();dlg.close();openMenu(true);return}
  if(at("[data-qa-go]"))return send();
  if(x=at("[data-qa-sess]")){keep();S.thread=x.dataset.qaSess;paint();focusOn("#qaMore");return}
  if(x=at("[data-qa-proj]"))return pick(x.dataset.qaProj);
  if(at("[data-qa-chg]")){keep();S.proj="";paint();focusOn("[data-qapq]");return}
- if(at("[data-qa-newproj]")){S={act:"project",prod:S.prod,lane:"next",kind:"build",qaText:S.pq};paint();focusOn("#qaText");return}
+ if(at("[data-qa-newproj]")){S={act:"project",prod:S.prod,lane:"next",kind:"build",qaText:S.pq,files:[]};paint();focusOn("#qaText");return}
  if(x=at("[data-ss-clear]")){e.stopPropagation();keep();const p=x.dataset.ssClear==="qap";S[p?"pq":"q"]="";paint();focusOn(p?"[data-qapq]":"[data-qaq]");return}
  if(x=at("[data-seg]")){keep();S[x.dataset.seg]=x.dataset.v;paint();focusOn(`[data-v="${x.dataset.v}"]`)}
 });
@@ -13158,14 +13304,14 @@ function send(){
   if(!DATA.relayConfigured)return bad("Not sent: the T3 relay is not configured.","#qaMore");
   if(!S.thread)return bad("Pick a session.","[data-qaq]");
   if(!t)return bad("Write a message.","#qaMore");
-  const thread=S.thread;req=()=>ffPostJson("api/messages",{thread,text:t});
+  const thread=S.thread;req=()=>ffPostJson("api/messages",{thread,text:t,...attSend(S.files)});
  }else{
   if(!S.prod)return bad("Pick a product.","#qaProd");
   if(v.length<(k==="bug"?8:4))return bad("Write at least a few words.","#qaText");
-  if(k==="roadmap")req=()=>roadAdd(S.prod,S.lane,v);
+  if(k==="roadmap")req=()=>roadAdd(S.prod,S.lane,v,attSend(S.files));
   else if(k==="bug"){
    if($("#qaRepo")&&!S.qaRepo)return bad("Pick the repo.","#qaRepo");
-   req=()=>ffPostJson("api/bugs",{product:S.prod,title:v,steps:S.qaMore||"",new:!!S.dups,...(S.qaRepo?{repo:S.qaRepo}:{})});
+   req=()=>ffPostJson("api/bugs",{product:S.prod,title:v,steps:S.qaMore||"",new:!!S.dups,...attSend(S.files),...(S.qaRepo?{repo:S.qaRepo}:{})});
   }else{
    const b={product:S.prod,name:v,kind:S.kind};
    if(S.kind==="loop"){
@@ -13175,13 +13321,14 @@ function send(){
     if(!isFinite(b.target))return bad("Write the target in digits only, like 2000.","#qaGoal");
     if(b.target<=b.baseline)return bad("Write a target above the number today.","#qaGoal");
    }
-   req=()=>ffPostJson("api/projects",b);
+   req=()=>ffPostJson("api/projects",{...b,...attSend(S.files)});
   }
  }
+ if(!attReady("qa"))return;
  const mine=S; // the owner may close the form, or open another one, before the answer comes
  mine.busy=true;paint();
  req().then(b=>{
-  mine.busy=false;if(qaDraft[k]===mine)delete qaDraft[k];
+  mine.busy=false;attDrop(mine.files);if(qaDraft[k]===mine)delete qaDraft[k];
   if(dlg.open&&S===mine)dlg.close();
   tick();done(mine,b);
  },err=>{
