@@ -3424,7 +3424,7 @@ function viewAll(){
     const ps=projOrder(k),ag=DATA.agents.filter(a=>a.product===k);
     return `<div class="grp-h"><h2><a href="#/${k}">${esc(pr.name)}</a></h2><span class="fog" style="font-size:12px"><a href="${hrefOf(k,"inbox","waiting")}" style="color:inherit;text-decoration:underline;text-underline-offset:3px" ${T("Open questions waiting on you in this product.")}>${waitingOnYou(k)} waiting</a> · ${num(ag.filter(a=>a.state==="running").length,"Running agent sessions in this product.")} running · ${num(`${fmtTok(sumTok(ag))} Claude tokens`, `Claude tokens scanned (${DATA.tokens.window}).`)}</span></div>
      <div class="list">${ps.map(p=>{const s=stats(p),pc=p.kind==="loop"?s.pct:s.pct;
-      return `<a class="lrow" href="#/p/${p.id}">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span><span class="r" ${T(p.kind==="run"?`${s.open} open items in run lane.`:p.kind==="loop"?`${pc}% from baseline to target.`:`${s.d}/${s.t} units merged (${pc}%).`)}>${p.kind==="run"?s.open+" open":pie(pc)+pc+"%"+(p.kind==="loop"?" of the way":"")}</span><span class="sub">${health(s.health,true)}${leverCount(p,true)}${chips(p,true)}</span><span class="date" ${T(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span></a>`}).join("")}</div>`}).join("")}</section>`;
+      return `<a class="lrow" href="#/p/${p.id}">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span><span class="r" ${T(p.kind==="run"?`${s.open} open items in run lane.`:p.kind==="loop"?`${pc}% from baseline to target.`:`${s.d}/${s.t} units merged (${pc}%).`)}>${p.kind==="run"?s.open+" open":pie(pc)+pc+"%"+(p.kind==="loop"?" of the way":"")}</span><span class="sub">${health(s.health,true)}${leverCount(p,true)}${chips(p,true)}${tmRowPm(p.id)}</span><span class="date" ${T(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span></a>`}).join("")}</div>`}).join("")}</section>`;
 }
 const PROV_NAME={claude:"Claude",antigravity:"Antigravity",opencode:"OpenCode"};
 const PROV_NOTE={claude:"plans, reviews, prod",antigravity:"bulk build",opencode:"bulk build"};
@@ -11331,16 +11331,20 @@ function tmChips(m){
   return ids.map(id=>{const role=m.projects[id],p=proj(id),inner=`<b>${TM_ROLE[role]}</b><span>${esc(tmProjName(id))}</span>`;
     return p?`<button type="button" class="tm-chip ${role}" data-tm-proj="${esc(id)}" ${T("Who manages, reviews and views this project.")}>${inner}</button>`:`<span class="tm-chip ${role}">${inner}</span>`}).join("");
 }
-/* who manages, reviews and views, on a project card. Nothing until roles are on */
+/* the PM of a project, under its matrix row head and on its All products row */
+function tmPmNote(id){const pm=tmPm(id);return pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:TM_NO_PM}
+const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects show no roles before this
+function tmRowPm(id){return tmOn()?tmPmNote(id):""}
+/* who manages, reviews and views, on a project card */
 function tmCard(id){
-  if(!TM.data?.configured||!TM.data.people.length)return "";
+  if(!tmOn())return "";
   const chips=role=>tmPeople().filter(m=>m.projects[id]===role).map(m=>`<span class="tm-chip ${role}"><b>${TM_ROLE[role]}</b><span>${esc(m.name)}</span></span>`).join("");
   return `<div class="tm-card tm-chips">${chips("pm")||TM_NO_PM}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
 }
-const tmWanted=()=>route.view==="team"||route.view==="home"&&route.product!=="all"&&location.protocol!=="file:"; // the screen, and a product's project cards
-/* every visit to the cards or to the screen asks the server again */
+const tmWanted=()=>route.view==="team"||route.view==="home"&&location.protocol!=="file:"; // the screen, and the project lists
+/* every visit to a project list or to the screen asks the server again */
 function tmVisit(){
-  const at=tmWanted()?route.view:"";
+  const at=tmWanted()?route.view+(route.view==="home"?" "+route.product:""):""; // All and each product are separate lists
   if(at!==TM.at){TM.at=at;TM.loaded=false}
   if(at&&!TM.loaded)teamLoad();
   return at;
@@ -11363,7 +11367,7 @@ function tmMatrixHtml(edit){
   const people=tmPeople();
   return `<div class="tm-matrix"><table><thead><tr><th class="tm-pin">Project</th>${people.map(m=>`<th><div class="tm-who"><span class="tm-av sm" aria-hidden="true">${esc(tmInitials(m))}</span><span>${esc(m.name)}<small class="fog" style="display:block;font-size:10.5px;font-weight:400">${esc(tmSummary(m))}</small></span></div></th>`).join("")}</tr></thead><tbody>${tmByProduct(tmProjects()).map(([,name,list])=>`<tr class="tm-grp"><td class="tm-pin">${esc(name)}</td><td colspan="${people.length}"></td></tr>${list.map(p=>{
     const pm=tmPm(p.id);
-    return `<tr><td class="tm-pin"><button type="button" class="tm-nm tm-link" data-tm-proj="${esc(p.id)}" ${T("Who manages, reviews and views this project.")}>${healthIcon(stats(p).health,12)}${esc(p.name)}</button><div>${pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:TM_NO_PM}</div></td>${people.map(m=>{
+    return `<tr><td class="tm-pin"><button type="button" class="tm-nm tm-link" data-tm-proj="${esc(p.id)}" ${T("Who manages, reviews and views this project.")}>${healthIcon(stats(p).health,12)}${esc(p.name)}</button><div>${tmPmNote(p.id)}</div></td>${people.map(m=>{
       const cur=m.projects[p.id]||"none";
       return `<td><select class="tm-sel ${cur}" data-tm-cell="${esc(p.id)}" data-tm-who="${esc(m.id)}" aria-label="${esc(m.name+" on "+p.name)}" ${edit?"":"disabled"}>${tmOpts(cur,pm&&pm.id!==m.id?"PM (replaces "+pm.name+")":"PM")}</select></td>`}).join("")}</tr>`}).join("")}`).join("")}</tbody></table></div>`;
 }
