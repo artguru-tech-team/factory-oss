@@ -36,6 +36,7 @@ DEFAULT_MODEL_ESTIMATES = {
     "gpt": (0.36, 2.4),
     "opus": (0.58, 3.1),
     "fable": (1.16, 3.5),
+    "opencode-go": (0.0, 4.0),
 }
 MAX_MODEL_LEN = 120
 MAX_WHY_LEN = 500
@@ -86,6 +87,16 @@ MAX_TITLE_LEN = 120
 MAX_TEXT_LEN = 4000  # body, evidence, path and each rules_wanted entry
 
 _MODEL_NAME_RE = re.compile(r"opus|sonnet|haiku|fable|(?:claude|gpt|gemini)-[A-Za-z0-9._-]+")
+# OpenCode Go: a paid flat-rate plan, so private code may go there (never Zen's opencode/*, never deepseek)
+_OPENCODE_GO_RE = re.compile(r"opencode-go/[a-z0-9][a-z0-9._-]*")
+OPENCODE_GO_ROUTE = {"id": "opencode-go", "label": "OpenCode Go (flat rate)", "family": "opencode-go"}
+
+
+def is_opencode_go(model):
+    """True for an OpenCode Go model slug (never deepseek): a lead runs that lens through
+    factory-lens, not a subagent."""
+    return (isinstance(model, str) and bool(_OPENCODE_GO_RE.fullmatch(model.strip()))
+            and "deepseek" not in model.lower())
 REPO_RE = re.compile(r"[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*")
 SHA_RE = re.compile(r"[0-9a-f]{40}")
 
@@ -292,10 +303,13 @@ def default_routing():
 
 def _validate_model(model, field="model"):
     val = _require_non_empty_str(model, field, max_len=MAX_MODEL_LEN).strip()
+    if is_opencode_go(val):
+        return val
     # a whole name, never a substring: "evil=haiku" is not haiku (every tokens.MODEL_PRICES key fits)
     if not _MODEL_NAME_RE.fullmatch(val) or quota.family_of(val) == "all":
         raise FactoryError(
-            f"{field}: unknown model {val!r}; use opus, sonnet, haiku, fable or a claude-*, gpt-* or gemini-* name")
+            f"{field}: unknown model {val!r}; use opus, sonnet, haiku, fable, a claude-*, gpt-* or gemini-* name "
+            "or an opencode-go/* model (not deepseek)")
     return val
 
 
@@ -634,6 +648,8 @@ def _model_estimate(model, stats, role="reviewer"):
         return 0.0, free_entry["minutes"], "free"
     if norm.endswith("-free"):
         return 0.0, _default_model_estimate(model)[1], "free"
+    if is_opencode_go(model):  # flat rate: nothing per session
+        return 0.0, DEFAULT_MODEL_ESTIMATES["opencode-go"][1], "free"
 
     usd, mins = _default_model_estimate(model)
     return usd, mins, "default"
@@ -965,7 +981,9 @@ def _item_signals(item, trusted):
 
 def _route_for_model(model):
     """The first open route for model per `factory quota route`, or None. Review code is private, so
-    never a free model."""
+    never a free model. OpenCode Go is a flat-rate plan with no quota window to route around."""
+    if is_opencode_go(model):
+        return dict(OPENCODE_GO_ROUTE)
     family = quota.family_of(model)
     claude = family == "claude-gpt" and "gpt" not in model.lower()
     try:
