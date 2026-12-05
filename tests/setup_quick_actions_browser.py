@@ -5,7 +5,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
-from factory import build, serve, sources, store, uploads
+from factory import build, questions, serve, sources, store, uploads
 from tests import setup_features_browser as base
 
 seed, agents_data = base.seed, build.agents_data
@@ -28,6 +28,17 @@ def fake_run(*argv):
     return ""
 
 
+def fake_ask(idea, product, project=None, repo=None):
+    """One answer for each idea, so a test can see its own questions; an idea with "down" has no writer."""
+    if "down" in idea:
+        raise questions.QuestionsError("the question writer did not answer (no network)")
+    return {"found": [f"{(project or {}).get('name', product)} has a plan."], "questions": [
+        {"q": f"Who uses {idea}?", "why": "It sets the first screen.", "options": ["Shop owners", "Buyers <b>"], "need": True},
+        {"q": "Is there an email?", "why": "It adds a template.", "options": ["Yes", "No"], "need": False},
+        {"q": "Which page shows it?", "why": "It sets the menu.", "options": ["Settings", "Home"], "need": False}]}
+
+
+questions.ask = fake_ask
 base.seed = more
 sources.run = fake_run
 sources.gh_json = lambda *a, **k: [{"number": 7, "title": "Export button does nothing", "body": "", "state": "open",

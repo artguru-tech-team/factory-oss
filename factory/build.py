@@ -80,6 +80,8 @@ def project_data(p, product, today, warnings):
     out = {k: p.get(k) for k in ("id", "product", "kind", "name", "feat", "prio", "closedAt", "closeNote", "parked")}
     out.update(next=p.get("next") or [], prs=[sources.pr_key(n, repo) for n in p.get("prs", [])],
                updates=[[u["at"], u["agent"], u["health"], u["text"]] for u in ups])
+    if p.get("answers"):
+        out["answers"] = p["answers"]
     if p["kind"] == "build" and p.get("source") == "ds-kit":
         kit = ds_kit.ds_kit(today)
         if not kit:

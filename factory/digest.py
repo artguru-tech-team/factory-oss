@@ -306,7 +306,7 @@ def _calc_cost(data, hdrs, rate):
     return cost
 
 
-def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-digest"):
+def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-digest", timeout=300):
     """Call the LLM gateway once. Returns (parsed_json, cost_usd, raw_response_headers).
     Raises FactoryError or ModelError on any failure."""
     base, model = _llm_conf(cfg)
@@ -326,7 +326,7 @@ def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-
     }
     headers = {"User-Agent": USER_AGENT, "Authorization": f"Bearer {api_key}"}
     # a reasoning model thinks for minutes on a week of conversations
-    status, hdrs, data = _json("POST", url, headers=headers, body=body, source="llm", timeout=300)
+    status, hdrs, data = _json("POST", url, headers=headers, body=body, source="llm", timeout=timeout)
     if status != 200:
         raise FactoryError(f"POST chat/completions -> HTTP {status}")
 
