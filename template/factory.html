@@ -2601,6 +2601,8 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
 @media(max-width:900px){#teamDrawer{width:calc(100vw - 16px)}.tm-form{grid-template-columns:1fr}.tm-sel{height:44px}.tm-chips .btn,.tm-bulk .btn,.tm-foot .btn,.tm-steps .btn{min-height:44px}.tm-matrix .tm-pin{min-width:120px;max-width:150px}button.tm-chip,.tm-link{min-height:44px}}
 button.tm-chip{font-family:inherit;cursor:pointer;text-align:left}
 .tm-link{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;font-family:inherit;font-size:inherit;text-align:left;cursor:pointer}
+.tm-card{margin-top:10px;padding-top:10px;border-top:.5px solid var(--graphite)}
+.tm-card .tm-cardbtn{margin-left:auto}
 .tm-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px;font-size:12.5px}
 .tm-steps{display:flex;gap:6px;margin-left:auto}
 .tm-kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:7px 12px;margin:0;padding:10px 12px;font-size:12.5px;border-top:.5px solid var(--graphite)}
@@ -3224,7 +3226,7 @@ function card(p){
    <div class="card-h">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span>${p.closedAt?`<span class="pm-closed" ${Tf(p.closeNote||"Closed date (UTC).")}>closed ${md(new Date(p.closedAt))}</span>`:""}${leverCount(p)}<span class="right">${right}</span></div>
    ${body}
    <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early&&!s.noPlan?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}</div>
-   ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${cardBlock(p.id)}</article>`;
+   ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${tmCard(p.id)}${cardBlock(p.id)}</article>`;
 }
 // ---- session search: the assign sheet and Waiting on you share it ----
 const SS_RANK={running:0,waiting:1,stalled:2,done:3,quota:4,unknown:5,failed:6};
@@ -11288,8 +11290,8 @@ function teamLoad(){
   TM.loaded=true;TM.err="";
   fetch("api/team"+Q)
     .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok||!Array.isArray(b.people))throw new Error(b.error||("HTTP "+r.status));return b}))
-    .then(b=>{TM.data=b;renderPreservingDraft()})
-    .catch(e=>{TM.err=e.message||"Network error";renderPreservingDraft()});
+    .then(b=>{TM.data=b;if(b.configured||route.view==="team")renderPreservingDraft()}) // no team: the cards stay as they are
+    .catch(e=>{TM.err=e.message||"Network error";if(route.view==="team")renderPreservingDraft()});
 }
 /* a redraw rebuilds the nodes: remember what had focus (and where the matrix was scrolled), return a restore */
 function tmPlace(root){
@@ -11328,6 +11330,13 @@ function tmChips(m){
   return ids.map(id=>{const role=m.projects[id],p=proj(id),inner=`<b>${TM_ROLE[role]}</b><span>${esc(tmProjName(id))}</span>`;
     return p?`<button type="button" class="tm-chip ${role}" data-tm-proj="${esc(id)}" ${T("Who manages, reviews and views this project.")}>${inner}</button>`:`<span class="tm-chip ${role}">${inner}</span>`}).join("");
 }
+/* who manages, reviews and views, on a project card. Nothing until roles are on */
+function tmCard(id){
+  if(!TM.data?.configured||!TM.data.people.length)return "";
+  const chips=role=>tmPeople().filter(m=>m.projects[id]===role).map(m=>`<span class="tm-chip ${role}"><b>${TM_ROLE[role]}</b><span>${esc(m.name)}</span></span>`).join("");
+  return `<div class="tm-card tm-chips">${chips("pm")||`<span class="badge tm-none">No PM · owner fallback</span>`}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
+}
+const tmWanted=()=>route.view==="team"||route.view==="home"&&route.product!=="all"&&location.protocol!=="file:"; // the screen, and a product's project cards
 function tmListHtml(edit){
   const owners=tmPeople().filter(m=>m.role==="owner").length;
   return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
@@ -11511,6 +11520,9 @@ document.addEventListener("input",e=>{
 });
 document.addEventListener("submit",e=>{if(e.target.closest("[data-tm-add]")){e.preventDefault();tmAdd()}});
 addEventListener("hashchange",()=>{$("#tmDlg")?.close?.();$("#teamDrawer")?.close?.()}); // Back and links dismiss them
+$("#teamDrawer")?.addEventListener?.("close",()=>{ // a save redrew the card that opened it: put focus back on its button
+  if(TM.proj&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-proj="${CSS.escape(TM.proj)}"]`)?.focus({preventScroll:true}); // focus is still in the closing drawer here
+});
 /* --- End Team --- */
 /* marked tabs: title, mark badge, one sentence of what the page will do */
 const STUB_WHAT={
@@ -12120,7 +12132,8 @@ function render(){
   pmTalkSyncModal();
   if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="levels"&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
-  if(route.view!=="team"){TM.loaded=false;TM.formErr=""}
+  if(route.view!=="team")TM.formErr="";
+  if(!tmWanted())TM.loaded=false;
   else{if(!TM.loaded)teamLoad();if(TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj()}
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}

@@ -676,10 +676,10 @@ class ScreenScriptTest(unittest.TestCase):
 const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
 const names={a:{id:"a",name:"Alpha"},b:{id:"b",name:"Beta"},z:{id:"z",name:"Zulu",closedAt:"2026-01-01"}};
-const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",
+const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",esc:s=>String(s).replace(/</g,"&lt;"),T:()=>"",location:{protocol:"https:"},
   fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
-vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}",ctx);
-const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}=ctx.t,out={};
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmWanted}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmWanted}=ctx.t,out={};
 (async()=>{
   TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
   TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
@@ -703,6 +703,11 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}=ctx.t,ou
   out.handover=[tmHandover({a:"sam",b:""}),tmHandover({})];
   out.steps=[tmStep("a",1),tmStep("b",1),tmStep("a",-1),tmStep("z",1),tmStep("z",-1)];
   out.load=[tmLoad(TM.data.people[0]),tmLoad(TM.data.people[1])];
+  TM.data={configured:false,me:{owner:true},problems:[],people:[]};out.cardNoTeam=tmCard("a");
+  TM.data={configured:true,me:{owner:false},problems:[],people:[{id:"sam",name:"Sam <i>",projects:{a:"pm"}},{id:"kim",name:"Kim",projects:{a:"viewer",b:"reviewer"}}]};
+  out.cardA=tmCard("a");out.cardB=tmCard("b");
+  out.wanted=[["team","acme"],["home","acme"],["home","all"],["inbox","acme"]].map(([view,product])=>(Object.assign(ctx.route,{view,product}),tmWanted()));
+  ctx.location.protocol="file:";Object.assign(ctx.route,{view:"home",product:"acme"});out.wantedFile=tmWanted();
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -724,6 +729,14 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad}=ctx.t,ou
         self.assertEqual(out["handover"], ["Alpha to Sam, Beta to the owner", ""])
         self.assertEqual(out["steps"], ["b", "a", "b", "a", "b"])  # open projects only; from a closed one: first or last
         self.assertEqual(out["load"], [2, 0])
+        self.assertEqual(out["cardNoTeam"], "")  # an install with no team keeps its cards as they were
+        for part in ("Sam &lt;i>", "<b>PM</b>", "<b>Viewer</b><span>Kim", "No reviewer", 'data-tm-proj="a"'):
+            self.assertIn(part, out["cardA"])
+        self.assertNotIn("owner fallback", out["cardA"])
+        for part in ("No PM · owner fallback", "<b>Reviewer</b><span>Kim"):
+            self.assertIn(part, out["cardB"])
+        self.assertEqual(out["wanted"], [True, True, False, False])  # the screen itself and the project cards
+        self.assertFalse(out["wantedFile"])
 
 
 class ReadTest(Base):
