@@ -2461,11 +2461,17 @@ def _phase_brief_line(ph):
     return (f"First unfinished phase {_data(ph['name'])}: {ph['merged']} of {ph['total']} units merged"
             f"{in_pr}, due {ph.get('due') or 'no date'}.")
 
+
+def _free_unit(ph):
+    """True while phase `ph` has a unit that is neither merged, in an open PR nor blocked."""
+    return ph["merged"] + ph.get("inPR", 0) + ph.get("blocked", 0) < ph["total"]
+
+
 def _blocking_inbox_item(p, ph, open_items):
     """The first open inbox item blocking the next unit of `p`, or its prototype (ph None). Plain merge asks stay
     non-blocking while a unit is free."""
     pid = p["id"]
-    free = ph is None or ph["merged"] + ph.get("inPR", 0) + ph.get("blocked", 0) < ph["total"]
+    free = ph is None or _free_unit(ph)
     return next((it for it in open_items if it.get("project") == pid
                  and not it.get("level_key")  # an action level's own ask never blocks the unit
                  and not (free and MERGE_ASK.match(str(it.get("title") or "")))), None)

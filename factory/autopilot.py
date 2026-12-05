@@ -218,21 +218,20 @@ def deliverable(thread, forced=False):
         cfg = store.autopilot()
     except store.FactoryError:
         return False
-    if not drivable(thread) or _all_paused(cfg) or not any(e.get("enabled") and e.get("thread") == thread
-                                    for e in cfg.get("projects", {}).values()):
+    mine = [pid for pid, e in cfg.get("projects", {}).items() if e.get("enabled") and e.get("thread") == thread]
+    if not drivable(thread) or _all_paused(cfg) or not mine:
         return False
     from . import effort
-    for pid, e in cfg.get("projects", {}).items():
-        if e.get("enabled") and e.get("thread") == thread:
-            if effort.is_paused(pid) and not forced:
-                return False
+    if not forced and any(map(effort.is_paused, mine)):
+        return False
     try:
         rows = agent_rows(store.products(), store.projects())
     except Exception:
         return None
     row = rows.get(thread) or {}
     state = row.get("state")
-    if state == "done" and thread not in open_inbox_threads():
+    asks = open_inbox_threads().get(thread)
+    if state == "done" and not all(_held_by_asks(pid, asks) for pid in mine):
         return not row.get("workers_running")
     return forced and state in ("done", "waiting") and not row.get("workers_running")
 
@@ -258,6 +257,34 @@ def open_inbox_threads(threads=None):
                     if it_id not in out.setdefault(anc, []):
                         out[anc].append(it_id)
     return out
+
+
+def _other_work(pid):
+    """True when project pid has work an open inbox item does not have to stop: a phase of its plan, the current one or
+    a later one, has a unit that is neither merged, in an open PR nor blocked, and no prototype holds its first unit."""
+    from . import pm  # late: pm imports autopilot
+    try:
+        p = store.find_project(pid)
+        return any(map(pm._free_unit, p.get("phases") or [])) and not pm._hold_line(p)
+    except store.FactoryError:  # no such project, or prototypes cannot be read: wait for the owner
+        return False
+
+
+def _held_by_asks(pid, ids):
+    """True when the open inbox items `ids` of project pid's session stop its nudge: the plan has nothing else to do, or
+    one is a question chatscan found in the chat (it closes that item, unanswered, once the session gets a new message)."""
+    if not ids:
+        return False
+    scans = {it.get("id") for it in store.inbox()["items"] if it.get("from") == "scan"}
+    return bool(scans & set(ids)) or not _other_work(pid)
+
+
+def _asks_line(ids, pid):
+    """What a nudge says about the items its session already has open with the owner, or ""."""
+    return (f" Still waiting on the owner: {', '.join(ids)}. Do not file them again and do not do what they ask "
+            "approval for: work on a unit they do not block. If your last message asked the owner something else, file that "
+            "with `factory ask` first. If every unit left is blocked, record it with "
+            f"`factory plan units {pid} <phase> --blocked N` and stop; lower N once the answer is in.") if ids else ""
 
 
 def name_ids(ids, shown=3):
@@ -430,7 +457,8 @@ def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting
     if not entry.get("goal"):
         return fin("skipped no goal set"), None
     state = agents[thread]["state"]
-    waiting = state == "waiting" or thread in inbox_threads
+    # an open item stops the nudge only when the plan has nothing else to do; a question open in T3 itself always does
+    waiting = state == "waiting" or _held_by_asks(pid, inbox_threads.get(thread))
     if waiting and not allow_waiting:
         return fin(waiting_result(inbox_threads.get(thread))), None
     if state in SKIP and state != "waiting":
@@ -683,7 +711,7 @@ def _proto_hold(pid):
     return f"Project {pid} may not build yet. {hold}" if hold else ""
 
 
-def _queue(action, entry, pid, nudges, forced=False):
+def _queue(action, entry, pid, nudges, forced=False, asks=None):
     if action == "nudge":
         from . import effort
         hold = _proto_hold(pid)
@@ -692,7 +720,7 @@ def _queue(action, entry, pid, nudges, forced=False):
         rev_name = rev.get("name") if rev else None
         held = pending(entry)
         text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
-        text = hold + text
+        text = hold + text + _asks_line(asks, pid)
         for h in held:
             h["nudge"] = text  # kept until settle() sees how the nudge ended
         nudges.append((entry["thread"], text, forced, pid))
@@ -793,7 +821,7 @@ def _run(dry, only, now):
             results[pid] = res
             if action == "blocked":
                 blocked.append((pid, entry.get("goal")))
-            _queue(action, entry, pid, nudges)
+            _queue(action, entry, pid, nudges, asks=inbox_threads.get(entry.get("thread")))
         if not dry and cfg != orig_cfg:
             store.save_autopilot(cfg)
     for pid, goal in blocked:
@@ -831,7 +859,7 @@ def nudge_project(pid, now=None, allow_waiting=False, by="pm"):
         settle(entry)
         res, action = decide(cfg, pid, now, agents, inbox_threads, dry=False, require_due=False,
                              allow_waiting=allow_waiting, gated=by != "owner")
-        _queue(action, entry, pid, nudges, forced=allow_waiting)
+        _queue(action, entry, pid, nudges, forced=allow_waiting, asks=inbox_threads.get(entry.get("thread")))
         store.save_autopilot(cfg)
     if action == "blocked" and (ask_id := _file_level(pid, entry.get("goal"), now)):
         res += f" ({ask_id})"
