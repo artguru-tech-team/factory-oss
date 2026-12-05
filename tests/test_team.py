@@ -678,8 +678,8 @@ const el=id=>els[id]||={open:false,close(){this.open=false}};
 const names={a:{id:"a",name:"Alpha"},b:{id:"b",name:"Beta"},z:{id:"z",name:"Zulu",closedAt:"2026-01-01"}};
 const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",esc:s=>String(s).replace(/</g,"&lt;"),T:()=>"",location:{protocol:"https:"},
   fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
-vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmWanted}",ctx);
-const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmWanted}=ctx.t,out={};
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmWanted,tmVisit}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmWanted,tmVisit}=ctx.t,out={};
 (async()=>{
   TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
   TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
@@ -707,6 +707,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
   TM.data={configured:true,me:{owner:false},problems:[],people:[{id:"sam",name:"Sam <i>",projects:{a:"pm"}},{id:"kim",name:"Kim",projects:{a:"viewer",b:"reviewer"}}]};
   out.cardA=tmCard("a");out.cardB=tmCard("b");
   out.wanted=[["team","acme"],["home","acme"],["home","all"],["inbox","acme"]].map(([view,product])=>(Object.assign(ctx.route,{view,product}),tmWanted()));
+  let asked=0;ctx.fetch=()=>{asked++;return new Promise(()=>{})};TM.at="";
+  out.visits=["home","home","team","team","home","inbox","home"].map(view=>(Object.assign(ctx.route,{view,product:"acme"}),tmVisit(),asked));
   ctx.location.protocol="file:";Object.assign(ctx.route,{view:"home",product:"acme"});out.wantedFile=tmWanted();
   process.stdout.write(JSON.stringify(out));
 })();
@@ -727,6 +729,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
         self.assertFalse(out["dirtyWithBrokenTeam"])
         self.assertTrue(out["dirtyWithForm"])
         self.assertEqual(out["handover"], ["Alpha to Sam, Beta to the owner", ""])
+        self.assertEqual(out["visits"], [1, 1, 2, 2, 3, 3, 4])  # each visit to the cards or the screen asks again
         self.assertEqual(out["steps"], ["b", "a", "b", "a", "b"])  # open projects only; from a closed one: first or last
         self.assertEqual(out["load"], [2, 0])
         self.assertEqual(out["cardNoTeam"], "")  # an install with no team keeps its cards as they were

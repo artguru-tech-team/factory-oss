@@ -11338,6 +11338,13 @@ function tmCard(id){
   return `<div class="tm-card tm-chips">${chips("pm")||TM_NO_PM}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
 }
 const tmWanted=()=>route.view==="team"||route.view==="home"&&route.product!=="all"&&location.protocol!=="file:"; // the screen, and a product's project cards
+/* every visit to the cards or to the screen asks the server again */
+function tmVisit(){
+  const at=tmWanted()?route.view:"";
+  if(at!==TM.at){TM.at=at;TM.loaded=false}
+  if(at&&!TM.loaded)teamLoad();
+  return at;
+}
 function tmListHtml(edit){
   const owners=tmPeople().filter(m=>m.role==="owner").length;
   return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
@@ -11522,7 +11529,10 @@ document.addEventListener("input",e=>{
 document.addEventListener("submit",e=>{if(e.target.closest("[data-tm-add]")){e.preventDefault();tmAdd()}});
 addEventListener("hashchange",()=>{$("#tmDlg")?.close?.();$("#teamDrawer")?.close?.()}); // Back and links dismiss them
 $("#teamDrawer")?.addEventListener?.("close",()=>{ // a save redrew the card that opened it: put focus back on its button
-  if(TM.proj&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-proj="${CSS.escape(TM.proj)}"]`)?.focus({preventScroll:true}); // focus is still in the closing drawer here
+  if(!TM.proj||$("#main").contains(document.activeElement))return; // focus is still in the closing drawer here
+  const b=$("#main").querySelector(`[data-tm-proj="${CSS.escape(TM.proj)}"]`);if(!b)return;
+  const fold=b.closest("details");if(fold)fold.open=true; // the redraw also closed the Quiet section
+  b.focus();
 });
 /* --- End Team --- */
 /* marked tabs: title, mark badge, one sentence of what the page will do */
@@ -12134,8 +12144,7 @@ function render(){
   if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="levels"&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
-  if(!tmWanted())TM.loaded=false;
-  else{if(!TM.loaded)teamLoad();if(TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj()}
+  if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
   if(route.view==="automation"&&autoTab==="develop-queue"&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
