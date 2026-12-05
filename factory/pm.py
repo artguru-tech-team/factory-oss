@@ -3858,7 +3858,7 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
     stopped (somebody stopped its agent in the last STOP_HOLD), waiting_owner (an owner item, with itemId, or a waiting
     prototype, without), proto_feature (a running feature owns its sent-back or validated prototype), proto_thread (a
     thread got that decision less than SENT_DAYS ago), proto_sent_back (a planned project whose prototype must be redone first,
-    while the prototype rule is off; with the rule on it is a "prototype" target), protos_unreadable (no prototype agent and no first unit is sent blind), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
+    while the prototype rule is off; with the rule on it is a "prototype" target), protos_unreadable (no prototype agent and no first unit is sent blind), no_free_unit (each unit left in the current phase is in an open PR or blocked), skipped, declined, resend_window. The one decision _unit_targets, _prototype_targets and Control's
     empty-slot reasons all read. busy: the project ids an agent holds."""
     from . import effort
     open_items = store.inbox()["items"] if open_items is None else open_items
@@ -3897,6 +3897,9 @@ def _slot_status(now, st, pol, busy, projects, open_items=None):
                       "why": f"waiting on owner item {it['id']} ({_clip(it.get('title') or '', 60)})"}
         elif kind == "unit" and not _building(p) and (held := _unvalidated_proto(p, protos, links)):
             reason = held
+        elif kind == "unit" and ph and not _free_unit(ph):  # not in _unit_phase: an agent that died with its PR open is relaunched
+            reason = {"kind": "no_free_unit", "why": f"no unit left to start in {_clip(ph['name'], 60)}: "
+                                                     f"{ph.get('inPR', 0)} in open PRs, {ph.get('blocked', 0)} blocked"}
         elif (sk := st["skipped"].get(key)) and isinstance(sk, dict) and live(sk.get("until")):
             reason = {"kind": "skipped", "why": f"skipped until {str(sk.get('until') or '')[:10]}"}
         elif (at := _already_sent(st, kind, pid, now, _unit_merged(pid) if kind == "unit" else None)):
