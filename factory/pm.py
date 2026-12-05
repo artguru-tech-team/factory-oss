@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, feature, levels, quota, relay, release, roadmap, sources, store, t3, uploads
+from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, sources, store, t3, uploads
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -2630,7 +2630,7 @@ def _agent_brief(kind, target, now, errors=None, row=None):
         return f"Build prototype {target}", (
             f"Build the UI of prototype {target} ({_data(label)} v{v['v']}, validated {str(v.get('date') or '')[:10]}) "
             f"for project {f['project']}. Follow the validated prototype (`factory proto` shows it). Open a PR. Run the review loop. "
-            "Mark it built with `factory proto built` only after the merge.") + uploads.agent_text(uploads.project_files(f["project"]))
+            "Mark it built with `factory proto built` only after the merge.") + questions.project_text(f["project"])
     if not target.startswith("support:") and (p := next((p for p in store.projects() if p["id"] == target), None)):
         from . import effort
         if p.get("closedAt"):
@@ -2651,11 +2651,11 @@ def _agent_brief(kind, target, now, errors=None, row=None):
             also = "".join(f" Also sent back on this project, handle it too: prototype {x['id']} v{x['versions'][0]['v']}, "
                            f"reason {_data(x['versions'][0].get('sent_back_reason'))}." for x in mine[1:]
                            if x["versions"][0]["status"] == "sent-back" and not feature.owner_of(x["id"]))
-            return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0]) + also + uploads.agent_text(p.get("files"))
+            return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0]) + also + questions.project_text(target)
         return f"{PROTO_TITLE}{target}", (
             f"Project {target} ({_data(p.get('name'))}) has no plan: write a one-page problem brief, "
             "build a functional prototype as one self-contained HTML file, register it with `factory proto add`, "
-            f"and stop for the owner's validation. No product code. Register it under `--project {target}`.") + uploads.agent_text(p.get("files"))
+            f"and stop for the owner's validation. No product code. Register it under `--project {target}`.") + questions.project_text(target)
     sig = _read("signals", lambda: signals(now))
     s = next((s for s in sig["signals"] if s["id"] == target and s["src"] == "Support" and not s.get("hidden")), None)
     if not s:
@@ -2831,6 +2831,11 @@ def project_brief(pid, unit=None):
             lines.append(f"Unit: #{unit} of {phase_info['total']} in phase {_data(phase_info['name'])}")
         else:
             lines.append(f"Unit: #{unit}")
+
+    if p.get("answers"):
+        obj["project"]["answers"] = p["answers"]
+        lines.append("The owner's answers when the project was created:")
+        lines += [f"  {n}. {_data(x['q'])} -> {_data(x['a'] or 'you decide, and say what you chose')}" for n, x in enumerate(p["answers"], 1)]
 
     lines.append("Open PRs:")
     if open_prs:
