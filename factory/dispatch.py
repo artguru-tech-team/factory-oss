@@ -19,6 +19,7 @@ cron line. `factory dispatch back <job>` is the rollback.
 """
 import hashlib
 import hmac
+import http.client
 import json
 import os
 import re
@@ -299,7 +300,7 @@ def _http(method, url, headers, body=None):
         except urllib.error.HTTPError as e:
             with e:
                 status, raw = e.code, e.read()
-    except (OSError, ValueError) as e:
+    except (OSError, ValueError, http.client.HTTPException) as e:  # the last: a cut or garbled answer
         raise FactoryError(f"no answer from {urllib.parse.urlparse(url).netloc} ({type(e).__name__})")
     try:
         answer = json.loads(raw)
@@ -335,6 +336,7 @@ def _create_schedule(job, when):
 
 def _delete_schedule(job):
     """Delete this job's schedule; the number deleted."""
+    _forget(SCHEDULES_REL, job)  # never trust the record of a schedule we are removing
     found, page, pages = [], 1, 1
     while page <= pages:
         answer = _api("GET", f"/api/v1/schedules?page={page}&perPage=100")

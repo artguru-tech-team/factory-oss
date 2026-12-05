@@ -376,9 +376,9 @@ def pm_auto(a):
 def cron_sync(a):
     changes = cron.sync(dry=a.dry_run)
     lines = [f"{'would ' if a.dry_run else ''}{kind} {tag}" for kind, tag in changes] or ["crontab already matches deploy/crontab.txt"]
-    if not a.dry_run:
-        lines += dispatch.refresh()  # moved jobs: their timing lives at the remote scheduler
-    return [{"change": k, "tag": t} for k, t in changes], "\n".join(lines)
+    notes = [] if a.dry_run else dispatch.refresh()  # moved jobs: their timing lives at the remote scheduler
+    return ([{"change": k, "tag": t} for k, t in changes] + [{"change": "schedule", "tag": n} for n in notes],
+            "\n".join(lines + notes))
 
 
 def dispatch_serve(a):

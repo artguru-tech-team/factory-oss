@@ -142,7 +142,7 @@ class MoveTest(Base):
         self.assertEqual(cli_run("cron", "sync", "--dry-run")[0], 0)
         self.assertEqual(len(self.api.calls), calls)
         self.api.status["POST"] = 503
-        self.assertIn("still has its old timing", dispatch.refresh()[0])
+        self.assertIn("still has its old timing", cli_run("cron", "sync")[1][-1]["tag"])
         del self.api.status["POST"]
         self.assertEqual(cli_run("cron", "sync")[0], 0)
         self.assertEqual(self.api.schedules["factory-job-relay"]["cron"], "*/7 * * * *")
@@ -160,6 +160,22 @@ class MoveTest(Base):
         self.assertTrue(self.installed("relay"))
         self.assertFalse(self.installed("sweep"))
         self.assertEqual(list(self.api.schedules), ["factory-job-sweep"])
+
+    def test_a_garbled_answer_is_a_plain_refusal(self):
+        def garbled(handler):
+            handler.wfile.write(b"garbage\r\n\r\n")
+
+        with mock.patch.object(dispatch, "TRIGGER_API", serve(self, type("Bad", (FakeApi,), {"do_POST": garbled}))):
+            with self.assertRaisesRegex(FactoryError, "no answer from"):
+                dispatch.move("relay")
+        self.assertEqual(jobs.moved(), set())
+
+    def test_a_job_switched_back_on_by_hand_gets_its_schedule_again(self):
+        dispatch.move("relay")
+        dispatch.back("relay")
+        jobs.switch("relay", True)  # as `config undo` would
+        cli_run("cron", "sync")
+        self.assertIn("factory-job-relay", self.api.schedules)
 
     def test_back_works_while_the_scheduler_is_down(self):
         dispatch.move("relay")
