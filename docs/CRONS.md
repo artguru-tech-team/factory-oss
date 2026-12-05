@@ -20,8 +20,8 @@ systemd user timers.
 - **Nothing else factory-owned runs on a timer**: the one systemd user timer on the host
   (a package cache cleaner) belongs to the operating system, not the factory.
 - **Other machines**: `deploy/collector-crontab.txt` (`factory-collect`, every minute) is installed
-  by hand on machines that push telemetry to the host. It is not in the counts above and does not
-  move.
+  by hand on machines that push telemetry to the host. The counts above leave it out, and it stays
+  on cron.
 
 ## How a run is watched
 
