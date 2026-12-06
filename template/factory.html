@@ -11383,7 +11383,7 @@ function tmVisit(){
   return at;
 }
 /* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
-const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as a money, production or urgent gate waits on them."]};
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
 const TM_DIGEST_AT=["08:00","09:00","17:00"];
 function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
 function tmNotifyHtml(m){
@@ -11446,7 +11446,7 @@ function viewTeam(sec){
     :`<div class="panel" style="padding:0;overflow:hidden;margin-top:12px;min-width:0"><div class="panel-h"><h2>${sec==="matrix"?"Assignment matrix":"People and projects"} <span class="ct">${n}</span></h2></div>${sec==="matrix"?tmMatrixHtml(edit):tmListHtml(edit)}</div>`;
   return `<p class="status"><b>Team.</b> ${d.configured?`${n} ${n===1?"person":"people"}.`:"One owner: whoever passes the login."} Each person holds one role per project, and a project has one PM.</p>
    ${d.problems.length?`<div class="banner stop"><span><b style="color:var(--paper)">This screen cannot save until the team config is fixed:</b> ${esc(d.problems.join("; "))}</span></div>`:""}
-   ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team.</span></div>`}
+   ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's, apart from your own notifications. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team, apart from your own notifications.</span></div>`}
    ${n===1&&edit?`<div class="ff-empty" style="margin-top:12px"><div class="big">Only the owner is on this team</div><div>Add someone below, then use Assign projects.</div></div>`:""}
    ${body}${edit?tmAddHtml():""}${tmPermsHtml()}`;
 }

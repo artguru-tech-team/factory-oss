@@ -105,7 +105,8 @@ def _due(people, waiting, st, now):
 
 def run(dry=False, now=None):
     """Send what is due. Returns (data, line). A failed send is reported as an error at the end and keeps its state, so
-    the next run tries it again; the other people's mails still go and mails already sent are not repeated."""
+    the next run tries it again; the other people's mails still go and mails already sent are not repeated. Delivery is
+    at least once: if the provider accepts a mail but the answer times out, that mail is sent again on the next run."""
     now = now or datetime.now(timezone.utc)
     people = team.parse(config.get("team"))[0]
     if not people or all(p["notify"] == "inbox" for p in people):
