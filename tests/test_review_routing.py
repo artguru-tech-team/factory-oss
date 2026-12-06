@@ -438,6 +438,8 @@ class ReviewRoutingTest(unittest.TestCase):
         for model in ("sonet", "opencode/glm-5.3"):
             with self.assertRaisesRegex(store.FactoryError, "unknown model"):
                 review.routing_set("low", models=[f"spec={model}"])
+        with self.assertRaisesRegex(store.FactoryError, "unknown model"):
+            review.routing_set("low", models=["coupling=opencode-go/deepseek-v4-pro"])
         with self.assertRaisesRegex(store.FactoryError, "unknown lens"):
             review.routing_update("low", picked={"nope": "banana"})
         with self.assertRaisesRegex(store.FactoryError, "lenses: choose at least one"):
@@ -1244,3 +1246,16 @@ class ReviewEstimateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class OpenCodeGoLensTest(unittest.TestCase):
+    """A lens may run on OpenCode Go (flat rate): accepted, routed without quota, estimated at $0."""
+
+    def test_opencode_go_is_a_known_flat_rate_lens_model(self):
+        self.assertEqual(review._validate_model("opencode-go/glm-5.3"), "opencode-go/glm-5.3")
+        for bad in ("opencode/glm-5.3", "opencode-go/deepseek-v4-pro", "opencode-go/"):
+            with self.assertRaisesRegex(store.FactoryError, "unknown model"):
+                review._validate_model(bad)
+        self.assertEqual(review._route_for_model("opencode-go/glm-5.3")["id"], "opencode-go")
+        usd, _mins, basis = review._model_estimate("opencode-go/glm-5.3", review._empty_stats())
+        self.assertEqual((usd, basis), (0.0, "free"))
