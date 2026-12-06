@@ -2753,7 +2753,7 @@ const sumTok=ag=>ag.reduce((s,a)=>s+(a.tokens||0),0);
 const proj=id=>DATA.projects.find(p=>p.id===id);
 const agentsOf=p=>DATA.agents.filter(a=>a.project===p.id);
 const answers={...DATA.answers};
-const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&(prod==="all"||proj(l.project).product===prod));
+const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
 let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="";
 const agentMessages={},threadStates={},isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
@@ -3363,10 +3363,10 @@ function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
-  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"";
+  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${tmRouteTag(l)}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
     ${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
@@ -3374,15 +3374,16 @@ function leverRow(l){
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
-    <div class="form-foot"><button class="btn primary" type="submit">Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
+    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
   const order={urgent:0,action:1,applied:2};
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
+  const {rows,pills}=tmScope(list);
   return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${list.length?list.map(leverRow).join(""):`<p class="empty">Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.</p>`}
+   ${pills}${rows.length?rows.map(leverRow).join(""):`<p class="empty">${pills?"Nothing here waits on you. All items shows the rest.":`Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.`}</p>`}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -3470,7 +3471,7 @@ function viewProject(id){
     <div class="box"><h2>Latest update ${p.kind!=="run"&&ups.length&&lastAge>3?`<span class="missed" ${Tf("Days since the most recent posted update.")}>· update missed (${Math.floor(lastAge)} days)</span>`:""}</h2>${ups.length?ups.slice(0,2).map(u=>`<div class="update"><div class="hd">${healthIcon(u[2])}<span><span class="mono">${esc(u[1])}</span> reported <span style="color:var(--mist)">${HL[u[2]][0]}</span></span><span class="mono ash" style="margin-left:auto" ${Tf("Time elapsed since this update was posted.")}>${ago(u[0])} ago</span></div><p>${esc(u[3])}</p></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">${p.kind==="run"?"Run lanes post no updates; the graph is the update.":`No update yet. Agents post one with <span class="mono">factory update ${esc(p.id)}</span>.`}</p>`}</div>
     ${main}</div>
    <aside>
-    ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>Waiting on you</h2></div>${levers.map(leverRow).join("")}</div>`:""}
+    ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>${levers.every(tmMine)?"Waiting on you":"Questions"}</h2></div>${levers.map(leverRow).join("")}</div>`:""}
     ${agentsBox(p)}
     <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
     <div class="box side-list"><h2>Next</h2>${p.next.map(t=>`<div class="it">${esc(t)}</div>`).join("")||`<p class="fog" style="font-size:13px;margin:0">None posted.</p>`}</div>
@@ -11189,13 +11190,13 @@ function lvDid(lv,sc,ro){
 /* choices agents applied instead of waiting: open Inbox items, changed through the Inbox's own form */
 function lvDefaults(sc){
   const rows=DATA.levers.filter(l=>l.applied&&(sc.type==="global"||(sc.type==="project"?l.project:proj(l.project)?.product)===sc.id));
-  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name);
+  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name),whyNot=open?tmWhyNot(l):"";
     return `<div class="lvl-log-li${changed?" changed":""}" data-lv-default="${esc(l.id)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic def">D</div><div style="min-width:0">
       <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${a?`${changed?"Changed":"Kept"} by ${pmName?`${pmName} (PM)`:"owner"}`:"Default kept"}</span></div></div></div>
       <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
       ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("The note sent to the agent.")}>${pmName?`${pmName}'s`:"Your"} note: ${esc(a.note)}</div>`:""}
       ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
-        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit">Save answer</button><span class="msg">${signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
+        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
   return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>
     <div class="lvl-log-panel">${rows.length?rows.map(li).join(""):lvEmpty("No default choices recorded","When an agent picks a reversible default instead of asking, it shows here with Change.")}</div></section>`;
 }
@@ -11282,7 +11283,7 @@ document.addEventListener("input",e=>{
 });
 /* --- End Action levels --- */
 /* --- Team: GET and POST /api/team (factory/team.py checks every change) --- */
-const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null};
+const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null,scope:""};
 const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
 const TM_RANK={pm:0,reviewer:1,viewer:2};
 const TM_NO_PM=`<span class="badge tm-none">No PM · owner fallback</span>`;
@@ -11291,7 +11292,7 @@ function teamLoad(){
   TM.loaded=true;TM.err="";
   fetch("api/team"+Q)
     .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok||!Array.isArray(b.people))throw new Error(b.error||("HTTP "+r.status));return b}))
-    .then(b=>{TM.data=b;if(b.configured||route.view==="team")renderPreservingDraft()}) // no team: the cards stay as they are
+    .then(b=>{const same=JSON.stringify(b)===JSON.stringify(TM.data);TM.data=b;if(route.view==="team"||b.configured&&!same)renderPreservingDraft()}) // no team, or no change: the page stays as it is
     .catch(e=>{TM.err=e.message||"Network error";if(route.view==="team")renderPreservingDraft()});
 }
 /* a redraw rebuilds the nodes: remember what had focus (and where the matrix was scrolled), return a restore */
@@ -11335,14 +11336,46 @@ function tmChips(m){
 function tmPmNote(id){const pm=tmPm(id);return pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:TM_NO_PM}
 const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects show no roles before this
 function tmRowPm(id){return tmOn()?tmPmNote(id):""}
+/* --- who an Inbox item waits on --- */
+/* the PM it goes to: only an item filed for the PM, never a gate (team.answer_refusal). Without one, the owner. */
+const tmRoute=l=>tmOn()&&l.for_pm&&l.kind!=="urgent"?tmPm(l.project):undefined;
+function tmMine(l){
+  if(!tmOn())return true;
+  const pm=tmRoute(l);
+  return pm?pm.id===TM.data.me.id:TM.data.me.owner;
+}
+function tmRouteTag(l){
+  if(!tmOn()||!l.for_pm||l.kind==="urgent")return "";
+  const pm=tmRoute(l);
+  return !pm?TM_NO_PM:pm.id===TM.data.me.id?"":`<span class="badge">Routed to ${esc(pm.name)} (PM)</span>`;
+}
+/* why the server would refuse this login's answer, or "" */
+function tmWhyNot(l){
+  if(!tmOn()||TM.data.me.owner)return "";
+  const pm=tmRoute(l);
+  if(!pm||pm.id!==TM.data.me.id)return pm?`${pm.name} (PM) or the owner answers this.`:"Only the owner can answer this.";
+  return answers[l.id]&&!answers[l.id].by?"The owner already answered this.":"";
+}
+/* checked again on submit: Ctrl+Enter, and a form drafted before roles arrived, get past a disabled Save */
+function tmRefusal(id){const l=DATA.levers.find(x=>x.id===id);return l?tmWhyNot(l):""}
+/* the Inbox rows to show, with a "My items / All items" switch when some wait on someone else. A login that
+   can answer nothing sees every item and no switch. */
+function tmScope(list){
+  const mine=list.filter(tmMine),can=tmOn()&&(TM.data.me.owner||Boolean(TM.data.me.pm?.length));
+  if(!can||mine.length===list.length)return {rows:list,pills:""};
+  const all=TM.scope==="all";
+  const pill=(k,label,n,tip)=>`<button type="button" class="pill" aria-current="${all===(k==="all")}" data-inbox-scope="${k}" ${T(tip)}>${label} <span class="mono" style="opacity:.75">${n}</span></button>`;
+  return {rows:all?list:list.filter(l=>l.id===openLever||tmMine(l)), // an open item is never hidden
+    pills:`<div style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px">${pill("mine","My items",mine.length,"Items routed to you, answered ones included.")}${pill("all","All items",list.length,"Every item, with who it is routed to.")}</div>`};
+}
 /* who manages, reviews and views, on a project card */
 function tmCard(id){
   if(!tmOn())return "";
   const chips=role=>tmPeople().filter(m=>m.projects[id]===role).map(m=>`<span class="tm-chip ${role}"><b>${TM_ROLE[role]}</b><span>${esc(m.name)}</span></span>`).join("");
   return `<div class="tm-card tm-chips">${chips("pm")||TM_NO_PM}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
 }
-const tmWanted=()=>route.view==="team"||route.view==="home"&&location.protocol!=="file:"; // the screen, and the project lists
-/* every visit to a project list or to the screen asks the server again */
+const tmWanted=()=>route.view==="team"||location.protocol!=="file:"; // the screen, and every view: Inbox counts follow roles
+/* every change of view, and each product's cards, asks the server again */
 function tmVisit(){
   const at=tmWanted()?route.view+(route.view==="home"?" "+route.product:""):""; // All and each product are separate lists
   if(at!==TM.at){TM.at=at;TM.loaded=false}
@@ -12395,7 +12428,6 @@ let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
 addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -12418,6 +12450,7 @@ document.addEventListener("click",e=>{
   if(e.target.id === "clearSkillSearch" || e.target.closest("#clearSkillSearch")){ skillQuery = ""; render(); return; }
   if(e.target.id === "resetSkillFilter"){ skillQuery = ""; skillGroup = "all"; render(); return; }
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
+  const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
   const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
   const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const G0=GROUPS[grp.dataset.group];location.hash=hrefOf(grp.dataset.group==="inbox"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,grp.dataset.group,G0.tabs[0][0],G0.tabs[0][3]?G0.tabs[0][3][0][0]:null);return}
   const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;const ss=secsOf(route.group,gt.dataset.gtab);location.hash=hrefOf(route.product,route.group,gt.dataset.gtab,ss?ss[0][0]:null);return}
@@ -12621,6 +12654,8 @@ document.addEventListener("submit",e=>{
   }
   const f=e.target.closest("[data-form]");if(!f)return;e.preventDefault();
   const choice=[...f.querySelectorAll("input[name=c]")].find(i=>i.checked)?.value,msg=f.querySelector(".msg"),btn=f.querySelector("button[type=submit]");
+  const refusal=tmRefusal(f.dataset.form);
+  if(refusal){btn.disabled=true;msg.innerHTML=`<span class="fog">${esc(refusal)}</span>`;return}
   if(!choice){msg.innerHTML=`<span class="err">Pick an option first.</span>`;return}
   btn.disabled=true;btn.textContent="Saving…";
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};

@@ -190,6 +190,13 @@ class CollectTest(unittest.TestCase):
             content = f.read()
         self.assertIn("Support digest", content)
 
+    def test_a_lever_says_whether_it_was_filed_for_the_pm(self):
+        box = store.inbox()
+        box["items"].append({"id": "a3", "project": "b", "kind": "action", "title": "Date?", "for_pm": True,
+                             "at": "2026-10-27T10:00:00Z", "options": [["a", "A"], ["b", "B"]]})
+        store.write("inbox.json", box)
+        self.assertEqual({lv["id"]: lv["for_pm"] for lv in build.collect(NOW)["levers"]}, {"d1": False, "a3": True})
+
     def test_collect_includes_uptime_and_warns_on_error(self):
         d = build.collect(NOW)
         self.assertEqual(d["uptime"], {"configured": False, "error": None, "groups": [], "alerts": [], "dispatchAfter": 10})

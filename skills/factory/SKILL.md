@@ -108,7 +108,7 @@ Write each item so it can be answered in under 30 seconds on a phone:
   at most 5 steps, and how long it takes ("about 2 min").
 - One item, one decision: split anything with an "and also". No abbreviations, jargon or emojis.
 - An `applied` or `action` item only about a project's scope, dates or unblocking its work: add
-  `--for-pm`, so that project's PM may answer it too. Never for money, production, a merge, a secret,
+  `--for-pm`: it then waits in that project's PM's Inbox (the owner can answer it too). Never for money, production, a merge, a secret,
   a customer message, or a login, payment or review only the owner can do, and never when in doubt:
   those are the owner's. `urgent` items refuse the flag.
 - Before sending, check: reading only the title and the recommended option, does the owner know
