@@ -103,8 +103,8 @@ def _due(people, waiting, st, now):
 
 
 def run(dry=False, now=None):
-    """Send what is due. Returns (data, line). A failed send stops the run with an error and keeps its state, so
-    the next run tries it again; mails already sent are not repeated."""
+    """Send what is due. Returns (data, line). A failed send is reported as an error at the end and keeps its state, so
+    the next run tries it again; the other people's mails still go and mails already sent are not repeated."""
     now = now or datetime.now(timezone.utc)
     people = team.parse(config.get("team"))[0]
     if not people or all(p["notify"] == "inbox" for p in people):
@@ -124,14 +124,20 @@ def _run(people, dry, now):
         lines = [f"would mail {p['id']}: {subject}" for p, subject, _, _ in mails]
         return {"sent": 0, "due": len(mails), "mails": [{"to": p["id"], "subject": s} for p, s, _, _ in mails]}, \
             "\n".join(lines) or "ok: nothing due"
-    sent = 0
+    sent, failed = 0, []
     if mails:
         provider, sender, key = _settings()
     for p, subject, text, (kind, pid, value) in due:
         if subject:
-            _post(PROVIDERS[provider], key, _payload(provider, sender, p["email"], subject, text))
+            try:
+                _post(PROVIDERS[provider], key, _payload(provider, sender, p["email"], subject, text))
+            except FactoryError as e:  # one bad address must not hold back everyone else's mail
+                failed.append(f"{p['id']}: {e}")
+                continue
             sent += 1
         st = _state()  # saved after each mail, so a later failure does not send it twice
         st[kind][pid] = value
         store.write(STATE, st)
+    if failed:
+        raise FactoryError(f"sent {sent}, failed {len(failed)}: " + "; ".join(failed))
     return {"sent": sent, "due": len(mails)}, f"ok: sent {sent} mail{'s' if sent != 1 else ''}"

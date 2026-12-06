@@ -778,6 +778,28 @@ class NotifyTest(Base):
             self.assertEqual(notify.run(now=self.NOW)[0]["sent"], 1)  # only the digest again
         self.assertEqual(len(calls), 3)
 
+    def test_one_failing_address_does_not_hold_back_the_others(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        self.choose("olive@example.com", "pat", "digest", "08:00")
+        mailed = []
+
+        def post(url_, key, body):
+            to = body["personalizations"][0]["to"][0]["email"]
+            if to == "olive@example.com":
+                raise store.FactoryError("refused")
+            mailed.append(to)
+
+        with mock.patch.object(notify, "_post", side_effect=post):
+            with self.assertRaises(store.FactoryError) as err:
+                notify.run(now=self.NOW)
+        self.assertIn("olive: refused", str(err.exception))
+        self.assertEqual(mailed, ["pat@example.com"])
+        with mock.patch.object(notify, "_post", side_effect=post):  # pat is not mailed twice, olive is tried again
+            with self.assertRaises(store.FactoryError):
+                notify.run(now=self.NOW)
+        self.assertEqual(mailed, ["pat@example.com"])
+
     def test_doctor_says_when_someone_chose_mail_and_the_settings_are_missing(self):
         self.assertEqual(notify.check(), "nobody asked for mail")
         self.choose("olive@example.com", "olive", "digest")
