@@ -678,8 +678,8 @@ const el=id=>els[id]||={open:false,close(){this.open=false}};
 const names={a:{id:"a",name:"Alpha"},b:{id:"b",name:"Beta"},z:{id:"z",name:"Zulu",closedAt:"2026-01-01"}};
 const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",esc:s=>String(s).replace(/</g,"&lt;"),T:()=>"",location:{protocol:"https:"},
   answers:{},openLever:null,fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
-vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmScope,teamLoad}",ctx);
-const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmScope,teamLoad}=ctx.t,out={};
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmRefusal,tmScope,teamLoad}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmRefusal,tmScope,teamLoad}=ctx.t,out={};
 (async()=>{
   TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
   TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
@@ -717,6 +717,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
   out.owner=as("olive",true,[]);out.pm=as("sam",false,["a"]);out.reader=as("kim",false,[]);out.ownerPm=as("sam",true,["a"]).mine;
   TM.scope="all";out.ownerAll=as("olive",true,[]).scope;TM.scope="";
   ctx.openLever="filed";out.ownerOpen=as("olive",true,[]).scope.rows.map(l=>l.id);ctx.openLever=null;
+  ctx.DATA.levers=items;as("kim",false,[]);out.refusal=[tmRefusal("plain"),tmRefusal("filed"),tmRefusal("gone")];
   ctx.answers.filed={choice:"a"};out.afterOwner=as("sam",false,["a"]).why[1];ctx.answers.filed={choice:"a",by:{id:"sam"}};out.afterPm=as("sam",false,["a"]).why[1];delete ctx.answers.filed;
   TM.data={configured:false,me:{owner:true},problems:[],people:[]};out.noTeam={mine:items.map(tmMine),tags:items.map(tmRouteTag),why:items.map(tmWhyNot),scope:tmScope(items)};
   // a roles answer that changes nothing redraws nothing
@@ -760,6 +761,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
         self.assertEqual(out["pm"]["why"], ["Only the owner can answer this.", "", "Only the owner can answer this.",
                                             "Only the owner can answer this."])
         self.assertEqual(out["reader"]["why"][1], "Sam <i> (PM) or the owner answers this.")
+        self.assertEqual(out["refusal"], ["Only the owner can answer this.", "Sam <i> (PM) or the owner answers this.", ""])
         self.assertEqual((out["afterOwner"], out["afterPm"]), ("The owner already answered this.", ""))
         self.assertEqual([l["id"] for l in out["owner"]["scope"]["rows"]], ["gate", "plain", "nopm"])
         self.assertEqual([l["id"] for l in out["pm"]["scope"]["rows"]], ["filed"])

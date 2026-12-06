@@ -3471,7 +3471,7 @@ function viewProject(id){
     <div class="box"><h2>Latest update ${p.kind!=="run"&&ups.length&&lastAge>3?`<span class="missed" ${Tf("Days since the most recent posted update.")}>· update missed (${Math.floor(lastAge)} days)</span>`:""}</h2>${ups.length?ups.slice(0,2).map(u=>`<div class="update"><div class="hd">${healthIcon(u[2])}<span><span class="mono">${esc(u[1])}</span> reported <span style="color:var(--mist)">${HL[u[2]][0]}</span></span><span class="mono ash" style="margin-left:auto" ${Tf("Time elapsed since this update was posted.")}>${ago(u[0])} ago</span></div><p>${esc(u[3])}</p></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">${p.kind==="run"?"Run lanes post no updates; the graph is the update.":`No update yet. Agents post one with <span class="mono">factory update ${esc(p.id)}</span>.`}</p>`}</div>
     ${main}</div>
    <aside>
-    ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>Waiting on you</h2></div>${levers.map(leverRow).join("")}</div>`:""}
+    ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>${levers.every(tmMine)?"Waiting on you":"Questions"}</h2></div>${levers.map(leverRow).join("")}</div>`:""}
     ${agentsBox(p)}
     <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
     <div class="box side-list"><h2>Next</h2>${p.next.map(t=>`<div class="it">${esc(t)}</div>`).join("")||`<p class="fog" style="font-size:13px;margin:0">None posted.</p>`}</div>
@@ -11190,13 +11190,13 @@ function lvDid(lv,sc,ro){
 /* choices agents applied instead of waiting: open Inbox items, changed through the Inbox's own form */
 function lvDefaults(sc){
   const rows=DATA.levers.filter(l=>l.applied&&(sc.type==="global"||(sc.type==="project"?l.project:proj(l.project)?.product)===sc.id));
-  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name);
+  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name),whyNot=open?tmWhyNot(l):"";
     return `<div class="lvl-log-li${changed?" changed":""}" data-lv-default="${esc(l.id)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic def">D</div><div style="min-width:0">
       <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${a?`${changed?"Changed":"Kept"} by ${pmName?`${pmName} (PM)`:"owner"}`:"Default kept"}</span></div></div></div>
       <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
       ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("The note sent to the agent.")}>${pmName?`${pmName}'s`:"Your"} note: ${esc(a.note)}</div>`:""}
       ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
-        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit">Save answer</button><span class="msg">${signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
+        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
   return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>
     <div class="lvl-log-panel">${rows.length?rows.map(li).join(""):lvEmpty("No default choices recorded","When an agent picks a reversible default instead of asking, it shows here with Change.")}</div></section>`;
 }
@@ -11356,6 +11356,8 @@ function tmWhyNot(l){
   if(!pm||pm.id!==TM.data.me.id)return pm?`${pm.name} (PM) or the owner answers this.`:"Only the owner can answer this.";
   return answers[l.id]&&!answers[l.id].by?"The owner already answered this.":"";
 }
+/* checked again on submit: Ctrl+Enter, and a form drafted before roles arrived, get past a disabled Save */
+function tmRefusal(id){const l=DATA.levers.find(x=>x.id===id);return l?tmWhyNot(l):""}
 /* the Inbox rows to show, with a "My items / All items" switch when some wait on someone else. A login that
    can answer nothing sees every item and no switch. */
 function tmScope(list){
@@ -11364,7 +11366,7 @@ function tmScope(list){
   const all=TM.scope==="all";
   const pill=(k,label,n,tip)=>`<button type="button" class="pill" aria-current="${all===(k==="all")}" data-inbox-scope="${k}" ${T(tip)}>${label} <span class="mono" style="opacity:.75">${n}</span></button>`;
   return {rows:all?list:list.filter(l=>l.id===openLever||tmMine(l)), // an open item is never hidden
-    pills:`<div style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px">${pill("mine","My items",mine.length,"Items that wait on you.")}${pill("all","All items",list.length,"Every item, with who it is routed to.")}</div>`};
+    pills:`<div style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px">${pill("mine","My items",mine.length,"Items routed to you, answered ones included.")}${pill("all","All items",list.length,"Every item, with who it is routed to.")}</div>`};
 }
 /* who manages, reviews and views, on a project card */
 function tmCard(id){
@@ -12426,7 +12428,6 @@ let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
 addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -12653,6 +12654,8 @@ document.addEventListener("submit",e=>{
   }
   const f=e.target.closest("[data-form]");if(!f)return;e.preventDefault();
   const choice=[...f.querySelectorAll("input[name=c]")].find(i=>i.checked)?.value,msg=f.querySelector(".msg"),btn=f.querySelector("button[type=submit]");
+  const refusal=tmRefusal(f.dataset.form);
+  if(refusal){btn.disabled=true;msg.innerHTML=`<span class="fog">${esc(refusal)}</span>`;return}
   if(!choice){msg.innerHTML=`<span class="err">Pick an option first.</span>`;return}
   btn.disabled=true;btn.textContent="Saving…";
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
