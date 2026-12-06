@@ -2753,7 +2753,7 @@ const sumTok=ag=>ag.reduce((s,a)=>s+(a.tokens||0),0);
 const proj=id=>DATA.projects.find(p=>p.id===id);
 const agentsOf=p=>DATA.agents.filter(a=>a.project===p.id);
 const answers={...DATA.answers};
-const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&(prod==="all"||proj(l.project).product===prod));
+const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
 let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="";
 const agentMessages={},threadStates={},isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
@@ -3363,10 +3363,10 @@ function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
-  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"";
+  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${tmRouteTag(l)}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
     ${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
@@ -3374,15 +3374,16 @@ function leverRow(l){
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
-    <div class="form-foot"><button class="btn primary" type="submit">Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
+    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
   const order={urgent:0,action:1,applied:2};
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
+  const {rows,pills}=tmScope(list);
   return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${list.length?list.map(leverRow).join(""):`<p class="empty">Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.</p>`}
+   ${pills}${rows.length?rows.map(leverRow).join(""):`<p class="empty">${pills?"Nothing here waits on you. All items shows the rest.":`Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.`}</p>`}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -11282,7 +11283,7 @@ document.addEventListener("input",e=>{
 });
 /* --- End Action levels --- */
 /* --- Team: GET and POST /api/team (factory/team.py checks every change) --- */
-const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null};
+const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null,scope:""};
 const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
 const TM_RANK={pm:0,reviewer:1,viewer:2};
 const TM_NO_PM=`<span class="badge tm-none">No PM · owner fallback</span>`;
@@ -11291,7 +11292,7 @@ function teamLoad(){
   TM.loaded=true;TM.err="";
   fetch("api/team"+Q)
     .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok||!Array.isArray(b.people))throw new Error(b.error||("HTTP "+r.status));return b}))
-    .then(b=>{TM.data=b;if(b.configured||route.view==="team")renderPreservingDraft()}) // no team: the cards stay as they are
+    .then(b=>{const same=JSON.stringify(b)===JSON.stringify(TM.data);TM.data=b;if(route.view==="team"||b.configured&&!same)renderPreservingDraft()}) // no team, or no change: the page stays as it is
     .catch(e=>{TM.err=e.message||"Network error";if(route.view==="team")renderPreservingDraft()});
 }
 /* a redraw rebuilds the nodes: remember what had focus (and where the matrix was scrolled), return a restore */
@@ -11335,14 +11336,44 @@ function tmChips(m){
 function tmPmNote(id){const pm=tmPm(id);return pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:TM_NO_PM}
 const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects show no roles before this
 function tmRowPm(id){return tmOn()?tmPmNote(id):""}
+/* --- who an Inbox item waits on --- */
+/* the PM it goes to: only an item filed for the PM, never a gate (team.answer_refusal). Without one, the owner. */
+const tmRoute=l=>tmOn()&&l.for_pm&&l.kind!=="urgent"?tmPm(l.project):undefined;
+function tmMine(l){
+  if(!tmOn())return true;
+  const pm=tmRoute(l);
+  return pm?pm.id===TM.data.me.id:TM.data.me.owner;
+}
+function tmRouteTag(l){
+  if(!tmOn()||!l.for_pm||l.kind==="urgent")return "";
+  const pm=tmRoute(l);
+  return !pm?TM_NO_PM:pm.id===TM.data.me.id?"":`<span class="badge">Routed to ${esc(pm.name)} (PM)</span>`;
+}
+/* why the server would refuse this login's answer, or "" */
+function tmWhyNot(l){
+  if(!tmOn()||TM.data.me.owner)return "";
+  const pm=tmRoute(l);
+  if(!pm||pm.id!==TM.data.me.id)return pm?`${pm.name} (PM) or the owner answers this.`:"Only the owner can answer this.";
+  return answers[l.id]&&!answers[l.id].by?"The owner already answered this.":"";
+}
+/* the Inbox rows to show, with a "My items / All items" switch when some wait on someone else. A login that
+   can answer nothing sees every item and no switch. */
+function tmScope(list){
+  const mine=list.filter(tmMine),can=tmOn()&&(TM.data.me.owner||Boolean(TM.data.me.pm?.length));
+  if(!can||mine.length===list.length)return {rows:list,pills:""};
+  const all=TM.scope==="all";
+  const pill=(k,label,n,tip)=>`<button type="button" class="pill" aria-current="${all===(k==="all")}" data-inbox-scope="${k}" ${T(tip)}>${label} <span class="mono" style="opacity:.75">${n}</span></button>`;
+  return {rows:all?list:list.filter(l=>l.id===openLever||tmMine(l)), // an open item is never hidden
+    pills:`<div style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px">${pill("mine","My items",mine.length,"Items that wait on you.")}${pill("all","All items",list.length,"Every item, with who it is routed to.")}</div>`};
+}
 /* who manages, reviews and views, on a project card */
 function tmCard(id){
   if(!tmOn())return "";
   const chips=role=>tmPeople().filter(m=>m.projects[id]===role).map(m=>`<span class="tm-chip ${role}"><b>${TM_ROLE[role]}</b><span>${esc(m.name)}</span></span>`).join("");
   return `<div class="tm-card tm-chips">${chips("pm")||TM_NO_PM}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
 }
-const tmWanted=()=>route.view==="team"||route.view==="home"&&location.protocol!=="file:"; // the screen, and the project lists
-/* every visit to a project list or to the screen asks the server again */
+const tmWanted=()=>route.view==="team"||location.protocol!=="file:"; // the screen, and every view: Inbox counts follow roles
+/* every change of view, and each product's cards, asks the server again */
 function tmVisit(){
   const at=tmWanted()?route.view+(route.view==="home"?" "+route.product:""):""; // All and each product are separate lists
   if(at!==TM.at){TM.at=at;TM.loaded=false}
@@ -12418,6 +12449,7 @@ document.addEventListener("click",e=>{
   if(e.target.id === "clearSkillSearch" || e.target.closest("#clearSkillSearch")){ skillQuery = ""; render(); return; }
   if(e.target.id === "resetSkillFilter"){ skillQuery = ""; skillGroup = "all"; render(); return; }
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
+  const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
   const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
   const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const G0=GROUPS[grp.dataset.group];location.hash=hrefOf(grp.dataset.group==="inbox"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,grp.dataset.group,G0.tabs[0][0],G0.tabs[0][3]?G0.tabs[0][3][0][0]:null);return}
   const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;const ss=secsOf(route.group,gt.dataset.gtab);location.hash=hrefOf(route.product,route.group,gt.dataset.gtab,ss?ss[0][0]:null);return}

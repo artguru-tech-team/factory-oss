@@ -677,9 +677,9 @@ const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
 const names={a:{id:"a",name:"Alpha"},b:{id:"b",name:"Beta"},z:{id:"z",name:"Zulu",closedAt:"2026-01-01"}};
 const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",esc:s=>String(s).replace(/</g,"&lt;"),T:()=>"",location:{protocol:"https:"},
-  fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
-vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit}",ctx);
-const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit}=ctx.t,out={};
+  answers:{},openLever:null,fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmScope,teamLoad}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmScope,teamLoad}=ctx.t,out={};
 (async()=>{
   TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
   TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
@@ -706,10 +706,23 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
   TM.data={configured:false,me:{owner:true},problems:[],people:[]};out.cardNoTeam=tmCard("a");out.rowNoTeam=tmRowPm("a");
   TM.data={configured:true,me:{owner:false},problems:[],people:[{id:"sam",name:"Sam <i>",projects:{a:"pm"}},{id:"kim",name:"Kim",projects:{a:"viewer",b:"reviewer"}}]};
   out.cardA=tmCard("a");out.cardB=tmCard("b");out.rows=[tmRowPm("a"),tmRowPm("b")];
-  out.wanted=[["team","acme"],["home","acme"],["home","all"],["inbox","acme"]].map(([view,product])=>(Object.assign(ctx.route,{view,product}),tmWanted()));
+  out.wanted=[["team","acme"],["home","acme"],["home","all"],["waiting","acme"]].map(([view,product])=>(Object.assign(ctx.route,{view,product}),tmWanted()));
   let asked=0;ctx.fetch=()=>{asked++;return new Promise(()=>{})};TM.at="";
-  out.visits=["home all","home all","home acme","home beta","team beta","team acme","home acme","inbox acme","home acme"].map(r=>{const [view,product]=r.split(" ");Object.assign(ctx.route,{view,product});tmVisit();return asked});
+  out.visits=["home all","home all","home acme","home beta","team beta","team acme","home acme","waiting acme","waiting beta","usage beta"].map(r=>{const [view,product]=r.split(" ");Object.assign(ctx.route,{view,product});tmVisit();return asked});
   ctx.location.protocol="file:";Object.assign(ctx.route,{view:"home",product:"acme"});out.wantedFile=tmWanted();
+  // who an Inbox item waits on
+  const team={configured:true,problems:[],people:[{id:"olive",name:"Olive",projects:{}},{id:"sam",name:"Sam <i>",projects:{a:"pm"}},{id:"kim",name:"Kim",projects:{a:"viewer",b:"reviewer"}}]};
+  const items=[{id:"gate",project:"a",kind:"urgent",for_pm:true},{id:"filed",project:"a",kind:"action",for_pm:true},{id:"plain",project:"a",kind:"action"},{id:"nopm",project:"b",kind:"applied",for_pm:true}];
+  const as=(id,owner,pm)=>{TM.data={...team,me:{id,owner,pm}};return {mine:items.map(tmMine),tags:items.map(tmRouteTag),why:items.map(tmWhyNot),scope:tmScope(items)}};
+  out.owner=as("olive",true,[]);out.pm=as("sam",false,["a"]);out.reader=as("kim",false,[]);out.ownerPm=as("sam",true,["a"]).mine;
+  TM.scope="all";out.ownerAll=as("olive",true,[]).scope;TM.scope="";
+  ctx.openLever="filed";out.ownerOpen=as("olive",true,[]).scope.rows.map(l=>l.id);ctx.openLever=null;
+  ctx.answers.filed={choice:"a"};out.afterOwner=as("sam",false,["a"]).why[1];ctx.answers.filed={choice:"a",by:{id:"sam"}};out.afterPm=as("sam",false,["a"]).why[1];delete ctx.answers.filed;
+  TM.data={configured:false,me:{owner:true},problems:[],people:[]};out.noTeam={mine:items.map(tmMine),tags:items.map(tmRouteTag),why:items.map(tmWhyNot),scope:tmScope(items)};
+  // a roles answer that changes nothing redraws nothing
+  let draws=0;ctx.renderPreservingDraft=()=>{draws++};ctx.route.view="waiting";const body={...team,me:{id:"olive",owner:true,pm:[]}};
+  ctx.fetch=()=>Promise.resolve({ok:true,json:()=>Promise.resolve(JSON.parse(JSON.stringify(body)))});TM.data=null;
+  for(const n of [1,2]){teamLoad();await new Promise(r=>setImmediate(r));out["draws"+n]=draws}
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -732,7 +745,30 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
         self.assertEqual(out["rowNoTeam"], "")  # an All products row, before roles are on
         self.assertIn("PM: Sam &lt;i>", out["rows"][0])
         self.assertIn("No PM · owner fallback", out["rows"][1])
-        self.assertEqual(out["visits"], [1, 1, 2, 3, 4, 4, 5, 5, 6])  # each project list, and the screen, asks again
+        self.assertEqual(out["visits"], [1, 1, 2, 3, 4, 4, 5, 6, 6, 7])  # each view, and each product's cards, asks again
+        # gate, filed for the PM, not filed, filed on a project with no PM
+        self.assertEqual(out["owner"]["mine"], [True, False, True, True])
+        self.assertEqual(out["pm"]["mine"], [False, True, False, False])
+        self.assertEqual(out["reader"]["mine"], [False] * 4)
+        self.assertEqual(out["ownerPm"], [True] * 4)  # an owner who is also the PM
+        self.assertEqual(out["noTeam"]["mine"], [True] * 4)
+        self.assertIn("Routed to Sam &lt;i> (PM)", out["owner"]["tags"][1])
+        self.assertIn("No PM · owner fallback", out["owner"]["tags"][3])
+        self.assertEqual([out["owner"]["tags"][i] for i in (0, 2)], ["", ""])
+        self.assertEqual(out["pm"]["tags"][1], "")  # their own item needs no "routed to"
+        self.assertEqual(out["owner"]["why"], [""] * 4)
+        self.assertEqual(out["pm"]["why"], ["Only the owner can answer this.", "", "Only the owner can answer this.",
+                                            "Only the owner can answer this."])
+        self.assertEqual(out["reader"]["why"][1], "Sam <i> (PM) or the owner answers this.")
+        self.assertEqual((out["afterOwner"], out["afterPm"]), ("The owner already answered this.", ""))
+        self.assertEqual([l["id"] for l in out["owner"]["scope"]["rows"]], ["gate", "plain", "nopm"])
+        self.assertEqual([l["id"] for l in out["pm"]["scope"]["rows"]], ["filed"])
+        self.assertEqual(len(out["ownerAll"]["rows"]), 4)
+        self.assertEqual(out["ownerOpen"], ["gate", "filed", "plain", "nopm"])  # an open item is never hidden
+        self.assertIn('data-inbox-scope="all"', out["pm"]["scope"]["pills"])
+        for who in ("reader", "noTeam"):  # nothing of their own to hold back
+            self.assertEqual((len(out[who]["scope"]["rows"]), out[who]["scope"]["pills"]), (4, ""), who)
+        self.assertEqual((out["draws1"], out["draws2"]), (1, 1))
         self.assertEqual(out["steps"], ["b", "a", "b", "a", "b"])  # open projects only; from a closed one: first or last
         self.assertEqual(out["load"], [2, 0])
         self.assertEqual(out["cardNoTeam"], "")  # an install with no team keeps its cards as they were
@@ -741,7 +777,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
         self.assertNotIn("owner fallback", out["cardA"])
         for part in ("No PM · owner fallback", "<b>Reviewer</b><span>Kim"):
             self.assertIn(part, out["cardB"])
-        self.assertEqual(out["wanted"], [True, True, True, False])  # the screen itself, a product's cards and the All products list
+        self.assertEqual(out["wanted"], [True] * 4)  # the Inbox count needs roles on every view
         self.assertFalse(out["wantedFile"])
 
 
