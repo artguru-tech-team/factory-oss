@@ -1,5 +1,6 @@
 """People and roles on the dashboard server, with real signed Access tokens over HTTP."""
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -670,6 +671,13 @@ class NotifyTest(Base):
         self.assertEqual(config.get("team"), before)
         self.assertEqual(self.choose("stranger@example.com", "rae")[0], 403)
 
+    def test_a_page_sends_only_the_field_it_changed(self):
+        self.choose("olive@example.com", "pat", "digest", "17:00")
+        for body, want in (({"notify": "instant"}, ("instant", "17:00")), ({"digest_time": "09:00"}, ("instant", "09:00"))):
+            self.assertEqual(self.as_("olive@example.com", "/api/team/notify", {"person": "pat", **body})[0], 200)
+            self.assertEqual((config.get("team.people.pat.notify"), config.get("team.people.pat.digest_time")), want)
+        self.assertEqual(self.as_("olive@example.com", "/api/team/notify", {"person": "pat"})[0], 400)
+
     def test_a_bad_choice_or_person_changes_nothing(self):
         before = config.get("team")
         for body in ({"person": "pat", "notify": "sms", "digest_time": "08:00"},
@@ -800,6 +808,23 @@ class NotifyTest(Base):
                 notify.run(now=self.NOW)
         self.assertEqual(mailed, ["pat@example.com"])
 
+    def test_an_unexpected_send_error_or_a_damaged_state_file_does_not_stop_the_run(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        self.choose("olive@example.com", "pat", "digest", "08:00")
+        store.write("notify.json", {"gates": {"olive": None}, "digest": {"pat": 5}})
+        mailed = []
+
+        def post(url_, key, body):
+            if body["personalizations"][0]["to"][0]["email"] == "olive@example.com":
+                raise http.client.BadStatusLine("x")
+            mailed.append(1)
+
+        with mock.patch.object(notify, "_post", side_effect=post), self.assertRaises(store.FactoryError) as err:
+            notify.run(now=self.NOW)
+        self.assertEqual(mailed, [1])
+        self.assertIn("olive: BadStatusLine", str(err.exception))
+
     def test_doctor_says_when_someone_chose_mail_and_the_settings_are_missing(self):
         self.assertEqual(notify.check(), "nobody asked for mail")
         self.choose("olive@example.com", "olive", "digest")
@@ -919,8 +944,8 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
   out.notifyOther=disabled(menu({id:"kim",owner:false},rae));out.notifyLocal=disabled(menu({id:"",owner:true},rae));
   out.notifyInbox=disabled(menu({id:"olive",owner:true},{...rae,notify:"inbox"}));out.notifyTime=menu({id:"olive",owner:true},rae).includes('value="09:00" selected');
   els["#main"]={querySelector:()=>null};fail=null;sent.length=0;
-  await tmNotify("rae","instant","17:00");out.notifySent=[sent.pop(),toasts.pop(),TM.busy];
-  fail=Object.assign(new Error("no"),{status:403});await tmNotify("rae","inbox","08:00");out.notifyRefused=[toasts.pop(),TM.busy];
+  await tmNotify("rae","notify","instant");out.notifySent=[sent.pop(),toasts.pop(),TM.busy];
+  fail=Object.assign(new Error("no"),{status:403});await tmNotify("rae","digest_time","08:00");out.notifyRefused=[toasts.pop(),TM.busy];
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -943,7 +968,7 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
                          ([False, False], [False, False], [True, True], [False, False]))  # an owner, or the person
         self.assertEqual(out["notifyInbox"], [False])  # no digest time while nothing is mailed
         self.assertTrue(out["notifyTime"])
-        self.assertEqual(out["notifySent"], [{"person": "rae", "notify": "instant", "digest_time": "17:00"},
+        self.assertEqual(out["notifySent"], [{"person": "rae", "notify": "instant"},
                                              "Notifications saved.", False])
         self.assertEqual(out["notifyRefused"], ["Not saved: no", False])
         self.assertEqual(out["handover"], ["Alpha to Sam, Beta to the owner", ""])

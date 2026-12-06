@@ -11390,10 +11390,10 @@ function tmNotifyHtml(m){
   const can=tmNotifyCan(m),off=can?"":"disabled",mode=m.notify||"inbox",at=m.digest_time||TM_DIGEST_AT[0];
   return `<div class="tm-chips" ${can?"":T("Only an owner or this person can change this.")}><select class="tm-sel" data-tm-notify="${esc(m.id)}" aria-label="${esc("Notifications for "+m.name)}" ${T(TM_NOTIFY[mode][1])} ${off}>${Object.keys(TM_NOTIFY).map(k=>`<option value="${k}" ${k===mode?"selected":""}>${TM_NOTIFY[k][0]}</option>`).join("")}</select>${mode==="inbox"?"":`<select class="tm-sel" data-tm-digest="${esc(m.id)}" aria-label="${esc("Digest time (UTC) for "+m.name)}" ${T("The weekday digest goes out after this time, UTC.")} ${off}>${TM_DIGEST_AT.map(x=>`<option value="${x}" ${x===at?"selected":""}>${x} UTC</option>`).join("")}</select>`}</div>`;
 }
-function tmNotify(id,notify,at){
+function tmNotify(id,field,value){
   if(TM.busy){ffToast("Still saving the last change: try again.",false,true);render();return Promise.resolve(false)}
   TM.busy="notify";
-  return ffPostJson("api/team/notify",{person:id,notify,digest_time:at})
+  return ffPostJson("api/team/notify",{person:id,[field]:value})
     .then(b=>{TM.busy=false;TM.data=b;render();$("#main").querySelector(`[data-tm-notify="${CSS.escape(id)}"]`)?.focus();ffToast("Notifications saved.");return true})
     .catch(e=>{TM.busy=false;if(e.status===403||e.status===404)teamLoad();ffToast("Not saved: "+e.message,false,true);render();return false});
 }
@@ -11567,7 +11567,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{
   const t=e.target,d=t.dataset||{};
   if(d.tmCell){tmAssign(d.tmWho,{[d.tmCell]:t.value});return}
-  if(d.tmNotify||d.tmDigest){const id=d.tmNotify||d.tmDigest,m=tmPeople().find(x=>x.id===id);if(m)tmNotify(id,d.tmNotify?t.value:m.notify||"inbox",d.tmDigest?t.value:m.digest_time||TM_DIGEST_AT[0]);return}
+  if(d.tmNotify||d.tmDigest){tmNotify(d.tmNotify||d.tmDigest,d.tmNotify?"notify":"digest_time",t.value);return}
   if("tmRev" in d){tmAssign(d.tmRev,{[TM.proj]:t.checked?"reviewer":"none"});return}
   if("tmView" in d){tmAssign(d.tmView,{[TM.proj]:t.checked?"viewer":"none"});return}
   if(t.id==="tmPmSel"){const pm=tmPm(TM.proj);if(t.value)tmAssign(t.value,{[TM.proj]:"pm"});else if(pm)tmAssign(pm.id,{[TM.proj]:"none"});return}

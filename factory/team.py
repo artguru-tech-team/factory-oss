@@ -264,13 +264,15 @@ def save(who, patch):
 
 
 def save_notify(who, patch):
-    """One person's notification choice from the Team screen: (status, body). An owner may change anyone's,
-    anybody else only their own."""
-    if not isinstance(patch, dict) or patch.get("notify") not in NOTIFY or patch.get("digest_time") not in DIGEST_TIMES:
+    """One person's notification choice from the Team screen: (status, body). The patch names `notify`, `digest_time`
+    or both: the page sends only the field it changed, so an old page cannot undo the other one. An owner may
+    change anyone's, anybody else only their own."""
+    fields = {k: patch.get(k) for k in ("notify", "digest_time") if isinstance(patch, dict) and k in patch}
+    if not fields or fields.get("notify", NOTIFY[0]) not in NOTIFY or fields.get("digest_time", DIGEST_TIMES[0]) not in DIGEST_TIMES:
         return 400, {"error": f"notify must be one of {', '.join(NOTIFY)} and digest_time one of {', '.join(DIGEST_TIMES)}"}
     try:
         by = f"team page ({who.id})" if who.id else "team page"
-        config.update("team.people", lambda current: _notify_changed(who, current, patch), by=by)
+        config.update("team.people", lambda current: _notify_changed(who, current, patch["person"] if "person" in patch else None, fields), by=by)
         return 200, view(who)
     except _Refused as e:
         return e.status, e.body
@@ -278,11 +280,10 @@ def save_notify(who, patch):
         return 400, {"error": str(e)}
 
 
-def _notify_changed(who, current, patch):
-    """team.people with one person's notification choice set. Runs inside the config lock."""
+def _notify_changed(who, current, pid, fields):
+    """team.people with one person's notification fields set. Runs inside the config lock."""
     if who.email:
         who = person(who.email)  # read again under the lock, as _changed does
-    pid = patch.get("person")
     if not who.owner and (not who.id or pid != who.id):
         raise _Refused(403, "you can only change your own notifications", refused="role")
     if config.get("team") is None:
@@ -292,7 +293,7 @@ def _notify_changed(who, current, patch):
     if not isinstance(pid, str) or pid not in (current or {}):
         raise _Refused(404, "no person with that id (reload the page)")
     people = copy.deepcopy(current)
-    people[pid]["notify"], people[pid]["digest_time"] = patch["notify"], patch["digest_time"]
+    people[pid].update(fields)
     return people
 
 

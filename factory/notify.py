@@ -74,8 +74,9 @@ def _line(it):
 def _state():
     st = store.read(STATE, {})
     st = st if isinstance(st, dict) else {}
-    return {"gates": st.get("gates") if isinstance(st.get("gates"), dict) else {},
-            "digest": st.get("digest") if isinstance(st.get("digest"), dict) else {}}
+    gates, digest = st.get("gates"), st.get("digest")  # a hand-edited value of the wrong shape counts as nothing sent
+    return {"gates": {k: v for k, v in gates.items() if isinstance(v, list)} if isinstance(gates, dict) else {},
+            "digest": {k: v for k, v in digest.items() if isinstance(v, str)} if isinstance(digest, dict) else {}}
 
 
 def _due(people, waiting, st, now):
@@ -131,8 +132,8 @@ def _run(people, dry, now):
         if subject:
             try:
                 _post(PROVIDERS[provider], key, _payload(provider, sender, p["email"], subject, text))
-            except FactoryError as e:  # one bad address must not hold back everyone else's mail
-                failed.append(f"{p['id']}: {e}")
+            except Exception as e:  # any failure of one send: it must not hold back everyone else's mail
+                failed.append(f"{p['id']}: {e if isinstance(e, FactoryError) else type(e).__name__}")
                 continue
             sent += 1
         st = _state()  # saved after each mail, so a later failure does not send it twice
