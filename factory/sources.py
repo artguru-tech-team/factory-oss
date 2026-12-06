@@ -10,7 +10,7 @@ import threading
 from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 
-from . import config, ds_kit, store, team
+from . import config, ds_kit, notify, store, team
 from .store import FactoryError
 
 # ---------- commands ----------
@@ -451,6 +451,7 @@ def doctor_checks():
 
     check("access", access)
     check("team", team_config)
+    check("mail", notify.check)
     check("board labels", board_labels)
     if any(p.get("source") == "ds-kit" for p in store.projects()):
         def kit():

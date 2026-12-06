@@ -2,7 +2,8 @@
 
 People come from config `team.people`, one entry per person, so no name or email is ever in code:
   {"<id>": {"email": "...", "name": "...", "role": "owner" | "member",
-            "projects": {"<project id>": "pm" | "reviewer" | "viewer"}}}
+            "projects": {"<project id>": "pm" | "reviewer" | "viewer"},
+            "notify": "inbox" | "digest" | "instant", "digest_time": "08:00" | "09:00" | "17:00"}}
 With no `team` in the config the install has a single owner: whoever passes the login, as before. Once
 there is a team, no config command empties or removes it: that would hand every login the owner's rights.
 
@@ -21,6 +22,8 @@ from . import config, store
 
 ORG_ROLES = ("owner", "member")
 PROJECT_ROLES = ("pm", "reviewer", "viewer")
+NOTIFY = ("inbox", "digest", "instant")  # how a person hears about asks that wait on them (notify.py sends it)
+DIGEST_TIMES = ("08:00", "09:00", "17:00")  # UTC, weekdays
 
 
 class Who(NamedTuple):
@@ -62,7 +65,8 @@ def parse(team):
         if not isinstance(entry, dict):
             problems.append(f"{at} must be an object")
             continue
-        problems += [f"{at}.{k} is not a known key" for k in entry if k not in ("email", "name", "role", "projects")]
+        problems += [f"{at}.{k} is not a known key" for k in entry
+                     if k not in ("email", "name", "role", "projects", "notify", "digest_time")]
         email, role, projects = _email(entry.get("email")), entry.get("role", "member"), entry.get("projects", {})
         if not email:
             problems.append(f"{at}.email must be an email address (ASCII)")
@@ -76,9 +80,17 @@ def parse(team):
         problems += [f"{at}.projects.{k} must be one of {', '.join(PROJECT_ROLES)}"
                      for k, v in projects.items() if v not in PROJECT_ROLES]
         name = entry.get("name")
+        notify, when = entry.get("notify", NOTIFY[0]), entry.get("digest_time", DIGEST_TIMES[0])
+        if notify not in NOTIFY:
+            problems.append(f"{at}.notify must be one of {', '.join(NOTIFY)}")
+            notify = NOTIFY[0]
+        if when not in DIGEST_TIMES:
+            problems.append(f"{at}.digest_time must be one of {', '.join(DIGEST_TIMES)}")
+            when = DIGEST_TIMES[0]
         people.append({"id": pid, "email": email, "role": role,
                        "name": name.strip() if isinstance(name, str) and name.strip() else pid,
-                       "projects": {k: v for k, v in projects.items() if v in PROJECT_ROLES}})
+                       "projects": {k: v for k, v in projects.items() if v in PROJECT_ROLES},
+                       "notify": notify, "digest_time": when})
     emails = [p["email"] for p in people]
     problems += [f"two people share the email of team.people.{p['id']}"
                  for i, p in enumerate(people) if p["email"] in emails[:i]]
@@ -141,6 +153,7 @@ def reviewers(project_id):
 OWNER_ONLY = "owner"
 PROJECT_ASK = "owner, or a project's PM (then item by item: answer_refusal)"
 PROJECT_TEAM = "owner, or a project's PM (then only that project's reviewers and viewers: save)"
+SELF = "a person on the team, for their own notification choice (an owner: anyone's)"
 ALERT = "owner, or the uptime monitor's service token"
 MACHINE = "the pushing machine's own token, checked by the handler"
 MACHINE_ROUTE = "/api/machines/{id}/agents"
@@ -173,6 +186,7 @@ RULES = {
     "/api/supervisor": OWNER_ONLY,
     "/api/support-outputs": OWNER_ONLY,
     "/api/team": PROJECT_TEAM,
+    "/api/team/notify": SELF,
     "/api/uploads": OWNER_ONLY,
     MACHINE_ROUTE: MACHINE,
 }
@@ -194,7 +208,7 @@ def refusal(who, route):
     if who.service:
         return None if rule == ALERT else SERVICE_REFUSAL
     for_pms = rule in (PROJECT_ASK, PROJECT_TEAM)
-    if who.owner or (for_pms and who.pm):
+    if who.owner or (for_pms and who.pm) or (rule == SELF and who.id):
         return None
     return _refused(who, "the owner or the project's PM" if for_pms else "the owner")
 
@@ -247,6 +261,39 @@ def save(who, patch):
         return e.status, e.body
     except store.FactoryError as e:  # check() refused the result
         return 400, {"error": str(e)}
+
+
+def save_notify(who, patch):
+    """One person's notification choice from the Team screen: (status, body). An owner may change anyone's,
+    anybody else only their own."""
+    if not isinstance(patch, dict) or patch.get("notify") not in NOTIFY or patch.get("digest_time") not in DIGEST_TIMES:
+        return 400, {"error": f"notify must be one of {', '.join(NOTIFY)} and digest_time one of {', '.join(DIGEST_TIMES)}"}
+    try:
+        by = f"team page ({who.id})" if who.id else "team page"
+        config.update("team.people", lambda current: _notify_changed(who, current, patch), by=by)
+        return 200, view(who)
+    except _Refused as e:
+        return e.status, e.body
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def _notify_changed(who, current, patch):
+    """team.people with one person's notification choice set. Runs inside the config lock."""
+    if who.email:
+        who = person(who.email)  # read again under the lock, as _changed does
+    pid = patch.get("person")
+    if not who.owner and (not who.id or pid != who.id):
+        raise _Refused(403, "you can only change your own notifications", refused="role")
+    if config.get("team") is None:
+        raise _Refused(404, "no people are configured yet")
+    if problems := parse(config.get("team"))[1]:
+        raise _Refused(400, "fix the team config first: " + ("; ".join(problems) if who.owner else "ask the owner"))
+    if not isinstance(pid, str) or pid not in (current or {}):
+        raise _Refused(404, "no person with that id (reload the page)")
+    people = copy.deepcopy(current)
+    people[pid]["notify"], people[pid]["digest_time"] = patch["notify"], patch["digest_time"]
+    return people
 
 
 def _changed(who, current, patch):
@@ -397,3 +444,21 @@ def _remove(people, pid, patch):
         if not isinstance(heir, str) or heir not in people:
             raise _Refused(400, "takeover must name someone who stays on the team")
         _set_role(people[heir], project, "pm")
+
+
+def waiting_on(people, items, answered):
+    """{person id: [open inbox items that wait on that person]}. The rule the Inbox page draws (tmMine in
+    template/factory.html) and answer_refusal enforces: an item filed `--for-pm`, not urgent, goes to the
+    project's PM when it has one; everything else, and every urgent gate, waits on the owners. An `applied`
+    item is only information and an answered one is done."""
+    owners = [p for p in people if p["role"] == "owner"]
+    out = {p["id"]: [] for p in people}
+    for it in items:
+        if it.get("kind") == "applied" or it.get("id") in answered:
+            continue
+        pm = None
+        if it.get("for_pm") is True and it.get("kind") != "urgent":
+            pm = next((p for p in people if p["projects"].get(it.get("project")) == "pm"), None)
+        for p in [pm] if pm else owners:
+            out[p["id"]].append(it)
+    return out

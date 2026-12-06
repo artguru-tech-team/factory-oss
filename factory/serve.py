@@ -6,6 +6,7 @@ GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
+POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
@@ -2484,6 +2485,7 @@ POST_ROUTES = {
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
     "/api/team": lambda h, b: team.save(h.who, b),
+    "/api/team/notify": lambda h, b: team.save_notify(h.who, b),
     "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
         MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),

@@ -37,3 +37,4 @@
 0 8 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-memo --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm memo >> $HOME/.factory/pm.log 2>&1 # factory-pm
 15 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run pm-fit --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory pm fit >> $HOME/.factory/pm.log 2>&1 # factory-pm-fit
 30 8 * * 1 /usr/bin/python3 $HOME/factory-live/bin/factory job run retro --every 10080 --grace 720 -- /usr/bin/python3 $HOME/factory-live/bin/factory retro run --last 100 >> $HOME/.factory/retro.log 2>&1 # factory-retro
+*/5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run notify --every 5 -- /usr/bin/python3 $HOME/factory-live/bin/factory notify run >> $HOME/.factory/notify.log 2>&1 # factory-notify

@@ -1,0 +1,137 @@
+"""Email each person the asks that wait on them, the way they chose on the Team screen.
+
+team.people.<id>.notify is `inbox` (send nothing), `digest` (one email each weekday at digest_time UTC listing
+what waits on them) or `instant` (the digest, and one email as soon as an urgent gate waits on them).
+team.waiting_on() says what waits on whom, the same rule the Inbox page draws.
+
+Settings (all instance values, none in code):
+  secret `mail-key`      the provider's API key (`factory secret set mail-key`)
+  config notify.from     the sender address, one the provider has verified
+  config notify.provider `sendgrid` (default) or `resend`
+Only titles, ids and project ids go into a mail, never an item's context.
+
+`factory notify run` is a cron job. Nothing is sent for a person on `inbox`, and nothing at all while no one
+has chosen digest or instant, so installing the job before the key is set is safe. State is notify.json:
+which gates were mailed and the day of each digest.
+"""
+import json
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+from . import config, secrets, store, team
+from .store import FactoryError
+
+STATE = "notify.json"
+PROVIDERS = {
+    "sendgrid": "https://api.sendgrid.com/v3/mail/send",
+    "resend": "https://api.resend.com/emails",
+}
+TIMEOUT = 15
+
+
+def _payload(provider, sender, to, subject, text):
+    if provider == "resend":
+        return {"from": sender, "to": [to], "subject": subject, "text": text}
+    return {"personalizations": [{"to": [{"email": to}]}], "from": {"email": sender},
+            "subject": subject, "content": [{"type": "text/plain", "value": text}]}
+
+
+def _post(url, key, body):
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": "factory-notify"})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT):
+            return
+    except urllib.error.HTTPError as e:  # the status only: the body can echo the request
+        raise FactoryError(f"the mail provider refused the mail (HTTP {e.code}); check the key and notify.from")
+    except (urllib.error.URLError, OSError) as e:
+        raise FactoryError(f"could not reach the mail provider: {type(e).__name__}")
+
+
+def _settings():
+    provider, sender = config.get("notify.provider", "sendgrid"), config.get("notify.from")
+    if provider not in PROVIDERS:
+        raise FactoryError(f"notify.provider must be one of {', '.join(PROVIDERS)}")
+    if not isinstance(sender, str) or "@" not in sender:
+        raise FactoryError("set the sender first: factory config set notify.from <verified address>")
+    return provider, sender, secrets.get_secret("mail-key")
+
+
+def check():
+    """For factory doctor: a line when mail is ready or not wanted, a FactoryError naming the fix when someone
+    chose mail and the key or sender is missing."""
+    if all(p["notify"] == "inbox" for p in team.parse(config.get("team"))[0] or []):
+        return "nobody asked for mail"
+    provider, _, _ = _settings()
+    return f"ready ({provider})"
+
+
+def _line(it):
+    return f"- {it['id']}: {' '.join(str(it.get('title', '')).split())} ({it['project']})"
+
+
+def _state():
+    st = store.read(STATE, {})
+    st = st if isinstance(st, dict) else {}
+    return {"gates": st.get("gates") if isinstance(st.get("gates"), dict) else {},
+            "digest": st.get("digest") if isinstance(st.get("digest"), dict) else {}}
+
+
+def _due(people, waiting, st, now):
+    """The mails that should go out now: (person, subject, text, state change)."""
+    day, weekday, clock = f"{now:%Y-%m-%d}", now.weekday() < 5, f"{now:%H:%M}"
+    out = []
+    for p in people:
+        mine = waiting[p["id"]]
+        if p["notify"] == "instant":
+            sent = st["gates"].get(p["id"], [])
+            new = [it for it in mine if it.get("kind") == "urgent" and it["id"] not in sent]
+            if new:
+                more = f" (and {len(new) - 1} more)" if len(new) > 1 else ""
+                out.append((p, f"[Factory] Waiting on you: {' '.join(str(new[0].get('title', '')).split())}{more}",
+                            "These need you:\n" + "\n".join(_line(it) for it in new) + "\n\nOpen the Inbox to answer.",
+                            ("gates", p["id"], sent + [it["id"] for it in new])))
+        if p["notify"] in ("digest", "instant") and weekday and clock >= p["digest_time"] and st["digest"].get(p["id"]) != day:
+            if mine:
+                out.append((p, f"[Factory] Daily digest: {len(mine)} waiting on you",
+                            "Waiting on you:\n" + "\n".join(_line(it) for it in mine) + "\n\nOpen the Inbox to answer.",
+                            ("digest", p["id"], day)))
+            else:  # nothing to say today: no mail, and no second look until tomorrow
+                out.append((p, None, None, ("digest", p["id"], day)))
+    return out
+
+
+def run(dry=False, now=None):
+    """Send what is due. Returns (data, line). A failed send stops the run with an error and keeps its state, so
+    the next run tries it again; mails already sent are not repeated."""
+    now = now or datetime.now(timezone.utc)
+    people = team.parse(config.get("team"))[0]
+    if not people or all(p["notify"] == "inbox" for p in people):
+        return {"sent": 0, "due": 0}, "ok: nobody asked for mail, nothing to send"
+    with store.lock("notify.lock", wait=False) as got:  # two overlapping runs would mail the same thing twice
+        if not got:
+            return {"sent": 0, "due": 0}, "ok: another run is sending, nothing done"
+        return _run(people, dry, now)
+
+
+def _run(people, dry, now):
+    box = store.read("inbox.json", {"items": []})
+    waiting = team.waiting_on(people, box.get("items", []), store.read("answers.json", {}))
+    due = _due(people, waiting, _state(), now)
+    mails = [d for d in due if d[1]]
+    if dry:
+        lines = [f"would mail {p['id']}: {subject}" for p, subject, _, _ in mails]
+        return {"sent": 0, "due": len(mails), "mails": [{"to": p["id"], "subject": s} for p, s, _, _ in mails]}, \
+            "\n".join(lines) or "ok: nothing due"
+    sent = 0
+    if mails:
+        provider, sender, key = _settings()
+    for p, subject, text, (kind, pid, value) in due:
+        if subject:
+            _post(PROVIDERS[provider], key, _payload(provider, sender, p["email"], subject, text))
+            sent += 1
+        st = _state()  # saved after each mail, so a later failure does not send it twice
+        st[kind][pid] = value
+        store.write(STATE, st)
+    return {"sent": sent, "due": len(mails)}, f"ok: sent {sent} mail{'s' if sent != 1 else ''}"
