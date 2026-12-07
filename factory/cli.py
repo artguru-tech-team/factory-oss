@@ -3387,6 +3387,13 @@ def retro_apply(a):
     return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
 
 
+# ---------- notify ----------
+
+def notify_run(a):
+    from . import notify as notify_mod
+    return notify_mod.run(dry=a.dry_run)
+
+
 # ---------- levels ----------
 
 def levels_list(a):
@@ -4440,6 +4447,10 @@ def parser():
     p.add_argument("run_id", help="retro run id from retro.jsonl")
     p.add_argument("--accept", default="", help="comma-separated 1-based candidate numbers to accept (e.g. 1,3)")
     p.add_argument("--reject", default="", help="comma-separated 1-based candidate numbers to reject (e.g. 2,4,5)")
+
+    g = group("notify", "email each person the asks that wait on them, as they chose on the Team screen")
+    p = cmd(g, "run", notify_run, "send the daily digests and instant gate mails that are due (cron, every 5 minutes)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print the mails that are due; send and record nothing")
 
     p = cmd(sub, "brief", brief_cmd, "print the goal chain for a project")
     p.add_argument("project", help="project id")

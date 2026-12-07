@@ -1,5 +1,6 @@
 """People and roles on the dashboard server, with real signed Access tokens over HTTP."""
 import contextlib
+import http.client
 import io
 import json
 import os
@@ -11,13 +12,14 @@ import unittest
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from factory import access_jwt, assign, build, cli, config, effort, org, pm, relay, serve, sources, store, team
+from factory import access_jwt, assign, build, cli, config, effort, notify, org, pm, relay, serve, sources, store, team
 
 TEAM_URL = "https://team.cloudflareaccess.com"
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -124,7 +126,7 @@ class RouteTest(Base):
         """Opening a route to anyone but the owner is a decision: it has to show up here."""
         self.assertEqual({r: rule for r, rule in team.RULES.items() if rule != team.OWNER_ONLY},
                          {"/api/answers": team.PROJECT_ASK, "/api/alerts": team.ALERT, "/api/team": team.PROJECT_TEAM,
-                          team.MACHINE_ROUTE: team.MACHINE})
+                          "/api/team/notify": team.SELF, team.MACHINE_ROUTE: team.MACHINE})
 
     def test_no_other_write_verb(self):
         self.assertEqual(sorted(n for n in vars(serve.Handler) if n.startswith("do_")), ["do_GET", "do_POST"])
@@ -158,6 +160,8 @@ class RouteTest(Base):
                 for route, rule in team.RULES.items():
                     if rule == team.MACHINE or (rule in (team.PROJECT_ASK, team.PROJECT_TEAM) and email == "pat@example.com"):
                         continue
+                    if rule == team.SELF and email != "stranger@example.com":
+                        continue  # anyone on the team may post it; notify tests check whose choice they may change
                     code, body = self.as_(email, url(route), {"x": 1})
                     self.assertEqual((code, body.get("refused")), (403, "role"), (email, route))
         self.assertEqual(calls, [])
@@ -641,6 +645,214 @@ class ScreenTest(Base):
         self.refused({"action": "remove", "person": "mo"}, 400, "fix the team config first")
 
 
+class NotifyTest(Base):
+    """Each person's mail choice (POST /api/team/notify) and what factory notify run sends for it."""
+    NOW = datetime(2026, 1, 5, 9, 30, tzinfo=timezone.utc)  # a Monday
+
+    def setUp(self):
+        super().setUp()
+        self.people()
+
+    def choose(self, email, person, notify="digest", at="08:00"):
+        return self.as_(email, "/api/team/notify", {"person": person, "notify": notify, "digest_time": at})
+
+    def test_everyone_starts_on_inbox_only(self):
+        people = team.parse(config.get("team"))[0]
+        self.assertEqual({(p["notify"], p["digest_time"]) for p in people}, {("inbox", "08:00")})
+
+    def test_an_owner_sets_anyones_choice_and_a_person_only_their_own(self):
+        self.assertEqual(self.choose("olive@example.com", "pat", "instant", "17:00")[0], 200)
+        self.assertEqual(config.get("team.people.pat.notify"), "instant")
+        self.assertEqual(config.get("team.people.pat.digest_time"), "17:00")
+        self.assertEqual(self.choose("rae@example.com", "rae")[0], 200)
+        before = config.get("team")
+        code, out = self.choose("rae@example.com", "pat", "inbox")
+        self.assertEqual((code, out.get("refused")), (403, "role"))
+        self.assertEqual(config.get("team"), before)
+        self.assertEqual(self.choose("stranger@example.com", "rae")[0], 403)
+
+    def test_a_page_sends_only_the_field_it_changed(self):
+        self.choose("olive@example.com", "pat", "digest", "17:00")
+        for body, want in (({"notify": "instant"}, ("instant", "17:00")), ({"digest_time": "09:00"}, ("instant", "09:00"))):
+            self.assertEqual(self.as_("olive@example.com", "/api/team/notify", {"person": "pat", **body})[0], 200)
+            self.assertEqual((config.get("team.people.pat.notify"), config.get("team.people.pat.digest_time")), want)
+        self.assertEqual(self.as_("olive@example.com", "/api/team/notify", {"person": "pat"})[0], 400)
+
+    def test_a_bad_choice_or_person_changes_nothing(self):
+        before = config.get("team")
+        for body in ({"person": "pat", "notify": "sms", "digest_time": "08:00"},
+                     {"person": "pat", "notify": "digest", "digest_time": "07:30"}, ["x"]):
+            self.assertEqual(self.as_("olive@example.com", "/api/team/notify", body)[0], 400)
+        self.assertEqual(self.choose("olive@example.com", "nobody")[0], 404)
+        self.assertEqual(config.get("team"), before)
+
+    def test_a_config_with_a_bad_choice_is_refused(self):
+        with self.assertRaises(store.FactoryError):
+            self.people({**PEOPLE, "mo": {**PEOPLE["mo"], "notify": "sms"}})
+
+    def test_waiting_on_follows_the_inbox_routing(self):
+        items = store.read("inbox.json", {})["items"]
+        got = team.waiting_on(team.parse(config.get("team"))[0], items, {"a3": {"choice": "a"}})
+        self.assertEqual({k: [i["id"] for i in v] for k, v in got.items()},
+                         {"olive": ["d4"], "pat": ["a5"], "rae": [], "val": [], "mo": []})  # a3 is answered, applied ones are news
+
+    def mails(self, **settings):
+        for k, v in settings.items():
+            config.set_value(k.replace("__", "."), v)
+        sent = []
+        with mock.patch.object(notify, "_post", side_effect=lambda url, key, body: sent.append((url, key, body))):
+            return sent, notify.run(now=self.NOW)
+
+    def ready(self):
+        secrets_dir = Path(self.tmp.name, "secrets")
+        secrets_dir.mkdir(mode=0o700, exist_ok=True)
+        key = secrets_dir / "mail-key"
+        key.write_text("k-123\n")
+        key.chmod(0o600)
+        config.set_value("notify.from", "factory@example.com")
+
+    def test_nothing_is_sent_while_everyone_is_on_inbox_only(self):
+        sent, (data, line) = self.mails()
+        self.assertEqual((sent, data["sent"]), ([], 0))
+
+    def test_a_digest_goes_once_a_day_after_its_time_and_lists_what_waits(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "digest", "09:00")
+        sent, (data, _) = self.mails()
+        self.assertEqual(data["sent"], 1)
+        url_, key, body = sent[0]
+        self.assertEqual((url_, key), (notify.PROVIDERS["sendgrid"], "k-123"))
+        self.assertEqual(body["personalizations"][0]["to"][0]["email"], "olive@example.com")
+        text = body["content"][0]["value"]
+        self.assertIn("a3", text)
+        self.assertIn("d4", text)
+        self.assertNotIn("a5", text)  # filed for the PM
+        self.assertEqual(self.mails()[1][0]["sent"], 0)  # the same day: already sent
+        later = self.NOW + timedelta(days=1)
+        with mock.patch.object(notify, "_post") as post:
+            self.assertEqual(notify.run(now=later)[0]["sent"], 1)
+        self.assertEqual(post.call_count, 1)
+
+    def test_no_digest_before_its_time_or_at_the_weekend(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "digest", "17:00")
+        self.assertEqual(self.mails()[1][0]["sent"], 0)
+        self.choose("olive@example.com", "olive", "digest", "08:00")
+        with mock.patch.object(notify, "_post") as post:
+            self.assertEqual(notify.run(now=self.NOW + timedelta(days=5))[0]["sent"], 0)  # Saturday
+        post.assert_not_called()
+
+    def test_an_empty_digest_sends_no_mail(self):
+        self.ready()
+        self.choose("olive@example.com", "rae", "digest", "08:00")
+        sent, (data, _) = self.mails()
+        self.assertEqual((sent, data["sent"]), ([], 0))
+
+    def test_instant_mails_each_new_gate_once(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        sent, (data, _) = self.mails()
+        self.assertEqual(data["sent"], 1)  # the gate; the digest is for 17:00
+        self.assertIn("Waiting on you", sent[0][2]["subject"])
+        self.assertIn("d4", sent[0][2]["content"][0]["value"])
+        self.assertEqual(self.mails()[1][0]["sent"], 0)
+
+    def test_resend_gets_its_own_request_shape(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        sent, _ = self.mails(notify__provider="resend")
+        self.assertEqual(sent[0][0], notify.PROVIDERS["resend"])
+        self.assertEqual((sent[0][2]["from"], sent[0][2]["to"]), ("factory@example.com", ["olive@example.com"]))
+
+    def test_a_missing_key_or_sender_fails_and_sends_nothing(self):
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        with self.assertRaises(store.FactoryError):  # no sender, no key
+            self.mails()
+        self.assertEqual(store.read("notify.json", {}), {})
+
+    def test_a_failed_send_is_tried_again_and_a_sent_one_is_not_repeated(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "09:00")
+        calls = []
+
+        def flaky(url_, key, body):
+            calls.append(body["subject"])
+            if len(calls) == 2:
+                raise store.FactoryError("down")
+
+        with mock.patch.object(notify, "_post", side_effect=flaky):
+            with self.assertRaises(store.FactoryError):
+                notify.run(now=self.NOW)  # the gate went, the digest failed
+            self.assertEqual(notify.run(now=self.NOW)[0]["sent"], 1)  # only the digest again
+        self.assertEqual(len(calls), 3)
+
+    def test_one_failing_address_does_not_hold_back_the_others(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        self.choose("olive@example.com", "pat", "digest", "08:00")
+        mailed = []
+
+        def post(url_, key, body):
+            to = body["personalizations"][0]["to"][0]["email"]
+            if to == "olive@example.com":
+                raise store.FactoryError("refused")
+            mailed.append(to)
+
+        with mock.patch.object(notify, "_post", side_effect=post):
+            with self.assertRaises(store.FactoryError) as err:
+                notify.run(now=self.NOW)
+        self.assertIn("olive: refused", str(err.exception))
+        self.assertEqual(mailed, ["pat@example.com"])
+        with mock.patch.object(notify, "_post", side_effect=post):  # pat is not mailed twice, olive is tried again
+            with self.assertRaises(store.FactoryError):
+                notify.run(now=self.NOW)
+        self.assertEqual(mailed, ["pat@example.com"])
+
+    def test_an_unexpected_send_error_or_a_damaged_state_file_does_not_stop_the_run(self):
+        self.ready()
+        self.choose("olive@example.com", "olive", "instant", "17:00")
+        self.choose("olive@example.com", "pat", "digest", "08:00")
+        store.write("notify.json", {"gates": {"olive": None}, "digest": {"pat": 5}})
+        mailed = []
+
+        def post(url_, key, body):
+            if body["personalizations"][0]["to"][0]["email"] == "olive@example.com":
+                raise http.client.BadStatusLine("x")
+            mailed.append(1)
+
+        with mock.patch.object(notify, "_post", side_effect=post), self.assertRaises(store.FactoryError) as err:
+            notify.run(now=self.NOW)
+        self.assertEqual(mailed, [1])
+        self.assertIn("olive: BadStatusLine", str(err.exception))
+
+    def test_doctor_says_when_someone_chose_mail_and_the_settings_are_missing(self):
+        self.assertEqual(notify.check(), "nobody asked for mail")
+        self.choose("olive@example.com", "olive", "digest")
+        with self.assertRaises(store.FactoryError):
+            notify.check()
+        self.ready()
+        self.assertEqual(notify.check(), "ready (sendgrid)")
+
+    def test_the_job_is_on_the_cron_list_and_the_command_runs(self):
+        root = Path(__file__).resolve().parent.parent
+        line = next(x for x in (root / "deploy" / "crontab.txt").read_text().splitlines() if x.endswith("# factory-notify"))
+        self.assertIn("job run notify --every 5 -- ", line)
+        self.assertIn("factory notify run", line)
+        self.assertIn("`notify`", (root / "docs" / "CRONS.md").read_text())
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["notify", "run", "--dry-run"]), 0)
+        self.assertIn("nobody asked for mail", out.getvalue())
+
+    def test_dry_run_sends_and_records_nothing(self):
+        self.choose("olive@example.com", "olive", "instant", "09:00")
+        with mock.patch.object(notify, "_post") as post:
+            data, line = notify.run(dry=True, now=self.NOW)
+        post.assert_not_called()
+        self.assertEqual((data["sent"], data["due"]), (0, 2))
+        self.assertEqual(store.read("notify.json", {}), {})
+
+
 class ReviewerRoleTest(Base):
     def test_the_teams_reviewers_are_who_agents_are_told_review(self):
         effort.add_reviewer("Alex")
@@ -677,9 +889,9 @@ const vm=require("vm"),els={},sent=[];let fail=new Error("refused");
 const el=id=>els[id]||={open:false,close(){this.open=false}};
 const names={a:{id:"a",name:"Alpha"},b:{id:"b",name:"Beta"},z:{id:"z",name:"Zulu",closedAt:"2026-01-01"}};
 const toasts=[],ctx=vm.createContext({document:{addEventListener(){}},addEventListener(){},$:el,route:{view:"team"},DATA:{projects:Object.values(names),products:{}},proj:id=>names[id],Q:"",esc:s=>String(s).replace(/</g,"&lt;"),T:()=>"",location:{protocol:"https:"},
-  answers:{},openLever:null,fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
-vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmRefusal,tmScope,teamLoad}",ctx);
-const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmRefusal,tmScope,teamLoad}=ctx.t,out={};
+  answers:{},openLever:null,CSS:{escape:s=>s},fetch:()=>new Promise(()=>{}),ffPostJson:(u,b)=>{sent.push(b);return fail?Promise.reject(fail):Promise.resolve(b)},ffToast(m){toasts.push(m)},toast(){},render(){},renderPreservingDraft(){}});
+vm.runInContext(require("fs").readFileSync(0,"utf8")+";globalThis.t={TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmRefusal,tmScope,teamLoad,tmNotifyHtml,tmNotify}",ctx);
+const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tmRowPm,tmWanted,tmVisit,tmMine,tmRouteTag,tmWhyNot,tmRefusal,tmScope,teamLoad,tmNotifyHtml,tmNotify}=ctx.t,out={};
 (async()=>{
   TM.form.name="Sam";out.dirtyHere=teamDirty();ctx.route.view="inbox";out.dirtyElsewhere=teamDirty();ctx.route.view="team";
   TM.data={people:[{id:"rae",name:"Rae",projects:{a:"pm"}}]};
@@ -724,6 +936,16 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
   let draws=0;ctx.renderPreservingDraft=()=>{draws++};ctx.route.view="waiting";const body={...team,me:{id:"olive",owner:true,pm:[]}};
   ctx.fetch=()=>Promise.resolve({ok:true,json:()=>Promise.resolve(JSON.parse(JSON.stringify(body)))});TM.data=null;
   for(const n of [1,2]){teamLoad();await new Promise(r=>setImmediate(r));out["draws"+n]=draws}
+  // each person's mail choice: an owner sets anyone's, a person their own
+  const menu=(me,who)=>{TM.data={configured:true,problems:[],me,people:[who]};return tmNotifyHtml(who)};
+  const rae={id:"rae",name:"Rae",notify:"digest",digest_time:"09:00",projects:{}};
+  const disabled=h=>(h.match(/<select[^>]*>/g)||[]).map(x=>x.includes("disabled"));
+  out.notifyOwner=disabled(menu({id:"olive",owner:true},rae));out.notifySelf=disabled(menu({id:"rae",owner:false},rae));
+  out.notifyOther=disabled(menu({id:"kim",owner:false},rae));out.notifyLocal=disabled(menu({id:"",owner:true},rae));
+  out.notifyInbox=disabled(menu({id:"olive",owner:true},{...rae,notify:"inbox"}));out.notifyTime=menu({id:"olive",owner:true},rae).includes('value="09:00" selected');
+  els["#main"]={querySelector:()=>null};fail=null;sent.length=0;
+  await tmNotify("rae","notify","instant");out.notifySent=[sent.pop(),toasts.pop(),TM.busy];
+  fail=Object.assign(new Error("no"),{status:403});await tmNotify("rae","digest_time","08:00");out.notifyRefused=[toasts.pop(),TM.busy];
   process.stdout.write(JSON.stringify(out));
 })();
 """
@@ -742,6 +964,13 @@ const {TM,teamDirty,tmSave,tmChanges,tmAssign,tmHandover,tmStep,tmLoad,tmCard,tm
         self.assertFalse(out["dirtyWithoutForm"])  # no add form on screen: its old text holds nothing back
         self.assertFalse(out["dirtyWithBrokenTeam"])
         self.assertTrue(out["dirtyWithForm"])
+        self.assertEqual((out["notifyOwner"], out["notifySelf"], out["notifyOther"], out["notifyLocal"]),
+                         ([False, False], [False, False], [True, True], [False, False]))  # an owner, or the person
+        self.assertEqual(out["notifyInbox"], [False])  # no digest time while nothing is mailed
+        self.assertTrue(out["notifyTime"])
+        self.assertEqual(out["notifySent"], [{"person": "rae", "notify": "instant"},
+                                             "Notifications saved.", False])
+        self.assertEqual(out["notifyRefused"], ["Not saved: no", False])
         self.assertEqual(out["handover"], ["Alpha to Sam, Beta to the owner", ""])
         self.assertEqual(out["rowNoTeam"], "")  # an All products row, before roles are on
         self.assertIn("PM: Sam &lt;i>", out["rows"][0])

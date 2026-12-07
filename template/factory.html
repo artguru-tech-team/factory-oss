@@ -11382,12 +11382,28 @@ function tmVisit(){
   if(at&&!TM.loaded)teamLoad();
   return at;
 }
+/* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
+const TM_DIGEST_AT=["08:00","09:00","17:00"];
+function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
+function tmNotifyHtml(m){
+  const can=tmNotifyCan(m),off=can?"":"disabled",mode=m.notify||"inbox",at=m.digest_time||TM_DIGEST_AT[0];
+  return `<div class="tm-chips" ${can?"":T("Only an owner or this person can change this.")}><select class="tm-sel" data-tm-notify="${esc(m.id)}" aria-label="${esc("Notifications for "+m.name)}" ${T(TM_NOTIFY[mode][1])} ${off}>${Object.keys(TM_NOTIFY).map(k=>`<option value="${k}" ${k===mode?"selected":""}>${TM_NOTIFY[k][0]}</option>`).join("")}</select>${mode==="inbox"?"":`<select class="tm-sel" data-tm-digest="${esc(m.id)}" aria-label="${esc("Digest time (UTC) for "+m.name)}" ${T("The weekday digest goes out after this time, UTC.")} ${off}>${TM_DIGEST_AT.map(x=>`<option value="${x}" ${x===at?"selected":""}>${x} UTC</option>`).join("")}</select>`}</div>`;
+}
+function tmNotify(id,field,value){
+  if(TM.busy){ffToast("Still saving the last change: try again.",false,true);render();return Promise.resolve(false)}
+  TM.busy="notify";
+  return ffPostJson("api/team/notify",{person:id,[field]:value})
+    .then(b=>{TM.busy=false;TM.data=b;render();$("#main").querySelector(`[data-tm-notify="${CSS.escape(id)}"]`)?.focus();ffToast("Notifications saved.");return true})
+    .catch(e=>{TM.busy=false;if(e.status===403||e.status===404)teamLoad();ffToast("Not saved: "+e.message,false,true);render();return false});
+}
 function tmListHtml(edit){
   const owners=tmPeople().filter(m=>m.role==="owner").length;
-  return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
+  return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Notifications</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
     const you=m.id===TM.data.me.id,stuck=you&&TM.data.me.email?"You cannot remove your own access: ask another owner.":m.role==="owner"&&owners<2?"A team needs at least one owner.":"";
     return `<tr><td><div class="tm-who"><span class="tm-av" aria-hidden="true">${esc(tmInitials(m))}</span><div style="min-width:0"><span class="tm-nm">${esc(m.name)}</span> ${you?`<span class="badge">You</span>`:""} ${m.role==="owner"?`<span class="badge tm-owner">Owner</span> <span class="badge tm-none" ${T("Decides money, production, merge and customer email, and covers projects with no PM.")}>Owner fallback + gates</span>`:""}${m.email?`<div class="tm-mail">${esc(m.email)}</div>`:""}</div></div></td>
      <td class="full"><div class="tm-chips">${tmChips(m)}</div></td>
+     <td class="full">${tmNotifyHtml(m)}</td>
      <td class="full"><div class="tm-chips">${tmBtn(`data-tm-assign="${esc(m.id)}"`,"Assign projects","Pick this person's role on each project.","btn sm tm-go",!edit)}${tmBtn(`data-tm-remove="${esc(m.id)}"`,"Remove",stuck||"Take this person off the team.","btn sm danger",!edit||Boolean(stuck))}</div></td></tr>`}).join("")}</tbody></table>`;
 }
 /* "1 PM · 2 reviewers" from a person's {project: role} */
@@ -11430,7 +11446,7 @@ function viewTeam(sec){
     :`<div class="panel" style="padding:0;overflow:hidden;margin-top:12px;min-width:0"><div class="panel-h"><h2>${sec==="matrix"?"Assignment matrix":"People and projects"} <span class="ct">${n}</span></h2></div>${sec==="matrix"?tmMatrixHtml(edit):tmListHtml(edit)}</div>`;
   return `<p class="status"><b>Team.</b> ${d.configured?`${n} ${n===1?"person":"people"}.`:"One owner: whoever passes the login."} Each person holds one role per project, and a project has one PM.</p>
    ${d.problems.length?`<div class="banner stop"><span><b style="color:var(--paper)">This screen cannot save until the team config is fixed:</b> ${esc(d.problems.join("; "))}</span></div>`:""}
-   ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team.</span></div>`}
+   ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's, apart from your own notifications. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team${d.me.id?", apart from your own notifications":""}.</span></div>`}
    ${n===1&&edit?`<div class="ff-empty" style="margin-top:12px"><div class="big">Only the owner is on this team</div><div>Add someone below, then use Assign projects.</div></div>`:""}
    ${body}${edit?tmAddHtml():""}${tmPermsHtml()}`;
 }
@@ -11551,6 +11567,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{
   const t=e.target,d=t.dataset||{};
   if(d.tmCell){tmAssign(d.tmWho,{[d.tmCell]:t.value});return}
+  if(d.tmNotify||d.tmDigest){tmNotify(d.tmNotify||d.tmDigest,d.tmNotify?"notify":"digest_time",t.value);return}
   if("tmRev" in d){tmAssign(d.tmRev,{[TM.proj]:t.checked?"reviewer":"none"});return}
   if("tmView" in d){tmAssign(d.tmView,{[TM.proj]:t.checked?"viewer":"none"});return}
   if(t.id==="tmPmSel"){const pm=tmPm(TM.proj);if(t.value)tmAssign(t.value,{[TM.proj]:"pm"});else if(pm)tmAssign(pm.id,{[TM.proj]:"none"});return}
