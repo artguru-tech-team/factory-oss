@@ -820,6 +820,51 @@ class RunTest(Base):
         self.assertIn("sentry o/r B: would file", text)
         self.assertIn("sentry o/r C: skipped (cap)", text)
 
+    def _reserve_run(self, cs, priors=None, dry=False):
+        with mock.patch.object(sweep, "collect", return_value=(cs, [])), \
+             mock.patch.object(sweep, "list_sweep_issues", side_effect=lambda repo, src: (priors or {})) as ls, \
+             mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=range(1, 100)) as ci:
+            summary, text = sweep.run(source="sentry", dry=dry, now=NOW)
+        return summary, text, [c[0][1] for c in ci.call_args_list], ls.call_count
+
+    def test_each_source_keeps_one_slot_per_repo(self):
+        errors = [cand(key=f"E{i}", count=10 + i, title=f"E{i}") for i in range(8)]
+        slow = [cand(source="planetscale", key=f"Q{i}", count=1000 + i, title=f"Q{i}") for i in range(3)]
+        summary, text, titles, lookups = self._reserve_run(errors + slow)
+        self.assertEqual(titles, ["E7", "E6", "E5", "E4", "Q2"])
+        self.assertEqual(lookups, 2)  # one read per repo and source, as before
+        self.assertIn("planetscale o/r Q2: filed #5 (reserved slot)", text)
+        self.assertIn("sentry o/r E3: skipped (cap)", text)
+        self.assertIn("planetscale o/r Q1: skipped (cap)", text)
+        _, text, _, _ = self._reserve_run(errors + slow, dry=True)
+        self.assertIn("planetscale o/r Q2: would file (reserved slot)", text)
+        self.assertIn("sentry o/r E7: would file: ", text)
+
+    def test_one_source_alone_takes_the_whole_cap(self):
+        errors = [cand(key=f"E{i}", count=10 + i, title=f"E{i}") for i in range(8)]
+        summary, text, titles, _ = self._reserve_run(errors)
+        self.assertEqual(len(titles), 5)
+        self.assertEqual(len(summary["skipped"]["cap"]), 3)
+        self.assertNotIn("reserved slot", text)
+
+    def test_an_already_filed_slow_query_reserves_nothing(self):
+        errors = [cand(key=f"E{i}", count=10 + i, title=f"E{i}") for i in range(8)]
+        slow = [cand(source="planetscale", key="Q", count=1000, title="Q")]
+        priors = {"factory-sweep: planetscale:Q": {"number": 9, "state": "OPEN"}}
+        summary, text, titles, _ = self._reserve_run(errors + slow, priors)
+        self.assertEqual(titles, [f"E{i}" for i in (7, 6, 5, 4, 3)])
+        self.assertIn("planetscale o/r Q: skipped (already filed #9)", text)
+
+    def test_the_reservation_is_per_repo(self):
+        cs = [cand(repo=r, key=f"{r}E{i}", count=10 + i, title=f"{r}E{i}") for r in ("o/r", "o/r2") for i in range(8)]
+        cs.append(cand(source="planetscale", repo="o/r", key="Q", count=1000, title="Q"))
+        summary, text, titles, _ = self._reserve_run(cs)
+        self.assertEqual(sorted(f["repo"] for f in summary["filed"]), ["o/r"] * 5 + ["o/r2"] * 5)
+        self.assertIn("Q", titles)
+        self.assertEqual(sum(t.startswith("o/r2E") for t in titles), 5)
+        self.assertEqual(sum(t.startswith("o/rE") for t in titles), 4)
+
     def test_one_source_failure_does_not_stop_other_and_history_written(self):
         csignoz = cand(source="signoz", key="g1", title="[SigNoz] X")
         with mock.patch.object(sweep, "collect", side_effect=[ValueError("sentry exploded\nsecond line"), ([csignoz], [])]), \

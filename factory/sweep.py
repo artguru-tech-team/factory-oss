@@ -858,6 +858,28 @@ def collect(source, cfg, now, report=None):
     raise FactoryError(f"unknown source {source!r}")
 
 
+def _prior_skip(c, prior):
+    """(skip reason, regression_of) for a candidate and its prior sweep issue (or None): an open
+    one or one closed before the error came back is "already filed", one closed as not planned is
+    "dismissed"; one closed as completed and seen again after the close is filed as a regression."""
+    if prior is None:
+        return None, None
+    st = (prior.get("state") or "").upper()
+    if st == "OPEN":
+        return "already filed", None
+    if st != "CLOSED":
+        return None, None
+    reason = (prior.get("stateReason") or "").lower()
+    if reason == "completed":
+        closed_at = _parse_ts(prior.get("closedAt"))
+        last_seen = _parse_ts(c.get("lastSeen"))
+        grace = SLOW_REGRESSION_GRACE if c["source"] == "planetscale" else timedelta(0)
+        if last_seen and closed_at and last_seen > closed_at + grace:
+            return None, prior.get("number")
+        return "already filed", None
+    return "dismissed", None  # not planned, or a reason we do not know
+
+
 def run(source="all", dry=False, now=None):
     now = now or datetime.now(timezone.utc)
     cfg = sweep()
@@ -894,15 +916,36 @@ def run(source="all", dry=False, now=None):
     # errors before slow queries (a query's run count dwarfs an error count and would take the
     # whole cap), then biggest 24 h count first; then per-repo cap and dedupe, then file
     candidates.sort(key=lambda c: (c["source"] != "planetscale", c["count"]), reverse=True)
-    per_repo, ensured = {}, set()
+    per_repo, capped, ensured = {}, {}, set()
     seen_markers = set()
     repo_issues = {}
 
     def get_prior_issues(repo, src):
         k = (repo, src)
         if k not in repo_issues:
-            repo_issues[k] = list_sweep_issues(repo, src)
+            try:
+                repo_issues[k] = list_sweep_issues(repo, src)
+            except Exception as e:  # read once per run: the pre-pass and the loop share it
+                repo_issues[k] = e
+        if isinstance(repo_issues[k], Exception):
+            raise repo_issues[k]
         return repo_issues[k]
+
+    # Each source with something to file on a repo keeps one of its max_per_repo slots (the
+    # first max_per_repo such sources, in the order above), so 5+ new errors a day never starve
+    # the slow queries. Only first-seen markers are looked up, as the loop below does.
+    owed, pre_seen = {}, set()
+    for c in candidates:
+        if c["marker"] in pre_seen:
+            continue
+        pre_seen.add(c["marker"])
+        try:
+            prior = get_prior_issues(c["repo"], c["source"]).get(c["marker"])
+        except Exception:
+            continue
+        srcs = owed.setdefault(c["repo"], [])
+        if _prior_skip(c, prior)[0] is None and c["source"] not in srcs and len(srcs) < cfg["max_per_repo"]:
+            srcs.append(c["source"])
 
     for c in candidates:
         repo = c["repo"]
@@ -923,50 +966,29 @@ def run(source="all", dry=False, now=None):
             results.append(f"{src} {repo} {key}: skipped (cannot list existing issues: {_err_text(e)})")
             continue
         prior = priors.get(m)
-        regression_of = None
+        why, regression_of = _prior_skip(c, prior)
+        if why:
+            seen_markers.add(m)
+            skipped.setdefault(why, []).append(f"{src} {repo} {key}")
+            results.append(f"{src} {repo} {key}: skipped ({why} #{prior.get('number')})")
+            continue
 
-        if prior is not None:
-            st = (prior.get("state") or "").upper()
-            num = prior.get("number")
-            if st == "OPEN":
-                seen_markers.add(m)
-                skipped.setdefault("already filed", []).append(f"{src} {repo} {key}")
-                results.append(f"{src} {repo} {key}: skipped (already filed #{num})")
-                continue
-            elif st == "CLOSED":
-                reason = (prior.get("stateReason") or "").lower()
-                if reason in ("not_planned", "not planned"):
-                    seen_markers.add(m)
-                    skipped.setdefault("dismissed", []).append(f"{src} {repo} {key}")
-                    results.append(f"{src} {repo} {key}: skipped (dismissed #{num})")
-                    continue
-                elif reason == "completed":
-                    closed_at = _parse_ts(prior.get("closedAt"))
-                    last_seen = _parse_ts(c.get("lastSeen"))
-                    grace = SLOW_REGRESSION_GRACE if src == "planetscale" else timedelta(0)
-                    if last_seen and closed_at and last_seen > closed_at + grace:
-                        regression_of = num
-                    else:
-                        seen_markers.add(m)
-                        skipped.setdefault("already filed", []).append(f"{src} {repo} {key}")
-                        results.append(f"{src} {repo} {key}: skipped (already filed #{num})")
-                        continue
-                else:
-                    seen_markers.add(m)
-                    skipped.setdefault("dismissed", []).append(f"{src} {repo} {key}")
-                    results.append(f"{src} {repo} {key}: skipped (dismissed #{num})")
-                    continue
-
-        if per_repo.get(repo, 0) >= cfg["max_per_repo"]:
+        waiting = owed.get(repo, [])
+        if per_repo.get(repo, 0) + len([s for s in waiting if s != src]) >= cfg["max_per_repo"]:
+            capped[repo] = capped.get(repo, 0) + 1
             seen_markers.add(m)
             skipped.setdefault("cap", []).append(f"{src} {repo} {key}")
             results.append(f"{src} {repo} {key}: skipped (cap)")
             continue
+        # without the reservation this one would have been capped
+        slot = " (reserved slot)" if src in waiting and per_repo.get(repo, 0) + capped.get(repo, 0) >= cfg["max_per_repo"] else ""
 
         if dry:
             per_repo[repo] = per_repo.get(repo, 0) + 1
+            if src in waiting:
+                waiting.remove(src)
             seen_markers.add(m)
-            results.append(f"{src} {repo} {key}: would file: {_format_title(src, c['title'])} ({c['count']} in 24 h)")
+            results.append(f"{src} {repo} {key}: would file{slot}: {_format_title(src, c['title'])} ({c['count']} in 24 h)")
             continue
 
         body = candidate_body(c, cfg)  # detail fetch only for issues that will be filed
@@ -1005,9 +1027,11 @@ def run(source="all", dry=False, now=None):
                 ensured.add((repo, src))
             number = create_issue(repo, title, body, src)
             per_repo[repo] = per_repo.get(repo, 0) + 1
+            if src in waiting:
+                waiting.remove(src)
             seen_markers.add(m)
             filed.append({"repo": repo, "number": number, "source": src, "title": title})
-            results.append(f"{src} {repo} {key}: filed #{number}")
+            results.append(f"{src} {repo} {key}: filed #{number}{slot}")
         except Exception as e:
             err_line = str(e).splitlines()[0] if str(e) else type(e).__name__
             skipped[m] = f"error: {err_line}"
