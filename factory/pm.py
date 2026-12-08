@@ -583,7 +583,12 @@ def _n(n, one, many):
 
 def _clip(s, n):
     """s cut to at most n characters at a word boundary, with "..." when cut."""
-    return s if len(s) <= n else s[:n - 3].rsplit(" ", 1)[0].rstrip(" ,:;") + "..."
+    return s if len(s) <= n else s[:n - 3].rsplit(" ", 1)[0].rstrip(" ,:;.!?") + "..."
+
+
+def _sentences(*parts):
+    """The non-empty parts joined by a space, each ending in . ! ? (a "..." clip already does)."""
+    return " ".join(p if p[-1] in ".!?" else p + "." for p in (p.strip() for p in parts) if p)
 
 
 def _words(text):
@@ -880,8 +885,10 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         ids, other = _approvals(c)
         fails = [x for x in c["chips"] if x["state"] == "n" and (x["name"] != "Comms sent" or other)]
         if fails:
-            g = launches.setdefault(c["product"], {"name": c["name"], "rows": []})
-            g["rows"].append({"id": c["id"], "when": _day(_ts(c["at"])),
+            g = launches.setdefault(c["product"], {"name": c["name"], "rows": [], "first": {}})
+            for x in fails:  # each failing check keeps the date of the first release that fails it
+                g["first"][x["name"]] = min(g["first"].get(x["name"], _ts(c["at"])), _ts(c["at"]))
+            g["rows"].append({"id": c["id"], "when": _day(_ts(c["at"])), "at": store.iso(_ts(c["at"])),
                               "note": "; ".join(x["detail"] for x in fails)[:200]})
         for jid in ids:
             jobs.setdefault(jid, {"kind": "comms", "tab": "after", "launch": c["id"], "job": jid, "product": c["product"],
@@ -892,16 +899,23 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                                   "reco": "Open Factory > Release, then send or skip the email (2 min)."})
     out += list(jobs.values())
     for product, g in launches.items():
-        releases = sorted(g["rows"], key=lambda r: r["when"])
+        releases = sorted(g["rows"], key=lambda r: r["at"])  # by date: "10 Dec" sorts before "7 Dec" as text
         what = "; ".join(f"the {r['when']} release: {r['note']}" for r in releases)
         later = f" {_n(len(releases) - 1, 'later release has', 'later releases have')} not fixed it." if len(releases) > 1 else ""
+        first = g["first"]
+        when = _day(first.get("Errors since launch") or min(first.values()))
+        if list(first) == ["Comms sent"]:  # only a late email: nothing to roll back
+            title, why = f"{g['name']}: a release email has not gone out since {when}", "Customers have not heard about the release."
+            reco = "Open Factory > Release to see why the email waits; the release agent may be holding it on purpose (2 min)."
+        else:
+            title = f"{g['name']}: errors up since the {when} release" if "Errors since launch" in first else \
+                f"{g['name']}: {', '.join(first)} failing since the {when} release"
+            why = "A release that misbehaves costs customers until someone acts, and rolling back one release at a time did not fix it."
+            reco = "Find which release started it (the release manager can), before any rollback (5 min)."
         out.append({"kind": "launch", "tab": "after", "product": product, "launch": releases[0]["id"], "rows": releases,
-                    "title": f"{g['name']}: errors up since the {releases[0]['when']} release",
-                    "text": "; ".join(f"{r['when']}: {r['note']}" for r in releases)[:200],
+                    "title": title, "text": "; ".join(f"{r['when']}: {r['note']}" for r in releases)[:200],
                     "meta": f"{g['name']} · {_n(len(releases), 'release', 'releases')}",
-                    "what": f"{g['name']}'s checks fail: {what}.{later}",
-                    "why": "A release that misbehaves costs customers until someone acts, and rolling back one release at a time did not fix it.",
-                    "reco": "Find which release started it (the release manager can), before any rollback (5 min)."})
+                    "what": f"{g['name']}'s checks fail: {what}.{later}", "why": why, "reco": reco})
     if p := next((p for p in prio if p["moves"]), None):
         top = max(p["rows"], key=lambda r: (r["was"] - r["rank"], -r["rank"]))
         why = f"{top['why'][0].upper()}{top['why'][1:]}."
@@ -5404,6 +5418,16 @@ def run_memo(now=None):
     return item, acts
 
 
+def _memo_step(d):
+    """One memo step, about 400 characters: "<title>. <what> Next: <reco>"; only `what` is clipped, the title is
+    left out when `what` already starts with it."""
+    title, what, reco = (store.strip_links(d[k]) for k in ("title", "what", "reco"))
+    if what.startswith(title.removesuffix("...")):
+        title = ""
+    room = 400 - len(_sentences(title)) - len(f" Next: {reco}") - 2  # 2: the space after the title and a final period
+    return f"{_sentences(title, _clip(what, max(80, room)))} Next: {reco}"
+
+
 def _file_memo(now):
     """run_memo's work: (item, acts, the gates the run found). The page's snapshot is what the run leaves
     behind: after acting, the payload is computed once more (every GitHub read and probe is cached by the
@@ -5440,7 +5464,8 @@ def _file_memo(now):
         return None, acts, dec
     warn = " ".join(([f"Could not read: {', '.join(failed)}. The memo may be incomplete."] if failed else [])
                     + [f"being fixed: {t} (agent sent {store.iso(at)[:10]})." for t, at in sorted(fixing.items()) if t in named]) or None
-    gates, tail = [store.strip_links(f"{d['title']}: {d['text']}")[:200] for d in dec], [store.strip_links(warn)] if warn else []
+    gates = [_memo_step(d) for d in dec]
+    tail = [store.strip_links(warn)] if warn else []
     steps = ["Open Factory > Product manager > Today (1 min)", *gates, *tail]
     if len(steps) > 5:  # the item stays 5 steps: first without the open line, then with the rest counted
         keep = 4 - len(tail)

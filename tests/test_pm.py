@@ -712,7 +712,7 @@ class Phase2(Base):
         self.assertEqual(len(steps), 4)
         memo_dec = pm.overview(self.T)["decisions"]
         self.assertEqual([d["kind"] for d in memo_dec], ["reorder", "sweep", "signal"])
-        self.assertEqual(steps[1:], [f"{i}. {d['title']}: {d['text']}" for i, d in enumerate(memo_dec, 2)])
+        self.assertEqual(steps[1:], [f"{i}. {pm._memo_step(d)}" for i, d in enumerate(memo_dec, 2)])
         self.assertEqual(item["title"], "3 decisions: Reorder Now for Acme: move Lock withdrawals until... to #1")
         run_log = store.read("pm.json", None)["runs"]
         self.assertEqual(run_log[-1]["filed"], item["id"])
@@ -1019,7 +1019,7 @@ class Phase3(Base):
         self.assertEqual(d["text"], f"{pm._day(self.T - timedelta(days=2))}: sentry: 40 > 11 (baseline 3)")
         self.assertEqual(o["stats"]["launched"], 1)
         item = pm.memo(self.T)
-        self.assertEqual(item["context"].splitlines()[1], f"2. {d['title']}: {d['text']}")
+        self.assertEqual(item["context"].splitlines()[1], f"2. {d['title']}. {d['what']} Next: {d['reco']}")
         self.assertTrue(item["why"].endswith("The PM did 2 things alone: see Today."), item["why"])
         self.assertEqual(store.read("pm.json", None)["runs"][-1]["checked"]["launches"], 1)  # the day-1 check ran
         pm.verdict("acme:41", "iterate", self.T)
@@ -1851,11 +1851,35 @@ class Phase4(Base):
         self.digest(self.run_entry(1, "Withdrawals locked (9 tickets)"), enabled=True, project="fine")
         r = pm.overview(self.T)
         self.assertTrue(r["decisions"])
-        r["decisions"][0]["text"] = "See [this](https://evil.example/y)"
+        r["decisions"][0]["what"] = "See [this](https://evil.example/y)"
         with mock.patch.object(pm, "overview", return_value=r):
             item = pm.memo(self.T)
         self.assertIn("See this [url]", item["context"])
         self.assertNotIn("evil.example", item["context"])
+
+    def test_memo_steps_say_what_and_next_and_never_cut_a_word(self):
+        self.project("fine")
+        self.digest(self.run_entry(1, "Withdrawals locked (9 tickets)"), enabled=True, project="fine")
+        r = pm.overview(self.T)
+        d = r["decisions"][0]
+        d["what"] = " ".join(f"w{i:03d}x" for i in range(120))  # no word is a prefix of another
+        with mock.patch.object(pm, "overview", return_value=r):
+            item = pm.memo(self.T)
+        step = item["context"].splitlines()[1]
+        self.assertTrue(step.startswith(f"2. {d['title']}. w000x w001x "), step)
+        self.assertTrue(step.endswith(f"... Next: {d['reco']}"), step)  # only `what` is cut, the reco stays whole
+        self.assertLessEqual(len(step), 403)
+        cut = step.removesuffix(f"... Next: {d['reco']}")
+        self.assertIn(cut.rsplit(" ", 1)[1], d["what"].split())  # the last word is whole
+
+    def test_memo_step_says_the_title_once_and_never_doubles_a_period(self):
+        d = {"title": "Close 3 finished projects", "what": "Close 3 finished projects: a, b, c.", "reco": "Close them (2 min)."}
+        self.assertEqual(pm._memo_step(d), "Close 3 finished projects: a, b, c. Next: Close them (2 min).")
+        d = {"title": "A very long chore title...", "what": "it spent 3 runs", "reco": "Snooze it."}
+        self.assertEqual(pm._memo_step(d), "A very long chore title... it spent 3 runs. Next: Snooze it.")
+        d = {"title": "Is it live?", "what": "Nobody knows!", "reco": "Check."}
+        self.assertEqual(pm._memo_step(d), "Is it live? Nobody knows! Next: Check.")
+        self.assertEqual(pm._clip("abc def. ghi jkl mno", 12), "abc def...")
 
     def test_two_unsticks_at_once_file_one_item(self):
         import threading
@@ -3580,6 +3604,34 @@ class Auto(Base):
         sw = {"counts": dict.fromkeys(pm.GROUPS, 0), "findings": [], "unreleased": []}
         return pm.decisions(sw, {"signals": list(signals)}, [], cards, errors, handled)
 
+    def test_a_launch_failing_only_on_a_late_email_is_not_titled_errors_up(self):
+        d, = self.decs(cards=[dict(self.card(day=3, chips=("n", "y", "y")), product="acme")])
+        when = pm._day(self.T - timedelta(days=3))
+        self.assertEqual((d["kind"], d["key"]), ("launch", "launch:acme"))
+        self.assertEqual(d["title"], f"Acme: a release email has not gone out since {when}")
+        self.assertNotIn("rollback", d["why"] + d["reco"])
+
+    def test_a_launch_with_an_error_chip_still_says_errors_up(self):
+        d, = self.decs(cards=[dict(self.card(day=3, chips=("n", "n", "y")), product="acme")])
+        self.assertEqual(d["title"], f"Acme: errors up since the {pm._day(self.T - timedelta(days=3))} release")
+        d, = self.decs(cards=[dict(self.card(day=3, chips=("y", "y", "n")), product="acme")])
+        self.assertEqual(d["title"], f"Acme: Support tickets failing since the {pm._day(self.T - timedelta(days=3))} release")
+
+    def test_a_launch_title_dates_the_first_release_failing_the_named_check(self):
+        old = dict(self.card(lid="acme:aaa", day=6, chips=("n", "y", "y")), product="acme")  # a late email only; "sent" counts as another late job
+        new = dict(self.card(lid="acme:bbb", day=3, chips=("y", "n", "y")), product="acme")
+        d, = self.decs(cards=[new, old])
+        self.assertEqual(d["title"], f"Acme: errors up since the {pm._day(self.T - timedelta(days=3))} release")
+        d, = self.decs(cards=[old, dict(new, chips=[dict(x, state="n" if x["name"] == "Support tickets" else "y") for x in new["chips"]])])
+        self.assertEqual(d["title"], f"Acme: Comms sent, Support tickets failing since the {pm._day(self.T - timedelta(days=6))} release")
+
+    def test_a_launch_lists_its_releases_oldest_first_by_date_not_by_day_text(self):
+        days = tuple(range(31, 0, -3))  # 31 days always hold a "1x Mon" older than a "x Mon": text order breaks
+        cards = [dict(self.card(lid=f"acme:{n}", day=n, chips=("y", "n", "y")), product="acme") for n in reversed(days)]
+        d, = self.decs(cards=cards)
+        self.assertEqual([x["id"] for x in d["rows"]], [f"acme:{n}" for n in days])
+        self.assertEqual(d["launch"], "acme:31")
+
     def test_comms_waiting_for_approval_is_one_gate_per_job_and_never_a_launch(self):
         self.release([self.ship(3, [41], "aaa"), self.ship(4, [42], "bbb")], checks=[self.ERRORS])
         job = {"id": "f-acme-41", "product": "acme", "kind": "feature", "prs": [{"n": 41}, {"n": 42}], "status": "needs-approval"}
@@ -3676,8 +3728,8 @@ class Auto(Base):
         item = pm.memo(self.T)
         steps = item["context"].splitlines()
         # the late project is the only gate; the 2 closes and the roadmap send are no step of their own
-        self.assertEqual(steps, ["1. Open Factory > Product manager > Today (1 min)",
-                                  "2. 1 project is past the due date: Acme 1"])
+        self.assertEqual(len(steps), 2)
+        self.assertTrue(steps[1].startswith("2. 1 project is past the due date. ") and " Next: " in steps[1], steps[1])
         self.assertTrue(item["why"].endswith("The PM did 3 things alone: see Today."), item["why"])
         self.assertEqual(item["title"], "1 project is past the due date")
         self.assertEqual(self.last_run()["filed"], item["id"])
