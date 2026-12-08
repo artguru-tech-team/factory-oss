@@ -291,6 +291,19 @@ class Close(Base):
         self.assertEqual(self.lane(), "later")
         self.assertNotIn("closedRows", store.find_project("a"))
 
+    def test_reopening_falls_back_to_next_when_the_old_lane_refuses_the_row(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        real = roadmap.move
+        def full_now(rid, lane, **kw):
+            if lane == "now":
+                raise roadmap.RoadmapError("Now is full", code="now_full")
+            return real(rid, lane, **kw)
+        with mock.patch.object(roadmap, "move", side_effect=full_now):
+            pm.reopen("a")
+        self.assertEqual(self.lane(), "next")
+
     def test_reopening_leaves_a_row_marked_done_by_hand_after_an_unfinished_close(self):
         self.project("a", [phase("A", 1, 4)])
         self.roadmap_row("a")

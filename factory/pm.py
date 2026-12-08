@@ -359,8 +359,9 @@ def close(pid, note="", now=None, by="pm"):
             if moved := {rid: lane for rid, lane in rows.items() if _move_row(rid, "done")}:
                 with store.lock():
                     p = store.find_project(pid)
-                    p["closedRows"] = moved
-                    store.save_project(p)
+                    if p.get("closedAt"):  # a reopen raced the moves: it is open again, nothing to record
+                        p["closedRows"] = moved
+                        store.save_project(p)
     return p
 
 
