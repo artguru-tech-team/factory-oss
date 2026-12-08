@@ -3374,6 +3374,11 @@ def implement_retry(a):
     return implement.retry(a.id)
 
 
+def implement_file(a):
+    from . import implement
+    return implement.file(a.id, a.dry_run)
+
+
 def implement_show(a):
     from . import implement
     return implement.show(a.id)
@@ -4493,6 +4498,9 @@ def parser():
     p.add_argument("--file", required=True, help="path to the decomposition JSON file")
     p = cmd(g, "retry", implement_retry, "relaunch the decompose agent after a failed decomposition", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
+    p = cmd(g, "file", implement_file, "file one issue per ticket and create the integration branch", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("--dry-run", action="store_true", help="print each gh call and change nothing")
     p = cmd(g, "show", implement_show, "show one implementation record")
     p.add_argument("id", help="implementation id (i<n>)")
     cmd(g, "list", implement_list, "list implementation records")
