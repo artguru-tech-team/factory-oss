@@ -5,11 +5,13 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import cli, implement  # noqa: E402
+from factory import cli, config, feature, implement, runner  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
+from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
 BODY = "## What\nAdd the acme widget.\n\n## Done when\n- `acme check` prints ok.\n"
 # Dependencies that give 4 waves: [1, 2], [3, 4], [5, 6, 7], [8].
@@ -100,6 +102,107 @@ class ImplementTest(unittest.TestCase):
         self.assertEqual(implement.waves([]), [])
         # a ticket waits for its latest dependency, not its earliest: [1] is wave 1, [3] wave 2, so 4 is wave 3
         self.assertEqual(implement.waves([ticket(1), ticket(2), ticket(3, [2]), ticket(4, [1, 3])]), [[1, 2], [3], [4]])
+
+
+class RecordTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name,
+                                           "FACTORY_T3_DB": os.path.join(self.tmp.name, "no-t3.sqlite")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.runs = FakeRunnerState()
+        backends = mock.patch.dict(runner.BACKENDS, {"fake": make_fake_runner(self.runs)})
+        backends.start()
+        self.addCleanup(backends.stop)
+        config.set_value("runner.backend", "fake")
+        self.gh = mock.patch.object(feature, "_gh", return_value='{"number": 5}')
+        self.gh_mock = self.gh.start()
+        self.addCleanup(self.gh.stop)
+        self.assertEqual(cli_run("product", "set", "app", "--name", "App", "--repo", "o/r")[0], 0)
+        self.assertEqual(cli_run("project", "add", "p", "--product", "app", "--kind", "build", "--name", "P")[0], 0)
+
+    def write(self, name, data):
+        path = os.path.join(self.tmp.name, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(data))
+        return path
+
+    def show(self, iid):
+        code, out, err = cli_run("--json", "implement", "show", iid)
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def start(self):
+        code, out, err = cli_run("implement", "start", "o/r#5", "--project", "p")
+        self.assertEqual((code, err), (0, ""))
+        return out.strip()
+
+    def test_start_launches_decompose_agent(self):
+        self.assertEqual(self.start(), "i1")
+        self.gh_mock.assert_called_once_with("issue", "view", "5", "-R", "o/r", "--json", "number")
+        rec = self.show("i1")
+        self.assertEqual((rec["repo"], rec["spec"], rec["project"], rec["stage"], rec["tickets"], rec["error"]),
+                         ("o/r", 5, "p", "decompose", [], None))
+        [run] = self.runs.launched
+        self.assertEqual(run["title"], "implement i1: decompose")
+        self.assertIn("gh issue view 5 -R o/r", run["brief"])
+        self.assertIn("factory implement decompose-record i1 --file <path>", run["brief"])
+        self.assertIn("launched decompose agent (fake-run-1)", rec["events"][-1]["event"])
+        self.assertEqual(self.start(), "i2")
+        # a missing spec issue writes nothing and launches nothing
+        self.gh_mock.side_effect = FactoryError("gh issue view failed: not found")
+        code, out, err = cli_run("implement", "start", "o/r#9", "--project", "p")
+        self.assertEqual((code, out, err), (1, "", "factory: error: gh issue view failed: not found\n"))
+        self.assertEqual(len(self.runs.launched), 2)
+        self.assertEqual([r["id"] for r in implement.list_records()[0]], ["i1", "i2"])
+
+    def test_record_valid_stores_tickets_waiting(self):
+        self.start()
+        code, out, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
+        self.assertEqual((code, out, err), (0, "ok: i1 decomposed, 8 tickets in 4 waves\n", ""))
+        rec = self.show("i1")
+        self.assertEqual(rec["stage"], "decomposed")
+        self.assertEqual(len(rec["tickets"]), 8)
+        self.assertEqual({t["status"] for t in rec["tickets"]}, {"waiting"})
+        self.assertEqual(rec["tickets"][2], {**ticket(3, [1]), "status": "waiting", "issue": None, "run_id": None,
+                                             "patch": None, "conflicts": []})
+        # a decomposed record takes no second decomposition
+        code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is decomposed, not decompose\n"))
+
+    def test_record_invalid_marks_failed_and_keeps_error(self):
+        self.start()
+        code, out, err = cli_run("implement", "decompose-record", "i1", "--file",
+                                 self.write("bad.json", decompose([[]] * 13)))
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "factory: error: decompose: 13 tickets, the most is 12\n")
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec["error"], rec["tickets"]),
+                         ("decompose-failed", "decompose: 13 tickets, the most is 12", []))
+        # the agent fixes its file and records again
+        code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.show("i1")["stage"], self.show("i1")["error"]), ("decomposed", None))
+
+    def test_retry_relaunches_only_after_failure(self):
+        self.start()
+        code, _, err = cli_run("implement", "retry", "i1")
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is decompose, retry needs decompose-failed\n"))
+        self.assertEqual(len(self.runs.launched), 1)
+        cli_run("implement", "decompose-record", "i1", "--file", self.write("bad.json", {"spec": "x"}))
+        self.assertEqual(self.show("i1")["stage"], "decompose-failed")
+        code, out, err = cli_run("implement", "retry", "i1")
+        self.assertEqual((code, out, err), (0, "ok: i1 retried\n", ""))
+        self.assertEqual(len(self.runs.launched), 2)
+        self.assertIn("Note: a previous attempt failed: tickets: missing required field", self.runs.launched[1]["brief"])
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec["error"]), ("decompose", None))
+        code, _, _ = cli_run("implement", "retry", "i1")  # not failed any more
+        self.assertEqual(code, 1)
+        code, _, err = cli_run("implement", "retry", "i9")
+        self.assertEqual((code, err), (1, "factory: error: no implementation 'i9'\n"))
 
 
 if __name__ == "__main__":

@@ -3359,6 +3359,31 @@ def implement_check(a):
     return obj, "\n".join([f"ok: {n} tickets in {len(ws)} waves"] + [f"warning: {w}" for w in warnings])
 
 
+def implement_start(a):
+    from . import implement
+    return implement.start(a.target, a.project)
+
+
+def implement_decompose_record(a):
+    from . import implement
+    return implement.decompose_record(a.id, a.file)
+
+
+def implement_retry(a):
+    from . import implement
+    return implement.retry(a.id)
+
+
+def implement_show(a):
+    from . import implement
+    return implement.show(a.id)
+
+
+def implement_list(a):
+    from . import implement
+    return implement.list_records()
+
+
 # ---------- review ----------
 
 def review_record(a):
@@ -4457,9 +4482,20 @@ def parser():
     p.add_argument("--project", help="project ID for sample trace (default: fac-metrics)")
     p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
 
-    g = group("implement", "implement-spec pipeline: check a spec's ticket decomposition")
+    g = group("implement", "implement-spec pipeline: decompose a spec issue into tickets and track them")
     p = cmd(g, "check", implement_check, "validate a decomposition JSON file and print its build waves")
     p.add_argument("file", help="path to the decomposition JSON file")
+    p = cmd(g, "start", implement_start, "check the spec issue, write the record and launch the decompose agent", write=True)
+    p.add_argument("target", help="OWNER/REPO#SPEC: the spec issue")
+    p.add_argument("--project", required=True, help="factory project id")
+    p = cmd(g, "decompose-record", implement_decompose_record, "store the decompose agent's JSON on the record", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("--file", required=True, help="path to the decomposition JSON file")
+    p = cmd(g, "retry", implement_retry, "relaunch the decompose agent after a failed decomposition", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p = cmd(g, "show", implement_show, "show one implementation record")
+    p.add_argument("id", help="implementation id (i<n>)")
+    cmd(g, "list", implement_list, "list implementation records")
 
     from . import review as review_mod
     g = group("review", "PR review verdicts and risk routing")
