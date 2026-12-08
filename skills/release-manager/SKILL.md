@@ -316,10 +316,11 @@ steps 1 to 3 do not apply.
 - **Rollback (exit 3 only):**
   1. Take the previous SHA from `lastStarted.note` (`prev=<sha>`). Empty: stop and post an urgent ask
      "Factory rollback aborted: prev SHA missing".
-  2. If `<prev-sha>` has no `factory/dispatch.py`, first run `~/factory-live/bin/factory dispatch back <job>`
-     for each job `factory dispatch list` shows moved (its older code takes no job lock). If a `back`
-     fails, go on and name the job in the urgent ask: its trigger.dev schedule stays, but with the route
-     stopped its runs fail and alert, and the job never runs twice.
+  2. First run `~/factory-live/bin/factory dispatch back <job>` for each job `factory dispatch list` shows
+     moved, whatever `<prev-sha>` is: after a rollback every job runs from cron, so an older route (no job
+     lock, an older allowlist, a watchdog line still `#off`) cannot leave a job running twice or nowhere.
+     Name in the urgent ask each job whose `back` printed a warning (its trigger.dev schedule is still
+     there) or failed (it is still moved).
      Then `git -C ~/factory-live checkout -q --detach <prev-sha>`, and only then stop the process on port
      3048 (stopped earlier, its watchdog could start the new code again). Build, stop the server, run the watchdog,
      then `~/factory-live/bin/factory cron sync` when that SHA has it (it puts back that SHA's cron

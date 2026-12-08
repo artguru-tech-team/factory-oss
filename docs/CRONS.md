@@ -8,7 +8,7 @@ systemd user timers.
 
 ## What the audit found
 
-- **31 factory lines**: 28 installed (25 timed jobs and the 3 `@reboot` watchdogs) plus the 3
+- **32 factory lines**: 29 installed (26 timed jobs and the 3 `@reboot` watchdogs) plus the 3
   support lines, which are `#off` until the owner says go. The dispatch route added two more
   `#off` lines on 2026-12-05 (its watchdog and boot line). Every installed line runs through
   `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
@@ -155,9 +155,11 @@ line back with `cron sync`, and deletes the schedule. The first two work while t
 unreachable. A line someone commented out by hand in the installed crontab stays paused: the
 command prints it, and `move` refuses a job paused that way.
 
-Before rolling a release back to a version without this route, run `factory dispatch back` for every
-moved job, check out the older version, then stop the process on port 3048. The older `cron sync` puts every cron line back and the
-older `job run` takes no lock, so a job could otherwise run twice at once.
+Before rolling a release back, run `factory dispatch back` for every moved job, whatever the older
+version is, check out the older version, then stop the process on port 3048. An older route may lack
+a job in its allowlist, or its watchdog line may still be `#off`. A version without the route is
+worse: its `cron sync` puts every cron line back and its `job run` takes no lock, so a job could
+otherwise run twice at once.
 
 ### While jobs are moved
 
