@@ -292,10 +292,9 @@ class ReviewTrustTest(unittest.TestCase):
             self.assertIn("Edit(/${{ env.REVIEW_JSON }})", args)
             allowed = re.search(r'--allowedTools "([^"]*)"', args).group(1).split(",")
             self.assertEqual(allowed, ["Read", "Grep", "Glob", "Edit(/${{ env.REVIEW_JSON }})"])
-            # Denied outright: the CLI runs read-only shell commands (ls) unasked even in default mode.
+            # No shell (git diff/log accept --output, and a written .git/config runs programs). Denied outright:
+            # the CLI runs read-only shell commands (ls) unasked even in default mode.
             self.assertIn('--disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**)"', args)
-            # No shell: git diff/log accept --output, and a written .git/config runs programs.
-            self.assertNotIn("Bash", args)
 
         run_scripts = [s["run"] for s in steps if "run" in s]
         self.assertGreater(len(run_scripts), 0)
