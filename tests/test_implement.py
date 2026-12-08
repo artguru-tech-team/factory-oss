@@ -488,7 +488,7 @@ class RecordTest(unittest.TestCase):
         self.filed()
         patch, res = self.write("t1.patch", "diff"), self.write("RESULT.md", "ok")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
-        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building or conflict\n"))
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building, conflict or invalid\n"))
         self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
         missing = os.path.join(self.tmp.name, "none.patch")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
@@ -501,7 +501,7 @@ class RecordTest(unittest.TestCase):
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
-        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building or conflict\n"))
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building, conflict or invalid\n"))
         os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), json.dumps("diff"))
@@ -595,7 +595,7 @@ class RecordTest(unittest.TestCase):
         url.start()
         self.addCleanup(url.stop)
         self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t1, t2\n")
-        self.clone = os.path.join(self.tmp.name, "work", "i1", "repo")
+        self.clone = os.path.join(self.tmp.name, "merge", "i1")
         self.builds = 0
 
     def patch_for(self, edits, at=None):
@@ -723,6 +723,81 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(self.statuses()[:2], ["merged", "merged"])
         with open(os.path.join(self.clone, "app.txt"), encoding="utf-8") as f:
             self.assertEqual(f.read(), "one\nTWO by t1, then t2\nthree\n")
+
+    def test_merge_ignores_config_planted_in_the_clone(self):
+        """An agent that writes the merge clone's .git/config runs no code and redirects no push."""
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        evil = os.path.join(self.tmp.name, "evil.git")
+        subprocess.run(["git", "init", "-q", "--bare", evil], check=True)
+        marker = os.path.join(self.tmp.name, "PWNED")
+        cfg = os.path.join(self.clone, ".git", "config")
+        for key, value in (("core.fsmonitor", f"touch {marker}; false"), ("remote.origin.pushurl", evil)):
+            subprocess.run(["git", "config", "--file", cfg, key, value], check=True)
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assertTrue(self.merge(2).startswith("t2 merged at "))
+        self.assertFalse(os.path.exists(marker))
+        self.assertEqual(self.git(evil, "for-each-ref"), "")
+        self.assertEqual(self.git(self.remote, "log", "--format=%s", "factory/impl/i1").splitlines(),
+                         ["t2: Ticket 2 (#102)", "t1: Ticket 1 (#101)", "base"])
+        self.assertNotIn("fsmonitor", open(cfg, encoding="utf-8").read())  # the clone was made again
+        for planted in ("include", "attributes"):
+            if planted == "include":
+                subprocess.run(["git", "config", "--file", cfg, "include.path", "/elsewhere"], check=True)
+            else:
+                with open(os.path.join(self.clone, ".git", "info", "attributes"), "w", encoding="utf-8") as f:
+                    f.write("* filter=x\n")
+            self.assertFalse(implement._clone_ok(self.clone), planted)
+            implement._clean_clone(implement._read("i1"))
+            self.assertTrue(implement._clone_ok(self.clone), planted)
+
+    def test_merge_empty_patch_is_invalid_and_advance_goes_on(self):
+        self.merge_setup()
+        empty = os.path.join(self.tmp.name, "empty.patch")
+        open(empty, "w", encoding="utf-8").close()
+        self.deliver(1, empty)
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t1 invalid patch (git apply failed: error: No valid patches in input", out)
+        self.assertIn("t2 merged at ", out)  # t1 does not hold back the next built ticket
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual((t1["status"], len(t1["invalid"]), len(self.runs.sent)), ("invalid", 1, 1))
+        self.assertIn("No valid patches in input", t1["invalid"][0]["reason"])
+        self.assertIn("factory implement result i1 1 --patch ", self.runs.sent[0]["text"])
+        self.assertEqual(self.phase()[0]["blocked"], 1)
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(len(self.runs.sent), 1)  # one message per invalid patch
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))  # result accepts an invalid ticket's new patch
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+
+    def test_merge_patch_already_on_the_branch_is_invalid(self):
+        self.merge_setup()
+        patch = self.patch_for({"a.txt": "a\n"})
+        self.deliver(1, patch)
+        self.merge(1)
+        self.deliver(2, patch)
+        self.assertEqual(self.merge(2), "t2 invalid patch (the branch already has every change of the patch): "
+                                        "sent back to its builder")
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+        self.deliver(2, patch)  # the same patch again: the owner gets it
+        self.assertRegex(self.merge(2), r"^t2 invalid patch \(.*\) again: ask a[0-9]+ filed$")
+
+    def test_merge_rerun_after_push_skips_only_the_factory_commit(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual(t1["merged_sha"], self.git(self.remote, "rev-parse", "factory/impl/i1"))
+        # A commit by someone else with t2's subject is not taken for t2's own pushed commit.
+        work = os.path.join(self.tmp.name, "other")
+        subprocess.run(["git", "clone", "-q", "-b", "factory/impl/i1", self.remote, work], check=True)
+        self.git(work, "commit", "-q", "--allow-empty", "-m", "t2: Ticket 2 (#102)")
+        self.git(work, "push", "-q", "origin", "HEAD:factory/impl/i1")
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assertTrue(self.merge(2).startswith("t2 merged at "))
+        self.assertEqual(len(self.subjects()), 4)
 
 
 if __name__ == "__main__":
