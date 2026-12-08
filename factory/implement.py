@@ -336,11 +336,17 @@ def sync_plan(rec):
     name, n = f"Tickets {rec['id']}", len(rec["tickets"])
     with store.lock():
         p = store.project_of_kind(rec["project"], "build")
-        if not any(ph["name"] == name for ph in p["phases"]):
+        ph = next((ph for ph in p["phases"] if ph["name"] == name), None)
+        if ph is None:
             today = datetime.now(timezone.utc).date()
             p["phases"].append({"name": name, "merged": 0, "inPR": 0, "blocked": 0, "total": n,
                                 "start": today.isoformat(), "due": (today + timedelta(days=2)).isoformat()})
             p["phases"].sort(key=lambda x: (x["start"], x["due"]))
+            store.snapshot(p)
+            store.save_project(p)
+        elif ph["total"] != n:  # the ticket list changed (a sync before decompose, a retry): start and due stay
+            ph["total"] = n
+            ph["merged"], ph["inPR"], ph["blocked"] = 0, 0, 0
             store.snapshot(p)
             store.save_project(p)
     statuses = [t["status"] for t in rec["tickets"]]

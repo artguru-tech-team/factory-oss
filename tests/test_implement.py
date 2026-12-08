@@ -399,7 +399,17 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(after, before)
         self.assertEqual(sum(ph["name"] == "Tickets i1" for ph in after["phases"]), 1)
 
-
+    def test_plan_sync_before_decompose_then_after_updates_total(self):
+        self.start()
+        code, out, _ = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out), (0, "ok: p phase Tickets i1: 0 merged, 0 in PR, 0 blocked of 0\n"))
+        start = self.phase()[0]["start"]
+        self.assertEqual(cli_run("implement", "decompose-record", "i1", "--file",
+                                 self.write("good.json", decompose()))[0], 0)
+        self.set_statuses("merged", "merged")
+        code, out, err = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out, err), (0, "ok: p phase Tickets i1: 2 merged, 0 in PR, 0 blocked of 8\n", ""))
+        self.assertEqual(self.phase()[0]["start"], start)
 
 
 if __name__ == "__main__":
