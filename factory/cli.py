@@ -57,11 +57,7 @@ def text(s, what):
     return s
 
 
-def project_of_kind(pid, kind):
-    p = store.find_project(pid)
-    if p["kind"] != kind:
-        raise FactoryError(f"project {pid!r} is a {p['kind']} project, not {kind}")
-    return p
+project_of_kind = store.project_of_kind
 
 
 # ---------- products ----------
@@ -559,11 +555,7 @@ def pm_fit_ask(a):
 
 # ---------- build plans ----------
 
-def phase_of(p, name):
-    for ph in p["phases"]:
-        if ph["name"] == name:
-            return ph
-    raise FactoryError(f"no phase {name!r} in {p['id']} (phases: {', '.join(x['name'] for x in p['phases']) or 'none'})")
+phase_of = store.phase_of
 
 
 def phase_name(s):
@@ -669,21 +661,7 @@ def plan_remove(a):
 
 
 def plan_units(a):
-    with lock():
-        p = project_of_kind(a.project, "build")
-        ph = phase_of(p, a.phase)
-        if ph.get("prs") and (a.merged is not None or a.in_pr is not None):
-            raise FactoryError(f"counts of {a.phase} come from its PRs ({', '.join(k for k, _ in ph['prs'])}): the build sets them; "
-                               f"only --blocked is set by hand (unlink with factory plan phase ... --pr '')")
-        new = {k: count(v) if v is not None else ph[k] for k, v in (("merged", a.merged), ("inPR", a.in_pr), ("blocked", a.blocked))}
-        if ph.get("prs") and sum(u for _, u in ph["prs"]) + ph.get("handMerged", 0) + new["blocked"] > ph["total"]:
-            raise FactoryError(f"blocked {new['blocked']} + the units its PRs carry ({sum(u for _, u in ph['prs'])})"
-                               f" + kept merged ({ph.get('handMerged', 0)}) is more than the phase total {ph['total']}")
-        if not ph.get("prs") and sum(new.values()) > ph["total"]:
-            raise FactoryError(f"merged + in PR + blocked = {sum(new.values())} is more than the phase total {ph['total']}")
-        ph.update(new)
-        snapshot(p)
-        store.save_project(p)
+    ph = store.set_units(a.project, a.phase, *(None if v is None else count(v) for v in (a.merged, a.in_pr, a.blocked)))
     return ph, f"ok: {a.project} {a.phase}: {ph['merged']} merged, {ph['inPR']} in PR, {ph['blocked']} blocked of {ph['total']}"
 
 
@@ -3379,6 +3357,11 @@ def implement_file(a):
     return implement.file(a.id, a.dry_run)
 
 
+def implement_plan_sync(a):
+    from . import implement
+    return implement.plan_sync(a.id)
+
+
 def implement_show(a):
     from . import implement
     return implement.show(a.id)
@@ -4501,6 +4484,8 @@ def parser():
     p = cmd(g, "file", implement_file, "file one issue per ticket and create the integration branch", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("--dry-run", action="store_true", help="print each gh call and change nothing")
+    p = cmd(g, "plan-sync", implement_plan_sync, "count the tickets as units of a phase of the build project", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
     p = cmd(g, "show", implement_show, "show one implementation record")
     p.add_argument("id", help="implementation id (i<n>)")
     cmd(g, "list", implement_list, "list implementation records")
