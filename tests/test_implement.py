@@ -1,7 +1,9 @@
 import contextlib
+import inspect
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -486,7 +488,7 @@ class RecordTest(unittest.TestCase):
         self.filed()
         patch, res = self.write("t1.patch", "diff"), self.write("RESULT.md", "ok")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
-        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building\n"))
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building or conflict\n"))
         self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
         missing = os.path.join(self.tmp.name, "none.patch")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
@@ -499,7 +501,7 @@ class RecordTest(unittest.TestCase):
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
-        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building\n"))
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building or conflict\n"))
         os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), json.dumps("diff"))
@@ -541,13 +543,186 @@ class RecordTest(unittest.TestCase):
                 f.write(name)
         code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1])
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
+        # A retried builder after a conflict hands back the factory's own copies: no copy onto itself.
+        self.set_statuses("conflict")
+        t1 = self.show("i1")["tickets"][0]
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", t1["patch"], "--result", t1["result"])
+        self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
+        with open(t1["patch"], encoding="utf-8") as f:
+            self.assertEqual(f.read(), "ticket.patch")
+
+    def test_advance_does_not_repeat_the_same_blocked_event(self):
+        self.filed()
+        levels.set_level("send-agent", "ask", project="p", by="owner")
+        cli_run("implement", "advance", "i1")
+        n = len(self.show("i1")["events"])
+        cli_run("implement", "advance", "i1")  # a cron rerun, same asks still open
+        self.assertEqual(len(self.show("i1")["events"]), n)
 
     def test_every_launch_goes_through_the_gate(self):
-        # A new launch path must use _gated_launch, so the owner's send-agent level always applies.
+        # A new launch or message path must use _gated_launch or _gated_send, so the send-agent level always applies.
         with open(implement.__file__, encoding="utf-8") as f:
             src = f.read()
         self.assertEqual(src.count("feature._launch("), 1)
-        self.assertEqual(src.count("runner.get("), 0)
+        self.assertIn("feature._launch(", inspect.getsource(implement._gated_launch))
+        self.assertEqual(src.count("runner.get("), 1)
+        self.assertIn("runner.get(", inspect.getsource(implement._gated_send))
+        self.assertEqual(src.count(".send("), 1)
+
+    # ---------- merge ----------
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def merge_setup(self):
+        """i1 filed with t1 and t2 building, origin a local bare repo with main and factory/impl/i1 at one commit."""
+        self.filed()
+        self.remote = os.path.join(self.tmp.name, "remote.git")
+        seed = os.path.join(self.tmp.name, "seed")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", seed], check=True)
+        with open(os.path.join(seed, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("one\ntwo\nthree\n")
+        self.git(seed, "add", "app.txt")
+        self.git(seed, "commit", "-q", "-m", "base")
+        self.git(seed, "push", "-q", self.remote, "main", "main:refs/heads/factory/impl/i1")
+        self.base = self.git(seed, "rev-parse", "HEAD")
+        rec = implement._read("i1")
+        rec["branch_sha"] = self.base
+        feature._write_feature(rec, implement._rel)
+        url = mock.patch.object(implement, "CLONE_URL", self.remote)
+        url.start()
+        self.addCleanup(url.stop)
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t1, t2\n")
+        self.clone = os.path.join(self.tmp.name, "work", "i1", "repo")
+        self.builds = 0
+
+    def patch_for(self, edits, at=None):
+        """A builder's format-patch: edits {path: text} on top of the integration branch (or the commit at)."""
+        self.builds += 1
+        work = os.path.join(self.tmp.name, f"builder{self.builds}")
+        subprocess.run(["git", "clone", "-q", "-b", "factory/impl/i1", self.remote, work], check=True)
+        if at:
+            self.git(work, "reset", "-q", "--hard", at)
+        for path, text in edits.items():
+            with open(os.path.join(work, path), "w", encoding="utf-8") as f:
+                f.write(text)
+        self.git(work, "add", "-A")
+        self.git(work, "commit", "-q", "-m", "work")
+        patch = os.path.join(self.tmp.name, f"builder{self.builds}.patch")
+        with open(patch, "w", encoding="utf-8") as f:
+            f.write(self.git(work, "format-patch", at or "origin/factory/impl/i1", "--stdout") + "\n")
+        return patch
+
+    def deliver(self, pos, patch):
+        res = os.path.join(self.tmp.name, "RESULT.md")
+        with open(res, "w", encoding="utf-8") as f:
+            f.write("proof")
+        code, out, err = cli_run("implement", "result", "i1", str(pos), "--patch", patch, "--result", res)
+        self.assertEqual((code, out, err), (0, f"ok: i1 t{pos} built\n", ""))
+
+    def merge(self, pos):
+        code, out, err = cli_run("implement", "merge", "i1", str(pos))
+        self.assertEqual((code, err), (0, ""))
+        return out.strip()
+
+    def subjects(self):
+        return self.git(self.clone, "log", "--format=%s", "factory/impl/i1").splitlines()
+
+    def conflicted(self):
+        """t1 and t2 both change line two from the same base: t1 merges, t2 conflicts."""
+        self.merge_setup()
+        p1 = self.patch_for({"app.txt": "one\nTWO by t1\nthree\n"})
+        p2 = self.patch_for({"app.txt": "one\ntwo by t2\nthree\n"})
+        self.deliver(1, p1)
+        self.deliver(2, p2)
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+        return self.merge(2)
+
+    def test_merge_applies_patch_and_commits(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assertTrue(self.merge(2).startswith("t2 merged at "))
+        self.assertEqual(self.subjects(), ["t2: Ticket 2 (#102)", "t1: Ticket 1 (#101)", "base"])
+        self.assertEqual(self.statuses()[:2], ["merged", "merged"])
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+        self.assertEqual(self.phase()[0]["merged"], 2)
+        code, _, err = cli_run("implement", "merge", "i1", "1")
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is merged, merge needs built\n"))
+
+    def test_merge_pushes_integration_branch_only(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        refs = dict(ln.split("\t") for ln in self.git(self.remote, "for-each-ref", "--format=%(refname)\t%(objectname)").splitlines())
+        self.assertEqual(refs, {"refs/heads/main": self.base,
+                                "refs/heads/factory/impl/i1": self.git(self.clone, "rev-parse", "HEAD")})
+        self.assertEqual(self.git(self.remote, "log", "--format=%s", "factory/impl/i1"), "t1: Ticket 1 (#101)\nbase")
+
+    def test_merge_closes_issue(self):
+        self.merge_setup()
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.merge(2)
+        closes = [c for c in self.calls if c[:2] == ("issue", "close")]
+        self.assertEqual(len(closes), 1)
+        self.assertEqual(closes[0][:5], ("issue", "close", "102", "-R", "o/r"))
+
+    def test_merge_conflict_marks_ticket_and_messages_builder(self):
+        out = self.conflicted()
+        self.assertEqual(out, "t2 conflict on app.txt: sent back to its builder")
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], [c["files"] for c in t2["conflicts"]]), ("conflict", [["app.txt"]]))
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+        tip = self.git(self.clone, "rev-parse", "HEAD")
+        self.assertEqual(len(self.runs.sent), 1)
+        sent = self.runs.sent[0]
+        self.assertEqual(sent["run_id"], t2["run_id"])
+        for text in ("app.txt", tip, "factory/impl/i1", "factory implement result i1 2 --patch "):
+            self.assertIn(text, sent["text"])
+        self.assertEqual(self.phase()[0]["blocked"], 1)
+
+    def test_merge_conflict_message_respects_send_agent_level(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"app.txt": "one\nTWO by t1\nthree\n"}))
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo by t2\nthree\n"}))
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        self.merge(1)
+        self.assertEqual(self.merge(2), "t2 conflict message not sent: send-agent is off for implement:i1:t2:conflict:1")
+        self.assertEqual((self.statuses()[1], self.runs.sent), ("conflict", []))
+        cli_run("implement", "advance", "i1")  # logs that t3 (ready now) is not launched either
+        n = len(self.show("i1")["events"])
+        cli_run("implement", "advance", "i1")  # still off: nothing new in the log
+        self.assertEqual(len(self.show("i1")["events"]), n)
+        levels.set_level("send-agent", "allowed", project="p", by="owner")
+        self.assertIn("t2 conflict on app.txt: sent back to its builder", cli_run("implement", "advance", "i1")[1])
+        self.assertEqual(len(self.runs.sent), 1)
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(len(self.runs.sent), 1)  # sent once
+
+    def test_merge_second_conflict_files_owner_ask(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))  # not rebased
+        out = self.merge(2)
+        self.assertRegex(out, r"^t2 conflict on app.txt again: ask a[0-9]+ filed$")
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], len(t2["conflicts"]), len(self.runs.sent)), ("conflict", 2, 1))
+        item = next(x for x in store.inbox()["items"] if x["id"] == t2["ask_id"])
+        self.assertEqual(item["title"], "Resolve the merge conflict of i1 t2: Ticket 2")
+        self.assertEqual(self.git(self.clone, "status", "--porcelain"), "")
+
+    def test_merge_after_rebased_patch_succeeds(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then t2\nthree\n"}))  # rebased on the tip
+        out = cli_run("implement", "advance", "i1")[1]  # advance merges every built ticket
+        self.assertIn("t2 merged at ", out)
+        self.assertEqual(self.subjects(), ["t2: Ticket 2 (#102)", "t1: Ticket 1 (#101)", "base"])
+        self.assertEqual(self.statuses()[:2], ["merged", "merged"])
+        with open(os.path.join(self.clone, "app.txt"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "one\nTWO by t1, then t2\nthree\n")
 
 
 if __name__ == "__main__":

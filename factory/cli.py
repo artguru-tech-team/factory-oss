@@ -3374,6 +3374,11 @@ def implement_result(a):
     return implement.result(a.id, a.pos, a.patch, a.result)
 
 
+def implement_merge(a):
+    from . import implement
+    return implement.merge(a.id, a.pos)
+
+
 def implement_show(a):
     from . import implement
     return implement.show(a.id)
@@ -4507,6 +4512,9 @@ def parser():
     p.add_argument("pos", type=int, help="ticket position")
     p.add_argument("--patch", required=True, help="path to the builder's patch file")
     p.add_argument("--result", required=True, help="path to the builder's RESULT.md")
+    p = cmd(g, "merge", implement_merge, "apply a built ticket onto the integration branch and push it", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("pos", type=int, help="ticket position")
     p = cmd(g, "show", implement_show, "show one implementation record")
     p.add_argument("id", help="implementation id (i<n>)")
     cmd(g, "list", implement_list, "list implementation records")
