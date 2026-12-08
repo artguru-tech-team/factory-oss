@@ -433,7 +433,7 @@ Each task is prepared in a temporary directory `.<id>` and atomically renamed to
 **CI review**
 - Opt in per repository via `review.ci_creators` in config (for example `factory config set review.ci_creators --as-json '{"acme/shop": ["github-actions[bot]"]}'`); unlisted repos keep the default behavior across `queue`, `merges`, and `feature`.
 - In opted-in repos, a `factory/review` `SUCCESS` status counts only when its creator is in `review.ci_creators` and its `target_url` points to a `pull_request_target` run of `.github/workflows/review.yml` on the same repo for that PR number and head SHA.
-- The workflow (`.github/workflows/review.yml`) triggers on `pull_request_target` for `main`, requires the `CLAUDE_CODE_OAUTH_TOKEN` repository secret, checks out the trusted base into `base/` and untrusted PR head into `pr/`, validates Claude's JSON output with `base/factory/review.py`, and posts the PR comment and `factory/review` status.
+- The workflow (`.github/workflows/review.yml`) triggers on `pull_request_target` for `main`, requires the `CLAUDE_CODE_OAUTH_TOKEN` repository secret and, on a public repo, an Actions policy that allows `pull_request_target` for this workflow (GitHub blocks that event on public repos by default), passes the job's `GITHUB_TOKEN` to the action, checks out the trusted base into `base/` and untrusted PR head into `pr/`, validates Claude's JSON output with `base/factory/review.py`, and posts the PR comment and `factory/review` status.
 
 **Office**
 - `factory office install <file.html>` copies a built Office into `site/office.html` (checks: file exists, starts with `<!doctype html`, size <= 8 MB; atomic write).

@@ -120,6 +120,9 @@ jobs:
         uses: anthropics/claude-code-action@c148296601107048fe24605a3dfb32a317a6f4c7 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The job token (scoped to the permissions above) instead of the Claude GitHub App's OIDC exchange,
+          # which needs id-token: write and fails without it. The action still refuses actors without write access.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
           claude_args: --allowedTools "Read,Grep,Glob,Bash(git -C pr diff:*),Bash(git -C pr log:*),Bash(git -C pr show:*),Write"
           prompt: ${{ env.REVIEW_PROMPT }}
 
@@ -161,6 +164,9 @@ jobs:
         uses: anthropics/claude-code-action@c148296601107048fe24605a3dfb32a317a6f4c7 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The job token (scoped to the permissions above) instead of the Claude GitHub App's OIDC exchange,
+          # which needs id-token: write and fails without it. The action still refuses actors without write access.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
           claude_args: --allowedTools "Read,Grep,Glob,Bash(git -C pr diff:*),Bash(git -C pr log:*),Bash(git -C pr show:*),Write"
           prompt: ${{ env.RETRY_PROMPT }}
 
