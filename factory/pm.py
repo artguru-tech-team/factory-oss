@@ -880,7 +880,8 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         ids, other = _approvals(c)
         fails = [x for x in c["chips"] if x["state"] == "n" and (x["name"] != "Comms sent" or other)]
         if fails:
-            g = launches.setdefault(c["product"], {"name": c["name"], "rows": []})
+            g = launches.setdefault(c["product"], {"name": c["name"], "rows": [], "failed": []})
+            g["failed"] += [x["name"] for x in fails if x["name"] not in g["failed"]]
             g["rows"].append({"id": c["id"], "when": _day(_ts(c["at"])),
                               "note": "; ".join(x["detail"] for x in fails)[:200]})
         for jid in ids:
@@ -895,13 +896,19 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         releases = sorted(g["rows"], key=lambda r: r["when"])
         what = "; ".join(f"the {r['when']} release: {r['note']}" for r in releases)
         later = f" {_n(len(releases) - 1, 'later release has', 'later releases have')} not fixed it." if len(releases) > 1 else ""
+        when = releases[0]["when"]
+        if g["failed"] == ["Comms sent"]:  # only a late email: nothing to roll back
+            title, why = f"{g['name']}: a release email has not gone out since {when}", "Customers have not heard about the release."
+            reco = "Open Factory > Release to see why the email waits; the release agent may be holding it on purpose (2 min)."
+        else:
+            title = f"{g['name']}: errors up since the {when} release" if "Errors since launch" in g["failed"] else \
+                f"{g['name']}: {', '.join(g['failed'])} failing since the {when} release"
+            why = "A release that misbehaves costs customers until someone acts, and rolling back one release at a time did not fix it."
+            reco = "Find which release started it (the release manager can), before any rollback (5 min)."
         out.append({"kind": "launch", "tab": "after", "product": product, "launch": releases[0]["id"], "rows": releases,
-                    "title": f"{g['name']}: errors up since the {releases[0]['when']} release",
-                    "text": "; ".join(f"{r['when']}: {r['note']}" for r in releases)[:200],
+                    "title": title, "text": "; ".join(f"{r['when']}: {r['note']}" for r in releases)[:200],
                     "meta": f"{g['name']} · {_n(len(releases), 'release', 'releases')}",
-                    "what": f"{g['name']}'s checks fail: {what}.{later}",
-                    "why": "A release that misbehaves costs customers until someone acts, and rolling back one release at a time did not fix it.",
-                    "reco": "Find which release started it (the release manager can), before any rollback (5 min)."})
+                    "what": f"{g['name']}'s checks fail: {what}.{later}", "why": why, "reco": reco})
     if p := next((p for p in prio if p["moves"]), None):
         top = max(p["rows"], key=lambda r: (r["was"] - r["rank"], -r["rank"]))
         why = f"{top['why'][0].upper()}{top['why'][1:]}."
@@ -5440,7 +5447,8 @@ def _file_memo(now):
         return None, acts, dec
     warn = " ".join(([f"Could not read: {', '.join(failed)}. The memo may be incomplete."] if failed else [])
                     + [f"being fixed: {t} (agent sent {store.iso(at)[:10]})." for t, at in sorted(fixing.items()) if t in named]) or None
-    gates, tail = [store.strip_links(f"{d['title']}: {d['text']}")[:200] for d in dec], [store.strip_links(warn)] if warn else []
+    gates = [_clip(store.strip_links(f"{d['title']}. {d['what']} Next: {d['reco']}"), 400) for d in dec]
+    tail = [store.strip_links(warn)] if warn else []
     steps = ["Open Factory > Product manager > Today (1 min)", *gates, *tail]
     if len(steps) > 5:  # the item stays 5 steps: first without the open line, then with the rest counted
         keep = 4 - len(tail)
