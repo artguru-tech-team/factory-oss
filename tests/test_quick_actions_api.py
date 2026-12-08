@@ -13,6 +13,7 @@ from unittest import mock
 from factory import assign, feature, intake, pm, relay, roadmap, serve, sources, store, sweep, uploads
 
 TITLE = "Checkout button does nothing"
+ANSWERS = [{"q": "Which shops?", "a": "All {of} them", "need": True}, {"q": "Which colour?", "a": None, "need": False}]
 
 
 class QuickActionsApiTest(unittest.TestCase):
@@ -41,6 +42,8 @@ class QuickActionsApiTest(unittest.TestCase):
         return "https://github.com/acme/app/issues/42" if argv[:3] == ("gh", "issue", "create") else ""
 
     def post(self, path, body, key=None, **headers):
+        if path in ("projects", "features") and isinstance(body, dict):
+            body = {"answers": ANSWERS, **body}
         url = f"http://127.0.0.1:{self.srv.server_address[1]}/api/{path}?k={key or store.key()}"
         req = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json", **headers})
         try:
@@ -204,7 +207,7 @@ class QuickActionsApiTest(unittest.TestCase):
             code, entry = self.post("assign", {"project": p["id"], "mode": "new", "provider": "claude", "brief": "go",
                                                "files": [{"url": "https://example.com/more"}]})
         self.assertEqual(code, 200)
-        for part in (uploads.file_path(uid), "https://example.com/video", "https://example.com/more"):
+        for part in ("All {of} them", uploads.file_path(uid), "https://example.com/video", "https://example.com/more"):
             self.assertIn(part, entry["raw"])
         # an agent started any other way gets them too
         now = datetime.now(timezone.utc)
@@ -219,7 +222,20 @@ class QuickActionsApiTest(unittest.TestCase):
         for brief in (text, first, again, feature._proto_brief(rec), feature._build_brief(rec)):
             self.assertIn(uploads.file_path(uid), brief)
             self.assertIn("https://example.com/video", brief)
-        self.assertIn("https://example.com/own", feature._build_brief(rec))
+            self.assertIn("All {of} them", brief)
+        # the project's answers and files come after the feature's own: both number their questions from 1
+        own, _, about = feature._build_brief(rec).partition("About the whole project:")
+        self.assertIn("https://example.com/own", own)
+        self.assertNotIn("https://example.com/video", own)
+        self.assertIn("1. Which shops?", about)
+
+    def test_project_needs_answers_and_keeps_them(self):
+        body = {"product": "acme", "name": "Gift cards", "kind": "build"}
+        self.assertEqual(self.post("projects", {**body, "answers": None})[0], 400)
+        self.assertEqual(store.projects(), [])
+        _, p = self.post("projects", body)
+        self.assertEqual(p["answers"], ANSWERS)
+        self.assertIn("Which shops?", pm.project_brief("gift-cards")[1])
 
     def test_message_and_roadmap_files(self):
         files, uid = self.files()
@@ -242,11 +258,11 @@ class QuickActionsApiTest(unittest.TestCase):
             code, rec = self.post("features", {"action": "create", "project": "gift", "idea": "use {braces}", "files": files})
         self.assertEqual(code, 200, rec)
         for brief in (launch.call_args[0][0], feature._build_brief(rec)):
-            self.assertIn("use {braces}\n\nFiles and links", brief)
+            self.assertIn("use {braces}\n\nThe owner's answers about it:\n1. Which shops?\n   All {of} them\n2. Which colour?\n   You decide, and say what you chose.\n\nFiles and links", brief)
             self.assertIn(uploads.file_path(uid), brief)
         self.assertEqual(self.used(uid), ("feature", rec["id"]))
-        rec.pop("files")  # a feature from before this field
-        self.assertNotIn("Files and links", feature._build_brief(rec))
+        rec.pop("files"), rec.pop("answers")  # a feature from before these fields
+        self.assertIn("use {braces}\n\nImplement", feature._build_brief(rec))
 
 
 if __name__ == "__main__":

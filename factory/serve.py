@@ -5,6 +5,8 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
+GET  /api/team         people and their roles (team.view); POST changes them (team.save)
+POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
@@ -26,7 +28,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -299,7 +301,7 @@ def save_assign(patch):
         files = uploads.check(patch.get("files"))
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    brief += uploads.agent_text(project.get("files", []) + files)
+    brief += questions.project_text(pid) + uploads.agent_text(files)
     if mode == "new":
         from . import effort
         if effort.is_paused(pid) and patch.get("force") is not True:
@@ -493,7 +495,8 @@ def save_features(patch):
                     return 400, {"error": f"repo is required (product {proj['product']!r} has no configured repos)"}
                 else:
                     return 400, {"error": f"repo is required (product {proj['product']!r} has multiple repos)"}
-            rec, _ = feature.create(idea, repo, project, by="owner", files=uploads.check(patch.get("files")))
+            rec, _ = feature.create(idea, repo, project, by="owner", files=uploads.check(patch.get("files")),
+                                    answers=questions.check_answers(patch.get("answers")))
         except store.FactoryError as e:
             return 400, {"error": str(e)}
     elif action == "retry":
@@ -552,11 +555,40 @@ def create_project(patch):
         return 400, {"error": "kind must be build or loop"}
     try:
         files = uploads.check(patch.get("files"))
-        p = store.add_project(product, kind, name, files=files, **extra)
+        p = store.add_project(product, kind, name, files=files, answers=questions.check_answers(patch.get("answers")), **extra)
         uploads.attach(files, "project", p["id"])
         return 200, build.project_data(p, store.products()[product], datetime.now(timezone.utc).date(), [])
     except store.FactoryError as e:
         return 400, {"error": str(e)}
+
+
+def ask_questions(patch):
+    """POST /api/questions {project, idea, repo} for a feature, or {product, idea} for a new project. Returns
+    (status, {found, questions})."""
+    if isinstance(patch, dict) and patch.get("project") is not None:
+        try:
+            project = store.find_project(patch["project"]) if isinstance(patch["project"], str) else None
+        except store.FactoryError:
+            project = None
+        if not project:
+            return 404, {"error": "no such project"}
+        patch = {**patch, "product": project["product"]}
+    else:
+        project = None
+    product, idea, err = _named(patch, "idea")
+    if err:
+        return 400, {"error": err}
+    if not project:
+        try:  # before the questions, not after the owner answered them
+            store.refuse_same_name(product, idea, store.projects())
+        except store.FactoryError as e:
+            return 400, {"error": str(e)}
+    repos = store.products()[product].get("repos") or []
+    repo = patch.get("repo") if patch.get("repo") in repos else repos[0] if repos else None
+    try:
+        return 200, questions.ask(idea, product, project, repo)
+    except store.FactoryError as e:
+        return getattr(e, "status", 502), {"error": str(e)}
 
 
 def report_bug(patch):
@@ -2444,6 +2476,7 @@ POST_ROUTES = {
     "/api/pm/talk": lambda h, b: save_pm_talk(b),
     "/api/projects": lambda h, b: create_project(b),
     "/api/protos": lambda h, b: save_proto(b),
+    "/api/questions": lambda h, b: ask_questions(b),
     "/api/queue": lambda h, b: save_queue(b),
     "/api/quota": lambda h, b: save_quota(b),
     "/api/release": lambda h, b: save_release(b),
@@ -2451,6 +2484,8 @@ POST_ROUTES = {
     "/api/roadmap": lambda h, b: save_roadmap(b),
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
+    "/api/team": lambda h, b: team.save(h.who, b),
+    "/api/team/notify": lambda h, b: team.save_notify(h.who, b),
     "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
         MACHINE_AGENTS_PATH.fullmatch(urlparse(h.path).path).group(1), b, h.headers),
@@ -2587,6 +2622,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, comms_data())
         if p == "/api/changelog":
             return self._json(200, changelog_data())
+        if p == "/api/team":
+            return self._json(200, team.view(self.who))
         if p == "/api/office":
             office_file = store.path("site", "office.json")
             try:

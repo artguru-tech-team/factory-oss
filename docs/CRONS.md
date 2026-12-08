@@ -73,6 +73,7 @@ stop the jobs it measures.
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
+| `notify` | `*/5` | 10 min | email the digests and urgent gates each person chose | `notify.log` |
 | `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
 | `pm-fit` | Mon 08:15 | 7.5 d | weekly fit check for overlapping open PRs | `pm.log` |

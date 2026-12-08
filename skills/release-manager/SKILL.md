@@ -34,8 +34,10 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
    `gh api repos/<owner>/<repo>/statuses/<head-sha> -f state=success -f context=factory/review -f description="base:<base-branch>; Release review clean, 1 round"`.
 6. **Pushes.** Never push directly to `main`, `staging` or `develop`, and never force-push. Allowed
    non-force pushes: the release branch, a revert branch, the merge of `main` back into `develop`
-   (Step 6 and Rollback step 3), and extra pushes the product's `RELEASE.md` lists, which may only
-   be non-force fast-forwards to `develop` or `staging`, never `main`.
+   (Step 6 and Rollback step 3), and the extra pushes the product's `RELEASE.md` lists. Those may
+   only be, without force: a fast-forward of `develop` or `staging`, the merge of `main` into
+   `develop` when that fast-forward is refused, the release tag, and, in a rollback, the revert
+   commit on the deploy repo's branch. Never `main` of the product repo.
 7. **Never print secret values.** Read env files and deploy values by key name only.
 8. **Isolated worktrees.** Work in a detached worktree under `${CLAUDE_JOB_DIR:-/tmp}/tmp` (or a temp dir),
    never in a primary checkout. Remove it at cleanup. The factory's live checkout (`~/factory-live`
@@ -75,7 +77,9 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
 
 ### Step 2: Release-risk review
 1. Check the diff against `main`:
-   - `ship-all`: `git diff --stat origin/develop` is empty; cherry-pick: matches the picked commits.
+   - `ship-all`: `git diff --stat <baseSha>` (not `origin/develop`, which may have moved since the
+     plan) shows only hotfixes already on `main` and the version bump `RELEASE.md` asks for;
+     cherry-pick: matches the picked commits.
    - Nothing dropped from `main` (hotfixes merged straight to `main`).
    - New env vars and secrets: production config has them, by name.
    - Migrations: schema diff, unique timestamp prefix, no data changes, migration safety rule.
@@ -92,6 +96,7 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
    failure, `factory ask --project <project-id> --kind urgent` and stop before merging.
 3. Merge pinned to the reviewed head:
    `gh pr merge <pr-number> -R <owner>/<repo> --merge --match-head-commit <head-sha>`
+4. Run the after-merge steps of `RELEASE.md`, if it has any (for example: tag, mirror staging).
 
 ### Step 4: Status gate and migrations
 1. Status gate (on a trip: hard rule 3 with note `step 4 (migrations)`).
@@ -126,8 +131,11 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
 
 ### Step 7: Reporting
 1. `factory update <project> --health on-track --agent <handle> "Shipped <product> release: PRs <numbers...> (SHA <merge-sha>)"`
-2. Release comms (section below) when the product has a comms config.
-3. The inbox is for urgent blockers and rollbacks only; a normal release posts no ask.
+2. Release comms (section below): the changelog and the plain sentences for every product, the rest
+   when the product has a comms config.
+3. After `shipped`, run the after-release steps of `RELEASE.md`, if it has any (for example: update
+   the roadmap).
+4. The inbox is for urgent blockers and rollbacks only; a normal release posts no ask.
 
 ## Develop queue (open PRs into develop)
 
@@ -162,7 +170,9 @@ always gives the current list.
 
 ## Release comms (changelog, what's-new emails, video)
 
-For products registered with `--comms-*` flags. Step 9 is for every product.
+Every product gets the changelog (the first command of step 1) and the plain sentences (step 9). The
+rest is for products registered with `--comms-*` flags: `factory comms copy` refuses the others, whose
+changelog uses the PR titles.
 
 1. **After every `shipped`:** `factory comms changelog <product>`. Write one plain-words line per
    user-facing PR from its body (never beyond what the body says), in each of the product's
@@ -231,8 +241,8 @@ When the watch exits 3:
    git -C <repo> fetch -q origin main
    git -C <repo> worktree add -b $B $W origin/main
    git -C $W revert --no-commit -m 1 <release merge sha> || { echo "revert conflict: stop, urgent ask"; exit 1; }  # cherry-pick flow: git -C $W revert --no-commit <shaN> ... <sha1>
-   # Keep migration files: the database keeps the migration, so main must keep the file.
-   M=$(git -C $W ls-tree -r --name-only HEAD | grep -E '(^|/)migrations/|^prisma/|^supabase/migrations/' || true)
+   # Keep migrations and the Prisma datamodel: the database keeps the migration, so main must match it.
+   M=$(git -C $W ls-tree -r --name-only HEAD | grep -E '(^|/)migrations/|^prisma/|\.prisma$' || true)
    [ -n "$M" ] && git -C $W checkout HEAD -- $M
    git -C $W commit --no-edit -m "revert: release $(date +%F)"
    git -C $W push origin $B
@@ -244,7 +254,8 @@ When the watch exits 3:
    `--match-head-commit $PUSHED_SHA`, then merge `main` back into `develop` (Step 6 recipe).
    If `RELEASE.md` says the rollback turned off automatic production promotion, promote the revert
    deployment once it is ready and its smoke routes (from `RELEASE.md`) pass, then run
-   `factory release check <product>`.
+   `factory release check <product>`. When `RELEASE.md` says its deployment URLs need a login, promote
+   first, check the smoke routes on the production domain, and roll back again if they fail.
 4. **File a GitHub issue** with the failure log, check output and rollback evidence.
 5. **Urgent inbox item:**
    ```bash
@@ -337,6 +348,8 @@ steps 1 to 3 do not apply.
 - Pre-cut and merge prechecks (commands).
 - How migrations run and how to confirm them, with known gotchas.
 - Deploy verification commands and smoke URLs.
-- Rollback command, and whether it turns off automatic promotion.
+- Rollback command for every target a push to `main` deploys (background jobs too), and whether it
+  turns off automatic promotion.
+- After-merge steps (Step 3) and after-release steps (Step 7), if any.
 - Extra pushes this product allows (hard rule 6).
 - Comms sender: the dry run, test and send commands.

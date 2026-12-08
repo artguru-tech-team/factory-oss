@@ -8,7 +8,7 @@ import datetime
 import math
 import re
 
-from . import config, store
+from . import config, store, team
 from .store import FactoryError
 
 DEFAULT_POOL = 12
@@ -398,6 +398,12 @@ def project_reviewer(project_id):
     if rev:
         return dict(rev)
     return dict(DEFAULT_REVIEWERS[0])
+
+
+def reviewer_name(project_id):
+    """Who agents are told reviews a project's PRs: the team's reviewers, else the dial's collaborator.
+    Capacity and ETA stay with the collaborator."""
+    return ", ".join(team.reviewers(project_id)) or project_reviewer(project_id)["name"]
 
 
 def reviewer_workloads(reviewers=None, reviewer_assignments=None, projects=None, levels=None, allocation=None):

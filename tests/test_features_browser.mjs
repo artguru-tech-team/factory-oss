@@ -302,18 +302,25 @@ try {
   await page.waitForSelector('#drawer[open] .ff-empty');
   expect((await page.locator("#drawer .ff-empty").innerText()).includes("No features in this project yet"), "Empty state text missing");
   await page.locator('#drawer .ff-empty [data-ff-new="empty-proj"]').click();
-  await page.waitForSelector("#ffDlg[open] #ffIdea");
-  await page.locator("#ffIdea").fill("ab");
-  await page.locator('#ffDlg button[type="submit"]').click();
-  await page.locator("#ffDlg .ff-err:not([hidden])").waitFor();
-  await page.locator("#ffIdea").fill("Export team activity log");
+  await page.waitForSelector("#qaDlg[open] #qaText");
+  await page.locator("#qaText").fill("ab");
+  await page.locator("#qaDlg [data-qa-go]").click();
+  await page.locator("#qaDlg > .ff-err:not([hidden])").waitFor();
+  await page.locator("#qaText").fill("Export team activity log");
+  // the questions have their own test: here the reply is fixed
+  await page.route(/\/api\/questions/, r => r.fulfill({ status: 200, json: { found: [], questions: [
+    { q: "Which log?", why: "It sets the screen.", options: ["The audit log", "The login log"], need: true },
+    { q: "Which file type?", why: "It sets the button.", options: ["CSV", "PDF"], need: false }] } }));
+  await page.locator("#qaDlg [data-qa-go]").click();
+  await page.locator("#qaDlg [data-q-opt]").first().click();
+  await page.locator("#qaDlg [data-q-auto]").click();
   const createResp = page.waitForResponse(r => r.url().includes("/api/features") && r.request().method() === "POST");
-  await page.locator('#ffDlg button[type="submit"]').click();
+  await page.locator("#qaDlg [data-qa-go]").click();
   const cRes = await createResp;
   expect(cRes.status() === 200, `Create feature POST returned ${cRes.status()}`);
   await page.waitForSelector('#drawer .ff-f[data-ff="f10"]');
   const f10 = readJson("features/f10.json");
-  expect(f10.repo === "acme/app" && f10.project === "empty-proj" && f10.at === 1 && f10.cur === "run",
+  expect(f10.repo === "acme/app" && f10.project === "empty-proj" && f10.at === 1 && f10.cur === "run" && f10.answers[0].a === "The audit log" && f10.answers[1].a === null,
     `Created f10 unexpected: ${JSON.stringify(f10)}`);
 
   // 7. 390 px mobile viewport with no horizontal scroll

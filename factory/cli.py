@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, tokens, uploads
+from . import assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -1822,14 +1822,19 @@ def effort_levels(a):
     return {"projects": rows}, "\n".join(lines)
 
 
+def _team_reviewers_note(project):
+    names = team.reviewers(project)
+    return f"; agents are told the team's reviewers: {', '.join(names)}" if names else ""
+
+
 def effort_assign(a):
     """Assign a reviewer to a project, or show current assignment."""
     if a.reviewer is None:
         who = effort.get_reviewer_assignment(a.project)
         rev = effort.project_reviewer(a.project)
-        return {"project": a.project, "reviewer": who, "name": rev["name"], "rate": rev["rate"]}, f"{a.project}: reviewer {who} ({rev['name']})"
+        return {"project": a.project, "reviewer": who, "name": rev["name"], "rate": rev["rate"]}, f"{a.project}: reviewer {who} ({rev['name']}){_team_reviewers_note(a.project)}"
     who = effort.set_reviewer_assignment(a.project, a.reviewer)
-    return {"project": a.project, "reviewer": who}, f"ok: {a.project} assigned to reviewer {who}"
+    return {"project": a.project, "reviewer": who}, f"ok: {a.project} assigned to reviewer {who}{_team_reviewers_note(a.project)}"
 
 
 def effort_reviewer(a):
@@ -3411,6 +3416,13 @@ def retro_apply(a):
     return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
 
 
+# ---------- notify ----------
+
+def notify_run(a):
+    from . import notify as notify_mod
+    return notify_mod.run(dry=a.dry_run)
+
+
 # ---------- levels ----------
 
 def levels_list(a):
@@ -4473,6 +4485,10 @@ def parser():
     p.add_argument("run_id", help="retro run id from retro.jsonl")
     p.add_argument("--accept", default="", help="comma-separated 1-based candidate numbers to accept (e.g. 1,3)")
     p.add_argument("--reject", default="", help="comma-separated 1-based candidate numbers to reject (e.g. 2,4,5)")
+
+    g = group("notify", "email each person the asks that wait on them, as they chose on the Team screen")
+    p = cmd(g, "run", notify_run, "send the daily digests and instant gate mails that are due (cron, every 5 minutes)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print the mails that are due; send and record nothing")
 
     p = cmd(sub, "brief", brief_cmd, "print the goal chain for a project")
     p.add_argument("project", help="project id")

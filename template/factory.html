@@ -2115,6 +2115,14 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .qa-th{width:36px;height:36px;border-radius:4px;object-fit:cover;background:var(--obsidian);display:grid;place-items:center;color:var(--fog);flex:none}
 .qa-fn{min-width:0;flex:1}.qa-fn b{display:block;font-weight:400;font-size:13px;color:var(--paper);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qa-fn small{font-size:11.5px;color:var(--fog)}
 @media(max-width:720px){.qa-fl .icon-btn{min-width:44px;min-height:44px}.qa-ar .btn{height:44px}.qa-paste{min-height:44px;padding-top:11px;padding-bottom:11px;font-size:16px}}
+.qa-prog{font-size:12px;color:var(--fog);margin-bottom:6px}
+.qa-opts{display:grid;gap:6px}
+.qa-opts button{text-align:left;min-height:40px;padding:8px 12px;border:1px solid var(--graphite);border-radius:8px;background:transparent;color:var(--paper);font:inherit;font-size:14px;cursor:pointer}
+.qa-opts button:hover{background:var(--wash)}.qa-opts button[aria-pressed=true]{border-color:var(--paper);background:var(--wash)}
+.qa-opts [data-q-auto]{color:var(--fog)}
+.qa-found{background:var(--wash2);border-radius:8px;padding:8px 12px;margin-bottom:12px;font-size:12.5px;color:var(--mist)}.qa-found b{font-weight:510;color:var(--fog);font-size:12px}.qa-found ul{margin:4px 0 0;padding-left:16px}
+.qa-sum{margin:10px 0 0;font-size:13.5px}.qa-sum dt{color:var(--fog);font-size:12px;margin-top:10px}.qa-sum dd{margin:2px 0 0;color:var(--paper);display:flex;justify-content:space-between;gap:12px;overflow-wrap:anywhere}.qa-sum dd.fog{color:var(--fog)}.qa-sum .qa-fa{font-size:12px}
+@media(max-width:720px){.qa-opts button{min-height:44px}.qa-sum .linkbtn{min-height:44px;min-width:44px;margin:-12px 0}}
 .qa-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .qa-seg{display:flex;gap:6px}
 .qa-seg button{flex:1;min-height:36px;border:1px solid var(--graphite);border-radius:6px;background:transparent;color:var(--mist);font:inherit;font-size:13px;cursor:pointer}
@@ -2553,6 +2561,56 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
 .ctrl-modal-foot{display:flex;justify-content:flex-end;gap:8px;padding-top:10px;border-top:.5px solid var(--graphite)}
 .badge[data-ctrl-lvl-block]{white-space:normal;height:auto;max-width:100%;overflow-wrap:anywhere;text-align:left}  /* a budget reason is a sentence */
 /* --- End Agents > Control View --- */
+/* --- Team --- */
+.tm-av{width:28px;height:28px;border-radius:9999px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--smoke);display:grid;place-items:center;font:510 11px var(--mono);color:var(--paper);flex:none}
+.tm-av.sm{width:22px;height:22px;font-size:10px}
+.tm-who{display:flex;align-items:center;gap:10px;min-width:0}
+.tm-nm{color:var(--paper);font-weight:510;overflow-wrap:anywhere}
+.tm-mail{font:400 12px var(--mono);color:var(--fog);overflow-wrap:anywhere}
+.badge.tm-owner{color:var(--lime);background:rgba(228,242,34,.1)}
+.badge.tm-none{color:var(--lime);background:rgba(228,242,34,.06);box-shadow:inset 0 0 0 1px rgba(228,242,34,.3)}
+.tm-chips{display:flex;gap:5px;flex-wrap:wrap;align-items:center;min-width:0}
+.tm-chip{display:inline-flex;align-items:center;gap:5px;min-height:24px;padding:2px 8px;border-radius:6px;font-size:12px;border:1px solid var(--graphite);background:var(--obsidian);color:var(--mist);max-width:100%;min-width:0;overflow-wrap:anywhere}
+.tm-chip b{font:510 10.5px var(--mono);text-transform:uppercase;color:var(--fog);flex:none}
+.tm-chip.pm,.tm-sel.pm{background:rgba(99,102,241,.16);border-color:rgba(99,102,241,.4);color:#c7d2fe} .tm-chip.pm b{color:#a5b4fc}
+.tm-chip.reviewer,.tm-sel.reviewer{background:rgba(2,184,204,.13);border-color:rgba(2,184,204,.36);color:#9eeaf4} .tm-chip.reviewer b{color:#6fe0ee}
+.tm-chip.viewer,.tm-sel.viewer{background:var(--wash);border-color:var(--smoke)}
+.tm-sel{font:inherit;font-size:12px;height:30px;padding:0 6px;border-radius:6px;border:1px solid var(--graphite);background:var(--carbon);color:var(--mist);max-width:100%}
+.tm-sel:disabled{opacity:.55} .tm-sel option{background:var(--obsidian);color:var(--mist)}
+.tm-matrix{overflow-x:auto;max-width:100%}
+.tm-matrix table{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
+.tm-matrix th,.tm-matrix td{padding:9px 10px;border-bottom:.5px solid var(--graphite);text-align:left;vertical-align:middle;min-width:120px}
+.tm-matrix th{font-weight:500;color:var(--paper)}
+.tm-matrix .tm-pin{position:sticky;left:0;z-index:1;background:var(--carbon);min-width:150px;max-width:220px;box-shadow:1px 0 0 var(--graphite)}
+.tm-matrix .tm-grp td{font-size:11px;font-weight:510;text-transform:uppercase;color:var(--fog);background:var(--wash)}
+.tm-matrix .tm-grp .tm-pin{background:var(--obsidian)}
+.tm-matrix .tm-sel{width:112px}
+.btn.tm-go{color:var(--lime);border-color:rgba(228,242,34,.35);background:rgba(228,242,34,.06)}
+#teamDrawer{width:min(640px,calc(100vw - 260px))}
+.tm-prod{border:1px solid var(--graphite);border-radius:10px;background:var(--carbon);margin-bottom:14px;overflow:hidden}
+.tm-prod-h{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 12px;background:var(--wash)}
+.tm-prod-h b{color:var(--paper);font-weight:510;font-size:12.5px}
+.tm-prod-h .tm-bulk{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.tm-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:9px 12px;border-top:.5px solid var(--graphite)}
+.tm-row label{display:flex;align-items:center;gap:9px;flex:1;min-width:170px;cursor:pointer}
+.tm-row input,.tm-check input{accent-color:var(--lime);width:15px;height:15px;margin:0;flex:none}
+.tm-row small{display:block;font-size:11.5px;color:var(--fog)}
+.tm-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;background:var(--obsidian);padding:12px 0}
+.tm-check{display:flex;gap:8px;align-items:center;font-size:13px;margin:0 0 4px}
+.tm-form{display:grid;grid-template-columns:2fr 1.4fr 1fr auto;gap:10px;align-items:end}
+@media(max-width:900px){#teamDrawer{width:calc(100vw - 16px)}.tm-form{grid-template-columns:1fr}.tm-sel{height:44px}.tm-chips .btn,.tm-bulk .btn,.tm-foot .btn,.tm-steps .btn{min-height:44px}.tm-matrix .tm-pin{min-width:120px;max-width:150px}button.tm-chip,.tm-link{min-height:44px}}
+button.tm-chip{font-family:inherit;cursor:pointer;text-align:left}
+.tm-link{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;font-family:inherit;font-size:inherit;text-align:left;cursor:pointer}
+.tm-card{margin-top:10px;padding-top:10px;border-top:.5px solid var(--graphite)}
+.tm-card .tm-cardbtn{margin-left:auto}
+.tm-head{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:0 0 14px;font-size:12.5px}
+.tm-steps{display:flex;gap:6px;margin-left:auto}
+.tm-kv{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:7px 12px;margin:0;padding:10px 12px;font-size:12.5px;border-top:.5px solid var(--graphite)}
+.tm-kv dt{color:var(--fog)} .tm-kv dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:720px){.tm-kv{grid-template-columns:1fr;gap:2px}.tm-kv dd{margin-bottom:8px}}
+.tm-link:hover{text-decoration:underline;text-underline-offset:3px}
+@media(max-width:720px){#teamDrawer{width:100vw}}
+/* --- End Team --- */
 </style>
 </head>
 <body>
@@ -2633,7 +2691,14 @@ dialog.ctrl-dlg{width:min(540px,calc(100vw - 24px));overflow:auto}
   </div>
   <div class="dw-body" id="costDwBody" tabindex="-1"><div class="dw-slide" id="costDwSlide"></div></div>
 </dialog>
-<dialog class="ff-dlg" id="ffDlg" aria-labelledby="ffNewT"></dialog>
+<dialog class="drawer" id="teamDrawer" aria-labelledby="tmDwTitle">
+  <div class="dw-bar"><span class="handle" aria-hidden="true"></span>
+    <span class="crumb" id="tmDwTitle"></span>
+    <button class="icon-btn" type="button" data-tm-close aria-label="Close" style="margin-left:auto"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+  </div>
+  <div class="dw-body" tabindex="-1"><div class="dw-slide" id="tmDwBody"></div></div>
+</dialog>
+<dialog class="ff-dlg" id="tmDlg" aria-labelledby="tmDlgT"></dialog>
 <div class="qa-menu" id="qaMenu" popover role="menu" aria-label="New"></div>
 <dialog class="ff-dlg qa-dlg" id="qaDlg" aria-labelledby="qaT"></dialog>
 <dialog class="ff-dlg ctrl-dlg" id="ctrlRelaunchDlg" aria-labelledby="ctrlRelaunchTitle"></dialog>
@@ -2688,7 +2753,7 @@ const sumTok=ag=>ag.reduce((s,a)=>s+(a.tokens||0),0);
 const proj=id=>DATA.projects.find(p=>p.id===id);
 const agentsOf=p=>DATA.agents.filter(a=>a.project===p.id);
 const answers={...DATA.answers};
-const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&(prod==="all"||proj(l.project).product===prod));
+const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
 let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="";
 const agentMessages={},threadStates={},isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
@@ -3161,7 +3226,7 @@ function card(p){
    <div class="card-h">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span>${p.closedAt?`<span class="pm-closed" ${Tf(p.closeNote||"Closed date (UTC).")}>closed ${md(new Date(p.closedAt))}</span>`:""}${leverCount(p)}<span class="right">${right}</span></div>
    ${body}
    <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early&&!s.noPlan?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}</div>
-   ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${cardBlock(p.id)}</article>`;
+   ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${tmCard(p.id)}${cardBlock(p.id)}</article>`;
 }
 // ---- session search: the assign sheet and Waiting on you share it ----
 const SS_RANK={running:0,waiting:1,stalled:2,done:3,quota:4,unknown:5,failed:6};
@@ -3298,10 +3363,10 @@ function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
-  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"";
+  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${tmRouteTag(l)}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
     ${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
@@ -3309,15 +3374,16 @@ function leverRow(l){
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
-    <div class="form-foot"><button class="btn primary" type="submit">Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
+    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
   const order={urgent:0,action:1,applied:2};
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
+  const {rows,pills}=tmScope(list);
   return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${list.length?list.map(leverRow).join(""):`<p class="empty">Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.</p>`}
+   ${pills}${rows.length?rows.map(leverRow).join(""):`<p class="empty">${pills?"Nothing here waits on you. All items shows the rest.":`Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.`}</p>`}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -3359,7 +3425,7 @@ function viewAll(){
     const ps=projOrder(k),ag=DATA.agents.filter(a=>a.product===k);
     return `<div class="grp-h"><h2><a href="#/${k}">${esc(pr.name)}</a></h2><span class="fog" style="font-size:12px"><a href="${hrefOf(k,"inbox","waiting")}" style="color:inherit;text-decoration:underline;text-underline-offset:3px" ${T("Open questions waiting on you in this product.")}>${waitingOnYou(k)} waiting</a> · ${num(ag.filter(a=>a.state==="running").length,"Running agent sessions in this product.")} running · ${num(`${fmtTok(sumTok(ag))} Claude tokens`, `Claude tokens scanned (${DATA.tokens.window}).`)}</span></div>
      <div class="list">${ps.map(p=>{const s=stats(p),pc=p.kind==="loop"?s.pct:s.pct;
-      return `<a class="lrow" href="#/p/${p.id}">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span><span class="r" ${T(p.kind==="run"?`${s.open} open items in run lane.`:p.kind==="loop"?`${pc}% from baseline to target.`:`${s.d}/${s.t} units merged (${pc}%).`)}>${p.kind==="run"?s.open+" open":pie(pc)+pc+"%"+(p.kind==="loop"?" of the way":"")}</span><span class="sub">${health(s.health,true)}${leverCount(p,true)}${chips(p,true)}</span><span class="date" ${T(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span></a>`}).join("")}</div>`}).join("")}</section>`;
+      return `<a class="lrow" href="#/p/${p.id}">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span><span class="r" ${T(p.kind==="run"?`${s.open} open items in run lane.`:p.kind==="loop"?`${pc}% from baseline to target.`:`${s.d}/${s.t} units merged (${pc}%).`)}>${p.kind==="run"?s.open+" open":pie(pc)+pc+"%"+(p.kind==="loop"?" of the way":"")}</span><span class="sub">${health(s.health,true)}${leverCount(p,true)}${chips(p,true)}${tmRowPm(p.id)}</span><span class="date" ${T(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span></a>`}).join("")}</div>`}).join("")}</section>`;
 }
 const PROV_NAME={claude:"Claude",antigravity:"Antigravity",opencode:"OpenCode"};
 const PROV_NOTE={claude:"plans, reviews, prod",antigravity:"bulk build",opencode:"bulk build"};
@@ -3401,11 +3467,11 @@ function viewProject(id){
     p.prio?`<span class="prop" ${Tf("Project priority (P1 highest).")}><span class="k">Priority</span>P${p.prio}</span>`:"",
     `<span class="prop" ${Tf("Roadmap item ID linked to this project.")}><span class="k">Roadmap</span><span class="mono">${esc(p.feat)}</span></span>`].join("");
   return `<h3 class="pp-title" id="ppTitle">${esc(p.name)}</h3><div class="props">${props}</div>
-   ${featBox(id)}<div class="pp-grid"><div>
+   ${featBox(id)}${p.answers?`<div class="box"><h2>What you asked for</h2><dl class="qa-sum">${p.answers.map(x=>`<dt>${esc(x.q)}</dt><dd ${x.a?"":'class="fog"'}>${x.a?esc(x.a):"The agent decides and tells you"}</dd>`).join("")}</dl></div>`:""}<div class="pp-grid"><div>
     <div class="box"><h2>Latest update ${p.kind!=="run"&&ups.length&&lastAge>3?`<span class="missed" ${Tf("Days since the most recent posted update.")}>· update missed (${Math.floor(lastAge)} days)</span>`:""}</h2>${ups.length?ups.slice(0,2).map(u=>`<div class="update"><div class="hd">${healthIcon(u[2])}<span><span class="mono">${esc(u[1])}</span> reported <span style="color:var(--mist)">${HL[u[2]][0]}</span></span><span class="mono ash" style="margin-left:auto" ${Tf("Time elapsed since this update was posted.")}>${ago(u[0])} ago</span></div><p>${esc(u[3])}</p></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">${p.kind==="run"?"Run lanes post no updates; the graph is the update.":`No update yet. Agents post one with <span class="mono">factory update ${esc(p.id)}</span>.`}</p>`}</div>
     ${main}</div>
    <aside>
-    ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>Waiting on you</h2></div>${levers.map(leverRow).join("")}</div>`:""}
+    ${levers.length?`<div class="panel" style="margin-bottom:16px"><div class="panel-h"><h2>${levers.every(tmMine)?"Waiting on you":"Questions"}</h2></div>${levers.map(leverRow).join("")}</div>`:""}
     ${agentsBox(p)}
     <div class="box side-list"><h2>Pull requests</h2>${p.prs.length?p.prs.map(n=>{const r=DATA.prs[n]||["Not found on GitHub","none",""];const c={pass:"var(--green)",fail:"var(--red)",run:"var(--orange)"}[r[1]]||"var(--ash)";return `<div class="it"><i class="dot" style="background:${c};margin-top:6px"></i><span style="min-width:0"><span class="mono fog" ${Tf(`PR #${n.split("#")[1]} CI: ${r[1]}, state: ${r[2]||"unknown"}.`)}>#${esc(n.split("#")[1])}</span> ${esc(r[0])}<div class="fog" style="font-size:12px">${esc(r[2])}</div></span></div>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">None.</p>`}</div>
     <div class="box side-list"><h2>Next</h2>${p.next.map(t=>`<div class="it">${esc(t)}</div>`).join("")||`<p class="fog" style="font-size:13px;margin:0">None posted.</p>`}</div>
@@ -10897,7 +10963,7 @@ const GROUPS={
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["control","Control"],["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
  health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
- settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team","planned"],["policies","Policies",0,[["levels","Action levels"],["review","Review routing"]]],["coverage","Coverage"]]}
+ settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team",0,[["people","By person"],["matrix","Matrix"]]],["policies","Policies",0,[["levels","Action levels"],["review","Review routing"]]],["coverage","Coverage"]]}
 };
 const navGroups=()=>Object.keys(GROUPS).filter(k=>!GROUPS[k].hidden);
 const tabDef=(g,t)=>GROUPS[g].tabs.find(x=>x[0]===t);
@@ -10961,6 +11027,7 @@ function navView(r){
     case "health/jobs":return "jobs";
     case "health/uptime":return "uptime";
     case "settings/general":return "settings";
+    case "settings/team":return "team";
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
     case "settings/coverage":return "coverage";
     default:return "";
@@ -11123,13 +11190,13 @@ function lvDid(lv,sc,ro){
 /* choices agents applied instead of waiting: open Inbox items, changed through the Inbox's own form */
 function lvDefaults(sc){
   const rows=DATA.levers.filter(l=>l.applied&&(sc.type==="global"||(sc.type==="project"?l.project:proj(l.project)?.product)===sc.id));
-  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name);
+  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name),whyNot=open?tmWhyNot(l):"";
     return `<div class="lvl-log-li${changed?" changed":""}" data-lv-default="${esc(l.id)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic def">D</div><div style="min-width:0">
       <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${a?`${changed?"Changed":"Kept"} by ${pmName?`${pmName} (PM)`:"owner"}`:"Default kept"}</span></div></div></div>
       <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
       ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("The note sent to the agent.")}>${pmName?`${pmName}'s`:"Your"} note: ${esc(a.note)}</div>`:""}
       ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
-        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit">Save answer</button><span class="msg">${signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
+        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
   return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>
     <div class="lvl-log-panel">${rows.length?rows.map(li).join(""):lvEmpty("No default choices recorded","When an agent picks a reversible default instead of asking, it shows here with Change.")}</div></section>`;
 }
@@ -11215,6 +11282,313 @@ document.addEventListener("input",e=>{
   const n=$("#lvSearch");if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(_){}}
 });
 /* --- End Action levels --- */
+/* --- Team: GET and POST /api/team (factory/team.py checks every change) --- */
+const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null,scope:""};
+const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
+const TM_RANK={pm:0,reviewer:1,viewer:2};
+const TM_NO_PM=`<span class="badge tm-none">No PM · owner fallback</span>`;
+const teamDirty=()=>Boolean($("#teamDrawer")?.open||$("#tmDlg")?.open||route.view==="team"&&(!TM.data||tmCanEdit())&&(TM.form.email.trim()||TM.form.name.trim()));
+function teamLoad(){
+  TM.loaded=true;TM.err="";
+  fetch("api/team"+Q)
+    .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok||!Array.isArray(b.people))throw new Error(b.error||("HTTP "+r.status));return b}))
+    .then(b=>{const same=JSON.stringify(b)===JSON.stringify(TM.data);TM.data=b;if(route.view==="team"||b.configured&&!same)renderPreservingDraft()}) // no team, or no change: the page stays as it is
+    .catch(e=>{TM.err=e.message||"Network error";if(route.view==="team")renderPreservingDraft()});
+}
+/* a redraw rebuilds the nodes: remember what had focus (and where the matrix was scrolled), return a restore */
+function tmPlace(root){
+  const a=document.activeElement,left=root.querySelector(".tm-matrix")?.scrollLeft||0;
+  let sel="";
+  if(a&&root.contains(a)){
+    if(a.id)sel="#"+CSS.escape(a.id);
+    else{const at=[...a.attributes].filter(x=>x.name.startsWith("data-tm-"));if(at.length)sel=at.map(x=>`[${x.name}="${CSS.escape(x.value)}"]`).join("")}
+  }
+  return ()=>{
+    const m=root.querySelector(".tm-matrix");if(m)m.scrollLeft=left;
+    const el=sel&&root.querySelector(sel);if(!el||el===document.activeElement)return;
+    el.focus({preventScroll:true});
+    if(el.tagName==="INPUT"&&el.type!=="checkbox"){const v=el.value;el.value="";el.value=v} // caret back at the end
+  };
+}
+const tmPeople=()=>TM.data.people;
+const tmGet=id=>tmPeople().find(m=>m.id===id);
+const tmPm=project=>tmPeople().find(m=>m.projects[project]==="pm");
+const tmCanEdit=()=>TM.data.me.owner&&!TM.data.problems.length;
+const tmManages=id=>!TM.data.me.owner&&Boolean(TM.data.me.pm?.includes(id));
+const tmInitials=m=>m.name.split(/\s+/).map(w=>w.match(/[\p{L}\p{N}]/u)?.[0]||"").join("").slice(0,2).toUpperCase()||"?";
+const tmProjects=()=>DATA.projects.filter(p=>!p.closedAt);
+const tmByProduct=list=>Object.keys(DATA.products).map(k=>[k,DATA.products[k].name,list.filter(p=>p.product===k)]).filter(x=>x[2].length);
+const tmProjName=id=>proj(id)?.name||id;
+const tmMatches=(p,name,q)=>!q||(p.name+" "+name).toLowerCase().includes(q);
+const tmLoad=m=>tmProjects().filter(p=>m.projects[p.id]==="reviewer").length;
+const tmStep=(id,by)=>{const ids=tmProjects().map(p=>p.id),n=ids.length,i=ids.indexOf(id);return ids[((i<0&&by<0?0:i)+by+n)%n]}; // from a closed project: the first or the last
+const tmHandover=takeover=>Object.entries(takeover).map(([id,heir])=>`${tmProjName(id)} to ${heir?tmGet(heir).name:"the owner"}`).join(", ");
+const tmBtn=(attr,label,tip,cls="btn sm",off=false)=>`<button type="button" class="${cls}" ${attr} ${off?"disabled":""} ${T(tip)}>${label}</button>`;
+const tmOpts=(cur,pmLabel="PM")=>[["none","None"],["viewer","Viewer"],["reviewer","Reviewer"],["pm",pmLabel]].map(([v,l])=>`<option value="${v}" ${cur===v?"selected":""}>${esc(l)}</option>`).join("");
+const tmPmOpts=(list,cur)=>`<option value="">No PM: the owner covers it</option>${list.map(m=>`<option value="${esc(m.id)}" ${cur===m.id?"selected":""}>${esc(m.name)}${m.role==="owner"?" (owner)":""}</option>`).join("")}`;
+function tmChips(m){
+  const ids=Object.keys(m.projects).sort((a,b)=>TM_RANK[m.projects[a]]-TM_RANK[m.projects[b]]||tmProjName(a).localeCompare(tmProjName(b)));
+  if(!ids.length)return `<span class="fog" style="font-size:12.5px">Not on any project yet</span>`;
+  return ids.map(id=>{const role=m.projects[id],p=proj(id),inner=`<b>${TM_ROLE[role]}</b><span>${esc(tmProjName(id))}</span>`;
+    return p?`<button type="button" class="tm-chip ${role}" data-tm-proj="${esc(id)}" ${T("Who manages, reviews and views this project.")}>${inner}</button>`:`<span class="tm-chip ${role}">${inner}</span>`}).join("");
+}
+/* the PM of a project, under its matrix row head and on its All products row */
+function tmPmNote(id){const pm=tmPm(id);return pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:TM_NO_PM}
+const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects show no roles before this
+function tmRowPm(id){return tmOn()?tmPmNote(id):""}
+/* --- who an Inbox item waits on --- */
+/* the PM it goes to: only an item filed for the PM, never a gate (team.answer_refusal). Without one, the owner. */
+const tmRoute=l=>tmOn()&&l.for_pm&&l.kind!=="urgent"?tmPm(l.project):undefined;
+function tmMine(l){
+  if(!tmOn())return true;
+  const pm=tmRoute(l);
+  return pm?pm.id===TM.data.me.id:TM.data.me.owner;
+}
+function tmRouteTag(l){
+  if(!tmOn()||!l.for_pm||l.kind==="urgent")return "";
+  const pm=tmRoute(l);
+  return !pm?TM_NO_PM:pm.id===TM.data.me.id?"":`<span class="badge">Routed to ${esc(pm.name)} (PM)</span>`;
+}
+/* why the server would refuse this login's answer, or "" */
+function tmWhyNot(l){
+  if(!tmOn()||TM.data.me.owner)return "";
+  const pm=tmRoute(l);
+  if(!pm||pm.id!==TM.data.me.id)return pm?`${pm.name} (PM) or the owner answers this.`:"Only the owner can answer this.";
+  return answers[l.id]&&!answers[l.id].by?"The owner already answered this.":"";
+}
+/* checked again on submit: Ctrl+Enter, and a form drafted before roles arrived, get past a disabled Save */
+function tmRefusal(id){const l=DATA.levers.find(x=>x.id===id);return l?tmWhyNot(l):""}
+/* the Inbox rows to show, with a "My items / All items" switch when some wait on someone else. A login that
+   can answer nothing sees every item and no switch. */
+function tmScope(list){
+  const mine=list.filter(tmMine),can=tmOn()&&(TM.data.me.owner||Boolean(TM.data.me.pm?.length));
+  if(!can||mine.length===list.length)return {rows:list,pills:""};
+  const all=TM.scope==="all";
+  const pill=(k,label,n,tip)=>`<button type="button" class="pill" aria-current="${all===(k==="all")}" data-inbox-scope="${k}" ${T(tip)}>${label} <span class="mono" style="opacity:.75">${n}</span></button>`;
+  return {rows:all?list:list.filter(l=>l.id===openLever||tmMine(l)), // an open item is never hidden
+    pills:`<div style="display:flex;gap:6px;flex-wrap:wrap;padding:10px 14px">${pill("mine","My items",mine.length,"Items routed to you, answered ones included.")}${pill("all","All items",list.length,"Every item, with who it is routed to.")}</div>`};
+}
+/* who manages, reviews and views, on a project card */
+function tmCard(id){
+  if(!tmOn())return "";
+  const chips=role=>tmPeople().filter(m=>m.projects[id]===role).map(m=>`<span class="tm-chip ${role}"><b>${TM_ROLE[role]}</b><span>${esc(m.name)}</span></span>`).join("");
+  return `<div class="tm-card tm-chips">${chips("pm")||TM_NO_PM}${chips("reviewer")||`<span class="fog" style="font-size:12px">No reviewer</span>`}${chips("viewer")}${tmBtn(`data-tm-proj="${esc(id)}"`,"Project roles","Who manages, reviews and views this project.","btn sm tm-cardbtn")}</div>`;
+}
+const tmWanted=()=>route.view==="team"||location.protocol!=="file:"; // the screen, and every view: Inbox counts follow roles
+/* every change of view, and each product's cards, asks the server again */
+function tmVisit(){
+  const at=tmWanted()?route.view+(route.view==="home"?" "+route.product:""):""; // All and each product are separate lists
+  if(at!==TM.at){TM.at=at;TM.loaded=false}
+  if(at&&!TM.loaded)teamLoad();
+  return at;
+}
+/* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
+const TM_DIGEST_AT=["08:00","09:00","17:00"];
+function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
+function tmNotifyHtml(m){
+  const can=tmNotifyCan(m),off=can?"":"disabled",mode=m.notify||"inbox",at=m.digest_time||TM_DIGEST_AT[0];
+  return `<div class="tm-chips" ${can?"":T("Only an owner or this person can change this.")}><select class="tm-sel" data-tm-notify="${esc(m.id)}" aria-label="${esc("Notifications for "+m.name)}" ${T(TM_NOTIFY[mode][1])} ${off}>${Object.keys(TM_NOTIFY).map(k=>`<option value="${k}" ${k===mode?"selected":""}>${TM_NOTIFY[k][0]}</option>`).join("")}</select>${mode==="inbox"?"":`<select class="tm-sel" data-tm-digest="${esc(m.id)}" aria-label="${esc("Digest time (UTC) for "+m.name)}" ${T("The weekday digest goes out after this time, UTC.")} ${off}>${TM_DIGEST_AT.map(x=>`<option value="${x}" ${x===at?"selected":""}>${x} UTC</option>`).join("")}</select>`}</div>`;
+}
+function tmNotify(id,field,value){
+  if(TM.busy){ffToast("Still saving the last change: try again.",false,true);render();return Promise.resolve(false)}
+  TM.busy="notify";
+  return ffPostJson("api/team/notify",{person:id,[field]:value})
+    .then(b=>{TM.busy=false;TM.data=b;render();$("#main").querySelector(`[data-tm-notify="${CSS.escape(id)}"]`)?.focus();ffToast("Notifications saved.");return true})
+    .catch(e=>{TM.busy=false;if(e.status===403||e.status===404)teamLoad();ffToast("Not saved: "+e.message,false,true);render();return false});
+}
+function tmListHtml(edit){
+  const owners=tmPeople().filter(m=>m.role==="owner").length;
+  return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Notifications</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
+    const you=m.id===TM.data.me.id,stuck=you&&TM.data.me.email?"You cannot remove your own access: ask another owner.":m.role==="owner"&&owners<2?"A team needs at least one owner.":"";
+    return `<tr><td><div class="tm-who"><span class="tm-av" aria-hidden="true">${esc(tmInitials(m))}</span><div style="min-width:0"><span class="tm-nm">${esc(m.name)}</span> ${you?`<span class="badge">You</span>`:""} ${m.role==="owner"?`<span class="badge tm-owner">Owner</span> <span class="badge tm-none" ${T("Decides money, production, merge and customer email, and covers projects with no PM.")}>Owner fallback + gates</span>`:""}${m.email?`<div class="tm-mail">${esc(m.email)}</div>`:""}</div></div></td>
+     <td class="full"><div class="tm-chips">${tmChips(m)}</div></td>
+     <td class="full">${tmNotifyHtml(m)}</td>
+     <td class="full"><div class="tm-chips">${tmBtn(`data-tm-assign="${esc(m.id)}"`,"Assign projects","Pick this person's role on each project.","btn sm tm-go",!edit)}${tmBtn(`data-tm-remove="${esc(m.id)}"`,"Remove",stuck||"Take this person off the team.","btn sm danger",!edit||Boolean(stuck))}</div></td></tr>`}).join("")}</tbody></table>`;
+}
+/* "1 PM · 2 reviewers" from a person's {project: role} */
+function tmCounts(roles){
+  const held=Object.values(roles);
+  return [["pm","PM"],["reviewer","reviewer"],["viewer","viewer"]].map(([r,w])=>{const n=held.filter(x=>x===r).length;return n?n+" "+w+(n>1?"s":""):""}).filter(Boolean);
+}
+const tmSummary=m=>[m.role==="owner"?"Owner":"",...tmCounts(m.projects)].filter(Boolean).join(" · ")||"No projects";
+function tmMatrixHtml(edit){
+  const people=tmPeople();
+  return `<div class="tm-matrix"><table><thead><tr><th class="tm-pin">Project</th>${people.map(m=>`<th><div class="tm-who"><span class="tm-av sm" aria-hidden="true">${esc(tmInitials(m))}</span><span>${esc(m.name)}<small class="fog" style="display:block;font-size:10.5px;font-weight:400">${esc(tmSummary(m))}</small></span></div></th>`).join("")}</tr></thead><tbody>${tmByProduct(tmProjects()).map(([,name,list])=>`<tr class="tm-grp"><td class="tm-pin">${esc(name)}</td><td colspan="${people.length}"></td></tr>${list.map(p=>{
+    const pm=tmPm(p.id);
+    return `<tr><td class="tm-pin"><button type="button" class="tm-nm tm-link" data-tm-proj="${esc(p.id)}" ${T("Who manages, reviews and views this project.")}>${healthIcon(stats(p).health,12)}${esc(p.name)}</button><div>${tmPmNote(p.id)}</div></td>${people.map(m=>{
+      const cur=m.projects[p.id]||"none";
+      return `<td><select class="tm-sel ${cur}" data-tm-cell="${esc(p.id)}" data-tm-who="${esc(m.id)}" aria-label="${esc(m.name+" on "+p.name)}" ${edit?"":"disabled"}>${tmOpts(cur,pm&&pm.id!==m.id?"PM (replaces "+pm.name+")":"PM")}</select></td>`}).join("")}</tr>`}).join("")}`).join("")}</tbody></table></div>`;
+}
+function tmAddHtml(){
+  const f=TM.form,first=!TM.data.configured;
+  return `<div class="box" style="margin-top:14px"><h2>Add a person</h2>
+   <p class="fog" style="font-size:12.5px;margin:0 0 12px">This gives them a role here. It sends no email and creates no login: give them access to the dashboard where your logins are managed.</p>
+   <form class="tm-form" data-tm-add>
+    <div class="fld"><label for="tmEmail">Email</label><input id="tmEmail" type="email" required placeholder="sam@example.com" data-tm-f="email" value="${esc(f.email)}" autocomplete="off"></div>
+    <div class="fld"><label for="tmName">Name</label><input id="tmName" required maxlength="80" data-tm-f="name" value="${esc(f.name)}" autocomplete="off"></div>
+    <div class="fld"><label for="tmRole">Org role</label><select id="tmRole" data-tm-f="role"><option value="member" ${f.role==="member"?"selected":""}>Member</option><option value="owner" ${f.role==="owner"?"selected":""}>Owner</option></select></div>
+    <button type="submit" class="btn primary" ${TM.busy?"disabled":""} ${T(first?"Add the first person. You are asked to confirm.":"Add this person to the team.")}>Add person</button>
+   </form>
+   <p class="fog" style="font-size:12px;margin:8px 0 0">An owner makes every change, decides money, production, merge and customer email, and covers projects with no PM. A member gets a role per project: PM, reviewer or viewer.</p>
+   ${TM.formErr?`<p style="color:#f3a3a3;font-size:12.5px;margin:8px 0 0" role="alert">${esc(TM.formErr)}</p>`:""}</div>`;
+}
+const TM_PERM_COLS=["Project asks","Money, production, merge and customer email","PR reviews","Project roles"];
+const TM_PERMS=[["Owner","All of them. Covers projects with no PM.","Yes, only an owner","When set as reviewer","Every change, including this screen"],
+ ["PM, one per project","Items an agent filed for the PM: choices already applied, scope, dates, unblocking","No","No","Reviewers and viewers of their project"],
+ ["Reviewer","Read only","No","Named to agents as the project's reviewer","Read only"],
+ ["Viewer, or no role on the project","Read only","No","No","Read only"]];
+const tmPermsHtml=()=>`<div class="box" style="margin-top:14px"><h2>What each role can do</h2><table class="tbl stack"><thead><tr><th>Role</th>${TM_PERM_COLS.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${TM_PERMS.map(([role,...can])=>`<tr><td class="full"><span class="tm-nm">${role}</span></td>${can.map((c,i)=>`<td class="full"><span class="only-m fog">${TM_PERM_COLS[i]}: </span>${c}</td>`).join("")}</tr>`).join("")}</tbody></table><p class="fog" style="font-size:12px;margin:10px 0 0">Everyone who can log in reads the whole dashboard. Roles limit what they can change.</p></div>`;
+function viewTeam(sec){
+  if(!TM.data)return TM.err?`<div class="banner stop"><span><b style="color:var(--paper)">The team did not load.</b> ${esc(TM.err)}</span>${tmBtn("data-tm-retry","Retry","Load the team again.")}</div>`:`<p class="status">Loading the team…</p>`;
+  const d=TM.data,edit=tmCanEdit(),n=d.people.length;
+  const body=!n?`<div class="ff-empty" style="margin-top:12px"><div class="big">${d.configured?"No person to show":"No team yet"}</div><div>${d.configured?"Roles are on, but no entry in the team config could be read.":`Today whoever passes the login is the owner. Adding the first person turns roles on: ${d.me.email?`you (${esc(d.me.email)}) stay an owner`:"the first person you add must be an owner"}, and every other login becomes read-only.`}</div></div>`
+    :`<div class="panel" style="padding:0;overflow:hidden;margin-top:12px;min-width:0"><div class="panel-h"><h2>${sec==="matrix"?"Assignment matrix":"People and projects"} <span class="ct">${n}</span></h2></div>${sec==="matrix"?tmMatrixHtml(edit):tmListHtml(edit)}</div>`;
+  return `<p class="status"><b>Team.</b> ${d.configured?`${n} ${n===1?"person":"people"}.`:"One owner: whoever passes the login."} Each person holds one role per project, and a project has one PM.</p>
+   ${d.problems.length?`<div class="banner stop"><span><b style="color:var(--paper)">This screen cannot save until the team config is fixed:</b> ${esc(d.problems.join("; "))}</span></div>`:""}
+   ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's, apart from your own notifications. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team${d.me.id?", apart from your own notifications":""}.</span></div>`}
+   ${n===1&&edit?`<div class="ff-empty" style="margin-top:12px"><div class="big">Only the owner is on this team</div><div>Add someone below, then use Assign projects.</div></div>`:""}
+   ${body}${edit?tmAddHtml():""}${tmPermsHtml()}`;
+}
+/* every change goes through here: the server checks it and returns the new team */
+function tmSave(body,done){
+  const key=JSON.stringify(body),mine=()=>!TM.proj&&TM.draft?.pid===body.person; // only the drawer this came from closes with it
+  if(TM.busy){
+    if(TM.busy!==key){TM.skipped=true;ffToast("Still saving the last change: try again.",false,true);render()} // the same change twice (a double click) is one
+    return Promise.resolve(false);
+  }
+  TM.busy=key;TM.skipped=false;
+  return ffPostJson("api/team",body)
+    .then(b=>{TM.busy=false;TM.data=b;$("#tmDlg").close();if(mine())$("#teamDrawer").close();render();
+      if(mine()&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-assign="${CSS.escape(body.person)}"]`)?.focus(); // the drawer's opener was redrawn
+      if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else ffToast(done); // ff: also inside an open drawer
+      return true})
+    .catch(e=>{TM.busy=false;$("#tmDlg").close();
+      if(body.action==="add")TM.formErr=e.message;
+      if(e.status===403||body.action!=="add"&&(e.status===409||e.status===404)){if(mine())$("#teamDrawer").close();teamLoad()} // what was shown is out of date
+      ffToast("Not saved: "+e.message,false,true);render();return false});
+}
+function tmDialog(title,html,okLabel,danger,onOk){
+  const d=$("#tmDlg");
+  d.innerHTML=`<h2 id="tmDlgT">${esc(title)}</h2>${html}<div class="foot">${tmBtn("data-tm-dlg-cancel","Cancel","Close without saving.")}${tmBtn("data-tm-dlg-ok",esc(okLabel),"Save this change.",danger?"btn sm danger":"btn sm primary")}</div>`;
+  d.querySelector("[data-tm-dlg-cancel]").onclick=()=>{d.close();render()};
+  d.querySelector("[data-tm-dlg-ok]").onclick=()=>onOk(d);
+  d.oncancel=()=>setTimeout(render);
+  if(!d.open)d.showModal();
+}
+/* changes {project: role|"none"} for one person; was: their roles as the screen showed them when the change was made.
+   Taking a project from another PM is confirmed first */
+function tmAssign(pid,changes,was){
+  const m=tmGet(pid);if(!m)return;
+  was={...(was||m.projects)};
+  const taken=Object.keys(changes).filter(id=>changes[id]==="pm"&&tmPm(id)&&tmPm(id).id!==pid);
+  const replace=Object.fromEntries(taken.map(id=>[id,tmPm(id).id]));
+  const send=keep=>tmSave({action:"assign",person:pid,was,projects:changes,replace,keep_reviewer:keep},"Saved: "+m.name);
+  if(!taken.length)return send(false);
+  tmDialog(taken.length===1?"Replace the PM?":"Replace "+taken.length+" PMs?",
+    `<p>A project has one PM. ${esc(m.name)} takes over:</p><ul style="margin:0 0 12px;padding-left:18px;font-size:13px">${taken.map(id=>`<li>${esc(tmProjName(id))}, from ${esc(tmPm(id).name)}</li>`).join("")}</ul><label class="tm-check"><input type="checkbox" id="tmKeep"> Keep the outgoing PM as reviewer</label>`,
+    "Replace PM",false,d=>send(d.querySelector("#tmKeep").checked));
+}
+function tmRemove(pid){
+  const m=tmGet(pid);if(!m)return;
+  const was={...m.projects},managed=Object.keys(was).filter(id=>was[id]==="pm");
+  const others=tmPeople().filter(x=>x.id!==pid);
+  tmDialog("Remove "+m.name+"?",`<p>Their login keeps working until you remove it where logins are managed, but it becomes read-only.</p>${managed.map(id=>`<div class="fld" style="margin-bottom:8px"><label>New PM for ${esc(tmProjName(id))}</label><select data-tm-heir="${esc(id)}">${tmPmOpts(others)}</select></div>`).join("")}`,
+    "Remove",true,d=>{const takeover=Object.fromEntries([...d.querySelectorAll("[data-tm-heir]")].map(s=>[s.dataset.tmHeir,s.value])),moved=tmHandover(takeover);
+      tmSave({action:"remove",person:pid,was,takeover},"Removed "+m.name+(moved?": "+moved:""))});
+}
+function tmAdd(){
+  const f=TM.form,body={action:"add",email:f.email.trim(),name:f.name.trim(),role:f.role};
+  const send=()=>{TM.formErr="";tmSave(body,"Added "+(body.name||body.email)).then(ok=>{if(ok){TM.form={email:"",name:"",role:"member"};render()}})};
+  if(TM.data.configured)return send();
+  tmDialog("Turn roles on?",`<p>${TM.data.me.email?`You (${esc(TM.data.me.email)}) become an owner.`:"The first person must be an owner."} Every login that is not on the team becomes read-only. A team can be changed later, but not removed.</p>`,"Turn roles on",false,send);
+}
+/* the Assign projects drawer works on a draft; nothing is sent until Save */
+function tmOpenDrawer(pid){
+  const m=tmGet(pid);if(!m)return;
+  TM.proj=null;TM.draft={pid,q:"",was:{...m.projects},roles:{...m.projects},bulk:{}};
+  $("#tmDwTitle").innerHTML=`<b>Assign projects</b> · ${esc(m.name)}`;
+  $("#tmDwBody").innerHTML=`<input class="input" type="search" id="tmQ" data-tm-q placeholder="Search projects or products" aria-label="Search projects" style="margin-bottom:12px"><div id="tmList"></div><div class="tm-foot" id="tmFoot"></div>`;
+  tmPaintList();$("#teamDrawer").showModal();
+}
+/* the project's own drawer: who manages (owner only), reviews and views (owner or its PM). Saved at once, like the matrix */
+function tmShowProj(id){
+  TM.proj=id;$("#tmDwTitle").innerHTML=`<b>Project roles</b> · ${esc(tmProjName(id))}`;tmPaintProj();
+}
+function tmOpenProj(id){
+  if(!proj(id))return;
+  TM.draft=null;$("#tmDwBody").innerHTML="";tmShowProj(id);
+  if(!$("#teamDrawer").open)$("#teamDrawer").showModal();
+}
+function tmPaintProj(){
+  const id=TM.proj,p=proj(id),s=p&&stats(p),pm=tmPm(id),owner=tmCanEdit(),edit=!TM.data.problems.length&&(owner||tmManages(id)),back=tmPlace($("#tmDwBody"));
+  const list=(role,attr)=>tmPeople().map(m=>{const cur=m.projects[id]||"none",blocked=cur==="pm"||role==="viewer"&&cur==="reviewer",reviews=role==="reviewer";
+    return `<div class="tm-row"><label><input type="checkbox" ${attr}="${esc(m.id)}" ${cur===role?"checked":""} ${edit&&!blocked?"":"disabled"}><span><span class="tm-nm">${esc(m.name)}</span>${reviews&&m.email?`<small class="tm-mail">${esc(m.email)}</small>`:""}${blocked?`<small>${TM_ROLE[cur]} here</small>`:""}</span></label>${reviews?`<span class="fog" style="font-size:11.5px" ${T("Open projects this person reviews.")}>${tmLoad(m)} rev</span>`:""}</div>`}).join("")||`<div class="tm-row"><span class="fog">Nobody on the team yet.</span></div>`;
+  const reviewing=tmPeople().filter(m=>m.projects[id]==="reviewer").map(m=>m.name).join(", ");
+  $("#tmDwBody").innerHTML=`${p?`<div class="tm-head">${health(s.health)}<span class="badge">${esc(DATA.products[p.product]?.name||p.product)}</span>${p.closedAt?`<span class="badge">Closed</span>`:""}${p.kind==="build"&&s.t?`<span class="fog">${s.d}/${s.t} units merged</span>`:""}<span class="fog">${esc(targetOf(p,s))}</span>${pm?"":TM_NO_PM}${tmProjects().some(x=>x.id!==id)?`<span class="tm-steps">${tmBtn(`data-tm-step="-1"`,"Previous","Roles of the project before this one.")}${tmBtn(`data-tm-step="1"`,"Next","Roles of the project after this one.")}</span>`:""}</div>`:""}
+   ${edit?"":`<div class="banner warn" style="margin:0 0 12px"><b style="color:var(--paper)">Read only.</b> The owner changes this, and the project's PM changes its reviewers and viewers.</div>`}
+   <div class="fld" style="margin-bottom:12px"><label for="tmPmSel">PM for this project</label><select id="tmPmSel" class="tm-sel" style="width:100%" ${owner?"":"disabled"}>${tmPmOpts(tmPeople(),pm?.id)}</select></div>
+   <div class="tm-prod"><div class="tm-prod-h"><b>Who reviews</b></div>${list("reviewer","data-tm-rev")}</div>
+   <div class="tm-prod"><div class="tm-prod-h"><b>Who views</b></div>${list("viewer","data-tm-view")}</div>
+   <div class="tm-prod"><div class="tm-prod-h"><b>Who answers here</b></div><dl class="tm-kv"><dt>Project asks</dt><dd>${pm?`${esc(pm.name)} (PM) for the items an agent filed for the PM, an owner for the rest`:"An owner: there is no PM"}</dd><dt>Money, production, merge and customer email</dt><dd>Owners only</dd><dt>PR reviews</dt><dd>${reviewing?esc(reviewing):"Nobody on the team: the effort dial's reviewer"}</dd></dl></div>
+   <div class="tm-foot">${p?`<a class="btn sm" href="${esc(cardHref(p.product,id))}" ${T("The project's plan, updates and pull requests.")}>Open project page</a>`:""}<span style="margin-left:auto"></span>${tmBtn("data-tm-close","Close","Changes here are already saved.")}</div>`;
+  back();
+}
+function tmChanges(){
+  const {was:before,roles}=TM.draft,out={};
+  for(const id of new Set([...Object.keys(before),...Object.keys(roles)])){const was=before[id]||"none",now=roles[id]||"none";if(was!==now)out[id]=now}
+  return out;
+}
+function tmPaintList(){
+  const dr=TM.draft,q=dr.q.trim().toLowerCase(),back=tmPlace($("#tmDwBody"));
+  const held=DATA.projects.filter(p=>p.closedAt&&dr.was[p.id]); // closed, but this person still has a role there
+  const groups=tmByProduct([...tmProjects(),...held]).map(([k,name,list])=>[k,name,list.filter(p=>tmMatches(p,name,q))]).filter(x=>x[2].length);
+  $("#tmList").innerHTML=groups.map(([k,name,list])=>`<div class="tm-prod"><div class="tm-prod-h"><b>${esc(name)}</b><span class="badge">${list.length}</span><div class="tm-bulk"><select class="tm-sel" data-tm-bulk="${esc(k)}" aria-label="Role for every listed project of ${esc(name)}">${tmOpts(dr.bulk[k]||"reviewer")}</select>${tmBtn(`data-tm-bulk-go="${esc(k)}"`,"Set all listed","Give this role on every project listed here.")}</div></div>${list.map(p=>{
+    const role=dr.roles[p.id]||"none",pm=tmPm(p.id),mine=pm&&pm.id===dr.pid;
+    return `<div class="tm-row"><label><input type="checkbox" data-tm-on="${esc(p.id)}" ${role!=="none"?"checked":""}><span><span class="tm-nm">${healthIcon(stats(p).health,12)} ${esc(p.name)}</span><small>${p.closedAt?"Closed · ":""}${pm?"PM: "+esc(pm.name)+(mine?" (current)":""):"No PM · owner fallback"}${role==="pm"&&pm&&!mine?" · will be replaced":""}</small></span></label><select class="tm-sel ${role}" data-tm-role="${esc(p.id)}" aria-label="Role on ${esc(p.name)}">${tmOpts(role)}</select></div>`}).join("")}</div>`).join("")
+    ||`<div class="ff-empty"><div class="big">No project matches</div><div>Clear the search to see them all.</div></div>`;
+  const n=Object.keys(tmChanges()).length,by=tmCounts(dr.roles).join(" · ");
+  $("#tmFoot").innerHTML=`<span class="fog" style="font-size:12.5px">${by||"No projects"} · ${n?n+" change"+(n===1?"":"s"):"no changes"}</span><span style="margin-left:auto"></span>${tmBtn("data-tm-close","Cancel","Close without saving.")}${tmBtn("data-tm-save","Save assignments","Send these changes.","btn sm primary",!n)}`;
+  back();
+}
+const tmSetDraft=(ids,role)=>{for(const id of ids){if(role==="none")delete TM.draft.roles[id];else TM.draft.roles[id]=role}tmPaintList()};
+document.addEventListener("click",e=>{
+  let x;
+  if(e.target.closest("[data-tm-retry]")){teamLoad();render();return}
+  if(x=e.target.closest("[data-tm-assign]")){tmOpenDrawer(x.dataset.tmAssign);return}
+  if(x=e.target.closest("[data-tm-proj]")){tmOpenProj(x.dataset.tmProj);return}
+  if(x=e.target.closest("[data-tm-step]")){tmShowProj(tmStep(TM.proj,Number(x.dataset.tmStep)));return}
+  if(x=e.target.closest("[data-tm-remove]")){tmRemove(x.dataset.tmRemove);return}
+  if(e.target.closest("[data-tm-close]")){$("#teamDrawer").close();return}
+  if(e.target.closest("[data-tm-save]")){tmAssign(TM.draft.pid,tmChanges(),TM.draft.was);return}
+  if(x=e.target.closest("[data-tm-bulk-go]")){const k=x.dataset.tmBulkGo,q=TM.draft.q.trim().toLowerCase(),name=DATA.products[k].name;
+    tmSetDraft(tmProjects().filter(p=>p.product===k&&tmMatches(p,name,q)).map(p=>p.id),TM.draft.bulk[k]||"reviewer")}
+});
+document.addEventListener("change",e=>{
+  const t=e.target,d=t.dataset||{};
+  if(d.tmCell){tmAssign(d.tmWho,{[d.tmCell]:t.value});return}
+  if(d.tmNotify||d.tmDigest){tmNotify(d.tmNotify||d.tmDigest,d.tmNotify?"notify":"digest_time",t.value);return}
+  if("tmRev" in d){tmAssign(d.tmRev,{[TM.proj]:t.checked?"reviewer":"none"});return}
+  if("tmView" in d){tmAssign(d.tmView,{[TM.proj]:t.checked?"viewer":"none"});return}
+  if(t.id==="tmPmSel"){const pm=tmPm(TM.proj);if(t.value)tmAssign(t.value,{[TM.proj]:"pm"});else if(pm)tmAssign(pm.id,{[TM.proj]:"none"});return}
+  if(d.tmRole){tmSetDraft([d.tmRole],t.value);return}
+  if(d.tmOn){tmSetDraft([d.tmOn],t.checked?"reviewer":"none");return}
+  if(d.tmBulk)TM.draft.bulk[d.tmBulk]=t.value;
+});
+document.addEventListener("input",e=>{
+  const d=e.target.dataset||{};
+  if(d.tmF){TM.form[d.tmF]=e.target.value;return}
+  if("tmQ" in d){TM.draft.q=e.target.value;tmPaintList()}
+});
+document.addEventListener("submit",e=>{if(e.target.closest("[data-tm-add]")){e.preventDefault();tmAdd()}});
+addEventListener("hashchange",()=>{$("#tmDlg")?.close?.();$("#teamDrawer")?.close?.()}); // Back and links dismiss them
+$("#teamDrawer")?.addEventListener?.("close",()=>{ // a save redrew the card that opened it: put focus back on its button
+  if(!TM.proj||$("#main").contains(document.activeElement))return; // focus is still in the closing drawer here
+  const b=$("#main").querySelector(`[data-tm-proj="${CSS.escape(TM.proj)}"]`);if(!b)return;
+  const fold=b.closest("details");if(fold)fold.open=true; // the redraw also closed the Quiet section
+  b.focus();
+});
+/* --- End Team --- */
 /* marked tabs: title, mark badge, one sentence of what the page will do */
 const STUB_WHAT={
  "projects/sprint/effort":"Dials agent effort per feature, from the per-project split the dispatcher already reads.",
@@ -11223,8 +11597,7 @@ const STUB_WHAT={
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
  "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
- "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it.",
- "settings/team":"Who is on the team, their accounts and what each may reach."};
+ "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it."};
 const STUB_INFO={
  "projects/sprint/effort":{terms:["effort dial","sprint board","sprint"],protoTerms:["effort dial"],why:"Adjust agents per project against your daily review capacity."},
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
@@ -11232,8 +11605,7 @@ const STUB_INFO={
  "health/infra":{terms:["infra"],protoTerms:["infra"],why:"Automate routine server checks, restarts, and disk or TLS alerts."},
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
- "settings/general/oss":{terms:["open source","oss"],protoTerms:["open source"],why:"Package a synthetic-data quickstart and secret-free setup export."},
- "settings/team":{terms:["team"],protoTerms:["team"],why:"Support multiple reviewers, per-project owners, and notification rules."}
+ "settings/general/oss":{terms:["open source","oss"],protoTerms:["open source"],why:"Package a synthetic-data quickstart and secret-free setup export."}
 };
 function stubMatchText(hay,term){
   const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
@@ -11611,6 +11983,7 @@ const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 
  sliders:'<path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>'};
 Object.assign(ICON,ICON_NAV);
 const HOW_TO_READ={
+ "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
  "settings/policies/levels":"One level per agent action: Allowed runs alone, Ask first files an Inbox question, Off skips it. A product or project can override the global default; Reset removes the override. Locked rows cannot change. Below: the PM caps, what agents did alone (Undo) and the choices applied by default (Change).",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
@@ -11771,6 +12144,7 @@ function render(){
     :route.view==="uptime"?viewUptime()
     :route.view==="settings"?viewSettingsGeneral(route)
     :route.view==="levels"?viewLevels()
+    :route.view==="team"?viewTeam(route.sec||"people")
     :route.view==="routing"?viewReviewRouting()
     :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")
@@ -11788,7 +12162,9 @@ function render(){
     :route.view==="growth"?viewGrowth()
     :route.view==="support-outputs"?viewSupportOutputs()
     :effProd==="all"?viewAll():viewHome(effProd);
+  const tmBack=route.view==="team"?tmPlace($("#main")):null;
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
+  tmBack?.();
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(route.view==="org")ogAfterRender();
   const ob=$("#officeBtn");
@@ -11821,6 +12197,8 @@ function render(){
   pmTalkSyncModal();
   if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
   if(route.view==="levels"&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
+  if(route.view!=="team")TM.formErr="";
+  if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();
   if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
   if(route.view==="automation"&&autoTab==="develop-queue"&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
@@ -11841,7 +12219,8 @@ const apGoalDirty=()=>{
 const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+let qaFeature=()=>{}; // open New feature on one project; set by the + New block
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -12066,7 +12445,6 @@ let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
 addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -12089,6 +12467,7 @@ document.addEventListener("click",e=>{
   if(e.target.id === "clearSkillSearch" || e.target.closest("#clearSkillSearch")){ skillQuery = ""; render(); return; }
   if(e.target.id === "resetSkillFilter"){ skillQuery = ""; skillGroup = "all"; render(); return; }
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
+  const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
   const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
   const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const G0=GROUPS[grp.dataset.group];location.hash=hrefOf(grp.dataset.group==="inbox"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,grp.dataset.group,G0.tabs[0][0],G0.tabs[0][3]?G0.tabs[0][3][0][0]:null);return}
   const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;const ss=secsOf(route.group,gt.dataset.gtab);location.hash=hrefOf(route.product,route.group,gt.dataset.gtab,ss?ss[0][0]:null);return}
@@ -12292,6 +12671,8 @@ document.addEventListener("submit",e=>{
   }
   const f=e.target.closest("[data-form]");if(!f)return;e.preventDefault();
   const choice=[...f.querySelectorAll("input[name=c]")].find(i=>i.checked)?.value,msg=f.querySelector(".msg"),btn=f.querySelector("button[type=submit]");
+  const refusal=tmRefusal(f.dataset.form);
+  if(refusal){btn.disabled=true;msg.innerHTML=`<span class="fog">${esc(refusal)}</span>`;return}
   if(!choice){msg.innerHTML=`<span class="err">Pick an option first.</span>`;return}
   btn.disabled=true;btn.textContent="Saving…";
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
@@ -12561,7 +12942,7 @@ const FF_KEY=`<div class="ff-key"><span><i class="done"></i>done</span><span><i 
 function featBox(pid){
  const L=byProj(pid),n=L.filter(gateOn).length;
  const head=`<h2>Features <span class="ct" ${Tf("Features followed on this project.")}>${L.length}</span>${n?`<span class="badge" style="color:var(--lime)" ${Tf("Features stopped at a gate you own.")}>${n} wait${n>1?"s":""} on you</span>`:""}<button class="btn sm" type="button" data-ff-new="${esc(pid)}">+ New feature</button></h2>`;
- if(!L.length)return`<div class="box ff-box">${head}<div class="ff-empty"><div class="big">No features in this project yet</div>Write one line. The dispatcher turns it into a prototype and asks you to validate it before anything is built.<br><button class="btn primary" type="button" data-ff-new="${esc(pid)}">+ New feature</button></div></div>`;
+ if(!L.length)return`<div class="box ff-box">${head}<div class="ff-empty"><div class="big">No features in this project yet</div>Write the idea and answer a few questions. An agent turns it into a prototype and asks you to validate it before anything is built.<br><button class="btn primary" type="button" data-ff-new="${esc(pid)}">+ New feature</button></div></div>`;
  const o=f=>gateOn(f)?0:f.cur==="fail"?1:f.at>=7?3:2;
  return`<div class="box ff-box">${head}${FF_KEY}${[...L].sort((a,b)=>o(a)-o(b)).map(f=>track(f,false)).join("")}</div>`;
 }
@@ -12684,44 +13065,7 @@ function ffRetry(raw){
   .catch(err=>{ffBusy.delete(raw.id);render();ffToast("Not saved: "+err.message,false,true)});
 }
 
-const ffDlg=document.getElementById("ffDlg"),ffFiles=[];
-ffDlg?.addEventListener("close",()=>attDrop(ffFiles));
-ffDlg?.addEventListener("cancel",e=>{e.preventDefault();ffDlg.close()});
-ffDlg?.addEventListener("click",e=>{if(e.target===ffDlg||e.target.closest("[data-ff-cancel]"))ffDlg.close()});
-function openNew(pid){
- if(!ffDlg)return;
- const p=proj(pid),repos=(DATA.productRepos&&p&&DATA.productRepos[p.product])||[];
- const repoField=repos.length===1?"":repos.length>1
-  ?`<label class="as-lbl" for="ffRepo" style="margin-top:10px">Repository</label><select class="ff-in" id="ffRepo">${repos.map(r=>`<option value="${esc(r)}">${esc(r)}</option>`).join("")}</select>`
-  :`<label class="as-lbl" for="ffRepo" style="margin-top:10px">Repository (owner/name)</label><input class="ff-in" id="ffRepo" autocomplete="off" placeholder="owner/name">`;
- ffDlg.innerHTML=`<form data-ff-form="${esc(pid)}"><h2 id="ffNewT">New feature</h2><p>Project: <b style="color:var(--paper);font-weight:510">${esc(ffPname(pid))}</b>. One line is enough. The dispatcher turns it into a prototype and asks you to validate it before anything is built.</p>
-  <label class="as-lbl" for="ffIdea">The idea, in one line</label><input class="ff-in" id="ffIdea" maxlength="140" autocomplete="off" placeholder="Example: let admins import users from a CSV file">
-  ${repoField}${attBox("ff")}<div class="ff-err" data-ff-err hidden></div><div class="foot"><button class="btn" type="button" data-ff-cancel>Cancel</button><button class="btn primary" type="submit">Add feature</button></div></form>`;
- ffDlg.showModal();document.querySelector("#ffIdea",ffDlg)?.focus();
-}
-ffDlg?.addEventListener("submit",e=>{
- e.preventDefault();
- const form=e.target,pid=form.dataset.ffForm,v=(form.querySelector("#ffIdea")?.value||"").trim(),er=form.querySelector("[data-ff-err]"),btn=form.querySelector("button[type=submit]");
- if(v.length<4){er.hidden=false;er.textContent="Write at least a few words, so the dispatcher can tell what you mean.";return}
- const repoEl=form.querySelector("#ffRepo"),repo=repoEl?repoEl.value.trim():"";
- if(repoEl&&!repo){er.hidden=false;er.textContent="Enter a repository as owner/name.";return}
- er.hidden=true;if(!attReady("ff"))return;
- if(btn){btn.disabled=true;btn.textContent="Adding…"}
- const body={action:"create",project:pid,idea:v,...attSend(ffFiles)};if(repo)body.repo=repo;
- ffFlushPending();
- ffPostJson("api/features",body)
-  .then(rec=>{
-   (DATA.features=DATA.features||[]).push(rec);
-   ffDlg.close();render();
-   ffToast(`Added "${ffTitle(rec)}": the prototyper started (~3 h agent).`);
-  })
-  .catch(err=>{
-   if(btn){btn.disabled=false;btn.textContent="Add feature"}
-   er.hidden=false;er.textContent=err.message;
-   ffToast("Not saved: "+err.message,false,true);
-  });
-});
-const ffHasDraft=()=>Boolean(ffPending)||Boolean(ffDlg&&ffDlg.open)||[...document.querySelectorAll("textarea[data-ff-note]")].some(t=>t.value.trim().length>0||!t.closest(".ff-sb")?.hidden);
+const ffHasDraft=()=>Boolean(ffPending)||[...document.querySelectorAll("textarea[data-ff-note]")].some(t=>t.value.trim().length>0||!t.closest(".ff-sb")?.hidden);
 window.addEventListener("pagehide",()=>ffFlushPending(true));
 document.addEventListener("input",e=>{
  const n=e.target.closest?.("[data-ff-note]");
@@ -12735,7 +13079,7 @@ document.addEventListener("click",e=>{
   const tEl=$("#toast");if(tEl)tEl.style.display="none";ffClearDlgToast();
   render();ffToast("Undone");return;
  }
- if(x=e.target.closest("[data-ff-new]")){openNew(x.dataset.ffNew);return}
+ if(x=e.target.closest("[data-ff-new]")){qaFeature(x.dataset.ffNew);return}
  if(!(x=e.target.closest("[data-ff-act]")))return;
  const id=x.dataset.id,a=x.dataset.ffAct,raw=ffRawList().find(q=>q.id===id);
  if(a==="sbtoggle"){
@@ -13021,10 +13365,12 @@ document.addEventListener("drop",e=>{
 
 /* ---------- files and links, in every form that starts work ---------- */
 // attList[form] -> its list. A row is {id,name,link:true,url} or {id,name,type,size,url,file,state:"up"|"ok"|"bad",have,uid,err}
-const attList={as:()=>AS.files,ff:()=>ffFiles};
+const attList={as:()=>AS.files};
 const ATT_MAX=10,ATT_MB=200,ATT_SLICE=8*1024*1024;
 const attIco=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
 let attId=0,attPaste=0;
+// L.at: the number of the question on screen. A file added there belongs to it. L.all shows every file
+const attHere=L=>L.all?L:L.filter(f=>f.at===L.at);
 const attSize=b=>b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
 function attRow(f){
  const th=f.link?`<i class="qa-th">${attIco("M6.5 9.5l3-3M7 4.5l1.5-1.5a3 3 0 014.5 4.5L11.5 9M9 11.5L7.5 13A3 3 0 013 8.5L4.5 7")}</i>`:/^image\//.test(f.type)?`<img class="qa-th" src="${esc(f.url)}" alt="">`:/^video\//.test(f.type)?`<video class="qa-th" src="${esc(f.url)}" muted preload="metadata"></video>`:`<i class="qa-th">${attIco("M4 2h5l3 3v9H4zM9 2v3h3")}</i>`;
@@ -13033,10 +13379,10 @@ function attRow(f){
 }
 function attBox(form){
  const L=attList[form]();
- return`<div class="qa-att" data-att="${form}"><div class="as-lbl">Files or links (optional)</div><div class="qa-zone"><div class="qa-ar"><label class="btn" tabindex="0" role="button">${attIco("M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1 0 01-1.5-1.4l4.6-4.6")}Add files<input type="file" multiple hidden></label><span class="qa-hint">or drop them here, or press ${/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V"}</span><b class="qa-now">Drop to add</b></div><div class="ff-in qa-paste" data-f-link contenteditable="true" role="textbox" aria-label="Paste a link, a photo or a video" data-ph="Paste a link, a photo or a video" spellcheck="false" autocapitalize="off">${esc(L.txt||"")}</div></div><div class="ff-err" data-f-err role="alert" hidden></div><ul class="qa-fl">${L.map(attRow).join("")}</ul></div>`;
+ return`<div class="qa-att" data-att="${form}"><div class="as-lbl">Files or links (optional)</div><div class="qa-zone"><div class="qa-ar"><label class="btn" tabindex="0" role="button">${attIco("M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1 0 01-1.5-1.4l4.6-4.6")}Add files<input type="file" multiple hidden></label><span class="qa-hint">or drop them here, or press ${/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V"}</span><b class="qa-now">Drop to add</b></div><div class="ff-in qa-paste" data-f-link contenteditable="true" role="textbox" aria-label="Paste a link, a photo or a video" data-ph="Paste a link, a photo or a video" spellcheck="false" autocapitalize="off">${esc(L.txt||"")}</div></div><div class="ff-err" data-f-err role="alert" hidden></div><ul class="qa-fl">${attHere(L).map(attRow).join("")}</ul></div>`;
 }
 const attOf=box=>attList[box.dataset.att]();
-function attDraw(L){document.querySelectorAll(".qa-att").forEach(b=>{if(attOf(b)===L)b.querySelector(".qa-fl").innerHTML=L.map(attRow).join("")});tick()}
+function attDraw(L){document.querySelectorAll(".qa-att").forEach(b=>{if(attOf(b)===L)b.querySelector(".qa-fl").innerHTML=attHere(L).map(attRow).join("")});tick()}
 const attShow=box=>(box.querySelector(".qa-fl li:last-child")||box).scrollIntoView({block:"nearest"});
 const attErr=(box,m)=>{const e=box.querySelector("[data-f-err]");e.hidden=!m;e.textContent=m||""};
 // slices, because a proxy may refuse a large request. A slice that fails is sent again, then Retry goes on from there
@@ -13071,7 +13417,7 @@ function attAdd(box,files,pasted){
   if(x.size>ATT_MB*1e6){no.push(`${x.name} is over ${ATT_MB} MB. Paste a link to it instead.`);continue}
   if(!x.size){no.push(`${x.name} is empty.`);continue}
   if(L.length>=ATT_MAX){no.push(`${ATT_MAX} files and links at most.`);break}
-  const f={id:++attId,name:pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name,type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0};
+  const f={id:++attId,name:pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name,type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0,at:L.at};
   L.push(f);attUp(L,f);
  }
  attErr(box,no.join(" "));attDraw(L);attShow(box);
@@ -13084,7 +13430,7 @@ function attLink(box,v){
  const L=attOf(box);let u;try{u=new URL(/^[a-z]+:/i.test(v)?v:"https://"+v)}catch{}
  if(!u||!/^https?:$/.test(u.protocol)||!u.hostname.includes(".")||/\s/.test(v)||u.href.length>2000){attErr(box,"This is not a link. Example: https://example.com/video");return false}
  if(L.length>=ATT_MAX){attErr(box,`${ATT_MAX} files and links at most.`);return false}
- L.push({id:++attId,link:true,name:u.hostname.replace(/^www\./,"")+(u.pathname==="/"?"":u.pathname),url:u.href,state:"ok"});
+ L.push({id:++attId,link:true,name:u.hostname.replace(/^www\./,"")+(u.pathname==="/"?"":u.pathname),url:u.href,state:"ok",at:L.at});
  attErr(box,"");attDraw(L);attShow(box);return true;
 }
 // the link still in the field counts too. Returns false when it is not one
@@ -13103,7 +13449,7 @@ function attReady(form){
  if(m)box?.scrollIntoView({block:"nearest"});
  return!m;
 }
-const attSend=L=>L.length?{files:L.map(f=>f.link?{url:f.url}:{id:f.uid})}:{};
+const attSend=L=>L.length?{files:L.map(f=>({...(f.link?{url:f.url}:{id:f.uid}),...(f.at?{about:f.at}:{})}))}:{};
 const attDrop=L=>{L.forEach(f=>{f.gone=true;if(!f.link)URL.revokeObjectURL(f.url)});L.length=0;L.txt=""};
 // closing the file picker without a choice fires a cancel event that bubbles, and the dialogs close on cancel
 document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input"))e.stopPropagation()},true);
@@ -13154,7 +13500,7 @@ document.addEventListener("drop",e=>{
 (()=>{
 const I=attIco;
 const ACT=[
- ["feature","f","New feature","Your idea. An agent makes a prototype first.",I("M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z")],
+ ["feature","f","New feature","Your idea, a few questions, then an agent makes a prototype.",I("M8 2l1.6 4.4L14 8l-4.4 1.6L8 14l-1.6-4.4L2 8l4.4-1.6z")],
  ["bug","b","Report a bug","Opens an issue. Triage checks it, the fix lane takes it.",I("M5 6.5a3 3 0 016 0v3a3 3 0 01-6 0zM8 4V2.5M5 8H2.5M13.5 8H11M5 10.5L3 12M11 10.5l2 1.5M5 6L3 4.5M11 6l2-1.5")],
  ["roadmap","r","Add to the roadmap","Keep an idea for later. Nothing starts.",I("M2.5 4h7M2.5 8h11M2.5 12h5")],
  ["project","p","New project","A bigger piece of work with its own plan and dates.",I("M2 4.5h4l1.5 1.5H14v7H2z")],
@@ -13215,19 +13561,22 @@ const area=(id,l,ph)=>`<label class="as-lbl" for="${id}">${l}</label><textarea c
 const seg=(name,label,opts)=>`<div class="as-lbl">${label}</div><div class="qa-seg" role="group" aria-label="${label}">${opts.map(([v,l])=>`<button type="button" data-seg="${name}" data-v="${v}" aria-pressed="${S[name]===v}">${l}</button>`).join("")}</div>`;
 const next=t=>`<p class="qa-next"><b>What happens next:</b> ${t}</p>`;
 function repoSel(){
- const L=(DATA.productRepos||{})[S.prod]||[],set=(DATA.bugRepos||{})[S.prod];
- if(S.qaRepo==null&&L.includes(set))S.qaRepo=set; // the repo bug reports already go to
+ const F=S.act==="feature",p=F&&S.proj&&proj(S.proj);
+ if(F&&!p)return"";
+ const L=(DATA.productRepos||{})[F?p.product:S.prod]||[],set=(DATA.bugRepos||{})[S.prod];
+ if(F&&!L.length)return text("qaRepo","Where is the code (owner/name)","acme/app");
+ if(!F&&S.qaRepo==null&&L.includes(set))S.qaRepo=set; // the repo bug reports already go to
  return L.length>1?`<label class="as-lbl" for="qaRepo">Where is the code</label><select class="ff-in" id="qaRepo"><option value="">Pick the repo</option>${L.map(x=>`<option ${x===S.qaRepo?"selected":""}>${esc(x)}</option>`).join("")}</select>`:"";
 }
 const FORM={
- feature:()=>["New feature","Continue",projSel()+next("you write the idea. An agent makes a prototype, and nothing is built before you validate it.")],
+ feature:()=>["New feature","Next: questions",projSel()+text("qaText","The idea, in one line","What should people be able to do?")+repoSel()+attBox("qa")+next("the factory reads this project, then asks a few questions about this idea. After that an agent makes a prototype for you to validate.")],
  bug:()=>["Report a bug",S.dups?"Report anyway":"Report bug",prodSel()+repoSel()+text("qaText","What broke","Example: the export button does nothing on iPhone")+area("qaMore","How to see it (optional)","1. Open the page\n2. Press the button")+attBox("qa")
   +(S.dups?`<p class="qa-next" role="alert"><b>It looks already reported:</b> ${S.dups.map(d=>`<a href="https://github.com/${esc(S.dupRepo)}/issues/${Number(d.number)}" target="_blank" rel="noopener" style="color:var(--paper);text-decoration:underline">#${Number(d.number)} ${esc(d.title)}</a>`).join(", ")}</p>`
    :next("an issue opens in the product's repo. Everyone who can read that repo can read it, so leave out customer names and private links. Triage checks it, then the fix lane picks it up. The issue shows the links, the files stay on this server. Without steps, files or links it waits: add them on the issue, then remove its needs-recording label."))],
  roadmap:()=>["Add to the roadmap","Add to roadmap",prodSel()+text("qaText","Title","Example: gift cards in the app")+seg("lane","When",[["now","Now"],["next","Next"],["later","Later"]])+attBox("qa")+next(S.lane==="now"?"it goes first in Now. No agent starts by itself.":"it waits there until you move it. No agent starts.")],
- project:()=>["New project","Create project",prodSel()+text("qaText","Name","Example: subscriptions")+seg("kind","Kind",[["build","Build: a list to finish"],["loop","Loop: a number to move"]])
+ project:()=>["New project","Next: questions",prodSel()+text("qaText","Name","Example: subscriptions")+seg("kind","Kind",[["build","Build: a list to finish"],["loop","Loop: a number to move"]])
   +(S.kind==="loop"?text("qaMetric","What is measured","Example: sign-ups per week")+`<div class="qa-two"><div>${text("qaBase","Today","120",'inputmode="decimal"')}</div><div>${text("qaGoal","Target","200",'inputmode="decimal"')}</div></div>`:"")
-  +attBox("qa")+next("the project gets its card on the product's page. Then start an agent on it, or add its first feature.")],
+  +attBox("qa")+next("the factory reads this product, then asks a few questions, so the first agent knows what to aim for.")],
  agent:()=>["Start an agent","Continue",projSel()+next("you check the brief and pick who does the work, then it starts.")],
  message:()=>["Message an agent","Send message",msgPick()+area("qaMore","Message","Example: stop after the tests pass and show me a screenshot")+attBox("qa")+next("the session gets it as your message. If it is working, it reads it when the current step ends.")],
 };
@@ -13238,26 +13587,94 @@ function msgPick(){
  if(!all.length)return`<p class="qa-next">No open session can get a message. Use Start an agent.</p>`;
  return`<div class="as-lbl">Session${!q&&here.length?` on ${esc(proj(S.proj).name)}. Search to see all.`:""}</div>`+ssBox("data-qaq","qa",q,"Search by name or handle")+ssList(q||!here.length?all:here,q,S.thread,"data-qa-sess");
 }
+/* questions, written by the model for this idea. S.step: undefined = the form, "load", "down", a question's index, "sum" */
+const FN=()=>S.act==="feature",guided=()=>FN()||S.act==="project";
+const where=()=>FN()?proj(S.proj).name:DATA.products[S.prod].name;
+const ideaKey=()=>[S.act,FN()?S.proj:S.prod,S.qaText.trim(),FN()?S.qaRepo:""].join("|");
+const qWait=()=>S.asking&&S.asking===ideaKey();
+// the owner's note in place of questions is edited where it was written: a one-line field would join its lines
+const openQ=i=>{if(S.Q[i].options.length){S.step=i;return}S.step="down";if(S.typed?.at!=="down")S.typed={at:"down",v:S.A[0]}};
+function ask(){
+ if(S.Q&&S.key===ideaKey()){S.asking=null;openQ(0);paint();return} // a reply still on its way is for another idea
+ S.step="load";paint();
+ if(qWait())return; // the same idea is already with the model
+ const mine=S,key=S.asking=ideaKey();
+ ffPostJson("api/questions",{idea:S.qaText.trim(),...(FN()?{project:S.proj,repo:S.qaRepo||undefined}:{product:S.prod})}).then(b=>{
+  if(mine.asking!==key)return;
+  mine.files.forEach(f=>delete f.at); // they were added to questions that are gone
+  Object.assign(mine,{asking:null,key,Q:b.questions,found:b.found,A:[],typed:null});
+  if(mine.step==="load")mine.step=0;else return;
+  if(dlg.open&&S===mine)paint();
+ },e=>{
+  if(mine.asking!==key)return;
+  mine.asking=null;mine.why=e.status?e.message:"the server did not answer";
+  if(mine.step!=="load")return;
+  const no=e.status===400;mine.step=no?undefined:"down"; // the idea or the name itself is refused: back to the form
+  if(dlg.open&&S===mine){paint(no?mine.why:"");if(no)focusOn("#qaText")}
+ });
+}
+const own_=i=>S.typed?.at===i?S.typed.v:S.A[i]&&!S.Q[i].options.includes(S.A[i])?S.A[i]:"";
+function stepHtml(){
+ const F=FN(),i=S.step,T=F?"New feature":"New project",idea=`<p style="margin-bottom:10px">${esc(S.qaText.trim())} · ${esc(where())}</p>`,nx='<button class="btn primary" type="button" data-q-next>Next</button>';
+ if(i==="load")return[`<h2 id="qaT">${T}</h2>${idea}<p class="qa-next" role="status">${cellLoader("sm")} Reading ${esc(where())}: ${F?"its plan, its last updates, the roadmap":"its projects, the roadmap"} and the screens that exist. Then it writes the questions. About 10 seconds.</p>`,""];
+ if(i==="down")return[`<h2 id="qaT">No questions this time</h2>${idea}<p class="qa-next">${esc(S.why[0].toUpperCase()+S.why.slice(1))}. Try again, or write what the agent must know.</p><label class="as-lbl" for="qaOwn">What must the agent know?</label><textarea class="ff-in" id="qaOwn" maxlength="1000">${esc(S.typed?.at===i?S.typed.v:"")}</textarea>${attBox("qa")}`,'<button class="btn" type="button" data-q-again>Try again</button>'+nx];
+ if(i==="sum")return[`<h2 id="qaT">${T}: what the agent gets</h2><dl class="qa-sum"><dt>${F?"Idea":"Name"}</dt><dd>${esc(S.qaText.trim())}<button class="linkbtn" type="button" data-q-edit="form" aria-label="Edit the ${F?"idea":"name"}">Edit</button></dd>${S.Q.map((q,n)=>{const fs=S.files.filter(f=>f.at===n+1);return`<dt>${esc(q.q)}</dt><dd ${S.A[n]?"":'class="fog"'}>${S.A[n]?esc(S.A[n]):"The agent decides and tells you"}<button class="linkbtn" type="button" data-q-edit="${n}" aria-label="Edit the answer to: ${esc(q.q)}">Edit</button></dd>${fs.length?`<dd class="fog qa-fa">With ${fs.map(f=>esc(f.name)).join(", ")}</dd>`:""}`}).join("")}</dl>${attBox("qa")}${next(F?"an agent makes a prototype in about 3 hours. It lands in your Inbox. Nothing is built before you validate it.":"the project gets its card on the product's page with these answers. Every agent you start on it gets them.")}`,`<button class="btn primary" type="button" data-qa-go ${S.busy?"disabled":""}>${S.busy?"Saving…":F?"Add feature":"Create project"}</button>`];
+ const q=S.Q[i];
+ return[`<div class="qa-prog">Question ${i+1} of ${S.Q.length}</div>${i===0&&S.found.length?`<div class="qa-found"><b>Already known from ${esc(where())}</b><ul>${S.found.map(f=>`<li>${esc(f)}</li>`).join("")}</ul></div>`:""}<h2 id="qaT">${esc(q.q)}</h2><p style="margin-bottom:10px">${esc(q.why)}</p><div class="qa-opts">${q.options.map((x,n)=>`<button type="button" data-q-opt="${n}" aria-pressed="${S.A[i]===x}">${esc(x)}</button>`).join("")}${q.need?"":`<button type="button" data-q-auto aria-pressed="${S.A[i]===null}">Decide for me</button>`}</div><label class="as-lbl" for="qaOwn">Or in your words</label><input class="ff-in" id="qaOwn" maxlength="300" autocomplete="off" value="${esc(own_(i))}">${attBox("qa")}`,nx];
+}
+function paintStep(err){
+ const same=S.drawn===S.step,top=dlg.scrollTop;S.drawn=S.step;
+ S.files.at=typeof S.step==="number"?S.step+1:undefined;S.files.all=S.step==="sum";
+ const[body,go]=stepHtml();
+ dlg.innerHTML=`${body}<div class="ff-err" role="alert" ${err?"":"hidden"}>${esc(err||"")}</div><div class="foot"><button class="btn" type="button" data-q-back style="margin-right:auto">Back</button><button class="btn" type="button" data-qa-x>Cancel</button>${go}</div>`;
+ dlg.scrollTop=same?top:0;
+ if(!same)(dlg.querySelector(".qa-opts [aria-pressed=true],.qa-opts button")||dlg.querySelector("[data-qa-go],#qaOwn,[data-q-back]")).focus({preventScroll:true});
+}
+function answer(v){
+ if(!attTyped(dlg.querySelector(".qa-att")))return;
+ S.A[S.step]=v;S.typed=null;
+ const i=S.Q.findIndex((_,k)=>S.A[k]===undefined);S.step=i<0?"sum":i;paint();
+}
+function qNext(){
+ keep();const v=(S.typed?.v||"").trim();
+ if(S.step==="down"){
+  if(v.length<4)return bad("Write a few words, or try again.","#qaOwn");
+  if(!attTyped(dlg.querySelector(".qa-att")))return;
+  S.files.forEach(f=>delete f.at);
+  Object.assign(S,{Q:[{q:"What must the agent know?",why:"",options:[],need:true}],found:[],A:[v],key:ideaKey(),typed:null,step:"sum"});paint();return;
+ }
+ if(v)return answer(v);
+ const a=S.A[S.step]; // a cleared answer in the owner's words is no answer
+ if(a===undefined||a&&!S.Q[S.step].options.includes(a))return bad(S.Q[S.step].need?"This one needs an answer. A wrong guess here wastes the prototype.":"Pick an answer, or Decide for me.","#qaOwn");
+ answer(a);
+}
+function qBack(){
+ keep();if(S.step==="sum")openQ(S.Q.length-1);else S.step=typeof S.step==="number"&&S.step?S.step-1:undefined;
+ paint();if(S.step===undefined)focusOn("#qaText");
+}
 function paint(err){
+ if(S.step!==undefined)return paintStep(err);
+ S.drawn=S.files.at=undefined;S.files.all=false;
  const[t,go,body]=FORM[S.act](),top=dlg.scrollTop;
  dlg.innerHTML=`<h2 id="qaT">${t}</h2>${body}<div class="ff-err" role="alert" ${err?"":"hidden"}>${esc(err||"")}</div><div class="foot"><button class="btn" type="button" data-qa-back style="margin-right:auto">All actions</button><button class="btn" type="button" data-qa-x>Cancel</button><button class="btn primary" type="button" data-qa-go ${S.busy?"disabled":""}>${S.busy?"Saving…":go}</button></div>`;
  dlg.scrollTop=top;
  if(S.thread&&!dlg.querySelector('[data-qa-sess][aria-pressed="true"]'))S.thread=null; // never send to a session you cannot see
 }
-function start(k){
+function start(k,note){
  menu.hidePopover();
  if(qaDraft[k]){S=qaDraft[k];delete qaDraft[k];tick()}
  else S={act:k,proj:C.p?C.p.id:"",prod:C.prod||"",lane:"next",kind:"build",files:[]};
- if(S.proj&&(k==="agent"||k==="feature"))return go2(k);
- paint();dlg.showModal();
- ([...dlg.querySelectorAll("select,input,textarea")].find(x=>!x.value)||dlg.querySelector("select,button")).focus();
+ if(S.proj&&k==="agent")return openAssign(S.proj);
+ paint(note);dlg.showModal();
+ ([...dlg.querySelectorAll("select,input:not([type=file]),textarea")].find(x=>!x.value)||dlg.querySelector("select,button")).focus();
 }
-const go2=k=>k==="agent"?openAssign(S.proj):openNew(S.proj); // these two have their own form
+qaFeature=id=>{const p=proj(id);C={p,prod:p.product};const d=qaDraft.feature;if(d&&!d.proj){d.proj=id;d.qaRepo=""} // the repo was of another project
+ start("feature",d&&d.proj!==id?`This is your unfinished feature for ${ffPname(d.proj)}. Finish it or cancel it, then add one here.`:"")};
 const FIELDS=["qaText","qaMore","qaMetric","qaBase","qaGoal","qaRepo"];
-const keep=()=>FIELDS.forEach(id=>{const x=document.getElementById(id);if(x)S[id]=x.value});
+const keep=()=>{FIELDS.forEach(id=>{const x=document.getElementById(id);if(x)S[id]=x.value});const o=dlg.querySelector("#qaOwn");if(o)S.typed={at:S.step,v:o.value}};
 const saveDraft=()=>{keep();if(S.busy||S.files.length||S.files.txt||FIELDS.some(f=>f!=="qaRepo"&&(S[f]||"").trim()))qaDraft[S.act]=S;tick()};
 const focusOn=sel=>dlg.querySelector(sel)?.focus();
-const pick=id=>{keep();S.proj=id;S.pq="";paint();focusOn("[data-qa-go]")};
+const pick=id=>{keep();S.proj=id;S.pq="";S.qaRepo="";paint();focusOn(S.act==="feature"?"#qaText":"[data-qa-go]")};
 const retype=(el,key)=>{const at=el.selectionStart,sel=el.matches("[data-qapq]")?"[data-qapq]":"[data-qaq]";keep();S[key]=el.value;
  paint();const n=dlg.querySelector(sel);n.focus();n.setSelectionRange(at,at)};
 dlg.addEventListener("cancel",saveDraft);
@@ -13270,10 +13687,17 @@ dlg.addEventListener("input",e=>{
 });
 dlg.addEventListener("click",e=>{
  const at=sel=>e.target.closest(sel);let x;
+ if(e.detail>1&&(e.target===dlg||at("[data-q-opt],[data-q-auto],[data-q-next],[data-qa-go]")))return; // a double click: its second half lands on what came next
  if(e.target===dlg){saveDraft();dlg.close();return}
  if(at("[data-qa-x]")){attDrop(S.files);dlg.close();return}
  if(at("[data-qa-back]")){saveDraft();dlg.close();openMenu(true);return}
  if(at("[data-qa-go]"))return send();
+ if(x=at("[data-q-opt]"))return answer(S.Q[S.step].options[+x.dataset.qOpt]);
+ if(at("[data-q-auto]"))return answer(null);
+ if(at("[data-q-next]"))return qNext();
+ if(at("[data-q-back]"))return qBack();
+ if(at("[data-q-again]")){keep();S.key=null;return ask()}
+ if(x=at("[data-q-edit]")){const n=x.dataset.qEdit;if(n==="form")S.step=undefined;else openQ(+n);paint();if(n==="form")focusOn("#qaText");return}
  if(x=at("[data-qa-sess]")){keep();S.thread=x.dataset.qaSess;paint();focusOn("#qaMore");return}
  if(x=at("[data-qa-proj]"))return pick(x.dataset.qaProj);
  if(at("[data-qa-chg]")){keep();S.proj="";paint();focusOn("[data-qapq]");return}
@@ -13289,6 +13713,10 @@ dlg.addEventListener("keydown",e=>{
   if(e.key==="ArrowDown"){e.preventDefault();L[Math.min(i+1,L.length-1)]?.focus();return}
   if(e.key==="ArrowUp"){e.preventDefault();(i>0?L[i-1]:dlg.querySelector("[data-qapq]")).focus();return}
  }
+ if(e.key==="Enter"&&S.step!==undefined&&S.step!=="sum"){
+  if(e.target.id==="qaOwn"&&(e.target.matches("input")||e.metaKey||e.ctrlKey)){e.preventDefault();e.stopPropagation();qNext()}
+  return;
+ }
  if(e.key==="Enter"&&(e.target.matches("input:not([data-qaq])")||e.metaKey||e.ctrlKey)){e.preventDefault();e.stopPropagation();send()}
 });
 const bad=(m,f)=>{paint(m);focusOn(f)};
@@ -13297,7 +13725,9 @@ const num=v=>{const t=(v||"").replace(/\s/g,"");return /^-?\d+([.,]\d+)?$/.test(
 function send(){
  if(S.busy)return;
  keep();const k=S.act,v=(S.qaText||"").trim();
- if(k==="feature"||k==="agent"){if(!S.proj)return bad("Pick a project.","[data-qapq]");dlg.close();return go2(k)}
+ if((k==="feature"||k==="agent")&&!S.proj)return bad("Pick a project.","[data-qapq]");
+ if(k==="agent"){dlg.close();return openAssign(S.proj)}
+ const answers=()=>({answers:S.Q.map((q,i)=>({q:q.q,a:S.A[i],need:q.need}))});
  let req;
  if(k==="message"){
   const t=(S.qaMore||"").trim();
@@ -13306,10 +13736,13 @@ function send(){
   if(!t)return bad("Write a message.","#qaMore");
   const thread=S.thread;req=()=>ffPostJson("api/messages",{thread,text:t,...attSend(S.files)});
  }else{
-  if(!S.prod)return bad("Pick a product.","#qaProd");
+  if(k!=="feature"&&!S.prod)return bad("Pick a product.","#qaProd");
   if(v.length<(k==="bug"?8:4))return bad("Write at least a few words.","#qaText");
   if(k==="roadmap")req=()=>roadAdd(S.prod,S.lane,v,attSend(S.files));
-  else if(k==="bug"){
+  else if(k==="feature"){
+   if($("#qaRepo")&&!(S.qaRepo||"").trim())return bad("Say where the code is.","#qaRepo");
+   req=()=>{ffFlushPending();return ffPostJson("api/features",{action:"create",project:S.proj,idea:v,...(S.qaRepo?{repo:S.qaRepo.trim()}:{}),...answers(),...attSend(S.files)})};
+  }else if(k==="bug"){
    if($("#qaRepo")&&!S.qaRepo)return bad("Pick the repo.","#qaRepo");
    req=()=>ffPostJson("api/bugs",{product:S.prod,title:v,steps:S.qaMore||"",new:!!S.dups,...attSend(S.files),...(S.qaRepo?{repo:S.qaRepo}:{})});
   }else{
@@ -13321,9 +13754,10 @@ function send(){
     if(!isFinite(b.target))return bad("Write the target in digits only, like 2000.","#qaGoal");
     if(b.target<=b.baseline)return bad("Write a target above the number today.","#qaGoal");
    }
-   req=()=>ffPostJson("api/projects",{...b,...attSend(S.files)});
+   req=()=>ffPostJson("api/projects",{...b,...answers(),...attSend(S.files)});
   }
  }
+ if(guided()&&S.step!=="sum")return attTyped(dlg.querySelector(".qa-att"))&&ask();
  if(!attReady("qa"))return;
  const mine=S; // the owner may close the form, or open another one, before the answer comes
  mine.busy=true;paint();
@@ -13341,7 +13775,10 @@ function send(){
 }
 function done(s,b){
  const P=s.prod&&DATA.products[s.prod].name,link=(h,l,out)=>` <a href="${esc(h)}" ${out?'target="_blank" rel="noopener"':""} style="color:var(--paper);text-decoration:underline;margin-left:8px;white-space:nowrap">${l}</a>`;
- if(s.act==="project"){
+ if(s.act==="feature"){
+  (DATA.features=DATA.features||[]).push(b);renderPreservingDraft();
+  ffToast(`Added "${esc(ffTitle(b))}": the prototyper started (~3 h agent).`+link(cardHref(b.product,b.project),"Open project"),true);
+ }else if(s.act==="project"){
   DATA.projects.push(b);renderPreservingDraft();
   ffToast(`Project "${esc(b.name)}" created. After a reload it can take up to 10 min to show again.`+link(cardHref(b.product,b.id),"Open project"),true);
  }else if(s.act==="roadmap"){
