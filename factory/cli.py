@@ -3349,6 +3349,16 @@ def infra_log(a):
     return recent, "\n".join(lines)
 
 
+# ---------- implement ----------
+
+def implement_check(a):
+    from . import implement
+    clean, ws, warnings = implement.check(a.file)
+    n = len(clean["tickets"])
+    obj = {"spec": clean["spec"], "tickets": n, "waves": ws, "warnings": warnings}
+    return obj, "\n".join([f"ok: {n} tickets in {len(ws)} waves"] + [f"warning: {w}" for w in warnings])
+
+
 # ---------- review ----------
 
 def review_record(a):
@@ -4446,6 +4456,10 @@ def parser():
     p.add_argument("--dry-run", action="store_true", help="build payload without sending over HTTP")
     p.add_argument("--project", help="project ID for sample trace (default: fac-metrics)")
     p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
+
+    g = group("implement", "implement-spec pipeline: check a spec's ticket decomposition")
+    p = cmd(g, "check", implement_check, "validate a decomposition JSON file and print its build waves")
+    p.add_argument("file", help="path to the decomposition JSON file")
 
     from . import review as review_mod
     g = group("review", "PR review verdicts and risk routing")
