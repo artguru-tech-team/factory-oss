@@ -294,7 +294,8 @@ class ReviewTrustTest(unittest.TestCase):
             self.assertEqual(allowed, ["Read", "Grep", "Glob", "Edit(/${{ env.REVIEW_JSON }})"])
             # No shell (git diff/log accept --output, and a written .git/config runs programs). Denied outright:
             # the CLI runs read-only shell commands (ls) unasked even in default mode.
-            self.assertIn('--disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**)"', args)
+            # The action writes the job token into the root .git/config as origin.
+            self.assertIn('--disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**),Read(/${{ github.workspace }}/.git/**)"', args)
 
         run_scripts = [s["run"] for s in steps if "run" in s]
         self.assertGreater(len(run_scripts), 0)
@@ -303,6 +304,8 @@ class ReviewTrustTest(unittest.TestCase):
         self.assertEqual(len(root), 1)
         self.assertIn("git init -q .", root[0])
         self.assertIn("--allow-empty", root[0])
+        # Without origin the action's fetch of the base branch throws: the original failure again.
+        self.assertIn("git remote add origin", root[0])
         self.assertLess(steps.index(next(s for s in steps if s.get("name") == "Empty git repo at the workspace root")),
                         steps.index(claude_steps[0]))
         for script in run_scripts:

@@ -64,6 +64,8 @@ jobs:
           git init -q .
           git -c user.name=ci -c user.email=ci@invalid commit -q --allow-empty -m "workspace root"
           git remote add origin "${{ github.server_url }}/${REPO}"
+          # Shallow, so the action's own fetch of the base branch also stays at depth 1.
+          git fetch -q --depth=1 --no-tags origin "$BASE_REF"
 
       - name: Post pending review status
         env:
@@ -144,8 +146,8 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
           # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
-          # /proc (the session's environment) cannot be read.
-          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**)"
+          # /proc (the session's environment) and the root .git/ (where the action writes the job token as origin) cannot be read.
+          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**),Read(/${{ github.workspace }}/.git/**)"
           prompt: ${{ env.REVIEW_PROMPT }}
 
       - name: Validate review output
@@ -191,8 +193,8 @@ jobs:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
           # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
-          # /proc (the session's environment) cannot be read.
-          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**)"
+          # /proc (the session's environment) and the root .git/ (where the action writes the job token as origin) cannot be read.
+          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**),Read(/${{ github.workspace }}/.git/**)"
           prompt: ${{ env.RETRY_PROMPT }}
 
       - name: Validate review output (retry)
