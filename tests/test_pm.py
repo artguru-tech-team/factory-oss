@@ -712,7 +712,7 @@ class Phase2(Base):
         self.assertEqual(len(steps), 4)
         memo_dec = pm.overview(self.T)["decisions"]
         self.assertEqual([d["kind"] for d in memo_dec], ["reorder", "sweep", "signal"])
-        self.assertEqual(steps[1:], [f"{i}. {pm._clip(f'{d['title']}. {d['what']} Next: {d['reco']}', 400)}" for i, d in enumerate(memo_dec, 2)])
+        self.assertEqual(steps[1:], [f"{i}. {pm._memo_step(d)}" for i, d in enumerate(memo_dec, 2)])
         self.assertEqual(item["title"], "3 decisions: Reorder Now for Acme: move Lock withdrawals until... to #1")
         run_log = store.read("pm.json", None)["runs"]
         self.assertEqual(run_log[-1]["filed"], item["id"])
@@ -1862,14 +1862,24 @@ class Phase4(Base):
         self.digest(self.run_entry(1, "Withdrawals locked (9 tickets)"), enabled=True, project="fine")
         r = pm.overview(self.T)
         d = r["decisions"][0]
-        d["what"] = " ".join(f"word{i}" for i in range(120))
+        d["what"] = " ".join(f"w{i:03d}x" for i in range(120))  # no word is a prefix of another
         with mock.patch.object(pm, "overview", return_value=r):
             item = pm.memo(self.T)
         step = item["context"].splitlines()[1]
-        self.assertTrue(step.startswith(f"2. {d['title']}. word0 word1 "), step)
-        self.assertTrue(step.endswith("..."), step)
+        self.assertTrue(step.startswith(f"2. {d['title']}. w000x w001x "), step)
+        self.assertTrue(step.endswith(f"... Next: {d['reco']}"), step)  # only `what` is cut, the reco stays whole
         self.assertLessEqual(len(step), 403)
-        self.assertIn(step[3:-3].rsplit(" ", 1)[1], d["what"].split())  # the last word is whole
+        cut = step.removesuffix(f"... Next: {d['reco']}")
+        self.assertIn(cut.rsplit(" ", 1)[1], d["what"].split())  # the last word is whole
+
+    def test_memo_step_says_the_title_once_and_never_doubles_a_period(self):
+        d = {"title": "Close 3 finished projects", "what": "Close 3 finished projects: a, b, c.", "reco": "Close them (2 min)."}
+        self.assertEqual(pm._memo_step(d), "Close 3 finished projects: a, b, c. Next: Close them (2 min).")
+        d = {"title": "A very long chore title...", "what": "it spent 3 runs", "reco": "Snooze it."}
+        self.assertEqual(pm._memo_step(d), "A very long chore title... it spent 3 runs. Next: Snooze it.")
+        d = {"title": "Is it live?", "what": "Nobody knows!", "reco": "Check."}
+        self.assertEqual(pm._memo_step(d), "Is it live? Nobody knows! Next: Check.")
+        self.assertEqual(pm._clip("abc def. ghi jkl mno", 12), "abc def...")
 
     def test_two_unsticks_at_once_file_one_item(self):
         import threading
@@ -3606,6 +3616,14 @@ class Auto(Base):
         self.assertEqual(d["title"], f"Acme: errors up since the {pm._day(self.T - timedelta(days=3))} release")
         d, = self.decs(cards=[dict(self.card(day=3, chips=("y", "y", "n")), product="acme")])
         self.assertEqual(d["title"], f"Acme: Support tickets failing since the {pm._day(self.T - timedelta(days=3))} release")
+
+    def test_a_launch_title_dates_the_first_release_failing_the_named_check(self):
+        old = dict(self.card(lid="acme:aaa", day=6, chips=("n", "y", "y")), product="acme")  # a late email only; "sent" counts as another late job
+        new = dict(self.card(lid="acme:bbb", day=3, chips=("y", "n", "y")), product="acme")
+        d, = self.decs(cards=[new, old])
+        self.assertEqual(d["title"], f"Acme: errors up since the {pm._day(self.T - timedelta(days=3))} release")
+        d, = self.decs(cards=[old, dict(new, chips=[dict(x, state="n" if x["name"] == "Support tickets" else "y") for x in new["chips"]])])
+        self.assertEqual(d["title"], f"Acme: Comms sent, Support tickets failing since the {pm._day(self.T - timedelta(days=6))} release")
 
     def test_comms_waiting_for_approval_is_one_gate_per_job_and_never_a_launch(self):
         self.release([self.ship(3, [41], "aaa"), self.ship(4, [42], "bbb")], checks=[self.ERRORS])
