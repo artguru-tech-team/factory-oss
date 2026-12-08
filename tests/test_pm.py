@@ -276,10 +276,28 @@ class Close(Base):
     def test_a_failing_roadmap_move_does_not_stop_the_close(self):
         self.project("a", [phase("A", 4, 4)])
         self.roadmap_row("a")
-        with mock.patch.object(roadmap, "move", side_effect=roadmap.RoadmapError("Notion error", code="notion_error")):
+        with mock.patch.object(roadmap, "move", side_effect=roadmap.RoadmapError("Notion error", code="notion_error")) as move:
             pm.close("a", "", NOW)
+        move.assert_called_once_with("r1", "done")
         self.assertTrue(store.find_project("a")["closedAt"])
         self.assertEqual(self.lane(), "now")
+
+    def test_reopening_puts_the_rows_the_close_marked_done_back_in_next(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "next")
+
+    def test_reopening_leaves_a_row_done_before_the_close(self):
+        self.project("a", [phase("A", 1, 4)])
+        self.roadmap_row("a", lane="done")
+        data = roadmap.load()
+        data["items"][0]["done"] = "2026-01-01"
+        store.write("roadmap.json", data)
+        pm.close("a", "", NOW)
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "done")
 
 
 class Memo(Base):

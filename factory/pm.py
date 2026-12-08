@@ -351,16 +351,22 @@ def close(pid, note="", now=None, by="pm"):
             store.save_project(p)
         # a finished plan marks its roadmap rows done (outside store.lock: move takes it); dropped work keeps its row
         if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
-            try:
-                rows = [i["id"] for i in roadmap.load()["items"] if i.get("project") == pid and i.get("lane") != "done"]
-            except Exception:
-                rows = []  # an unreadable roadmap must not fail the close; the dashboard flag still shows the row
-            for rid in rows:
-                try:
-                    roadmap.move(rid, "done")
-                except Exception:
-                    pass  # e.g. a Notion write error: the row stays in its lane and keeps its flag
+            _move_rows(pid, lambda i: i.get("lane") != "done", "done")
     return p
+
+
+def _move_rows(pid, pick, lane):
+    """Move the project's picked roadmap rows to lane. Best effort: a failure (unreadable roadmap,
+    Notion write error) never fails the close or reopen; the row stays put and keeps its page flag."""
+    try:
+        rows = [i["id"] for i in roadmap.load()["items"] if i.get("project") == pid and pick(i)]
+    except Exception:
+        rows = []
+    for rid in rows:
+        try:
+            roadmap.move(rid, lane)
+        except Exception:
+            pass
 
 
 def reopen(pid):
@@ -368,8 +374,11 @@ def reopen(pid):
         p = store.find_project(pid)
         if not p.get("closedAt"):
             raise FactoryError(f"project {pid!r} is not closed")
-        p.pop("closedAt"), p.pop("closeNote", None)
+        closed = p.pop("closedAt")[:10]
+        p.pop("closeNote", None)
         store.save_project(p)
+    # more work is coming: rows marked done by the close (done on or after its day) go back to Next
+    _move_rows(pid, lambda i: i.get("lane") == "done" and str(i.get("done") or "") >= closed, "next")
     return p
 
 
