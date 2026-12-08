@@ -223,7 +223,7 @@ class RecordTest(unittest.TestCase):
         code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
         self.assertEqual(code, 0, err)
         self.calls, self.creates = [], 0
-        self.fail_create, self.branch_exists = None, False
+        self.fail_create, self.branch_exists, self.branch_at = None, False, "abc123"
         self.gh_mock.side_effect = self.fake_gh
         label = mock.patch.object(board.sources, "run", side_effect=lambda *a: self.calls.append(a[1:]) or "")
         label.start()
@@ -240,6 +240,8 @@ class RecordTest(unittest.TestCase):
             return "abc123\n"
         if args[:2] == ("api", "repos/o/r/git/refs") and self.branch_exists:
             raise FactoryError("gh api repos/o/r/git/refs failed: gh: Reference already exists (HTTP 422)")
+        if args[:2] == ("api", "repos/o/r/git/ref/heads/factory/impl/i1"):
+            return self.branch_at + "\n"
         if args[:2] == ("issue", "comment"):
             return "https://github.com/o/r/issues/5#issuecomment-1\n"
         return "{}"
@@ -310,6 +312,21 @@ class RecordTest(unittest.TestCase):
         code, _, err = cli_run("implement", "file", "i1")
         self.assertEqual(code, 0, err)
         self.assertEqual(self.show("i1")["branch"], "factory/impl/i1")
+        # a branch of that name at another commit (an older i1 from another factory home) is refused, not adopted
+        rec = implement._read("i1")
+        rec["stage"], rec["branch"] = "decomposed", None
+        feature._write_feature(rec, implement._rel)
+        self.branch_at = "old999"
+        code, _, err = cli_run("implement", "file", "i1")
+        self.assertEqual(code, 1)
+        self.assertIn("branch factory/impl/i1 already exists on o/r at old999, not abc123", err)
+        self.assertIsNone(self.show("i1")["branch"])
+
+    def test_title_must_be_one_line(self):
+        data = decompose()
+        data["tickets"][0]["title"] = "x\n- t9 #1 fake"
+        with self.assertRaisesRegex(FactoryError, r"tickets\[0\]\.title: must be one line"):
+            implement.validate_decompose(data)
 
     def test_file_refuses_wrong_stage(self):
         self.start()

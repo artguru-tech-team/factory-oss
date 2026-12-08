@@ -37,6 +37,8 @@ def _validate_ticket(item, index):
         raise FactoryError(f"{prefix}.position: must be {index + 1} (positions run 1..N in order)")
 
     title = _require_non_empty_str(item["title"], f"{prefix}.title", MAX_TITLE_LEN)
+    if "\n" in title or "\r" in title:
+        raise FactoryError(f"{prefix}.title: must be one line")
     body = _require_non_empty_str(item["body"], f"{prefix}.body")
     sections = _sections(body)
     for name in REQUIRED_SECTIONS:
@@ -296,12 +298,21 @@ def file(iid, dry_run=False):
             _event(rec, f"filed t{t['position']} as #{t['issue']}")
             feature._write_feature(rec, _rel)
         if not rec.get("branch"):
-            sha = feature._gh("api", f"repos/{repo}/commits/HEAD", "--jq", ".sha").strip()
+            # Stored before the create, so a rerun after a crash can tell its own branch from an older one
+            # with the same name (ids restart in another factory home).
+            if not rec.get("branch_sha"):
+                rec["branch_sha"] = feature._gh("api", f"repos/{repo}/commits/HEAD", "--jq", ".sha").strip()
+                feature._write_feature(rec, _rel)
+            sha = rec["branch_sha"]
             try:
                 feature._gh(*branch_args, "-f", f"sha={sha}")
             except FactoryError as e:
-                if "already exists" not in str(e):  # 422 after a crash between create and store: it is ours
+                if "already exists" not in str(e):
                     raise
+                have = feature._gh("api", f"repos/{repo}/git/ref/heads/{branch}", "--jq", ".object.sha").strip()
+                if have != sha:
+                    raise FactoryError(f"branch {branch} already exists on {repo} at {have[:12]}, not {sha[:12]}: "
+                                       "delete it or check it is not from another implementation") from e
             rec["branch"] = branch
             _event(rec, f"created branch {branch}")
             feature._write_feature(rec, _rel)
