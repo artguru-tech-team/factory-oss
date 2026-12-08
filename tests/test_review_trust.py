@@ -284,7 +284,18 @@ class ReviewTrustTest(unittest.TestCase):
         ]
         self.assertEqual(len(claude_steps), 2)
         for cs in claude_steps:
-            self.assertNotIn("github_token", cs.get("with", {}))
+            # The job token, never a personal one; strict mode so the tool list is a hard limit.
+            self.assertEqual(cs["with"]["github_token"], "${{ secrets.GITHUB_TOKEN }}")
+            args = cs["with"]["claude_args"]
+            self.assertIn("--permission-mode default", args)
+            self.assertIn("Write(/${{ env.REVIEW_JSON }})", args)
+            self.assertNotRegex(args, r"Write[,\"]")  # no unrestricted Write
+            self.assertIn('--disallowedTools "Read(//proc/**)"', args)
+        # Every step after the first session resets base/ before running its code.
+        first = steps.index(claude_steps[0])
+        for s in steps[first + 1:]:
+            if "PYTHONPATH=base" in s.get("run", ""):
+                self.assertIn('git -C base reset -q --hard "$BASE_SHA"', s["run"])
 
         run_scripts = [s["run"] for s in steps if "run" in s]
         self.assertGreater(len(run_scripts), 0)
