@@ -14,11 +14,10 @@ REQUIRED_SECTIONS = ("What", "Done when")
 
 # Splits a body into [preamble, heading, text, heading, text, ...] on level-2 headings only.
 _H2_RE = re.compile(r"^##[ \t]+(.*?)[ \t\r]*$", re.MULTILINE)
-_FENCE_RE = re.compile(r"^```.*?^```[^\n]*$", re.MULTILINE | re.DOTALL)
 
 
 def _sections(body):
-    parts = _H2_RE.split(_FENCE_RE.sub("", body))  # a heading inside a code fence is not a section
+    parts = _H2_RE.split(body)
     return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
 

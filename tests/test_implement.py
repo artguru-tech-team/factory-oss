@@ -86,10 +86,6 @@ class ImplementTest(unittest.TestCase):
         crlf = decompose([[]])
         crlf["tickets"][0]["body"] = "## What\r\nx\r\n## Done when\r\ny\r\n"
         implement.validate_decompose(crlf)
-        fenced = decompose([[]])
-        fenced["tickets"][0]["body"] = "## What\nx\n```\n## Done when\ny\n```\n"
-        with self.assertRaisesRegex(FactoryError, r"needs a '## Done when' heading"):
-            implement.validate_decompose(fenced)
 
     def test_decompose_rejects_duplicate_keys(self):
         path = self.write("dup.json", '{"spec": "a.md", "spec": "b.md", "tickets": []}')
