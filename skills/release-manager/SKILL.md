@@ -299,7 +299,9 @@ steps 1 to 3 do not apply.
   5. If you run the Office, rebuild its bundle and `factory office install <file>`; a failed Office
      build does not block the release, say so in the report.
   6. `~/factory-live/bin/factory build`, stop the server (README), then `~/factory-live/deploy/watchdog.sh`.
-     If `factory dispatch serve` runs (port 3048), stop it too: its watchdog starts the new code.
+     If `factory dispatch serve` runs (port 3048), stop it too. Its watchdog starts the new code only when
+     the `factory-dispatch-watchdog` line is installed and not commented out: otherwise start it yourself
+     with the command of the `factory-dispatch-boot` line in `deploy/crontab.txt`.
   7. `~/factory-live/bin/factory cron sync` installs the cron lines of `deploy/crontab.txt` (skip it when
      `factory cron --help` fails: an older SHA). List its added, changed and removed lines in the report.
      A failed sync does not roll back the deploy: post an urgent `factory ask` with its error.
@@ -315,9 +317,11 @@ steps 1 to 3 do not apply.
   1. Take the previous SHA from `lastStarted.note` (`prev=<sha>`). Empty: stop and post an urgent ask
      "Factory rollback aborted: prev SHA missing".
   2. If `<prev-sha>` has no `factory/dispatch.py`, first run `~/factory-live/bin/factory dispatch back <job>`
-     for each job `factory dispatch list` shows moved, and stop the process on port 3048 (its older code
-     takes no job lock). If it has one, stop that process after the checkout.
-     Then `git -C ~/factory-live checkout -q --detach <prev-sha>`, build, stop the server, run the watchdog,
+     for each job `factory dispatch list` shows moved (its older code takes no job lock). If a `back`
+     fails, go on and name the job in the urgent ask: its trigger.dev schedule stays, but with the route
+     stopped its runs fail and alert, and the job never runs twice.
+     Then `git -C ~/factory-live checkout -q --detach <prev-sha>`, and only then stop the process on port
+     3048 (stopped earlier, its watchdog could start the new code again). Build, stop the server, run the watchdog,
      then `~/factory-live/bin/factory cron sync` when that SHA has it (it puts back that SHA's cron
      lines; name them in the urgent ask).
      Then do generic Rollback steps 2, 4 and 5: `factory release check factory`, file the issue,

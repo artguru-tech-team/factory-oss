@@ -156,7 +156,7 @@ unreachable. A line someone commented out by hand in the installed crontab stays
 command prints it, and `move` refuses a job paused that way.
 
 Before rolling a release back to a version without this route, run `factory dispatch back` for every
-moved job and stop the process on port 3048. The older `cron sync` puts every cron line back and the
+moved job, check out the older version, then stop the process on port 3048. The older `cron sync` puts every cron line back and the
 older `job run` takes no lock, so a job could otherwise run twice at once.
 
 ### While jobs are moved
@@ -175,4 +175,5 @@ older `job run` takes no lock, so a job could otherwise run twice at once.
   free plan may still apply a 60-minute window (never past the next run); `move` prints a warning
   when it does.
 - The running route keeps the code it started with. After a factory release, stop the process on
-  port 3048 and its watchdog starts the new one.
+  port 3048 and its watchdog starts the new one. With the watchdog line `#off` or paused, start it
+  with the command of the `factory-dispatch-boot` line.
