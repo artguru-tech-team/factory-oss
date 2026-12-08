@@ -3362,6 +3362,18 @@ def implement_plan_sync(a):
     return implement.plan_sync(a.id)
 
 
+def implement_advance(a):
+    from . import implement
+    if bool(a.id) == a.all:
+        raise FactoryError("pass an implementation id or --all")
+    return implement.advance(a.id, a.all)
+
+
+def implement_result(a):
+    from . import implement
+    return implement.result(a.id, a.pos, a.patch, a.result)
+
+
 def implement_show(a):
     from . import implement
     return implement.show(a.id)
@@ -4486,6 +4498,15 @@ def parser():
     p.add_argument("--dry-run", action="store_true", help="print each gh call and change nothing")
     p = cmd(g, "plan-sync", implement_plan_sync, "count the tickets as units of a phase of the build project", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
+    p = cmd(g, "advance", implement_advance, "launch one builder per ready ticket, up to implement.max_builders",
+            write=True)
+    p.add_argument("id", nargs="?", help="implementation id (i<n>)")
+    p.add_argument("--all", action="store_true", help="advance every filed or building implementation (for cron)")
+    p = cmd(g, "result", implement_result, "store a builder's patch and result and mark the ticket built", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("pos", type=int, help="ticket position")
+    p.add_argument("--patch", required=True, help="path to the builder's patch file")
+    p.add_argument("--result", required=True, help="path to the builder's RESULT.md")
     p = cmd(g, "show", implement_show, "show one implementation record")
     p.add_argument("id", help="implementation id (i<n>)")
     cmd(g, "list", implement_list, "list implementation records")

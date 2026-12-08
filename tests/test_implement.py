@@ -17,6 +17,8 @@ from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 BODY = "## What\nAdd the acme widget.\n\n## Done when\n- `acme check` prints ok.\n"
 # Dependencies that give 4 waves: [1, 2], [3, 4], [5, 6, 7], [8].
 DEPS = [[], [], [1], [2], [3], [3, 4], [4], [5, 6, 7]]
+# The same graph with t5 freed: t1, t2 and t5 have no dependencies.
+FREE5 = [[], [], [1], [2], [], [3, 4], [4], [5, 6, 7]]
 
 
 def ticket(pos, deps=(), **overrides):
@@ -219,9 +221,9 @@ class RecordTest(unittest.TestCase):
 
     # ---------- file ----------
 
-    def decomposed(self):
+    def decomposed(self, deps=DEPS):
         self.start()
-        code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
+        code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose(deps)))
         self.assertEqual(code, 0, err)
         self.calls, self.creates = [], 0
         self.fail_create, self.branch_exists, self.branch_at = None, False, "abc123"
@@ -410,6 +412,92 @@ class RecordTest(unittest.TestCase):
         code, out, err = cli_run("implement", "plan-sync", "i1")
         self.assertEqual((code, out, err), (0, "ok: p phase Tickets i1: 2 merged, 0 in PR, 0 blocked of 8\n", ""))
         self.assertEqual(self.phase()[0]["start"], start)
+
+    # ---------- advance and result ----------
+
+    def filed(self, deps=DEPS):
+        self.decomposed(deps)
+        code, _, err = cli_run("implement", "file", "i1")
+        self.assertEqual(code, 0, err)
+
+    def statuses(self):
+        return [t["status"] for t in self.show("i1")["tickets"]]
+
+    def test_advance_launches_only_ready_tickets(self):
+        self.filed()
+        code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, out, err), (0, "launched t1, t2\n", ""))
+        rec = self.show("i1")
+        self.assertEqual(rec["stage"], "building")
+        self.assertEqual(self.statuses(), ["building", "building"] + ["waiting"] * 6)  # t3 waits for t1
+        self.assertEqual([t["run_id"] for t in rec["tickets"][:3]], ["fake-run-2", "fake-run-3", None])
+        self.assertEqual(self.phase()[0]["total"], 8)  # advance synced the plan
+        self.set_statuses("merged")  # t1 merged: t3 is ready, t4 still waits for t2
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t3\n")
+        self.assertEqual(self.statuses(), ["merged", "building", "building"] + ["waiting"] * 5)
+
+    def test_advance_respects_max_builders(self):
+        self.filed(FREE5)
+        config.set_value("implement.max_builders", "2")
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t1, t2\n")
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched none\n")  # both slots are taken
+        config.set_value("implement.max_builders", "3")
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t5\n")
+        self.assertEqual(self.statuses().count("building"), 3)
+        config.set_value("implement.max_builders", "0")
+        code, _, err = cli_run("implement", "advance", "i1")
+        self.assertEqual(code, 1)
+        self.assertIn("implement.max_builders must be a whole number of at least 1", err)
+
+    def test_advance_without_dispatcher_keeps_ticket_waiting(self):
+        self.filed()
+        config.set_value("runner.backend", "t3")  # no assign.dispatcher set
+        code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(out.startswith("launched none\nt1 not launched: no live dispatcher session: "), out)
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], self.statuses()), ("filed", ["waiting"] * 8))
+        self.assertIn("t1 not launched: no live dispatcher session", rec["events"][-1]["event"])
+        config.set_value("runner.backend", "fake")
+        with mock.patch.object(feature, "_check_budget", return_value="app is at its monthly cap"):
+            code, out, _ = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, out), (0, "launched none\nnot launched: app is at its monthly cap\n"))
+        self.assertEqual((len(self.runs.launched), self.statuses()), (1, ["waiting"] * 8))  # only the decompose run
+
+    def test_advance_brief_names_integration_branch_and_issue(self):
+        self.filed()
+        self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
+        run = self.runs.launched[1]
+        self.assertEqual(run["title"], "implement i1 t1")
+        for text in ("factory-builder", "gh issue view 101 -R o/r", "`factory/impl/i1`", "`agent/impl-i1-t1`",
+                     "Never push", "factory implement result i1 1 --patch "):
+            self.assertIn(text, run["brief"])
+
+    def test_advance_stage_gate_and_all(self):
+        self.decomposed()
+        code, _, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is decomposed, advance needs filed or building\n"))
+        self.assertEqual(cli_run("implement", "advance", "--all")[1], "no implementation to advance\n")  # skipped
+        self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
+        self.assertEqual(cli_run("implement", "advance", "--all")[1], "i1: launched t1, t2\n")
+        self.assertEqual(cli_run("implement", "advance")[0], 1)  # neither an id nor --all
+
+    def test_advance_result_stores_patch_and_marks_built(self):
+        self.filed()
+        patch, res = self.write("t1.patch", "diff"), self.write("RESULT.md", "ok")
+        code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building\n"))
+        self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
+        missing = os.path.join(self.tmp.name, "none.patch")
+        code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
+        self.assertEqual((code, err), (1, f"factory: error: patch file not found: {missing}\n"))
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
+        self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual((t1["status"], t1["patch"], t1["result"]), ("built", patch, res))
+        self.assertEqual(self.phase()[0]["inPR"], 1)
+        code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building\n"))
 
 
 if __name__ == "__main__":

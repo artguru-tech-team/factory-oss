@@ -5,7 +5,7 @@ import re
 import shlex
 from datetime import datetime, timedelta, timezone
 
-from . import feature, store
+from . import config, feature, store
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
 from .store import FactoryError
 
@@ -356,3 +356,104 @@ def sync_plan(rec):
 
 def plan_sync(iid):
     return sync_plan(_read(iid))
+
+
+# ---------- advance: one builder per ready ticket ----------
+
+MAX_BUILDERS = 3
+BUILD_TICKET_BRIEF = (
+    "Implementation {id} ticket t{pos} (project: {project}): build issue #{issue} of {repo}.\n"
+    "Follow the factory-builder agent rules. Read the ticket with `gh issue view {issue} -R {repo}`: its "
+    "'## What' is the work and its '## Done when' is the proof to paste.\n"
+    "Base: the integration branch `{base}` of {repo} (`git fetch origin {base}`). Work on branch `{branch}` "
+    "made from it. Never push, open a PR or merge.\n"
+    "Return the work with `git format-patch origin/{base} --stdout > <patch file>`, a RESULT.md with the proof, and "
+    "`factory implement result {id} {pos} --patch <absolute patch path> --result <absolute RESULT.md path>`. If it "
+    "says the implementation is busy, wait a few seconds and rerun it unchanged."
+)
+
+
+def _ready(rec):
+    status = {t["position"]: t["status"] for t in rec["tickets"]}
+    return [t for t in rec["tickets"] if t["status"] == "waiting" and all(status[d] == "merged" for d in t["depends_on"])]
+
+
+def _max_builders():
+    n = config.get("implement.max_builders", MAX_BUILDERS)
+    if type(n) is str and n.isdigit():
+        n = int(n)
+    if type(n) is not int or n < 1:
+        raise FactoryError(f"config implement.max_builders must be a whole number of at least 1, not {n!r}")
+    return n
+
+
+def _advance_one(iid):
+    """Launch builders for ready tickets of one record; return (rec, message). Launch errors leave the ticket
+    waiting and end the message with the reason."""
+    with _lock(iid) as got:
+        if not got:
+            raise _busy(iid)
+        rec = _read(iid)
+        if rec["stage"] not in ("filed", "building"):
+            raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed or building")
+        free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
+        todo = _ready(rec)[:max(free, 0)]
+        launched, reason = [], None
+        if todo and (cap := feature._check_budget(store.find_project(rec["project"]).get("product"))):
+            todo, reason = [], f"not launched: {cap}"
+        for t in todo:
+            pos = t["position"]
+            brief = BUILD_TICKET_BRIEF.format(id=iid, pos=pos, project=rec["project"], repo=rec["repo"],
+                                              issue=t["issue"], base=_branch(iid), branch=f"agent/impl-{iid}-t{pos}")
+            try:
+                t["run_id"] = feature._launch(brief, f"implement {iid} t{pos}", f"{iid}-t{pos}")
+            except Exception as e:
+                reason = f"t{pos} not launched: {e}"
+                break
+            t["status"], rec["stage"] = "building", "building"
+            launched.append(f"t{pos}")
+            _event(rec, f"launched builder for t{pos} ({t['run_id']})")
+            feature._write_feature(rec, _rel)
+        if reason:
+            _event(rec, reason)
+            feature._write_feature(rec, _rel)
+    sync_plan(rec)
+    return rec, "\n".join([f"launched {', '.join(launched) or 'none'}"] + ([reason] if reason else []))
+
+
+def advance(iid=None, every=False):
+    """advance ID, or --all for cron: every filed or building record, busy ones reported and skipped."""
+    if not every:
+        return _advance_one(iid)
+    out, lines = [], []
+    for r in list_records()[0]:
+        if r.get("stage") not in ("filed", "building"):
+            continue
+        try:
+            rec, msg = _advance_one(r["id"])
+            out.append(rec)
+        except FactoryError as e:
+            msg = f"error: {e}"
+        lines.append("\n".join(f"{r['id']}: {ln}" for ln in msg.splitlines()))
+    return out, "\n".join(lines) or "no implementation to advance"
+
+
+def result(iid, pos, patch, result_md):
+    """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts."""
+    for path, what in ((patch, "patch"), (result_md, "result")):
+        if not os.path.isfile(path):
+            raise FactoryError(f"{what} file not found: {path}")
+    with _lock(iid) as got:
+        if not got:
+            raise _busy(iid)
+        rec = _read(iid)
+        t = next((t for t in rec["tickets"] if t["position"] == pos), None)
+        if t is None:
+            raise FactoryError(f"implementation {iid} has no ticket t{pos}")
+        if t["status"] != "building":
+            raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building")
+        t["status"], t["patch"], t["result"] = "built", os.path.abspath(patch), os.path.abspath(result_md)
+        _event(rec, f"t{pos} built: {t['patch']}")
+        feature._write_feature(rec, _rel)
+    sync_plan(rec)
+    return rec, f"ok: {iid} t{pos} built"
