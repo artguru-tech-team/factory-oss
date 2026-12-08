@@ -1,11 +1,14 @@
 """Install deploy/crontab.txt into the user's crontab.
 
 Lines tagged `# factory-<name>` belong to the file: sync replaces them all with the file's lines.
-Every other crontab line is kept as it is.
+Every other crontab line is kept as it is. The lines of jobs moved to the remote scheduler
+(jobs.moved) are left out, so a sync removes them, and adds them back once the job is switched back.
 """
+import re
 import subprocess
 from pathlib import Path
 
+from . import jobs, store
 from .store import FactoryError
 
 FILE = Path(__file__).resolve().parent.parent / "deploy" / "crontab.txt"
@@ -15,6 +18,25 @@ TAG = "# factory-"
 def _tag(line: str) -> str | None:
     i = line.rfind(TAG)
     return line[i + 2:].strip() if i >= 0 else None
+
+
+def _job(text: str) -> str | None:
+    """The job id a crontab line (or its command) runs through `factory job run`, else None."""
+    m = re.search(r" job run ([a-z0-9-]+) ", text)
+    return m.group(1) if m else None
+
+
+def job_lines(text: str) -> list[tuple[str, str, str]]:
+    """(job id, schedule, command) for every live line that runs through `factory job run` on a five-field
+    schedule (not @reboot, not commented out)."""
+    out = []
+    for line in text.splitlines():
+        parts = line.split(None, 5)
+        if len(parts) < 6 or line.lstrip().startswith(("#", "@")):
+            continue
+        if job := _job(parts[5]):
+            out.append((job, " ".join(parts[:5]), parts[5]))
+    return out
 
 
 def plan(current: str, wanted: str) -> tuple[str, list[tuple[str, str]]]:
@@ -52,10 +74,20 @@ def _read() -> str:
     raise FactoryError(f"crontab -l failed: {r.stderr.strip()}")
 
 
-def sync(dry: bool = False, path: Path = FILE) -> list[tuple[str, str]]:
-    text, changes = plan(_read(), path.read_text())
-    if [c for c in changes if c[0] != "paused"] and not dry:
-        r = subprocess.run(["crontab", "-"], input=text, capture_output=True, text=True)
-        if r.returncode != 0:
-            raise FactoryError(f"crontab - failed: {r.stderr.strip()}")
+def paused_jobs() -> set[str]:
+    """Job ids whose tagged line is commented out in the installed crontab: paused by hand."""
+    return {job for l in _read().splitlines() if _tag(l) and l.lstrip().startswith("#") and (job := _job(l))}
+
+
+def sync(dry: bool = False, path: Path | None = None) -> list[tuple[str, str]]:
+    # one sync at a time, from reading the switch to writing the crontab: a release's sync that read an
+    # older switch must never write after a rollback's sync
+    with store.lock("cron.lock"):
+        moved = jobs.moved()
+        wanted = "".join(l for l in (path or FILE).read_text().splitlines(True) if _job(l) not in moved)
+        text, changes = plan(_read(), wanted)
+        if [c for c in changes if c[0] != "paused"] and not dry:
+            r = subprocess.run(["crontab", "-"], input=text, capture_output=True, text=True)
+            if r.returncode != 0:
+                raise FactoryError(f"crontab - failed: {r.stderr.strip()}")
     return changes

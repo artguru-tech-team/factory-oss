@@ -1,0 +1,20 @@
+{
+  "name": "factory-scheduler",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "deploy": "trigger deploy"
+  },
+  "dependencies": {
+    "@trigger.dev/sdk": "4.8.10"
+  },
+  "devDependencies": {
+    "@types/node": "22.15.3",
+    "trigger.dev": "4.8.10",
+    "typescript": "5.9.3"
+  }
+}
