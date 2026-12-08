@@ -5,6 +5,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timedelta, timezone
 
 from . import config, feature, levels, runner, store
@@ -514,19 +515,23 @@ def result(iid, pos, patch, result_md):
 
 
 # ---------- merge: apply each built ticket onto the integration branch ----------
+# Threat model: agents run as the same OS user as the factory, so nothing here stops a determined one. It stops a
+# careless or prompt-injected agent from steering the merge through state it leaves on disk: every merge works in a
+# fresh clone made from the remote in a new temporary folder and deleted afterwards, so no folder an agent could
+# have written between runs is ever read. PATH for git and gh is trusted, as everywhere else in the factory.
 
 CLONE_URL = "https://github.com/{repo}.git"
 # Every git call of the merge: hooks, fsmonitor and any configured credential helper off, a fixed identity, and
-# the gh CLI as the only credential helper (the clone's own config never supplies one; see _clone_ok).
+# the gh CLI as the only credential helper.
 GIT_CFG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=user",
            "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
            "-c", "commit.gpgsign=false", "-c", "user.name=factory", "-c", "user.email=factory@localhost")
-# No system or user git config: they could hold url rewrites, filters or helpers the merge must not run.
-GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0"}
+# No system or user git config: they could hold url rewrites, filters or helpers the merge must not run. No
+# replace refs or grafts either: they could swap the commits the merge checks out or reads (GIT_NO_REPLACE_OBJECTS
+# does not turn grafts off, an empty graft file does).
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
 FACTORY_AUTHOR = "factory <factory@localhost>"
-# The only keys git clone and checkout -B write to the merge clone's .git/config; anything else was planted.
-CLONE_KEYS_RE = re.compile(r"^(core\.(repositoryformatversion|filemode|bare|logallrefupdates|ignorecase"
-                           r"|precomposeunicode|symlinks)|remote\.origin\.(url|fetch)|branch\..+\.(remote|merge))$")
 MAX_SEND_BACKS = 1  # per kind: the next conflict or invalid patch goes to the owner
 SEND_BACK_MSG = {
     "conflict": "Implementation {id} t{pos}: your patch no longer applies to the integration branch `{base}` of "
@@ -545,11 +550,6 @@ SEND_BACK_TAIL = (
 HISTORY = {"conflict": "conflicts", "invalid": "invalid"}  # the ticket list that keeps each send-back
 
 
-def _merge_dir(iid):
-    """The merge clone: written by the factory only, outside every agent's working folder and named in no brief."""
-    return store.path("merge", iid)
-
-
 def _git(cwd, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | GIT_ENV
     try:
@@ -562,34 +562,11 @@ def _git(cwd, *args):
         raise FactoryError(f"git {args[0]} timed out") from e
 
 
-def _clone_ok(repo_dir):
-    """True when repo_dir is a plain clone whose own config holds only what git clone and checkout write."""
-    git_dir = os.path.join(repo_dir, ".git")
-    if os.path.islink(repo_dir) or os.path.islink(git_dir) or not os.path.isdir(git_dir) \
-            or os.path.lexists(os.path.join(git_dir, "info", "attributes")):
-        return False
-    try:  # --local lists the file as written: include lines show up as keys instead of being followed
-        entries = _git(repo_dir, "config", "--local", "--list", "-z").split("\0")
-    except FactoryError:
-        return False
-    return all(CLONE_KEYS_RE.match(e.split("\n", 1)[0]) for e in entries if e)
-
-
-def _clean_clone(rec):
-    """Clone the repo into the merge folder when missing or tampered with, then check out the integration branch at
-    its remote tip with a clean tree. Returns the tip sha."""
-    repo_dir, branch, url = _merge_dir(rec["id"]), _branch(rec["id"]), CLONE_URL.format(repo=rec["repo"])
-    if not _clone_ok(repo_dir):
-        if os.path.islink(repo_dir):
-            os.unlink(repo_dir)
-        elif os.path.lexists(repo_dir):
-            shutil.rmtree(repo_dir)
-        store.mkdir(os.path.dirname(repo_dir))
-        _git(os.path.dirname(repo_dir), "clone", "-q", url, repo_dir)
-    _git(repo_dir, "fetch", "-q", url, f"+refs/heads/{branch}:refs/remotes/origin/{branch}")
-    _git(repo_dir, "checkout", "-q", "-f", "-B", branch, f"refs/remotes/origin/{branch}")
-    _git(repo_dir, "reset", "-q", "--hard")
-    _git(repo_dir, "clean", "-qfdx")
+def _fresh_clone(rec, repo_dir):
+    """Clone only the integration branch from the remote into repo_dir, a new folder. Returns the tip sha. Full
+    history: the crash-after-push check reads every commit since branch_sha."""
+    _git(os.path.dirname(repo_dir), "clone", "-q", "--no-tags", "--single-branch", "--branch", _branch(rec["id"]),
+         CLONE_URL.format(repo=rec["repo"]), repo_dir)
     return _git(repo_dir, "rev-parse", "HEAD").strip()
 
 
@@ -653,17 +630,25 @@ def _hold(rec, t, kind, tip, **entry):
 
 
 def _merge_one(rec, t):
-    """Apply one built ticket's patch onto the integration branch, commit, push that branch only, close the issue
-    and mark it merged; a conflict or an invalid patch resets the clone and sends the ticket back. The caller holds
-    the record lock."""
+    """Apply one built ticket's patch onto the integration branch in a fresh temporary clone, commit, push that
+    branch only, close the issue and mark it merged; a conflict or an invalid patch sends the ticket back. The
+    temporary clone is deleted in every case. The caller holds the record lock."""
+    tmp = tempfile.mkdtemp(prefix="factory-merge-")
+    try:
+        return _merge_in(rec, t, os.path.join(tmp, "repo"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _merge_in(rec, t, repo_dir):
     iid, pos, branch = rec["id"], t["position"], _branch(rec["id"])
-    repo_dir, subject = _merge_dir(iid), f"t{pos}: {t['title']} (#{t['issue']})"
-    tip = _clean_clone(rec)
+    subject = f"t{pos}: {t['title']} (#{t['issue']})"
+    tip = _fresh_clone(rec, repo_dir)
     # A crash after the push left the factory's commit on the branch: do not apply it a second time.
-    done = f"{FACTORY_AUTHOR}\t{subject}" in _git(
-        repo_dir, "log", "--format=%an <%ae>%x09%s", f"{rec['branch_sha']}..HEAD").splitlines() \
-        if rec.get("branch_sha") else False
-    if not done:
+    log = _git(repo_dir, "log", "--format=%H%x09%an <%ae>%x09%s", f"{rec['branch_sha']}..HEAD").splitlines() \
+        if rec.get("branch_sha") else []
+    sha = next((ln.split("\t", 1)[0] for ln in log if ln.split("\t", 1)[1] == f"{FACTORY_AUTHOR}\t{subject}"), None)
+    if sha is None:
         try:  # parses the patch only, so a broken patch is told apart from one that conflicts
             numstat = _git(repo_dir, "apply", "--numstat", t["patch"]).splitlines()
         except FactoryError as e:
@@ -675,15 +660,13 @@ def _merge_one(rec, t):
         except FactoryError:
             files = _git(repo_dir, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--diff-filter=U").split() \
                 or [ln.split("\t")[-1] for ln in numstat]
-            _git(repo_dir, "reset", "-q", "--hard")
-            _git(repo_dir, "clean", "-qfdx")
             return _hold(rec, t, "conflict", tip, files=list(dict.fromkeys(files)))
         if not _git(repo_dir, "diff", "--cached", "--name-only").strip():
             return _hold(rec, t, "invalid", tip, reason="the branch already has every change of the patch")
         _git(repo_dir, "commit", "-q", "-m", subject)
         # The explicit URL, never a remote name: the clone's config picks no push target. Never forced.
         _git(repo_dir, "push", "-q", CLONE_URL.format(repo=rec["repo"]), f"HEAD:refs/heads/{branch}")
-    sha = _git(repo_dir, "rev-parse", "HEAD").strip()
+        sha = _git(repo_dir, "rev-parse", "HEAD").strip()
     t["status"], t["merged_sha"] = "merged", sha
     _event(rec, f"t{pos} merged into {branch} at {sha[:12]}")
     feature._write_feature(rec, _rel)
