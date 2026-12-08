@@ -254,6 +254,33 @@ class Close(Base):
         row = build.project_data(store.find_project("a"), store.products()["acme"], NOW.date(), [])
         self.assertEqual((row["closedAt"], row["closeNote"]), ("2026-11-12T08:00:00Z", "done"))
 
+    def roadmap_row(self, pid, lane="now"):
+        store.write("roadmap.json", {"items": [{"id": "r1", "product": "acme", "title": "Row", "lane": lane, "rank": 1,
+                                                "source": "factory", "project": pid}], "sources": {}})
+
+    def lane(self):
+        return roadmap.load()["items"][0]["lane"]
+
+    def test_closing_a_finished_plan_marks_its_roadmap_row_done(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "done")
+
+    def test_closing_an_unfinished_plan_leaves_its_roadmap_row(self):
+        self.project("a", [phase("A", 1, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "dropped", NOW)
+        self.assertEqual(self.lane(), "now")
+
+    def test_a_failing_roadmap_move_does_not_stop_the_close(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        with mock.patch.object(roadmap, "move", side_effect=roadmap.RoadmapError("Notion error", code="notion_error")):
+            pm.close("a", "", NOW)
+        self.assertTrue(store.find_project("a")["closedAt"])
+        self.assertEqual(self.lane(), "now")
+
 
 class Memo(Base):
     def test_no_item_on_an_empty_sweep(self):

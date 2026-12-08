@@ -349,6 +349,17 @@ def close(pid, note="", now=None, by="pm"):
             if note := note.strip():
                 p["closeNote"] = note
             store.save_project(p)
+        # a finished plan marks its roadmap rows done (outside store.lock: move takes it); dropped work keeps its row
+        if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
+            try:
+                rows = [i["id"] for i in roadmap.load()["items"] if i.get("project") == pid and i.get("lane") != "done"]
+            except Exception:
+                rows = []  # an unreadable roadmap must not fail the close; the dashboard flag still shows the row
+            for rid in rows:
+                try:
+                    roadmap.move(rid, "done")
+                except Exception:
+                    pass  # e.g. a Notion write error: the row stays in its lane and keeps its flag
     return p
 
 
