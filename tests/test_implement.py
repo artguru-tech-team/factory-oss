@@ -10,7 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import board, cli, config, feature, implement, runner, store  # noqa: E402
+from factory import board, cli, config, feature, implement, levels, runner, store  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
 from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
@@ -461,7 +461,7 @@ class RecordTest(unittest.TestCase):
         config.set_value("runner.backend", "fake")
         with mock.patch.object(feature, "_check_budget", return_value="app is at its monthly cap"):
             code, out, _ = cli_run("implement", "advance", "i1")
-        self.assertEqual((code, out), (0, "launched none\nnot launched: app is at its monthly cap\n"))
+        self.assertEqual((code, out), (0, "launched none\nt1 not launched: app is at its monthly cap\n"))
         self.assertEqual((len(self.runs.launched), self.statuses()), (1, ["waiting"] * 8))  # only the decompose run
 
     def test_advance_brief_names_integration_branch_and_issue(self):
@@ -494,10 +494,44 @@ class RecordTest(unittest.TestCase):
         code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         t1 = self.show("i1")["tickets"][0]
-        self.assertEqual((t1["status"], t1["patch"], t1["result"]), ("built", patch, res))
+        work = os.path.join(self.tmp.name, "work", "i1-t1")
+        self.assertEqual((t1["status"], t1["patch"], t1["result"]),
+                         ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
         self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building\n"))
+        os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
+        with open(t1["patch"], encoding="utf-8") as f:
+            self.assertEqual(f.read(), json.dumps("diff"))
+
+    def test_advance_respects_send_agent_level(self):
+        self.filed()
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "launched none\nt1 not launched: send-agent is off for implement:i1:t1\n")
+        self.assertEqual((len(self.runs.launched), self.statuses()), (1, ["waiting"] * 8))
+        levels.set_level("send-agent", "ask", project="p", by="owner")
+        code, out, _ = cli_run("implement", "advance", "i1")
+        self.assertIn("t1 not launched: send-agent requires approval (ask ", out)
+        self.assertEqual(self.statuses(), ["waiting"] * 8)
+
+    def test_start_respects_send_agent_level(self):
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        code, out, err = cli_run("implement", "start", "o/r#5", "--project", "p")
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("launch failed: send-agent is off for implement:i1:decompose:0", err)
+        self.assertEqual((self.show("i1")["stage"], self.runs.launched), ("decompose-failed", []))
+        levels.set_level("send-agent", "allowed", project="p", by="owner")
+        self.assertEqual(cli_run("implement", "retry", "i1")[0], 0)
+        self.assertEqual(len(self.runs.launched), 1)
+
+    def test_every_launch_goes_through_the_gate(self):
+        # A new launch path must use _gated_launch, so the owner's send-agent level always applies.
+        with open(implement.__file__, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(src.count("feature._launch("), 1)
+        self.assertEqual(src.count("runner.get("), 0)
 
 
 if __name__ == "__main__":

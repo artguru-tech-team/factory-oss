@@ -3,9 +3,10 @@ implementation record per spec in implement/<id>.json."""
 import os
 import re
 import shlex
+import shutil
 from datetime import datetime, timedelta, timezone
 
-from . import config, feature, store
+from . import config, feature, levels, store
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
 from .store import FactoryError
 
@@ -145,13 +146,30 @@ def _event(rec, event):
     rec["events"].append({"at": store.now_iso(), "stage": rec["stage"], "event": event})
 
 
+def _gated_launch(rec, key, title, context, brief, run_title, work_id):
+    """Every agent launch of the pipeline: the send-agent level gate (key names the step, so one approval covers
+    one launch), then the product budget (an approved ask passes it, as in feature.py), then the launch.
+    Raises levels.ActionBlocked or FactoryError when it may not launch."""
+    product = store.find_project(rec["project"]).get("product")
+    with levels.gate("send-agent", f"implement:{rec['id']}:{key}", product=product, project=rec["project"],
+                     title=title, context=context) as who:
+        cap = feature._check_budget(product, allow_over=who == "owner")
+        if cap and who != "owner":
+            raise FactoryError(cap)
+        return feature._launch(brief, run_title, work_id)
+
+
 def _launch_decompose(rec, note=""):
     brief = DECOMPOSE_BRIEF.format(
         id=rec["id"], project=rec["project"], repo=rec["repo"], spec=rec["spec"],
         work_repo=os.path.join(store.path("work", rec["id"]), "repo"),
         shapes=", ".join(SHAPES), max=MAX_TICKETS, aim=AIM_TICKETS,
     )
-    return feature._launch(brief + note, f"implement {rec['id']}: decompose", rec["id"])
+    # One key per attempt: an approval asked for a launch that was blocked is used by the retry of that launch.
+    attempt = sum("launched decompose agent" in e["event"] for e in rec["events"])
+    return _gated_launch(rec, f"decompose:{attempt}", f"Launch the decompose agent for {rec['id']}",
+                         f"Split {rec['repo']}#{rec['spec']} into tickets (project {rec['project']}).",
+                         brief + note, f"implement {rec['id']}: decompose", rec["id"])
 
 
 def start(target, project):
@@ -399,14 +417,14 @@ def _advance_one(iid):
         free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
         todo = _ready(rec)[:max(free, 0)]
         launched, reason = [], None
-        if todo and (cap := feature._check_budget(store.find_project(rec["project"]).get("product"))):
-            todo, reason = [], f"not launched: {cap}"
         for t in todo:
             pos = t["position"]
             brief = BUILD_TICKET_BRIEF.format(id=iid, pos=pos, project=rec["project"], repo=rec["repo"],
                                               issue=t["issue"], base=_branch(iid), branch=f"agent/impl-{iid}-t{pos}")
             try:
-                t["run_id"] = feature._launch(brief, f"implement {iid} t{pos}", f"{iid}-t{pos}")
+                t["run_id"] = _gated_launch(rec, f"t{pos}", f"Launch a builder for {iid} t{pos}",
+                                            f"{rec['repo']}#{t['issue']} {t['title']}", brief,
+                                            f"implement {iid} t{pos}", f"{iid}-t{pos}")
             except Exception as e:
                 reason = f"t{pos} not launched: {e}"
                 break
@@ -452,7 +470,13 @@ def result(iid, pos, patch, result_md):
             raise FactoryError(f"implementation {iid} has no ticket t{pos}")
         if t["status"] != "building":
             raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building")
-        t["status"], t["patch"], t["result"] = "built", os.path.abspath(patch), os.path.abspath(result_md)
+        # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
+        work = store.path("work", f"{iid}-t{pos}")
+        store.mkdir(work)
+        t["patch"], t["result"] = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
+        shutil.copyfile(patch, t["patch"])
+        shutil.copyfile(result_md, t["result"])
+        t["status"] = "built"
         _event(rec, f"t{pos} built: {t['patch']}")
         feature._write_feature(rec, _rel)
     sync_plan(rec)
