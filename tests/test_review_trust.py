@@ -298,6 +298,13 @@ class ReviewTrustTest(unittest.TestCase):
 
         run_scripts = [s["run"] for s in steps if "run" in s]
         self.assertGreater(len(run_scripts), 0)
+        # The action runs git in the workspace root; without a repo there it fails before the session starts.
+        root = [s["run"] for s in steps if s.get("name") == "Empty git repo at the workspace root"]
+        self.assertEqual(len(root), 1)
+        self.assertIn("git init -q .", root[0])
+        self.assertIn("--allow-empty", root[0])
+        self.assertLess(steps.index(next(s for s in steps if s.get("name") == "Empty git repo at the workspace root")),
+                        steps.index(claude_steps[0]))
         for script in run_scripts:
             self.assertNotIn("cd pr", script)
             self.assertNotIn("pip install", script)

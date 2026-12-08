@@ -56,6 +56,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # claude-code-action runs git in the workspace root (git config, git diff HEAD, then it restores
+      # .claude/, CLAUDE.md and similar from the base branch). The checkouts sit in base/ and pr/, so give
+      # it an empty repo here: nothing PR-controlled is at the root, and the restore fetches main from origin.
+      - name: Empty git repo at the workspace root
+        run: |
+          git init -q .
+          git -c user.name=ci -c user.email=ci@invalid commit -q --allow-empty -m "workspace root"
+          git remote add origin "${{ github.server_url }}/${REPO}"
+
       - name: Post pending review status
         env:
           GH_TOKEN: ${{ github.token }}
