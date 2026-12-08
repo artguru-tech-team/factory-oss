@@ -3379,6 +3379,11 @@ def implement_merge(a):
     return implement.merge(a.id, a.pos)
 
 
+def implement_spec_check(a):
+    from . import implement
+    return implement.spec_check(a.id, a.verdict, a.note)
+
+
 def implement_show(a):
     from . import implement
     return implement.show(a.id)
@@ -4503,10 +4508,11 @@ def parser():
     p.add_argument("--dry-run", action="store_true", help="print each gh call and change nothing")
     p = cmd(g, "plan-sync", implement_plan_sync, "count the tickets as units of a phase of the build project", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
-    p = cmd(g, "advance", implement_advance, "launch one builder per ready ticket, up to implement.max_builders",
-            write=True)
+    p = cmd(g, "advance", implement_advance, "launch builders, merge built tickets, then open the PR and follow its "
+            "review", write=True)
     p.add_argument("id", nargs="?", help="implementation id (i<n>)")
-    p.add_argument("--all", action="store_true", help="advance every filed or building implementation (for cron)")
+    p.add_argument("--all", action="store_true",
+                   help="advance every filed, building or reviewing implementation (for cron)")
     p = cmd(g, "result", implement_result, "store a builder's patch and result and mark the ticket built", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("pos", type=int, help="ticket position")
@@ -4515,6 +4521,10 @@ def parser():
     p = cmd(g, "merge", implement_merge, "apply a built ticket onto the integration branch and push it", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("pos", type=int, help="ticket position")
+    p = cmd(g, "spec-check", implement_spec_check, "record the spec check verdict on the PR's current head", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("--verdict", required=True, choices=("pass", "fail"), help="the /prd-verify verdict")
+    p.add_argument("--note", required=True, help="one line on why")
     p = cmd(g, "show", implement_show, "show one implementation record")
     p.add_argument("id", help="implementation id (i<n>)")
     cmd(g, "list", implement_list, "list implementation records")

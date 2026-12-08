@@ -256,6 +256,11 @@ def show(iid):
     lines = [_line(rec)]
     if rec.get("error"):
         lines.append(f"error: {rec['error']}")
+    if rec.get("pr"):
+        lines.append(f"PR #{rec['pr']}" + (f", merge ask {rec['ask_id']}" if rec.get("ask_id") else ""))
+    if rec.get("spec_check"):
+        c = rec["spec_check"]
+        lines.append(f"spec check: {c['verdict']} on {c['sha'][:12]}: {c['note']}")
     lines += [f"  {t['position']}. [{t['status']}] {t['title']}" for t in rec.get("tickets") or []]
     lines += [f"  {e.get('at', '')} [{e.get('stage', '')}] {e.get('event', '')}" for e in rec.get("events") or []]
     return rec, "\n".join(lines)
@@ -423,8 +428,10 @@ def _advance_one(iid):
         if not got:
             raise _busy(iid)
         rec = _read(iid)
+        if rec["stage"] in ("reviewing", "done"):
+            return rec, _review_step(rec)
         if rec["stage"] not in ("filed", "building"):
-            raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed or building")
+            raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed, building, reviewing or done")
         free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
         launched, reasons, merged = [], [], []
         for t in [t for t in rec["tickets"] if t["status"] in ("built", "conflict", "invalid")]:
@@ -459,6 +466,8 @@ def _advance_one(iid):
             _event(rec, r)
         if fresh:
             feature._write_feature(rec, _rel)
+        if all(t["status"] == "merged" for t in rec["tickets"]):
+            merged.append(_closeout(rec))
     sync_plan(rec)
     return rec, "\n".join([f"launched {', '.join(launched) or 'none'}"] + merged + reasons)
 
@@ -468,12 +477,13 @@ def _last_event(rec, prefix):
 
 
 def advance(iid=None, every=False):
-    """advance ID, or --all for cron: every filed or building record, busy ones reported and skipped."""
+    """advance ID, or --all for cron: every filed, building or reviewing record (done ones skipped), busy ones
+    reported and skipped."""
     if not every:
         return _advance_one(iid)
     out, lines = [], []
     for r in list_records()[0]:
-        if r.get("stage") not in ("filed", "building"):
+        if r.get("stage") not in ("filed", "building", "reviewing"):
             continue
         try:
             rec, msg = _advance_one(r["id"])
@@ -702,3 +712,133 @@ def merge(iid, pos):
         msg = _merge_one(rec, t)
     sync_plan(rec)
     return rec, msg
+
+
+# ---------- closeout: the integration PR, the review loop and the spec check ----------
+# The pipeline never merges the PR: when the review is clean and the spec check passed, it asks the owner to.
+
+REVIEW_BRIEF = (
+    "Follow the factory-reviewer agent and the factory-policies skill.\n"
+    "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
+    "Implementation {id} (project: {project}): PR #{pr} on {repo} merges the integration branch `{branch}`, built "
+    "from spec issue #{spec} in {n} tickets.\n"
+    "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; when a round is clean, post the "
+    "`factory/review=success` status on the exact head SHA; never merge.\n"
+    "Then run /prd-verify on PR #{pr} with spec issue #{spec} (`gh issue view {spec} -R {repo}`) as the PRD, and "
+    "record its verdict with `factory implement spec-check {id} --verdict pass|fail --note \"<one line>\"`: pass only "
+    "when every requirement of the spec is implemented. If it says the implementation is busy, wait a few seconds "
+    "and rerun it unchanged."
+)
+
+
+def _note_once(rec, prefix, msg):
+    """Log msg unless the last event with this prefix says the same, so a cron rerun blocked for the same reason
+    adds nothing to the log."""
+    if _last_event(rec, prefix) != msg:
+        _event(rec, msg)
+        feature._write_feature(rec, _rel)
+    return msg
+
+
+def _closeout(rec):
+    """Every ticket is merged: open one PR from the integration branch to the default branch (open-pr gate), move to
+    reviewing and launch the reviewer. The PR number is stored right after gh pr create, and a rerun with none
+    stored adopts the open PR of the branch before creating one. The caller holds the record lock."""
+    iid, repo, branch = rec["id"], rec["repo"], _branch(rec["id"])
+    if not rec.get("pr"):
+        product = store.find_project(rec["project"]).get("product")
+        try:
+            with levels.gate("open-pr", f"implement:{iid}:pr", product=product, project=rec["project"],
+                             title=f"Open the integration PR of {iid}",
+                             context=f"{branch} of {repo} into the default branch: {len(rec['tickets'])} merged "
+                                     f"tickets of spec #{rec['spec']}."):
+                pr = feature._open_feature_pr(rec, branch)
+                if not pr:  # no --base: gh opens it against the repo's default branch
+                    lines = [f"- t{t['position']} #{t['issue']} {t['title']}" for t in rec["tickets"]]
+                    body = "\n".join([f"Implements spec #{rec['spec']} (implementation {iid}).", "", "Tickets:"] + lines)
+                    url = feature._gh("pr", "create", "-R", repo, "--head", branch, "--title",
+                                      f"[{iid}] Implement spec #{rec['spec']}", "--body", body).strip()
+                    m = re.search(r"/pull/([0-9]+)$", url)
+                    if not m:
+                        raise FactoryError(f"gh pr create printed no PR URL: {url!r}")
+                    pr = int(m.group(1))
+                rec["pr"] = pr
+                feature._write_feature(rec, _rel)
+        except FactoryError as e:
+            return _note_once(rec, "PR not opened:", f"PR not opened: {e}")
+        _event(rec, f"opened PR #{rec['pr']} from {branch}")
+    rec["stage"] = "reviewing"
+    feature._write_feature(rec, _rel)
+    return _review_step(rec)
+
+
+def _review_step(rec):
+    """reviewing or done: launch the reviewer on a head it has not seen, move to done once the review is clean and
+    the spec check passed on the current head, and file the merge ask once per head. A new head after done sends
+    the record back to reviewing. The caller holds the record lock."""
+    iid, repo, pr = rec["id"], rec["repo"], rec["pr"]
+    head = feature._head_sha(repo, pr)
+    if not head:
+        raise FactoryError(f"PR #{pr} on {repo} has no head SHA")
+    if rec["stage"] == "done":
+        if head == rec.get("ask_sha"):
+            return f"done: PR #{pr} waits for the owner to merge it (ask {rec['ask_id']})"
+        rec["stage"], rec["review_sha"] = "reviewing", None
+        feature._resolve_if_open(rec.get("ask_id"))  # it asked to merge an older head
+        _event(rec, f"PR #{pr} has a new head {head[:12]}: back to reviewing")
+        feature._write_feature(rec, _rel)
+    if not rec.get("review_sha"):  # the first review, a blocked launch, or a new push after done
+        brief = REVIEW_BRIEF.format(id=iid, project=rec["project"], repo=repo, pr=pr, branch=_branch(iid),
+                                    spec=rec["spec"], n=len(rec["tickets"]),
+                                    work_repo=os.path.join(store.path("work", iid), "repo"))
+        try:  # one key per head: a new head is a new approval
+            run_id = _gated_launch(rec, f"review:{head[:12]}", f"Launch the reviewer for {iid} PR #{pr}",
+                                   f"Review loop and spec check of PR #{pr} on {repo} (spec #{rec['spec']}).",
+                                   brief, f"implement {iid}: review", iid)
+        except Exception as e:
+            return _note_once(rec, "reviewer not launched:", f"reviewer not launched: {e}")
+        rec["review_sha"], rec["review_run"] = head, run_id
+        _event(rec, f"launched reviewer on PR #{pr} at {head[:12]} ({run_id})")
+        feature._write_feature(rec, _rel)
+        return f"PR #{pr}: launched reviewer at {head[:12]}"
+    check = rec.get("spec_check") or {}
+    clean = feature._review_clean(repo, head, pr_num=pr)
+    passed = check.get("verdict") == "pass" and check.get("sha") == head
+    if not (clean and passed):
+        spec = ("not recorded" if not check else check["verdict"] if check.get("sha") == head
+                else f"{check['verdict']} on an older head {check['sha'][:12]}")
+        return f"reviewing PR #{pr} at {head[:12]}: review {'clean' if clean else 'not clean'}, spec check {spec}"
+    rec["stage"] = "done"
+    if rec.get("ask_sha") != head:
+        item = store.add_ask_item(
+            rec["project"], "action", f"Merge PR #{pr}: implementation {iid} of spec #{rec['spec']}", "Merge PR",
+            f"PR #{pr} on {repo} merges {_branch(iid)} ({len(rec['tickets'])} tickets) into the default branch. It "
+            f"passed the review loop (factory/review=success) and the spec check on head {head[:12]}.\n"
+            f"The factory never merges it: merge it on GitHub yourself.",
+            [["merge", "I merge it on GitHub myself"], ["notnow", "Leave it open, the factory does nothing"]],
+            "merge", "Review clean and spec check passed", sender="implement", thread=None,
+        )
+        rec["ask_id"], rec["ask_sha"] = item["id"], head
+    _event(rec, f"PR #{pr} review clean and spec check passed at {head[:12]}: merge ask {rec['ask_id']}")
+    feature._write_feature(rec, _rel)
+    return f"PR #{pr} done at {head[:12]}: merge ask {rec['ask_id']}"
+
+
+def spec_check(iid, verdict, note):
+    """Store the reviewer's /prd-verify verdict with the PR head it applies to; only reviewing takes one."""
+    if verdict not in ("pass", "fail"):
+        raise FactoryError(f"--verdict must be pass or fail, not {verdict!r}")
+    note = _require_non_empty_str(note, "--note")
+    with _lock(iid) as got:
+        if not got:
+            raise _busy(iid)
+        rec = _read(iid)
+        if rec["stage"] != "reviewing":
+            raise FactoryError(f"implementation {iid} is {rec['stage']}, spec-check needs reviewing")
+        head = feature._head_sha(rec["repo"], rec["pr"])
+        if not head:
+            raise FactoryError(f"PR #{rec['pr']} on {rec['repo']} has no head SHA")
+        rec["spec_check"] = {"verdict": verdict, "note": note, "sha": head, "at": store.now_iso()}
+        _event(rec, f"spec check {verdict} at {head[:12]}: {note}")
+        feature._write_feature(rec, _rel)
+    return rec, f"ok: {iid} spec check {verdict} at {head[:12]}"
