@@ -888,7 +888,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
             g = launches.setdefault(c["product"], {"name": c["name"], "rows": [], "first": {}})
             for x in fails:  # each failing check keeps the date of the first release that fails it
                 g["first"][x["name"]] = min(g["first"].get(x["name"], _ts(c["at"])), _ts(c["at"]))
-            g["rows"].append({"id": c["id"], "when": _day(_ts(c["at"])),
+            g["rows"].append({"id": c["id"], "when": _day(_ts(c["at"])), "at": store.iso(_ts(c["at"])),
                               "note": "; ".join(x["detail"] for x in fails)[:200]})
         for jid in ids:
             jobs.setdefault(jid, {"kind": "comms", "tab": "after", "launch": c["id"], "job": jid, "product": c["product"],
@@ -899,7 +899,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                                   "reco": "Open Factory > Release, then send or skip the email (2 min)."})
     out += list(jobs.values())
     for product, g in launches.items():
-        releases = sorted(g["rows"], key=lambda r: r["when"])
+        releases = sorted(g["rows"], key=lambda r: r["at"])  # by date: "10 Dec" sorts before "7 Dec" as text
         what = "; ".join(f"the {r['when']} release: {r['note']}" for r in releases)
         later = f" {_n(len(releases) - 1, 'later release has', 'later releases have')} not fixed it." if len(releases) > 1 else ""
         first = g["first"]

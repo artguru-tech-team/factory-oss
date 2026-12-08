@@ -3625,6 +3625,13 @@ class Auto(Base):
         d, = self.decs(cards=[old, dict(new, chips=[dict(x, state="n" if x["name"] == "Support tickets" else "y") for x in new["chips"]])])
         self.assertEqual(d["title"], f"Acme: Comms sent, Support tickets failing since the {pm._day(self.T - timedelta(days=6))} release")
 
+    def test_a_launch_lists_its_releases_oldest_first_by_date_not_by_day_text(self):
+        days = tuple(range(31, 0, -3))  # 31 days always hold a "1x Mon" older than a "x Mon": text order breaks
+        cards = [dict(self.card(lid=f"acme:{n}", day=n, chips=("y", "n", "y")), product="acme") for n in reversed(days)]
+        d, = self.decs(cards=cards)
+        self.assertEqual([x["id"] for x in d["rows"]], [f"acme:{n}" for n in days])
+        self.assertEqual(d["launch"], "acme:31")
+
     def test_comms_waiting_for_approval_is_one_gate_per_job_and_never_a_launch(self):
         self.release([self.ship(3, [41], "aaa"), self.ship(4, [42], "bbb")], checks=[self.ERRORS])
         job = {"id": "f-acme-41", "product": "acme", "kind": "feature", "prs": [{"n": 41}, {"n": 42}], "status": "needs-approval"}
