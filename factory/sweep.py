@@ -916,80 +916,59 @@ def run(source="all", dry=False, now=None):
     # errors before slow queries (a query's run count dwarfs an error count and would take the
     # whole cap), then biggest 24 h count first; then per-repo cap and dedupe, then file
     candidates.sort(key=lambda c: (c["source"] != "planetscale", c["count"]), reverse=True)
-    per_repo, capped, ensured = {}, {}, set()
+    per_repo, ensured = {}, set()
     seen_markers = set()
     repo_issues = {}
+    lines, outcome, reserved = [None] * len(candidates), [None] * len(candidates), set()
 
     def get_prior_issues(repo, src):
         k = (repo, src)
         if k not in repo_issues:
             try:
                 repo_issues[k] = list_sweep_issues(repo, src)
-            except Exception as e:  # read once per run: the pre-pass and the loop share it
+            except Exception as e:  # a failed read is kept for the run too: fail closed, one call
                 repo_issues[k] = e
         if isinstance(repo_issues[k], Exception):
             raise repo_issues[k]
         return repo_issues[k]
 
-    # Each source with something to file on a repo keeps one of its max_per_repo slots (the
-    # first max_per_repo such sources, in the order above), so 5+ new errors a day never starve
-    # the slow queries. Only first-seen markers are looked up, as the loop below does.
-    owed, pre_seen = {}, set()
-    for c in candidates:
-        if c["marker"] in pre_seen:
-            continue
-        pre_seen.add(c["marker"])
-        try:
-            prior = get_prior_issues(c["repo"], c["source"]).get(c["marker"])
-        except Exception:
-            continue
-        srcs = owed.setdefault(c["repo"], [])
-        if _prior_skip(c, prior)[0] is None and c["source"] not in srcs and len(srcs) < cfg["max_per_repo"]:
-            srcs.append(c["source"])
-
-    for c in candidates:
-        repo = c["repo"]
-        m = c["marker"]
-        key = c["key"]
-        src = c["source"]
+    def handle(i, cap):
+        """Settle candidate i: write its one result line and return "filed", "skipped" (before
+        any fetch), "cap", "foreign" or "error"."""
+        c = candidates[i]
+        repo, m, key, src = c["repo"], c["marker"], c["key"], c["source"]
 
         # Item 2: In-run seen set of markers: never file the same marker twice in one run
         if m in seen_markers:
             skipped.setdefault("already filed", []).append(f"{src} {repo} {key}")
-            results.append(f"{src} {repo} {key}: skipped (already filed in run)")
-            continue
+            lines[i] = f"{src} {repo} {key}: skipped (already filed in run)"
+            return "skipped"
 
         try:
             priors = get_prior_issues(repo, src)
         except Exception as e:  # never file blind: that would duplicate every open issue
             skipped.setdefault("cannot list existing issues", []).append(f"{src} {repo} {key}")
-            results.append(f"{src} {repo} {key}: skipped (cannot list existing issues: {_err_text(e)})")
-            continue
+            lines[i] = f"{src} {repo} {key}: skipped (cannot list existing issues: {_err_text(e)})"
+            return "skipped"
         prior = priors.get(m)
         why, regression_of = _prior_skip(c, prior)
         if why:
             seen_markers.add(m)
             skipped.setdefault(why, []).append(f"{src} {repo} {key}")
-            results.append(f"{src} {repo} {key}: skipped ({why} #{prior.get('number')})")
-            continue
+            lines[i] = f"{src} {repo} {key}: skipped ({why} #{prior.get('number')})"
+            return "skipped"
 
-        waiting = owed.get(repo, [])
-        if per_repo.get(repo, 0) + len([s for s in waiting if s != src]) >= cfg["max_per_repo"]:
-            capped[repo] = capped.get(repo, 0) + 1
+        if cap and per_repo.get(repo, 0) >= cfg["max_per_repo"]:
             seen_markers.add(m)
             skipped.setdefault("cap", []).append(f"{src} {repo} {key}")
-            results.append(f"{src} {repo} {key}: skipped (cap)")
-            continue
-        # without the reservation this one would have been capped
-        slot = " (reserved slot)" if src in waiting and per_repo.get(repo, 0) + capped.get(repo, 0) >= cfg["max_per_repo"] else ""
+            lines[i] = f"{src} {repo} {key}: skipped (cap)"
+            return "cap"
 
         if dry:
             per_repo[repo] = per_repo.get(repo, 0) + 1
-            if src in waiting:
-                waiting.remove(src)
             seen_markers.add(m)
-            results.append(f"{src} {repo} {key}: would file{slot}: {_format_title(src, c['title'])} ({c['count']} in 24 h)")
-            continue
+            lines[i] = (f"{src} {repo} {key}: would file", f": {_format_title(src, c['title'])} ({c['count']} in 24 h)")
+            return "filed"
 
         body = candidate_body(c, cfg)  # detail fetch only for issues that will be filed
         title = _format_title(src, c["title"])
@@ -1007,8 +986,8 @@ def run(source="all", dry=False, now=None):
                 if reason:
                     seen_markers.add(m)
                     skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
-                    results.append(f"{src} {repo} {key}: skipped (foreign source: {reason}): {title}")
-                    continue
+                    lines[i] = f"{src} {repo} {key}: skipped (foreign source: {reason}): {title}"
+                    return "foreign"
                 # The fix agent reads the issue: give it the evidence the trace holds
                 # Values come from a public endpoint: render each as inert inline code, and keep
                 # the dedupe marker as the body's last line (marker_map reads only that line).
@@ -1027,15 +1006,55 @@ def run(source="all", dry=False, now=None):
                 ensured.add((repo, src))
             number = create_issue(repo, title, body, src)
             per_repo[repo] = per_repo.get(repo, 0) + 1
-            if src in waiting:
-                waiting.remove(src)
             seen_markers.add(m)
             filed.append({"repo": repo, "number": number, "source": src, "title": title})
-            results.append(f"{src} {repo} {key}: filed #{number}{slot}")
+            lines[i] = (f"{src} {repo} {key}: filed #{number}", "")
+            return "filed"
         except Exception as e:
             err_line = str(e).splitlines()[0] if str(e) else type(e).__name__
             skipped[m] = f"error: {err_line}"
-            results.append(f"{src} {repo} {key}: error: {err_line}")
+            lines[i] = f"{src} {repo} {key}: error: {err_line}"
+            return "error"
+
+    # Pass 1: each source with something to file on a repo gets one of its max_per_repo slots
+    # (sources in the order above), so 5+ new errors a day never starve the slow queries. A
+    # source's candidates are tried in order until one is filed; at most max_per_repo of them
+    # reach the foreign filter or create_issue, which bounds trace fetches.
+    by_repo = {}  # repo -> {source -> [candidate index]}, both in sorted order
+    for i, c in enumerate(candidates):
+        by_repo.setdefault(c["repo"], {}).setdefault(c["source"], []).append(i)
+    for repo, by_src in by_repo.items():
+        for idxs in by_src.values():
+            if per_repo.get(repo, 0) >= cfg["max_per_repo"]:
+                break
+            tries = 0
+            for i in idxs:
+                outcome[i] = handle(i, cap=False)
+                if outcome[i] == "filed":
+                    reserved.add(i)
+                    break
+                if outcome[i] != "skipped":
+                    tries += 1
+                    if tries >= cfg["max_per_repo"]:
+                        break
+
+    # Pass 2: everything else, in order, under the plain per-repo cap
+    for i in range(len(candidates)):
+        if outcome[i] is None:
+            outcome[i] = handle(i, cap=True)
+
+    # A pass-1 filing is a "reserved slot" when the cap alone would have stopped it: the repo's
+    # filed or capped candidates ahead of it in the order already reach max_per_repo.
+    ahead = {}
+    for i, c in enumerate(candidates):
+        n = ahead.get(c["repo"], 0)
+        line = lines[i]
+        if isinstance(line, tuple):  # a filed line is (head, tail): the label goes between them
+            slot = " (reserved slot)" if i in reserved and n >= cfg["max_per_repo"] else ""
+            line = line[0] + slot + line[1]
+        results.append(line)
+        if outcome[i] in ("filed", "cap"):
+            ahead[c["repo"]] = n + 1
 
     summary = {"source": source, "dry": dry, "swept": len(candidates),
                "filed": [{"repo": f["repo"], "number": f["number"], "source": f["source"]} for f in filed],
