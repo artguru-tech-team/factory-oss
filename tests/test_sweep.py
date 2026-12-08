@@ -1228,6 +1228,7 @@ class CountTest(Base):
             self.assertEqual(sweep.count("sentry", "p1", baseline=True, now=self.NOW), 2)  # floor(49/24)
         self.assertIn("start=2026-11-05T11:00:00&end=2026-11-06T11:00:00", calls[1])
         self.assertIn("%21event.type%3Atransaction%20project%3Ap1", calls[0])
+        self.assertIn("&dataset=errors&", calls[0])  # without it Sentry answers HTTP 410
 
     def test_since_shortens_window_and_scales_baseline(self):
         bodies = []

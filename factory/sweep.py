@@ -1095,14 +1095,15 @@ WATCH_SINCE_ENV = "FACTORY_WATCH_SINCE"  # set by `release watch`: count only er
 
 def _sentry_total(base, org, token, project, end, hours, cfg):
     """Error and message events (everything but transactions) for one Sentry project in the
-    `hours` before `end`."""
+    `hours` before `end`. Sentry no longer serves a default dataset on this endpoint (HTTP 410),
+    so the query names the errors dataset, which holds error and message events."""
     start = end - timedelta(hours=hours)
     skip = "".join(f' !message:"*{p}*"' for p in cfg.get("ignore", DEFAULT_SWEEP["ignore"])
                    if p.strip() and not set(p) & set('"*\\'))  # Sentry would read these as syntax
     q = urllib.parse.quote(f"!event.type:transaction project:{project}{skip}")
     status, _, data = _json(
         "GET", f"{base}/api/0/organizations/{urllib.parse.quote(org)}/events/?field=count()&query={q}"
-               f"&project=-1&start={start:%Y-%m-%dT%H:%M:%S}&end={end:%Y-%m-%dT%H:%M:%S}",
+               f"&dataset=errors&project=-1&start={start:%Y-%m-%dT%H:%M:%S}&end={end:%Y-%m-%dT%H:%M:%S}",
         headers={"Authorization": f"Bearer {token}"}, source="sentry")
     rows = data.get("data") if isinstance(data, dict) else None
     if status != 200 or not isinstance(rows, list) or not rows or "count()" not in rows[0]:
