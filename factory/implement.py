@@ -416,7 +416,7 @@ def _advance_one(iid):
             raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed or building")
         free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
         todo = _ready(rec)[:max(free, 0)]
-        launched, reason = [], None
+        launched, reasons = [], []
         for t in todo:
             pos = t["position"]
             brief = BUILD_TICKET_BRIEF.format(id=iid, pos=pos, project=rec["project"], repo=rec["repo"],
@@ -426,17 +426,20 @@ def _advance_one(iid):
                                             f"{rec['repo']}#{t['issue']} {t['title']}", brief,
                                             f"implement {iid} t{pos}", f"{iid}-t{pos}")
             except Exception as e:
-                reason = f"t{pos} not launched: {e}"
+                reasons.append(f"t{pos} not launched: {e}")
+                if isinstance(e, levels.ActionBlocked) and e.level == "ask":
+                    continue  # one ask per ticket, all filed in this run
                 break
             t["status"], rec["stage"] = "building", "building"
             launched.append(f"t{pos}")
             _event(rec, f"launched builder for t{pos} ({t['run_id']})")
             feature._write_feature(rec, _rel)
-        if reason:
-            _event(rec, reason)
+        if reasons:
+            for r in reasons:
+                _event(rec, r)
             feature._write_feature(rec, _rel)
     sync_plan(rec)
-    return rec, "\n".join([f"launched {', '.join(launched) or 'none'}"] + ([reason] if reason else []))
+    return rec, "\n".join([f"launched {', '.join(launched) or 'none'}"] + reasons)
 
 
 def advance(iid=None, every=False):
@@ -471,7 +474,8 @@ def result(iid, pos, patch, result_md):
         if t["status"] != "building":
             raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building")
         # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
-        work = store.path("work", f"{iid}-t{pos}")
+        # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
+        work = store.path("work", f"{iid}-t{pos}", "result")
         store.mkdir(work)
         t["patch"], t["result"] = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
         shutil.copyfile(patch, t["patch"])

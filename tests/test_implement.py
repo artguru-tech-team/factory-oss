@@ -494,7 +494,7 @@ class RecordTest(unittest.TestCase):
         code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         t1 = self.show("i1")["tickets"][0]
-        work = os.path.join(self.tmp.name, "work", "i1-t1")
+        work = os.path.join(self.tmp.name, "work", "i1-t1", "result")
         self.assertEqual((t1["status"], t1["patch"], t1["result"]),
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
@@ -513,7 +513,9 @@ class RecordTest(unittest.TestCase):
         self.assertEqual((len(self.runs.launched), self.statuses()), (1, ["waiting"] * 8))
         levels.set_level("send-agent", "ask", project="p", by="owner")
         code, out, _ = cli_run("implement", "advance", "i1")
+        # one ask per ready ticket, all in one run
         self.assertIn("t1 not launched: send-agent requires approval (ask ", out)
+        self.assertIn("t2 not launched: send-agent requires approval (ask ", out)
         self.assertEqual(self.statuses(), ["waiting"] * 8)
 
     def test_start_respects_send_agent_level(self):
@@ -525,6 +527,20 @@ class RecordTest(unittest.TestCase):
         levels.set_level("send-agent", "allowed", project="p", by="owner")
         self.assertEqual(cli_run("implement", "retry", "i1")[0], 0)
         self.assertEqual(len(self.runs.launched), 1)
+
+    def test_advance_result_from_the_builder_working_folder(self):
+        # The builder runs in work/<id>-t<pos> and may write RESULT.md there: result must not copy it onto itself.
+        self.filed()
+        self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
+        cwd = os.path.join(self.tmp.name, "work", "i1-t1")
+        os.makedirs(cwd, exist_ok=True)
+        paths = []
+        for name in ("ticket.patch", "RESULT.md"):
+            paths.append(os.path.join(cwd, name))
+            with open(paths[-1], "w", encoding="utf-8") as f:
+                f.write(name)
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1])
+        self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
 
     def test_every_launch_goes_through_the_gate(self):
         # A new launch path must use _gated_launch, so the owner's send-agent level always applies.
