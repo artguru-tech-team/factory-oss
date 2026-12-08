@@ -76,6 +76,21 @@ class ImplementTest(unittest.TestCase):
             with self.assertRaisesRegex(FactoryError, r"tickets\[0\]\.body: needs a '## (Done when|What)' heading"):
                 implement.validate_decompose(data)
 
+    def test_decompose_edges(self):
+        self.assertEqual(len(implement.validate_decompose(decompose([[]] * 12))["tickets"]), 12)  # 12 is allowed
+        for deps, msg in (([[], [True]], r"depends_on\[0\]: must name an earlier position"),
+                          ([[], [1, 1]], r"depends_on: lists a position twice"),
+                          ([[1]], r"\(none, the first ticket has no earlier one\)")):
+            with self.assertRaisesRegex(FactoryError, msg):
+                implement.validate_decompose(decompose(deps))
+        crlf = decompose([[]])
+        crlf["tickets"][0]["body"] = "## What\r\nx\r\n## Done when\r\ny\r\n"
+        implement.validate_decompose(crlf)
+        fenced = decompose([[]])
+        fenced["tickets"][0]["body"] = "## What\nx\n```\n## Done when\ny\n```\n"
+        with self.assertRaisesRegex(FactoryError, r"needs a '## Done when' heading"):
+            implement.validate_decompose(fenced)
+
     def test_decompose_rejects_duplicate_keys(self):
         path = self.write("dup.json", '{"spec": "a.md", "spec": "b.md", "tickets": []}')
         code, out, err = cli_run("implement", "check", path)
@@ -87,6 +102,8 @@ class ImplementTest(unittest.TestCase):
         self.assertEqual(implement.waves(tickets), [[1, 2], [3, 4], [5, 6, 7], [8]])
         self.assertEqual(implement.waves([ticket(1), ticket(2), ticket(3)]), [[1, 2, 3]])
         self.assertEqual(implement.waves([]), [])
+        # a ticket waits for its latest dependency, not its earliest: [1] is wave 1, [3] wave 2, so 4 is wave 3
+        self.assertEqual(implement.waves([ticket(1), ticket(2), ticket(3, [2]), ticket(4, [1, 3])]), [[1, 2], [3], [4]])
 
 
 if __name__ == "__main__":

@@ -13,11 +13,12 @@ MAX_TITLE_LEN = 120
 REQUIRED_SECTIONS = ("What", "Done when")
 
 # Splits a body into [preamble, heading, text, heading, text, ...] on level-2 headings only.
-_H2_RE = re.compile(r"^##[ \t]+(.*?)[ \t]*$", re.MULTILINE)
+_H2_RE = re.compile(r"^##[ \t]+(.*?)[ \t\r]*$", re.MULTILINE)
+_FENCE_RE = re.compile(r"^```.*?^```[^\n]*$", re.MULTILINE | re.DOTALL)
 
 
 def _sections(body):
-    parts = _H2_RE.split(body)
+    parts = _H2_RE.split(_FENCE_RE.sub("", body))  # a heading inside a code fence is not a section
     return {parts[i]: parts[i + 1] for i in range(1, len(parts), 2)}
 
 
@@ -46,10 +47,13 @@ def _validate_ticket(item, index):
     depends_on = item["depends_on"]
     if not isinstance(depends_on, list):
         raise FactoryError(f"{prefix}.depends_on: must be a list")
+    if len(set(map(repr, depends_on))) != len(depends_on):
+        raise FactoryError(f"{prefix}.depends_on: lists a position twice")
     for j, dep in enumerate(depends_on):
         # Only earlier positions are allowed, so the dependency graph cannot hold a cycle.
         if type(dep) is not int or not 1 <= dep < position:
-            raise FactoryError(f"{prefix}.depends_on[{j}]: must name an earlier position (1..{position - 1})")
+            earlier = f"1..{position - 1}" if position > 1 else "none, the first ticket has no earlier one"
+            raise FactoryError(f"{prefix}.depends_on[{j}]: must name an earlier position ({earlier})")
 
     return {"position": position, "title": title, "body": body, "shape": shape, "depends_on": list(depends_on)}
 
