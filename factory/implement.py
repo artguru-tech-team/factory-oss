@@ -110,7 +110,8 @@ DECOMPOSE_BRIEF = (
     "Positions run 1..N in order; depends_on lists earlier positions only; shape is one of {shapes}; "
     "every body has a '## What' and a '## Done when' section; at most {max} tickets, aim for {aim}.\n"
     "Save it to a file and run `factory implement decompose-record {id} --file <path>`. If it prints an error, "
-    "fix the file and run it again. Write no code and open no PR."
+    "fix the file and run it again; if it says the implementation is busy, wait a few seconds and rerun it "
+    "unchanged. Write no code and open no PR."
 )
 
 
@@ -168,7 +169,7 @@ def start(target, project):
             rec["stage"], rec["error"] = "decompose-failed", f"launch failed: {e}"
             _event(rec, rec["error"])
             feature._write_feature(rec, _rel)
-            raise
+            raise FactoryError(f"{iid}: launch failed: {e}; run factory implement retry {iid}") from e
         _event(rec, f"launched decompose agent ({run_id})")
         feature._write_feature(rec, _rel)
     return rec, iid
@@ -232,5 +233,5 @@ def list_records():
     root = store.path(IMPLEMENT_DIR)
     ids = sorted((n[:-5] for n in os.listdir(root) if IID_RE.match(n[:-5]) and n.endswith(".json")),
                  key=lambda i: int(i[1:])) if os.path.isdir(root) else []
-    rows = [_read(i) for i in ids]
+    rows = [r for r in (store.read(_rel(i), None) for i in ids) if isinstance(r, dict)]
     return rows, "\n".join(map(_line, rows)) or "no implementations"

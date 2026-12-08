@@ -158,6 +158,18 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(self.runs.launched), 2)
         self.assertEqual([r["id"] for r in implement.list_records()[0]], ["i1", "i2"])
 
+    def test_start_launch_failure_names_the_id_to_retry(self):
+        with mock.patch.object(implement.feature, "_launch", side_effect=RuntimeError("runner down")):
+            code, out, err = cli_run("implement", "start", "o/r#5", "--project", "p")
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "factory: error: i1: launch failed: runner down; run factory implement retry i1\n")
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec["error"]), ("decompose-failed", "launch failed: runner down"))
+        # a corrupt record does not hide the others
+        with open(os.path.join(self.tmp.name, "implement", "i9.json"), "w", encoding="utf-8") as f:
+            f.write("[]")
+        self.assertEqual([r["id"] for r in implement.list_records()[0]], ["i1"])
+
     def test_record_valid_stores_tickets_waiting(self):
         self.start()
         code, out, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
