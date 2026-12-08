@@ -76,7 +76,7 @@ jobs:
           # The session gets no shell: git options such as --output write files and a written .git/config runs
           # programs (core.fsmonitor). This trusted step renders what it needs, with drivers and hooks off.
           safe=(-c core.fsmonitor= -c core.hooksPath=/dev/null)
-          git -C pr "${safe[@]}" diff --no-ext-diff --no-textconv "${BASE_SHA}...${HEAD_SHA}" > "$out/pr.diff"
+          git -C pr "${safe[@]}" diff --text --no-ext-diff --no-textconv "${BASE_SHA}...${HEAD_SHA}" > "$out/pr.diff"
           git -C pr "${safe[@]}" log --no-ext-diff --no-textconv --stat --format='commit %H%nAuthor: %an%n%n%B' "${BASE_SHA}..${HEAD_SHA}" > "$out/pr.log"
 
       - name: Prepare review prompt
@@ -134,8 +134,9 @@ jobs:
           # which needs id-token: write and fails without it. The action still refuses actors without write access.
           github_token: ${{ secrets.GITHUB_TOKEN }}
           # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
-          # no shell, Write reaches only the output file, and /proc (the session's environment) cannot be read.
-          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Write(/${{ env.REVIEW_JSON }})" --disallowedTools "Read(//proc/**)"
+          # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
+          # /proc (the session's environment) cannot be read.
+          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**)"
           prompt: ${{ env.REVIEW_PROMPT }}
 
       - name: Validate review output
@@ -180,8 +181,9 @@ jobs:
           # which needs id-token: write and fails without it. The action still refuses actors without write access.
           github_token: ${{ secrets.GITHUB_TOKEN }}
           # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
-          # no shell, Write reaches only the output file, and /proc (the session's environment) cannot be read.
-          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Write(/${{ env.REVIEW_JSON }})" --disallowedTools "Read(//proc/**)"
+          # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
+          # /proc (the session's environment) cannot be read.
+          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**)"
           prompt: ${{ env.RETRY_PROMPT }}
 
       - name: Validate review output (retry)
