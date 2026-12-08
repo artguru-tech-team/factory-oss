@@ -701,6 +701,21 @@ class RecordTest(unittest.TestCase):
             self.assertIn(text, sent["text"])
         self.assertEqual(self.phase()[0]["blocked"], 1)
 
+    def test_merge_ignores_a_union_merge_driver_in_user_or_tree_attributes(self):
+        # `* merge=union` would merge a real conflict silently. The user attributes file is read even with no git
+        # config, and a .gitattributes can arrive with an earlier ticket: both must leave the conflict a conflict.
+        home = os.path.join(self.tmp.name, "agent-home")
+        os.makedirs(os.path.join(home, ".config", "git"))
+        with open(os.path.join(home, ".config", "git", "attributes"), "w", encoding="utf-8") as f:
+            f.write("* merge=union\n")
+        with mock.patch.dict(os.environ, {"HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config")}):
+            self.merge_setup()
+            self.deliver(1, self.patch_for({"app.txt": "one\nTWO by t1\nthree\n", ".gitattributes": "* merge=union\n"}))
+            self.deliver(2, self.patch_for({"app.txt": "one\ntwo by t2\nthree\n"}))
+            self.assertTrue(self.merge(1).startswith("t1 merged at "))
+            self.assertEqual(self.merge(2), "t2 conflict on app.txt: sent back to its builder")
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+
     def test_merge_conflict_message_respects_send_agent_level(self):
         self.merge_setup()
         self.deliver(1, self.patch_for({"app.txt": "one\nTWO by t1\nthree\n"}))

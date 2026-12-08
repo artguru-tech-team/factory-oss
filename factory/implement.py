@@ -525,12 +525,14 @@ CLONE_URL = "https://github.com/{repo}.git"
 # the gh CLI as the only credential helper.
 GIT_CFG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=user",
            "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-           "-c", "commit.gpgsign=false", "-c", "user.name=factory", "-c", "user.email=factory@localhost")
-# No system or user git config: they could hold url rewrites, filters or helpers the merge must not run. No
+           "-c", "commit.gpgsign=false", "-c", "user.name=factory", "-c", "user.email=factory@localhost",
+           "-c", "core.attributesFile=/dev/null", "-c", "advice.graftFileDeprecated=false")
+# No system or user git config or attributes: they could hold url rewrites, filters, helpers or a merge driver
+# (`* merge=union` would merge a real conflict silently); the attributes file is read even with no config. No
 # replace refs or grafts either: they could swap the commits the merge checks out or reads (GIT_NO_REPLACE_OBJECTS
 # does not turn grafts off, an empty graft file does).
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
-           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull}
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull, "GIT_ATTR_NOSYSTEM": "1"}
 FACTORY_AUTHOR = "factory <factory@localhost>"
 MAX_SEND_BACKS = 1  # per kind: the next conflict or invalid patch goes to the owner
 SEND_BACK_MSG = {
@@ -557,7 +559,8 @@ def _git(cwd, *args):
                               timeout=300, env=env).stdout
     except subprocess.CalledProcessError as e:
         lines = (e.stderr or e.stdout or "").strip().splitlines()
-        raise FactoryError(f"git {args[0]} failed: {lines[-1] if lines else f'exit {e.returncode}'}") from e
+        why = next((ln for ln in lines if ln.startswith(("fatal:", "error:"))), lines[-1] if lines else None)
+        raise FactoryError(f"git {args[0]} failed: {why or f'exit {e.returncode}'}") from e
     except subprocess.TimeoutExpired as e:
         raise FactoryError(f"git {args[0]} timed out") from e
 
@@ -567,6 +570,10 @@ def _fresh_clone(rec, repo_dir):
     history: the crash-after-push check reads every commit since branch_sha."""
     _git(os.path.dirname(repo_dir), "clone", "-q", "--no-tags", "--single-branch", "--branch", _branch(rec["id"]),
          CLONE_URL.format(repo=rec["repo"]), repo_dir)
+    # Wins over every .gitattributes in the tree, including one an earlier ticket merged: plain text merges only.
+    os.makedirs(os.path.join(repo_dir, ".git", "info"), exist_ok=True)
+    with open(os.path.join(repo_dir, ".git", "info", "attributes"), "w", encoding="utf-8") as f:
+        f.write("* merge=text\n")
     return _git(repo_dir, "rev-parse", "HEAD").strip()
 
 
