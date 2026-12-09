@@ -128,7 +128,7 @@ A `fix` entry waits 14 days after a send (not 3). `send_agent(..., cap=N)` with 
 ## The PM agent and the talk box (state and page data)
 
 - Config `pm.thread`: the T3 thread id of the standing PM agent (`factory pm thread <id>`). Unset means no PM agent.
-- Relay kinds `pm-talk` (the owner's message to the PM, wrapped as a message from the dashboard) and `pm-ping` (the morning ping, stored verbatim). Both are in `relay.MESSAGE_KINDS`: they expire after 24 h, need a live thread and can be retried like any message.
+- Relay kinds `pm-talk` (the owner's message to the PM, wrapped as a message from the dashboard) and `pm-ping` (the morning ping, stored verbatim). Both end their delivered `text` with `relay.PM_REPLY_HINT` (answer with `factory pm reply`); `raw` keeps the words the talk box shows. Both are in `relay.MESSAGE_KINDS`: they expire after 24 h, need a live thread and can be retried like any message.
 - `pm.json` keys:
   - `talk: [{at, text, by: "pm"}]`: the PM agent's replies (`factory pm reply`), the last 50.
   - `answers: {"<gate key>": {choice, on, title, told}}`: the owner's answers to current gates. `on` is today's date (the server's day) and an answer holds only that day; `title` is the gate's title, and the page shows the answer only while the gate still has that title; `told` is whether the PM agent was messaged.

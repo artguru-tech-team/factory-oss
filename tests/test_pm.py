@@ -5830,7 +5830,9 @@ class TodayTalk(Base):
         self.assertEqual([(x["kind"], x["state"]) for x in rows], [("pm-talk", "queued"), ("pm-ping", "queued")])
         self.assertIn("what is stuck?", rows[0]["text"])
         self.assertTrue(rows[0]["text"].startswith("Message from"))
-        self.assertEqual(rows[1]["text"], "Morning run done: 2 gates, 0 actions, 0 held. Report what you did.")  # verbatim, no sender
+        self.assertEqual(rows[1]["text"], f"Morning run done: 2 gates, 0 actions, 0 held. Report what you did. {relay.PM_REPLY_HINT}")  # no sender
+        # both kinds tell the PM how to answer: its brief is compacted out of the long-lived thread
+        self.assertTrue(all(x["text"].endswith(relay.PM_REPLY_HINT) for x in rows))
         with mock.patch("factory.relay.is_thread_live", return_value=True):
             self.assertEqual([x["text"] for x in pm.talk_view()["items"]][0], "what is stuck?")
 
