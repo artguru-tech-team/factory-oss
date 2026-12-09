@@ -570,7 +570,7 @@ class AutopilotCliTest(Base):
         self.assertIn("give a daily cap n, or --per-project", self.fails("autopilot", "cap"))
         for bad in ("0", "-3", "abc", "1.5", "1001"):
             self.assertIn("bad --per-project", self.fails("autopilot", "cap", "--per-project", bad))
-        self.assertIn("bad --max-per-day", self.fails("autopilot", "set", "ds", "--max-per-day", "1001"))
+        self.assertIn("bad --max-per-day", self.fails("autopilot", "add", "ds", "--thread", "t1", "--goal", "g", "--force", "--max-per-day", "1001"))
 
     def test_cap_per_project_sets_every_project(self):
         with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}}):
