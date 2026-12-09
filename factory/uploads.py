@@ -66,8 +66,9 @@ def _delete_at(m, projects, rows=()):
     if not used:
         return m["at"], timedelta(hours=UNUSED_HOURS)
     pid = used["id"] if used["kind"] == "project" else None
-    if used["kind"] == "roadmap" and any(r.get("id") == used["id"] and r.get("lane") != "done"
-                                         and any(f.get("id") == m["id"] for f in r.get("files") or []) for r in rows):
+    if used["kind"] == "roadmap" and (rows is None or any(
+            r.get("id") == used["id"] and r.get("lane") != "done" and any(f.get("id") == m["id"] for f in r.get("files") or [])
+            for r in rows)):
         return None  # the row's note still shows it
     if used["kind"] == "feature" and (rec := store.read(f"features/{used['id']}.json", None)):
         if rec.get("cur") == "done":
@@ -81,7 +82,10 @@ def _delete_at(m, projects, rows=()):
 
 def _sweep(now):
     projects = {p["id"]: p for p in store.projects()}
-    rows = (store.read("roadmap.json", None) or {}).get("items") or []
+    try:
+        rows = (store.read("roadmap.json", None) or {}).get("items") or []
+    except store.FactoryError:
+        rows = None  # unreadable: keep every row's file, and let uploads go on
     for uid, m in _all():
         end = _delete_at(m, projects, rows) if m else (store.iso(now), timedelta(0))
         if end and end[0] <= store.iso(now - end[1]):

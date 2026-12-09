@@ -14,6 +14,8 @@ def more():
     seed()
     store.add_ask_item("healthy", "action", "Merge the relaunch fix?", "Review is clean", "The fix lane stalled for 2 days.",
                        [["a", "Merge it"], ["b", "Not now"]], "a", "", "claude", "t-agent")
+    store.add_ask_item("healthy", "action", "Allow the next step?", "A code gate", "Only the factory reads this one.",
+                       [["a", "Allow"], ["b", "Not now"]], "a", "", "levels", None)
     roadmap.add("acme", "now", "Attach videos where you write to an agent")
 
 

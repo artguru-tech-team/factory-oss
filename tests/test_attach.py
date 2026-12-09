@@ -84,6 +84,15 @@ class AttachTest(unittest.TestCase):
         self.assertEqual(entry["thread"], "t-disp")
         self.assertIn(uploads.file_path(a), entry["text"])
 
+    def test_a_session_linked_later_gets_the_files(self):
+        iid, a = self.ask(thread=None, sender="release"), self.upload()
+        self.assertEqual(self.answer(iid, [{"id": a}])[0], 200)
+        self.assertEqual(serve.link_item(iid, "t-2"), "t-2")
+        [entry] = [e for e in relay.load_outbox() if e["state"] != "stale"]
+        self.assertIn(uploads.file_path(a), entry["text"])
+        inbox, answers = relay._load_inbox_and_answers()
+        self.assertTrue(relay._is_current_answer(entry, inbox, answers))
+
     def test_changed_files_replace_the_queued_message(self):
         iid, a, b = self.ask(), self.upload(), self.upload("b.png")
         with mock.patch.object(store, "now_iso", return_value="2026-01-01T00:00:00Z"):  # two saves in one second
@@ -122,6 +131,15 @@ class AttachTest(unittest.TestCase):
         uploads.sweep(late)
         with self.assertRaises(uploads.UploadError):
             uploads.meta(a)
+
+    def test_an_unreadable_roadmap_blocks_no_upload_and_loses_no_row_file(self):
+        rid, a = roadmap.add("shop", "next", "Attach videos")["id"], self.upload()
+        self.road(id=rid, files=[{"id": a}])
+        with open(os.path.join(self.tmp.name, "roadmap.json"), "w") as f:
+            f.write("{not json")
+        uploads.sweep(datetime.now(timezone.utc) + timedelta(days=uploads.KEEP_LOOSE_DAYS + 1))
+        self.assertEqual(uploads.meta(a)["name"], "demo.mp4")
+        self.upload("next.png")
 
     # ---------- prototype review ----------
 

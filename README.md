@@ -1053,6 +1053,7 @@ The **+ New** button, or the N key, starts one of six things from any page: a fe
 An inbox answer, a roadmap note ("what done means") and a prototype send-back each take up to 10 videos or images of 200 MB each, picked, dropped or pasted. A refused file is named and the others are still added. Saving waits while a file is uploading or failed. Only the owner can attach.
 
 - The files are saved as `files: [{id, name, size}]` on the answer and on the roadmap row, and as `sent_back_files` on the prototype version. In a `POST` to `/api/answers`, `/api/roadmap` (`action: set`) or `/api/protos` (`action: sendback`) the page sends `files: [{id}]`; on a roadmap row, no `files` key leaves them as they are and `[]` removes them.
+- On an ask with no thread that only code answers, no agent reads the files; the box says so and the files are saved with the answer.
 - The agent gets the path of each file and nothing derived from it (no transcript): in the answer or send-back message, in `factory answers`, `factory roadmap list`, `factory proto show`, `factory brief` and the prototype briefs.
 - A file stays while its answer's or prototype's project is open (then 30 days), and while an open roadmap row holds it.
 

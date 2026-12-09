@@ -286,7 +286,8 @@ def link_item(item_id, thread):
                 for x in relay.load_outbox()
             )
             if not already_routed:
-                relay.enqueue(it, ans["choice"], ans.get("note") or "", ans_at or store.now_iso(), by=ans.get("by"))
+                relay.enqueue(it, ans["choice"], ans.get("note") or "", ans_at or store.now_iso(), by=ans.get("by"),
+                              files=ans.get("files"))
         return thread
 
 

@@ -75,6 +75,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     else for (const type of ["dragover", "drop"]) target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
   }, [selector, kind, files]);
 
+  // ---------- an ask only code reads ----------
+  const gate = read("inbox.json").items.find(x => x.from === "levels" && x.title === "Allow the next step?").id;
+  const gateForm = `#main form[data-form="${gate}"]`;
+  await p.click(`#main [data-lever="${gate}"]`);
+  await p.setInputFiles(`${gateForm} .vb input[type=file]`, [png("gate.png")]);
+  await ready(gateForm, 1);
+  const says = await p.locator(`${gateForm} .vb-gets`).innerText();
+  ok(says.startsWith("No agent reads this ask") && !says.includes("agent gets"), `an ask no agent reads says so: ${says}`);
+  await p.locator(`${gateForm} .vb`).screenshot({ path: path.join(outDir, `inbox-code-only-${w}.png`) });
+
   // ---------- inbox answer ----------
   const lever = read("inbox.json").items.find(x => x.thread === "t-agent").id;
   const form = `#main form[data-form="${lever}"]`;

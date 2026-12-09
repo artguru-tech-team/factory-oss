@@ -163,6 +163,11 @@ SENDER_ROUTING = {
 
 
 
+def code_read(item):
+    """True when only code reads the answer to a threadless item: no agent gets its note or files."""
+    return bool(item.get("level_key")) or SENDER_ROUTING.get(item.get("from")) == "code"
+
+
 def threadless_route(item):
     """Decide what to do with a non-empty note on a threadless inbox item.
 
@@ -172,11 +177,9 @@ def threadless_route(item):
     A sender the table does not know is an agent or a script outside this repo (a test holds every sender of this
     repo in the table): no code here reads its answer, so the note goes to an agent too.
     """
-    if item.get("level_key"):
+    if code_read(item):
         return "skip", None, None
     sender = item.get("from")
-    if SENDER_ROUTING.get(sender) == "code":
-        return "skip", None, None
 
     from . import assign, pm
     if sender in (pm.MEMO_SENDER, pm.UNSTICK_SENDER):

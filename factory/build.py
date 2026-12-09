@@ -848,6 +848,7 @@ def collect(now=None):
         lv["applied"], lv["isAction"] = it["kind"] == "applied", it["kind"] == "action"
         tid = it.get("thread")
         lv["target"] = (t3_hcs.get(tid) if tid else None) or "no session"
+        lv["no_agent"] = not tid and relay.code_read(it)  # the attach box then promises no agent
         lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
         levers.append(lv)
     open_ids = {lv["id"] for lv in levers}
