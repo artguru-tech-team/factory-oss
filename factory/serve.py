@@ -5,6 +5,7 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
+GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one (owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
@@ -28,7 +29,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1948,6 +1949,35 @@ def save_pm_talk(patch):
     return 200, entry
 
 
+def ask_data(path, q):
+    """GET /api/ask/route?kind&id (who would answer), /api/ask?kind&id (that context's questions), /api/ask?id (one)."""
+    kind, ref = q.get("kind", [""])[0], q.get("id", [""])[0]
+    try:
+        if path == "/api/ask/route":
+            return 200, ask.route(kind, ref)
+        return 200, ask.get(ref) if ref and not kind else ask.conversation(kind, ref)
+    except ask.Unknown as e:
+        return 404, {"error": str(e)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
+def save_ask(patch):
+    """POST /api/ask {text[, kind, id, to]}: queue the owner's question. Returns (status, the stored record)."""
+    if not isinstance(patch, dict) or not all(isinstance(patch.get(k) or "", str) for k in ("text", "kind", "id", "to")):
+        return 400, {"error": "expected {text[, kind, id, to]}"}
+    try:
+        rec = ask.send(patch.get("text"), patch.get("kind") or "", patch.get("id") or "", patch.get("to"))
+    except pm.NoAgent as e:
+        return 409, {"error": str(e)}
+    except ask.Unknown as e:
+        return 404, {"error": str(e)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    relay.trigger_delivery_async()
+    return 200, rec
+
+
 def save_pm_row(patch):
     """approve {product, row, shown, rank} | approve-all {product, shown, proposed} | restore {product, ids, expect}
     (Undo of an approve) | reject / unreject {product, row}. shown, proposed, ids and expect are lists of row ids:
@@ -2474,6 +2504,7 @@ def _no_constant(name):
 POST_ROUTES = {
     "/api/alerts": lambda h, b: uptime.handle_alert(b),
     "/api/answers": lambda h, b: save_answers(b, h.who),
+    "/api/ask": lambda h, b: save_ask(b),
     "/api/assign": lambda h, b: save_assign(b),
     "/api/autopilot": lambda h, b: save_autopilot(b),
     "/api/board": lambda h, b: save_board(b),
@@ -2579,6 +2610,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
+        if p in ("/api/ask", "/api/ask/route"):
+            if why := team.refusal(self.who, "/api/ask"):  # the questions and answers are the owner's, reads too
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())
         if p == "/api/messages":

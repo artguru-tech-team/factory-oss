@@ -138,6 +138,12 @@ A `fix` entry waits 14 days after a send (not 3). `send_agent(..., cap=N)` with 
 - `GET /api/pm` adds `answers` (today's), `today` (`{run, did, held}`: the lists of every run recorded today, newest run first; `run` is the newest of them with a `did` key) and a `key` (`kind:id`) on each item of `decisions`. A run made by a nudge or an owner send before the morning run has `nudge: true`; the memo's `act` folds it into its own run.
 - `POST /api/pm` actions: `restart-agent` (409 while the PM agent is online, within 10 minutes of the last ask, or with the dispatcher offline), `answer` `{key, choice}` (only the key of a current gate; 400 otherwise) or `{key, undo: true}`, `do` `{kind, target}` and `skip` `{kind, target}` (propose-only mode: run or put off one current candidate; `skip` takes a target of at most 200 characters).
 
+## The Ask panel (state and API)
+
+- `/`, Ctrl/Cmd-K or the header button open it. It sends a question about an inbox item, a project or the page to the item's live agent thread, else `pm.threads.<product>`, else `pm.thread`. An agent that is not live at send time is replaced by the factory PM.
+- `asks.jsonl`: `{id, ctx: {kind, id, label, product} or null, mode: "ask", to, thread, text, at, msg, reply, repliedAt, fellBack}`. `msg` is the relay entry (kind `ask`), `fellBack` the name of the agent that was meant. The agent answers with `factory reply <id> "<text>"`.
+- Owner only: `GET /api/ask/route?kind&id`, `GET /api/ask?kind&id` (that context's last 20), `GET /api/ask?id` (one question), `POST /api/ask {text[, kind, id, to]}`. `kind` is `inbox`, `project` or `page`; the server resolves the title and product from `id`.
+
 ## Support digest (state, not page data)
 
 The support digest reads customer conversations from Chatwoot and files an `applied` information item into the factory inbox; its state lives in `~/.factory/digest.json` and `~/.factory/secrets/<name>`:

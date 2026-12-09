@@ -143,6 +143,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `supervisor.jobs` | Job heartbeats, `{log file name in the state dir: max age in minutes}` (set with `--as-json`) | `{}` |
 | `supervisor.disk_warn`, `supervisor.disk_crit`, `supervisor.mem_warn` | Percent used at which the VPS check warns, goes critical (disk) and warns (memory) | `80`, `90`, `90` |
 | `pm.thread` | The T3 thread id of the standing PM agent (set with `factory pm thread <id>`): the Today tab's talk box and the morning memo's ping message it | unset |
+| `pm.threads.<product>` | The T3 thread id of one product's PM agent (`factory pm thread <id> --product <p>`): the Ask panel asks it about that product, and the factory PM otherwise | unset |
 | `pm.quiet_days` | Days without a project update, plan change or result before the product manager calls a project quiet | `7` |
 | `growth.money_tags` | Tags that touch money in your products, added to the defaults `checkout`, `payment`, `pricing`, `billing`, `customer-email` (the config can only add). Such an idea never starts on its own and starts by hand only after the owner's yes. `growth autonomy <product> act` is refused until this is set (comma list, or a JSON list with `--as-json`) | the defaults |
 | `growth.project` | The project the growth memo is filed on, when the page draws it | the first open project the page draws |

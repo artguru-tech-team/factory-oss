@@ -3130,12 +3130,15 @@ def agent_thread():
     return t.strip() if isinstance(t, str) and t.strip() else None
 
 
-def set_thread(tid):
-    """Store the PM agent's thread id in config pm.thread. Returns it."""
+def set_thread(tid, product=None):
+    """Store the PM agent's thread id in config pm.thread, or one product's PM in pm.threads.<product> (the Ask panel
+    asks it about that product). Returns the history entry."""
     tid = tid.strip() if isinstance(tid, str) else ""
     if not tid or len(tid) > 128 or re.search(r"\s", tid):
         raise FactoryError("the thread id must be one word of at most 128 characters")
-    return config.set_value("pm.thread", tid, by="pm")
+    if product and (product not in store.products() or "." in product):
+        raise FactoryError(f"no product {product!r} (see: factory product list)")
+    return config.set_value(f"pm.threads.{product}" if product else "pm.thread", tid, by="pm")
 
 
 def talk(text):
