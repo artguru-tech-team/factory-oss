@@ -351,7 +351,7 @@ def pm_memo(a):
 def pm_thread(a):
     if a.id:
         pm.set_thread(a.id, a.product)
-    t = (config.get("pm.threads") or {}).get(a.product) if a.product else pm.agent_thread()
+    t = pm.agent_thread(a.product)
     who, flag = (f"{a.product} PM", f" --product {a.product}") if a.product else ("PM agent", "")
     return {"thread": t}, (f"ok: {who} thread set to {t}" if a.id else t or f"no {who} yet: run `factory pm thread <id>{flag}`")
 

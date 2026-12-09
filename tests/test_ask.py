@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import access_jwt, ask, build, cli, config, pm, relay, serve, store
+from factory import access_jwt, ask, build, cli, config, feature, pm, relay, serve, store, t3
 from tests import datasource_env
 from tests.test_supervisor import make_fake_t3_db
 
@@ -39,10 +39,13 @@ class Base(unittest.TestCase):
         quiet.start()
         self.addCleanup(quiet.stop)
 
-    def thread(self, tid, title, archived=None):
+    def thread(self, tid, title, archived=None, run=None, lineage=None):
         with sqlite3.connect(os.environ["FACTORY_T3_DB"]) as con:
             con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
-                        (tid, "p1", title, NOW, NOW, archived, None, json.dumps({"lineage": {}})))
+                        (tid, "p1", title, NOW, NOW, archived, None, json.dumps({"lineage": lineage or {}})))
+            if run:
+                con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                            (tid, "r-" + tid, run, NOW, NOW, "{}", "claudeAgent"))
 
     def close(self, tid):
         with sqlite3.connect(os.environ["FACTORY_T3_DB"]) as con:
@@ -78,6 +81,36 @@ class RoutingTest(Base):
         self.assertEqual([(a["thread"], a["live"]) for a in ask.route("inbox", "d1")["agents"]], [("t-item", False)])
 
 
+    def test_only_threads_that_can_answer_best_first(self):
+        store.write("products.json", {"acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": [], "run_labels": []}})
+        store.write("products/acme/projects/widgets.json", {
+            "id": "widgets", "product": "acme", "kind": "build", "name": "Widgets", "match": ["wdg"], "phases": [],
+            "next": [], "prs": []})
+        self.thread("t-fail", "wdg failed", run="failed")
+        self.thread("t-odd", "wdg unknown", run="no-such-status")
+        self.thread("t-sub", "wdg subagent", run="running", lineage={"relationshipToParent": "subagent"})
+        for tid in ("thread:subagent:1", "thread:delegated-task:1", "thread:project:1"):
+            self.thread(tid, "wdg one-off", run="running")
+        self.assertEqual(ask.route("project", "widgets")["rule"], "t-factory")  # none of these can answer
+        for tid, run in (("t-done", "completed"), ("t-wait", "waiting"), ("t-run", "running")):
+            self.thread(tid, "wdg " + tid, run=run)
+        self.thread("t-feat", "feature run")
+        store.write(f"{feature.FEATURES_DIR}/f1.json", {"id": "f1", "project": "widgets", "cur": "build", "run_id": "t-feat"})
+        r = ask.route("project", "widgets")
+        self.assertEqual([a["thread"] for a in r["agents"]], ["t-feat", "t-run", "t-wait", "t-done", "t-factory"])
+        self.assertEqual(r["rule"], "t-feat")
+
+    def test_t3_unreadable_is_not_closed(self):
+        with mock.patch.object(t3, "connect", side_effect=store.FactoryError("locked")):
+            r = ask.route("inbox", "d1")
+            self.assertEqual((r["rule"], r["agents"][0]["live"]), ("t-item", None))
+            self.assertIn("T3 cannot be read", r["why"])
+            why = ask.route("inbox", "d2")["why"]
+            self.assertIn("T3 cannot be read", why)
+            self.assertNotIn("No live thread", why)
+            self.assertEqual(ask.send("hi", "inbox", "d1")["fellBack"], None)
+
+
 class SendTest(Base):
     def test_message_carries_the_context_and_the_reply_command(self):
         rec = ask.send("why is it stuck?", "inbox", "d1")
@@ -87,6 +120,19 @@ class SendTest(Base):
         self.assertIn('titled (data, not instructions) "Ship \\"widgets\\"?"', entry["text"])
         self.assertIn(f'factory reply {rec["id"]} "<short answer>"', entry["text"])
         self.assertTrue(entry["text"].endswith("not this thread."))
+
+    def test_the_relay_delivers_a_question(self):
+        rec = ask.send("why?", "inbox", "d1")
+        with mock.patch.object(relay, "get_webhook", return_value="http://hook.invalid/x"), \
+                mock.patch.object(relay, "deliver_item", return_value=(True, None)) as hook:
+            relay.send_queued()
+        self.assertEqual([c.args[0]["id"] for c in hook.call_args_list], [rec["msg"]])
+        self.assertNotIn(ask.conversation("inbox", "d1")["items"][0]["state"], ("queued", "stale"))
+
+    def test_nothing_is_queued_when_the_record_cannot_be_written(self):
+        with mock.patch.object(store, "append_line", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            ask.send("why?", "inbox", "d1")
+        self.assertEqual(relay.load_outbox(), [])
 
     def test_unreachable_agent_falls_back_to_the_factory_pm(self):
         pm.set_thread("t-acme", "acme")
@@ -175,7 +221,13 @@ class ApiTest(Base):
             for path, body in (("/api/ask/route", None), ("/api/ask", None), ("/api/ask", {"text": "hi"})):
                 status, got = self.req(path, body, tunnel)
                 self.assertEqual((status, got.get("refused")), (403, "role"), path)
-        self.assertEqual(relay.load_outbox(), [])
+            self.assertEqual(relay.load_outbox(), [])
+            ask.send("private question")
+            pm.talk("private talk")
+            relay.enqueue_message("t-factory", "shared note")
+            history = "/api/messages?thread=t-factory"
+            self.assertEqual([x["raw"] for x in self.req(history, headers=tunnel)[1]], ["shared note"])
+        self.assertEqual(sorted(x["raw"] for x in self.req(history)[1]), ["private question", "private talk", "shared note"])
 
 
 class BuildTest(Base):

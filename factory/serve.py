@@ -2621,7 +2621,10 @@ class Handler(BaseHTTPRequestHandler):
             thread = parse_qs(url.query).get("thread", [None])[0]
             if not thread:
                 return self._json(400, {"error": "thread parameter required"})
-            return self._json(200, relay.thread_history(thread))
+            history = relay.thread_history(thread)
+            if team.refusal(self.who, "/api/ask"):  # what the owner asked, in the Ask panel or the talk box, is private
+                history = [x for x in history if x.get("kind") not in (ask.KIND, pm.TALK_KIND)]
+            return self._json(200, history)
         if p == "/api/events":
             self._json(*events_data(parse_qs(urlparse(self.path).query)))
             return

@@ -4007,7 +4007,7 @@ document.addEventListener("click",e=>{
   if(t.dataset.ogi!==undefined){const x=OG().actions[+t.dataset.ogi];if(x)ogDrawer(x.agent);return}
   if(t.dataset.ogId){e.preventDefault();ogDrawer(t.dataset.ogId)}
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#ogDrawer")?.classList.contains("on"))ogClose()});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#ogDrawer")?.classList.contains("on")){e.preventDefault();ogClose()}});
 /* ---------- End Org chart View ---------- */
 
 
@@ -5022,6 +5022,7 @@ document.addEventListener("submit",e=>{
 });
 document.addEventListener("keydown",e=>{
   if(route.view==="tokens"&&e.key==="Escape"&&BGT.editing&&!BGT.busy){
+    e.preventDefault();
     const cur=BGT.editing;BGT.editing=null;BGT.err=null;BGT.pending=cur;render();
   }
 });
@@ -5245,7 +5246,7 @@ document.addEventListener("change",e=>{
 });
 document.addEventListener("toggle",e=>{if(e.target.id==="qbAcc")QB.accOpen=e.target.open;},true);
 document.addEventListener("keydown",e=>{
-  if(route.view==="quota"&&e.key==="Escape"&&QB.editing){const k=QB.editing;qbEdit(null,qbSel(k));}
+  if(route.view==="quota"&&e.key==="Escape"&&QB.editing){e.preventDefault();const k=QB.editing;qbEdit(null,qbSel(k));}
 });
 document.addEventListener("keydown",e=>{
   const row=e.target.matches?.("[data-ap-row]")&&e.target;
@@ -10731,7 +10732,7 @@ document.addEventListener("input",e=>{const t=e.target.closest("[data-pm-draft]"
 document.addEventListener("input",e=>{if(e.target.id==="pm-askq"){pmTalkDraft=e.target.value;pmTalkGrow(e.target);const b=e.target.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=pmTalk.sending||!pmTalkDraft.trim()}});
 document.addEventListener("keydown",e=>{
   if(e.target&&e.target.id==="pm-askq"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();pmTalkSend(pmTalkDraft);return}
-  if(e.key==="Escape"&&pmTalkBig&&!tipTargetEl){pmTalkToggleBig(false);return}
+  if(e.key==="Escape"&&pmTalkBig&&!tipTargetEl){e.preventDefault();pmTalkToggleBig(false);return}
   if(e.key==="Tab"&&pmTalkBig){
     const box=document.querySelector("[data-pm-talk].big");
     if(box){
@@ -12733,7 +12734,7 @@ document.addEventListener("click",e=>{
   const brules=e.target.closest("[data-brules]");if(brules){boardToggleRules(brules);return}
 });
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape"&&document.body.classList.contains("open")){closeDqPanel();return}
+  if(e.key==="Escape"&&document.body.classList.contains("open")){e.preventDefault();closeDqPanel();return}
   if(route.view!=="automation"||autoTab!=="develop-queue")return;
   if(document.body.classList.contains("open")||/INPUT|TEXTAREA/.test(e.target.tagName))return;
   const rows=[...document.querySelectorAll(".row")];if(!rows.length)return;
@@ -12938,7 +12939,7 @@ function pollInbox(){
     .catch(()=>{});
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen
-const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open], .capedit")&&!QB.editing;
+const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing;
 setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}tick()},1000);
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);
@@ -13133,7 +13134,7 @@ function ffClearDlgToast(){document.querySelectorAll("dialog .ff-toast").forEach
 function ffToast(msg,html=false,err=false){
  toast(msg,html,err);
  ffClearDlgToast();
- const dlg=document.querySelector("dialog[open]");
+ const dlg=document.querySelector("dialog[open]:not(#askPanel)");
  if(dlg){
   const t=document.createElement("div");
   t.className="toast ff-toast"+(err?" toast-err":"");
@@ -13459,13 +13460,13 @@ pollInbox();
 fetch("api/answers"+Q).then(r=>r.ok?r.json():Promise.reject(r)).then(b=>{for(const k in answers)delete answers[k];Object.assign(answers,b);renderPreservingDraft()},r=>{if(r?.status===403){signedOut=true;renderPreservingDraft()}});
 
 document.addEventListener("keydown",e=>{
-  if(e.key==="Escape")layer("");
+  if(e.key==="Escape"){if($("#layer")?.innerHTML)e.preventDefault();layer("")}
   const c=e.target.closest?.(".rc");if(c&&e.key==="Enter")roadDrawer(c.dataset.id);
 });
 document.addEventListener("keydown",e=>{
   if(e.key!=="Escape"||e.defaultPrevented)return;
-  if(document.querySelector("dialog[open]"))return; // each dialog closes itself on cancel
-  if(pmAg){pmAg=null;render();}
+  if(document.querySelector("dialog[open]:not(#askPanel)"))return; // each dialog closes itself on cancel
+  if(pmAg){e.preventDefault();pmAg=null;render();}
 });
 function roadAdd(product,lane,title,files){
   return ffPostJson("api/roadmap",{action:"add",product,lane,title,...files}).then(b=>{
@@ -13688,7 +13689,7 @@ menu.addEventListener("keydown",e=>{
 });
 document.addEventListener("keydown",e=>{
  if(e.key?.toLowerCase()!=="n"||e.metaKey||e.ctrlKey||e.altKey||e.repeat||e.defaultPrevented)return;
- if(/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)||document.querySelector("dialog[open]:not(#drawer),.rm-drawer,.modal")||menu.matches(":popover-open"))return;
+ if(/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)||document.querySelector("dialog[open]:not(#drawer):not(#askPanel),.rm-drawer,.modal")||menu.matches(":popover-open"))return;
  e.preventDefault();openMenu();
 });
 

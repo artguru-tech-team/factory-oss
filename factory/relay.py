@@ -369,17 +369,20 @@ def _record_launches(titles, at):
     store.write(LAUNCHES_REL, kept + [{"title": t, "at": at} for t in titles])
 
 
-def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix=None):
+def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix=None, before=None):
     """Append a relay outbox entry for a message to an agent (under store.lock()).
 
     kind="message" (the default) and "pm-talk" wrap the text as a message from the dashboard. kind in ("autopilot",
     "release", "pm-ping", "uptime") stores the text verbatim (it already names its source) and never says who sent it.
     "pm-talk" and "pm-ping" also end with PM_REPLY_HINT in `text`; `raw` keeps the words the page shows.
     parts: optional [{text, cmd}] stored on the entry for the page (plain words, with the raw command behind a fold).
-    suffix: text for the agent only, after the message: `raw` stays the sender's words."""
+    suffix: text for the agent only, after the message: `raw` stays the sender's words.
+    before: called with the entry, under the same lock, before the outbox is saved. If it raises, nothing is queued."""
     with store.lock():
         items = load_outbox()
         entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label, parts=parts, suffix=suffix)
+        if before:
+            before(entry)
         _save_outbox(items)
         _record_launches(titles, entry["at"])
     return entry
