@@ -191,9 +191,11 @@ async function runView(name, viewport, interact) {
     posts = 0;
     await page.click('[data-ap-cap="def"]');
     expect((await line("def")).includes("Changes 1 project on the default; 1 with its own max keeps it."), `hint: ${await line("def")}`);
-    await page.fill("#apCapIn", "0");
-    await page.click("[data-ap-cap-save]");
-    expect((await line("def")).includes("Whole number, 1 or more.") && posts === 0, `0 was not refused: ${await line("def")} posts=${posts}`);
+    for (const bad of ["0", "1001"]) {
+      await page.fill("#apCapIn", bad);
+      await page.click("[data-ap-cap-save]");
+      expect((await line("def")).includes("Whole number from 1 to 1000.") && posts === 0, `${bad} was not refused: ${await line("def")} posts=${posts}`);
+    }
 
     // The draft and the focus survive a background redraw, and the editor holds the auto reload.
     await page.fill("#apCapIn", "6");

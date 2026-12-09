@@ -17,7 +17,7 @@ EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
 DEFAULT_MAX_PER_DAY = 4
 DEFAULT_DAILY_CAP = 12
-MAX_PER_DAY_LIMIT = 1000  # store.autopilot() refuses a bigger per-project max
+MAX_PER_DAY_LIMIT = store.MAX_PER_DAY_LIMIT
 HISTORY_MAX = 50
 EVENTS = ("ci", "merged", "review")  # PR events a project can wake on; all off by default
 NO_WAKE = "Turn on the timer or at least one event."
@@ -362,7 +362,7 @@ def _parked(proj):
 def make_entry(thread, goal="", every_hours=DEFAULT_EVERY, enabled=True,
                max_per_day=None, events=None, workers=1,
                goal_source="cli", goal_status="set", asked_at=None):
-    """Build one autopilot project entry; shared by `factory autopilot add` and auto-enrol."""
+    """Build one autopilot project entry; shared by `factory autopilot add`, the page add and auto-enrol."""
     ev = events_of({"events": events}) if events is not None else events_of({})
     entry = {
         "thread": thread,
@@ -395,7 +395,7 @@ def max_per_day(cfg, entry):
 
 
 def max_error(v):
-    if type(v) is not int or not 1 <= v <= MAX_PER_DAY_LIMIT:
+    if not store.per_day_ok(v):
         return f"max per day must be a whole number from 1 to {MAX_PER_DAY_LIMIT}"
     return None
 

@@ -765,17 +765,9 @@ def save_autopilot(patch):
                 return 409, {"error": f"project {pid!r} is already on autopilot"}
             if (other := autopilot.thread_taken(cfg, thread, pid)):
                 return 409, {"error": f"that session already runs autopilot for {other!r}"}
-            entry = {"thread": thread, "goal": goal.strip(), "every_hours": every,
-                     "enabled": enabled,
-                     "events": events, "goal_source": "page", "last_nudge_at": None, "history": []}
-            if own is not None:
-                entry["max_per_day"] = own
-            if ask:
-                entry["goal_status"] = "asked"
-                entry["asked_at"] = store.now_iso()
-            else:
-                entry["goal_status"] = "set"
-            cfg["projects"][pid] = entry
+            cfg["projects"][pid] = autopilot.make_entry(
+                thread, goal.strip(), every, enabled, max_per_day=own, events=events, goal_source="page",
+                goal_status="asked" if ask else "set", asked_at=store.now_iso() if ask else None)
             store.save_autopilot(cfg)
         if ask:
             msg = autopilot.ask_message(pid)

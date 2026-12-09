@@ -1602,10 +1602,7 @@ class AutopilotMaxPerDayTest(Base):
         return store.autopilot()["projects"][pid]
 
     def follow(self, pid="ds", thread="idle1", **cfg_kw):
-        self.seed(pid, thread, **cfg_kw)
-        cfg = store.autopilot()
-        del cfg["projects"][pid]["max_per_day"]
-        store.save_autopilot(cfg)
+        self.seed(pid, thread, max_per_day=None, **cfg_kw)
 
     def test_helper_falls_back_to_the_config_default(self):
         self.assertEqual(autopilot.max_per_day({}, {}), 4)

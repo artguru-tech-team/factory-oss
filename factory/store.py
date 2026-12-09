@@ -568,6 +568,13 @@ def workers_ok(v):
     return type(v) is int and 1 <= v <= MAX_WORKERS
 
 
+MAX_PER_DAY_LIMIT = 1000  # biggest per-project daily nudge max, own or default
+
+
+def per_day_ok(v):
+    return type(v) is int and 1 <= v <= MAX_PER_DAY_LIMIT
+
+
 def autopilot():
     """autopilot.json, refused unless it is {paused, projects: {id: {thread, goal, ...}}}
     (a bad shape would blank the Autopilot view)."""
@@ -578,11 +585,11 @@ def autopilot():
             return False
         if not isinstance(v.get("thread"), str) or not isinstance(v.get("goal"), str):
             return False
-        for k, low in (("every_hours", 0), ("max_per_day", 1)):  # every_hours 0 = timer off
-            if k == "max_per_day" and v.get(k) is None:  # follows default_max_per_day
-                continue
-            if type(v.get(k)) is not int or not low <= v[k] <= 1000:
-                return False
+        every = v.get("every_hours")  # 0 = timer off
+        if type(every) is not int or not 0 <= every <= 1000:
+            return False
+        if v.get("max_per_day") is not None and not per_day_ok(v["max_per_day"]):  # None = follows the default
+            return False
         for k, kind in (("events", dict), ("seen", dict), ("held", list), ("proposal", dict)):
             if v.get(k) is not None and not isinstance(v[k], kind):
                 return False
@@ -606,7 +613,7 @@ def autopilot():
 
     ok = (isinstance(data, dict) and isinstance(data.get("projects"), dict)
           and type(data.get("daily_cap", 12)) is int
-          and type(data.get("default_max_per_day", 4)) is int and 1 <= data.get("default_max_per_day", 4) <= 1000
+          and per_day_ok(data.get("default_max_per_day", 4))
           and isinstance(data.get("removed", []), list) and all(isinstance(x, str) for x in data.get("removed", []))
           and all(isinstance(k, str) and entry_ok(v) for k, v in data.get("projects", {}).items()))
     if not ok:

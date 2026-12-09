@@ -5429,7 +5429,8 @@ let apCap=null,apCapSaved=null,apCapTimer=0;  // apCap: the open cap editor in t
 const apRows=()=>(DATA.autopilot&&DATA.autopilot.projects)||[];
 const apTotal=()=>apRows().reduce((n,x)=>n+(x.nudged_today||0),0);
 const apDefaultMax=()=>(DATA.autopilot&&DATA.autopilot.default_max_per_day)||4;
-const apWhole=v=>/^\d+$/.test(v.trim())&&+v>=1?+v:null;
+const AP_MAX=1000,AP_MAX_ERR=`Whole number from 1 to ${AP_MAX}.`;  // per-project max, as store.per_day_ok; the global cap has none
+const apWhole=(v,max=Infinity)=>/^\d+$/.test(v.trim())&&+v>=1&&+v<=max?+v:null;
 function apCapHint(k,v){
   const n=apWhole(v);
   if(k==="cap")return n&&n<apTotal()?`Today's total is already ${apTotal()}: lowering the cap below it holds further nudges until tomorrow.`:"";
@@ -5455,8 +5456,8 @@ function apCapOpen(k){
 }
 function apCapSave(){
   const u=apCap;if(!u||u.busy)return;
-  const n=apWhole(u.val),cap=u.k==="cap";u.srv="";
-  if(n===null){u.err="Whole number, 1 or more.";render();const i=$("#apCapIn");if(i)i.focus();return}
+  const cap=u.k==="cap",n=apWhole(u.val,cap?Infinity:AP_MAX);u.srv="";
+  if(n===null){u.err=cap?"Whole number, 1 or more.":AP_MAX_ERR;render();const i=$("#apCapIn");if(i)i.focus();return}
   u.err="";u.busy=true;render();
   apPost(cap?"cap":"default",{value:n},()=>{
     if(cap)DATA.autopilot.daily_cap=n;
@@ -7242,7 +7243,7 @@ function apHistKind(r){
 function apDrawerHist(p){
   const name=(DATA.projects.find(x=>x.id===p.project)||{name:p.project}).name,ap=DATA.autopilot||{};
   const wakes=[p.every_hours>0?`Timer ${p.every_hours}h`:"Timer off",...Object.keys(AP_EVENTS).filter(k=>p.events[k]).map(k=>AP_EVENTS[k][0])].join(" · ");
-  const total=(ap.projects||[]).reduce((n,x)=>n+(x.nudged_today||0),0),capped=p.nudged_today>=p.max_per_day||total>=ap.daily_cap;
+  const total=apTotal(),capped=p.nudged_today>=p.max_per_day||total>=ap.daily_cap;
   const callout=p.held.length?`<div class="hcallout"><div class="cbody"><b>${apPlural(p.held.length,"event")} held${capped?" · daily cap reached":p.state==="running"?" · session working":""}</b>
       <div>${capped?"The cap is reached, so these wait until tomorrow. They are not dropped.":"They go out as one nudge when the session is idle."}</div>
       ${p.held.map(h=>`<div style="margin-top:4px"><span class="mono ash">${hm(h.at)}</span> · ${esc(h.text)}</div>`).join("")}</div>
@@ -7307,7 +7308,7 @@ function apDrawerEdit(p){
     <div class="field" role="radiogroup" aria-label="Max wakes per day"><label>Max wakes per day <span class="ash">(this project)</span></label>
       <label class="maxopt"><input type="radio" name="apMax" id="apMaxDef"${p.own_max?"":" checked"}>Use the default (${esc(apDefaultMax())} per day)</label>
       <label class="maxopt"><input type="radio" name="apMax" id="apMaxOwn"${p.own_max?" checked":""}>Own max <input id="apMaxN" class="input mono" inputmode="numeric" aria-label="Own max per day" value="${esc(p.own_max?p.max_per_day:apDefaultMax())}"${p.own_max?"":" disabled"}></label>
-      <div class="err" id="apMaxErr" role="alert" style="display:none">Whole number, 1 or more.</div>
+      <div class="err" id="apMaxErr" role="alert" style="display:none">${AP_MAX_ERR}</div>
       <div class="ev-note" style="margin:0">The global cap of ${esc(DATA.autopilot.daily_cap)} per day across projects still applies on top.</div></div>
     <div class="field"><label>Wake on PR events</label><div class="ev-list" id="apEvList">${Object.keys(AP_EVENTS).map(k=>`<label class="ev-opt${p.pr?"":" dis"}"><input type="checkbox" data-ap-ev="${k}"${p.events[k]&&p.pr?" checked":""}${p.pr?"":" disabled"}><div><div class="t">${AP_EVENTS[k][0]}</div><div class="d">${AP_EVENTS[k][1]}</div></div></label>`).join("")}</div>
       <div class="ev-note">${p.pr?"All off by default. Events are checked every 30 minutes and held while the session is working.":"No PR linked yet. Link a PR to this project to turn event wakes on; the timer still works."}</div></div>
@@ -7402,7 +7403,7 @@ function apAdd(ask){
   if(ask){
     apPost("add",{project:proj,thread:thread,ask:true,every_hours:every,enabled:false},b=>{
       const st=apStateOf(b.thread||thread);
-      (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:"",goal_status:"asked",asked_at:b.asked_at,every_hours:b.every_hours||every,enabled:false,max_per_day:b.max_per_day||apDefaultMax(),own_max:b.max_per_day!=null,nudged_today:0,last_nudge_at:null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:"waiting_goal",events:b.events||{},pr:null,held:[]});
+      (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:"",goal_status:"asked",asked_at:b.asked_at,every_hours:b.every_hours||every,enabled:false,max_per_day:apDefaultMax(),own_max:false,nudged_today:0,last_nudge_at:null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:"waiting_goal",events:b.events||{},pr:null,held:[]});
       closeApDrawer();toast("Asked session for a goal");
     });
     return;
@@ -7410,7 +7411,7 @@ function apAdd(ask){
   if(!goal){$("#apAddGoalErr").style.display="block";return}
   apPost("add",{project:proj,thread:thread,goal:goal,every_hours:every,enabled:enabled},b=>{
     const st=apStateOf(b.thread||thread);
-    (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:b.goal||goal,goal_status:"set",every_hours:b.every_hours||every,enabled:!!b.enabled,max_per_day:b.max_per_day||apDefaultMax(),own_max:b.max_per_day!=null,nudged_today:0,last_nudge_at:b.last_nudge_at||null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:b.enabled?"warm":"off",events:b.events||{},pr:null,held:[]});
+    (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:b.goal||goal,goal_status:"set",every_hours:b.every_hours||every,enabled:!!b.enabled,max_per_day:apDefaultMax(),own_max:false,nudged_today:0,last_nudge_at:b.last_nudge_at||null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:b.enabled?"warm":"off",events:b.events||{},pr:null,held:[]});
     closeApDrawer();toast("Project added");
   });
 }
@@ -7484,7 +7485,7 @@ function apSave(){
   if(!d.goal){$("#apEditGoalErr").style.display="block"}
   if(d.every===0&&!Object.values(d.events).some(Boolean)){
     const e=$("#apEvErr");e.textContent="Turn on the timer or at least one event.";e.style.display="block";$("#apEvList").classList.add("invalid");return}
-  const own=$("#apMaxOwn").checked,max=own?apWhole($("#apMaxN").value):null;
+  const own=$("#apMaxOwn").checked,max=own?apWhole($("#apMaxN").value,AP_MAX):null;
   if(own&&max===null){$("#apMaxErr").style.display="block";$("#apMaxN").focus();return}
   if(!d.goal)return;
   apPost("save",{project:apEditing,goal:d.goal,every_hours:d.every,events:d.events,workers:d.workers,max_per_day:max},b=>{

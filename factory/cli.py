@@ -2282,10 +2282,10 @@ def _ap_wake_check(every, events):
         raise e
 
 
-def _ap_max_per_day(v):
+def _ap_max_per_day(v, what="--max-per-day"):
     n = count(v)
     if autopilot.max_error(n):
-        raise FactoryError(f"bad --max-per-day {v!r}: a whole number from 1 to {autopilot.MAX_PER_DAY_LIMIT}")
+        raise FactoryError(f"bad {what} {v!r}: a whole number from 1 to {autopilot.MAX_PER_DAY_LIMIT}")
     return n
 
 
@@ -2446,9 +2446,7 @@ def autopilot_cap(a):
 
 
 def autopilot_default(a):
-    n = count(a.n)
-    if autopilot.max_error(n):
-        raise FactoryError(f"bad default {a.n!r}: a whole number from 1 to {autopilot.MAX_PER_DAY_LIMIT}")
+    n = _ap_max_per_day(a.n, "default")
     cfg = autopilot.set_limit("default_max_per_day", n)
     return cfg, f"ok: autopilot default {n} nudges per day for a project without its own max"
 
