@@ -322,6 +322,12 @@ def inbox():
     return read("inbox.json", {"seq": 0, "items": [], "resolved": []})
 
 
+def snoozed(item, now=None):
+    """True while an open inbox item waits under Snoozed. snooze.until is when it comes back."""
+    s = item.get("snooze")
+    return isinstance(s, dict) and str(s.get("until", "")) > iso(now or datetime.now(timezone.utc))
+
+
 def add_ask_item(project, kind, title, short, context, options, reco, why, sender, thread, at=None, extra=None):
     """Insert one open inbox item (under store.lock()): the shared write path for every ask."""
     with lock():

@@ -865,6 +865,13 @@ def resolve(a):
     return item, out_text
 
 
+def snooze(a):
+    if bool(a.day) == a.off:
+        raise FactoryError("give a day (YYYY-MM-DD) or --off")
+    s = pm.snooze_item(a.id, a.day)
+    return {"id": a.id, "snooze": s}, f"ok: {a.id} " + ("is back in the inbox" if a.off else f"snoozed until {s['until']}")
+
+
 # ---------- agents outside T3 ----------
 
 def agent_set(a):
@@ -3840,6 +3847,10 @@ def parser():
     p.add_argument("--from", dest="sender", help="only items from this agent handle")
     p = cmd(sub, "resolve", resolve, "move an answered or applied item to the decision log", write=True)
     p.add_argument("id")
+    p = cmd(sub, "snooze", snooze, "hide an open inbox item until a day; it comes back on top at 08:00 UTC", write=True)
+    p.add_argument("id")
+    p.add_argument("day", nargs="?", help="YYYY-MM-DD, after today (UTC)")
+    p.add_argument("--off", action="store_true", help="un-snooze now")
 
     g = group("relay", "outbox for answers pushed to T3 threads")
     p = cmd(g, "set", relay_set, "set the T3 webhook URL", write=True)

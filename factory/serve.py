@@ -4,6 +4,7 @@ GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
+POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id": ..., "undo": true}
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
@@ -128,6 +129,16 @@ def save_answers(patch, who=team.OWNER):
     return 200, open_answers()
 
 
+def save_snooze(patch):
+    """{id, until: "YYYY-MM-DD" | null} or {id, undo: true}."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("id"), str) or not ("until" in patch or patch.get("undo") is True):
+        return 400, {"error": "expected {id, until} or {id, undo: true}"}
+    try:
+        return 200, {"id": patch["id"], "snooze": pm.snooze_item(patch["id"], patch.get("until"), undo=patch.get("undo") is True)}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
 def open_answers():
     ids = {it["id"] for it in store.read("inbox.json", {"items": []})["items"] if isinstance(it, dict) and "id" in it}
     return {k: v for k, v in store.read("answers.json", {}).items() if k in ids}
@@ -156,7 +167,8 @@ def open_inbox():
                     closed[k] = {"resolvedAt": resolved_at, "answeredAt": answered_at}
             except Exception:
                 pass
-    return {"open": open_ids, "closed": closed}
+    snooze = {it["id"]: it["snooze"] for it in box.get("items", []) if isinstance(it, dict) and "id" in it and it.get("snooze")}
+    return {"open": open_ids, "closed": closed, "snooze": snooze}
 def live_agent_rows():
     """The current agents rows that name a T3 thread, by thread id."""
     with closing(t3.connect()) as con:
@@ -2470,6 +2482,7 @@ POST_ROUTES = {
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/growth": lambda h, b: save_growth(b),
+    "/api/inbox/snooze": lambda h, b: save_snooze(b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
     "/api/pm": lambda h, b: save_pm(b),
@@ -2634,7 +2647,7 @@ class Handler(BaseHTTPRequestHandler):
             box = store.inbox()
             open_items = []
             for it in box.get("items", []):
-                if isinstance(it, dict) and "id" in it:
+                if isinstance(it, dict) and "id" in it and not store.snoozed(it):
                     open_items.append({
                         k: it.get(k) for k in ("id", "kind", "title", "context", "options", "reco", "project", "from", "thread", "at")
                     })

@@ -83,7 +83,7 @@ A guard protects against development checkouts writing live state: when running 
 | `retro.jsonl` | weekly retro runs (`{type: "run", id, date, last, run_count, ask_id, candidates}`), applied batches, and 30-day rejection records (`{type: "rejection", run_id, fingerprint, date, kind, title}`) written under `store.lock()` |
 | `events.jsonl`, `events.1.jsonl` | the event log and its previous file (see Events); `events.lock` serializes writers and readers |
 | `events-agents.json` | `{at, agents}`: each agent's state at the last build and when that build collected it, the baseline for `agent.status` events; an older build that finishes after a newer one logs nothing (safe to delete: the next build starts a new one) |
-| `inbox.json` | open inbox items and resolved ones (the decision log) |
+| `inbox.json` | open inbox items and resolved ones (the decision log). A snoozed item carries `snooze: {until, at}`: it is snoozed while `until` is in the future, and back from snooze after |
 | `questions.json` | one row for each model call of the + New questions: `{history: [{at, cost_usd, error?}]}`, the last 200 |
 | `answers.json` | The owner's answers, written by the page through `POST /api/answers` |
 | `merges.json` | the daily merge batch: `{"<inbox item id>": {"at": "<iso>", "prs": [{"repo", "number", "head", "title"}], "answer"?: "a"\|"b", "results"?: [{"repo", "number", "result"}], "appliedAt"?: "<iso>"}}` (each result is `merged`, `skipped by owner` or `not merged: <reason>`), written by `factory merges ask/apply` (see Merge batch) |
@@ -254,6 +254,7 @@ Each `plan phase`, `plan units` and `plan remove` records today's scope and merg
 - `factory ask --project <id> --kind urgent|applied|action --title T [--short S] [--context C] --option a="..." --option b="..." [--reco a] [--why W] [--from <hc>] [--thread <id>]` prints the new id. Field `thread` records the asking T3 thread (via `whoami`, or overridden with `--thread`). An action without options gets Done / Blocked. An applied item needs `--reco` (the option the agent applied).
 - `factory answers [--since ISO] [--wait SECONDS] [--id <id>]... [--from <hc>]` prints answered items that are not resolved yet. With `--id` (repeatable) and/or `--from`, only matching items are listed, and `--wait` blocks until at least one matching item is answered (or the timeout passes). An unknown or already resolved `--id` fails at once instead of waiting. Without filters, behaviour is unchanged. Since answers stay listed until resolved, `--since` is optional.
 - `factory resolve <id>` moves an item to the decision log once its answer is applied.
+- `factory snooze <id> <YYYY-MM-DD>` hides an open item until that day; it comes back on top at 08:00 UTC. `factory snooze <id> --off` brings it back now. The PM memo cannot be snoozed.
 
 **Prototypes**
 - `factory proto add --product <key> --feature "F" --file proto.html [--project <id> | --no-project] [--agent <handle>] [--thread <id>] [--note "..."] [--look-at "..."]...` copies the file and adds it as waiting. The id is the slug of product + feature; the same product and feature again adds v2 and supersedes the older waiting or sent-back version. Pass `--thread` so the decision reaches you. Prints the id.
@@ -1028,6 +1029,8 @@ The page checks `GET /api/inbox/open` every 30 seconds. An item an agent has clo
 - **Typing an answer.** Closed items still disappear while the owner types in another item; the open answer keeps its text, chosen option and cursor. If the item being typed in is the one that closed, it stays on screen with the notice "Already handled by the agent (closed at HH:MM UTC). Your draft is kept; saving will not change anything." ("the answer was applied at HH:MM UTC" when the agent applied an earlier answer). If the Cloudflare login expires while typing, the page shows "Signed out" and keeps the draft so it can be copied before reloading.
 - **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (the answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
 - **Full reload.** The page reloads itself only when nothing is being typed (no answer draft, no message draft, no 409 notice showing).
+
+**Snooze.** The clock button on an item (or `s`) snoozes it until tomorrow, next Monday, the same day next month or a picked date. It moves to a **Snoozed** section, leaves every waiting count, the notification mails and the Office, and comes back to the top at 08:00 UTC on its day. It can still be answered or un-snoozed, and the morning memo names it as "Snoozed, nothing to do". Only an owner snoozes (`POST /api/inbox/snooze {id, until: "YYYY-MM-DD"|null}` or `{id, undo: true}`). A snoozed question still holds its project's agents.
 
 ## The + New menu
 
