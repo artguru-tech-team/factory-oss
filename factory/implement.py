@@ -846,6 +846,7 @@ def _review_step(rec):
         if rec.get("review_sha"):
             return status + (f" (stalled: ask {rec['stall_id']})" if rec.get("stall_sha") == head else "")
     # the first review, a blocked launch, a new push after done, or a new head after the reviewer ended
+    # ponytail: no timeout, a run that never reports an end waits until the owner stops it; add a stall item if seen
     if rec.get("review_run") and not _run_ended(rec["review_run"]):  # one reviewer per PR at a time
         return f"reviewing PR #{pr} at {head[:12]}: waits for the previous reviewer run to end"
     brief = REVIEW_BRIEF.format(id=iid, project=rec["project"], repo=repo, pr=pr, branch=_branch(iid),

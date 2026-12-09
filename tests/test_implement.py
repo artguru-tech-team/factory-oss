@@ -1124,6 +1124,16 @@ class RecordTest(unittest.TestCase):
         self.head = "b" * 40  # the owner pushes a fix: the reviewer relaunches and the stall item closes
         self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
         self.assertEqual(store.inbox()["items"], [])
+        rec = self.show("i1")
+        self.assertEqual((rec["stall_id"], rec["stall_sha"]), (None, None))
+        # a force-push back to the stalled head, and the reviewer ends there again: a new item, not the closed one
+        self.runs.statuses[rec["review_run"]] = "done"
+        self.head = "a" * 40
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at aaaaaaaaaaaa")
+        self.runs.statuses[self.show("i1")["review_run"]] = "done"
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check not "
+                                             "recorded (stalled: ask a2)")
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], ["a2"])
 
     def test_closeout_failed_spec_check_files_one_owner_item(self):
         self.reviewing()
