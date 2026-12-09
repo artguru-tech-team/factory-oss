@@ -227,6 +227,7 @@ class ApiTest(Base):
             relay.enqueue_message("t-factory", "shared note")
             history = "/api/messages?thread=t-factory"
             self.assertEqual([x["raw"] for x in self.req(history, headers=tunnel)[1]], ["shared note"])
+            self.assertEqual(self.req("/api/pm/talk", headers=tunnel)[0], 403)
         self.assertEqual(sorted(x["raw"] for x in self.req(history)[1]), ["private question", "private talk", "shared note"])
 
 

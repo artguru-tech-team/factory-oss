@@ -2656,6 +2656,8 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/pm":
             return self._json(*pm_data())
         if p == "/api/pm/talk":
+            if why := team.refusal(self.who, "/api/pm/talk"):  # the owner's talk with the PM agent is private, reads too
+                return self._json(403, {"error": why, "refused": "role"})
             return self._json(*pm_talk_data())
         if p == "/api/control":
             return self._json(*control_data())
