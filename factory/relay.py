@@ -155,6 +155,7 @@ SENDER_ROUTING = {
     "super": "note",
     "retro": "note",
     "growth": "note",
+    "implement": "note",  # merge, conflict and stall asks: an agent runs the next implement command
 }
 
 

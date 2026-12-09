@@ -4,9 +4,11 @@ import os
 import re
 import shlex
 import shutil
+import subprocess
+import tempfile
 from datetime import datetime, timedelta, timezone
 
-from . import config, feature, levels, store
+from . import config, feature, levels, runner, store
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
 from .store import FactoryError
 
@@ -146,17 +148,25 @@ def _event(rec, event):
     rec["events"].append({"at": store.now_iso(), "stage": rec["stage"], "event": event})
 
 
-def _gated_launch(rec, key, title, context, brief, run_title, work_id):
-    """Every agent launch of the pipeline: the send-agent level gate (key names the step, so one approval covers
-    one launch), then the product budget (an approved ask passes it, as in feature.py), then the launch.
-    Raises levels.ActionBlocked or FactoryError when it may not launch."""
+def _gated(rec, key, title, context, act):
+    """Every agent launch or message of the pipeline: the send-agent level gate (key names the step, so one approval
+    covers one step), then the product budget (an approved ask passes it, as in feature.py), then act().
+    Raises levels.ActionBlocked or FactoryError when it may not run."""
     product = store.find_project(rec["project"]).get("product")
     with levels.gate("send-agent", f"implement:{rec['id']}:{key}", product=product, project=rec["project"],
                      title=title, context=context) as who:
         cap = feature._check_budget(product, allow_over=who == "owner")
         if cap and who != "owner":
             raise FactoryError(cap)
-        return feature._launch(brief, run_title, work_id)
+        return act()
+
+
+def _gated_launch(rec, key, title, context, brief, run_title, work_id):
+    return _gated(rec, key, title, context, lambda: feature._launch(brief, run_title, work_id))
+
+
+def _gated_send(rec, key, title, context, run_id, text):
+    return _gated(rec, key, title, context, lambda: runner.get().send(run_id, text))
 
 
 def _launch_decompose(rec, note=""):
@@ -368,7 +378,8 @@ def sync_plan(rec):
             store.snapshot(p)
             store.save_project(p)
     statuses = [t["status"] for t in rec["tickets"]]
-    ph = store.set_units(rec["project"], name, *map(statuses.count, ("merged", "built", "conflict")))
+    ph = store.set_units(rec["project"], name, statuses.count("merged"), statuses.count("built"),
+                         statuses.count("conflict") + statuses.count("invalid"))
     return ph, f"ok: {rec['project']} phase {name}: {ph['merged']} merged, {ph['inPR']} in PR, {ph['blocked']} blocked of {ph['total']}"
 
 
@@ -415,8 +426,17 @@ def _advance_one(iid):
         if rec["stage"] not in ("filed", "building"):
             raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed or building")
         free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
+        launched, reasons, merged = [], [], []
+        for t in [t for t in rec["tickets"] if t["status"] in ("built", "conflict", "invalid")]:
+            try:  # merged in position order, one at a time under the record lock
+                if t["status"] == "built":
+                    merged.append(_merge_one(rec, t))
+                elif t.get("unsent"):
+                    merged.append(_send_back(rec, t))
+            except FactoryError as e:
+                reasons.append(f"t{t['position']} not merged: {e}")
+                break
         todo = _ready(rec)[:max(free, 0)]
-        launched, reasons = [], []
         for t in todo:
             pos = t["position"]
             brief = BUILD_TICKET_BRIEF.format(id=iid, pos=pos, project=rec["project"], repo=rec["repo"],
@@ -434,12 +454,17 @@ def _advance_one(iid):
             launched.append(f"t{pos}")
             _event(rec, f"launched builder for t{pos} ({t['run_id']})")
             feature._write_feature(rec, _rel)
-        if reasons:
-            for r in reasons:
-                _event(rec, r)
+        fresh = [r for r in reasons if r != _last_event(rec, r.split(":", 1)[0] + ":")]
+        for r in fresh:  # a cron rerun blocked for the same reason adds nothing to the log
+            _event(rec, r)
+        if fresh:
             feature._write_feature(rec, _rel)
     sync_plan(rec)
-    return rec, "\n".join([f"launched {', '.join(launched) or 'none'}"] + reasons)
+    return rec, "\n".join([f"launched {', '.join(launched) or 'none'}"] + merged + reasons)
+
+
+def _last_event(rec, prefix):
+    return next((e["event"] for e in reversed(rec["events"]) if e["event"].startswith(prefix)), None)
 
 
 def advance(iid=None, every=False):
@@ -471,17 +496,209 @@ def result(iid, pos, patch, result_md):
         t = next((t for t in rec["tickets"] if t["position"] == pos), None)
         if t is None:
             raise FactoryError(f"implementation {iid} has no ticket t{pos}")
-        if t["status"] != "building":
-            raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building")
+        if t["status"] not in ("building", "conflict", "invalid"):  # sent back: the builder returns a new patch
+            raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building, conflict or invalid")
         # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
         # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
         work = store.path("work", f"{iid}-t{pos}", "result")
         store.mkdir(work)
         t["patch"], t["result"] = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
-        shutil.copyfile(patch, t["patch"])
-        shutil.copyfile(result_md, t["result"])
+        for src, dst in ((patch, t["patch"]), (result_md, t["result"])):
+            if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
+                shutil.copyfile(src, dst)
         t["status"] = "built"
+        t.pop("unsent", None)
         _event(rec, f"t{pos} built: {t['patch']}")
         feature._write_feature(rec, _rel)
     sync_plan(rec)
     return rec, f"ok: {iid} t{pos} built"
+
+
+# ---------- merge: apply each built ticket onto the integration branch ----------
+# Threat model: agents run as the same OS user as the factory, so nothing here stops a determined one. It stops a
+# careless or prompt-injected agent from steering the merge through state it leaves on disk: every merge works in a
+# fresh clone made from the remote in a new temporary folder and deleted afterwards, so no folder an agent could
+# have written between runs is ever read. PATH for git and gh is trusted, as everywhere else in the factory.
+
+CLONE_URL = "https://github.com/{repo}.git"
+# Every git call of the merge: hooks, fsmonitor and any configured credential helper off, a fixed identity, and
+# the gh CLI as the only credential helper.
+GIT_CFG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "protocol.file.allow=user",
+           "-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+           "-c", "commit.gpgsign=false", "-c", "user.name=factory", "-c", "user.email=factory@localhost",
+           "-c", "core.attributesFile=/dev/null", "-c", "advice.graftFileDeprecated=false")
+# No system or user git config or attributes: they could hold url rewrites, filters, helpers or a merge driver
+# (`* merge=union` would merge a real conflict silently); the attributes file is read even with no config. No
+# replace refs or grafts either: they could swap the commits the merge checks out or reads (GIT_NO_REPLACE_OBJECTS
+# does not turn grafts off, an empty graft file does).
+GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+           "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull, "GIT_ATTR_NOSYSTEM": "1"}
+FACTORY_AUTHOR = "factory <factory@localhost>"
+MAX_SEND_BACKS = 1  # per kind: the next conflict or invalid patch goes to the owner
+SEND_BACK_MSG = {
+    "conflict": "Implementation {id} t{pos}: your patch no longer applies to the integration branch `{base}` of "
+                "{repo}. Conflicting files: {files}.\nThe branch is now at {tip}. Fetch it (`git fetch origin {base}`), "
+                "rebase your branch on origin/{base}, resolve the conflicts and rerun your checks.",
+    "invalid": "Implementation {id} t{pos}: your patch cannot be merged into the integration branch `{base}` of "
+               "{repo}: {reason}.\nThe branch is now at {tip}. Fetch it (`git fetch origin {base}`), check that your "
+               "branch holds your commits on top of origin/{base} and that they change something the branch does "
+               "not have yet, and rerun your checks.",
+}
+SEND_BACK_TAIL = (
+    " Never push, open a PR or merge.\nReturn the work with `git format-patch origin/{base} --stdout > <patch file>`, "
+    "an updated RESULT.md and `factory implement result {id} {pos} --patch <absolute patch path> --result <absolute "
+    "RESULT.md path>`."
+)
+HISTORY = {"conflict": "conflicts", "invalid": "invalid"}  # the ticket list that keeps each send-back
+
+
+def _git(cwd, *args):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | GIT_ENV
+    try:
+        return subprocess.run(["git", "-C", cwd, *GIT_CFG, *args], capture_output=True, text=True, check=True,
+                              timeout=300, env=env).stdout
+    except subprocess.CalledProcessError as e:
+        lines = (e.stderr or e.stdout or "").strip().splitlines()
+        why = next((ln for ln in lines if ln.startswith(("fatal:", "error:"))), lines[-1] if lines else None)
+        raise FactoryError(f"git {args[0]} failed: {why or f'exit {e.returncode}'}") from e
+    except subprocess.TimeoutExpired as e:
+        raise FactoryError(f"git {args[0]} timed out") from e
+
+
+def _fresh_clone(rec, repo_dir):
+    """Clone only the integration branch from the remote into repo_dir, a new folder. Returns the tip sha. Full
+    history: the crash-after-push check reads every commit since branch_sha."""
+    _git(os.path.dirname(repo_dir), "clone", "-q", "--no-tags", "--single-branch", "--branch", _branch(rec["id"]),
+         CLONE_URL.format(repo=rec["repo"]), repo_dir)
+    # Wins over every .gitattributes in the tree, including one an earlier ticket merged: plain text merges only.
+    os.makedirs(os.path.join(repo_dir, ".git", "info"), exist_ok=True)
+    with open(os.path.join(repo_dir, ".git", "info", "attributes"), "w", encoding="utf-8") as f:
+        f.write("* merge=text\n")
+    return _git(repo_dir, "rev-parse", "HEAD").strip()
+
+
+def _what(kind, entry):
+    return f"conflict on {', '.join(entry['files']) or 'unknown files'}" if kind == "conflict" \
+        else f"invalid patch ({entry['reason']})"
+
+
+def _send_back(rec, t):
+    """Ask the ticket's builder for a new patch, through the send-agent gate (one key per kind and attempt). A
+    blocked or failed send leaves the ticket conflict or invalid with the reason, and advance sends it again later."""
+    iid, pos, kind = rec["id"], t["position"], t["status"]
+    hist = t[HISTORY[kind]]
+    last = hist[-1]
+    fields = dict(id=iid, pos=pos, repo=rec["repo"], base=_branch(iid), tip=last["tip"],
+                  files=", ".join(last.get("files", [])) or "unknown", reason=last.get("reason"))
+    text = (SEND_BACK_MSG[kind] + SEND_BACK_TAIL).format(**fields)
+    what = _what(kind, last)
+    try:
+        _gated_send(rec, f"t{pos}:{kind}:{len(hist)}", f"Send {iid} t{pos} back to its builder",
+                    f"{rec['repo']}#{t['issue']} {what}", t["run_id"], text)
+    except FactoryError as e:
+        t["unsent"] = True
+        msg = f"t{pos} {kind} message not sent: {e}"
+        if _last_event(rec, f"t{pos} {kind} message not sent:") != msg:
+            _event(rec, msg)
+            feature._write_feature(rec, _rel)
+        return msg
+    t.pop("unsent", None)
+    _event(rec, f"t{pos} sent back to its builder ({t['run_id']}) for a new patch on {last['tip'][:12]}")
+    feature._write_feature(rec, _rel)
+    return f"t{pos} {what}: sent back to its builder"
+
+
+def _hold(rec, t, kind, tip, **entry):
+    """Mark the ticket conflict or invalid, then send it back to its builder, or to the owner after MAX_SEND_BACKS."""
+    iid, pos = rec["id"], t["position"]
+    t["status"] = kind
+    hist = t.setdefault(HISTORY[kind], [])
+    hist.append({"at": store.now_iso(), **entry, "tip": tip})
+    what = _what(kind, hist[-1])
+    _event(rec, f"t{pos} {what} at {tip[:12]}")
+    feature._write_feature(rec, _rel)
+    if len(hist) <= MAX_SEND_BACKS:
+        return _send_back(rec, t)
+    title, label, why = (("Resolve the merge conflict", "Resolve conflict", f"conflicted {len(hist)} times with")
+                         if kind == "conflict" else
+                         ("Fix the invalid patch", "Fix patch", f"was invalid {len(hist)} times on"))
+    item = store.add_ask_item(
+        rec["project"], "action", f"{title} of {iid} t{pos}: {t['title']}", label,
+        f"Ticket t{pos} (#{t['issue']} on {rec['repo']}) {why} the integration branch {_branch(iid)} at "
+        f"{tip[:12]}: {what}. Its builder already sent a new patch once.\n"
+        f"Fix the patch by hand and return it with `factory implement result {iid} {pos}`, or drop the ticket.",
+        [["rebase", "Fix by hand"], ["drop", "Drop the ticket"]],
+        "rebase", f"The builder's new patch hit the same problem: {what}", sender="implement", thread=None,
+    )
+    t["ask_id"] = item["id"]
+    _event(rec, f"t{pos} {kind} again: ask {item['id']} filed")
+    feature._write_feature(rec, _rel)
+    return f"t{pos} {what} again: ask {item['id']} filed"
+
+
+def _merge_one(rec, t):
+    """Apply one built ticket's patch onto the integration branch in a fresh temporary clone, commit, push that
+    branch only, close the issue and mark it merged; a conflict or an invalid patch sends the ticket back. The
+    temporary clone is deleted in every case. The caller holds the record lock."""
+    tmp = tempfile.mkdtemp(prefix="factory-merge-")
+    try:
+        return _merge_in(rec, t, os.path.join(tmp, "repo"))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _merge_in(rec, t, repo_dir):
+    iid, pos, branch = rec["id"], t["position"], _branch(rec["id"])
+    subject = f"t{pos}: {t['title']} (#{t['issue']})"
+    tip = _fresh_clone(rec, repo_dir)
+    # A crash after the push left the factory's commit on the branch: do not apply it a second time.
+    log = _git(repo_dir, "log", "--format=%H%x09%an <%ae>%x09%s", f"{rec['branch_sha']}..HEAD").splitlines() \
+        if rec.get("branch_sha") else []
+    sha = next((ln.split("\t", 1)[0] for ln in log if ln.split("\t", 1)[1] == f"{FACTORY_AUTHOR}\t{subject}"), None)
+    if sha is None:
+        try:  # parses the patch only, so a broken patch is told apart from one that conflicts
+            numstat = _git(repo_dir, "apply", "--numstat", t["patch"]).splitlines()
+        except FactoryError as e:
+            return _hold(rec, t, "invalid", tip, reason=str(e))
+        if not numstat:
+            return _hold(rec, t, "invalid", tip, reason="the patch changes no file")
+        try:
+            _git(repo_dir, "apply", "--3way", "--index", t["patch"])
+        except FactoryError:
+            files = _git(repo_dir, "diff", "--no-ext-diff", "--no-textconv", "--name-only", "--diff-filter=U").split() \
+                or [ln.split("\t")[-1] for ln in numstat]
+            return _hold(rec, t, "conflict", tip, files=list(dict.fromkeys(files)))
+        if not _git(repo_dir, "diff", "--cached", "--name-only").strip():
+            return _hold(rec, t, "invalid", tip, reason="the branch already has every change of the patch")
+        _git(repo_dir, "commit", "-q", "-m", subject)
+        # The explicit URL, never a remote name: the clone's config picks no push target. Never forced.
+        _git(repo_dir, "push", "-q", CLONE_URL.format(repo=rec["repo"]), f"HEAD:refs/heads/{branch}")
+        sha = _git(repo_dir, "rev-parse", "HEAD").strip()
+    t["status"], t["merged_sha"] = "merged", sha
+    _event(rec, f"t{pos} merged into {branch} at {sha[:12]}")
+    feature._write_feature(rec, _rel)
+    try:
+        feature._gh("issue", "close", str(t["issue"]), "-R", rec["repo"], "--comment", f"Merged into `{branch}` at {sha}.")
+    except FactoryError as e:  # the merge stands; the owner closes the issue
+        _event(rec, f"t{pos} issue #{t['issue']} not closed: {e}")
+        feature._write_feature(rec, _rel)
+        return f"t{pos} merged at {sha[:12]}; issue #{t['issue']} not closed: {e}"
+    return f"t{pos} merged at {sha[:12]}"
+
+
+def merge(iid, pos):
+    """merge ID POS: merge one built ticket now (advance does it for every built ticket)."""
+    with _lock(iid) as got:
+        if not got:
+            raise _busy(iid)
+        rec = _read(iid)
+        if rec["stage"] not in ("filed", "building"):
+            raise FactoryError(f"implementation {iid} is {rec['stage']}, merge needs filed or building")
+        t = next((t for t in rec["tickets"] if t["position"] == pos), None)
+        if t is None:
+            raise FactoryError(f"implementation {iid} has no ticket t{pos}")
+        if t["status"] != "built":
+            raise FactoryError(f"{iid} t{pos} is {t['status']}, merge needs built")
+        msg = _merge_one(rec, t)
+    sync_plan(rec)
+    return rec, msg

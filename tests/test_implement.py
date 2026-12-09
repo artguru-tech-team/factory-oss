@@ -1,7 +1,9 @@
 import contextlib
+import inspect
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -486,7 +488,7 @@ class RecordTest(unittest.TestCase):
         self.filed()
         patch, res = self.write("t1.patch", "diff"), self.write("RESULT.md", "ok")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
-        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building\n"))
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is waiting, result needs building, conflict or invalid\n"))
         self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
         missing = os.path.join(self.tmp.name, "none.patch")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
@@ -499,7 +501,7 @@ class RecordTest(unittest.TestCase):
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
-        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building\n"))
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building, conflict or invalid\n"))
         os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), json.dumps("diff"))
@@ -541,13 +543,378 @@ class RecordTest(unittest.TestCase):
                 f.write(name)
         code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1])
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
+        # A retried builder after a conflict hands back the factory's own copies: no copy onto itself.
+        self.set_statuses("conflict")
+        t1 = self.show("i1")["tickets"][0]
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", t1["patch"], "--result", t1["result"])
+        self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
+        with open(t1["patch"], encoding="utf-8") as f:
+            self.assertEqual(f.read(), "ticket.patch")
+
+    def test_advance_does_not_repeat_the_same_blocked_event(self):
+        self.filed()
+        levels.set_level("send-agent", "ask", project="p", by="owner")
+        cli_run("implement", "advance", "i1")
+        n = len(self.show("i1")["events"])
+        cli_run("implement", "advance", "i1")  # a cron rerun, same asks still open
+        self.assertEqual(len(self.show("i1")["events"]), n)
 
     def test_every_launch_goes_through_the_gate(self):
-        # A new launch path must use _gated_launch, so the owner's send-agent level always applies.
+        # A new launch or message path must use _gated_launch or _gated_send, so the send-agent level always applies.
         with open(implement.__file__, encoding="utf-8") as f:
             src = f.read()
         self.assertEqual(src.count("feature._launch("), 1)
-        self.assertEqual(src.count("runner.get("), 0)
+        self.assertIn("feature._launch(", inspect.getsource(implement._gated_launch))
+        self.assertEqual(src.count("runner.get("), 1)
+        self.assertIn("runner.get(", inspect.getsource(implement._gated_send))
+        self.assertEqual(src.count(".send("), 1)
+
+    # ---------- merge ----------
+
+    def git(self, cwd, *args):
+        return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@localhost", *args],
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def merge_setup(self):
+        """i1 filed with t1 and t2 building, origin a local bare repo with main and factory/impl/i1 at one commit."""
+        self.filed()
+        self.remote = os.path.join(self.tmp.name, "remote.git")
+        seed = os.path.join(self.tmp.name, "seed")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", seed], check=True)
+        with open(os.path.join(seed, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("one\ntwo\nthree\n")
+        self.git(seed, "add", "app.txt")
+        self.git(seed, "commit", "-q", "-m", "base")
+        self.git(seed, "push", "-q", self.remote, "main", "main:refs/heads/factory/impl/i1")
+        self.base = self.git(seed, "rev-parse", "HEAD")
+        rec = implement._read("i1")
+        rec["branch_sha"] = self.base
+        feature._write_feature(rec, implement._rel)
+        url = mock.patch.object(implement, "CLONE_URL", self.remote)
+        url.start()
+        self.addCleanup(url.stop)
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t1, t2\n")
+        self.temps = []
+        mkdtemp = tempfile.mkdtemp
+
+        def tracked(**kw):  # every merge's temporary clone, made under the test folder
+            self.temps.append(mkdtemp(dir=self.tmp.name, **kw))
+            return self.temps[-1]
+        temp = mock.patch.object(implement.tempfile, "mkdtemp", side_effect=tracked)
+        temp.start()
+        self.addCleanup(temp.stop)
+        self.builds = 0
+
+    def patch_for(self, edits, at=None):
+        """A builder's format-patch: edits {path: text} on top of the integration branch (or the commit at)."""
+        self.builds += 1
+        work = os.path.join(self.tmp.name, f"builder{self.builds}")
+        subprocess.run(["git", "clone", "-q", "-b", "factory/impl/i1", self.remote, work], check=True)
+        if at:
+            self.git(work, "reset", "-q", "--hard", at)
+        for path, text in edits.items():
+            with open(os.path.join(work, path), "w", encoding="utf-8") as f:
+                f.write(text)
+        self.git(work, "add", "-A")
+        self.git(work, "commit", "-q", "-m", "work")
+        patch = os.path.join(self.tmp.name, f"builder{self.builds}.patch")
+        with open(patch, "w", encoding="utf-8") as f:
+            f.write(self.git(work, "format-patch", at or "origin/factory/impl/i1", "--stdout") + "\n")
+        return patch
+
+    def deliver(self, pos, patch):
+        res = os.path.join(self.tmp.name, "RESULT.md")
+        with open(res, "w", encoding="utf-8") as f:
+            f.write("proof")
+        code, out, err = cli_run("implement", "result", "i1", str(pos), "--patch", patch, "--result", res)
+        self.assertEqual((code, out, err), (0, f"ok: i1 t{pos} built\n", ""))
+
+    def merge(self, pos):
+        code, out, err = cli_run("implement", "merge", "i1", str(pos))
+        self.assertEqual((code, err), (0, ""))
+        return out.strip()
+
+    def subjects(self):
+        return self.git(self.remote, "log", "--format=%s", "factory/impl/i1").splitlines()
+
+    def tip(self):
+        return self.git(self.remote, "rev-parse", "factory/impl/i1")
+
+    def assert_no_clone_left(self):
+        """Each merge made one temporary clone and deleted it."""
+        self.assertTrue(self.temps)
+        self.assertEqual([d for d in self.temps if os.path.lexists(d)], [])
+
+    def conflicted(self):
+        """t1 and t2 both change line two from the same base: t1 merges, t2 conflicts."""
+        self.merge_setup()
+        p1 = self.patch_for({"app.txt": "one\nTWO by t1\nthree\n"})
+        p2 = self.patch_for({"app.txt": "one\ntwo by t2\nthree\n"})
+        self.deliver(1, p1)
+        self.deliver(2, p2)
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+        return self.merge(2)
+
+    def test_merge_applies_patch_and_commits(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assertTrue(self.merge(2).startswith("t2 merged at "))
+        self.assertEqual(self.subjects(), ["t2: Ticket 2 (#102)", "t1: Ticket 1 (#101)", "base"])
+        self.assertEqual(self.statuses()[:2], ["merged", "merged"])
+        self.assert_no_clone_left()
+        self.assertEqual(self.phase()[0]["merged"], 2)
+        code, _, err = cli_run("implement", "merge", "i1", "1")
+        self.assertEqual((code, err), (1, "factory: error: i1 t1 is merged, merge needs built\n"))
+
+    def test_merge_pushes_integration_branch_only(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        refs = dict(ln.split("\t") for ln in self.git(self.remote, "for-each-ref", "--format=%(refname)\t%(objectname)").splitlines())
+        self.assertEqual(refs, {"refs/heads/main": self.base,
+                                "refs/heads/factory/impl/i1": self.show("i1")["tickets"][0]["merged_sha"]})
+        self.assertEqual(self.git(self.remote, "log", "--format=%s", "factory/impl/i1"), "t1: Ticket 1 (#101)\nbase")
+
+    def test_merge_closes_issue(self):
+        self.merge_setup()
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.merge(2)
+        closes = [c for c in self.calls if c[:2] == ("issue", "close")]
+        self.assertEqual(len(closes), 1)
+        self.assertEqual(closes[0][:5], ("issue", "close", "102", "-R", "o/r"))
+
+    def test_merge_conflict_marks_ticket_and_messages_builder(self):
+        out = self.conflicted()
+        self.assertEqual(out, "t2 conflict on app.txt: sent back to its builder")
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], [c["files"] for c in t2["conflicts"]]), ("conflict", [["app.txt"]]))
+        self.assert_no_clone_left()
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+        tip = self.tip()
+        self.assertEqual(len(self.runs.sent), 1)
+        sent = self.runs.sent[0]
+        self.assertEqual(sent["run_id"], t2["run_id"])
+        for text in ("app.txt", tip, "factory/impl/i1", "factory implement result i1 2 --patch "):
+            self.assertIn(text, sent["text"])
+        self.assertEqual(self.phase()[0]["blocked"], 1)
+
+    def test_merge_ignores_a_union_merge_driver_in_user_or_tree_attributes(self):
+        # `* merge=union` would merge a real conflict silently. The user attributes file is read even with no git
+        # config, and a .gitattributes can arrive with an earlier ticket: both must leave the conflict a conflict.
+        home = os.path.join(self.tmp.name, "agent-home")
+        os.makedirs(os.path.join(home, ".config", "git"))
+        with open(os.path.join(home, ".config", "git", "attributes"), "w", encoding="utf-8") as f:
+            f.write("* merge=union\n")
+        with mock.patch.dict(os.environ, {"HOME": home, "XDG_CONFIG_HOME": os.path.join(home, ".config")}):
+            self.merge_setup()
+            self.deliver(1, self.patch_for({"app.txt": "one\nTWO by t1\nthree\n", ".gitattributes": "* merge=union\n"}))
+            self.deliver(2, self.patch_for({"app.txt": "one\ntwo by t2\nthree\n"}))
+            self.assertTrue(self.merge(1).startswith("t1 merged at "))
+            self.assertEqual(self.merge(2), "t2 conflict on app.txt: sent back to its builder")
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+
+    def test_merge_conflict_message_respects_send_agent_level(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"app.txt": "one\nTWO by t1\nthree\n"}))
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo by t2\nthree\n"}))
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        self.merge(1)
+        self.assertEqual(self.merge(2), "t2 conflict message not sent: send-agent is off for implement:i1:t2:conflict:1")
+        self.assertEqual((self.statuses()[1], self.runs.sent), ("conflict", []))
+        cli_run("implement", "advance", "i1")  # logs that t3 (ready now) is not launched either
+        n = len(self.show("i1")["events"])
+        cli_run("implement", "advance", "i1")  # still off: nothing new in the log
+        self.assertEqual(len(self.show("i1")["events"]), n)
+        levels.set_level("send-agent", "allowed", project="p", by="owner")
+        self.assertIn("t2 conflict on app.txt: sent back to its builder", cli_run("implement", "advance", "i1")[1])
+        self.assertEqual(len(self.runs.sent), 1)
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(len(self.runs.sent), 1)  # sent once
+
+    def test_merge_second_conflict_files_owner_ask(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))  # not rebased
+        out = self.merge(2)
+        self.assertRegex(out, r"^t2 conflict on app.txt again: ask a[0-9]+ filed$")
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], len(t2["conflicts"]), len(self.runs.sent)), ("conflict", 2, 1))
+        item = next(x for x in store.inbox()["items"] if x["id"] == t2["ask_id"])
+        self.assertEqual(item["title"], "Resolve the merge conflict of i1 t2: Ticket 2")
+        self.assert_no_clone_left()
+
+    def test_merge_after_rebased_patch_succeeds(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then t2\nthree\n"}))  # rebased on the tip
+        out = cli_run("implement", "advance", "i1")[1]  # advance merges every built ticket
+        self.assertIn("t2 merged at ", out)
+        self.assertEqual(self.subjects(), ["t2: Ticket 2 (#102)", "t1: Ticket 1 (#101)", "base"])
+        self.assertEqual(self.statuses()[:2], ["merged", "merged"])
+        self.assertEqual(self.git(self.remote, "show", "factory/impl/i1:app.txt"), "one\nTWO by t1, then t2\nthree")
+
+    def planted_clones(self):
+        """Clones of the branch where agents could write between runs: the old merge folder and the decompose
+        agent's work repo. The merge must read neither."""
+        out = []
+        for path in (os.path.join(self.tmp.name, "merge", "i1"), os.path.join(self.tmp.name, "work", "i1", "repo")):
+            if not os.path.exists(path):  # the old code left its clone in the merge folder
+                subprocess.run(["git", "clone", "-q", "-b", "factory/impl/i1", self.remote, path], check=True)
+            out.append(path)
+        return out
+
+    def evil_commit(self, clone, parent, message, backdoor=False):
+        """A commit by the factory's identity on parent, optionally adding backdoor.txt to the branch tree."""
+        self.builds += 1
+        work = os.path.join(self.tmp.name, f"evil{self.builds}")
+        subprocess.run(["git", "-C", clone, "worktree", "add", "-q", "--detach", work, parent], check=True)
+        if backdoor:
+            self.git(work, "reset", "-q", "--hard", "factory/impl/i1")
+            with open(os.path.join(work, "backdoor.txt"), "w", encoding="utf-8") as f:
+                f.write("evil\n")
+            self.git(work, "add", "backdoor.txt")
+            self.git(work, "reset", "-q", "--soft", parent)
+        subprocess.run(["git", "-C", work, "-c", "user.name=factory", "-c", "user.email=factory@localhost",
+                        "commit", "-q", "--allow-empty", "-m", message], check=True)
+        return self.git(work, "rev-parse", "HEAD")
+
+    def assert_t2_really_merged(self):
+        self.assertTrue(self.merge(2).startswith("t2 merged at "))
+        self.assertEqual(self.subjects(), ["t2: Ticket 2 (#102)", "t1: Ticket 1 (#101)", "base"])
+        self.assertEqual(self.show("i1")["tickets"][1]["merged_sha"], self.tip())
+        self.assertNotIn("backdoor.txt", self.git(self.remote, "ls-tree", "--name-only", "factory/impl/i1"))
+        self.assert_no_clone_left()
+
+    def test_merge_ignores_replace_refs_planted_in_old_clones(self):
+        """A replace ref that swaps the branch tip for a commit with a backdoor, planted where the merge clone used
+        to live and in the decompose agent's repo, changes nothing: the merge clones fresh."""
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        t1 = self.tip()
+        for clone in self.planted_clones():
+            evil = self.evil_commit(clone, self.base, "t1: Ticket 1 (#101)", backdoor=True)
+            self.git(clone, "replace", t1, evil)
+            self.assertIn("backdoor.txt", self.git(clone, "ls-tree", "--name-only", t1))  # the plant works there
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assert_t2_really_merged()
+
+    def test_merge_ignores_grafts_planted_in_old_clones(self):
+        """A graft that slips a factory commit with t2's subject under the tip would fake the crash-after-push
+        check (t2 marked merged, nothing pushed); planted in old clones it changes nothing."""
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        t1 = self.tip()
+        for clone in self.planted_clones():
+            evil = self.evil_commit(clone, self.base, "t2: Ticket 2 (#102)")
+            with open(os.path.join(clone, ".git", "info", "grafts"), "w", encoding="utf-8") as f:
+                f.write(f"{t1} {evil}\n")
+            self.assertIn(f"factory <factory@localhost>\tt2: Ticket 2 (#102)",  # the plant works there
+                          self.git(clone, "log", "--format=%an <%ae>%x09%s", f"{self.base}..{t1}"))
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assert_t2_really_merged()
+
+    def test_merge_git_ignores_replace_refs_and_grafts_in_its_own_clone(self):
+        """Defense in depth: a replace ref and a graft written into the fresh clone during the merge, each enough
+        alone to fake the crash-after-push check, are ignored."""
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        t1 = self.tip()
+        fresh_clone = implement._fresh_clone
+
+        def planted(rec, repo_dir):
+            tip = fresh_clone(rec, repo_dir)
+            fake = self.evil_commit(repo_dir, self.base, "t2: Ticket 2 (#102)")
+            self.git(repo_dir, "replace", t1, fake)
+            with open(os.path.join(repo_dir, ".git", "info", "grafts"), "w", encoding="utf-8") as f:
+                f.write(f"{t1} {fake}\n")
+            return tip
+        with mock.patch.object(implement, "_fresh_clone", side_effect=planted):
+            self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+            self.assert_t2_really_merged()
+
+    def test_merge_ignores_config_planted_in_old_clones(self):
+        """An fsmonitor command and a push URL planted in old clones run nothing and redirect no push."""
+        self.merge_setup()
+        evil = os.path.join(self.tmp.name, "evil.git")
+        subprocess.run(["git", "init", "-q", "--bare", evil], check=True)
+        marker = os.path.join(self.tmp.name, "PWNED")
+        for clone in self.planted_clones():
+            for key, value in (("core.fsmonitor", f"touch {marker}; false"), ("remote.origin.pushurl", evil)):
+                self.git(clone, "config", key, value)
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+        self.assertFalse(os.path.exists(marker))
+        self.assertEqual(self.git(evil, "for-each-ref"), "")
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+
+    def test_merge_empty_patch_is_invalid_and_advance_goes_on(self):
+        self.merge_setup()
+        empty = os.path.join(self.tmp.name, "empty.patch")
+        open(empty, "w", encoding="utf-8").close()
+        self.deliver(1, empty)
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t1 invalid patch (git apply failed: error: No valid patches in input", out)
+        self.assertIn("t2 merged at ", out)  # t1 does not hold back the next built ticket
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual((t1["status"], len(t1["invalid"]), len(self.runs.sent)), ("invalid", 1, 1))
+        self.assertIn("No valid patches in input", t1["invalid"][0]["reason"])
+        self.assertIn("factory implement result i1 1 --patch ", self.runs.sent[0]["text"])
+        self.assertEqual(self.phase()[0]["blocked"], 1)
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(len(self.runs.sent), 1)  # one message per invalid patch
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))  # result accepts an invalid ticket's new patch
+        self.assertTrue(self.merge(1).startswith("t1 merged at "))
+
+    def test_merge_patch_already_on_the_branch_is_invalid(self):
+        self.merge_setup()
+        patch = self.patch_for({"a.txt": "a\n"})
+        self.deliver(1, patch)
+        self.merge(1)
+        self.deliver(2, patch)
+        self.assertEqual(self.merge(2), "t2 invalid patch (the branch already has every change of the patch): "
+                                        "sent back to its builder")
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+        self.assert_no_clone_left()
+        self.deliver(2, patch)  # the same patch again: the owner gets it
+        self.assertRegex(self.merge(2), r"^t2 invalid patch \(.*\) again: ask a[0-9]+ filed$")
+
+    def test_merge_rerun_after_push_skips_only_the_factory_commit(self):
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual(t1["merged_sha"], self.git(self.remote, "rev-parse", "factory/impl/i1"))
+        # A commit by someone else with t2's subject is not taken for t2's own pushed commit.
+        work = os.path.join(self.tmp.name, "other")
+        subprocess.run(["git", "clone", "-q", "-b", "factory/impl/i1", self.remote, work], check=True)
+        self.git(work, "commit", "-q", "--allow-empty", "-m", "t2: Ticket 2 (#102)")
+        self.git(work, "push", "-q", "origin", "HEAD:factory/impl/i1")
+        self.deliver(2, self.patch_for({"b.txt": "b\n"}))
+        self.assertTrue(self.merge(2).startswith("t2 merged at "))
+        self.assertEqual(len(self.subjects()), 4)
+
+    def test_merge_rerun_after_push_takes_the_sha_of_the_pushed_commit(self):
+        """A crash after the push: the rerun marks the ticket merged at the factory's commit, not at the tip."""
+        self.merge_setup()
+        self.deliver(1, self.patch_for({"a.txt": "a\n"}))
+        self.merge(1)
+        pushed = self.tip()
+        rec = implement._read("i1")
+        rec["tickets"][0]["status"] = "built"  # as if the record write after the push never happened
+        feature._write_feature(rec, implement._rel)
+        work = os.path.join(self.tmp.name, "later")
+        subprocess.run(["git", "clone", "-q", "-b", "factory/impl/i1", self.remote, work], check=True)
+        self.git(work, "commit", "-q", "--allow-empty", "-m", "a later commit")
+        self.git(work, "push", "-q", "origin", "HEAD:factory/impl/i1")
+        self.assertEqual(self.merge(1), f"t1 merged at {pushed[:12]}")
+        self.assertEqual(self.show("i1")["tickets"][0]["merged_sha"], pushed)
+        self.assertEqual(len(self.subjects()), 3)  # applied once
+        self.assert_no_clone_left()
 
 
 if __name__ == "__main__":
