@@ -159,7 +159,8 @@ Before rolling a release back, run `factory dispatch back` for every moved job, 
 version is, check out the older version, then stop the process on port 3048. An older route may lack
 a job in its allowlist, or its watchdog line may still be `#off`. A version without the route is
 worse: its `cron sync` puts every cron line back and its `job run` takes no lock, so a job could
-otherwise run twice at once.
+otherwise run twice at once. Write down every job you brought back: once the fix ships, move each
+one again with `factory dispatch move <job>`.
 
 ### While jobs are moved
 
