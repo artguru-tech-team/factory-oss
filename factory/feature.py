@@ -667,10 +667,10 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
     return _advance_result(rec, "none", f"waiting on prototype validation ({status})")
 
 
-def _open_feature_pr(rec):
-    """The open PR on factory/feat/<id> from the repo owner's own branch, or None."""
+def _open_feature_pr(rec, head=None):
+    """The open PR on head (default factory/feat/<id>) from the repo owner's own branch, or None."""
     prs = _gh_json(
-        "pr", "list", "-R", rec["repo"], "--head", f"factory/feat/{rec['id']}",
+        "pr", "list", "-R", rec["repo"], "--head", head or f"factory/feat/{rec['id']}",
         "--state", "open", "--json", "number,headRefOid,headRepositoryOwner",
     )
     owner = rec["repo"].split("/", 1)[0].lower()

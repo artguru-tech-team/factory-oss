@@ -228,7 +228,8 @@ class RecordTest(unittest.TestCase):
         code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose(deps)))
         self.assertEqual(code, 0, err)
         self.calls, self.creates = [], 0
-        self.fail_create, self.branch_exists, self.branch_at = None, False, "abc123"
+        self.fail_create, self.branch_exists, self.branch_at, self.default_head = None, False, "abc123", "abc123"
+        self.open_prs, self.head, self.clean, self.pr_base = [], "a" * 40, set(), "main"
         self.gh_mock.side_effect = self.fake_gh
         label = mock.patch.object(board.sources, "run", side_effect=lambda *a: self.calls.append(a[1:]) or "")
         label.start()
@@ -242,7 +243,19 @@ class RecordTest(unittest.TestCase):
                 raise FactoryError("gh issue create failed: HTTP 502")
             return f"https://github.com/o/r/issues/{100 + self.creates}\n"
         if args[:2] == ("api", "repos/o/r/commits/HEAD"):
-            return "abc123\n"
+            return self.default_head + "\n"
+        if args[:2] == ("pr", "list"):
+            return json.dumps(self.open_prs)
+        if args[:2] == ("pr", "create"):
+            return "https://github.com/o/r/pull/7\n"
+        if args[:2] == ("pr", "view"):
+            return json.dumps({"headRefOid": self.head or self.tip(), "baseRefName": self.pr_base})
+        if args[:2] == ("api", "repos/o/r"):
+            return "main\n"
+        if args[0] == "api" and args[1].endswith("/statuses"):
+            sha = args[1].split("/")[-2]
+            return json.dumps([{"context": "factory/review", "state": "success", "creator": {"login": "rev"},
+                                "updated_at": "2026-01-01T00:00:00Z"}] if sha in self.clean else [])
         if args[:2] == ("api", "repos/o/r/git/refs") and self.branch_exists:
             raise FactoryError("gh api repos/o/r/git/refs failed: gh: Reference already exists (HTTP 422)")
         if args[:2] == ("api", "repos/o/r/git/ref/heads/factory/impl/i1"):
@@ -478,7 +491,8 @@ class RecordTest(unittest.TestCase):
     def test_advance_stage_gate_and_all(self):
         self.decomposed()
         code, _, err = cli_run("implement", "advance", "i1")
-        self.assertEqual((code, err), (1, "factory: error: implementation i1 is decomposed, advance needs filed or building\n"))
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is decomposed, advance needs filed, "
+                                          "building, reviewing or done\n"))
         self.assertEqual(cli_run("implement", "advance", "--all")[1], "no implementation to advance\n")  # skipped
         self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
         self.assertEqual(cli_run("implement", "advance", "--all")[1], "i1: launched t1, t2\n")
@@ -559,14 +573,29 @@ class RecordTest(unittest.TestCase):
         cli_run("implement", "advance", "i1")  # a cron rerun, same asks still open
         self.assertEqual(len(self.show("i1")["events"]), n)
 
+    def test_closeout_run_status_read_error_counts_as_running(self):
+        # A locked or unreadable runner store must not end an advance --all pass: the run counts as still going.
+        class Broken:
+            def status(self, run_id):
+                raise OSError("database is locked")
+        with mock.patch.object(implement.runner, "get", return_value=Broken()):
+            self.assertFalse(implement._run_ended("run-1"))
+        class Gone:
+            def status(self, run_id):
+                raise FactoryError("unknown run run-1")
+        with mock.patch.object(implement.runner, "get", return_value=Gone()):
+            self.assertTrue(implement._run_ended("run-1"))
+
     def test_every_launch_goes_through_the_gate(self):
         # A new launch or message path must use _gated_launch or _gated_send, so the send-agent level always applies.
         with open(implement.__file__, encoding="utf-8") as f:
             src = f.read()
         self.assertEqual(src.count("feature._launch("), 1)
         self.assertIn("feature._launch(", inspect.getsource(implement._gated_launch))
-        self.assertEqual(src.count("runner.get("), 1)
+        # runner.get( twice: the gated send, and _run_ended's status read (a read of a run's state launches nothing)
+        self.assertEqual(src.count("runner.get("), 2)
         self.assertIn("runner.get(", inspect.getsource(implement._gated_send))
+        self.assertIn("runner.get().status(", inspect.getsource(implement._run_ended))
         self.assertEqual(src.count(".send("), 1)
 
     # ---------- merge ----------
@@ -578,22 +607,10 @@ class RecordTest(unittest.TestCase):
     def merge_setup(self):
         """i1 filed with t1 and t2 building, origin a local bare repo with main and factory/impl/i1 at one commit."""
         self.filed()
-        self.remote = os.path.join(self.tmp.name, "remote.git")
-        seed = os.path.join(self.tmp.name, "seed")
-        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
-        subprocess.run(["git", "init", "-q", "-b", "main", seed], check=True)
-        with open(os.path.join(seed, "app.txt"), "w", encoding="utf-8") as f:
-            f.write("one\ntwo\nthree\n")
-        self.git(seed, "add", "app.txt")
-        self.git(seed, "commit", "-q", "-m", "base")
-        self.git(seed, "push", "-q", self.remote, "main", "main:refs/heads/factory/impl/i1")
-        self.base = self.git(seed, "rev-parse", "HEAD")
+        self.make_remote()
         rec = implement._read("i1")
         rec["branch_sha"] = self.base
         feature._write_feature(rec, implement._rel)
-        url = mock.patch.object(implement, "CLONE_URL", self.remote)
-        url.start()
-        self.addCleanup(url.stop)
         self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t1, t2\n")
         self.temps = []
         mkdtemp = tempfile.mkdtemp
@@ -604,6 +621,22 @@ class RecordTest(unittest.TestCase):
         temp = mock.patch.object(implement.tempfile, "mkdtemp", side_effect=tracked)
         temp.start()
         self.addCleanup(temp.stop)
+
+    def make_remote(self):
+        """origin: a local bare repo with main and factory/impl/i1 at one commit, self.base."""
+        self.remote = os.path.join(self.tmp.name, "remote.git")
+        seed = os.path.join(self.tmp.name, "seed")
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", self.remote], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", seed], check=True)
+        with open(os.path.join(seed, "app.txt"), "w", encoding="utf-8") as f:
+            f.write("one\ntwo\nthree\n")
+        self.git(seed, "add", "app.txt")
+        self.git(seed, "commit", "-q", "-m", "base")
+        self.git(seed, "push", "-q", self.remote, "main", "main:refs/heads/factory/impl/i1")
+        self.base = self.git(seed, "rev-parse", "HEAD")
+        url = mock.patch.object(implement, "CLONE_URL", self.remote)
+        url.start()
+        self.addCleanup(url.stop)
         self.builds = 0
 
     def patch_for(self, edits, at=None):
@@ -915,6 +948,292 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(self.show("i1")["tickets"][0]["merged_sha"], pushed)
         self.assertEqual(len(self.subjects()), 3)  # applied once
         self.assert_no_clone_left()
+
+    # ---------- closeout: the integration PR, the review loop and the spec check ----------
+
+    def reviewing(self):
+        """i1 with every ticket merged, advanced once: PR #7 open, reviewer launched on head self.head."""
+        self.filed()
+        config.set_value("review.trusted", '["rev"]', as_json=True)
+        self.set_statuses(*["merged"] * 8)
+        code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, err), (0, ""))
+        return out
+
+    def advance_out(self):
+        code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, err), (0, ""))
+        return out.strip()
+
+    def spec_check(self, verdict, note="ok", sha=None):
+        return cli_run("implement", "spec-check", "i1", "--verdict", verdict, "--sha", sha or self.head or self.tip(),
+                       "--note", note)
+
+    def done(self):
+        self.reviewing()
+        self.clean.add(self.head)
+        self.assertEqual(self.spec_check("pass")[0], 0)
+        self.assertEqual(self.advance_out(), f"PR #7 done at {self.head[:12]}: merge ask a1")
+
+    def pr_calls(self, kind):
+        return [c for c in self.calls if c[:2] == ("pr", kind)]
+
+    def test_closeout_all_merged_opens_one_pr(self):
+        out = self.reviewing()
+        self.assertEqual(out, "launched none\nPR #7: launched reviewer at aaaaaaaaaaaa\n")
+        [create] = self.pr_calls("create")
+        self.assertEqual(create[2:7], ("-R", "o/r", "--head", "factory/impl/i1", "--title"))
+        self.assertNotIn("--base", create)  # gh opens it against the default branch
+        body = create[create.index("--body") + 1]
+        self.assertTrue(body.startswith("Implements spec #5 (implementation i1)."))
+        self.assertIn("- t1 #101 Ticket 1\n", body)
+        self.assertTrue(body.endswith("- t8 #108 Ticket 8"))
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec["pr"], rec["review_sha"]), ("reviewing", 7, self.head))
+        run = self.runs.launched[-1]
+        self.assertEqual(run["title"], "implement i1: review")
+        for text in ("factory-reviewer", "review loop", "PR #7 of o/r", "/prd-verify", "spec issue #5",
+                     "factory implement spec-check i1 --verdict pass|fail --sha <that headRefOid>", "never merge"):
+            self.assertIn(text, run["brief"])
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check not recorded")
+        self.assertEqual((len(self.pr_calls("create")), len(self.runs.launched)), (1, 2))  # one PR, one reviewer
+        # a crash after gh pr create, before the number was stored: the rerun adopts the open PR of the branch
+        rec = implement._read("i1")
+        rec["stage"], rec["pr"], rec["review_sha"] = "building", None, None
+        feature._write_feature(rec, implement._rel)
+        self.open_prs = [{"number": 9, "headRepositoryOwner": {"login": "fork"}},  # a fork's branch of that name
+                         {"number": 7, "headRepositoryOwner": {"login": "o"}}]
+        self.advance_out()
+        self.assertEqual((len(self.pr_calls("create")), self.show("i1")["pr"]), (1, 7))
+
+    def test_closeout_open_pr_gate_blocks_without_crash(self):
+        self.filed()
+        self.set_statuses(*["merged"] * 8)
+        levels.set_level("open-pr", "off", project="p", by="owner")
+        self.assertEqual(self.advance_out(), "launched none\nPR not opened: open-pr is off for implement:i1:pr")
+        n = len(self.show("i1")["events"])
+        self.advance_out()  # same reason: nothing new in the log
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec.get("pr"), len(rec["events"]), self.pr_calls("create")), ("filed", None, n, []))
+        levels.set_level("open-pr", "allowed", project="p", by="owner")
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        self.assertEqual(self.advance_out(), "launched none\nreviewer not launched: send-agent is off for "
+                                             "implement:i1:review:aaaaaaaaaaaa")
+        self.assertEqual((self.show("i1")["stage"], self.show("i1")["pr"]), ("reviewing", 7))
+        levels.set_level("send-agent", "allowed", project="p", by="owner")
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at aaaaaaaaaaaa")
+
+    def test_closeout_not_all_merged_opens_no_pr(self):
+        self.filed()
+        self.set_statuses(*["merged"] * 7, "building")
+        self.advance_out()
+        self.assertEqual((self.show("i1")["stage"], self.pr_calls("create"), self.pr_calls("list")), ("filed", [], []))
+        code, _, err = self.spec_check("pass")
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is filed, spec-check needs reviewing\n"))
+
+    def test_closeout_stage_done_needs_clean_review_and_passing_spec_check(self):
+        self.reviewing()
+        code, out, err = self.spec_check("fail", "t3 misses the retry flag")
+        self.assertEqual((code, out, err), (0, "ok: i1 spec check fail at aaaaaaaaaaaa\n", ""))
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check fail "
+                                             "(stalled: ask a1)")
+        self.clean.add(self.head)
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review clean, spec check fail "
+                                             "(stalled: ask a1)")
+        self.clean.clear()
+        self.assertEqual(self.spec_check("pass")[0], 0)
+        self.assertEqual(store.inbox()["items"], [])  # the new verdict closed the stall item a1
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check pass")
+        self.assertEqual(self.show("i1")["stage"], "reviewing")
+        self.clean.add(self.head)
+        self.assertEqual(self.advance_out(), "PR #7 done at aaaaaaaaaaaa: merge ask a2")
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], ["a2"])
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec["spec_check"]["sha"], rec["spec_check"]["verdict"]), ("done", self.head, "pass"))
+        code, _, err = self.spec_check("fail")
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is done, spec-check needs reviewing\n"))
+        code, _, err = cli_run("implement", "spec-check", "i1", "--verdict", "maybe", "--sha", self.head, "--note", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("invalid choice: 'maybe'", err)
+
+    def test_closeout_new_push_returns_stage_to_reviewing(self):
+        self.done()
+        old_ask = self.show("i1")["ask_id"]
+        self.head = "b" * 40  # a new push
+        # the reviewer that reached done is still finishing: no second reviewer beside it
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: waits for the previous reviewer run to end")
+        # the next tick sees stage reviewing with no review head: it still waits
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: waits for the previous reviewer run to end")
+        self.assertEqual(len(self.runs.launched), 2)
+        self.runs.statuses[self.show("i1")["review_run"]] = "done"
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], rec["review_sha"], len(self.runs.launched)), ("reviewing", self.head, 3))
+        self.assertNotIn(old_ask, [x["id"] for x in store.inbox()["items"]])  # the ask to merge the old head is closed
+        self.clean.add(self.head)  # the verdict for the older head does not count
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: review clean, "
+                                             "spec check pass on an older head aaaaaaaaaaaa")
+        self.assertEqual(self.spec_check("pass")[0], 0)
+        self.assertEqual(self.advance_out(), "PR #7 done at bbbbbbbbbbbb: merge ask a2")
+        # a new push while reviewing (the review loop pushes its fixes) needs a clean review on the new head
+        rec = implement._read("i1")
+        rec["stage"] = "reviewing"
+        feature._write_feature(rec, implement._rel)
+        self.head = "c" * 40
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at cccccccccccc: review not clean, "
+                                             "spec check pass on an older head bbbbbbbbbbbb")
+
+    def test_closeout_spec_check_refuses_an_older_head(self):
+        self.reviewing()
+        a = self.head
+        self.clean.add(a)
+        self.head = "b" * 40  # /prd-verify ran on a, then the review loop pushed b
+        self.clean.add(self.head)
+        code, out, err = self.spec_check("pass", sha=a)
+        self.assertEqual((code, out, err), (1, "", "factory: error: head moved to bbbbbbbbbbbb: rerun /prd-verify on it\n"))
+        self.assertNotIn("spec_check", self.show("i1"))
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: review clean, spec check not recorded")
+        self.assertEqual(self.show("i1")["stage"], "reviewing")
+        code, _, err = cli_run("implement", "spec-check", "i1", "--verdict", "pass", "--note", "x")
+        self.assertEqual(code, 1)
+        self.assertIn("--sha", err)
+
+    def test_closeout_dead_reviewer_and_new_head_relaunches_once(self):
+        self.reviewing()
+        [first] = [r for r in self.runs.launched if r["title"] == "implement i1: review"]
+        self.head = "b" * 40  # pushed while the reviewer runs: no second reviewer yet
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: review not clean, spec check not recorded")
+        self.runs.statuses[first["id"]] = "failed"
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
+        rec = self.show("i1")
+        self.assertEqual((rec["review_sha"], rec["review_run"]), (self.head, self.runs.launched[-1]["id"]))
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: review not clean, spec check not recorded")
+        self.assertEqual(sum(r["title"] == "implement i1: review" for r in self.runs.launched), 2)
+        self.assertEqual(store.inbox()["items"], [])
+
+    def test_closeout_dead_reviewer_on_the_same_head_files_one_item(self):
+        self.reviewing()
+        self.runs.statuses[self.runs.launched[-1]["id"]] = "done"
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check not "
+                                             "recorded (stalled: ask a1)")
+        [item] = store.inbox()["items"]
+        self.assertIn("The reviewer run ended on head aaaaaaaaaaaa", item["context"])
+        self.assertIn("https://github.com/o/r/pull/7", item["context"])
+        self.advance_out()
+        self.assertEqual((len(store.inbox()["items"]), len(self.runs.launched)), (1, 2))  # no refile, no relaunch
+        self.head = "b" * 40  # the owner pushes a fix: the reviewer relaunches and the stall item closes
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
+        self.assertEqual(store.inbox()["items"], [])
+        rec = self.show("i1")
+        self.assertEqual((rec["stall_id"], rec["stall_sha"]), (None, None))
+        # a force-push back to the stalled head, and the reviewer ends there again: a new item, not the closed one
+        self.runs.statuses[rec["review_run"]] = "done"
+        self.head = "a" * 40
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at aaaaaaaaaaaa")
+        self.runs.statuses[self.show("i1")["review_run"]] = "done"
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check not "
+                                             "recorded (stalled: ask a2)")
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], ["a2"])
+
+    def test_closeout_failed_spec_check_files_one_owner_item(self):
+        self.reviewing()
+        self.assertEqual(self.spec_check("fail", "t3 misses the retry flag")[0], 0)
+        out = self.advance_out()
+        self.assertEqual(out, "reviewing PR #7 at aaaaaaaaaaaa: review not clean, spec check fail (stalled: ask a1)")
+        [item] = store.inbox()["items"]
+        self.assertEqual((item["title"], item["from"]), ("Review of PR #7 stalled: implementation i1", "implement"))
+        self.assertIn("The spec check failed on head aaaaaaaaaaaa: t3 misses the retry flag", item["context"])
+        self.assertIn("https://github.com/o/r/pull/7", item["context"])
+        self.assertEqual(self.advance_out(), out)
+        self.assertEqual(len(store.inbox()["items"]), 1)  # once per head: no refile on the next advance
+        self.assertEqual(len(self.runs.launched), 2)
+
+    def test_closeout_force_push_back_to_the_asked_head_files_a_new_ask(self):
+        self.done()
+        a = self.head
+        self.head = "b" * 40
+        self.runs.statuses[self.show("i1")["review_run"]] = "done"
+        self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
+        rec = self.show("i1")
+        self.assertEqual((rec["ask_id"], rec["ask_sha"]), (None, None))
+        self.head = a  # force-pushed back: clean and passed on a, the old ask a1 is closed
+        self.assertEqual(self.advance_out(), f"PR #7 done at {a[:12]}: merge ask a2")
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], ["a2"])
+
+    def test_closeout_adopted_pr_must_target_the_default_branch(self):
+        self.filed()
+        self.set_statuses(*["merged"] * 8)
+        self.open_prs = [{"number": 9, "headRepositoryOwner": {"login": "o"}}]
+        self.pr_base = "develop"
+        self.assertEqual(self.advance_out(), "launched none\nPR not opened: open PR #9 of factory/impl/i1 targets "
+                                             "'develop', not the default branch 'main': close or retarget it")
+        self.assertEqual((self.show("i1")["stage"], self.show("i1").get("pr"), self.pr_calls("create")), ("filed", None, []))
+        self.pr_base = "main"
+        self.assertEqual(self.advance_out(), "launched none\nPR #9: launched reviewer at aaaaaaaaaaaa")
+        self.assertEqual(self.show("i1")["pr"], 9)
+
+    def test_closeout_done_files_merge_ask_and_never_merges(self):
+        self.done()
+        [item] = store.inbox()["items"]
+        self.assertEqual((item["id"], item["title"], item["from"]), ("a1", "Merge PR #7: implementation i1 of spec #5", "implement"))
+        self.assertEqual(item["options"], [["merge", "I merge it on GitHub myself"],
+                                           ["notnow", "Leave it open, the factory does nothing"]])
+        self.assertIn("The factory never merges it", item["context"])
+        self.assertEqual(self.show("i1")["ask_id"], "a1")
+        self.assertEqual(self.advance_out(), "done: PR #7 waits for the owner to merge it (ask a1)")
+        self.assertEqual(len(store.inbox()["items"]), 1)  # never a second ask for the same head
+        self.assertEqual(cli_run("implement", "advance", "--all")[1], "no implementation to advance\n")  # done: skipped
+        self.assertEqual(self.pr_calls("merge"), [])
+        with open(implement.__file__, encoding="utf-8") as f:
+            self.assertNotIn("pr merge", f.read().replace('", "', " "))
+
+    def test_closeout_advance_all_follows_reviewing(self):
+        self.reviewing()
+        self.clean.add(self.head)
+        self.spec_check("pass")
+        self.assertEqual(cli_run("implement", "advance", "--all")[1], "i1: PR #7 done at aaaaaaaaaaaa: merge ask a1\n")
+
+    def test_pipeline_end_to_end_fake(self):
+        """start, decompose-record, file and repeated advance on 8 tickets, real git: every ticket merged onto the
+        integration branch, one PR, the review and the spec check, stage done, never merged."""
+        self.make_remote()
+        self.start()
+        self.assertEqual(cli_run("implement", "decompose-record", "i1", "--file", self.write("d.json", decompose()))[0], 0)
+        self.calls, self.creates = [], 0
+        self.fail_create, self.branch_exists, self.branch_at, self.default_head = None, False, self.base, self.base
+        self.open_prs, self.head, self.clean, self.pr_base = [], None, set(), "main"  # the PR head is the branch tip
+        self.gh_mock.side_effect = self.fake_gh
+        label = mock.patch.object(board.sources, "run", side_effect=lambda *a: self.calls.append(a[1:]) or "")
+        label.start()
+        self.addCleanup(label.stop)
+        config.set_value("review.trusted", '["rev"]', as_json=True)
+        self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
+        for _ in range(10):  # the fake builders: each building ticket returns a patch adding its own file
+            self.advance_out()
+            rec = self.show("i1")
+            if rec["stage"] != "building":
+                break
+            for t in rec["tickets"]:
+                if t["status"] == "building":
+                    self.deliver(t["position"], self.patch_for({f"t{t['position']}.txt": f"ticket {t['position']}\n"}))
+        self.assertEqual(rec["stage"], "reviewing")
+        self.assertEqual(self.subjects(), [f"t{p}: Ticket {p} (#{100 + p})" for p in (8, 7, 6, 5, 4, 3, 2, 1)] + ["base"])
+        # the reviewer: the review loop posts a clean status on the PR head, /prd-verify passes
+        self.head = self.tip()
+        self.assertEqual(rec["review_sha"], self.head)
+        self.assertEqual(self.advance_out(), f"reviewing PR #7 at {self.head[:12]}: review not clean, spec check not recorded")
+        self.clean.add(self.head)
+        self.assertEqual(self.spec_check("pass", "every requirement of #5 is implemented")[0], 0)
+        self.assertEqual(self.advance_out(), f"PR #7 done at {self.head[:12]}: merge ask a1")
+        ph, _ = self.phase()
+        self.assertEqual((ph["merged"], ph["total"]), (8, 8))
+        self.assertEqual(len(self.pr_calls("create")), 1)
+        self.assertFalse([c for c in self.calls if c[:2] == ("pr", "merge")])  # the pipeline never merges
+        code, out, err = cli_run("implement", "show", "i1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertTrue(out.startswith("i1\tdone\tp\to/r#5\t8 tickets\nPR #7, merge ask a1\n"), out)
+        if os.environ.get("SHOW_E2E"):
+            print("\n" + out)
 
 
 if __name__ == "__main__":
