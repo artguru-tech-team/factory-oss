@@ -55,7 +55,8 @@ A ticket goes `waiting`, `building`, `built`, `merged`, or `conflict` / `invalid
 not apply (see below). A ticket starts when all its `depends_on`
 are merged. Each merge runs in a fresh temporary clone of the integration branch, deleted afterwards.
 The cron skips `done` records. After a new push to a `done` PR, run `factory implement advance i<n>`
-by hand: it sends the record back to `reviewing`, closes the old merge ask and relaunches the reviewer.
+by hand: it sends the record back to `reviewing`, closes the old merge ask and relaunches the reviewer once the previous reviewer run has ended (through
+the launch level).
 
 ## When it goes wrong
 
@@ -70,8 +71,8 @@ conflict of i<n> t<pos>" or "Fix the invalid patch ..."). To fix it by hand: fet
 `factory/impl/i<n>`, rebase the ticket's branch on it, make the patch with
 `git format-patch origin/factory/impl/i<n> --stdout > <file>`, then return it with
 `factory implement result i<n> <pos> --patch <file> --result <RESULT.md>`. The next `advance` merges it.
-The item's "Drop the ticket" answer has no command behind it: nothing happens until someone returns a
-patch or stops the implementation.
+The item's "Drop the ticket" answer has no command behind it, and no command stops an implementation:
+returning a patch is the only way forward. Until then the cron keeps checking the record.
 
 **A stuck builder.** A ticket stays `building` until its builder runs `result`; `advance` does not
 time it out, and each stuck ticket holds one of the builder slots. Read the run id with
