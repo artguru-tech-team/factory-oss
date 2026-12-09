@@ -359,9 +359,11 @@ def close(pid, note="", now=None, by="pm"):
             if moved := {rid: lane for rid, lane in rows.items() if _move_row(rid, "done")}:
                 with store.lock():
                     p = store.find_project(pid)
-                    if p.get("closedAt"):  # a reopen raced the moves: it is open again, nothing to record
+                    if still_closed := bool(p.get("closedAt")):
                         p["closedRows"] = moved
                         store.save_project(p)
+                if not still_closed:  # a reopen raced the moves: it found no record, so put the rows back here
+                    _restore_rows(moved)
     return p
 
 
@@ -382,9 +384,21 @@ def reopen(pid):
         p.pop("closedAt"), p.pop("closeNote", None)
         rows = p.pop("closedRows", {})
         store.save_project(p)
-    for rid, lane in rows.items():  # more work is coming: the rows the close marked done go back (Next if their lane is full)
-        _move_row(rid, lane) or _move_row(rid, "next")
+    _restore_rows(rows)  # more work is coming: the rows the close marked done go back
     return p
+
+
+def _restore_rows(rows):
+    """Put rows the close moved back in their old lane (Next if it refuses), skipping any row
+    someone already moved out of Done. ponytail: a row whose both moves fail stays in Done
+    with no record; it shows in Done on the page and a hand move fixes it."""
+    try:
+        lanes = {i["id"]: i.get("lane") for i in roadmap.load()["items"]}
+    except Exception:
+        return
+    for rid, lane in rows.items():
+        if lanes.get(rid) == "done":
+            _move_row(rid, lane or "next") or _move_row(rid, "next")
 
 
 def snooze(pid, days, now=None):

@@ -304,6 +304,27 @@ class Close(Base):
             pm.reopen("a")
         self.assertEqual(self.lane(), "next")
 
+    def test_reopening_leaves_a_row_someone_moved_out_of_done_after_the_close(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        pm.close("a", "", NOW)
+        roadmap.move("r1", "icebox")
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "icebox")
+
+    def test_a_reopen_racing_the_close_moves_gets_its_rows_back(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        real = roadmap.move
+        def reopen_meanwhile(rid, lane, **kw):
+            real(rid, lane, **kw)
+            if lane == "done":
+                pm.reopen("a")
+        with mock.patch.object(roadmap, "move", side_effect=reopen_meanwhile):
+            pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "later")
+        self.assertNotIn("closedRows", store.find_project("a"))
+
     def test_reopening_leaves_a_row_marked_done_by_hand_after_an_unfinished_close(self):
         self.project("a", [phase("A", 1, 4)])
         self.roadmap_row("a")
