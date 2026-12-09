@@ -3431,8 +3431,7 @@ function snzButton(l){
   return `<button type="button" class="icon-btn snz-btn" data-snz-menu="${l.id}" aria-haspopup="menu" aria-expanded="${SNZ.menu===l.id}" aria-label="${tip}" ${T(tip)}>${SNZ_CLOCK}</button>`;
 }
 function snzContext(l){
-  if(l.from!=="pm")return `<p class="ctx">${renderContext(l.context)} <a href="#/p/${l.project}">Open project</a></p>`;
-  const ctx=String(l.context||"").split("\n").filter(x=>!x.startsWith(SNZ_MEMO)).join("\n"),z=DATA.levers.filter(snzAsleep).sort(snzSoonest);
+  const memo=l.from==="pm",ctx=memo?String(l.context||"").split("\n").filter(x=>!x.startsWith(SNZ_MEMO)).join("\n"):l.context,z=memo?DATA.levers.filter(snzAsleep).sort(snzSoonest):[];
   return `<p class="ctx">${renderContext(ctx)} <a href="#/p/${l.project}">Open project</a></p>${z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(x.title)} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:""}`;
 }
 function leverRow(l){
@@ -12534,7 +12533,6 @@ function snzRender(){  // a redraw that keeps an answer being typed
   for(const [id,note,c] of keep)for(const f of document.querySelectorAll(`form[data-form="${id}"]`)){const t=f.querySelector("textarea");if(t)t.value=note??"";for(const r of f.querySelectorAll("input[name=c]"))r.checked=r.value===c}
   SNZ.flash=null;
 }
-function snzClose(){if(!SNZ.menu)return;SNZ.menu=null;snzRender()}
 function snzSave(id,body,done){
   SNZ.menu=null;SNZ.seq++;SNZ.rows[id]={busy:true};snzRender();
   const fail=t=>{SNZ.rows[id]={err:`Not saved: ${t}.`,retry:()=>snzSave(id,body,done)};snzRender()};
@@ -12577,7 +12575,7 @@ function snzClick(e){
 // true when the key was the snooze menu's, or "s" opened it
 function snzKey(e,typing){
   if(SNZ.menu){
-    if(e.key==="Escape"){e.preventDefault();snzClose();return true}
+    if(e.key==="Escape"){e.preventDefault();SNZ.menu=null;snzRender();return true}
     if(e.key==="Enter"&&e.target.matches?.(".snz-pick input")){e.preventDefault();e.target.parentNode.querySelector("[data-snz-pick]").click();return true}
     if(!typing&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&/^[123]$/.test(e.key)){e.preventDefault();snzSet(SNZ.menu,snzPresets()[+e.key-1][1]);return true}
   }
