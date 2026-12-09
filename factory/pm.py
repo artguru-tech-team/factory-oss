@@ -353,7 +353,7 @@ def close(pid, note="", now=None, by="pm"):
         # The project keeps which rows moved and from where, so a reopen puts exactly those back.
         if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
             try:
-                rows = {i["id"]: i.get("lane") for i in roadmap.load()["items"] if i.get("project") == pid and i.get("lane") != "done"}
+                rows = {i["id"]: i.get("lane") for i in roadmap.load()["items"] if _linked(p, i) and i.get("lane") != "done"}
             except Exception:
                 rows = {}  # an unreadable roadmap must not fail the close; the page flag still shows the row
             if moved := {rid: lane for rid, lane in rows.items() if _move_row(rid, "done")}:
@@ -2498,14 +2498,17 @@ def _first_unfinished_phase(p):
 
 def _project_roadmap_row(p, rows=None):
     """(1-based index in `rows`, row) for the roadmap row linked to `p` (row.project or product+feat), or (None, None)."""
-    pid = p["id"]
     rows = roadmap.items() if rows is None else rows
     for k, i in enumerate(rows, 1):
-        if i.get("project") == pid or (
-            i.get("product") == p.get("product") and p.get("feat") and i.get("id") == p.get("feat")
-        ):
+        if _linked(p, i):
             return k, i
     return None, None
+
+
+def _linked(p, i):
+    """Is roadmap row i linked to project p (row.project, or the same product and the project's feat id)?"""
+    return i.get("project") == p["id"] or (
+        i.get("product") == p.get("product") and bool(p.get("feat")) and i.get("id") == p.get("feat"))
 
 
 def _phase_brief_line(ph):

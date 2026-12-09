@@ -267,6 +267,15 @@ class Close(Base):
         pm.close("a", "", NOW)
         self.assertEqual(self.lane(), "done")
 
+    def test_closing_a_finished_plan_marks_a_row_linked_by_feat_done(self):
+        self.project("a", [phase("A", 4, 4)])
+        p = store.find_project("a")
+        p["feat"] = "r1"
+        store.save_project(p)
+        self.roadmap_row(None)
+        pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "done")
+
     def test_closing_an_unfinished_plan_leaves_its_roadmap_row(self):
         self.project("a", [phase("A", 1, 4)])
         self.roadmap_row("a")
