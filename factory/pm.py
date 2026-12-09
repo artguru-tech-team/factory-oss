@@ -348,22 +348,21 @@ def close(pid, note="", now=None, by="pm"):
             p.pop("parked", None)  # a closed project is done or dropped, not set aside
             if note := note.strip():
                 p["closeNote"] = note
+            # a finished plan marks its roadmap rows done; dropped work keeps its row. The rows to move are saved
+            # with the close itself, so a reopen finds them even if the moves below fail or the process dies.
+            if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
+                try:
+                    rows = {i["id"]: i.get("lane") for i in roadmap.load()["items"] if _linked(p, i) and i.get("lane") != "done"}
+                except Exception:
+                    rows = {}  # an unreadable roadmap must not fail the close; the page flag still shows the row
+                if rows:
+                    p["closedRows"] = rows
             store.save_project(p)
-        # a finished plan marks its roadmap rows done (outside store.lock: move takes it); dropped work keeps its row.
-        # The project keeps which rows moved and from where, so a reopen puts exactly those back.
-        if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
-            try:
-                rows = {i["id"]: i.get("lane") for i in roadmap.load()["items"] if _linked(p, i) and i.get("lane") != "done"}
-            except Exception:
-                rows = {}  # an unreadable roadmap must not fail the close; the page flag still shows the row
-            if moved := {rid: lane for rid, lane in rows.items() if _move_row(rid, "done")}:
-                with store.lock():
-                    p = store.find_project(pid)
-                    if still_closed := bool(p.get("closedAt")):
-                        p["closedRows"] = moved
-                        store.save_project(p)
-                if not still_closed:  # a reopen raced the moves: it found no record, so put the rows back here
-                    _restore_rows(moved)
+        rows = p.get("closedRows", {})
+        for rid in rows:  # outside store.lock: move takes it. A failed move leaves the row out of Done: nothing to undo
+            _move_row(rid, "done")
+        if rows and not store.find_project(pid).get("closedAt"):  # a reopen raced the moves: put back what landed after it
+            _restore_rows(rows)
     return p
 
 

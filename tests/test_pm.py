@@ -276,6 +276,14 @@ class Close(Base):
         pm.close("a", "", NOW)
         self.assertEqual(self.lane(), "done")
 
+    def test_the_close_records_its_rows_before_moving_them(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        seen = []
+        with mock.patch.object(roadmap, "move", side_effect=lambda rid, lane, **kw: seen.append(store.find_project("a").get("closedRows"))):
+            pm.close("a", "", NOW)
+        self.assertEqual(seen, [{"r1": "now"}])
+
     def test_closing_an_unfinished_plan_leaves_its_roadmap_row(self):
         self.project("a", [phase("A", 1, 4)])
         self.roadmap_row("a")
