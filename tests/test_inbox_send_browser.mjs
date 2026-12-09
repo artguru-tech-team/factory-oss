@@ -101,6 +101,10 @@ try {
   await rowOf(o.page, ids.gate).locator("[data-lever]").click();
   check("a gate shows the lock line and no Send button", (await rowOf(o.page, ids.gate).locator(".sd-lock").count()) === 1 && (await rowOf(o.page, ids.gate).locator("[data-dl-send]").count()) === 0);
   await rowOf(o.page, ids.gate).locator("[data-lever]").click();
+  // an ask the factory files itself and acts on (a merge batch) cannot be sent either
+  await rowOf(o.page, ids.system).locator("[data-lever]").click();
+  check("a system-filed ask shows the lock line and no Send button", (await rowOf(o.page, ids.system).locator(".sd-lock").count()) === 1 && (await rowOf(o.page, ids.system).locator("[data-dl-send]").count()) === 0);
+  await rowOf(o.page, ids.system).locator("[data-lever]").click();
 
   // send dialog
   await rowOf(o.page, ids.open).locator("[data-lever]").click();

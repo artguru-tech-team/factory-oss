@@ -231,6 +231,12 @@ def active_delegation(item):
     return d if ok and d["to"].get("type") in ("person", "worker") else None
 
 
+def by_label(by):
+    """How an answer's `by` reads next to a name: who the person was when they answered instead of the owner."""
+    return ("an autopilot worker the owner sent it to" if by.get("worker") else
+            "a teammate the owner sent it to, not the owner" if by.get("sent") else "project PM, not the owner")
+
+
 def is_viewer(person, project):
     """True when this team person can only look at the project (a viewer on it, or on every project they have)."""
     roles = person["projects"]

@@ -122,7 +122,7 @@ def log_rows(box, projects, ids):
         label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
         pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
         rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "text": it["title"],
-                     "choice": label, "by": "pm" if pm_by else "you" if choice and a else "closed" if a else "default",
+                     "choice": label, "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
                      **({"who": pm_by["name"]} if pm_by else {})})
     for it in box.get("items", []):
         if it["kind"] == "applied" and it["project"] in ids:
@@ -848,6 +848,8 @@ def collect(now=None):
         tid = it.get("thread")
         lv["target"] = (t3_hcs.get(tid) if tid else None) or "no session"
         lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
+        if why := delegate.not_sendable(it):
+            lv["noSend"] = why  # the page shows a lock instead of Send to...
         lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
         levers.append(lv)
     open_ids = {lv["id"] for lv in levers}

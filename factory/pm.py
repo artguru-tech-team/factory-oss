@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, sources, store, t3, uploads
+from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, sources, store, t3, team, uploads
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -2904,7 +2904,7 @@ def project_brief(pid, unit=None):
     if open_items:
         for it in open_items:
             a = it.get("answer")
-            by = f", by {_data(a['by']['name'])} (project PM, not the owner)" if a and a.get("by") else ""
+            by = f", by {_data(a['by']['name'])} ({team.by_label(a['by'])})" if a and a.get("by") else ""
             ans_str = f" (answered: {_data(a['label'])}{by})" if a else ""
             lines.append(f"  - {it['id']} [{it['kind']}] {_data(it['title'])}{ans_str}")
     else:

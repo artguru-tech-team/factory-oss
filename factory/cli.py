@@ -837,7 +837,7 @@ def answers(a):
             break
         time.sleep(min(2, max(0.1, deadline - time.time())))
     text = "\n".join(f"{x['id']}\t{x['choice']}\t{x['choiceLabel']}\t{x['note']}"
-                     + (f"\tby {x['by']['name']} (project PM, not the owner)" if x.get("by") else "") for x in out) or "no answers"
+                     + (f"\tby {x['by']['name']} ({team.by_label(x['by'])})" if x.get("by") else "") for x in out) or "no answers"
     return out, text
 
 
@@ -4263,7 +4263,7 @@ def parser():
         if name == "done":
             p.add_argument("--result", required=True, help="what was done")
             p.add_argument("--pr", help="the PR link")
-            p.add_argument("--choice", help="the option key it answers with (default: the recommended one)")
+            p.add_argument("--choice", help="the option key the result answers with (required)")
         if name == "return":
             p.add_argument("--note", required=True, help="why a human is needed")
 

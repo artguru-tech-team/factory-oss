@@ -3491,7 +3491,7 @@ function dlTag(l){
 function dlButtons(l){
   const d=dlActive(l);
   if(dlOwner()&&!d&&!answers[l.id]){
-    if(l.kind==="urgent")return `<span class="sd-lock">${dlLockSvg} Gates stay with you: money, production, merges and customer emails.</span>`;
+    if(l.noSend)return `<span class="sd-lock">${dlLockSvg} ${l.kind==="urgent"?"Gates stay with you: money, production, merges and customer emails.":esc(l.noSend)}</span>`;
     return `<button class="btn" type="button" data-dl-send="${esc(l.id)}" ${signedOut?"disabled":""}>${dlSendSvg} Send to…</button>`;
   }
   if(dlHolds(l)&&!answers[l.id])return dlHb===l.id?"":`<button class="btn" type="button" data-dl-hb="${esc(l.id)}">Hand back…</button>`;
@@ -4073,7 +4073,7 @@ function viewAgents(prod){
   </section></div>`;
 }
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(l.history?.length||l.delegation?(a.by.worker?"worker":"sent"):"pm"):"you",who:a.by?.name,mine:!a.by||a.by.id===TM.data?.me?.id}}).filter(Boolean).filter(r=>dlOwner()||r.mine);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 
@@ -11707,7 +11707,7 @@ function tmVisit(){
   return at;
 }
 /* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
-const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them, or the owner sends them an item. Gates wait on owners, so for anyone else it is the digest and the items sent to them."]};
 const TM_DIGEST_AT=["08:00","09:00","17:00"];
 function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
 function tmNotifyHtml(m){

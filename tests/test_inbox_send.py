@@ -9,7 +9,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import autopilot, cli, config, notify, store, team
+from factory import autopilot, build, cli, config, notify, relay, store, team
 from tests.test_team import Base, item, tunnel, token
 
 PEOPLE = {
@@ -92,6 +92,18 @@ class SendTest(Base):
         self.assertEqual(self.inbox_item("s1")["delegation"]["to"]["id"], "pat")
         self.assertNotIn("delegation", self.inbox_item("g1"))
 
+    def test_only_a_question_an_agent_session_asked_can_be_sent(self):
+        box = store.inbox()
+        box["items"] += [item("m1", thread=None, **{"from": "merges"}), item("ap1", kind="applied")]
+        store.write("inbox.json", box)
+        for iid, word in (("m1", "not asked by an agent session"), ("ap1", "applied"), ("g1", "gate")):
+            code, body = self.send(iid)
+            self.assertEqual((code, word in body.get("error", "")), (400, True), (iid, body))
+            self.assertNotIn("delegation", self.inbox_item(iid))
+        self.assertEqual(self.send("s2", "olive")[0], 400)  # an owner is not a recipient
+        code, _, err = run("inbox", "send", "s2", "--to", "olive")  # and the CLI says the same as the API
+        self.assertEqual(code, 1, err)
+
     def test_only_the_owner_sends_nudges_and_takes_back(self):
         self.sent()
         for route, body in (("/api/inbox/send", {"item": "s2", "to": {"type": "person", "id": "rae"}}),
@@ -122,7 +134,7 @@ class SendTest(Base):
         self.assertEqual(self.as_("rae@example.com", "/api/answers", {"s1": {"choice": "a"}})[0], 403)  # that route is for PMs
         code, body = self.as_("rae@example.com", "/api/inbox/answer", {"s1": {"choice": "b", "note": "go"}})
         self.assertEqual(code, 200, body)
-        self.assertEqual(self.saved()["s1"]["by"], {"id": "rae", "name": "Rae"})
+        self.assertEqual(self.saved()["s1"]["by"], {"id": "rae", "name": "Rae", "sent": True})  # not a PM answer
         self.assertEqual(self.as_("rae@example.com", "/api/inbox/answer", {"s2": {"choice": "a"}})[0], 403)  # not sent to Rae
 
     def test_the_owner_may_answer_a_sent_item(self):
@@ -198,18 +210,20 @@ class SendTest(Base):
         self.assertEqual(run("inbox", "sweep")[1], {"returned": []})
         self.assertEqual(json.dumps(store.inbox(), sort_keys=True), before)
 
-    def test_sweep_leaves_an_answered_item_and_a_picked_one(self):
+    def test_sweep_leaves_an_answered_item_and_returns_a_stale_pick(self):
         self.sent("s1")
         self.sent("s2", "fix-lane", "worker")
         self.sent("s3", "fix-lane", "worker")
         self.backdate("s1", 30)
         self.backdate("s2", 30)
         self.backdate("s3", 30)
-        self.assertEqual(run("inbox", "pick", "s3")[0], 0)
+        self.assertEqual(run("inbox", "pick", "s3")[0], 0)  # picked, then the worker never finished
         self.assertEqual(self.owner_post("/api/answers", {"s1": {"choice": "a"}})[0], 200)
         code, out, _ = run("inbox", "sweep")
-        self.assertEqual((code, out), (0, {"returned": ["s2"]}))
+        self.assertEqual((code, out), (0, {"returned": ["s2", "s3"]}))
         self.assertEqual(self.inbox_item("s2")["returned"]["note"], "worker fix-lane did not pick it up in 24 h")
+        self.assertEqual(self.inbox_item("s3")["returned"]["note"], "worker fix-lane did not finish it in 24 h")
+        self.assertEqual(self.inbox_item("s1")["delegation"]["status"], "answered")
 
     def test_a_holder_demoted_to_viewer_cannot_answer(self):
         self.sent("s1", "rae")
@@ -230,6 +244,32 @@ class SendTest(Base):
         self.assertEqual((code, out), (0, {"returned": ["s2"]}), err)
         self.assertEqual(self.inbox_item("s1")["delegation"]["timeoutH"], "soon")
 
+    def test_sweep_survives_a_delegation_without_a_recipient_id(self):
+        self.sent("s1")
+        self.sent("s2")
+        self.backdate("s1", 30)
+        self.backdate("s2", 30)
+        box = store.inbox()
+        del next(it for it in box["items"] if it["id"] == "s1")["delegation"]["to"]["id"]  # hand-edited
+        store.write("inbox.json", box)
+        code, out, err = run("inbox", "sweep")
+        self.assertEqual((code, out), (0, {"returned": ["s2"]}), err)
+
+    def test_a_delegated_answer_is_never_called_a_pm_answer(self):
+        it = item("s1")
+        for by, who in (({"id": "rae", "name": "Rae", "sent": True}, "a teammate"),
+                        ({"id": "fix-lane", "name": "fix-lane", "worker": True}, "an autopilot worker")):
+            text = relay._answer_text(it, "a", "ok", by=by)
+            self.assertIn(who, text)
+            self.assertNotIn("the PM of project", text)
+            self.assertIn("a delegated answer", text)
+            self.assertNotIn("PM", team.by_label(by))
+        self.assertIn("the PM of project checkout", relay._answer_text(it, "a", "ok", by={"id": "pat", "name": "Pat"}))
+        box = {"items": [], "resolved": [{**item("r1"), "resolvedAt": "2026-01-02T00:00:00Z", "answer": {
+            "choice": "a", "at": "2026-01-02T00:00:00Z", "by": {"id": "rae", "name": "Rae", "sent": True}}}]}
+        rows = build.log_rows(box, [{"id": "checkout"}], {"checkout"})
+        self.assertEqual([(r["by"], r["who"]) for r in rows if r["text"] == "r1"], [("sent", "Rae")])
+
     def test_a_too_long_worker_result_leaves_nothing_behind(self):
         self.sent("s1", "fix-lane", "worker")
         code, _, err = run("inbox", "done", "s1", "--result", "x" * 3990, "--pr", "https://example.com/" + "y" * 100)
@@ -246,7 +286,9 @@ class SendTest(Base):
         code, rows, _ = run("inbox", "queue", "fix-lane")
         self.assertEqual((code, [(r["id"], r["status"]) for r in rows]), (0, [("s1", "queued")]))
         self.assertEqual(run("inbox", "queue", "ghost")[0], 1)
-        self.assertEqual(run("inbox", "done", "s1", "--result", "x")[0], 0)  # straight from the queue is allowed
+        self.assertEqual(run("inbox", "done", "s1", "--result", "x")[0], 1)  # which option the result answers is not guessed
+        self.assertNotIn("s1", self.saved())
+        self.assertEqual(run("inbox", "done", "s1", "--result", "x", "--choice", "a")[0], 0)  # straight from the queue is allowed
         self.assertEqual(run("inbox", "pick", "s1")[0], 1)  # no longer queued
 
         self.sent("s2", "fix-lane", "worker")

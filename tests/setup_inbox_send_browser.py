@@ -60,6 +60,8 @@ def main():
                       "test_webhook_retry fails about 1 run in 6 on main. It waits on a real 2 s timer and the CI runner is slow.\n"
                       "PR: https://github.com/acme/app/pull/412\nCI: https://github.com/acme/app/actions/runs/8812", at=ago(3))
     ids["gate"] = ask("checkout", "urgent", "Merge PR #405: new pricing table", "Gate: touches money", "The review loop is clean on head 9c1e2a4.", "b", "chk2", ago(5))
+    ids["system"] = store.add_ask_item("checkout", "action", "Merge 2 review-clean PRs", "Merge batch", "One line per PR.", OPTIONS, "a",
+                                       "The factory merges what the answer says.", "merges", None, at=store.iso(ago(6)))["id"]
     ids["second"] = ask("dashboard", "action", "Which tab should the sprint view open on?", "Cards or Board", "70% of visits switch to Board right away.", "b", "dsh1", ago(20))
     ids["sweep"] = ask("checkout", "action", "Rename the Ready column to Ready for review?", "Board column names", "Two teammates asked what Ready means.", "a", "dsh2", ago(40))
     ids["toSam"] = ask("checkout", "action", "Accept the new review lens defaults?", "Security lens on by default", "The review plan would turn the security lens on for every PR that touches auth.", "a", "rev1", ago(60))

@@ -98,7 +98,8 @@ def save_answers(patch, who=team.OWNER):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if not who.owner:  # no "by" means the owner answered: agents and the decision log read it
-                data[k]["by"] = {"id": who.id, "name": who.name, **({"worker": True} if who.worker else {})}
+                data[k]["by"] = {"id": who.id, "name": who.name, **({"worker": True} if who.worker else {}),
+                                 **({"sent": True} if not who.worker and team.active_delegation(it) else {})}
             if it.get("delegation") or it.get("history"):  # an item that was sent on keeps a line for the answer
                 delegate.on_answer(it, who, next((o[1] for o in it["options"] if o[0] == v["choice"]), v["choice"]), datetime.now(timezone.utc))
                 touched = True
