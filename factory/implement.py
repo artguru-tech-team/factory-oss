@@ -2,6 +2,7 @@
 implementation record per spec in implement/<id>.json."""
 import os
 import re
+import shlex
 
 from . import feature, store
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
@@ -36,6 +37,8 @@ def _validate_ticket(item, index):
         raise FactoryError(f"{prefix}.position: must be {index + 1} (positions run 1..N in order)")
 
     title = _require_non_empty_str(item["title"], f"{prefix}.title", MAX_TITLE_LEN)
+    if "\n" in title or "\r" in title:
+        raise FactoryError(f"{prefix}.title: must be one line")
     body = _require_non_empty_str(item["body"], f"{prefix}.body")
     sections = _sections(body)
     for name in REQUIRED_SECTIONS:
@@ -235,3 +238,90 @@ def list_records():
                  key=lambda i: int(i[1:])) if os.path.isdir(root) else []
     rows = [r for r in (store.read(_rel(i), None) for i in ids) if isinstance(r, dict)]
     return rows, "\n".join(map(_line, rows)) or "no implementations"
+
+
+# ---------- file: one issue per ticket and the integration branch ----------
+
+LABEL = ("implement", "Ticket of a factory implementation (not built by the fix lane)", "1D76DB")
+
+
+def _branch(iid):
+    return f"factory/impl/{iid}"
+
+
+def _issue_args(rec, t):
+    """gh args for ticket t's issue. Never the `factory` label: the fix lane would build the ticket a second time."""
+    by_pos = {x["position"]: x for x in rec["tickets"]}
+    footer = f"Part of #{rec['spec']}."
+    if t["depends_on"]:
+        deps = (f"#{by_pos[d]['issue']}" if by_pos[d]["issue"] else f"#<t{d}>" for d in t["depends_on"])
+        footer += f" Depends on: {', '.join(deps)}."
+    return ("issue", "create", "-R", rec["repo"], "--title", f"[{rec['id']} t{t['position']}] {t['title']}",
+            "--body", f"{t['body'].rstrip()}\n\n{footer}", "--label", LABEL[0])
+
+
+def _show_call(args):
+    # A multi-line body shows as its last line (the footer), so each call stays one line.
+    return shlex.join(["gh"] + [f"...{a.splitlines()[-1]}" if "\n" in a else a for a in args])
+
+
+def file(iid, dry_run=False):
+    """Create one issue per ticket in position order, the integration branch and a spec comment, storing each
+    result on the record right after the call that made it, so a rerun after a crash files only what is missing."""
+    from . import board
+    with _lock(iid) as got:
+        if not got:
+            raise _busy(iid)
+        rec = _read(iid)
+        if rec["stage"] != "decomposed":
+            raise FactoryError(f"implementation {iid} is {rec['stage']}, file needs decomposed")
+        repo, branch = rec["repo"], _branch(iid)
+        branch_args = ("api", f"repos/{repo}/git/refs", "-f", f"ref=refs/heads/{branch}")
+        if dry_run:
+            calls = [("label", "create", LABEL[0], "--repo", repo, "--description", LABEL[1], "--color", LABEL[2])]
+            calls += [_issue_args(rec, t) for t in rec["tickets"] if not t["issue"]]
+            if not rec.get("branch"):
+                calls.append(branch_args + ("-f", "sha=<default branch head>"))
+            if not rec.get("spec_comment"):
+                calls.append(("issue", "comment", str(rec["spec"]), "-R", repo, "--body", "<ticket list>"))
+            return {"dryRun": True, "calls": [["gh", *c] for c in calls]}, "\n".join(map(_show_call, calls))
+
+        board._ensure_label(repo, *LABEL)
+        for t in rec["tickets"]:
+            if t["issue"]:
+                continue
+            url = feature._gh(*_issue_args(rec, t)).strip()
+            m = re.search(r"/issues/([0-9]+)$", url)
+            if not m:
+                raise FactoryError(f"gh issue create printed no issue URL: {url!r}")
+            t["issue"] = int(m.group(1))
+            _event(rec, f"filed t{t['position']} as #{t['issue']}")
+            feature._write_feature(rec, _rel)
+        if not rec.get("branch"):
+            # Stored before the create, so a rerun after a crash can tell its own branch from an older one
+            # with the same name (ids restart in another factory home).
+            if not rec.get("branch_sha"):
+                rec["branch_sha"] = feature._gh("api", f"repos/{repo}/commits/HEAD", "--jq", ".sha").strip()
+                feature._write_feature(rec, _rel)
+            sha = rec["branch_sha"]
+            try:
+                feature._gh(*branch_args, "-f", f"sha={sha}")
+            except FactoryError as e:
+                if "already exists" not in str(e):
+                    raise
+                have = feature._gh("api", f"repos/{repo}/git/ref/heads/{branch}", "--jq", ".object.sha").strip()
+                if have != sha:
+                    raise FactoryError(f"branch {branch} already exists on {repo} at {have[:12]}, not {sha[:12]}: "
+                                       "delete it or check it is not from another implementation") from e
+            rec["branch"] = branch
+            _event(rec, f"created branch {branch}")
+            feature._write_feature(rec, _rel)
+        if not rec.get("spec_comment"):
+            lines = [f"- t{t['position']} #{t['issue']} {t['title']}" for t in rec["tickets"]]
+            body = "\n".join([f"Implementation {iid}: {len(lines)} tickets, integration branch `{branch}`.", ""] + lines)
+            rec["spec_comment"] = feature._gh("issue", "comment", str(rec["spec"]), "-R", repo, "--body", body).strip() or True
+            feature._write_feature(rec, _rel)
+        rec["stage"] = "filed"
+        _event(rec, f"filed {len(rec['tickets'])} tickets")
+        feature._write_feature(rec, _rel)
+    return rec, f"ok: {iid} filed {len(rec['tickets'])} tickets on {repo}, branch {branch}"

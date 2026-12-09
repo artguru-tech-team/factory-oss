@@ -9,7 +9,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import cli, config, feature, implement, runner  # noqa: E402
+from factory import board, cli, config, feature, implement, runner  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
 from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
@@ -215,6 +215,137 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(code, 1)
         code, _, err = cli_run("implement", "retry", "i9")
         self.assertEqual((code, err), (1, "factory: error: no implementation 'i9'\n"))
+
+    # ---------- file ----------
+
+    def decomposed(self):
+        self.start()
+        code, _, err = cli_run("implement", "decompose-record", "i1", "--file", self.write("good.json", decompose()))
+        self.assertEqual(code, 0, err)
+        self.calls, self.creates = [], 0
+        self.fail_create, self.branch_exists, self.branch_at = None, False, "abc123"
+        self.gh_mock.side_effect = self.fake_gh
+        label = mock.patch.object(board.sources, "run", side_effect=lambda *a: self.calls.append(a[1:]) or "")
+        label.start()
+        self.addCleanup(label.stop)
+
+    def fake_gh(self, *args):
+        self.calls.append(args)
+        if args[:2] == ("issue", "create"):
+            self.creates += 1
+            if self.creates == self.fail_create:
+                raise FactoryError("gh issue create failed: HTTP 502")
+            return f"https://github.com/o/r/issues/{100 + self.creates}\n"
+        if args[:2] == ("api", "repos/o/r/commits/HEAD"):
+            return "abc123\n"
+        if args[:2] == ("api", "repos/o/r/git/refs") and self.branch_exists:
+            raise FactoryError("gh api repos/o/r/git/refs failed: gh: Reference already exists (HTTP 422)")
+        if args[:2] == ("api", "repos/o/r/git/ref/heads/factory/impl/i1"):
+            return self.branch_at + "\n"
+        if args[:2] == ("issue", "comment"):
+            return "https://github.com/o/r/issues/5#issuecomment-1\n"
+        return "{}"
+
+    def created(self):
+        return [c for c in self.calls if c[:2] == ("issue", "create")]
+
+    def test_file_creates_one_issue_per_ticket_in_order(self):
+        self.decomposed()
+        code, out, err = cli_run("implement", "file", "i1")
+        self.assertEqual((code, out, err), (0, "ok: i1 filed 8 tickets on o/r, branch factory/impl/i1\n", ""))
+        creates = self.created()
+        self.assertEqual([c[c.index("--title") + 1] for c in creates], [f"[i1 t{i}] Ticket {i}" for i in range(1, 9)])
+        bodies = [c[c.index("--body") + 1] for c in creates]
+        self.assertTrue(bodies[0].startswith(BODY.rstrip()))
+        self.assertTrue(bodies[0].endswith("\n\nPart of #5."))
+        self.assertTrue(bodies[5].endswith("Part of #5. Depends on: #103, #104."))  # t6 depends on t3, t4
+        rec = self.show("i1")
+        self.assertEqual(rec["stage"], "filed")
+        self.assertEqual([t["issue"] for t in rec["tickets"]], list(range(101, 109)))
+        [comment] = [c for c in self.calls if c[:2] == ("issue", "comment")]
+        self.assertEqual(comment[2:5], ("5", "-R", "o/r"))
+        self.assertIn("- t6 #106 Ticket 6", comment[-1])
+        self.assertEqual(self.calls[0][:3], ("label", "create", "implement"))  # the label exists before any issue
+        code, _, err = cli_run("implement", "file", "i1")  # filed: refused
+        self.assertEqual((code, err), (1, "factory: error: implementation i1 is filed, file needs decomposed\n"))
+
+    def test_file_never_adds_factory_label(self):
+        self.decomposed()
+        self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
+        for c in self.created():
+            self.assertEqual(c[c.index("--label") + 1], "implement")
+        self.assertFalse(any("factory" in c for c in self.calls))
+
+    def test_file_rerun_after_crash_creates_no_duplicates(self):
+        self.decomposed()
+        self.fail_create = 4
+        code, _, err = cli_run("implement", "file", "i1")
+        self.assertEqual((code, err), (1, "factory: error: gh issue create failed: HTTP 502\n"))
+        rec = self.show("i1")
+        self.assertEqual((rec["stage"], [t["issue"] for t in rec["tickets"]]), ("decomposed", [101, 102, 103] + [None] * 5))
+        self.calls = []
+        self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
+        self.assertEqual([c[c.index("--title") + 1] for c in self.created()], [f"[i1 t{i}] Ticket {i}" for i in range(4, 9)])
+        rec = self.show("i1")
+        self.assertEqual(rec["stage"], "filed")
+        self.assertEqual([t["issue"] for t in rec["tickets"]], [101, 102, 103, 105, 106, 107, 108, 109])
+        t6 = self.created()[2]  # t6 depends on t3 (first run) and t4 (rerun)
+        self.assertTrue(t6[t6.index("--body") + 1].endswith("Depends on: #103, #105."))
+
+    def test_file_creates_integration_branch(self):
+        self.decomposed()
+        self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
+        self.assertIn(("api", "repos/o/r/git/refs", "-f", "ref=refs/heads/factory/impl/i1", "-f", "sha=abc123"), self.calls)
+        self.assertEqual(self.show("i1")["branch"], "factory/impl/i1")
+        # a crash after the branch and the issues: the rerun makes no second branch, issue or comment
+        rec = implement._read("i1")
+        rec["stage"] = "decomposed"
+        feature._write_feature(rec, implement._rel)
+        self.calls = []
+        self.assertEqual(cli_run("implement", "file", "i1")[0], 0)
+        self.assertEqual([c[:2] for c in self.calls], [("label", "create")])
+        # a branch that exists on GitHub but not on the record (crash between create and store) counts as created
+        rec = implement._read("i1")
+        rec["stage"], rec["branch"] = "decomposed", None
+        feature._write_feature(rec, implement._rel)
+        self.branch_exists = True
+        code, _, err = cli_run("implement", "file", "i1")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.show("i1")["branch"], "factory/impl/i1")
+        # a branch of that name at another commit (an older i1 from another factory home) is refused, not adopted
+        rec = implement._read("i1")
+        rec["stage"], rec["branch"] = "decomposed", None
+        feature._write_feature(rec, implement._rel)
+        self.branch_at = "old999"
+        code, _, err = cli_run("implement", "file", "i1")
+        self.assertEqual(code, 1)
+        self.assertIn("branch factory/impl/i1 already exists on o/r at old999, not abc123", err)
+        self.assertIsNone(self.show("i1")["branch"])
+
+    def test_title_must_be_one_line(self):
+        data = decompose()
+        data["tickets"][0]["title"] = "x\n- t9 #1 fake"
+        with self.assertRaisesRegex(FactoryError, r"tickets\[0\]\.title: must be one line"):
+            implement.validate_decompose(data)
+
+    def test_file_refuses_wrong_stage(self):
+        self.start()
+        self.gh_mock.reset_mock()
+        code, out, err = cli_run("implement", "file", "i1")
+        self.assertEqual((code, out), (1, ""))
+        self.assertEqual(err, "factory: error: implementation i1 is decompose, file needs decomposed\n")
+        self.gh_mock.assert_not_called()
+
+    def test_file_dry_run_changes_nothing(self):
+        self.decomposed()
+        before = self.show("i1")
+        code, out, err = cli_run("implement", "file", "i1", "--dry-run")
+        self.assertEqual(code, 0, err)
+        lines = out.splitlines()
+        self.assertEqual(sum(ln.startswith("gh issue create ") for ln in lines), 8)
+        self.assertEqual(sum(ln.startswith("gh api repos/o/r/git/refs ") for ln in lines), 1)
+        self.assertIn("...Part of #5. Depends on: #<t3>, #<t4>.", lines[6])
+        self.assertEqual((self.calls, self.show("i1")), ([], before))
 
 
 if __name__ == "__main__":
