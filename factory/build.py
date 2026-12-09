@@ -357,7 +357,7 @@ def autopilot_data(products, projects, now, warnings):
     except FactoryError as e:
         warnings.append(f"autopilot.json: {e}")
         return {"paused": False, "pausedAt": None, "daily_cap": autopilot.DEFAULT_DAILY_CAP,
-                "projects": [], "error": str(e), "t3Error": None}
+                "default_max_per_day": autopilot.DEFAULT_MAX_PER_DAY, "projects": [], "error": str(e), "t3Error": None}
     try:
         by_thread = autopilot.agent_rows(products, projects, now)
         t3_error = None
@@ -413,7 +413,7 @@ def autopilot_data(products, projects, now, warnings):
             nudge = "warm"
         rows.append({
             "project": pid, "thread": thread, "goal": goal, "every_hours": every, "enabled": enabled,
-            "max_per_day": entry.get("max_per_day", autopilot.DEFAULT_MAX_PER_DAY),
+            "max_per_day": autopilot.max_per_day(cfg, entry), "own_max": entry.get("max_per_day") is not None,
             "workers": entry.get("workers", 1), "workersRunning": (row or {}).get("workers_running", 0),
             "last_nudge_at": last_nudge, "next_due": next_due,
             "state": state, "stateLabel": state_label,
@@ -435,7 +435,8 @@ def autopilot_data(products, projects, now, warnings):
         warnings.append(f"pause-all cannot be read, shown as paused: {e}")
         paused_all = True
     return {"paused": bool(cfg.get("paused")), "pausedAt": cfg.get("pausedAt"), "pausedAll": paused_all,
-            "daily_cap": cfg.get("daily_cap", autopilot.DEFAULT_DAILY_CAP), "projects": rows,
+            "daily_cap": cfg.get("daily_cap", autopilot.DEFAULT_DAILY_CAP),
+            "default_max_per_day": autopilot.default_max(cfg), "projects": rows,
             "error": None, "t3Error": t3_error,
             "next_run": _next_run(now), "last_check": max((r["checked_at"] for r in rows if r["checked_at"]), default=None),
             "last_nudged": nudged, "last_skipped": skipped,

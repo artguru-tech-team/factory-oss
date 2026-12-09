@@ -579,6 +579,8 @@ def autopilot():
         if not isinstance(v.get("thread"), str) or not isinstance(v.get("goal"), str):
             return False
         for k, low in (("every_hours", 0), ("max_per_day", 1)):  # every_hours 0 = timer off
+            if k == "max_per_day" and v.get(k) is None:  # follows default_max_per_day
+                continue
             if type(v.get(k)) is not int or not low <= v[k] <= 1000:
                 return False
         for k, kind in (("events", dict), ("seen", dict), ("held", list), ("proposal", dict)):
@@ -604,6 +606,7 @@ def autopilot():
 
     ok = (isinstance(data, dict) and isinstance(data.get("projects"), dict)
           and type(data.get("daily_cap", 12)) is int
+          and type(data.get("default_max_per_day", 4)) is int and 1 <= data.get("default_max_per_day", 4) <= 1000
           and isinstance(data.get("removed", []), list) and all(isinstance(x, str) for x in data.get("removed", []))
           and all(isinstance(k, str) and entry_ok(v) for k, v in data.get("projects", {}).items()))
     if not ok:
