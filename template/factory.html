@@ -7180,7 +7180,9 @@ function apHistKind(r){
   if(r==="nudged")return["woke","woke the session"];
   if(r.startsWith("event: "))return["held",r.slice(7)];
   if(r.startsWith("PR events paused"))return["pause",r];
-  if(r.startsWith("skipped cap"))return["cap","daily cap reached, waits until tomorrow"];
+  if(r==="skipped cap")return["cap","daily cap reached, waits until tomorrow"];
+  if(r.startsWith("skipped project cap"))return["cap",`project cap reached${r.slice(19)}, waits until tomorrow`];
+  if(r.startsWith("skipped daily cap"))return["cap",`daily cap reached${r.slice(17)}, waits until tomorrow`];
   return["skip",r];
 }
 

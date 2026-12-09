@@ -467,9 +467,12 @@ def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting
         return fin("skipped working"), None
     if agents[thread].get("workers_running"):
         return fin("skipped workers running"), None
-    if (_nudged_today(entry, now) >= entry.get("max_per_day", DEFAULT_MAX_PER_DAY)
-            or sum(_nudged_today(e, now) for e in cfg["projects"].values()) >= cfg.get("daily_cap", DEFAULT_DAILY_CAP)):
-        return fin("skipped cap"), None
+    mine_cap = entry.get("max_per_day", DEFAULT_MAX_PER_DAY)
+    if (mine := _nudged_today(entry, now)) >= mine_cap:
+        return fin(f"skipped project cap ({mine}/{mine_cap} today)"), None
+    total_cap = cfg.get("daily_cap", DEFAULT_DAILY_CAP)
+    if (total := sum(_nudged_today(e, now) for e in cfg["projects"].values())) >= total_cap:
+        return fin(f"skipped daily cap ({total}/{total_cap} across projects)"), None
     if _undelivered(thread):
         return fin("skipped earlier nudge not delivered yet"), None
     if gated:

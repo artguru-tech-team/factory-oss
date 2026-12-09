@@ -317,7 +317,7 @@ class AutopilotRunTest(Base):
              mock.patch("factory.relay.enqueue_message") as me, \
              mock.patch("factory.relay.trigger_delivery_async"):
             summary, _ = autopilot.run(now=NOW)
-        self.assertEqual(summary["results"], {"ds": "skipped cap"})
+        self.assertEqual(summary["results"], {"ds": "skipped project cap (1/1 today)"})
         me.assert_not_called()
 
     def test_caps_do_not_depend_on_history_length(self):
@@ -339,8 +339,29 @@ class AutopilotRunTest(Base):
              mock.patch("factory.relay.enqueue_message") as me, \
              mock.patch("factory.relay.trigger_delivery_async"):
             summary, _ = autopilot.run(now=NOW)
-        self.assertEqual(summary["results"], {"a": "nudged", "b": "skipped cap"})
+        self.assertEqual(summary["results"], {"a": "nudged", "b": "skipped daily cap (1/1 across projects)"})
         me.assert_called_once()
+
+    def test_the_project_cap_is_named_before_the_daily_cap(self):
+        # both limits reached: the project's own cap is the one reported
+        self.seed("ds", "idle1", max_per_day=4, daily_cap=4)
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["nudged_on"] = {NOW.date().isoformat(): 4}
+        store.save_autopilot(cfg)
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            summary, _ = autopilot.run(now=NOW)
+        self.assertEqual(summary["results"], {"ds": "skipped project cap (4/4 today)"})
+        me.assert_not_called()
+
+    def test_the_two_cap_results_stay_separate_in_history(self):
+        entry = {"history": []}
+        autopilot._record(entry, "skipped project cap (4/4 today)", NOW, "ds")
+        autopilot._record(entry, "skipped daily cap (12/12 across projects)", NOW, "ds")
+        autopilot._record(entry, "skipped daily cap (12/12 across projects)", NOW, "ds")
+        self.assertEqual([h["result"] for h in entry["history"]],
+                         ["skipped project cap (4/4 today)", "skipped daily cap (12/12 across projects)"])
 
     def test_paused_run_does_nothing(self):
         self.seed("ds", "idle1")
@@ -544,6 +565,32 @@ class AutopilotCliTest(Base):
         self.assertEqual(store.autopilot()["daily_cap"], 30)
         self.assertIn("bad cap", self.fails("autopilot", "cap", "0"))
         self.assertEqual(store.autopilot()["daily_cap"], 30)
+
+    def test_cap_refuses_an_empty_call(self):
+        self.assertIn("give a daily cap n, or --per-project", self.fails("autopilot", "cap"))
+        self.assertIn("bad --max-per-day", self.fails("autopilot", "cap", "--per-project", "0"))
+
+    def test_cap_per_project_sets_every_project(self):
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}}):
+            self.ok("autopilot", "add", "ds", "--thread", "t1", "--goal", "g1")
+        with mock.patch("sys.stdout"):
+            cli.main(["project", "add", "ds2", "--product", "bk", "--kind", "build", "--name", "DS2"])
+        with mock.patch.object(autopilot, "agent_rows", return_value={}):
+            self.ok("autopilot", "add", "ds2", "--thread", "t2", "--goal", "g2", "--force", "--off")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["autopilot", "cap", "--per-project", "8"]), 0)
+        self.assertIn("ok: per-project cap 8 on 2 projects", out.getvalue())
+        cfg = store.autopilot()
+        self.assertEqual({e["max_per_day"] for e in cfg["projects"].values()}, {8})
+        self.assertEqual(cfg["daily_cap"], autopilot.DEFAULT_DAILY_CAP)
+        # both at once: the shared cap and every project's own
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(cli.main(["autopilot", "cap", "30", "--per-project", "3"]), 0)
+        cfg = store.autopilot()
+        self.assertEqual((cfg["daily_cap"], {e["max_per_day"] for e in cfg["projects"].values()}), (30, {3}))
+        self.assertIn("autopilot daily cap 30 nudges across all projects", out.getvalue())
 
     def test_workers_flag(self):
         with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {"state": "done"}}):
@@ -1345,7 +1392,7 @@ class AutopilotEventsTest(Base):
         res, enq = self.go({95: self.pr(checks=self.RED)})
         self.assertEqual((res, self.entry()["nudged_on"]), ({"ds": "nudged"}, {NOW.date().isoformat(): 1}))
         res, enq = self.go({95: self.pr(state="MERGED", checks=self.RED, merged_at="2026-10-27T14:20:00Z")})
-        self.assertEqual(res, {"ds": "skipped cap"})
+        self.assertEqual(res, {"ds": "skipped project cap (1/1 today)"})
         enq.assert_not_called()
         self.assertEqual(len(self.entry()["held"]), 1)
         res, enq = self.go({95: self.pr(state="MERGED", checks=self.RED, merged_at="2026-10-27T14:20:00Z")},
@@ -1361,7 +1408,7 @@ class AutopilotEventsTest(Base):
         store.save_autopilot(cfg)
         self.go({95: self.pr(checks=self.WORKING)})
         res, enq = self.go({95: self.pr(checks=self.RED)})
-        self.assertEqual(res["ds"], "skipped cap")
+        self.assertEqual(res["ds"], "skipped daily cap (1/1 across projects)")
         enq.assert_not_called()
 
     def test_github_down_skips_events_and_the_timer_still_nudges(self):

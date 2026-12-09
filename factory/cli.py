@@ -2436,14 +2436,27 @@ def autopilot_list(a):
 
 
 def autopilot_cap(a):
-    n = count(a.n)
-    if n < 1:
+    if a.n is None and a.per_project is None:
+        raise FactoryError("give a daily cap n, or --per-project M")
+    n = None if a.n is None else count(a.n)
+    if n is not None and n < 1:
         raise FactoryError(f"bad cap {a.n!r}: a whole number >= 1")
+    per_project = None if a.per_project is None else _ap_max_per_day(a.per_project)
     with lock():
         cfg = store.autopilot()
-        cfg["daily_cap"] = n
+        if n is not None:
+            cfg["daily_cap"] = n
+        projects = cfg.setdefault("projects", {})
+        if per_project is not None:
+            for entry in projects.values():
+                entry["max_per_day"] = per_project
         store.save_autopilot(cfg)
-    return cfg, f"ok: autopilot daily cap {n} nudges across all projects"
+    parts = []
+    if n is not None:
+        parts.append(f"autopilot daily cap {n} nudges across all projects")
+    if per_project is not None:
+        parts.append(f"per-project cap {per_project} on {len(projects)} projects")
+    return cfg, "ok: " + "; ".join(parts)
 
 
 def autopilot_pause(a):
@@ -4026,8 +4039,10 @@ def parser():
     p = cmd(g, "remove", autopilot_remove, "remove a project from autopilot", write=True)
     p.add_argument("project")
     cmd(g, "list", autopilot_list, "list projects on autopilot")
-    p = cmd(g, "cap", autopilot_cap, "set the daily nudge cap shared by all projects", write=True)
-    p.add_argument("n", help=f"nudges per day across all projects (default {autopilot.DEFAULT_DAILY_CAP})")
+    p = cmd(g, "cap", autopilot_cap, "set the daily nudge cap, or every project's own cap", write=True)
+    p.add_argument("n", nargs="?", help=f"nudges per day across all projects (default {autopilot.DEFAULT_DAILY_CAP})")
+    p.add_argument("--per-project", type=int,
+                   help=f"at most this many nudges per day for every project (default {autopilot.DEFAULT_MAX_PER_DAY})")
     cmd(g, "pause", autopilot_pause, "pause all autopilot nudges", write=True)
     cmd(g, "resume", autopilot_resume, "resume autopilot nudges", write=True)
     p = cmd(g, "done", autopilot_done, "the goal is met: disable it and record done", write=True)
