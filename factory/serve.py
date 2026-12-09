@@ -135,7 +135,8 @@ def save_answers(patch, who=team.OWNER):
 
 
 def save_held(item, patch, who):
-    """Approve or Reject a held "Do it" (ask.decide). It is the owner's, and answered on its own."""
+    """Approve or Reject a held "Do it" (ask.decide). It is the owner's, and answered on its own. An Approve also
+    returns `held` {to, fellBack, warning} beside the answers: who it was queued for, and a reached budget."""
     if why := team.answer_refusal(who, item, None):
         return 403, {"error": why, "refused": "role"}
     v = patch[item["id"]]
@@ -145,14 +146,15 @@ def save_held(item, patch, who):
     if not isinstance(note, str) or len(note) > MAX_NOTE:
         return 400, {"error": f"{item['id']}: note must be text under {MAX_NOTE} characters"}
     try:
-        ask.decide(item, v["choice"], note)
+        rec, warning = ask.decide(item, v["choice"], note)
     except ask.AlreadyDecided:
         return 409, {"error": "already handled", "id": item["id"]}
-    except store.FactoryError as e:
-        return 400, {"error": str(e)}
-    if v["choice"] == "approve":
-        relay.trigger_delivery_async()
-    return 200, open_answers()
+    except store.FactoryError as e:  # the item stays open and its row shows why
+        return 400, {"error": str(e).rstrip(".")}
+    if v["choice"] != "approve":
+        return 200, open_answers()
+    relay.trigger_delivery_async()
+    return 200, {**open_answers(), "held": {"to": rec["to"], "fellBack": rec["fellBack"], "warning": warning}}
 
 
 def open_answers():

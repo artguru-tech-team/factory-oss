@@ -94,14 +94,25 @@ async function runView(name, viewport, { asked, other }) {
   await row.scrollIntoViewIfNeeded();
   await shot("4-today");
   const choice = name === "desktop" ? "approve" : "reject";
+  check("it says the agent still asks before the four gates", shown.includes("still run `factory ask`"), shown);
   await row.locator(`input[value=${choice}]`).check();
   await row.locator("button[type=submit]").click();
   await row.waitFor({ state: "detached" });
+  const told = await page.locator("#toast").innerText();
+  check("the toast says what happened", told.startsWith(choice === "approve" ? "Queued for " : "Rejected. Nothing was sent."), told);
+  await shot("5-answered");
   check("the answered request leaves Today", await count() === before);
   await page.waitForTimeout(500);
   check(`${choice}: sent ${choice === "approve" ? "once" : "never"}`, outbox().filter(e => e.raw === merge).length === (choice === "approve" ? 1 : 0));
   await askRow(asked);
   check("the panel shows the outcome", (await thread.innerText()).includes(choice === "approve" ? "Do it" : "Rejected. Nothing was sent."), await thread.innerText());
+  await close();
+
+  // a "Do it" that was not delivered offers no second agent: the first one may still act on it
+  rewrite("relay.json", t => JSON.stringify(JSON.parse(t).map(e => e.id === plain.msg ? { ...e, state: "stale", lastError: "thread no longer live" } : e)));
+  await askRow(asked);
+  await thread.locator(".ask-m.err").first().waitFor();
+  check("a Do it offers no factory PM", await thread.locator(`[data-ask-pm="${plain.id}"]`).count() === 0 && plain.thread !== "free2");
   await close();
 
   for (const [kind, hash, chipText] of [

@@ -4794,6 +4794,28 @@ def _thread_project_scope(tid, row, title="", products=None, projects=None):
     return product, pid
 
 
+def _known_thread(tid):
+    """(tid, row, title) as control_message reads them. A closed thread or an unreadable T3 gives an empty row."""
+    try:
+        tid, row, _meta = _resolve_control_thread(tid)
+    except FactoryError:
+        row = {}
+    return tid, row, row.get("task") or tid
+
+
+def thread_scope(tid):
+    """(product, project) a thread is about: the scope of a message that names none of its own."""
+    tid, row, title = _known_thread(tid)
+    return _thread_project_scope(tid, row, title=title)
+
+
+def owner_warning(thread, product, project, now=None):
+    """The budget warning of the owner's own message to this thread, or None: the owner's yes passes a cap."""
+    tid, row, title = _known_thread(thread)
+    return _check_budget(_infer_agent_kind(title), project or tid, now or datetime.now(timezone.utc), by="owner",
+                         product=product, account=row.get("instance"), private=_private_repo(product))
+
+
 def _resolve_control_thread(thread, brief=False):
     """Validate and resolve a thread id (or handle) to (tid, row, meta) with one T3 read. An archived or deleted thread
     is closed. brief: meta also carries the thread's first message (only a relaunch needs it). T3 unreadable refuses."""
@@ -4946,13 +4968,14 @@ def control_relaunch(thread, account, family=None, private=False, by="owner", no
 MESSAGE_HOLD = timedelta(minutes=1)  # the same text to the same thread inside this window is a double POST
 
 
-def control_message(thread, text, by="owner", now=None, about=None, enqueue=None):
+def control_message(thread, text, by="owner", now=None, about=None, enqueue=None, subject=""):
     """Send a steering message to a live non-subagent thread via the relay.
     by="owner" (the page) runs without a gate and passes a budget cap with a `warning` in the result; by="pm" (the CLI)
     checks pause-all, then the `send-agent` level, then the budgets of the product and of the thread's account. An ask
     shows the whole text and approves that text only; the same text goes to the same thread once per MESSAGE_HOLD.
     about: (product, project) the message concerns, which the checks use instead of the thread's own.
-    enqueue(tid): queues it instead of a plain message (the Ask panel's "Do it")."""
+    enqueue(tid): queues it instead of a plain message (the Ask panel's "Do it").
+    subject: the item the text is about, so the same words about two items are two messages."""
     now = now or datetime.now(timezone.utc)
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 2000:
         raise FactoryError("text must be 1..2000 characters")
@@ -4964,7 +4987,7 @@ def control_message(thread, text, by="owner", now=None, about=None, enqueue=None
     if by != "owner" and (thread_record(state(), tid) or {}).get("act") == STOPPED:
         raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Control does)")
     private, text = _private_repo(product), text.strip()
-    key = f"message:{tid}:{hashlib.sha256(text.encode()).hexdigest()[:12]}"
+    key = f"message:{tid}:{hashlib.sha256((subject + chr(0) + text if subject else text).encode()).hexdigest()[:12]}"
     with levels.gate("send-agent", key, product=product, project=pid, now=now, by=by,
                      title=f"Message agent: {title}",
                      context=f'Send this message to thread "{_one_line(title)}" ({tid}):\n{text}') as who:

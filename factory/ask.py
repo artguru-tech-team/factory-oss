@@ -1,6 +1,7 @@
 """The Ask panel: the owner's questions and "Do it" requests to agents, kept in asks.jsonl as {id, ctx, mode, to,
 thread, text, at, msg, reply, repliedAt, fellBack}. The relay delivers them and keeps their delivery state, which it
-forgets after 7 days. A held "Do it" also has {item, decision}: it waits on that Today item and is not sent before."""
+forgets after 7 days. A held "Do it" also has {scope, item, decision}: it waits on that Today item and is not sent
+before; scope is the [product, project] its level checks read, at filing and again at Approve."""
 import json
 import re
 import secrets
@@ -12,14 +13,18 @@ from .store import FactoryError
 ASKS_REL = "asks.jsonl"
 KIND = "ask"  # the relay kind
 SHOWN = 20
+OFF = "Send an agent is off here, so nothing was sent. Change it in Settings > Policies."
 FACTORY_PM = "Factory PM"
 PAGE = re.compile(r"([A-Za-z0-9_.-]+)((?:/[a-z0-9-]{1,40}){1,3})")  # <product or all>/<group>/<tab>[/<section>]
 _STATE_RANK = {"running": 0, "waiting": 1, "stalled": 2, "done": 3}
 # A "Do it" that says one of these waits for the owner's yes. A word match misses phrasings ("ship it", "send them a
 # note"): it is a convenience, not the control. The merge guards and the agent's own `factory ask` protect those.
-HELD_WORDS = ("merge", "merges", "merged", "merging", "deploy", "deploys", "deployed", "deploying",
-              "email", "emails", "emailed", "emailing", "e-mail", "e-mails", "money", "spend", "spends", "spending",
-              "spent", "pay", "pays", "paying", "paid", "payment", "payments")
+HELD_WORDS = ("merge", "merges", "merged", "merging", "deploy", "deploys", "deployed", "deploying", "deployment",
+              "deployments", "redeploy", "redeploys", "redeployed", "redeploying", "email", "emails", "emailed",
+              "emailing", "e-mail", "e-mails", "mail", "mails", "mailed", "mailing", "money", "spend", "spends",
+              "spending", "spent", "pay", "pays", "paying", "paid", "payment", "payments", "payout", "payouts",
+              "refund", "refunds", "refunded", "refunding", "buy", "buys", "buying", "purchase", "purchases",
+              "purchased", "purchasing")
 _HELD = re.compile(r"\b(?:%s)\b" % "|".join(map(re.escape, HELD_WORDS)), re.I)
 
 
@@ -43,7 +48,7 @@ def context(kind, ref):
         if not item:
             raise Unknown(f"no inbox item {ref!r}")
         label, project, thread = str(item.get("title") or ref), item.get("project"), item.get("thread")
-        product = next((p.get("product") for p in store.projects() if p["id"] == project), None)
+        product = levels.product_for_project(project)
     elif kind == "project":
         p = next((p for p in store.projects() if p["id"] == ref), None)
         if not p:
@@ -68,8 +73,7 @@ def context(kind, ref):
         if entry is None:
             raise Unknown(f"no release product {ref!r}")
         label, project = entry.get("display_name") or ref, entry.get("project")
-        product = next((p.get("product") for p in store.projects() if p["id"] == project),
-                       ref if ref in store.products() else None)
+        product = levels.product_for_project(project) or (ref if ref in store.products() else None)
     elif kind == "job":
         snapshot = supervisor.state().get("snapshot") or {}
         names = {*jobs.load(), *(r.get("name") for r in [*snapshot.get("jobs", []), *snapshot.get("runs", [])])}
@@ -153,18 +157,27 @@ def _public(ctx):
     return ctx and {k: ctx[k] for k in ("kind", "id", "label", "product")}
 
 
-def _scope(ctx):
-    return {"product": ctx and ctx["product"], "project": ctx and ctx["project"]}
+def _scope(ctx, thread):
+    """(product, project) a "Do it" to this thread is about: the context's own, else the thread's. The preview, the
+    level checks, the held item and the send all use this one value."""
+    if ctx and (ctx["product"] or ctx["project"]):
+        return ctx["product"], ctx["project"]
+    return pm.thread_scope(thread)
+
+
+def _level(scope):
+    return levels.level("send-agent", product=scope[0], project=scope[1])
 
 
 def route(kind, ref):
     """GET /api/ask/route: who would answer, why, and what a "Do it" would do here."""
     ctx = context(kind, ref)
     agents, rule, why = candidates(ctx)
-    gate = {"level": levels.level("send-agent", **_scope(ctx)), "paused": pm.paused_all(), "words": HELD_WORDS}
-    return {"ctx": _public(ctx), "rule": rule, "why": why, "factory": pm.agent_thread(), "do": gate,
-            "agents": [{k: a[k] for k in ("thread", "name", "live")} for a in agents  # a closed item thread is not offered,
-                       if a["live"] is not False or not a["item"] or a["thread"] == rule]}  # unless the rule names it (a PM)
+    return {"ctx": _public(ctx), "rule": rule, "why": why, "factory": pm.agent_thread(),
+            "do": {"paused": pm.paused_all(), "words": HELD_WORDS},
+            "agents": [{**{k: a[k] for k in ("thread", "name", "live")}, "level": _level(_scope(ctx, a["thread"]))}
+                       for a in agents  # a closed item thread is not offered, unless the rule names it (a PM)
+                       if a["live"] is not False or not a["item"] or a["thread"] == rule]}
 
 
 def send(text, kind="", ref="", to=None, mode="ask"):
@@ -198,17 +211,17 @@ def send(text, kind="", ref="", to=None, mode="ask"):
     if mode == "ask":
         queue(rec["thread"])
         return rec
-    scope = _scope(ctx)
-    level = levels.level("send-agent", **scope)
+    scope = _scope(ctx, rec["thread"])
+    level = _level(scope)
     if level == "off":
-        levels.log_skip("send-agent", f"ask:{rec['id']}", "send-agent is off", **scope)
-        raise FactoryError("Send an agent is off here, so nothing was sent. Change it in Settings > Policies.")
+        levels.log_skip("send-agent", f"ask:{rec['id']}", "send-agent is off", product=scope[0], project=scope[1])
+        raise FactoryError(OFF)
     words = sorted({w.lower() for w in _HELD.findall(text)})
     if words or level == "ask":
         why = f"It mentions {', '.join(words)}." if words else "Send an agent is set to ask first here."
-        return _hold(rec, ctx, why)
-    pm.control_message(rec["thread"], text, by="pm", enqueue=queue,
-                       about=(scope["product"], scope["project"]) if any(scope.values()) else None)
+        return _hold(rec, scope, why)
+    pm.control_message(rec["thread"], text, by="pm", enqueue=queue, about=scope,
+                       subject=f"{kind}:{ref}" if ctx else "")
     return rec
 
 
@@ -231,33 +244,53 @@ def _suffix(rec):
     return about + hint.format(id=rec["id"])
 
 
-def _hold(rec, ctx, why):
+def _anchor(project, thread):
+    """The project a held request is filed under: its own, else the target thread's. Never an unrelated one."""
+    pid = project or pm.thread_scope(thread)[1]
+    if any(p["id"] == pid and not store.why_hidden(p) for p in store.projects()):
+        return pid
+    raise FactoryError("this needs your yes, but neither this item nor the agent's thread has a project to file the "
+                       "approval under: nothing was sent. Ask from a project or one of its rows.")
+
+
+def _hold(rec, scope, why):
     """File the Today item a held "Do it" waits on. The same request to the same agent is filed once."""
-    anchor = levels._anchor_project(**_scope(ctx))
-    if all(p["id"] != anchor for p in store.projects()):
-        raise FactoryError("this needs your yes, and there is no project yet to file the approval under: nothing was sent")
+    anchor = _anchor(scope[1], rec["thread"])
     c = rec["ctx"]
     about = f"{c['kind']} {c['id']}: {c['label']}" if c else "nothing in particular"
     context_text = (f"Request: {rec['text']}\nAgent: {rec['to']}\nAbout: {about}\n{why}\n"
-                    "Approve sends the request to the agent once. Reject sends nothing.")
+                    "Approve sends the request to the agent once. Reject sends nothing. After Approve the agent will "
+                    "still run `factory ask` before a merge, deploy, customer email or spend.")
     with store.lock():
-        waiting = {x["id"] for x in store.inbox()["items"] if x.get("from") == KIND}
-        same = next((r for r in store.read_lines(ASKS_REL) if r.get("item") in waiting and not r.get("decision")
+        waiting = {x["id"] for x in store.inbox()["items"]}
+        same = next((r for r in store.read_lines(ASKS_REL) if r.get("item") in waiting
                      and (r["text"], r["thread"], r["ctx"]) == (rec["text"], rec["thread"], rec["ctx"])), None)
         if same:
             return same
         item = store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,
-            extra={"ask_id": rec["id"]})
-        rec.update(at=item["at"], item=item["id"], decision=None)
+            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]]})
+        rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
         store.append_line(ASKS_REL, rec)
     return rec
 
 
+def today_row(item):
+    """A held request's Today row as it stands now: once its agent has closed, it names the one Approve reaches."""
+    thread, name = item["ask_to"]
+    factory = pm.agent_thread()
+    if not factory or thread == factory or relay.is_thread_live(thread) is not False:
+        return item
+    return {**item, "short": f"Do it by {FACTORY_PM}",
+            "context": f"{item['context']}\n{name} is closed now: Approve sends this to the {FACTORY_PM}."}
+
+
 def decide(item, choice, note=""):
     """The owner answered a held "Do it" (item: its open Today item). "approve" queues the stored request once, "reject"
-    drops it. The item is closed in the same lock that queues, so a second answer finds it gone (AlreadyDecided)."""
+    drops it. The item is closed in the same lock that queues, so a second answer finds it gone (AlreadyDecided).
+    Approve is refused, and the item stays open, when `send-agent` is now off or all agents are paused. A reached
+    budget does not stop the owner's yes. Returns (the record as sent, that budget warning or None)."""
     rec = next((r for r in store.read_lines(ASKS_REL) if r.get("id") == item.get("ask_id")), None)
     if not rec or rec.get("item") != item["id"]:
         raise Unknown(f"no held request behind {item['id']}")
@@ -276,12 +309,19 @@ def decide(item, choice, note=""):
     if choice != "approve":
         with store.lock():
             settle(None)
-        return
+        return rec, None
+    product, project = rec["scope"]
+    if _level(rec["scope"]) == "off":
+        raise FactoryError(OFF)
+    if pm.paused_all():
+        raise FactoryError("All agents are paused, so nothing was sent. Resume them in Agents > Control, then approve.")
     if relay.is_thread_live(rec["thread"]) is False:
         target, fell = _factory_instead(rec["thread"], rec["to"])
         rec.update(to=target["name"], thread=target["thread"], fellBack=fell)
+    warning = pm.owner_warning(rec["thread"], product, project)
     extra = f" The owner added: {json.dumps(note.strip(), ensure_ascii=False)}." if note.strip() else ""
     relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle)
+    return rec, warning
 
 
 def _update(aid, **changes):

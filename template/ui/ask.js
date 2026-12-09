@@ -10,7 +10,7 @@ const askSet=(sel,html)=>{const el=$(sel);if(el._h!==html){el._h=html;el.innerHT
 const askUrl=(path,c)=>c?`${path}?kind=${c.kind}&id=${encodeURIComponent(c.id)}`:path;
 const askKinds={session:"Session",release:"Release",job:"Job"};  // their ids say little: the chip shows the name
 const askUnsent=m=>m.item&&!m.msg;  // a held "Do it": waits on the owner, or was dropped
-const askGone=m=>!askUnsent(m)&&!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
+const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
 const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);
 const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
 const askPageLabel=id=>{const [,g,t,s]=id.split("/");return GROUPS[g]&&tabDef(g,t)?navLabel(g,t,s):id};
@@ -73,19 +73,20 @@ function askSend(text,to,mode="ask"){
 }
 // the line under the composer: what "Do it" would do with this text. The server decides again at send time
 function askLevel(){
-  const d=askUI.route?.do,t=$("#askIn").value.trim(),off=d?.level==="off";
+  const r=askUI.route,d=r?.do,level=r?.agents.find(a=>a.thread===(askUI.who||r.rule))?.level,t=$("#askIn").value.trim(),off=level==="off";
   $("#askDo").disabled=off;
   askSet("#askLv",!d?"":off?`<span class="badge rb">Off</span>Sending an agent is off here, so Do it is refused.`
     :!t?"A Do it that mentions merge, deploy, email or money waits for your yes."
-    :d.level==="ask"||new RegExp(`\\b(${d.words.join("|")})\\b`,"i").test(t)?`<span class="badge warn">Needs your yes</span>Do it files a Today item. Nothing is sent until you approve.`
+    :level==="ask"||new RegExp(`\\b(${d.words.join("|")})\\b`,"i").test(t)?`<span class="badge warn">Needs your yes</span>Do it files a Today item. Nothing is sent until you approve.`
     :d.paused?`<span class="badge warn">Paused</span>All agents are paused, so Do it is refused.`
     :"Do it sends this to the agent. It must ask you before any merge, deploy, customer email or spend.");
 }
 // the owner just answered an inbox row: a held request leaves Today, and the panel shows what became of it
-function askDecided(id,choice){
+function askDecided(id,choice,held){
   if(DATA.levers.find(l=>l.id===id)?.from!=="ask")return;
   DATA.levers=DATA.levers.filter(l=>l.id!==id);
-  toast(choice==="approve"?"Sent to the agent.":"Rejected. Nothing was sent.");
+  if(choice!=="approve")toast("Rejected. Nothing was sent.");
+  else toast(`Queued for ${held.to}.${held.fellBack?` ${held.fellBack} is closed.`:""}${held.warning?" "+held.warning:""}`,false,held.warning?"warn":false);
   if(askDlg.open)askLoad();
 }
 function askMsg(m,fmt){
@@ -96,7 +97,8 @@ function askMsg(m,fmt){
     :`<div class="ask-m"><span class="badge warn">Needs your yes</span> Filed in Today as ${esc(m.item)}. Nothing is sent to ${esc(m.to)} until you approve.<div class="ask-acts"><a class="btn sm" href="${esc(hrefOf("all","inbox","waiting"))}" data-ask-today="${esc(m.item)}">Open Today</a></div></div>`);
   const url=t3ThreadUrl(m.thread),factory=askUI.route?.factory;
   const open=url?`<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open the thread ↗</a>`:"";
-  const toPm=factory&&factory!==m.thread?`<button class="btn sm" type="button" data-ask-pm="${esc(m.id)}" data-ask-to="${esc(factory)}">Send to the factory PM</button>`:"";
+  // never for a "Do it": the first agent may still act on it, and two must not
+  const toPm=m.mode!=="do"&&factory&&factory!==m.thread?`<button class="btn sm" type="button" data-ask-pm="${esc(m.id)}" data-ask-to="${esc(factory)}">Send to the factory PM</button>`:"";
   if(pmTalkFailed(m))return mine+fell+`<div class="ask-m err">Not delivered${m.error?": "+esc(m.error):""}.<div class="ask-acts">${pmTalkCanRetry(m)?`<button class="btn sm" type="button" data-ask-retry="${esc(m.msg)}">Retry</button>`:""}${toPm}</div></div>`;
   if(askGone(m))return mine+fell+`<div class="ask-m sys"><b>Closed: no answer recorded.</b><div class="ask-acts">${open}${toPm}</div></div>`;
   if(pmTalkLate(m))return mine+fell+`<div class="ask-m sys"><b>No answer here yet.</b> ${esc(m.to)} may have answered in its own thread, or be busy.<div class="ask-acts">${open}${toPm}</div></div>`;

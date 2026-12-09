@@ -6,6 +6,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
@@ -195,9 +196,11 @@ class DoItTest(Base):
         self.assertEqual((rec["mode"], self.inbox()), ("do", []))
 
     def test_words_that_hold_and_words_that_do_not(self):
-        for text in ("Merge it", "DEPLOY now", "e-mail the list", "pay the invoice", "spend it", "move the money"):
+        for text in ("Merge it", "DEPLOY now", "e-mail the list", "pay the invoice", "spend it", "move the money",
+                     "run the deployment", "redeploy prod", "refund the customer", "send the payout",
+                     "mail the customers", "email the customers", "e mail the list", "buy more credits", "purchase a seat"):
             self.assertTrue(ask._HELD.search(text), text)
-        for text in ("re-run the checks", "fix the payload", "check the emergency page"):
+        for text in ("re-run the checks", "fix the payload", "check the emergency page", "open the mailbox"):
             self.assertIsNone(ask._HELD.search(text), text)
 
     def test_the_today_item_says_what_who_and_about_what(self):
@@ -245,14 +248,19 @@ class DoItTest(Base):
 
     def test_approve_after_the_thread_closed_goes_to_the_factory_pm(self):
         rec, item = self.held()
+        self.assertEqual(build.lever(item)["short"], "Do it by widgets builder")
         self.close("t-item")
-        self.assertEqual(self.answer(item, "approve")[0], 200)
+        row = build.lever(item)
+        self.assertEqual(row["short"], "Do it by Factory PM")
+        self.assertIn("widgets builder is closed now: Approve sends this to the Factory PM.", row["context"])
+        status, got = self.answer(item, "approve")
+        self.assertEqual((status, got["held"]), (200, {"to": ask.FACTORY_PM, "fellBack": "widgets builder", "warning": None}))
         self.assertEqual(relay.load_outbox()[-1]["thread"], "t-factory")
         self.assertEqual(ask.get(rec["id"])["fellBack"], "widgets builder")
 
     def test_off_refuses_held_or_not(self):
         levels.set_level("send-agent", "off", product="acme", by="owner")
-        self.assertEqual(ask.route("inbox", "d1")["do"]["level"], "off")
+        self.assertEqual({a["level"] for a in ask.route("inbox", "d1")["agents"]}, {"off"})
         for text in ("re-run the checks", "merge it"):
             with self.assertRaisesRegex(store.FactoryError, "off here"):
                 ask.send(text, "inbox", "d1", mode="do")
@@ -282,6 +290,108 @@ class DoItTest(Base):
             ask.send("re-run the checks", "inbox", "d1", mode="do")
         self.assertEqual(check.call_args.args[0], "acme")  # the item's product, whoever the thread is
         self.assertEqual(relay.load_outbox(), [])
+
+    def link(self, level=None):  # the factory PM's thread works on widgets, so a request with no context is about acme
+        with store.lock():
+            store.set_thread_link("t-factory", "widgets")
+        if level:
+            levels.set_level("send-agent", level, product="acme", by="owner")
+
+    def test_no_context_ask_first_comes_from_the_thread_and_approve_sends_once(self):
+        self.link("ask")
+        self.assertEqual([a["level"] for a in ask.route("", "")["agents"]], ["ask"])
+        status, rec = serve.save_ask({"text": "re-run the checks", "mode": "do"})
+        self.assertEqual((status, rec["msg"], rec["lever"]["project"]), (200, None, "widgets"))
+        self.assertEqual((self.inbox("levels"), relay.load_outbox()), ([], []))
+        [item] = self.inbox()
+        self.assertIn("ask first", item["context"])
+        self.assertEqual(self.answer(item, "approve")[0], 200)
+        self.assertEqual(self.answer(item, "approve")[0], 409)
+        self.assertEqual([x["raw"] for x in relay.load_outbox()], ["re-run the checks"])
+
+    def test_no_context_off_comes_from_the_thread(self):
+        self.link("off")
+        self.assertEqual([a["level"] for a in ask.route("", "")["agents"]], ["off"])
+        for text in ("re-run the checks", "merge it"):
+            with self.assertRaisesRegex(store.FactoryError, "off here"):
+                ask.send(text, mode="do")
+        self.assertEqual((relay.load_outbox(), len(store.inbox()["items"])), ([], 2))
+
+    def test_filed_under_the_threads_project_or_refused(self):
+        for args in ((), ("page", "acme/projects/cards")):
+            with self.assertRaisesRegex(store.FactoryError, "has a project to file"):
+                ask.send("merge it", *args, mode="do")
+        self.assertEqual(len(store.inbox()["items"]), 2)
+        self.link()
+        rec = ask.send("merge it", "page", "acme/projects/cards", mode="do")
+        self.assertEqual([x["project"] for x in self.inbox()], ["widgets"])
+        self.assertEqual(rec["scope"], ["acme", None])
+
+    def test_approve_is_refused_while_off_or_paused_and_the_item_stays(self):
+        rec, item = self.held()
+        self.assertIn("the agent will still run `factory ask` before a merge, deploy, customer email or spend",
+                      item["context"])
+        levels.set_level("send-agent", "off", product="acme", by="owner")
+        status, got = self.answer(item, "approve")
+        self.assertEqual((status, "off here" in got["error"]), (400, True))
+        levels.set_level("send-agent", "allowed", product="acme", by="owner")
+        pm.control_pause_all(True)
+        status, got = self.answer(item, "approve")
+        self.assertEqual((status, "paused" in got["error"]), (400, True))
+        self.assertEqual((relay.load_outbox(), [x["id"] for x in self.inbox()], ask.get(rec["id"])["decision"]),
+                         ([], [item["id"]], None))
+        pm.control_pause_all(False)
+        self.assertEqual(self.answer(item, "approve")[0], 200)
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_a_reached_budget_only_warns_on_approve(self):
+        _, item = self.held()
+        with mock.patch.object(budget, "check_product",
+                               return_value={"over": True, "warnings": [], "pct": 120, "monthlyUsd": 10}), \
+                mock.patch.object(budget, "cap_message", return_value="acme reached its budget"):
+            status, got = self.answer(item, "approve")
+        self.assertEqual(status, 200)
+        self.assertIn("acme reached its budget", got["held"]["warning"])
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_the_same_words_about_two_rows_are_two_requests(self):
+        for ctx in (("inbox", "d2"), ("project", "widgets")):
+            self.assertEqual(ask.send("Re-run the checks", *ctx, mode="do")["thread"], "t-factory")
+        with self.assertRaisesRegex(store.FactoryError, "just sent"):
+            ask.send("Re-run the checks", "inbox", "d2", mode="do")
+        self.assertEqual(len(relay.load_outbox()), 2)
+
+    def together(self, item, choices):
+        """Answer from parallel threads that all arrive at the state lock before any of them gets it."""
+        arrived, real, got = threading.Semaphore(0), store.lock, []
+
+        @contextmanager
+        def lock(*a, **kw):
+            arrived.release()
+            with real(*a, **kw) as held:
+                yield held
+
+        workers = [threading.Thread(target=lambda c=c: got.append((self.answer(item, c)[0], c))) for c in choices]
+        with mock.patch.object(store, "lock", lock):
+            with real():
+                for w in workers:
+                    w.start()
+                for _ in workers:
+                    self.assertTrue(arrived.acquire(timeout=10))
+            for w in workers:
+                w.join(10)
+        self.assertEqual(sorted(status for status, _ in got), [200] + [409] * (len(choices) - 1))
+        return next(c for status, c in got if status == 200)
+
+    def test_parallel_approves_send_once(self):
+        rec, item = self.held()
+        self.together(item, ["approve"] * 12)
+        self.assertEqual((len(relay.load_outbox()), ask.get(rec["id"])["decision"]), (1, "approve"))
+
+    def test_parallel_approves_and_rejects_have_one_winner(self):
+        rec, item = self.held()
+        won = self.together(item, ["approve", "reject"] * 6)
+        self.assertEqual((len(relay.load_outbox()), ask.get(rec["id"])["decision"]), (int(won == "approve"), won))
 
     def test_a_bad_mode_is_refused(self):
         with self.assertRaises(store.FactoryError):

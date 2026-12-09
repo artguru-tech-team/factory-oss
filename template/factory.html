@@ -12850,8 +12850,9 @@ document.addEventListener("submit",e=>{
        return;
      }
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
-     for(const k in answers)delete answers[k];Object.assign(answers,b);openLever=null;dirty=false;
-     askDecided(id,choice);render()
+     const {held,...saved}=b;
+     for(const k in answers)delete answers[k];Object.assign(answers,saved);openLever=null;dirty=false;
+     askDecided(id,choice,held);render()
    }),()=>fail("the server did not answer"));
 });
 let closedInfo={};
