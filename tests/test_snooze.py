@@ -54,8 +54,9 @@ class Snooze(Base):
         self.assertNotIn("snooze", self.got("a1"))
 
     def test_what_blocks_the_next_filing_is_never_snoozed(self):
-        self.box(item("a4", **{"from": "growth"}), item("a5", **{"from": "merges"}))
-        for iid, why in (("a4", "growth memo cannot be snoozed"), ("a5", "merge batch cannot be snoozed")):
+        self.box(item("a4", **{"from": "growth"}), item("a5", **{"from": "merges"}), item("a6", **{"from": "retro"}))
+        for iid, why in (("a4", "growth memo cannot be snoozed"), ("a5", "merge batch cannot be snoozed"),
+                         ("a6", "retro cannot be snoozed")):
             with self.subTest(iid=iid), self.assertRaisesRegex(store.FactoryError, why):
                 pm.snooze_item(iid, DAY, now=NOW)
 

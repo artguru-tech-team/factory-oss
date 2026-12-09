@@ -182,7 +182,7 @@ def run(dry_run=False, verbose=False, now=None, con=None):
     try:
         roots, threads = t3.load_threads(con)
         items = [it for it in store.inbox().get("items", []) if isinstance(it, dict)]
-        open_threads = {it.get("thread") for it in items}
+        open_threads = {it.get("thread") for it in items if not store.snoozed(it, now)}  # asleep: a new question gets through
         open_ids = {it.get("id") for it in items}
         filed_keys = store.read("chatscan.json", {})
         products, projects = store.products(), store.projects()

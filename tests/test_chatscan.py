@@ -260,6 +260,17 @@ class ChatscanTest(ChatscanBase):
         summary, _ = chatscan.run(now=NOW)
         self.assertEqual({f["thread"] for f in summary["filed"]}, {"t-ask", "t-wait", "t-need", "t-gone", "t-block", "t-call"})
 
+    def test_thread_with_only_a_snoozed_item_still_files_its_new_question(self):
+        self.add_thread("sess-1", title="acme-ds/migration")
+        self.add_run("sess-1", status="completed")
+        self.add_message("sess-1", role="assistant", text="Which option do you prefer?")
+        store.add_ask_item("ds", "action", "Older question", "Action for you", "Some context",
+                           [["a", "Option A"], ["b", "Option B"]], "a", "", "agent", "sess-1",
+                           extra={"snooze": {"until": "2026-11-30T08:00:00Z", "at": "2026-10-27T09:00:00Z"}})
+        code, out, err = run_cli("chatscan")
+        self.assertEqual(code, 0, err)
+        self.assertIn("filed a2", out)
+
     def test_thread_with_open_item_not_filed(self):
         self.add_thread("sess-1", title="acme-ds/migration")
         self.add_run("sess-1", status="completed")

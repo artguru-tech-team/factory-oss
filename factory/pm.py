@@ -5468,10 +5468,12 @@ def _open_memo():
 SNOOZE_HOUR = 8  # UTC: a snoozed inbox item comes back when the morning memo runs, weekends included
 
 
-# an open item from one of these stops the next one being filed (growth.MEMO_SENDER, merges.SENDER), so none sleeps
+# an open item from one of these stops the next one being filed (growth.MEMO_SENDER, merges.SENDER,
+# retro.SENDER), so none sleeps
 NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo replaces it",
                  "growth": "the growth memo cannot be snoozed: no newer one is filed while it is open",
-                 "merges": "the merge batch cannot be snoozed: no newer one is filed while it is open"}
+                 "merges": "the merge batch cannot be snoozed: no newer one is filed while it is open",
+                 "retro": "the retro cannot be snoozed: no newer one is filed while it is open"}
 
 
 def snooze_item(item_id, day=None, undo=False, now=None):

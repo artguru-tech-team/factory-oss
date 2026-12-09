@@ -115,6 +115,14 @@ check("form drops the snoozed badge", await row(ids.soon).locator(".badge.snz").
 check("form offers Snooze again", await row(ids.soon).locator(".form-foot [data-snz-menu]").count() === 1);
 check("typed note kept over a poll", await page.inputValue(note) === "typed meanwhile");
 check("focus kept over a poll", await page.evaluate(() => document.activeElement.tagName === "TEXTAREA"));
+const kept = await page.evaluate(id => {
+  const form = () => document.querySelector(`#main form[data-form="${id}"]`);
+  const btn = form().querySelector(".primary");
+  form().querySelector(".msg").textContent = "a save is running";
+  snzRedraw();
+  return btn === form().querySelector(".primary") && form().querySelector(".msg").textContent === "a save is running";
+}, ids.soon);
+check("a save in flight keeps its button and message", kept);
 await row(ids.soon).locator("[data-lever]").click();
 
 // its time comes while the page is open: it moves back by itself
