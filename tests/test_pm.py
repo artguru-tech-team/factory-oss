@@ -254,6 +254,102 @@ class Close(Base):
         row = build.project_data(store.find_project("a"), store.products()["acme"], NOW.date(), [])
         self.assertEqual((row["closedAt"], row["closeNote"]), ("2026-11-12T08:00:00Z", "done"))
 
+    def roadmap_row(self, pid, lane="now"):
+        store.write("roadmap.json", {"items": [{"id": "r1", "product": "acme", "title": "Row", "lane": lane, "rank": 1,
+                                                "source": "factory", "project": pid}], "sources": {}})
+
+    def lane(self):
+        return roadmap.load()["items"][0]["lane"]
+
+    def test_closing_a_finished_plan_marks_its_roadmap_row_done(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "done")
+
+    def test_closing_a_finished_plan_marks_a_row_linked_by_feat_done(self):
+        self.project("a", [phase("A", 4, 4)])
+        p = store.find_project("a")
+        p["feat"] = "r1"
+        store.save_project(p)
+        self.roadmap_row(None)
+        pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "done")
+
+    def test_the_close_records_its_rows_before_moving_them(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        seen = []
+        with mock.patch.object(roadmap, "move", side_effect=lambda rid, lane, **kw: seen.append(store.find_project("a").get("closedRows"))):
+            pm.close("a", "", NOW)
+        self.assertEqual(seen, [{"r1": "now"}])
+
+    def test_closing_an_unfinished_plan_leaves_its_roadmap_row(self):
+        self.project("a", [phase("A", 1, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "dropped", NOW)
+        self.assertEqual(self.lane(), "now")
+
+    def test_a_failing_roadmap_move_does_not_stop_the_close(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        with mock.patch.object(roadmap, "move", side_effect=roadmap.RoadmapError("Notion error", code="notion_error")) as move:
+            pm.close("a", "", NOW)
+        move.assert_called_once_with("r1", "done")
+        self.assertTrue(store.find_project("a")["closedAt"])
+        self.assertEqual(self.lane(), "now")
+
+    def test_reopening_puts_the_rows_the_close_marked_done_back_in_their_lane(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        pm.close("a", "", NOW)
+        self.assertEqual(store.find_project("a")["closedRows"], {"r1": "later"})
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "later")
+        self.assertNotIn("closedRows", store.find_project("a"))
+
+    def test_reopening_falls_back_to_next_when_the_old_lane_refuses_the_row(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        real = roadmap.move
+        def full_now(rid, lane, **kw):
+            if lane == "now":
+                raise roadmap.RoadmapError("Now is full", code="now_full")
+            return real(rid, lane, **kw)
+        with mock.patch.object(roadmap, "move", side_effect=full_now):
+            pm.reopen("a")
+        self.assertEqual(self.lane(), "next")
+
+    def test_reopening_leaves_a_row_someone_moved_out_of_done_after_the_close(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        pm.close("a", "", NOW)
+        roadmap.move("r1", "icebox")
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "icebox")
+
+    def test_a_reopen_racing_the_close_moves_gets_its_rows_back(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        real = roadmap.move
+        def reopen_meanwhile(rid, lane, **kw):
+            real(rid, lane, **kw)
+            if lane == "done":
+                pm.reopen("a")
+        with mock.patch.object(roadmap, "move", side_effect=reopen_meanwhile):
+            pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "later")
+        self.assertNotIn("closedRows", store.find_project("a"))
+
+    def test_reopening_leaves_a_row_marked_done_by_hand_after_an_unfinished_close(self):
+        self.project("a", [phase("A", 1, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "dropped", NOW)
+        roadmap.move("r1", "done")
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "done")
+
 
 class Memo(Base):
     def test_no_item_on_an_empty_sweep(self):

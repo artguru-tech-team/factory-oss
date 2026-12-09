@@ -348,8 +348,31 @@ def close(pid, note="", now=None, by="pm"):
             p.pop("parked", None)  # a closed project is done or dropped, not set aside
             if note := note.strip():
                 p["closeNote"] = note
+            # a finished plan marks its roadmap rows done; dropped work keeps its row. The rows to move are saved
+            # with the close itself, so a reopen finds them even if the moves below fail or the process dies.
+            if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
+                try:
+                    rows = {i["id"]: i.get("lane") for i in roadmap.load()["items"] if _linked(p, i) and i.get("lane") != "done"}
+                except Exception:
+                    rows = {}  # an unreadable roadmap must not fail the close; the page flag still shows the row
+                if rows:
+                    p["closedRows"] = rows
             store.save_project(p)
+        rows = p.get("closedRows", {})
+        for rid in rows:  # outside store.lock: move takes it. A failed move leaves the row out of Done: nothing to undo
+            _move_row(rid, "done")
+        if rows and not store.find_project(pid).get("closedAt"):  # a reopen raced the moves: put back what landed after it
+            _restore_rows(rows)
     return p
+
+
+def _move_row(rid, lane):
+    """Best effort: a failure (e.g. a Notion write error) leaves the row where it is and returns False."""
+    try:
+        roadmap.move(rid, lane)
+        return True
+    except Exception:
+        return False
 
 
 def reopen(pid):
@@ -358,8 +381,23 @@ def reopen(pid):
         if not p.get("closedAt"):
             raise FactoryError(f"project {pid!r} is not closed")
         p.pop("closedAt"), p.pop("closeNote", None)
+        rows = p.pop("closedRows", {})
         store.save_project(p)
+    _restore_rows(rows)  # more work is coming: the rows the close marked done go back
     return p
+
+
+def _restore_rows(rows):
+    """Put rows the close moved back in their old lane (Next if it refuses), skipping any row
+    someone already moved out of Done. ponytail: a row whose both moves fail stays in Done
+    with no record; it shows in Done on the page and a hand move fixes it."""
+    try:
+        lanes = {i["id"]: i.get("lane") for i in roadmap.load()["items"]}
+    except Exception:
+        return
+    for rid, lane in rows.items():
+        if lanes.get(rid) == "done":
+            _move_row(rid, lane or "next") or _move_row(rid, "next")
 
 
 def snooze(pid, days, now=None):
@@ -2459,14 +2497,17 @@ def _first_unfinished_phase(p):
 
 def _project_roadmap_row(p, rows=None):
     """(1-based index in `rows`, row) for the roadmap row linked to `p` (row.project or product+feat), or (None, None)."""
-    pid = p["id"]
     rows = roadmap.items() if rows is None else rows
     for k, i in enumerate(rows, 1):
-        if i.get("project") == pid or (
-            i.get("product") == p.get("product") and p.get("feat") and i.get("id") == p.get("feat")
-        ):
+        if _linked(p, i):
             return k, i
     return None, None
+
+
+def _linked(p, i):
+    """Is roadmap row i linked to project p (row.project, or the same product and the project's feat id)?"""
+    return i.get("project") == p["id"] or (
+        i.get("product") == p.get("product") and bool(p.get("feat")) and i.get("id") == p.get("feat"))
 
 
 def _phase_brief_line(ph):
