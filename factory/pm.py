@@ -708,7 +708,7 @@ def signals(now=None):
         titles = {it["id"]: str(it.get("title") or "") for it in box["items"] + box["resolved"]}
         # relay.threadless_route sends no agent a note on a threadless level ask or code-answered item (merges reads its own)
         alone = {it["id"] for it in box["items"] + box["resolved"] if not it.get("thread") and it.get("from") != "merges"
-                 and (it.get("level_key") or relay.SENDER_ROUTING.get(it.get("from")) == "code")}
+                 and relay.code_read(it)}
         return [{"id": f"answer:{iid}", "src": "You", "title": a["note"].strip(), "tickets": 0, "at": a["at"],
                  "evidence": f"your note on {iid} ({titles.get(iid, '')[:60]}), {_day(at)}",
                  # an option plus a bare "yes, go ahead" says nothing the option did not: no agent needs it
