@@ -10366,7 +10366,7 @@ function pmTalkRestart(){
   pmPost({action:"restart-agent"}).then(()=>{pmTalk.restarted=true;pmTalk.restartedAt=Date.now();toast("Asked the dispatcher to relaunch the PM agent");pmTalkLoad()}).catch(pmFail).finally(()=>{pmBusy.delete("restart");render()});
 }
 function pmTalkRunRow(m,ctx){
-  const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?(\s+Chore:.*)?)?$/i),parts=m.parts||[];
+  const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?(\s+Chore:.*)?)?$/i),parts=Array.isArray(m.parts)?m.parts.filter(x=>x&&typeof x.text==="string"):[];
   // a ping that carries `parts` shows them in plain words and keeps the raw commands behind a fold; an older plain-text one shows as it was
   const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · "))+(parts.length?parts.map(x=>" · "+esc(x.text)).join(""):mm[2]?pmTalkInline(mm[2],ctx):""):pmTalkInline(txt,ctx);
   const fail=pmTalkFailed(m)?' · <span class="fail">not delivered</span>':"";  // a system note: never a Retry, the next run replaces it
@@ -10379,8 +10379,8 @@ function pmTalkDetails(mk,details,ctx){
   return `<button type="button" class="pm-det-btn" data-pm-det="${esc(mk)}" aria-expanded="${!!open}"><span class="c">▸</span> Details</button>${open?`<div class="pm-det">${pmTalkFmt(details,ctx)}</div>`:""}`;
 }
 function pmTalkStrip(m,tUrl){
-  if(pmTalkLate(m))return `<div class="pm-strip late" role="status"><div><div><b>No answer here after ${Math.round((Date.now()-Date.parse(m.at))/60e3)} min.</b></div><div class="sub">The PM may have answered in its own thread, or be busy.</div>${tUrl?`<a class="pm-ib pm-thread-link" href="${esc(tUrl)}" target="_blank" rel="noopener noreferrer">Open the PM thread ↗</a>`:""}</div></div>`;
-  if(pmTalkWorking())return `<div class="pm-strip work" role="status"><span class="pm-spin"></span><div><b>PM is working</b><div class="sub">Usually done in 1 to 2 min.</div></div></div>`;
+  if(pmTalkLate(m))return `<div class="pm-strip late" role="status"><div><div><b>No answer here after ${(n=>n<120?n+" min":Math.round(n/60)+" h")(Math.round((Date.now()-Date.parse(m.at))/60e3))}.</b></div><div class="sub">The PM may have answered in its own thread, or be busy.</div>${tUrl?`<a class="pm-ib pm-thread-link" href="${esc(tUrl)}" target="_blank" rel="noopener noreferrer">Open the PM thread ↗</a>`:""}</div></div>`;
+  if(pmTalkWorking())return `<div class="pm-strip work" role="status"><span class="pm-spin"></span><div><b>PM is working</b></div></div>`;
   return `<div class="pm-typing-row" data-pm-typing><div class="pm-av">PM</div><div class="pm-b pm-typing" aria-label="PM is answering"><span></span><span></span><span></span></div></div>`;
 }
 function pmTalkBox(d){

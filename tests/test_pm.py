@@ -5696,7 +5696,7 @@ class TodayTalk(Base):
             pm.ping_agent({"id": "x"}, 1, {"did": [], "held": []}, NOW)
         (thread, text, kind, label), = self.sent
         self.assertEqual(self.parts, [{"text": "2 prototypes are not linked to a project",
-                                       "cmd": "factory proto link <id> --project <project>: acme-p0, acme-p1"}])
+                                       "cmd": "factory proto link acme-p0 --project <project>\nfactory proto link acme-p1 --project <project>"}])
         self.assertIn("Chore: link each unlinked prototype", text)  # the PM still gets the whole sentence
         self.sent.clear()
         st = pm.state(); st.pop("pingedOn", None); store.write(pm.PM_REL, st)
@@ -5722,6 +5722,25 @@ class TodayTalk(Base):
         # the owner's own failed message is never hidden, whatever came after
         self.history = [mine, ping(1, "delivered")]
         self.assertEqual(ids(), ["mine", "p1"])
+        # same second: a failed ping is not "older" than the delivered one; a later ping only sent (not confirmed) hides nothing
+        self.history = [ping(0, "failed"), dict(ping(0, "delivered"), id="p0b")]
+        self.assertEqual(ids(), ["p0", "p0b"])
+        self.history = [ping(0, "failed"), ping(1, "sent")]
+        self.assertEqual(ids(), ["p0", "p1"])
+
+    def test_garbled_ping_parts_are_dropped_not_passed_to_the_page(self):
+        pm.set_thread("t-pm")
+        base = dict(self.hist(1, kind="pm-ping")[0], id="p0", state="delivered")
+        for bad in ("abc", {"a": 1}, [None, 3, {"cmd": "x"}]):
+            self.history = [dict(base, parts=bad)]
+            self.assertNotIn("parts", pm.talk_view()["items"][0])
+        self.history = [dict(base, parts=[None, {"text": "8 left", "cmd": 5}, {"text": "go", "cmd": "factory x"}])]
+        self.assertEqual(pm.talk_view()["items"][0]["parts"], [{"text": "8 left"}, {"text": "go", "cmd": "factory x"}])
+
+    def test_split_details_takes_crlf_and_never_empties_a_reply(self):
+        mark = relay.DETAILS_MARK
+        self.assertEqual(pm.split_details(f"a\r\n{mark}\r\nb"), ("a", "b"))
+        self.assertEqual(pm.split_details(mark), (mark, None))
 
     def test_the_ping_skips_a_quiet_day_and_goes_once_per_local_day(self):  # item 4
         pm.set_thread("t-pm")

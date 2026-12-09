@@ -3163,9 +3163,9 @@ def reply(text, now=None):
 def split_details(text):
     """A reply's (short, details): the text above and below the first line that is only relay.DETAILS_MARK, each stripped.
     No marker, or nothing on one side of it: (the whole text, None)."""
-    parts = re.split(rf"^[ \t]*{re.escape(relay.DETAILS_MARK)}[ \t]*$", text, maxsplit=1, flags=re.M)
+    parts = re.split(rf"^[ \t]*{re.escape(relay.DETAILS_MARK)}[ \t\r]*$", text, maxsplit=1, flags=re.M)
     short, details = (p.strip() for p in (parts + [""])[:2])
-    return (short, details) if short and details else (short or details, None)
+    return (short, details) if short and details else (short or details or text.strip(), None)
 
 
 def talk_view():
@@ -3186,8 +3186,10 @@ def talk_view():
             continue
         row = {"id": it.get("id"), "kind": it["kind"], "text": it.get("raw") or it.get("text") or "", "state": it.get("state"),
                "at": it.get("at"), "error": it.get("lastError")}
-        if it.get("parts"):
-            row["parts"] = it["parts"]
+        raw = it.get("parts")  # stored data: keep only well-formed {text[, cmd]} so the page never trips on it
+        if parts := [{"text": x["text"], **({"cmd": x["cmd"]} if isinstance(x.get("cmd"), str) else {})}
+                     for x in (raw if isinstance(raw, list) else []) if isinstance(x, dict) and isinstance(x.get("text"), str)]:
+            row["parts"] = parts
         rows.append(row)
     talk = state().get("talk")
     for x in (talk if isinstance(talk, list) else []):
@@ -3254,7 +3256,7 @@ def ping_agent(item, gates, acts, now):
         # the page shows `parts` in plain words and keeps the command behind a fold
         n = len(unlinked)
         parts = [{"text": f"{n} prototype{' is' if n == 1 else 's are'} not linked to a project",
-                  "cmd": f"factory proto link <id> --project <project>: {', '.join(unlinked[:10])}"}] if n else []
+                  "cmd": "\n".join(f"factory proto link {u} --project <project>" for u in unlinked)}] if n else []
         try:
             relay.enqueue_message(thread, f"Morning run done: {_n(gates, 'gate', 'gates')}, {_n(len(acts['did']), 'action', 'actions')}, "
                                           f"{len(acts['held'])} held. Report what you did."
