@@ -10064,7 +10064,7 @@ const pmTalkItems=()=>{
 };
 const pmTalkLast=()=>{const l=pmTalkItems();return l[l.length-1]||null};
 // waiting for the PM: the newest item is the owner's message and no reply came after it
-const pmTalkWaiting=()=>{const m=pmTalkLast();return !!m&&m.kind==="pm-talk"&&m.state!=="failed"&&m.state!=="stale"&&m.state!=="undelivered"&&m.state!=="fail-post"};
+const pmTalkWaiting=()=>{const m=pmTalkLast();return !!m&&m.kind==="pm-talk"&&!pmTalkFailed(m)};
 const pmTalkLate=m=>Date.now()-Date.parse(m.at)>=PM_TALK_GIVE_UP;
 const pmTalkWait=()=>{const m=pmTalkLast();return (pmTalkWaiting()&&!pmTalkLate(m))||(pmTalk.restarted&&pmTalk.live===false&&Date.now()-pmTalk.restartedAt<PM_TALK_GIVE_UP)};
 // the message list keeps its place when it is redrawn, and follows the newest message when the owner was at the bottom

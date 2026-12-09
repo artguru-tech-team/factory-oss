@@ -3179,14 +3179,11 @@ def talk_view():
     if not thread:
         return {"set": False, "live": False, "items": []}
     hist = [it for it in relay.thread_history(thread) if it.get("kind") in (TALK_KIND, PING_KIND)]
-    seen = ""  # newest delivered ping so far, walking from the newest
+    last_ok = max((it.get("at") or "" for it in hist if it["kind"] == PING_KIND and it.get("state") == "delivered"), default="")
     rows = []
-    for it in sorted(hist, key=lambda x: x.get("at") or "", reverse=True):
-        ping = it["kind"] == PING_KIND
-        if ping and it.get("state") in ("failed", "stale", "undelivered") and seen > (it.get("at") or ""):
+    for it in hist:
+        if it["kind"] == PING_KIND and it.get("state") in ("failed", "stale", "undelivered") and last_ok > (it.get("at") or ""):
             continue
-        if ping and it.get("state") == "delivered":
-            seen = max(seen, it.get("at") or "")
         row = {"id": it.get("id"), "kind": it["kind"], "text": it.get("raw") or it.get("text") or "", "state": it.get("state"),
                "at": it.get("at"), "error": it.get("lastError")}
         if it.get("parts"):
