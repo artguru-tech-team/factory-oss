@@ -363,7 +363,8 @@ def enqueue_message(thread, text, kind="message", label=None):
     """Append a relay outbox entry for a message to an agent (under store.lock()).
 
     kind="message" (the default) and "pm-talk" wrap the text as a message from the dashboard. kind in ("autopilot",
-    "release", "pm-ping", "uptime") stores the text verbatim (it already names its source) and never says who sent it."""
+    "release", "pm-ping", "uptime") stores the text verbatim (it already names its source) and never says who sent it.
+    "pm-talk" and "pm-ping" also end with PM_REPLY_HINT in `text`; `raw` keeps the words the page shows."""
     with store.lock():
         items = load_outbox()
         entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label)
