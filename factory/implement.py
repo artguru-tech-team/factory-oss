@@ -3,6 +3,7 @@ implementation record per spec in implement/<id>.json."""
 import os
 import re
 import shlex
+from datetime import datetime, timedelta, timezone
 
 from . import feature, store
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
@@ -325,3 +326,33 @@ def file(iid, dry_run=False):
         _event(rec, f"filed {len(rec['tickets'])} tickets")
         feature._write_feature(rec, _rel)
     return rec, f"ok: {iid} filed {len(rec['tickets'])} tickets on {repo}, branch {branch}"
+
+
+# ---------- plan: tickets as units of the build project ----------
+
+def sync_plan(rec):
+    """Make sure the build project has a phase `Tickets <id>` with one unit per ticket, then set its counts from
+    the ticket statuses. The phase has no --pr links, so build.sync_phases leaves these hand counts alone."""
+    name, n = f"Tickets {rec['id']}", len(rec["tickets"])
+    with store.lock():
+        p = store.project_of_kind(rec["project"], "build")
+        ph = next((ph for ph in p["phases"] if ph["name"] == name), None)
+        if ph is None:
+            today = datetime.now(timezone.utc).date()
+            p["phases"].append({"name": name, "merged": 0, "inPR": 0, "blocked": 0, "total": n,
+                                "start": today.isoformat(), "due": (today + timedelta(days=2)).isoformat()})
+            p["phases"].sort(key=lambda x: (x["start"], x["due"]))
+            store.snapshot(p)
+            store.save_project(p)
+        elif ph["total"] != n:  # the ticket list changed (a sync before decompose, a retry): start and due stay
+            ph["total"] = n
+            ph["merged"], ph["inPR"], ph["blocked"] = 0, 0, 0
+            store.snapshot(p)
+            store.save_project(p)
+    statuses = [t["status"] for t in rec["tickets"]]
+    ph = store.set_units(rec["project"], name, *map(statuses.count, ("merged", "built", "conflict")))
+    return ph, f"ok: {rec['project']} phase {name}: {ph['merged']} merged, {ph['inPR']} in PR, {ph['blocked']} blocked of {ph['total']}"
+
+
+def plan_sync(iid):
+    return sync_plan(_read(iid))

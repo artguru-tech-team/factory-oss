@@ -5,11 +5,12 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from factory import board, cli, config, feature, implement, runner  # noqa: E402
+from factory import board, cli, config, feature, implement, runner, store  # noqa: E402
 from factory.store import FactoryError  # noqa: E402
 from tests.test_feature import FakeRunnerState, make_fake_runner  # noqa: E402
 
@@ -346,6 +347,69 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(sum(ln.startswith("gh api repos/o/r/git/refs ") for ln in lines), 1)
         self.assertIn("...Part of #5. Depends on: #<t3>, #<t4>.", lines[6])
         self.assertEqual((self.calls, self.show("i1")), ([], before))
+
+    # ---------- plan-sync ----------
+
+    def phase(self, pid="p"):
+        p = store.find_project(pid)
+        return next((ph for ph in p["phases"] if ph["name"] == "Tickets i1"), None), p
+
+    def set_statuses(self, *statuses):
+        rec = implement._read("i1")
+        for t, s in zip(rec["tickets"], statuses):
+            t["status"] = s
+        feature._write_feature(rec, implement._rel)
+
+    def test_plan_sync_creates_phase_with_total(self):
+        self.decomposed()
+        code, out, err = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out, err), (0, "ok: p phase Tickets i1: 0 merged, 0 in PR, 0 blocked of 8\n", ""))
+        ph, p = self.phase()
+        today = datetime.now(timezone.utc).date()
+        self.assertEqual(ph, {"name": "Tickets i1", "merged": 0, "inPR": 0, "blocked": 0, "total": 8,
+                              "start": today.isoformat(), "due": (today + timedelta(days=2)).isoformat()})
+        self.assertEqual(p["history"][today.isoformat()], [8, 0])
+
+    def test_plan_sync_counts_merged_built_conflict(self):
+        self.decomposed()
+        self.set_statuses("merged", "merged", "merged", "built", "conflict", "waiting", "building")
+        code, out, err = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out, err), (0, "ok: p phase Tickets i1: 3 merged, 1 in PR, 1 blocked of 8\n", ""))
+        ph, _ = self.phase()
+        self.assertEqual((ph["merged"], ph["inPR"], ph["blocked"], ph["total"]), (3, 1, 1, 8))
+        self.set_statuses("merged", "merged", "merged", "merged")  # the built ticket merged
+        self.assertEqual(implement.plan_sync("i1")[1], "ok: p phase Tickets i1: 4 merged, 0 in PR, 1 blocked of 8")
+
+    def test_plan_sync_rejects_non_build_project(self):
+        self.assertEqual(cli_run("project", "add", "lp", "--product", "app", "--kind", "loop", "--name", "L")[0], 0)
+        self.decomposed()
+        rec = implement._read("i1")
+        rec["project"] = "lp"
+        feature._write_feature(rec, implement._rel)
+        code, out, err = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out, err), (1, "", "factory: error: project 'lp' is a loop project, not build\n"))
+
+    def test_plan_sync_twice_changes_nothing(self):
+        self.decomposed()
+        self.set_statuses("merged", "built")
+        self.assertEqual(cli_run("implement", "plan-sync", "i1")[0], 0)
+        _, before = self.phase()
+        self.assertEqual(cli_run("implement", "plan-sync", "i1")[0], 0)
+        _, after = self.phase()
+        self.assertEqual(after, before)
+        self.assertEqual(sum(ph["name"] == "Tickets i1" for ph in after["phases"]), 1)
+
+    def test_plan_sync_before_decompose_then_after_updates_total(self):
+        self.start()
+        code, out, _ = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out), (0, "ok: p phase Tickets i1: 0 merged, 0 in PR, 0 blocked of 0\n"))
+        start = self.phase()[0]["start"]
+        self.assertEqual(cli_run("implement", "decompose-record", "i1", "--file",
+                                 self.write("good.json", decompose()))[0], 0)
+        self.set_statuses("merged", "merged")
+        code, out, err = cli_run("implement", "plan-sync", "i1")
+        self.assertEqual((code, out, err), (0, "ok: p phase Tickets i1: 2 merged, 0 in PR, 0 blocked of 8\n", ""))
+        self.assertEqual(self.phase()[0]["start"], start)
 
 
 if __name__ == "__main__":
