@@ -782,13 +782,12 @@ def _closeout(rec):
 
 def _run_ended(run_id):
     """A status read, not a launch: whether the run will not go on by itself (feature._stopped). A run the runner
-    no longer knows counts as ended."""
+    no longer knows counts as ended. Any other read error counts as still running, as in feature.py, so one
+    flaky read never ends an advance --all pass; the next tick reads again."""
     try:
         return feature._stopped(runner.get().status(run_id))
     except Exception as e:
-        if "unknown run" in str(e):
-            return True
-        raise
+        return "unknown run" in str(e)
 
 
 def _stall(rec, head, what):
@@ -827,6 +826,8 @@ def _review_step(rec):
         rec["ask_id"], rec["ask_sha"] = None, None  # a force-push back to that head needs a new ask
         _event(rec, f"PR #{pr} has a new head {head[:12]}: back to reviewing")
         feature._write_feature(rec, _rel)
+        if rec.get("review_run") and not _run_ended(rec["review_run"]):
+            return f"reviewing PR #{pr} at {head[:12]}: waits for the previous reviewer run to end"
     if rec.get("review_sha"):
         check = rec.get("spec_check") or {}
         clean = feature._review_clean(repo, head, pr_num=pr)
@@ -858,6 +859,7 @@ def _review_step(rec):
         return _note_once(rec, "reviewer not launched:", f"reviewer not launched: {e}")
     rec["review_sha"], rec["review_run"] = head, run_id
     feature._resolve_if_open(rec.get("stall_id"))  # a stall on an older head is over
+    rec["stall_id"], rec["stall_sha"] = None, None
     _event(rec, f"launched reviewer on PR #{pr} at {head[:12]} ({run_id})")
     feature._write_feature(rec, _rel)
     return f"PR #{pr}: launched reviewer at {head[:12]}"
@@ -868,6 +870,7 @@ def _done(rec, head):
     iid, repo, pr = rec["id"], rec["repo"], rec["pr"]
     rec["stage"] = "done"
     feature._resolve_if_open(rec.get("stall_id"))
+    rec["stall_id"], rec["stall_sha"] = None, None
     if rec.get("ask_sha") != head:
         item = store.add_ask_item(
             rec["project"], "action", f"Merge PR #{pr}: implementation {iid} of spec #{rec['spec']}", "Merge PR",

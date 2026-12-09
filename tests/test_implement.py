@@ -573,6 +573,19 @@ class RecordTest(unittest.TestCase):
         cli_run("implement", "advance", "i1")  # a cron rerun, same asks still open
         self.assertEqual(len(self.show("i1")["events"]), n)
 
+    def test_closeout_run_status_read_error_counts_as_running(self):
+        # A locked or unreadable runner store must not end an advance --all pass: the run counts as still going.
+        class Broken:
+            def status(self, run_id):
+                raise OSError("database is locked")
+        with mock.patch.object(implement.runner, "get", return_value=Broken()):
+            self.assertFalse(implement._run_ended("run-1"))
+        class Gone:
+            def status(self, run_id):
+                raise FactoryError("unknown run run-1")
+        with mock.patch.object(implement.runner, "get", return_value=Gone()):
+            self.assertTrue(implement._run_ended("run-1"))
+
     def test_every_launch_goes_through_the_gate(self):
         # A new launch or message path must use _gated_launch or _gated_send, so the send-agent level always applies.
         with open(implement.__file__, encoding="utf-8") as f:
@@ -1047,6 +1060,9 @@ class RecordTest(unittest.TestCase):
         self.done()
         old_ask = self.show("i1")["ask_id"]
         self.head = "b" * 40  # a new push
+        # the reviewer that reached done is still finishing: no second reviewer beside it
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: waits for the previous reviewer run to end")
+        self.runs.statuses[self.show("i1")["review_run"]] = "done"
         self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
         rec = self.show("i1")
         self.assertEqual((rec["stage"], rec["review_sha"], len(self.runs.launched)), ("reviewing", self.head, 3))
@@ -1123,6 +1139,7 @@ class RecordTest(unittest.TestCase):
         self.done()
         a = self.head
         self.head = "b" * 40
+        self.runs.statuses[self.show("i1")["review_run"]] = "done"
         self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
         rec = self.show("i1")
         self.assertEqual((rec["ask_id"], rec["ask_sha"]), (None, None))
