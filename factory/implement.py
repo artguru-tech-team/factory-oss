@@ -826,8 +826,6 @@ def _review_step(rec):
         rec["ask_id"], rec["ask_sha"] = None, None  # a force-push back to that head needs a new ask
         _event(rec, f"PR #{pr} has a new head {head[:12]}: back to reviewing")
         feature._write_feature(rec, _rel)
-        if rec.get("review_run") and not _run_ended(rec["review_run"]):
-            return f"reviewing PR #{pr} at {head[:12]}: waits for the previous reviewer run to end"
     if rec.get("review_sha"):
         check = rec.get("spec_check") or {}
         clean = feature._review_clean(repo, head, pr_num=pr)
@@ -848,6 +846,8 @@ def _review_step(rec):
         if rec.get("review_sha"):
             return status + (f" (stalled: ask {rec['stall_id']})" if rec.get("stall_sha") == head else "")
     # the first review, a blocked launch, a new push after done, or a new head after the reviewer ended
+    if rec.get("review_run") and not _run_ended(rec["review_run"]):  # one reviewer per PR at a time
+        return f"reviewing PR #{pr} at {head[:12]}: waits for the previous reviewer run to end"
     brief = REVIEW_BRIEF.format(id=iid, project=rec["project"], repo=repo, pr=pr, branch=_branch(iid),
                                 spec=rec["spec"], n=len(rec["tickets"]),
                                 work_repo=os.path.join(store.path("work", iid), "repo"))

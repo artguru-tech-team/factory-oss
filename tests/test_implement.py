@@ -1062,6 +1062,9 @@ class RecordTest(unittest.TestCase):
         self.head = "b" * 40  # a new push
         # the reviewer that reached done is still finishing: no second reviewer beside it
         self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: waits for the previous reviewer run to end")
+        # the next tick sees stage reviewing with no review head: it still waits
+        self.assertEqual(self.advance_out(), "reviewing PR #7 at bbbbbbbbbbbb: waits for the previous reviewer run to end")
+        self.assertEqual(len(self.runs.launched), 2)
         self.runs.statuses[self.show("i1")["review_run"]] = "done"
         self.assertEqual(self.advance_out(), "PR #7: launched reviewer at bbbbbbbbbbbb")
         rec = self.show("i1")
