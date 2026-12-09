@@ -2283,10 +2283,7 @@ def _ap_wake_check(every, events):
 
 
 def _ap_max_per_day(v, flag="--max-per-day"):
-    try:
-        n = int(str(v).strip())
-    except ValueError:
-        n = 0
+    n = int(v) if re.fullmatch(r"[0-9]+", str(v)) else 0  # ASCII digits only, like count()
     if not 1 <= n <= autopilot.MAX_PER_DAY_LIMIT:
         raise FactoryError(f"bad {flag} {v!r}: a whole number from 1 to {autopilot.MAX_PER_DAY_LIMIT}")
     return n

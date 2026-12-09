@@ -568,7 +568,7 @@ class AutopilotCliTest(Base):
 
     def test_cap_refuses_an_empty_call(self):
         self.assertIn("give a daily cap n, or --per-project", self.fails("autopilot", "cap"))
-        for bad in ("0", "-3", "abc", "1.5", "1001"):
+        for bad in ("0", "-3", "abc", "1.5", "1001", "1_0", "+5", "\u0661\u0662", " 5"):
             self.assertIn("bad --per-project", self.fails("autopilot", "cap", "--per-project", bad))
         self.assertIn("bad --max-per-day", self.fails("autopilot", "add", "ds", "--thread", "t1", "--goal", "g", "--force", "--max-per-day", "1001"))
 
