@@ -5596,8 +5596,9 @@ class TodayTalk(Base):
             self.mocks[target.rsplit(".", 1)[1]] = p.start()
             self.addCleanup(p.stop)
 
-    def enqueue(self, thread, text, kind="message", label=None):
+    def enqueue(self, thread, text, kind="message", label=None, parts=None):
         self.sent.append((thread, text, kind, label))
+        self.parts = parts
         return {"id": f"m-{len(self.sent)}", "thread": thread, "raw": text, "kind": kind, "state": "queued"}
 
     def hist(self, n, kind="pm-talk", thread="t-pm"):
@@ -5669,6 +5670,58 @@ class TodayTalk(Base):
         store.write("pm.json", st)
         self.assertEqual(pm.reply("fresh")["text"], "fresh")
         self.assertEqual(len(store.read("pm.json", None)["talk"]), 1)
+
+    def test_a_reply_splits_at_the_details_line(self):
+        pm.set_thread("t-pm")
+        mark = relay.DETAILS_MARK
+        pm.reply(f"Short answer.\n{mark}\n1. First\n2. Second", now=datetime(2026, 11, 12, 8, 1, tzinfo=timezone.utc))
+        pm.reply("No marker: shown whole.\nSecond line.", now=datetime(2026, 11, 12, 8, 2, tzinfo=timezone.utc))
+        pm.reply(f"Marker, nothing after it.\n  {mark}  \n", now=datetime(2026, 11, 12, 8, 3, tzinfo=timezone.utc))
+        pm.reply(f"A {mark} inside a line is not a marker", now=datetime(2026, 11, 12, 8, 4, tzinfo=timezone.utc))
+        a, b, c, d = serve.pm_talk_data()[1]["items"]
+        self.assertEqual((a["text"], a["details"]), ("Short answer.", "1. First\n2. Second"))
+        self.assertEqual((b["text"], "details" in b), ("No marker: shown whole.\nSecond line.", False))
+        self.assertEqual((c["text"], "details" in c), ("Marker, nothing after it.", False))
+        self.assertEqual((d["text"], "details" in d), (f"A {mark} inside a line is not a marker", False))
+        self.assertIn(mark, relay.PM_REPLY_HINT)  # the PM is told the marker in every message it gets
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["pm", "reply", "--help"])
+        self.assertIn(mark, out.getvalue())  # `pm reply --help` documents it
+
+    def test_the_morning_ping_carries_plain_parts_and_old_pings_have_none(self):
+        pm.set_thread("t-pm")
+        found = {"findings": [{"group": "unlinked", "key": f"acme-p{i}"} for i in range(2)]}
+        with mock.patch("factory.pm.sweep", return_value=found):
+            pm.ping_agent({"id": "x"}, 1, {"did": [], "held": []}, NOW)
+        (thread, text, kind, label), = self.sent
+        self.assertEqual(self.parts, [{"text": "2 prototypes are not linked to a project",
+                                       "cmd": "factory proto link <id> --project <project>: acme-p0, acme-p1"}])
+        self.assertIn("Chore: link each unlinked prototype", text)  # the PM still gets the whole sentence
+        self.sent.clear()
+        st = pm.state(); st.pop("pingedOn", None); store.write(pm.PM_REL, st)
+        with mock.patch("factory.pm.sweep", return_value={"findings": []}):
+            pm.ping_agent({"id": "x"}, 1, {"did": [], "held": [1]}, NOW)
+        self.assertEqual(self.parts, [])
+        # the page gets `parts` back from the relay entry, and nothing for an old ping
+        self.history = [dict(self.hist(1, kind="pm-ping")[0], parts=[{"text": "t", "cmd": "c"}]), dict(self.hist(2, kind="pm-ping")[1])]
+        a, b = pm.talk_view()["items"]
+        self.assertEqual((a["parts"], "parts" in b), ([{"text": "t", "cmd": "c"}], False))
+
+    def test_a_failed_ping_goes_once_a_later_ping_was_delivered(self):
+        pm.set_thread("t-pm")
+        ping = lambda i, state: dict(self.hist(i + 1, kind="pm-ping")[i], id=f"p{i}", state=state)
+        mine = dict(self.hist(1)[0], id="mine", state="failed", at="2026-11-12T08:00:30Z")
+        ids = lambda: [x["id"] for x in pm.talk_view()["items"]]
+        self.history = [ping(0, "failed"), ping(1, "stale"), mine]
+        self.assertEqual(ids(), ["p0", "mine", "p1"])  # no later delivered ping: they stay, and say not delivered
+        self.history = [ping(0, "failed"), ping(1, "delivered"), ping(2, "undelivered"), mine]
+        self.assertEqual(ids(), ["mine", "p1", "p2"])  # p0 is gone; p2 is newer than the delivered p1, so it stays
+        self.history = [ping(0, "delivered"), ping(1, "failed"), ping(2, "failed"), ping(3, "delivered")]
+        self.assertEqual(ids(), ["p0", "p3"])
+        # the owner's own failed message is never hidden, whatever came after
+        self.history = [mine, ping(1, "delivered")]
+        self.assertEqual(ids(), ["mine", "p1"])
 
     def test_the_ping_skips_a_quiet_day_and_goes_once_per_local_day(self):  # item 4
         pm.set_thread("t-pm")

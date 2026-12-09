@@ -3160,20 +3160,44 @@ def reply(text, now=None):
     return entry
 
 
+def split_details(text):
+    """A reply's (short, details): the text above and below the first line that is only relay.DETAILS_MARK, each stripped.
+    No marker, or nothing on one side of it: (the whole text, None)."""
+    parts = re.split(rf"^[ \t]*{re.escape(relay.DETAILS_MARK)}[ \t]*$", text, maxsplit=1, flags=re.M)
+    short, details = (p.strip() for p in (parts + [""])[:2])
+    return (short, details) if short and details else (short or details, None)
+
+
 def talk_view():
     """What the talk box shows: {set, live, items}. live is False when no thread is set and None when T3 cannot be read
-    (not the same as offline). items: the last TALK_SHOWN of the owner's messages and the PM's replies (`reply`), oldest
-    first, as {id, kind, text, state, at, error}; a reply has kind "pm-reply" and no state. The relay keeps what was sent
-    and its delivery state."""
+    (not the same as offline). items: the last TALK_SHOWN of the owner's messages, the morning pings and the PM's replies
+    (`reply`), oldest first, as {id, kind, text, state, at, error}. A reply has kind "pm-reply", no state, and `details`
+    when it carries relay.DETAILS_MARK (`text` is then only what is above it). A ping carries `parts` [{text, cmd}] when
+    it was sent with them. A failed ping is left out once a later ping was delivered: it can never be retried to any use.
+    The relay keeps what was sent and its delivery state."""
     thread = agent_thread()
     if not thread:
         return {"set": False, "live": False, "items": []}
-    rows = [{"id": it.get("id"), "kind": it["kind"], "text": it.get("raw") or it.get("text") or "", "state": it.get("state"),
-             "at": it.get("at"), "error": it.get("lastError")}
-            for it in relay.thread_history(thread) if it.get("kind") in (TALK_KIND, PING_KIND)]
+    hist = [it for it in relay.thread_history(thread) if it.get("kind") in (TALK_KIND, PING_KIND)]
+    seen = ""  # newest delivered ping so far, walking from the newest
+    rows = []
+    for it in sorted(hist, key=lambda x: x.get("at") or "", reverse=True):
+        ping = it["kind"] == PING_KIND
+        if ping and it.get("state") in ("failed", "stale", "undelivered") and seen > (it.get("at") or ""):
+            continue
+        if ping and it.get("state") == "delivered":
+            seen = max(seen, it.get("at") or "")
+        row = {"id": it.get("id"), "kind": it["kind"], "text": it.get("raw") or it.get("text") or "", "state": it.get("state"),
+               "at": it.get("at"), "error": it.get("lastError")}
+        if it.get("parts"):
+            row["parts"] = it["parts"]
+        rows.append(row)
     talk = state().get("talk")
-    rows += [{"id": f"r-{x['at']}", "kind": "pm-reply", "text": x["text"], "state": None, "at": x["at"], "error": None}
-             for x in (talk if isinstance(talk, list) else []) if isinstance(x, dict) and isinstance(x.get("at"), str) and isinstance(x.get("text"), str)]
+    for x in (talk if isinstance(talk, list) else []):
+        if isinstance(x, dict) and isinstance(x.get("at"), str) and isinstance(x.get("text"), str):
+            short, details = split_details(x["text"])
+            rows.append({"id": f"r-{x['at']}", "kind": "pm-reply", "text": short, "state": None, "at": x["at"], "error": None,
+                         **({"details": details} if details else {})})
     rows.sort(key=lambda x: x["at"] or "")  # stable: a message and a reply in the same second keep the message first
     return {"set": True, "live": relay.is_thread_live(thread), "thread": thread, "items": rows[-TALK_SHOWN:]}
 
@@ -3230,11 +3254,15 @@ def ping_agent(item, gates, acts, now):
                 return
             st["pingedOn"] = today
             store.write(PM_REL, st)
+        # the page shows `parts` in plain words and keeps the command behind a fold
+        n = len(unlinked)
+        parts = [{"text": f"{n} prototype{' is' if n == 1 else 's are'} not linked to a project",
+                  "cmd": f"factory proto link <id> --project <project>: {', '.join(unlinked[:10])}"}] if n else []
         try:
             relay.enqueue_message(thread, f"Morning run done: {_n(gates, 'gate', 'gates')}, {_n(len(acts['did']), 'action', 'actions')}, "
                                           f"{len(acts['held'])} held. Report what you did."
                                   + (f" Chore: link each unlinked prototype with `factory proto link <id> --project <project>`: "
-                                     f"{', '.join(unlinked[:10])}." if unlinked else ""), kind=PING_KIND, label="PM")
+                                     f"{', '.join(unlinked[:10])}." if unlinked else ""), kind=PING_KIND, label="PM", parts=parts)
         except Exception:
             with store.lock():  # a failed send must not use up the day
                 st = state()
