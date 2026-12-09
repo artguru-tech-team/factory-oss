@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from factory import access_jwt, autopilot, config, delegate, relay, serve, store, team
 from tests import datasource_env
 
-TEAM_URL = "https://team.cloudflareaccess.com"
+TEAM_URL = "https://example.cloudflareaccess.com"
 PEOPLE = {
     "olive": {"name": "Olive Reyes", "email": "olive@example.com", "role": "owner"},
     "sam": {"name": "Sam Rivera", "email": "sam@example.com", "projects": {"checkout": "pm"}, "notify": "digest"},

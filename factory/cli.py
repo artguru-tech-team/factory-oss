@@ -3304,7 +3304,7 @@ def inbox_sweep(a):
 
 def inbox_queue(a):
     rows = delegate.queue(a.worker)
-    return rows, "\n".join(f"{r['id']}\t{r['status']}\t{r['project']}\t{r['title']}" + (f"\tnote: {r['note']}" if r["note"] else "")
+    return rows, "\n".join(f"{r['id']}\t{r['status']}\t{r['project']}\t{r['title']}" + (f"\tnote: {r['note']}" if r["note"] else "") + "\toptions: " + ", ".join(f"{k}={v}" for k, v in r["options"])
                            for r in rows) or "the queue is empty"
 
 

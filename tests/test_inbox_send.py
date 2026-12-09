@@ -94,12 +94,16 @@ class SendTest(Base):
 
     def test_only_a_question_an_agent_session_asked_can_be_sent(self):
         box = store.inbox()
-        box["items"] += [item("m1", thread=None, **{"from": "merges"}), item("ap1", kind="applied")]
+        box["items"] += [item("m1", thread=None, **{"from": "merges"}), item("ap1", kind="applied"),
+                         item("r1", thread=None, **{"from": "retro"}), item("lv1", level_key="deploy"),
+                         item("a1", thread=None)]  # an agent that asked outside T3: no thread, still an agent's question
         store.write("inbox.json", box)
-        for iid, word in (("m1", "not asked by an agent session"), ("ap1", "applied"), ("g1", "gate")):
+        for iid, word in (("m1", "filed by the factory itself"), ("r1", "filed by the factory itself"),
+                          ("lv1", "filed by the factory itself"), ("ap1", "applied"), ("g1", "gate")):
             code, body = self.send(iid)
             self.assertEqual((code, word in body.get("error", "")), (400, True), (iid, body))
             self.assertNotIn("delegation", self.inbox_item(iid))
+        self.assertEqual(self.send("a1")[0], 200)
         self.assertEqual(self.send("s2", "olive")[0], 400)  # an owner is not a recipient
         code, _, err = run("inbox", "send", "s2", "--to", "olive")  # and the CLI says the same as the API
         self.assertEqual(code, 1, err)
@@ -190,7 +194,10 @@ class SendTest(Base):
     # ---- the return sweep ----
     def backdate(self, iid, hours):
         box = store.inbox()
-        next(i for i in box["items"] if i["id"] == iid)["delegation"]["sentAt"] = ago(hours)
+        d = next(i for i in box["items"] if i["id"] == iid)["delegation"]
+        d["sentAt"] = ago(hours)
+        if "pickedAt" in d:
+            d["pickedAt"] = ago(hours)
         store.write("inbox.json", box)
 
     def test_sweep_returns_the_late_ones_and_is_idempotent(self):
@@ -218,6 +225,7 @@ class SendTest(Base):
         self.backdate("s2", 30)
         self.backdate("s3", 30)
         self.assertEqual(run("inbox", "pick", "s3")[0], 0)  # picked, then the worker never finished
+        self.backdate("s3", 30)  # 30 h after the pick
         self.assertEqual(self.owner_post("/api/answers", {"s1": {"choice": "a"}})[0], 200)
         code, out, _ = run("inbox", "sweep")
         self.assertEqual((code, out), (0, {"returned": ["s2", "s3"]}))
@@ -269,6 +277,18 @@ class SendTest(Base):
             "choice": "a", "at": "2026-01-02T00:00:00Z", "by": {"id": "rae", "name": "Rae", "sent": True}}}]}
         rows = build.log_rows(box, [{"id": "checkout"}], {"checkout"})
         self.assertEqual([(r["by"], r["who"]) for r in rows if r["text"] == "r1"], [("sent", "Rae")])
+
+    def test_a_late_pick_gets_the_whole_return_time_to_finish(self):
+        self.sent("s1", "fix-lane", "worker")
+        self.backdate("s1", 30)  # sent 30 h ago (past the 24 h), picked just now
+        self.assertEqual(run("inbox", "pick", "s1")[0], 0)
+        self.assertEqual(run("inbox", "sweep")[1], {"returned": []})
+        self.assertEqual(run("inbox", "done", "s1", "--result", "ok", "--choice", "a")[0], 0)
+
+    def test_a_worker_sees_the_option_keys_in_its_queue(self):
+        self.sent("s1", "fix-lane", "worker")
+        code, rows, _ = run("inbox", "queue", "fix-lane")
+        self.assertEqual((code, rows[0].get("options")), (0, [["a", "A"], ["b", "B"]]))
 
     def test_a_too_long_worker_result_leaves_nothing_behind(self):
         self.sent("s1", "fix-lane", "worker")
@@ -383,6 +403,7 @@ class SendTest(Base):
         autopilot._queue("nudge", store.autopilot()["projects"]["fix-lane"], "fix-lane", nudges)
         self.assertIn("s1", nudges[0][1])
         self.assertIn("factory inbox pick", nudges[0][1])
+        self.assertIn("--choice", nudges[0][1])  # done needs it, so the nudge says so
         other = []
         autopilot._queue("nudge", store.autopilot()["projects"]["deps-bot"], "deps-bot", other)
         self.assertNotIn("factory inbox", other[0][1])

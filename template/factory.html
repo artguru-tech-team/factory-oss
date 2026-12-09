@@ -3587,7 +3587,7 @@ function sdRender(){
     list=rows.length?rows.map(ap=>{const paused=dlWorkerPaused(ap),why=!ap.enabled?"autopilot is off for it":DATA.autopilot.paused||DATA.autopilot.pausedAll?"autopilot is paused":!ap.every_hours?"its timer is off":ap.state==="quota"?"out of quota":"";
       return `<label class="opt"><input type="radio" name="sdTo" value="${esc(ap.project)}" ${SD.to===ap.project?"checked":""}><span><span class="mono" style="color:var(--paper)">${esc(ap.project)}</span><br><span class="fog" style="font-size:12px">${esc(ap.goal||"No goal set")}</span></span><span class="sd-meta"><span class="dot ${paused?"d-quota":"d-running"}"></span> ${paused?esc(why||"paused"):`wakes every ${ap.every_hours} h`}</span></label>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">No autopilot workers yet. Add one in Agents > Autopilot.</p>`;
   }else{
-    const people=tmOn()?tmPeople().filter(m=>m.id!==TM.data.me.id):[];
+    const people=tmOn()?tmPeople().filter(m=>m.id!==TM.data.me.id&&m.role!=="owner"):[];
     list=people.length?people.map(m=>{
       const off=sdViewer(m,l.project),r=m.projects?.[l.project],n=Object.keys(m.projects||{}).length;
       const desc=off?"Viewers cannot answer Inbox items":r?`${TM_ROLE[r]} on ${tmProjName(l.project)}`:n?`On ${n} project${n>1?"s":""}`:"Team member";

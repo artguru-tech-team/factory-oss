@@ -330,7 +330,7 @@ class RealCrontabTest(unittest.TestCase):
 
     def test_each_dispatchable_command_is_the_wrapped_cron_command(self):
         rows = [r for r in cron.job_lines(self.TEXT) if r[0] in jobs.MOVABLE]
-        self.assertEqual(len(rows), 23)
+        self.assertEqual(len(rows), 24)
         for job, _, command in rows:
             self.assertTrue(command.startswith(f"/usr/bin/python3 $HOME/factory-live/bin/factory job run {job} "))
             self.assertNotIn("%", command)  # cron reads % as a line break; sh would not
