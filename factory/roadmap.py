@@ -765,14 +765,9 @@ def sync(product=None):
                             it["rank"] = 999
 
                     link_project(it, projects)
-                    if it.get("note") or it.get("project") or it.get("files"):
-                        rec = cur_data.setdefault("local", {}).setdefault(iid, {})
-                        if it.get("files"):
-                            rec["files"] = it["files"]
-                        if it.get("note"):
-                            rec["note"] = it["note"]
-                        if it.get("project"):
-                            rec["project"] = it["project"]
+                    for k in ("files", "note", "project"):
+                        if it.get(k):
+                            cur_data.setdefault("local", {}).setdefault(iid, {})[k] = it[k]
 
                     merged_p_items.append(it)
 

@@ -2796,6 +2796,7 @@ const attIco=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" str
 const ATT_CLIP="M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1 0 01-1.5-1.4l4.6-4.6";
 const attSize=b=>b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
 let attId=0,attPaste=0;
+const attName=(x,pasted)=>pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name;
 /* ---------- videos and images next to a text field: an inbox answer, a roadmap note, a prototype comment ---------- */
 // A field's key is "ib:<item>", "rm:<row>" or "pr:<prototype>:<version>". vbLists holds a list only once the owner
 // changes the field's files; until then the box shows what is saved
@@ -2860,7 +2861,7 @@ function vbDraw(k){
 function vbAdd(k,files,pasted){
  const L=vbList(k);L.msgs=[];L.gone=null;
  for(const x of files){
-  const name=pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name;
+  const name=attName(x,pasted);
   const no=!VB_EXT.test(name)?`${name} is not a video or an image. Attach MP4, MOV, WebM, PNG, JPG, GIF or WebP files.`:x.size>ATT_MB*1e6?`${name} is ${attSize(x.size)}, over ${ATT_MB} MB. Trim it, or paste a link to it in the text instead.`:!x.size?`${name} is empty.`:L.length>=ATT_MAX?`${name} was not added. Up to ${ATT_MAX} files per message.`:"";
   if(no){L.msgs.push(no);continue}
   const f={id:"n"+(++attId),name,type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0};
@@ -2891,7 +2892,7 @@ document.addEventListener("click",e=>{
   else if(x.matches("[data-vretry]"))attUp(L,f);
   else{L.splice(i,1);L.msgs=[];if(f.state==="ok")L.gone={item:{...f,open:false},idx:i};else{f.gone=true;L.gone=null}}
  }
- if((x.matches("[data-vdel]")||x.matches("[data-vundo]"))&&x.closest("[data-form]"))dirty=true;
+ if(x.matches("[data-vdel],[data-vundo]")&&x.closest("[data-form]"))dirty=true;
  vbDraw(k);tick();
 },true);
 const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
@@ -9674,6 +9675,7 @@ function roadDrawer(id){
   const pObj = i.project ? proj(i.project) : null;
   const j = (pObj?.updates || []).map(u => [u[0].slice(0,10), u[3]]);
   const vk="rm:"+id;
+  const noteField=`<textarea id="f-n" ${ro?"disabled":""} placeholder="e.g. What changes for users, and what proves it is done.">${esc(i.note||"")}</textarea>`;
   vbForget(vk);  // a drawer closed without Save keeps nothing
 
   layer(`<div class="scrim" data-close></div><aside class="drawer rm-drawer" role="dialog" aria-label="${esc(i.title)}">
@@ -9685,7 +9687,7 @@ function roadDrawer(id){
      <div class="fld"><label for="f-l">Lane</label><select id="f-l" ${ro?"disabled":""}>${["now","next","later","icebox","done"].map(l=>`<option value="${esc(l)}" ${i.lane===l?"selected":""}>${roadLaneName(l)}</option>`).join("")}</select></div>
      <div class="fld"><label for="f-d">Target date</label><input id="f-d" type="date" value="${esc(i.due||"")}" ${ro?"disabled":""}></div>
     </div>
-    <div class="fld"><label for="f-n">Why it matters / what done means (agents read this)</label>${(field=>ro||!vbOwner()?field+(i.files?.length?vbGallery(i.files):""):vbZone(vk,field))(`<textarea id="f-n" ${ro?"disabled":""} placeholder="e.g. What changes for users, and what proves it is done.">${esc(i.note||"")}</textarea>`)}</div>
+    <div class="fld"><label for="f-n">Why it matters / what done means (agents read this)</label>${ro||!vbOwner()?noteField+(i.files?.length?vbGallery(i.files):""):vbZone(vk,noteField)}</div>
     <dl class="kv">
      ${i.sourceStatus?`<dt>Notion status</dt><dd>${esc(i.sourceStatus)} <span class="ash" style="font-size:12px">(agents move it)</span></dd>`:""}
      <dt>Progress</dt><dd>${i.prog&&i.prog[1]?`<span class="mono">${i.prog[0]}/${i.prog[1]}</span> units`:'<span class="ash">no build plan yet</span>'}</dd>
@@ -13666,7 +13668,7 @@ function attAdd(box,files,pasted){
   if(x.size>ATT_MB*1e6){no.push(`${x.name} is over ${ATT_MB} MB. Paste a link to it instead.`);continue}
   if(!x.size){no.push(`${x.name} is empty.`);continue}
   if(L.length>=ATT_MAX){no.push(`${ATT_MAX} files and links at most.`);break}
-  const f={id:++attId,name:pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name,type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0,at:L.at};
+  const f={id:++attId,name:attName(x,pasted),type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0,at:L.at};
   L.push(f);attUp(L,f);
  }
  attErr(box,no.join(" "));attDraw(L);attShow(box);
@@ -13737,7 +13739,7 @@ document.addEventListener("paste",e=>{
  const files=f.length&&!(t.trim()&&c.types.includes("text/html"));
  if(!b){
   const z=files&&(e.target.closest?.("[data-vzone]")||!field&&vbOnly());
-  if(z&&z.querySelector(".vb")&&vbOwner()){e.preventDefault();vbAdd(z.dataset.vzone,f,true)}
+  if(vbTakes(z)){e.preventDefault();vbAdd(z.dataset.vzone,f,true)}
   return;
  }
  if(files){e.preventDefault();attAdd(b,f,true);return}
@@ -13748,7 +13750,8 @@ document.addEventListener("paste",e=>{
 });
 let attDragT=0;
 const attDragEnd=()=>document.querySelectorAll(".qa-drag,.vb-drag").forEach(d=>d.classList.remove("qa-drag","vb-drag"));
-const vbOver=e=>{const z=e.target.closest?.("[data-vzone]");return z&&vbOwner()&&z.querySelector(".vb")?z:null};
+const vbTakes=z=>z&&vbOwner()&&z.querySelector(".vb")?z:null;
+const vbOver=e=>vbTakes(e.target.closest?.("[data-vzone]"));
 const attCarries=e=>{const T=e.dataTransfer?.types||[];return T.includes("Files")||T.includes("text/uri-list")&&Boolean(attOpen())};
 document.addEventListener("dragover",e=>{
  if(!attCarries(e))return;e.preventDefault();const b=attOpen(),z=!b&&vbOver(e);e.dataTransfer.dropEffect=b||z?"copy":"none";
