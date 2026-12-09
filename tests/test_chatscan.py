@@ -271,6 +271,17 @@ class ChatscanTest(ChatscanBase):
         self.assertEqual(code, 0, err)
         self.assertIn("filed a2", out)
 
+    def test_snoozing_a_question_does_not_file_a_copy_of_it(self):
+        self.add_thread("sess-1", title="acme-ds/migration")
+        self.add_run("sess-1", status="completed")
+        self.add_message("sess-1", role="assistant", text="Which option do you prefer?")  # 13:49
+        store.add_ask_item("ds", "action", "Which option", "Action for you", "Some context",
+                           [["a", "Option A"], ["b", "Option B"]], "a", "", "agent", "sess-1",
+                           extra={"snooze": {"until": "2026-11-30T08:00:00Z", "at": "2026-10-27T13:55:00Z"}})
+        code, out, err = run_cli("chatscan")
+        self.assertEqual((code, out.strip()), (0, ""), err)
+        self.assertEqual(len(store.inbox()["items"]), 1)
+
     def test_thread_with_open_item_not_filed(self):
         self.add_thread("sess-1", title="acme-ds/migration")
         self.add_run("sess-1", status="completed")

@@ -12528,10 +12528,10 @@ document.addEventListener("keydown",e=>{
   if($("#costDrawer")?.open&&!/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)){if(e.key==="ArrowRight"){e.preventDefault();stepCostDrawer(1);return}if(e.key==="ArrowLeft"){e.preventDefault();stepCostDrawer(-1);return}}
   if((route.view!=="project"&&!(route.view==="sprint"&&route.id))||/TEXTAREA|INPUT/.test(document.activeElement.tagName))return;if(e.key==="ArrowRight")step(1);if(e.key==="ArrowLeft")step(-1)});
 // ---- snooze actions ----
-const SNZ_KEPT=["textarea",".form-foot .primary",".msg"];  // the typed answer, and the nodes a save in flight writes to
-function snzRender(){  // a redraw that keeps those (with caret and focus) and redraws the rest of an answer form
+const SNZ_KEPT=["textarea",".form-foot .primary",".msg"];  // the typed answer, then the nodes a save in flight writes to
+function snzRender(){  // a redraw that keeps the typed answer (with caret and focus), and those nodes only while it is saving
   const act=document.activeElement;
-  const keep=dirty?[...document.querySelectorAll("form[data-form]")].map(f=>[f.closest("#drawer")?"#drawer ":"#main ",f.dataset.form,SNZ_KEPT.map(q=>f.querySelector(q)),f.querySelector("input[name=c]:checked")?.value]):[];
+  const keep=dirty?[...document.querySelectorAll("form[data-form]")].map(f=>[f.closest("#drawer")?"#drawer ":"#main ",f.dataset.form,SNZ_KEPT.slice(0,f.querySelector(".form-foot .primary")?.textContent==="Saving…"?3:1).map(q=>f.querySelector(q)),f.querySelector("input[name=c]:checked")?.value]):[];
   render();
   for(const [root,id,nodes,c] of keep){const f=document.querySelector(root+`form[data-form="${id}"]`);if(!f)continue;nodes.forEach((n,i)=>n&&f.querySelector(SNZ_KEPT[i])?.replaceWith(n));for(const r of f.querySelectorAll("input[name=c]"))r.checked=r.value===c}
   if(act?.tagName==="TEXTAREA"&&document.contains(act))act.focus();

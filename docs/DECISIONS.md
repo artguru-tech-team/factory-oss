@@ -131,6 +131,6 @@ The owner validated version 2 of the prototype.
 
 Chosen while building, not part of the validation:
 - The growth memo, the merge batch and the retro have no snooze either, for the memo's reason.
-- A session whose only open question sleeps can still file a new one from chat.
+- A session whose only open question sleeps can still file a new one from chat, from a message written after the snooze.
 - Only an owner snoozes.
 - Agents of a project with a sleeping question remain held, since nobody answered it.

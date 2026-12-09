@@ -118,11 +118,20 @@ check("focus kept over a poll", await page.evaluate(() => document.activeElement
 const kept = await page.evaluate(id => {
   const form = () => document.querySelector(`#main form[data-form="${id}"]`);
   const btn = form().querySelector(".primary");
+  btn.textContent = "Saving\u2026";
   form().querySelector(".msg").textContent = "a save is running";
   snzRedraw();
-  return btn === form().querySelector(".primary") && form().querySelector(".msg").textContent === "a save is running";
+  const held = btn === form().querySelector(".primary") && form().querySelector(".msg").textContent === "a save is running";
+  btn.textContent = "Save answer";
+  signedOut = true;
+  snzRedraw();
+  const told = form().querySelector(".msg").textContent.includes("Signed out");
+  signedOut = false;
+  snzRedraw();
+  return [held, told];
 }, ids.soon);
-check("a save in flight keeps its button and message", kept);
+check("a save in flight keeps its button and message", kept[0]);
+check("signed out is said in the redrawn form", kept[1]);
 await row(ids.soon).locator("[data-lever]").click();
 
 // its time comes while the page is open: it moves back by itself
