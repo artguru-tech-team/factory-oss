@@ -1,6 +1,6 @@
 # factory dashboard, run from ~/factory-live (a clone detached at origin/main, never edited by hand).
 # Install: see README "Running live" (factory cron sync, run by every Factory release). A line starting
-# with # is not installed (the support and dispatch lines wait for the owner's go).
+# with # is not installed (the support, dispatch and implement lines wait for the owner's go).
 # Every installed line is wrapped with `factory job run <id> --every N [--grace M] --` so each run
 # records its start, end and exit code in the factory state (jobs.json); the supervisor raises a finding
 # when a job misses its window (no end for every + grace minutes) or fails 3 times in a row. @reboot jobs
@@ -20,6 +20,7 @@
 0 6 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run fixlane-triage --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory fixlane triage >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-triage
 0 7 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run fixlane-run --every 1440 --grace 60 -- sh -c '{ /usr/bin/python3 $HOME/factory-live/bin/factory fixlane run && /usr/bin/python3 $HOME/factory-live/bin/factory fixlane collect; }' >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-run
 */15 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run fixlane-collect --every 15 -- /usr/bin/python3 $HOME/factory-live/bin/factory fixlane collect >> $HOME/.factory/fixlane.log 2>&1 # factory-fixlane-collect
+#off */10 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run implement --every 10 -- /usr/bin/python3 $HOME/factory-live/bin/factory implement advance --all >> $HOME/.factory/implement.log 2>&1 # factory-implement
 0 18 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run digest --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory digest run >> $HOME/.factory/digest.log 2>&1 # factory-digest
 30 18 * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run suggest-digest --every 1440 --grace 60 -- /usr/bin/python3 $HOME/factory-live/bin/factory suggestions digest >> $HOME/.factory/suggest-digest.log 2>&1 # factory-suggest-digest
 */5 * * * * /usr/bin/python3 $HOME/factory-live/bin/factory job run relay --every 5 -- /usr/bin/python3 $HOME/factory-live/bin/factory relay retry >> $HOME/.factory/relay.log 2>&1 # factory-relay
