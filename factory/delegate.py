@@ -1,0 +1,381 @@
+"""Send an open inbox item to a teammate or an autopilot worker, and bring it back.
+
+An open item in inbox.json may carry, all additive (an item without them behaves as before):
+  delegation  {to: {type: "person"|"worker", id}, by, note, sentAt, timeoutH, status, nudgedAt?, result?, resultUrl?, doneAt?}
+              status: person "waiting" | worker "queued" | "picked"; at the end "answered" or (worker) "done"
+  returned    {why: "noanswer"|"handback"|"worker", note, at, who: {type, id}, sentAt, timeoutH}: set when it comes back
+  notes       [{by, at, text}]   the note sent with it and the one handed back with it
+  history     [{at, by, text, tone?}]   one line per step; tone is "hi", "warn" or "good"
+Nothing is copied: the delegation points at the same item, so its id, context, links, notes and history travel with it.
+
+Only the owner sends, nudges, changes the timeout and takes back. The holder answers (serve.save_answers, through
+team.answer_refusal) or hands back. `sweep` is the only thing that returns an item on a timeout; the page never does.
+A worker moves its items with `factory inbox pick|done|return`.
+"""
+from datetime import datetime, timedelta, timezone
+
+from . import config, store, team
+from .store import FactoryError
+
+TIMEOUTS = (24, 48, 72, 168)
+DEFAULT_TIMEOUT = 24
+MAX_NOTE = 4000
+VIEW_KEYS = ("delegation", "returned", "history", "notes")
+
+
+class Refused(FactoryError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def _now(now):
+    return now or datetime.now(timezone.utc)
+
+
+def _ts(s):
+    t = datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _actor(who):
+    return who.id or "owner"
+
+
+def _hours(h):
+    return f"{h} h"
+
+
+def view(item):
+    """The delegation fields of an item, for the page and API answers (only those present)."""
+    return {k: item[k] for k in VIEW_KEYS if item.get(k)}
+
+
+def _line(item, by, text, now, tone=""):
+    item.setdefault("history", []).append({"at": store.iso(now), "by": by, "text": text, **({"tone": tone} if tone else {})})
+
+
+def _note(item, by, text, now):
+    item.setdefault("notes", []).append({"by": by, "at": store.iso(now), "text": text})
+
+
+def _people():
+    return team.parse(config.get("team"))[0] or []
+
+
+def person_name(pid):
+    return next((p["name"] for p in _people() if p["id"] == pid), pid)
+
+
+def _name(to):
+    return f"worker {to['id']}" if to["type"] == "worker" else person_name(to["id"])
+
+
+def _find(box, item_id):
+    it = next((x for x in box.get("items", []) if isinstance(x, dict) and x.get("id") == item_id), None)
+    if not it:
+        raise Refused(404, f"no open inbox item {item_id!r}")
+    return it
+
+
+def _owner_only(who):
+    if not who.owner:
+        raise Refused(403, "only the owner can do this")
+
+
+def _text(value, what, required=False):
+    if value is None:
+        value = ""
+    if not isinstance(value, str) or len(value) > MAX_NOTE:
+        raise Refused(400, f"{what} must be text under {MAX_NOTE} characters")
+    value = value.strip()
+    if required and not value:
+        raise Refused(400, f"{what} is required")
+    return value
+
+
+def _timeout(value):
+    if type(value) is not int or value not in TIMEOUTS:
+        raise Refused(400, f"timeoutH must be one of {', '.join(map(str, TIMEOUTS))}")
+    return value
+
+
+def can_receive(person, project):
+    """Why a team person cannot be sent an item of this project (a viewer cannot answer), or None."""
+    roles = person["projects"]
+    if roles.get(project) == "viewer" or (roles and all(r == "viewer" for r in roles.values())):
+        return f"{person['name']} is a viewer and cannot answer Inbox items"
+    return None
+
+
+def worker_warning(worker):
+    """A line when the worker will not wake soon (autopilot paused, its timer off, its session out of quota), or None."""
+    cfg = store.autopilot()
+    entry = cfg["projects"][worker]
+    if cfg.get("paused") or entry.get("enabled") is False or not entry.get("every_hours"):
+        return f"{worker} is paused: the item waits in its queue until it wakes"
+    try:
+        from . import autopilot  # late: autopilot reads the inbox
+        row = autopilot.agent_rows(store.products(), store.projects()).get(entry.get("thread")) or {}
+        if row.get("state") == "quota":
+            return f"{worker} is out of quota: the item waits in its queue until it wakes"
+    except Exception:  # T3 cannot be read: no warning is better than a failed send
+        pass
+    return None
+
+
+# ---------- the owner ----------
+
+def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
+    """Send an open item to a person or a worker. Returns (item, warning)."""
+    _owner_only(who)
+    now = _now(now)
+    if not isinstance(to, dict) or to.get("type") not in ("person", "worker") or not isinstance(to.get("id"), str):
+        raise Refused(400, "to must be {type: person|worker, id}")
+    to = {"type": to["type"], "id": to["id"]}
+    note, timeout_h = _text(note, "note"), _timeout(timeout_h)
+    with store.lock():
+        box = store.inbox()
+        it = _find(box, item_id)
+        if it.get("kind") == "urgent":
+            raise Refused(400, f"{item_id} is a gate (money, production, merge or customer email): it stays with the owner")
+        if item_id in store.read("answers.json", {}):
+            raise Refused(409, f"{item_id} is already answered")
+        if (d := team.active_delegation(it)):
+            raise Refused(409, f"{item_id} was already sent to {_name(d['to'])}: take it back first")
+        warning = None
+        if to["type"] == "person":
+            person = next((p for p in _people() if p["id"] == to["id"]), None)
+            if not person:
+                raise Refused(400, f"no person {to['id']!r} on the team")
+            if to["id"] == who.id:
+                raise Refused(400, "send it to someone else: it is already yours")
+            if why := can_receive(person, it.get("project")):
+                raise Refused(400, why)
+        else:
+            if to["id"] not in store.autopilot()["projects"]:
+                raise Refused(400, f"no worker {to['id']!r}: workers are the autopilot projects")
+            warning = worker_warning(to["id"])
+        it["delegation"] = {"to": to, "by": _actor(who), "note": note, "sentAt": store.iso(now), "timeoutH": timeout_h,
+                            "status": "queued" if to["type"] == "worker" else "waiting"}
+        it.pop("returned", None)
+        if note:
+            _note(it, _actor(who), note, now)
+        _line(it, _actor(who), f"sent it to {_name(to)} (returns after {_hours(timeout_h)})", now, "hi")
+        store.write("inbox.json", box)
+        return it, warning
+
+
+def nudge(who, item_id, now=None):
+    _owner_only(who)
+    now = _now(now)
+    with store.lock():
+        box = store.inbox()
+        it = _find(box, item_id)
+        d = team.active_delegation(it)
+        if not d:
+            raise Refused(409, f"{item_id} is not sent to anyone")
+        if d["to"]["type"] != "person":
+            raise Refused(400, "a worker reads its queue on its own wake: there is nobody to nudge")
+        d["nudgedAt"] = store.iso(now)
+        _line(it, _actor(who), f"nudged {_name(d['to'])}", now)
+        store.write("inbox.json", box)
+        return it
+
+
+def set_timeout(who, item_id, timeout_h, now=None):
+    _owner_only(who)
+    now, timeout_h = _now(now), _timeout(timeout_h)
+    with store.lock():
+        box = store.inbox()
+        it = _find(box, item_id)
+        d = team.active_delegation(it)
+        if not d:
+            raise Refused(409, f"{item_id} is not sent to anyone")
+        d["timeoutH"] = timeout_h
+        _line(it, _actor(who), f"changed the return time to {_hours(timeout_h)}", now)
+        store.write("inbox.json", box)
+        return it
+
+
+def take_back(who, item_id, now=None):
+    _owner_only(who)
+    now = _now(now)
+    with store.lock():
+        box = store.inbox()
+        it = _find(box, item_id)
+        d = team.active_delegation(it)
+        if not d:
+            raise Refused(409, f"{item_id} is not sent to anyone")
+        del it["delegation"]
+        _line(it, _actor(who), f"took it back from {_name(d['to'])}", now)
+        store.write("inbox.json", box)
+        return it
+
+
+# ---------- the holder ----------
+
+def _returned(it, why, note, to, d, now):
+    it["returned"] = {"why": why, "note": note, "at": store.iso(now), "who": to, "sentAt": d["sentAt"], "timeoutH": d["timeoutH"]}
+    del it["delegation"]
+
+
+def hand_back(who, item_id, note, now=None):
+    """The person an item was sent to gives it back to the owner, with the reason."""
+    now = _now(now)
+    note = _text(note, "the note", required=True)
+    with store.lock():
+        box = store.inbox()
+        it = _find(box, item_id)
+        d = team.active_delegation(it)
+        if not d or d["to"]["type"] != "person" or not who.id or d["to"]["id"] != who.id:
+            raise Refused(403, f"{item_id} was not sent to you")
+        _returned(it, "handback", note, d["to"], d, now)
+        _note(it, who.id, note, now)
+        _line(it, who.id, "handed it back", now, "warn")
+        store.write("inbox.json", box)
+        return it
+
+
+def on_answer(it, who, label, now):
+    """Called by serve.save_answers (under the lock, which writes the box) for an item that was ever sent."""
+    if (d := team.active_delegation(it)):
+        d["status"] = "done" if who.worker else "answered"
+        if who.worker:
+            d["doneAt"] = store.iso(now)
+    _line(it, _actor(who), f"answered: {label}", now, "good")
+
+
+# ---------- the return sweep ----------
+
+def sweep(now=None):
+    """Return every item that stayed with its person (or in its worker's queue) past sentAt + timeoutH. Idempotent:
+    a returned item has no delegation any more. Returns the ids returned."""
+    now = _now(now)
+    out = []
+    with store.lock():
+        box = store.inbox()
+        answered = store.read("answers.json", {})
+        for it in box.get("items", []):
+            d = team.active_delegation(it) if isinstance(it, dict) else None
+            if not d or d["status"] == "picked" or it.get("id") in answered:
+                continue  # a worker that picked it up is working on it
+            if _ts(d["sentAt"]) + timedelta(hours=d["timeoutH"]) > now:
+                continue
+            who = _name(d["to"])
+            verb = "pick it up" if d["to"]["type"] == "worker" else "answer"
+            note = f"{who} did not {verb} in {_hours(d['timeoutH'])}"
+            _returned(it, "noanswer", note, d["to"], d, now)
+            _line(it, "", f"returned to the owner: {note}", now, "warn")
+            out.append(it["id"])
+        if out:
+            store.write("inbox.json", box)
+    return out
+
+
+# ---------- workers ----------
+
+def _worker(worker):
+    if worker not in store.autopilot()["projects"]:
+        raise Refused(404, f"no worker {worker!r}: workers are the autopilot projects")
+
+
+def queue(worker):
+    """A worker's open items, oldest first: [{id, project, title, status, sentAt, note}]."""
+    _worker(worker)
+    rows = [{"id": it["id"], "project": it.get("project"), "title": it.get("title"), "status": d["status"],
+             "sentAt": d["sentAt"], "note": d.get("note", "")}
+            for it in store.inbox().get("items", []) if isinstance(it, dict)
+            for d in [team.active_delegation(it)] if d and d["to"] == {"type": "worker", "id": worker}]
+    return sorted(rows, key=lambda r: r["sentAt"])
+
+
+def queue_line(worker):
+    """What an autopilot nudge tells a worker about its queue, or ""."""
+    try:
+        rows = queue(worker)
+    except FactoryError:
+        return ""
+    if not rows:
+        return ""
+    listed = ", ".join(f"{r['id']} ({' '.join(str(r['title']).split())[:80]}, {r['status']})" for r in rows[:5])
+    more = f" +{len(rows) - 5} more" if len(rows) > 5 else ""
+    return (f" Inbox items the owner sent to you: {listed}{more}. List them with `factory inbox queue {worker}`, take one with "
+            f"`factory inbox pick <id>`, finish it with `factory inbox done <id> --result \"...\" [--pr URL]`, or give it back "
+            "with `factory inbox return <id> --note \"why a human is needed\"`. Money, production, merges and customer emails always go back.")
+
+
+def _mine(box, item_id, worker, states):
+    it = _find(box, item_id)
+    d = team.active_delegation(it)
+    if not d or d["to"]["type"] != "worker" or (worker and d["to"]["id"] != worker) or d["status"] not in states:
+        raise Refused(409, f"{item_id} is not in {worker or 'a worker'}'s queue ({'/'.join(states)})")
+    return it, d
+
+
+def pick(item_id, worker=None, now=None):
+    now = _now(now)
+    with store.lock():
+        box = store.inbox()
+        it, d = _mine(box, item_id, worker, ("queued",))
+        d["status"] = "picked"
+        _line(it, d["to"]["id"], "picked it up", now)
+        store.write("inbox.json", box)
+        return it
+
+
+def worker_return(item_id, note, worker=None, now=None):
+    """The worker needs a human: the item goes back to the owner's Waiting list with the reason."""
+    now = _now(now)
+    note = _text(note, "the note", required=True)
+    with store.lock():
+        box = store.inbox()
+        it, d = _mine(box, item_id, worker, ("queued", "picked"))
+        _returned(it, "worker", note, d["to"], d, now)
+        _line(it, d["to"]["id"], f"needs a human and gave it back: {note}", now, "warn")
+        store.write("inbox.json", box)
+        return it
+
+
+def done(item_id, result, pr_url="", worker=None, choice=None, now=None):
+    """The worker finished: its result is saved as the answer (the option it chose, the recommended one by default) and
+    goes to the asking agent like any answer. Returns serve.save_answers' (status, body)."""
+    from . import serve  # late: serve imports this module
+    result, pr_url = _text(result, "the result", required=True), _text(pr_url, "the PR link")
+    with store.lock():
+        box = store.inbox()
+        it, d = _mine(box, item_id, worker, ("queued", "picked"))
+        options = [o[0] for o in it.get("options", [])]
+        choice = choice or (it.get("reco") if it.get("reco") in options else options[0])
+        if choice not in options:
+            raise Refused(400, f"choice must be one of {', '.join(options)}")
+        d["result"] = result
+        if pr_url:
+            d["resultUrl"] = pr_url
+        store.write("inbox.json", box)
+        who = team.Who(id=d["to"]["id"], name=d["to"]["id"], worker=True)
+    note = result + (f" {pr_url}" if pr_url else "")
+    return serve.save_answers({item_id: {"choice": choice, "note": note}}, who)
+
+
+# ---------- the API ----------
+
+def api(action, who, patch, now=None):
+    """(status, body) for POST /api/inbox/<action>: send, nudge, timeout, takeback, handback."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("item"), str):
+        return 400, {"error": "expected {item, ...}"}
+    iid, warning = patch["item"], None
+    try:
+        if action == "send":
+            it, warning = send(who, iid, patch.get("to"), patch.get("note", ""), patch.get("timeoutH", DEFAULT_TIMEOUT), now)
+        elif action == "nudge":
+            it = nudge(who, iid, now)
+        elif action == "timeout":
+            it = set_timeout(who, iid, patch.get("timeoutH"), now)
+        elif action == "takeback":
+            it = take_back(who, iid, now)
+        else:
+            it = hand_back(who, iid, patch.get("note"), now)
+    except Refused as e:
+        return e.status, {"error": str(e)}
+    return 200, {"id": iid, "state": view(it), **({"warning": warning} if warning else {})}

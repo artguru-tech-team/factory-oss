@@ -11,7 +11,7 @@ import unicodedata
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import feature, levels, relay, runner, sources, store, t3
+from . import delegate, feature, levels, relay, runner, sources, store, t3
 
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
@@ -719,7 +719,7 @@ def _queue(action, entry, pid, nudges, forced=False, asks=None):
         rev_name = effort.reviewer_name(pid)
         held = pending(entry)
         text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
-        text = hold + text + _asks_line(asks, pid)
+        text = hold + text + _asks_line(asks, pid) + delegate.queue_line(pid)
         for h in held:
             h["nudge"] = text  # kept until settle() sees how the nudge ended
         nudges.append((entry["thread"], text, forced, pid))

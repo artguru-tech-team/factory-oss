@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import assign, autopilot, board, budget, config, delegate, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -848,6 +848,7 @@ def collect(now=None):
         tid = it.get("thread")
         lv["target"] = (t3_hcs.get(tid) if tid else None) or "no session"
         lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
+        lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
         levers.append(lv)
     open_ids = {lv["id"] for lv in levers}
     answers = {k: v for k, v in store.read("answers.json", {}).items() if k in open_ids}

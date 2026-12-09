@@ -89,6 +89,27 @@
 | `fit` (`fit.json`) | `~/.factory/fit.json`: `{"lastRun": "<iso>" \| null, "pairs": [{"id", "product", "a", "b", "files", "why", "source"?: "plan" \| "both", "reason"?, "at"?, "asked"?}], "planPairs": {"<pair id>": {"id", "product", "a", "b", "files": [], "why", "source": "plan", "at"}}, "dismissed": ["<pair id>"], "dismissedPairs": {"<pair id>": {...}}, "asked": {"<pair id>": "<inbox id>"}}`. Written by `factory pm fit`, `fit-add`, `fit-dismiss`, `fit-restore`, and `fit-ask` under `store.lock()`. `DATA.fit` passes `{lastRun, pairs, dismissed, asked}` to the Projects > Sprint > Fit check page (or `{lastRun: null, pairs: [], dismissed: [], asked: {}, error}` on a corrupt file). |
 | `levels` | `~/.factory/config.json` `levels`: `{global: {<action>: <level>}, products: {<product>: {<action>: <level>}}, projects: {<project>: {<action>: <level>}}, migrated: bool}` (until it is stored, `pm.json` `auto.off` is folded in once). `DATA.levels` delivers `{groups, actions, global, overrides: {products, projects}, resolved: {global, products, projects}, error}` (owner page only, excluded from `office-public.json`). |
 
+## Handing an inbox item on to a teammate or a worker (state, and `DATA.levers`)
+
+An open item in `inbox.json` may carry four more fields, all additive (an item without them behaves as before; no migration):
+
+- `delegation`: `{to: {type: "person"|"worker", id}, by, note, sentAt, timeoutH, status, nudgedAt?, result?, resultUrl?, doneAt?}`. `by` is the sender's person id, or `"owner"` for this machine. `timeoutH` is 24, 48, 72 or 168 (default 24). `status` is `waiting` (a person), `queued` or `picked` (a worker), then `answered`, or `done` for a worker. A person is a `team.people` id who is not a viewer on the item's project; a worker is an autopilot project id. Only `waiting`, `queued` and `picked` count as sent (`team.active_delegation`).
+- `returned`: `{why: "noanswer"|"handback"|"worker", note, at, who: {type, id}, sentAt, timeoutH}`, set when the item comes back (the delegation is removed). The page sorts these first in Waiting. A new send removes it.
+- `notes`: `[{by, at, text}]`, the note sent with the item and the one handed back with it.
+- `history`: `[{at, by, text, tone?}]`, one line for each step (sent, nudged, timeout changed, taken back, handed back, returned, answered); `by` is a person id, `owner`, a worker id, or `""` for the system; `tone` is `hi`, `warn` or `good`.
+
+Nothing is copied: the delegation points at the same item, so its id, context, links, notes and history travel with it. `build.py` puts `delegation`, `returned`, `notes` and `history` on a lever only when the item has them, and `GET /api/inbox/open` adds `state: {"<id>": {delegation, returned, notes, history}}` for the open items that have any, so the page follows a send, a nudge or a return without a rebuild.
+
+Routing (`team.waiting_on`, `team.answer_refusal`): while an item is sent to a person, it waits on that person alone (the owner may still answer it; the owner's Waiting list shows it under Delegated). An item in a worker's queue waits on nobody. A gate (`urgent`), a viewer, an unknown person or worker, an item already sent and an answered item cannot be sent.
+
+Routes (every one is in `team.RULES`): `POST /api/inbox/send {item, to: {type, id}, note?, timeoutH?}` answers `{id, state, warning?}` (`warning` when the worker is paused or out of quota; the send still goes), `/api/inbox/nudge {item}`, `/api/inbox/timeout {item, timeoutH}` and `/api/inbox/takeback {item}` are the owner's. `POST /api/inbox/handback {item, note}` (the note is required) and `POST /api/inbox/answer` (the body of `POST /api/answers`) are for the person the item was sent to, checked item by item. A refused call answers 400 (bad request or not allowed for this item), 403, 404 or 409 (already sent, already answered, not sent).
+
+CLI: `factory inbox send <item> --to <person|worker> [--type person|worker] [--note ...] [--timeout-h 24]`, `nudge`, `timeout --hours N`, `takeback`, `sweep`, and for a worker `queue <worker>`, `pick <item>`, `done <item> --result "..." [--pr URL] [--choice KEY]` and `return <item> --note "..."`. A worker's `done` saves its result as the answer (the recommended option unless `--choice` says another), so the asking agent gets it like any answer, and the answer carries `by: {id, name, worker: true}`. The autopilot nudge to a worker names its queued items.
+
+Notification: a person who chose `instant` gets one mail when an item is sent to them and one after each nudge (`notify.py`, state key `<id>@<sentAt>/<nudgedAt>` in `gates`); a person on `digest` finds it in the following digest; one on `inbox` is told nothing. No new channel.
+
+`factory inbox sweep` is the only thing that returns an item on a timeout: for each item whose person has not answered, or whose worker has not picked it up, by `sentAt + timeoutH`, it removes the delegation, sets `returned.why = "noanswer"` with the note "<Name> did not answer in <N> h", and adds the history line. A picked item stays with its worker. It holds the store lock and is idempotent. The page never computes a return.
+
 ## Error sweep (state, not page data)
 
 The sweep writes issues onto the board; it is not rendered directly. Its state lives in `~/.factory/sweep.json` and `~/.factory/secrets/<name>`:

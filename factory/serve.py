@@ -7,6 +7,8 @@ GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest",
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
+POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner sends an item on, or manages one sent (delegate.py)
+POST /api/inbox/handback  {"item", "note"} and /api/inbox/answer (as /api/answers): the person an item was sent to
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
@@ -28,7 +30,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, assign, autopilot, board, budget, build, comms, config, delegate, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -59,6 +61,7 @@ def save_answers(patch, who=team.OWNER):
     now = store.now_iso()
     relay_queue = []
     close_threadless = []
+    touched = False
     try:  # where a note on an item with no thread goes reads T3: before the lock, which every writer waits on
         routes = {it["id"]: relay.threadless_route(it) for it in store.inbox().get("items", [])
                   if isinstance(it, dict) and it.get("id") in patch and not it.get("thread")}
@@ -95,7 +98,10 @@ def save_answers(patch, who=team.OWNER):
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
             if not who.owner:  # no "by" means the owner answered: agents and the decision log read it
-                data[k]["by"] = {"id": who.id, "name": who.name}
+                data[k]["by"] = {"id": who.id, "name": who.name, **({"worker": True} if who.worker else {})}
+            if it.get("delegation") or it.get("history"):  # an item that was sent on keeps a line for the answer
+                delegate.on_answer(it, who, next((o[1] for o in it["options"] if o[0] == v["choice"]), v["choice"]), datetime.now(timezone.utc))
+                touched = True
             if it.get("thread"):
                 relay_queue.append((it, v["choice"], note, now, None, None))
             elif note.strip():
@@ -105,6 +111,8 @@ def save_answers(patch, who=team.OWNER):
             else:
                 close_threadless.append(k)
         store.write("answers.json", data)
+        if touched:
+            store.write("inbox.json", box)
         for cid in close_threadless:
             try:
                 relay.close_threadless_entries(cid, now)
@@ -156,7 +164,11 @@ def open_inbox():
                     closed[k] = {"resolvedAt": resolved_at, "answeredAt": answered_at}
             except Exception:
                 pass
-    return {"open": open_ids, "closed": closed}
+    state = {it["id"]: v for it in box.get("items", []) if isinstance(it, dict) and "id" in it and (v := delegate.view(it))}
+    out = {"open": open_ids, "closed": closed}
+    if state:  # only when something was sent on, so a box that never was keeps its old answer
+        out["state"] = state
+    return out
 def live_agent_rows():
     """The current agents rows that name a T3 thread, by thread id."""
     with closing(t3.connect()) as con:
@@ -2470,6 +2482,12 @@ POST_ROUTES = {
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/growth": lambda h, b: save_growth(b),
+    "/api/inbox/answer": lambda h, b: save_answers(b, h.who),
+    "/api/inbox/handback": lambda h, b: delegate.api("handback", h.who, b),
+    "/api/inbox/nudge": lambda h, b: delegate.api("nudge", h.who, b),
+    "/api/inbox/send": lambda h, b: delegate.api("send", h.who, b),
+    "/api/inbox/takeback": lambda h, b: delegate.api("takeback", h.who, b),
+    "/api/inbox/timeout": lambda h, b: delegate.api("timeout", h.who, b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
     "/api/pm": lambda h, b: save_pm(b),

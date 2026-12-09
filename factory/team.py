@@ -33,6 +33,7 @@ class Who(NamedTuple):
     email: str = ""
     pm: frozenset = frozenset()  # ids of the projects this person manages
     service: bool = False  # an Access service token: a machine, not a person
+    worker: bool = False  # an autopilot worker finishing an item sent to it (delegate.done); never a login
 
 
 OWNER = Who(owner=True)  # this machine, or whoever passes the login while no people are configured
@@ -154,6 +155,7 @@ OWNER_ONLY = "owner"
 PROJECT_ASK = "owner, or a project's PM (then item by item: answer_refusal)"
 PROJECT_TEAM = "owner, or a project's PM (then only that project's reviewers and viewers: save)"
 SELF = "a person on the team, for their own notification choice (an owner: anyone's)"
+HOLDER = "a person on the team, for an item the owner sent them (then item by item: answer_refusal, delegate.hand_back)"
 ALERT = "owner, or the uptime monitor's service token"
 MACHINE = "the pushing machine's own token, checked by the handler"
 MACHINE_ROUTE = "/api/machines/{id}/agents"
@@ -171,6 +173,12 @@ RULES = {
     "/api/effort": OWNER_ONLY,
     "/api/features": OWNER_ONLY,
     "/api/growth": OWNER_ONLY,
+    "/api/inbox/answer": HOLDER,
+    "/api/inbox/handback": HOLDER,
+    "/api/inbox/nudge": OWNER_ONLY,
+    "/api/inbox/send": OWNER_ONLY,
+    "/api/inbox/takeback": OWNER_ONLY,
+    "/api/inbox/timeout": OWNER_ONLY,
     "/api/levels": OWNER_ONLY,
     "/api/messages": OWNER_ONLY,
     "/api/pm": OWNER_ONLY,
@@ -208,9 +216,19 @@ def refusal(who, route):
     if who.service:
         return None if rule == ALERT else SERVICE_REFUSAL
     for_pms = rule in (PROJECT_ASK, PROJECT_TEAM)
-    if who.owner or (for_pms and who.pm) or (rule == SELF and who.id):
+    if who.owner or (for_pms and who.pm) or (rule in (SELF, HOLDER) and who.id):
         return None
     return _refused(who, "the owner or the project's PM" if for_pms else "the owner")
+
+
+DELEGATION_ACTIVE = ("waiting", "queued", "picked")
+
+
+def active_delegation(item):
+    """The delegation of an open item while it is with someone (delegate.py), else None."""
+    d = item.get("delegation") if isinstance(item, dict) else None
+    ok = isinstance(d, dict) and isinstance(d.get("to"), dict) and d.get("status") in DELEGATION_ACTIVE
+    return d if ok and d["to"].get("type") in ("person", "worker") else None
 
 
 def answer_refusal(who, item, prior):
@@ -220,6 +238,11 @@ def answer_refusal(who, item, prior):
     a scope, date or unblock question. `urgent` is a gate, and nothing the factory files by itself is marked."""
     if who.owner:
         return None
+    if d := active_delegation(item):  # sent by the owner: only who it was sent to, whatever their role on the project
+        to = d["to"]
+        if not who.id or to.get("id") != who.id or (to["type"] == "worker") != who.worker:
+            return f"{item.get('id')} was sent to {to.get('id')}: only they or the owner can answer it"
+        return f"{item.get('id')} is already answered" if prior else None
     if item.get("project") not in who.pm:
         return _refused(who, "the owner or that project's PM")
     if item.get("for_pm") is not True or item.get("kind") not in ("applied", "action"):
@@ -455,7 +478,15 @@ def waiting_on(people, items, answered):
     owners = [p for p in people if p["role"] == "owner"]
     out = {p["id"]: [] for p in people}
     for it in items:
-        if it.get("kind") == "applied" or it.get("id") in answered:
+        if it.get("id") in answered:
+            continue
+        if d := active_delegation(it):  # sent by the owner: it waits on that person alone (a worker's queue is not a person's)
+            holder = next((p for p in people if d["to"]["type"] == "person" and p["id"] == d["to"]["id"]), None)
+            if holder or d["to"]["type"] == "worker":
+                if holder:
+                    out[holder["id"]].append(it)
+                continue
+        if it.get("kind") == "applied":
             continue
         pm = None
         if it.get("for_pm") is True and it.get("kind") != "urgent":

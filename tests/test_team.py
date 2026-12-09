@@ -126,7 +126,8 @@ class RouteTest(Base):
         """Opening a route to anyone but the owner is a decision: it has to show up here."""
         self.assertEqual({r: rule for r, rule in team.RULES.items() if rule != team.OWNER_ONLY},
                          {"/api/answers": team.PROJECT_ASK, "/api/alerts": team.ALERT, "/api/team": team.PROJECT_TEAM,
-                          "/api/team/notify": team.SELF, team.MACHINE_ROUTE: team.MACHINE})
+                          "/api/team/notify": team.SELF, team.MACHINE_ROUTE: team.MACHINE,
+                          "/api/inbox/answer": team.HOLDER, "/api/inbox/handback": team.HOLDER})
 
     def test_no_other_write_verb(self):
         self.assertEqual(sorted(n for n in vars(serve.Handler) if n.startswith("do_")), ["do_GET", "do_POST"])
@@ -160,8 +161,8 @@ class RouteTest(Base):
                 for route, rule in team.RULES.items():
                     if rule == team.MACHINE or (rule in (team.PROJECT_ASK, team.PROJECT_TEAM) and email == "pat@example.com"):
                         continue
-                    if rule == team.SELF and email != "stranger@example.com":
-                        continue  # anyone on the team may post it; notify tests check whose choice they may change
+                    if rule in (team.SELF, team.HOLDER) and email != "stranger@example.com":
+                        continue  # anyone on the team may post it; the notify and inbox send tests check whose it may change
                     code, body = self.as_(email, url(route), {"x": 1})
                     self.assertEqual((code, body.get("refused")), (403, "role"), (email, route))
         self.assertEqual(calls, [])

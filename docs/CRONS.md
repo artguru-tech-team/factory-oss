@@ -82,6 +82,7 @@ stop the jobs it measures.
 | `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
 | `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
+| `inbox-sweep` | `*/15` (**not installed**) | 30 min | return the inbox items sent to a person or worker that nobody answered or picked up in time | `inbox.log` |
 | `dispatch-watchdog` | `*/5` (`#off`) | 10 min | the dispatch route watchdog | `dispatch.log` |
 | `dispatch-boot` | `@reboot` (`#off`) | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
@@ -90,6 +91,10 @@ stop the jobs it measures.
 | `public-boot` | `@reboot` | — | boot the public office page | `serve-public.log` |
 | `suggest-watchdog` | `*/5` | 10 min | the suggestions write service watchdog | `serve-suggest.log` |
 | `suggest-boot` | `@reboot` | — | boot the suggestions write service | `serve-suggest.log` |
+
+`inbox-sweep` is documented, not installed: until a line is added, a sent item that is not answered stays
+with its person past its return time. The line to add to `deploy/crontab.txt`, in the same shape as
+`merges-apply`: `*/15 * * * * ... factory job run inbox-sweep --every 15 -- ... factory inbox sweep >> $HOME/.factory/inbox.log 2>&1 # factory-inbox-sweep`.
 
 Every job above except the watchdogs and `@reboot` lines holds a per-job lock while it runs: a
 run that finds it held starts nothing (exit 75), and past the job's window counts as a failure.
