@@ -48,11 +48,14 @@ units of the phase `Tickets i<n>` of the build project; `advance` already does i
 | `filed` | issues and integration branch exist | `advance` |
 | `building` | builders run; built tickets merge onto the integration branch | `advance` (cron) |
 | `reviewing` | all tickets merged, PR open, reviewer and spec check on its head | `advance` (cron) |
+|  | (all tickets merged but still `building`: the `open-pr` level blocked or opening the PR failed; `show` says why) | `advance` (cron) |
 | `done` | review clean and spec check passed on this head, merge ask filed | owner merges |
 
-A ticket goes `waiting`, `building`, `built`, `merged`. A ticket starts when all its `depends_on`
+A ticket goes `waiting`, `building`, `built`, `merged`, or `conflict` / `invalid` when its patch did
+not apply (see below). A ticket starts when all its `depends_on`
 are merged. Each merge runs in a fresh temporary clone of the integration branch, deleted afterwards.
-A new push to the PR after `done` sends the record back to `reviewing`.
+The cron skips `done` records. After a new push to a `done` PR, run `factory implement advance i<n>`
+by hand: it sends the record back to `reviewing`, closes the old merge ask and relaunches the reviewer.
 
 ## When it goes wrong
 
@@ -64,8 +67,11 @@ error in its brief.
 **A conflict or invalid patch that reached the owner.** The first conflict or invalid patch on a ticket
 goes back to its builder for a new patch. The second files an owner item ("Resolve the merge
 conflict of i<n> t<pos>" or "Fix the invalid patch ..."). To fix it by hand: fetch
-`factory/impl/i<n>`, rebase the ticket's branch on it, then return the patch with
+`factory/impl/i<n>`, rebase the ticket's branch on it, make the patch with
+`git format-patch origin/factory/impl/i<n> --stdout > <file>`, then return it with
 `factory implement result i<n> <pos> --patch <file> --result <RESULT.md>`. The next `advance` merges it.
+The item's "Drop the ticket" answer has no command behind it: nothing happens until someone returns a
+patch or stops the implementation.
 
 **A stuck builder.** A ticket stays `building` until its builder runs `result`; `advance` does not
 time it out, and each stuck ticket holds one of the builder slots. Read the run id with
