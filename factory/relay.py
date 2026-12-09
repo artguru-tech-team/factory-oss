@@ -31,6 +31,7 @@ _worker_lock = threading.Lock()
 
 # outbox kinds addressed to a thread (not an inbox answer): expiry and liveness apply, no inbox item
 MESSAGE_KINDS = ("message", "autopilot", "release", "pm-talk", "pm-ping", "uptime")
+PM_REPLY_HINT = "Answer with `factory pm reply \"<short answer>\"` (at most 5 lines): the owner reads only the talk box, not this thread."
 
 def mask_url(url):
     """Mask a webhook URL: show scheme and host[:port], path masked as /…"""
@@ -333,6 +334,9 @@ def _append_message_entry(items, thread, text, kind="message", label=None, at=No
         msg = text
     else:
         msg = f"Message from {config.owner()} via the factory dashboard: {json.dumps(text, ensure_ascii=False)}"
+    if kind in ("pm-talk", "pm-ping"):
+        # The PM thread is long-lived and its brief gets compacted away; without this it answers in its own thread only.
+        msg += f" {PM_REPLY_HINT}"
     ids = {x.get("id") for x in items}
     relay_id, i = base_id, 1
     while relay_id in ids:
