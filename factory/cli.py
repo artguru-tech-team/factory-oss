@@ -3381,7 +3381,7 @@ def implement_merge(a):
 
 def implement_spec_check(a):
     from . import implement
-    return implement.spec_check(a.id, a.verdict, a.note)
+    return implement.spec_check(a.id, a.verdict, a.sha, a.note)
 
 
 def implement_show(a):
@@ -4521,9 +4521,10 @@ def parser():
     p = cmd(g, "merge", implement_merge, "apply a built ticket onto the integration branch and push it", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("pos", type=int, help="ticket position")
-    p = cmd(g, "spec-check", implement_spec_check, "record the spec check verdict on the PR's current head", write=True)
+    p = cmd(g, "spec-check", implement_spec_check, "record the spec check verdict for the PR's current head", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("--verdict", required=True, choices=("pass", "fail"), help="the /prd-verify verdict")
+    p.add_argument("--sha", required=True, help="the PR head SHA (headRefOid) the verdict was made on")
     p.add_argument("--note", required=True, help="one line on why")
     p = cmd(g, "show", implement_show, "show one implementation record")
     p.add_argument("id", help="implementation id (i<n>)")

@@ -724,10 +724,11 @@ REVIEW_BRIEF = (
     "from spec issue #{spec} in {n} tickets.\n"
     "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; when a round is clean, post the "
     "`factory/review=success` status on the exact head SHA; never merge.\n"
-    "Then run /prd-verify on PR #{pr} with spec issue #{spec} (`gh issue view {spec} -R {repo}`) as the PRD, and "
-    "record its verdict with `factory implement spec-check {id} --verdict pass|fail --note \"<one line>\"`: pass only "
-    "when every requirement of the spec is implemented. If it says the implementation is busy, wait a few seconds "
-    "and rerun it unchanged."
+    "Then read the PR head (`gh pr view {pr} -R {repo} --json headRefOid`), run /prd-verify on PR #{pr} at that "
+    "head with spec issue #{spec} (`gh issue view {spec} -R {repo}`) as the PRD, and record its verdict with "
+    "`factory implement spec-check {id} --verdict pass|fail --sha <that headRefOid> --note \"<one line>\"`: pass "
+    "only when every requirement of the spec is implemented. If it says the head moved, rerun /prd-verify on the "
+    "new head; if it says the implementation is busy, wait a few seconds and rerun it unchanged."
 )
 
 
@@ -753,7 +754,14 @@ def _closeout(rec):
                              context=f"{branch} of {repo} into the default branch: {len(rec['tickets'])} merged "
                                      f"tickets of spec #{rec['spec']}."):
                 pr = feature._open_feature_pr(rec, branch)
-                if not pr:  # no --base: gh opens it against the repo's default branch
+                if pr:  # adopted: it must target the default branch, as the one gh pr create opens does
+                    base = (feature._gh_json("pr", "view", str(pr), "-R", repo, "--json", "baseRefName") or {}).get(
+                        "baseRefName")
+                    default = feature._gh("api", f"repos/{repo}", "--jq", ".default_branch").strip()
+                    if base != default:
+                        raise FactoryError(f"open PR #{pr} of {branch} targets {base!r}, not the default branch "
+                                           f"{default!r}: close or retarget it")
+                else:  # no --base: gh opens it against the repo's default branch
                     lines = [f"- t{t['position']} #{t['issue']} {t['title']}" for t in rec["tickets"]]
                     body = "\n".join([f"Implements spec #{rec['spec']} (implementation {iid}).", "", "Tickets:"] + lines)
                     url = feature._gh("pr", "create", "-R", repo, "--head", branch, "--title",
@@ -772,10 +780,41 @@ def _closeout(rec):
     return _review_step(rec)
 
 
+def _run_ended(run_id):
+    """A status read, not a launch: whether the run will not go on by itself (feature._stopped). A run the runner
+    no longer knows counts as ended."""
+    try:
+        return feature._stopped(runner.get().status(run_id))
+    except Exception as e:
+        if "unknown run" in str(e):
+            return True
+        raise
+
+
+def _stall(rec, head, what):
+    """File one owner item per head saying the review stalled, with what happened and the PR link."""
+    if rec.get("stall_sha") == head:
+        return
+    feature._resolve_if_open(rec.get("stall_id"))
+    iid, repo, pr = rec["id"], rec["repo"], rec["pr"]
+    item = store.add_ask_item(
+        rec["project"], "action", f"Review of PR #{pr} stalled: implementation {iid}", "Unblock the review",
+        f"{what}\nPR: https://github.com/{repo}/pull/{pr}\nA push to the PR relaunches the reviewer on the new head "
+        f"once this run has ended.",
+        [["fix", "I push a fix to the PR"], ["close", "I close the PR, the implementation stops here"]],
+        "fix", "Nothing moves until the PR changes", sender="implement", thread=None,
+    )
+    rec["stall_id"], rec["stall_sha"] = item["id"], head
+    _event(rec, f"review stalled at {head[:12]}: {what} (ask {item['id']})")
+    feature._write_feature(rec, _rel)
+
+
 def _review_step(rec):
     """reviewing or done: launch the reviewer on a head it has not seen, move to done once the review is clean and
     the spec check passed on the current head, and file the merge ask once per head. A new head after done sends
-    the record back to reviewing. The caller holds the record lock."""
+    the record back to reviewing; a new head after the reviewer ended relaunches it. A failed spec check, or a
+    reviewer that ended on the current head without done, files one owner item per head. The caller holds the
+    record lock."""
     iid, repo, pr = rec["id"], rec["repo"], rec["pr"]
     head = feature._head_sha(repo, pr)
     if not head:
@@ -785,30 +824,50 @@ def _review_step(rec):
             return f"done: PR #{pr} waits for the owner to merge it (ask {rec['ask_id']})"
         rec["stage"], rec["review_sha"] = "reviewing", None
         feature._resolve_if_open(rec.get("ask_id"))  # it asked to merge an older head
+        rec["ask_id"], rec["ask_sha"] = None, None  # a force-push back to that head needs a new ask
         _event(rec, f"PR #{pr} has a new head {head[:12]}: back to reviewing")
         feature._write_feature(rec, _rel)
-    if not rec.get("review_sha"):  # the first review, a blocked launch, or a new push after done
-        brief = REVIEW_BRIEF.format(id=iid, project=rec["project"], repo=repo, pr=pr, branch=_branch(iid),
-                                    spec=rec["spec"], n=len(rec["tickets"]),
-                                    work_repo=os.path.join(store.path("work", iid), "repo"))
-        try:  # one key per head: a new head is a new approval
-            run_id = _gated_launch(rec, f"review:{head[:12]}", f"Launch the reviewer for {iid} PR #{pr}",
-                                   f"Review loop and spec check of PR #{pr} on {repo} (spec #{rec['spec']}).",
-                                   brief, f"implement {iid}: review", iid)
-        except Exception as e:
-            return _note_once(rec, "reviewer not launched:", f"reviewer not launched: {e}")
-        rec["review_sha"], rec["review_run"] = head, run_id
-        _event(rec, f"launched reviewer on PR #{pr} at {head[:12]} ({run_id})")
-        feature._write_feature(rec, _rel)
-        return f"PR #{pr}: launched reviewer at {head[:12]}"
-    check = rec.get("spec_check") or {}
-    clean = feature._review_clean(repo, head, pr_num=pr)
-    passed = check.get("verdict") == "pass" and check.get("sha") == head
-    if not (clean and passed):
+    if rec.get("review_sha"):
+        check = rec.get("spec_check") or {}
+        clean = feature._review_clean(repo, head, pr_num=pr)
+        passed = check.get("verdict") == "pass" and check.get("sha") == head
+        if clean and passed:
+            return _done(rec, head)
         spec = ("not recorded" if not check else check["verdict"] if check.get("sha") == head
                 else f"{check['verdict']} on an older head {check['sha'][:12]}")
-        return f"reviewing PR #{pr} at {head[:12]}: review {'clean' if clean else 'not clean'}, spec check {spec}"
+        status = f"reviewing PR #{pr} at {head[:12]}: review {'clean' if clean else 'not clean'}, spec check {spec}"
+        if check.get("sha") == head and check["verdict"] == "fail":
+            _stall(rec, head, f"The spec check failed on head {head[:12]}: {check['note']}")
+        elif _run_ended(rec.get("review_run")):
+            if head != rec["review_sha"]:  # the PR moved since the reviewer started: review the new head
+                rec["review_sha"] = None
+            else:
+                _stall(rec, head, f"The reviewer run ended on head {head[:12]} with review "
+                                  f"{'clean' if clean else 'not clean'} and spec check {spec}.")
+        if rec.get("review_sha"):
+            return status + (f" (stalled: ask {rec['stall_id']})" if rec.get("stall_sha") == head else "")
+    # the first review, a blocked launch, a new push after done, or a new head after the reviewer ended
+    brief = REVIEW_BRIEF.format(id=iid, project=rec["project"], repo=repo, pr=pr, branch=_branch(iid),
+                                spec=rec["spec"], n=len(rec["tickets"]),
+                                work_repo=os.path.join(store.path("work", iid), "repo"))
+    try:  # one key per head: a new head is a new approval
+        run_id = _gated_launch(rec, f"review:{head[:12]}", f"Launch the reviewer for {iid} PR #{pr}",
+                               f"Review loop and spec check of PR #{pr} on {repo} (spec #{rec['spec']}).",
+                               brief, f"implement {iid}: review", iid)
+    except Exception as e:
+        return _note_once(rec, "reviewer not launched:", f"reviewer not launched: {e}")
+    rec["review_sha"], rec["review_run"] = head, run_id
+    feature._resolve_if_open(rec.get("stall_id"))  # a stall on an older head is over
+    _event(rec, f"launched reviewer on PR #{pr} at {head[:12]} ({run_id})")
+    feature._write_feature(rec, _rel)
+    return f"PR #{pr}: launched reviewer at {head[:12]}"
+
+
+def _done(rec, head):
+    """Review clean and spec check passed on head: stage done, the merge ask filed once per head."""
+    iid, repo, pr = rec["id"], rec["repo"], rec["pr"]
     rec["stage"] = "done"
+    feature._resolve_if_open(rec.get("stall_id"))
     if rec.get("ask_sha") != head:
         item = store.add_ask_item(
             rec["project"], "action", f"Merge PR #{pr}: implementation {iid} of spec #{rec['spec']}", "Merge PR",
@@ -824,10 +883,12 @@ def _review_step(rec):
     return f"PR #{pr} done at {head[:12]}: merge ask {rec['ask_id']}"
 
 
-def spec_check(iid, verdict, note):
-    """Store the reviewer's /prd-verify verdict with the PR head it applies to; only reviewing takes one."""
+def spec_check(iid, verdict, sha, note):
+    """Store the reviewer's /prd-verify verdict with the PR head it verified; only reviewing takes one, and only
+    for the PR's current head, so a verdict on an older head never counts for a newer one."""
     if verdict not in ("pass", "fail"):
         raise FactoryError(f"--verdict must be pass or fail, not {verdict!r}")
+    sha = _require_non_empty_str(sha, "--sha")
     note = _require_non_empty_str(note, "--note")
     with _lock(iid) as got:
         if not got:
@@ -838,7 +899,11 @@ def spec_check(iid, verdict, note):
         head = feature._head_sha(rec["repo"], rec["pr"])
         if not head:
             raise FactoryError(f"PR #{rec['pr']} on {rec['repo']} has no head SHA")
+        if sha != head:
+            raise FactoryError(f"head moved to {head[:12]}: rerun /prd-verify on it")
         rec["spec_check"] = {"verdict": verdict, "note": note, "sha": head, "at": store.now_iso()}
+        feature._resolve_if_open(rec.get("stall_id"))  # a new verdict ends a stall; a new fail files a new item
+        rec["stall_id"], rec["stall_sha"] = None, None
         _event(rec, f"spec check {verdict} at {head[:12]}: {note}")
         feature._write_feature(rec, _rel)
     return rec, f"ok: {iid} spec check {verdict} at {head[:12]}"
