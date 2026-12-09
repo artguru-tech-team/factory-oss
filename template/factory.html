@@ -7247,7 +7247,7 @@ function apDrawerHist(p){
   const total=apTotal(),why=p.nudged_today>=p.max_per_day?"own":total>=ap.daily_cap?"global":"",held=p.held.length;
   const title=why?`<b style="color:var(--red)">Daily cap reached</b>${held?` · ${apPlural(held,"event")} held`:""}`
     :`<b>${apPlural(held,"event")} held${p.state==="running"?" · session working":""}</b>`;
-  const text=why==="own"?`This project used all ${esc(p.max_per_day)} of its wakes today. Raise its max below${p.own_max?"":" or raise the default on the page"}, or wait until tomorrow.`
+  const text=why==="own"?`This project used all ${esc(p.max_per_day)} of its wakes today. Raise its max with Edit${p.own_max?"":" or raise the default on the page"}, or wait until tomorrow.`
     :why==="global"?`All projects together used the global cap of ${esc(ap.daily_cap)}. Raise it from the explainer on the page, or wait until tomorrow.`
     :"They go out as one nudge when the session is idle.";
   const callout=why||held?`<div class="hcallout"><div class="cbody">${title}

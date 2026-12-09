@@ -261,7 +261,7 @@ async function runView(name, viewport, interact) {
 
     // A capped project with no held events still says why, for its own max and for the global cap.
     for (const [why, used, cap, text] of [
-      ["own", 6, 20, "This project used all 6 of its wakes today. Raise its max below or raise the default on the page, or wait until tomorrow."],
+      ["own", 6, 20, "This project used all 6 of its wakes today. Raise its max with Edit or raise the default on the page, or wait until tomorrow."],
       ["global", 1, 1, "All projects together used the global cap of 1. Raise it from the explainer on the page, or wait until tomorrow."],
     ]) {
       await page.evaluate(([used, cap]) => {
