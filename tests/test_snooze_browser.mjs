@@ -57,6 +57,8 @@ check("snoozed section, soonest first", JSON.stringify(await asleep()) === JSON.
 const start = await count();
 check("count leaves snoozed and applied out", start === 4, String(start));
 check("memo cannot be snoozed", await row(ids.memo).locator(".snz-btn").isDisabled());
+const never = await page.evaluate(() => ["growth", "merges", "toString"].map(from => snzWhyNot({ from })));
+check("growth memo and merge batch cannot be snoozed", never[0].includes("growth memo") && never[1].includes("merge batch") && never[2] === "", JSON.stringify(never));
 await shot("1-inbox");
 
 // the memo's line is drawn from what is snoozed now, not from what the morning run saw
@@ -96,12 +98,36 @@ await row(ids.action).locator(".snz-acts [data-snz-off]").click();
 await page.waitForSelector(`#main .inbox .panel > .ib[data-id="${ids.action}"]`);
 check("un-snoozed is on top", (await waiting())[0] === ids.action, JSON.stringify(await waiting()));
 
+// a browser clock behind the server's does not keep an un-snoozed item asleep
+await page.evaluate(() => { window.realNow = Date.now.bind(Date); Date.now = () => window.realNow() - 60000; });
+await row(ids.later).locator(".snz-acts [data-snz-off]").click();
+await page.waitForSelector(`#main .inbox .panel > .ib[data-id="${ids.later}"]`, { timeout: 5000 }).catch(() => problems.push("clock behind: still under Snoozed"));
+await page.evaluate(() => { Date.now = window.realNow; });
+
+// un-snoozed somewhere else while a note is typed: the form follows, the note and the focus stay
+await row(ids.soon).locator("[data-lever]").click();
+const note = `form[data-form="${ids.soon}"] textarea`;
+await page.fill(note, "typed meanwhile");
+await shot("6-open-snoozed");
+await page.evaluate(id => fetch("api/inbox/snooze" + Q, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, until: null }) }).then(() => pollInbox()), ids.soon);
+await page.waitForSelector(`#main .inbox .panel > .ib[data-id="${ids.soon}"]`);
+check("form drops the snoozed badge", await row(ids.soon).locator(".badge.snz").count() === 0);
+check("form offers Snooze again", await row(ids.soon).locator(".form-foot [data-snz-menu]").count() === 1);
+check("typed note kept over a poll", await page.inputValue(note) === "typed meanwhile");
+check("focus kept over a poll", await page.evaluate(() => document.activeElement.tagName === "TEXTAREA"));
+await row(ids.soon).locator("[data-lever]").click();
+
+// its time comes while the page is open: it moves back by itself
+await page.evaluate(id => { DATA.levers.find(l => l.id === id).snooze = { until: new Date(Date.now() + 1500).toISOString(), at: new Date().toISOString() }; snzRender(); }, ids.soon);
+check("asleep for a moment", (await asleep()).includes(ids.soon));
+await page.waitForSelector(`#main .inbox .panel > .ib[data-id="${ids.soon}"]`, { timeout: 6000 }).catch(() => problems.push("never woke on the open page"));
+
 // a failed save says so, changes nothing, and Retry saves
 await page.route("**/api/inbox/snooze*", r => r.fulfill({ status: 502, body: "bad gateway" }));
 await row(ids.urgent).locator(".snz-btn").click();
 await page.locator(".snz-mi").nth(1).click();
 await page.waitForSelector(".snz-err");
-check("error names the status", (await page.textContent(".snz-err")).includes("502"));
+check("error says what failed", (await page.textContent(".snz-err")).includes("Could not snooze: the server answered 502"), await page.textContent(".snz-err"));
 check("nothing moved", (await waiting()).includes(ids.urgent));
 await shot("4-error");
 await page.unroute("**/api/inbox/snooze*");

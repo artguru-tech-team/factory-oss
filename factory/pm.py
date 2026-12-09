@@ -5468,9 +5468,15 @@ def _open_memo():
 SNOOZE_HOUR = 8  # UTC: a snoozed inbox item comes back when the morning memo runs, weekends included
 
 
+# an open item from one of these stops the next one being filed (growth.MEMO_SENDER, merges.SENDER), so none sleeps
+NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo replaces it",
+                 "growth": "the growth memo cannot be snoozed: no newer one is filed while it is open",
+                 "merges": "the merge batch cannot be snoozed: no newer one is filed while it is open"}
+
+
 def snooze_item(item_id, day=None, undo=False, now=None):
     """Snooze an open inbox item until `day` (YYYY-MM-DD, after today in UTC). day None un-snoozes it: it is back at
-    once. undo takes back the last of those two. The memo is never snoozed: an open memo stops the next ones.
+    once. undo takes back the last of those two. An item in NEVER_SNOOZED is refused.
     Returns the item's snooze afterwards, or None."""
     now = now or datetime.now(timezone.utc)
     with store.lock():
@@ -5478,8 +5484,8 @@ def snooze_item(item_id, day=None, undo=False, now=None):
         it = next((x for x in box["items"] if x["id"] == item_id), None)
         if not it:
             raise FactoryError(f"no open inbox item {item_id!r}")
-        if it.get("from") == MEMO_SENDER:
-            raise FactoryError("the memo cannot be snoozed: tomorrow's memo replaces it")
+        if it.get("from") in NEVER_SNOOZED:
+            raise FactoryError(NEVER_SNOOZED[it["from"]])
         if item_id in store.read("answers.json", {}):
             raise FactoryError(f"{item_id} is already answered: it waits on its agent, not on you")
         old = it.get("snooze")
@@ -5490,7 +5496,7 @@ def snooze_item(item_id, day=None, undo=False, now=None):
         elif day is None:
             if not store.snoozed(it, now):
                 raise FactoryError(f"{item_id} is not snoozed")
-            new = {**old, "until": store.iso(now)}
+            new = {**old, "until": store.iso(now), "off": True}  # the page's clock may be behind ours
         else:
             try:
                 if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):

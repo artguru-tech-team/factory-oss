@@ -36,7 +36,7 @@ class Snooze(Base):
     def test_unsnooze_is_back_at_once_and_undo_takes_one_step_back(self):
         first = pm.snooze_item("a1", DAY, now=NOW)
         back = pm.snooze_item("a1", None, now=NOW)
-        self.assertEqual(back, {"until": store.iso(NOW), "at": first["at"]})  # `until` is when it came back
+        self.assertEqual(back, {"until": store.iso(NOW), "at": first["at"], "off": True})  # `until` is when it came back
         self.assertFalse(store.snoozed(self.got("a1"), NOW))
         self.assertEqual(pm.snooze_item("a1", undo=True), first)
         self.assertIsNone(pm.snooze_item("a2", undo=True))  # never snoozed: nothing to take back
@@ -52,6 +52,12 @@ class Snooze(Base):
             with self.subTest(iid=iid, day=day), self.assertRaisesRegex(store.FactoryError, why):
                 pm.snooze_item(iid, day, now=NOW)
         self.assertNotIn("snooze", self.got("a1"))
+
+    def test_what_blocks_the_next_filing_is_never_snoozed(self):
+        self.box(item("a4", **{"from": "growth"}), item("a5", **{"from": "merges"}))
+        for iid, why in (("a4", "growth memo cannot be snoozed"), ("a5", "merge batch cannot be snoozed")):
+            with self.subTest(iid=iid), self.assertRaisesRegex(store.FactoryError, why):
+                pm.snooze_item(iid, DAY, now=NOW)
 
     def test_api(self):
         far = (NOW + timedelta(days=3650)).date().isoformat()

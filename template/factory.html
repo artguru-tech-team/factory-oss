@@ -2793,7 +2793,7 @@ const proj=id=>DATA.projects.find(p=>p.id===id);
 const agentsOf=p=>DATA.agents.filter(a=>a.project===p.id);
 const answers={...DATA.answers};
 // snooze: snooze.until is when the item comes back (08:00 UTC on its day, or the moment it was un-snoozed)
-const snzAsleep=l=>Boolean(!answers[l.id]&&l.snooze&&new Date(l.snooze.until)>Date.now());
+const snzAsleep=l=>Boolean(!answers[l.id]&&l.snooze&&!l.snooze.off&&new Date(l.snooze.until)>Date.now());
 const snzBack=l=>Boolean(!answers[l.id]&&l.snooze&&!snzAsleep(l));
 const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!snzAsleep(l)&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
@@ -3420,8 +3420,9 @@ function snzMenu(l){
    <div class="err" style="padding:0 8px" hidden></div>
    <div class="foot">It comes back to the top of the Inbox at 08:00 UTC that day, when the morning memo runs.${cur?"":" Until then it waits under Snoozed."}</div></div>`;
 }
-// why this login cannot snooze l, or "": only an owner snoozes, and an open memo stops the next ones so it never is
-const snzWhyNot=l=>l.from==="pm"?"The memo cannot be snoozed: tomorrow's memo replaces it.":tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":"";
+// why this login cannot snooze l, or "": an open item from these senders stops the next one (pm.NEVER_SNOOZED), and only an owner snoozes
+const SNZ_NEVER=new Map([["pm","The memo cannot be snoozed: tomorrow's memo replaces it."],["growth","The growth memo cannot be snoozed: no newer one is filed while it is open."],["merges","The merge batch cannot be snoozed: no newer one is filed while it is open."]]);
+const snzWhyNot=l=>SNZ_NEVER.get(l.from)||(tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":"");
 function snzButton(l){
   if(answers[l.id])return "";
   const why=snzWhyNot(l);
@@ -3449,7 +3450,7 @@ function leverRow(l){
    ${asleep&&!open?`<div class="snz-acts">${snzWhyNot(l)?"":`<button type="button" class="linkbtn" data-snz-off="${l.id}" ${SNZ.rows[l.id]?.busy?"disabled":""}>Un-snooze</button>`}<span>snoozed ${snzDay(l.snooze.at)}</span></div>`:""}
    ${err?`<div class="snz-err" role="alert"><b style="color:var(--red);font-weight:510">${esc(err)}</b><span>Nothing changed.</span><button type="button" class="btn sm" data-snz-retry="${l.id}">Retry</button><button type="button" class="linkbtn" data-snz-dismiss="${l.id}">Dismiss</button></div>`:""}
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
-    ${asleep?`<p class="why"><span class="badge snz">Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
+    ${asleep?`<p class="why"><span class="badge snz">${SNZ_CLOCK} Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
     ${snzContext(l)}
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
@@ -12527,15 +12528,21 @@ document.addEventListener("keydown",e=>{
   if($("#costDrawer")?.open&&!/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)){if(e.key==="ArrowRight"){e.preventDefault();stepCostDrawer(1);return}if(e.key==="ArrowLeft"){e.preventDefault();stepCostDrawer(-1);return}}
   if((route.view!=="project"&&!(route.view==="sprint"&&route.id))||/TEXTAREA|INPUT/.test(document.activeElement.tagName))return;if(e.key==="ArrowRight")step(1);if(e.key==="ArrowLeft")step(-1)});
 // ---- snooze actions ----
-function snzRender(){  // a redraw that keeps an answer being typed
-  const keep=dirty?[...document.querySelectorAll("form[data-form]")].map(f=>[f.dataset.form,f.querySelector("textarea")?.value,f.querySelector("input[name=c]:checked")?.value]):[];
+function snzRender(){  // a redraw that keeps an answer being typed (its box, caret and focus) and redraws the rest of the form
+  const act=document.activeElement;
+  const keep=dirty?[...document.querySelectorAll("form[data-form]")].map(f=>[f.closest("#drawer")?"#drawer ":"#main ",f.dataset.form,f.querySelector("textarea"),f.querySelector("input[name=c]:checked")?.value]):[];
   render();
-  for(const [id,note,c] of keep)for(const f of document.querySelectorAll(`form[data-form="${id}"]`)){const t=f.querySelector("textarea");if(t)t.value=note??"";for(const r of f.querySelectorAll("input[name=c]"))r.checked=r.value===c}
+  for(const [root,id,box,c] of keep){const f=document.querySelector(root+`form[data-form="${id}"]`);if(!f)continue;if(box)f.querySelector("textarea")?.replaceWith(box);for(const r of f.querySelectorAll("input[name=c]"))r.checked=r.value===c}
+  if(act?.tagName==="TEXTAREA"&&document.contains(act))act.focus();
   SNZ.flash=null;
 }
+// snooze state changed by itself (a poll, or its time came): other drafts keep their own form
+function snzRedraw(){if(hasMsgDraft()||pending409.size)renderPreservingDraft();else snzRender()}
+let snzSeen=Date.now();
+function snzWake(){const was=snzSeen;snzSeen=Date.now();if(DATA.levers.some(l=>{const t=Date.parse(l.snooze?.until);return t>was&&t<=snzSeen}))snzRedraw()}
 function snzSave(id,body,done){
   SNZ.menu=null;SNZ.seq++;SNZ.rows[id]={busy:true};snzRender();
-  const fail=t=>{SNZ.rows[id]={err:`Not saved: ${t}.`,retry:()=>snzSave(id,body,done)};snzRender()};
+  const fail=t=>{SNZ.rows[id]={err:`Could not ${body.undo?"undo":body.until?"snooze":"un-snooze"}: ${t}.`,retry:()=>snzSave(id,body,done)};snzRender()};
   fetch("api/inbox/snooze"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,...body})})
    .then(r=>r.json().catch(()=>({})).then(b=>{
      if(r.status===403&&!b.refused&&!b.error?.includes("key"))signedOut=true;
@@ -12947,7 +12954,8 @@ function pollInbox(){
         const s=b.snooze[l.id]||null;
         if(JSON.stringify(s)!==JSON.stringify(l.snooze||null)){l.snooze=s;moved=true}
       }
-      if(moved||DATA.levers.length!==prev){
+      if(moved)snzRedraw();
+      else if(DATA.levers.length!==prev){
         if(quiet())render();
         else renderPreservingDraft();
       }
@@ -12956,7 +12964,7 @@ function pollInbox(){
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen
 const quiet=()=>!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]")&&!QB.editing;
-setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}tick()},1000);
+setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}snzWake();tick()},1000);
 pollInbox();
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);

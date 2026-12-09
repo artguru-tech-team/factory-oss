@@ -128,4 +128,8 @@ The owner validated version 2 of the prototype.
 - Wake-up is **08:00 UTC** on the chosen date, Saturdays and Sundays too, and a woken item takes the first place. Waking by hand behaves alike.
 - The PM's morning run lists what sleeps in a single sentence under its steps ("Snoozed, nothing to do"), keeping the 5-step cap for decisions. Sleeping items never cause a memo by themselves.
 - A memo has no snooze: while one stays open, no newer one gets filed.
+
+Chosen while building, not part of the validation:
+- The growth memo and the merge batch have no snooze either, for the memo's reason.
+- Only an owner snoozes.
 - Agents of a project with a sleeping question remain held, since nobody answered it.
