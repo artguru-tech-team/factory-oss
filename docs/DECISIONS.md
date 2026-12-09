@@ -120,3 +120,11 @@ Prototype: `prototype/infra.html` (v4). The owner validated Approach B ("B") on 
 - **Layout (Approach B - Server Fleet Topology)**: Host-centric operational matrix (`db-01.example.com`, `node-1.example.com`, `worker-01.example.com`) showing machine vitals (RAM, disk, CPU progress meters with safety thresholds), active runbooks, and inline action levers.
 - **Runbook Execution**: Automatic runbook restarts use exponential backoff (`[1.5, 3.0, 6.0, 12.0, 30.0, 60.0]` seconds) per d1229 and never rerun a task that changes state. Terminal logs of unattended runs are preserved and inspectable.
 - **Health Checks Matrix**: 6 check categories polled every 30 minutes across all nodes: Disk, Memory, Services, TLS certificates, Backups, and Crons.
+
+## Videos and images where the owner writes to an agent (validated 2026-12-09)
+Prototype: v3 on the Prototypes tab.
+- Three fields: inbox answers, the roadmap "what done means" note, prototype send-backs. On an inbox item the files go with the answer, never as a new ask. On a prototype they sit next to the comment.
+- Videos and images only: MP4, MOV, WebM, PNG, JPG, GIF, WebP. Picked, dropped or pasted. A paste of text only, or of text plus a picture of it, stays text.
+- At most 10 files per message, 200 MB each, no total per message. Each uploads on its own; a refused file does not cancel the others. Save refuses until every upload has succeeded or been removed.
+- The agent gets the files and no transcript. No screen recording from the page.
+- In the build: the summary of what an agent receives appears only with an attachment, so a plain answer looks as before.

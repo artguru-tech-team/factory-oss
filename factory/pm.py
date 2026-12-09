@@ -2707,7 +2707,8 @@ def _agent_brief(kind, target, now, errors=None, row=None):
             if f := feature.owner_of(mine[0]["id"]):
                 raise FactoryError(f"prototype {mine[0]['id']} belongs to running feature {f['id']}: no second agent")
             also = "".join(f" Also sent back on this project, handle it too: prototype {x['id']} v{x['versions'][0]['v']}, "
-                           f"reason {_data(x['versions'][0].get('sent_back_reason'))}." for x in mine[1:]
+                           f"reason {_data(x['versions'][0].get('sent_back_reason'))}."
+                           f"{uploads.agent_text(x['versions'][0].get('sent_back_files'))}" for x in mine[1:]
                            if x["versions"][0]["status"] == "sent-back" and not feature.owner_of(x["id"]))
             return f"{PROTO_TITLE}{target}", _continue_proto_brief(p, mine[0]) + also + questions.project_text(target)
         return f"{PROTO_TITLE}{target}", (
@@ -2744,7 +2745,8 @@ def _continue_proto_brief(p, pr):
     return head + (f"The owner sent it back, with this reason: {_data(v.get('sent_back_reason'))}. Fix that in a copy of "
                    f"the file and register it with `factory proto add --product {q(pr.get('product'))} "
                    f"--feature {q(pr.get('feature'))} --file <path> --thread <your thread id>{project}` (the same "
-                   "product and feature make it the next version), then stop for the owner's validation. No product code.")
+                   "product and feature make it the next version), then stop for the owner's validation. No product code."
+                   + uploads.agent_text(v.get("sent_back_files")))
 
 
 def project_brief(pid, unit=None):
@@ -2843,7 +2845,7 @@ def project_brief(pid, unit=None):
     from . import build
     decs = sorted(build.log_rows(box, [p], {pid}), key=lambda r: str(r.get("at") or ""), reverse=True)
 
-    material = uploads.agent_text(p.get("files")).strip()
+    material = uploads.agent_text((p.get("files") or []) + ((row or {}).get("files") or [])).strip()
     obj = {
         "product": {"id": prod_id, "name": prod_name},
         "roadmap": rm_info,

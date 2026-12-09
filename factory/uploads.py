@@ -21,6 +21,9 @@ KEEP_DAYS = 30  # after the feature is released or the project is closed
 KEEP_LOOSE_DAYS = 90  # a message, a bug or a roadmap idea has no end the factory can see
 ID_RE = re.compile(r"[0-9a-f]{24}")
 META = {"id", "name", "ext", "size", "at", "used"}
+# what an answer, a roadmap note and a prototype comment take; the extension decides how the page serves it back
+MEDIA = {".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+         ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
 
 
 class UploadError(FactoryError):
@@ -57,12 +60,15 @@ def _all():
                 yield uid, None
 
 
-def _delete_at(m, projects):
+def _delete_at(m, projects, rows=()):
     """(since when, how long) a file is kept, or None while its feature or project is open."""
     used = m["used"]
     if not used:
         return m["at"], timedelta(hours=UNUSED_HOURS)
     pid = used["id"] if used["kind"] == "project" else None
+    if used["kind"] == "roadmap" and any(r.get("id") == used["id"] and r.get("lane") != "done"
+                                         and any(f.get("id") == m["id"] for f in r.get("files") or []) for r in rows):
+        return None  # the row's note still shows it
     if used["kind"] == "feature" and (rec := store.read(f"features/{used['id']}.json", None)):
         if rec.get("cur") == "done":
             return rec["since"], timedelta(days=KEEP_DAYS)
@@ -75,8 +81,9 @@ def _delete_at(m, projects):
 
 def _sweep(now):
     projects = {p["id"]: p for p in store.projects()}
+    rows = (store.read("roadmap.json", None) or {}).get("items") or []
     for uid, m in _all():
-        end = _delete_at(m, projects) if m else (store.iso(now), timedelta(0))
+        end = _delete_at(m, projects, rows) if m else (store.iso(now), timedelta(0))
         if end and end[0] <= store.iso(now - end[1]):
             shutil.rmtree(_dir(uid), ignore_errors=True)
 
@@ -166,6 +173,19 @@ def check(files):
     return out
 
 
+def media(files):
+    """check() for a field that takes videos and images only. Returns [{id, name, size}]."""
+    out = []
+    for x in check(files):
+        if "url" in x:
+            raise UploadError("this field takes files only: write the link in the text")
+        m = meta(x["id"])
+        if m["ext"] not in MEDIA:
+            raise UploadError(f"{m['name']} is not a video or an image. Attach MP4, MOV, WebM, PNG, JPG, GIF or WebP files.")
+        out.append({"id": m["id"], "name": m["name"], "size": m["size"]})
+    return out
+
+
 def attach(items, kind, ref):
     """Say what the files belong to, so they are kept as long as it needs them."""
     with store.lock("uploads.lock"):
@@ -173,6 +193,17 @@ def attach(items, kind, ref):
             if "id" in x:
                 store.write(f"uploads/{x['id']}/meta.json",
                             {**meta(x["id"]), "used": {"kind": kind, "id": ref, "at": store.now_iso()}})
+
+
+def paths(items):
+    """[{name, path}] of the files that are still here."""
+    out = []
+    for x in items or []:
+        try:
+            out.append({"name": x["name"], "path": file_path(x["id"])})
+        except UploadError:
+            pass
+    return out
 
 
 def agent_text(items):

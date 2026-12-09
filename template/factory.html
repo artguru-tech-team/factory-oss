@@ -2133,6 +2133,27 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .qa-fn{min-width:0;flex:1}.qa-fn b{display:block;font-weight:400;font-size:13px;color:var(--paper);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.qa-fn small{font-size:11.5px;color:var(--fog)}
 @media(max-width:720px){.qa-fl .icon-btn{min-width:44px;min-height:44px}.qa-ar .btn{height:44px}.qa-paste{min-height:44px;padding-top:11px;padding-bottom:11px;font-size:16px}}
 .qa-prog{font-size:12px;color:var(--fog);margin-bottom:6px}
+.vb-zone{min-width:0}.vb-drag{outline:2px solid var(--lav);outline-offset:4px;border-radius:6px;background:var(--wash2)}
+.vb{margin-top:8px;display:grid;gap:6px;min-width:0}.vb-foot{display:grid;gap:6px;min-width:0}
+.vb-ar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.vb-ar label:focus-visible{outline:2px solid var(--paper);outline-offset:1px}
+.vb-hint,.vb-gone,.vb-sent{font-size:12px;color:var(--fog)}.vb-now{display:none;font-weight:510;font-size:13px;color:var(--paper)}
+.vb-drag .vb-hint{display:none}.vb-drag .vb-now{display:inline}
+@media(pointer:coarse){.vb-hint{display:none}}
+.vb-err,.vb-bad{color:#f3a3a3}.vb-err{font-size:12px}
+.vb-sent{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.vb-fl{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:minmax(0,1fr);gap:4px}.vb-fl:empty{display:none}
+.vb-fl li{background:var(--wash2);border-radius:6px;padding:5px 6px}
+.vb-row{display:flex;align-items:center;gap:10px}
+.vb-th{width:56px;height:36px;border:0;padding:0;border-radius:4px;background:var(--obsidian);overflow:hidden;flex:none;cursor:pointer}
+.vb-th img,.vb-th video{width:100%;height:100%;object-fit:cover;display:block}
+.vb-bar{display:block;height:3px;border-radius:2px;background:var(--graphite);margin-top:4px;overflow:hidden}.vb-bar i{display:block;height:100%;background:var(--lime)}
+.vb-player{margin:6px 0 2px}.vb-player img,.vb-player video{width:100%;max-height:320px;object-fit:contain;border-radius:6px;background:#000;display:block}
+.vb-gets{font-family:var(--mono);font-size:12px;line-height:1.6;color:var(--fog);background:var(--obsidian);border-radius:6px;padding:8px 10px;overflow-wrap:anywhere}.vb-gets b{color:var(--mist);font-weight:400}
+.vb-files{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,160px),1fr));gap:10px;align-items:start;max-width:560px;min-width:0}
+.vb-files figure{margin:0;min-width:0}.vb-files img,.vb-files video{width:100%;max-height:260px;object-fit:contain;border-radius:6px;background:#000;display:block}
+.vb-files figcaption{font-size:11.5px;color:var(--fog);margin-top:4px;overflow-wrap:anywhere}
+.vb-cmt{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}.vb-cmt>p{flex:1 1 220px}.vb-cmt>.vb-files{flex:1 1 260px}
+@media(max-width:720px){.vb-fl .icon-btn{min-width:44px;min-height:44px}.vb-ar .btn{height:44px}}
 .qa-opts{display:grid;gap:6px}
 .qa-opts button{text-align:left;min-height:40px;padding:8px 12px;border:1px solid var(--graphite);border-radius:8px;background:transparent;color:var(--paper);font:inherit;font-size:14px;cursor:pointer}
 .qa-opts button:hover{background:var(--wash)}.qa-opts button[aria-pressed=true]{border-color:var(--paper);background:var(--wash)}
@@ -2770,6 +2791,109 @@ const sumTok=ag=>ag.reduce((s,a)=>s+(a.tokens||0),0);
 const proj=id=>DATA.projects.find(p=>p.id===id);
 const agentsOf=p=>DATA.agents.filter(a=>a.project===p.id);
 const answers={...DATA.answers};
+const ATT_MAX=10,ATT_MB=200,ATT_SLICE=8*1024*1024;
+const attIco=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
+const ATT_CLIP="M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1 0 01-1.5-1.4l4.6-4.6";
+const attSize=b=>b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
+let attId=0,attPaste=0;
+/* ---------- videos and images next to a text field: an inbox answer, a roadmap note, a prototype comment ---------- */
+// A field's key is "ib:<item>", "rm:<row>" or "pr:<prototype>:<version>". vbLists holds a list only once the owner
+// changes the field's files; until then the box shows what is saved
+const vbLists={};
+const VB_EXT=/\.(mp4|m4v|mov|webm|png|jpe?g|gif|webp)$/i;
+const vbImg=f=>/\.(png|jpe?g|gif|webp)$/i.test(f.name);
+const vbUrl=id=>"api/uploads/"+id+Q;
+const vbOwner=()=>!tmOn()||TM.data.me.owner;
+const vbSaved=k=>{const[t,id]=k.split(":");return(t==="ib"?answers[id]?.files:t==="rm"?(DATA.roadmap?.items||[]).find(x=>x.id===id)?.files:null)||[]};
+const vbNew=k=>Object.assign(vbSaved(k).map(f=>({id:f.id,uid:f.id,name:f.name,size:f.size,have:f.size,url:vbUrl(f.id),state:"ok"})),{key:k,msgs:[]});
+const vbList=k=>vbLists[k]||(vbLists[k]=vbNew(k));
+// "2 videos and 1 image"
+const vbKinds=fs=>{const i=fs.filter(vbImg).length,v=fs.length-i;return[v&&`${v} video${v>1?"s":""}`,i&&`${i} image${i>1?"s":""}`].filter(Boolean).join(" and ")};
+const vbMedia=(f,url)=>vbImg(f)?`<img src="${esc(url)}" alt="${esc(f.name)}">`:`<video src="${esc(url)}" controls playsinline preload="metadata"></video>`;
+const vbGallery=fs=>`<div class="vb-files">${fs.map(f=>`<figure>${vbMedia(f,vbUrl(f.id))}<figcaption>${esc(f.name)} · ${attSize(f.size)}</figcaption></figure>`).join("")}</div>`;
+// why the form cannot be saved yet, or ""
+function vbWhyNot(L){
+ const up=L.filter(f=>f.state==="up").length,bad=L.filter(f=>f.state==="bad").length;
+ return up?`${up} ${up>1?"files are":"file is"} still uploading. Wait until ${up>1?"they are":"it is"} done.`:bad?`${bad} ${bad>1?"files":"file"} did not upload. Retry or remove ${bad>1?"them":"it"}.`:"";
+}
+function vbRow(f){
+ const img=vbImg(f),pct=Math.floor(100*f.have/f.size),x=l=>`<button class="icon-btn" type="button" data-vdel aria-label="${l} ${esc(f.name)}">×</button>`;
+ const st=f.state==="up"?`Uploading ${pct}% · ${attSize(f.have)} of ${attSize(f.size)}<span class="vb-bar"><i style="width:${pct}%"></i></span>`:f.state==="bad"?`<span class="vb-bad">Not uploaded: ${esc(f.err)}</span>`:`${attSize(f.size)}${f.secs?` · ${Math.floor(f.secs/60)}:${String(Math.floor(f.secs%60)).padStart(2,"0")}`:""} · ready`;
+ const acts=f.state==="up"?x("Stop and remove"):(f.state==="bad"?`<button class="btn sm" type="button" data-vretry>Retry</button>`:`<button class="btn sm" type="button" data-vplay>${f.open?"Hide":img?"View":"Play"}</button>`)+x("Remove");
+ return`<li data-f="${f.id}"><div class="vb-row"><button type="button" class="vb-th" data-vplay aria-label="${img?"View":"Play"} ${esc(f.name)}">${img?`<img src="${esc(f.url)}" alt="">`:`<video src="${esc(f.url)}" muted preload="metadata"></video>`}</button><span class="qa-fn"><b>${esc(f.name)}</b><small>${st}</small></span>${acts}</div>${f.state==="ok"&&f.open?`<div class="vb-player">${vbMedia(f,f.url)}</div>`:""}</li>`;
+}
+function vbFoot(L){
+ const n=L.length,full=n>=ATT_MAX,key=/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V",ok=L.filter(f=>f.state==="ok"),why=L.tried&&vbWhyNot(L);
+ const pick=full?"":`<label class="btn" tabindex="0" role="button">${attIco(ATT_CLIP)}${n?"Add more":"Attach videos or images"}<input type="file" multiple hidden accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/gif,image/webp,.mp4,.m4v,.mov,.webm"></label>`;
+ const hint=full?`${n} of ${ATT_MAX} attached. Remove one to add another.`:n?`or drop or paste more (${key}). ${n} of ${ATT_MAX} attached, ${ATT_MB} MB each.`:`or drop files here, or paste them (${key}). Up to ${ATT_MAX} files, ${ATT_MB} MB each.`;
+ const what={ib:"your answer and note",rm:"the note",pr:"your comment"}[L.key.split(":")[0]];
+ return`<div class="vb-ar">${pick}<span class="vb-hint">${hint}</span><b class="vb-now">Drop to attach</b></div>${[...L.msgs,why].filter(Boolean).map(m=>`<div class="vb-err" role="alert">${esc(m)}</div>`).join("")}${L.gone?`<div class="vb-gone" role="status">Removed ${esc(L.gone.item.name)}. <button type="button" class="linkbtn" data-vundo>Undo</button></div>`:""}${ok.length?`<div class="vb-gets">What the agent gets: ${what} and <b>${ok.length} ${ok.length>1?"files":"file"}</b> (${vbKinds(ok)}, ${attSize(ok.reduce((a,f)=>a+f.size,0))}): ${ok.map(f=>esc(f.name)).join(", ")}.${ok.some(f=>!vbImg(f))?" Files only, no transcript.":""}</div>`:""}`;
+}
+function vbBox(k){
+ const saved=vbSaved(k);
+ if(k.startsWith("ib:")&&!vbLists[k]&&saved.length){
+  const l=DATA.levers.find(x=>"ib:"+x.id===k);
+  return`<div class="vb" data-vb="${esc(k)}">${vbGallery(saved)}<div class="vb-sent"><span>${saved.length} ${saved.length>1?"files":"file"} ${l?.thread?"sent to the agent":"saved"} with your answer</span>${vbOwner()?`<button type="button" class="btn sm" data-vedit>Change files</button>`:""}</div></div>`;
+ }
+ if(!vbOwner())return"";
+ const L=vbLists[k]||vbNew(k);
+ return`<div class="vb" data-vb="${esc(k)}"><ul class="vb-fl">${L.map(vbRow).join("")}</ul><div class="vb-foot">${vbFoot(L)}</div></div>`;
+}
+const vbZone=(k,field)=>`<div class="vb-zone" data-vzone="${esc(k)}">${field}${vbBox(k)}</div>`;
+// keeps every row that did not change, so an open player goes on playing and an open file picker stays alive
+function vbDraw(k){
+ const L=vbLists[k];
+ for(const box of document.querySelectorAll("[data-vb]")){
+  if(box.dataset.vb!==k)continue;
+  const ul=box.querySelector(".vb-fl");
+  if(!L||!ul){box.outerHTML=vbBox(k);continue}
+  const had=new Map([...ul.children].map(li=>[li.dataset.f,li]));
+  ul.replaceChildren(...L.map(f=>{
+   const h=vbRow(f),li=had.get(f.id);if(li&&li._h===h)return li;
+   const t=document.createElement("template");t.innerHTML=h;t.content.firstChild._h=h;return t.content.firstChild;
+  }));
+  const foot=box.querySelector(".vb-foot"),h=vbFoot(L);
+  if(foot._h!==h){foot.innerHTML=h;foot._h=h}
+ }
+}
+// a refused file is named and the good ones in the same pick, drop or paste are still added
+function vbAdd(k,files,pasted){
+ const L=vbList(k);L.msgs=[];L.gone=null;
+ for(const x of files){
+  const name=pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name;
+  const no=!VB_EXT.test(name)?`${name} is not a video or an image. Attach MP4, MOV, WebM, PNG, JPG, GIF or WebP files.`:x.size>ATT_MB*1e6?`${name} is ${attSize(x.size)}, over ${ATT_MB} MB. Trim it, or paste a link to it in the text instead.`:!x.size?`${name} is empty.`:L.length>=ATT_MAX?`${name} was not added. Up to ${ATT_MAX} files per message.`:"";
+  if(no){L.msgs.push(no);continue}
+  const f={id:"n"+(++attId),name,type:x.type,size:x.size,url:URL.createObjectURL(x),file:x,have:0};
+  L.push(f);
+  if(!vbImg(f)){const v=document.createElement("video");v.preload="metadata";v.onloadedmetadata=()=>{f.secs=v.duration;vbDraw(k)};v.src=f.url}
+  attUp(L,f);
+ }
+ if([...document.querySelectorAll("[data-form] [data-vb]")].some(b=>b.dataset.vb===k))dirty=true; // an unsaved answer
+ vbDraw(k);tick();
+}
+// before a form is sent: false, and the box says why, while a file is uploading or failed
+function vbReady(k){
+ const L=vbLists[k];if(!L)return true;
+ L.tried=Boolean(vbWhyNot(L));vbDraw(k);
+ if(L.tried)[...document.querySelectorAll("[data-vb]")].find(b=>b.dataset.vb===k&&b.getClientRects().length)?.scrollIntoView({block:"nearest"});
+ return!L.tried;
+}
+const vbSend=k=>vbLists[k]?vbLists[k].map(f=>({id:f.uid})):vbSaved(k).map(f=>({id:f.id}));
+function vbForget(k){vbLists[k]?.forEach(f=>{if(f.state!=="ok")f.gone=true});delete vbLists[k]}
+document.addEventListener("click",e=>{
+ const x=e.target.closest?.("[data-vplay],[data-vdel],[data-vretry],[data-vundo],[data-vedit]");if(!x)return;
+ e.preventDefault();e.stopPropagation();
+ const k=x.closest("[data-vb]").dataset.vb,L=vbList(k);
+ if(x.matches("[data-vundo]")){if(L.gone){L.splice(L.gone.idx,0,L.gone.item);L.gone=null}}
+ else if(!x.matches("[data-vedit]")){
+  const i=L.findIndex(f=>f.id===x.closest("[data-f]").dataset.f),f=L[i];if(!f)return;
+  if(x.matches("[data-vplay]")){if(f.state!=="ok")return;f.open=!f.open}
+  else if(x.matches("[data-vretry]"))attUp(L,f);
+  else{L.splice(i,1);L.msgs=[];if(f.state==="ok")L.gone={item:{...f,open:false},idx:i};else{f.gone=true;L.gone=null}}
+ }
+ if((x.matches("[data-vdel]")||x.matches("[data-vundo]"))&&x.closest("[data-form]"))dirty=true;
+ vbDraw(k);tick();
+},true);
 const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
 let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="";
@@ -3379,7 +3503,7 @@ function renderContext(s){
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.target||"no session";
-  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
+  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
@@ -3390,7 +3514,7 @@ function leverRow(l){
     <p class="ctx">${renderContext(l.context)} <a href="#/p/${p.id}">Open project</a></p>
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
-    <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
+    ${vbZone("ib:"+l.id,`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`)}
     <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
@@ -5340,7 +5464,7 @@ function renderProtoDrawer(proto,v,prod){
   ${v.note?`<div class="box"><h2>Feature note</h2><p style="font-size:13px;line-height:1.55;color:var(--mist);margin:0">${esc(v.note)}</p></div>`:""}
   ${v.look_at&&v.look_at.length?`<div class="box"><h2>What to look at</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.look_at.map(b=>`<li>${esc(b)}</li>`).join("")}</ul></div>`:""}
   ${v.decisions&&v.decisions.length?`<div class="box"><h2>Decisions recorded</h2><ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.7;color:var(--mist)">${v.decisions.map(d=>`<li>${esc(d)}</li>`).join("")}</ul></div>`:""}
-  ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><p class="sb-box">${esc(v.sent_back_reason)}</p></div>`:""}
+  ${v.sent_back_reason?`<div class="box"><h2>Sent back: reason</h2><div class="vb-cmt"><p class="sb-box">${esc(v.sent_back_reason)}</p>${v.sent_back_files?.length?vbGallery(v.sent_back_files):""}</div></div>`:""}
   <div class="box"><h2>Version history <span class="ct" ${Tf("Total recorded versions of this prototype.")}>${proto.versions.length}</span></h2>${proto.versions.map(x=>`<div class="mrow"${x.v!==v.v?` data-popen="${esc(proto.id)}" data-pver="${x.v}" tabindex="0" role="button" style="cursor:pointer"`:""}><i class="dot ${protoDot(x.status)}"></i><span style="font-weight:510;color:var(--paper)"><span class="mono" ${Tf(PROTO_LABEL[x.status]||x.status)}>v${x.v}</span></span><span class="fog" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px">${esc((x.note||"").slice(0,48))}${(x.note||"").length>48?"...":""}</span><span class="mono ash" style="margin-left:auto;font-size:12px" ${Tf("Age since version was posted.")}>${ago(x.date)}</span></div>`).join("")}</div>
   <div class="box"><h2>Links</h2><div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
@@ -5354,7 +5478,7 @@ function renderProtoDrawer(proto,v,prod){
     <div id="protoSbArea" style="display:none;margin-top:12px">
       <div style="display:grid;gap:6px;margin:0 0 8px">
         <label for="protoSbReason" style="font-size:12px;color:var(--fog)">Describe what to change (required)</label>
-        <textarea id="protoSbReason" placeholder="Feedback for the agent…" style="height:80px"></textarea>
+        ${vbZone(`pr:${proto.id}:${v.v}`,`<textarea id="protoSbReason" placeholder="Feedback for the agent…" style="height:80px"></textarea>`)}
         <div id="protoSbErr" class="err" style="display:none">Please describe what to change before sending back.</div>
       </div>
       <div style="display:flex;gap:8px">
@@ -5366,7 +5490,8 @@ function renderProtoDrawer(proto,v,prod){
 }
 
 function openProtoDrawer(id,ver){openProto=id;openProtoVer=ver!=null?Number(ver):null;syncProtoDrawer();}
-function closeProtoDrawer(){openProto=null;openProtoVer=null;const t=$("#protoSbReason");if(t)t.value="";const dw=$("#protoDrawer");if(dw&&dw.open)dw.close();}
+const vbProtoKey=()=>{const d=$("#protoDrawer").dataset;return`pr:${d.id}:${d.ver}`};
+function closeProtoDrawer(){if(openProto)vbForget(vbProtoKey());openProto=null;openProtoVer=null;const t=$("#protoSbReason");if(t)t.value="";const dw=$("#protoDrawer");if(dw&&dw.open)dw.close();}
 function syncProtoDrawer(){
   const dw=$("#protoDrawer");
   if(!dw)return;
@@ -5389,23 +5514,27 @@ function toggleProtoSb(){
   if(!a)return;
   const show=a.style.display==="none"||a.style.display==="";
   a.style.display=show?"block":"none";
-  if(!show){const t=$("#protoSbReason");if(t)t.value=""}
+  if(!show){const t=$("#protoSbReason");if(t)t.value="";const k=vbProtoKey();vbForget(k);vbDraw(k)}
   if(show){const t=$("#protoSbReason");if(t)t.focus()}
 }
 function doProtoAction(id,action){
-  let reason="";
+  let reason="",files=[];
+  const vk=vbProtoKey();
   if(action==="sendback"){
     const ta=$("#protoSbReason");
     reason=(ta?ta.value:"").trim();
     if(!reason){const err=$("#protoSbErr");if(err)err.style.display="block";if(ta){ta.style.borderColor="var(--red)";ta.focus()}return}
+    if(!vbReady(vk))return;
+    files=vbSend(vk);
   }
-  fetch("api/protos"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,v:Number(($("#protoDrawer")||{dataset:{}}).dataset.ver)||(DATA.protos.find(p=>p.id===id)||{versions:[{}]}).versions[0].v,action,reason})})
+  fetch("api/protos"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,v:Number(($("#protoDrawer")||{dataset:{}}).dataset.ver)||(DATA.protos.find(p=>p.id===id)||{versions:[{}]}).versions[0].v,action,reason,...(files.length?{files}:{})})})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       const proto=DATA.protos.find(p=>p.id===id);
       const same=b.version&&proto&&b.version.v===proto.versions[0].v;
       if(same)proto.versions[0]={...b.version,token:proto.versions[0].token};
       if(r.status===409){render();ffToast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
+      vbForget(vk);
       render();
       ffToast(b.delivered?`Sent to ${b.to||"the agent"}${action==="validate"?": validated":" with your note"}`:`Saved (${b.why||"no message sent"})`);
     }))
@@ -9544,6 +9673,8 @@ function roadDrawer(id){
   const pName = DATA.products[i.product]?.name || i.product;
   const pObj = i.project ? proj(i.project) : null;
   const j = (pObj?.updates || []).map(u => [u[0].slice(0,10), u[3]]);
+  const vk="rm:"+id;
+  vbForget(vk);  // a drawer closed without Save keeps nothing
 
   layer(`<div class="scrim" data-close></div><aside class="drawer rm-drawer" role="dialog" aria-label="${esc(i.title)}">
    <div class="drawer-h">${roadLabel(i)?`<span class="mono fog">${esc(i.id)}</span>`:""}<span class="fog" style="font-size:12px">${esc(pName)}</span><button class="btn sm" style="margin-left:auto" data-close>Close</button></div>
@@ -9554,7 +9685,7 @@ function roadDrawer(id){
      <div class="fld"><label for="f-l">Lane</label><select id="f-l" ${ro?"disabled":""}>${["now","next","later","icebox","done"].map(l=>`<option value="${esc(l)}" ${i.lane===l?"selected":""}>${roadLaneName(l)}</option>`).join("")}</select></div>
      <div class="fld"><label for="f-d">Target date</label><input id="f-d" type="date" value="${esc(i.due||"")}" ${ro?"disabled":""}></div>
     </div>
-    <div class="fld"><label for="f-n">Why it matters / what done means (agents read this)</label><textarea id="f-n" ${ro?"disabled":""} placeholder="e.g. What changes for users, and what proves it is done.">${esc(i.note||"")}</textarea></div>
+    <div class="fld"><label for="f-n">Why it matters / what done means (agents read this)</label>${(field=>ro||!vbOwner()?field+(i.files?.length?vbGallery(i.files):""):vbZone(vk,field))(`<textarea id="f-n" ${ro?"disabled":""} placeholder="e.g. What changes for users, and what proves it is done.">${esc(i.note||"")}</textarea>`)}</div>
     <dl class="kv">
      ${i.sourceStatus?`<dt>Notion status</dt><dd>${esc(i.sourceStatus)} <span class="ash" style="font-size:12px">(agents move it)</span></dd>`:""}
      <dt>Progress</dt><dd>${i.prog&&i.prog[1]?`<span class="mono">${i.prog[0]}/${i.prog[1]}</span> units`:'<span class="ash">no build plan yet</span>'}</dd>
@@ -9568,7 +9699,10 @@ function roadDrawer(id){
 
   const sv=document.getElementById("f-save");
   if(sv)sv.onclick=()=>{
-    const prev={title:i.title, due:i.due, note:i.note, lane:i.lane, rank:i.rank};
+    if(!vbReady(vk))return;
+    const files=vbLists[vk]?vbSend(vk):null;  // null: the owner did not touch them
+    const prev={title:i.title, due:i.due, note:i.note, files:i.files, lane:i.lane, rank:i.rank};
+    const back=files?{files:(i.files||[]).map(f=>({id:f.id}))}:{};  // Undo sends the old ones again
     const oldSibs=roadLaneOf(i.product, prev.lane), oldK=oldSibs.findIndex(x=>x.id===id);
     const prevBefore=oldK>=0&&oldK<oldSibs.length-1?oldSibs[oldK+1].id:null;  // Undo puts it back here
     const newT = document.getElementById("f-t").value.trim() || i.title;
@@ -9580,13 +9714,16 @@ function roadDrawer(id){
     fetch("api/roadmap"+Q, {
       method: "POST",
       headers: {"Content-Type":"application/json", "Sec-Fetch-Site":"same-origin"},
-      body: JSON.stringify({action: "set", id, title: newT, due: newDue, note: newNote})
+      body: JSON.stringify({action: "set", id, title: newT, due: newDue, note: newNote, ...(files?{files}:{})})
     })
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(!r.ok) throw new Error(b.error || ("HTTP "+r.status));
       i.title = newT;
       i.due = newDue !== "none" ? newDue : undefined;
       i.note = newNote;
+      i.files = b.item?.files;
+      vbForget(vk);
+      const withFiles = files?.length ? ` with ${vbKinds(i.files||[])}` : "";
 
       if(to !== prev.lane){
         return fetch("api/roadmap"+Q, {
@@ -9619,7 +9756,7 @@ function roadDrawer(id){
               return fetch("api/roadmap"+Q, {
                 method: "POST",
                 headers: {"Content-Type":"application/json", "Sec-Fetch-Site":"same-origin"},
-                body: JSON.stringify({action: "set", id, title: prev.title, due: prev.due || "none", note: prev.note || ""})
+                body: JSON.stringify({action: "set", id, title: prev.title, due: prev.due || "none", note: prev.note || "", ...back})
               }).then(r4=>r4.json().catch(()=>({})).then(b4=>{
                 if(!r4.ok) throw new Error(b4.error || ("HTTP "+r4.status));
                 Object.assign(i, prev); loadRoadmapFromServer();
@@ -9628,7 +9765,7 @@ function roadDrawer(id){
               }));
             })).catch(err=>toast("Undo failed: "+err.message));
           };
-          toast(`Saved ${esc(roadShortT(i))}. ${notion?"Notion updated.":"Saved."} Agents see it at their next session start. <button class="linkbtn" data-act="undo" style="color:var(--paper)">Undo</button>`, true);
+          toast(`Saved ${esc(roadShortT(i))}${withFiles}. ${notion?"Notion updated.":"Saved."} Agents see it at their next session start. <button class="linkbtn" data-act="undo" style="color:var(--paper)">Undo</button>`, true);
         }));
       } else {
         render();
@@ -9636,7 +9773,7 @@ function roadDrawer(id){
           fetch("api/roadmap"+Q, {
             method: "POST",
             headers: {"Content-Type":"application/json", "Sec-Fetch-Site":"same-origin"},
-            body: JSON.stringify({action: "set", id, title: prev.title, due: prev.due || "none", note: prev.note || ""})
+            body: JSON.stringify({action: "set", id, title: prev.title, due: prev.due || "none", note: prev.note || "", ...back})
           }).then(r3=>r3.json().catch(()=>({})).then(b3=>{
             if(!r3.ok) throw new Error(b3.error || ("HTTP "+r3.status));
             Object.assign(i, prev); loadRoadmapFromServer();
@@ -9644,7 +9781,7 @@ function roadDrawer(id){
             toast("Undone.");
           })).catch(err=>toast("Undo failed: "+err.message));
         };
-        toast(`Saved ${esc(roadShortT(i))}. ${notion?"Notion updated.":"Saved."} Agents see it at their next session start. <button class="linkbtn" data-act="undo" style="color:var(--paper)">Undo</button>`, true);
+        toast(`Saved ${esc(roadShortT(i))}${withFiles}. ${notion?"Notion updated.":"Saved."} Agents see it at their next session start. <button class="linkbtn" data-act="undo" style="color:var(--paper)">Undo</button>`, true);
       }
     }))
     .catch(err=>{ toast("Save failed: "+err.message); });
@@ -12322,7 +12459,7 @@ const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
 let qaFeature=()=>{}; // open New feature on one project; set by the + New block
-const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>lmDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -12588,7 +12725,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("#prCostViewCached")){prCostState.ignoreTelemetryErr=true;render();return}
   const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
   const tt=e.target.closest("[data-tok-toggle]");if(tt){showAllTokens=!showAllTokens;render();return}
-  const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever&&!confirm("Discard your unsaved answer?"))return;openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
+  const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever&&!confirm("Discard your unsaved answer?"))return;if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
   const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){location.hash=cardHref(route.product,c.dataset.open);return}
   const msgBtn=e.target.closest("[data-agent-msg]");
@@ -12786,9 +12923,12 @@ document.addEventListener("submit",e=>{
   const refusal=tmRefusal(f.dataset.form);
   if(refusal){btn.disabled=true;msg.innerHTML=`<span class="fog">${esc(refusal)}</span>`;return}
   if(!choice){msg.innerHTML=`<span class="err">Pick an option first.</span>`;return}
+  const vk="ib:"+f.dataset.form;
+  if(!vbReady(vk))return;
+  const files=vbSend(vk);
   btn.disabled=true;btn.textContent="Saving…";
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
-  fetch("api/answers"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note:f.note.value}})})
+  fetch("api/answers"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note:f.note.value,...(files.length?{files}:{})}})})
    .then(r=>r.json().catch(()=>({})).then(b=>{
      if(r.status===403&&!b.refused&&!b.error?.includes("key")){btn.disabled=false;btn.textContent="Save answer";signedOut=true;renderPreservingDraft();return}
      if(r.status===409){
@@ -12807,7 +12947,7 @@ document.addEventListener("submit",e=>{
        return;
      }
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
-     for(const k in answers)delete answers[k];Object.assign(answers,b);openLever=null;dirty=false;render()
+     for(const k in answers)delete answers[k];Object.assign(answers,b);vbForget(vk);openLever=null;dirty=false;render()
    }),()=>fail("the server did not answer"));
 });
 let closedInfo={};
@@ -13479,12 +13619,8 @@ document.addEventListener("drop",e=>{
 /* ---------- files and links, in every form that starts work ---------- */
 // attList[form] -> its list. A row is {id,name,link:true,url} or {id,name,type,size,url,file,state:"up"|"ok"|"bad",have,uid,err}
 const attList={as:()=>AS.files};
-const ATT_MAX=10,ATT_MB=200,ATT_SLICE=8*1024*1024;
-const attIco=d=>`<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/></svg>`;
-let attId=0,attPaste=0;
 // L.at: the number of the question on screen. A file added there belongs to it. L.all shows every file
 const attHere=L=>L.all?L:L.filter(f=>f.at===L.at);
-const attSize=b=>b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
 function attRow(f){
  const th=f.link?`<i class="qa-th">${attIco("M6.5 9.5l3-3M7 4.5l1.5-1.5a3 3 0 014.5 4.5L11.5 9M9 11.5L7.5 13A3 3 0 013 8.5L4.5 7")}</i>`:/^image\//.test(f.type)?`<img class="qa-th" src="${esc(f.url)}" alt="">`:/^video\//.test(f.type)?`<video class="qa-th" src="${esc(f.url)}" muted preload="metadata"></video>`:`<i class="qa-th">${attIco("M4 2h5l3 3v9H4zM9 2v3h3")}</i>`;
  const st=f.link?"Link":f.state==="up"?`Uploading ${Math.floor(100*f.have/f.size)}%`:f.state==="bad"?`<span style="color:#f3a3a3">Not uploaded: ${esc(f.err)}</span>`:attSize(f.size);
@@ -13492,10 +13628,10 @@ function attRow(f){
 }
 function attBox(form){
  const L=attList[form]();
- return`<div class="qa-att" data-att="${form}"><div class="as-lbl">Files or links (optional)</div><div class="qa-zone"><div class="qa-ar"><label class="btn" tabindex="0" role="button">${attIco("M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1 0 01-1.5-1.4l4.6-4.6")}Add files<input type="file" multiple hidden></label><span class="qa-hint">or drop them here, or press ${/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V"}</span><b class="qa-now">Drop to add</b></div><div class="ff-in qa-paste" data-f-link contenteditable="true" role="textbox" aria-label="Paste a link, a photo or a video" data-ph="Paste a link, a photo or a video" spellcheck="false" autocapitalize="off">${esc(L.txt||"")}</div></div><div class="ff-err" data-f-err role="alert" hidden></div><ul class="qa-fl">${attHere(L).map(attRow).join("")}</ul></div>`;
+ return`<div class="qa-att" data-att="${form}"><div class="as-lbl">Files or links (optional)</div><div class="qa-zone"><div class="qa-ar"><label class="btn" tabindex="0" role="button">${attIco(ATT_CLIP)}Add files<input type="file" multiple hidden></label><span class="qa-hint">or drop them here, or press ${/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V"}</span><b class="qa-now">Drop to add</b></div><div class="ff-in qa-paste" data-f-link contenteditable="true" role="textbox" aria-label="Paste a link, a photo or a video" data-ph="Paste a link, a photo or a video" spellcheck="false" autocapitalize="off">${esc(L.txt||"")}</div></div><div class="ff-err" data-f-err role="alert" hidden></div><ul class="qa-fl">${attHere(L).map(attRow).join("")}</ul></div>`;
 }
 const attOf=box=>attList[box.dataset.att]();
-function attDraw(L){document.querySelectorAll(".qa-att").forEach(b=>{if(attOf(b)===L)b.querySelector(".qa-fl").innerHTML=attHere(L).map(attRow).join("")});tick()}
+function attDraw(L){if(L.key)vbDraw(L.key);else document.querySelectorAll(".qa-att").forEach(b=>{if(attOf(b)===L)b.querySelector(".qa-fl").innerHTML=attHere(L).map(attRow).join("")});tick()}
 const attShow=box=>(box.querySelector(".qa-fl li:last-child")||box).scrollIntoView({block:"nearest"});
 const attErr=(box,m)=>{const e=box.querySelector("[data-f-err]");e.hidden=!m;e.textContent=m||""};
 // slices, because a proxy may refuse a large request. A slice that fails is sent again, then Retry goes on from there
@@ -13565,8 +13701,12 @@ function attReady(form){
 const attSend=L=>L.length?{files:L.map(f=>({...(f.link?{url:f.url}:{id:f.uid}),...(f.at?{about:f.at}:{})}))}:{};
 const attDrop=L=>{L.forEach(f=>{f.gone=true;if(!f.link)URL.revokeObjectURL(f.url)});L.length=0;L.txt=""};
 // closing the file picker without a choice fires a cancel event that bubbles, and the dialogs close on cancel
-document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input"))e.stopPropagation()},true);
-document.addEventListener("change",e=>{const b=e.target.closest?.(".qa-att");if(b&&e.target.type==="file"){attAdd(b,[...e.target.files]);e.target.value=""}});
+document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input,.vb input"))e.stopPropagation()},true);
+document.addEventListener("change",e=>{
+ const b=e.target.closest?.(".qa-att,.vb");if(!b||e.target.type!=="file")return;
+ const f=[...e.target.files];e.target.value="";
+ if(b.dataset.vb)vbAdd(b.dataset.vb,f);else attAdd(b,f);
+});
 document.addEventListener("input",e=>{if(e.target.matches?.("[data-f-link]"))attOf(e.target.closest(".qa-att")).txt=e.target.textContent});
 document.addEventListener("click",e=>{
  const x=e.target.closest?.("[data-f-del],[data-f-retry]");if(!x)return;e.stopPropagation();
@@ -13579,31 +13719,47 @@ document.addEventListener("keydown",e=>{
   if(e.key!=="Escape")e.stopPropagation(); // the page's one-key shortcuts
   if(e.key==="Enter"&&!e.isComposing){e.preventDefault();attTyped(e.target.closest(".qa-att"))}
  }
- if(e.target.matches?.(".qa-ar label")&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();e.target.querySelector("input").click()}
+ if(e.target.matches?.(".qa-ar label,.vb-ar label")&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();e.target.querySelector("input").click()}
 },true);
 // on the document, not the form: after a click on empty space a paste goes to the page body, and a file
 // dropped beside the form would open in place of the page
 const attOpen=()=>document.querySelector("dialog[open] .qa-att");
+// after a click on empty space: the one video-and-image field on screen, in the drawer if one is open
+function vbOnly(){
+ const root=document.querySelector("dialog[open]")||document.querySelector(".rm-drawer")||document;
+ const z=[...root.querySelectorAll("[data-vzone]")].filter(z=>z.getClientRects().length&&z.querySelector(".vb"));
+ return z.length===1?z[0]:null;
+}
 document.addEventListener("paste",e=>{
- const b=attOpen(),c=e.clipboardData;if(!b||!c)return;
+ const b=attOpen(),c=e.clipboardData;if(!c)return;
  const f=[...c.files],t=c.getData("text/plain"),k=e.target.closest?.("[data-f-link]"),field=e.target.closest?.("input,textarea");
  // Word and Excel copy the text and a picture of it: keep the text
- if(f.length&&!(t.trim()&&c.types.includes("text/html"))){e.preventDefault();attAdd(b,f,true);return}
+ const files=f.length&&!(t.trim()&&c.types.includes("text/html"));
+ if(!b){
+  const z=files&&(e.target.closest?.("[data-vzone]")||!field&&vbOnly());
+  if(z&&z.querySelector(".vb")&&vbOwner()){e.preventDefault();vbAdd(z.dataset.vzone,f,true)}
+  return;
+ }
+ if(files){e.preventDefault();attAdd(b,f,true);return}
  if(field)return;
  const L=attUrls(t);e.preventDefault();
  if(L.length)L.every(u=>attLink(b,u));else if(k)document.execCommand("insertText",false,t.replace(/\s+/g," "));
  else if(t.trim())attErr(b,"That is text, not a file or a link. Click a text field first, then paste.");
 });
 let attDragT=0;
-const attDragEnd=()=>document.querySelectorAll(".qa-drag").forEach(d=>d.classList.remove("qa-drag"));
+const attDragEnd=()=>document.querySelectorAll(".qa-drag,.vb-drag").forEach(d=>d.classList.remove("qa-drag","vb-drag"));
+const vbOver=e=>{const z=e.target.closest?.("[data-vzone]");return z&&vbOwner()&&z.querySelector(".vb")?z:null};
 const attCarries=e=>{const T=e.dataTransfer?.types||[];return T.includes("Files")||T.includes("text/uri-list")&&Boolean(attOpen())};
 document.addEventListener("dragover",e=>{
- if(!attCarries(e))return;e.preventDefault();const b=attOpen();e.dataTransfer.dropEffect=b?"copy":"none";if(!b)return;
- const d=b.closest("dialog");if(!d.classList.contains("qa-drag")){d.classList.add("qa-drag");b.scrollIntoView({block:"nearest"})}
+ if(!attCarries(e))return;e.preventDefault();const b=attOpen(),z=!b&&vbOver(e);e.dataTransfer.dropEffect=b||z?"copy":"none";
+ if(z)z.classList.add("vb-drag");
+ else if(b){const d=b.closest("dialog");if(!d.classList.contains("qa-drag")){d.classList.add("qa-drag");b.scrollIntoView({block:"nearest"})}}
+ else return;
  clearTimeout(attDragT);attDragT=setTimeout(attDragEnd,500); // dragleave is unreliable between children
 });
 document.addEventListener("drop",e=>{
- if(!attCarries(e))return;e.preventDefault();clearTimeout(attDragT);attDragEnd();const b=attOpen();if(!b)return;
+ if(!attCarries(e))return;e.preventDefault();clearTimeout(attDragT);attDragEnd();const b=attOpen();
+ if(!b){const z=vbOver(e);if(z&&e.dataTransfer.files.length)vbAdd(z.dataset.vzone,[...e.dataTransfer.files]);return}
  const D=e.dataTransfer,dir=[...D.items].map(i=>i.kind==="file"&&i.webkitGetAsEntry?.()).filter(x=>x&&x.isDirectory).map(x=>x.name),f=[...D.files].filter(x=>!dir.includes(x.name));
  if(f.length)attAdd(b,f);else if(!dir.length)attUrls(D.getData("text/uri-list").replace(/^#.*$/gm,"")).every(u=>attLink(b,u));
  if(dir.length)attErr(b,`${dir.join(", ")} is a folder. Zip it, or drop the files inside it.`);

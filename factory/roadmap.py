@@ -464,7 +464,7 @@ def _apply_update(item, title, due, note, project):
     return title_changed, due_changed
 
 
-def update(id, title=None, due=None, note=None, project=None):
+def update(id, title=None, due=None, note=None, project=None, files=None):
     if project is not None:
         p = project.strip()
         if p and p != "none":
@@ -475,6 +475,11 @@ def update(id, title=None, due=None, note=None, project=None):
         prod = item.get("product")
         _require_writable(prod, data)
         title_changed, due_changed = _apply_update(item, title, due, note, project)
+        if files is not None:  # videos and images next to the note
+            if files:
+                item["files"] = files
+            else:
+                item.pop("files", None)
         source_cfg = get_notion_config(prod) if item.get("source") == "notion" else None
         if source_cfg and (title_changed or due_changed):
             _execute_notion_writes([(item.get("sourceId"), _build_patch_props(source_cfg, item, title_changed=title_changed,
@@ -482,7 +487,7 @@ def update(id, title=None, due=None, note=None, project=None):
                                    secrets.get_secret("notion-token"))
         item["updatedAt"] = now_iso()
         local_rec = data.setdefault("local", {}).setdefault(id, {})
-        for k in ("note", "project"):
+        for k in ("note", "project", "files"):
             if k in item:
                 local_rec[k] = item[k]
             else:
@@ -740,6 +745,9 @@ def sync(product=None):
                     stored_local = local_map.get(iid, {})
                     note = (old.get("note") if old else None) or stored_local.get("note")
                     proj_id = (old.get("project") if old else None) or stored_local.get("project")
+                    files = (old.get("files") if old else None) or stored_local.get("files")
+                    if files:
+                        it["files"] = files
                     if note:
                         it["note"] = note
                     if proj_id:
@@ -757,8 +765,10 @@ def sync(product=None):
                             it["rank"] = 999
 
                     link_project(it, projects)
-                    if it.get("note") or it.get("project"):
+                    if it.get("note") or it.get("project") or it.get("files"):
                         rec = cur_data.setdefault("local", {}).setdefault(iid, {})
+                        if it.get("files"):
+                            rec["files"] = it["files"]
                         if it.get("note"):
                             rec["note"] = it["note"]
                         if it.get("project"):

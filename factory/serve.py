@@ -4,7 +4,8 @@ GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
-POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
+GET  /api/uploads/<id> one attached video or image, in byte ranges
+POST /api/answers      {"<item id>": {"choice": "a", "note": "...", "files": [{"id"}]}}: merged into answers.json
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
@@ -47,7 +48,7 @@ def csp(page):
     this header keeps those scripts and their requests off the dashboard."""
     hashes = " ".join("'sha256-%s'" % base64.b64encode(hashlib.sha256(m).digest()).decode()
                       for m in re.findall(rb"<script(?![^>]*\bsrc\b)[^>]*>(.*?)</script>", page, re.S | re.I)) or "'none'"
-    return ("default-src 'none'; script-src %s; style-src 'unsafe-inline'; font-src data:; img-src data: blob:; media-src blob:; "
+    return ("default-src 'none'; script-src %s; style-src 'unsafe-inline'; font-src data:; img-src 'self' data: blob:; media-src 'self' blob:; "
             "connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % hashes)
 
 
@@ -55,10 +56,11 @@ def save_answers(patch, who=team.OWNER):
     """Validate and merge answers; returns (status, body). who (team.Who) is the caller: anyone but the owner
     answers only what team.answer_refusal allows, and the saved answer names them."""
     if not isinstance(patch, dict) or not 0 < len(patch) <= 50:
-        return 400, {"error": "expected {id: {choice, note}}"}
+        return 400, {"error": "expected {id: {choice, note, files}}"}
     now = store.now_iso()
     relay_queue = []
     close_threadless = []
+    attached = []
     try:  # where a note on an item with no thread goes reads T3: before the lock, which every writer waits on
         routes = {it["id"]: relay.threadless_route(it) for it in store.inbox().get("items", [])
                   if isinstance(it, dict) and it.get("id") in patch and not it.get("thread")}
@@ -93,12 +95,21 @@ def save_answers(patch, who=team.OWNER):
                 return 400, {"error": f"{k}: note must be text under {MAX_NOTE} characters"}
             if it.get("from") == "scan" and v["choice"] == "c" and not note.strip():
                 return 400, {"error": "Write your answer in the note first, or pick another option"}
+            try:
+                files = uploads.media(v.get("files"))
+            except uploads.UploadError as e:
+                return 400, {"error": f"{k}: {e}"}
+            if files and not who.owner:  # uploading is the owner's, and so is handing a file to an agent
+                return 403, {"error": "Only the owner can attach files.", "refused": "role"}
             data[k] = {"choice": v["choice"], "note": note, "at": now}
+            if files:
+                data[k]["files"] = files
+                attached.append((files, it.get("project")))
             if not who.owner:  # no "by" means the owner answered: agents and the decision log read it
                 data[k]["by"] = {"id": who.id, "name": who.name}
             if it.get("thread"):
                 relay_queue.append((it, v["choice"], note, now, None, None))
-            elif note.strip():
+            elif note.strip() or files:
                 action, target_thread, route_reason = routes.get(k) or relay.threadless_route(it)
                 if action != "skip":
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
@@ -114,12 +125,14 @@ def save_answers(patch, who=team.OWNER):
         if relay_queue:
             for it, choice, note, at, target_thread, route_reason in relay_queue:
                 try:
-                    entry = relay.enqueue(it, choice, note, at, thread=target_thread,
-                                          route_reason=route_reason, by=data[it["id"]].get("by"))
+                    entry = relay.enqueue(it, choice, note, at, thread=target_thread, route_reason=route_reason,
+                                          by=data[it["id"]].get("by"), files=data[it["id"]].get("files"))
                     if not isinstance(entry, dict) or entry.get("state") == "queued":
                         enqueued_any = True
                 except Exception as e:
                     sys.stderr.write(f"relay enqueue failed: {e}\n")
+    for files, project in attached:  # kept as long as the item's project
+        uploads.attach(files, "project", project)
     if enqueued_any:
         try:
             relay.trigger_delivery_async()
@@ -360,6 +373,10 @@ def save_proto(patch):
         return 400, {"error": "reason must be at most 2000 characters"}
     if action == "sendback" and not reason:
         return 400, {"error": "a reason is required to send back"}
+    try:
+        files = uploads.media(patch.get("files")) if action == "sendback" else []
+    except uploads.UploadError as e:
+        return 400, {"error": str(e)}
     with store.lock():
         protos = store.protos()
         proto = store.find_proto(protos, pid)
@@ -379,6 +396,8 @@ def save_proto(patch):
         else:
             latest["status"] = "sent-back"
             latest["sent_back_reason"] = reason
+            if files:
+                latest["sent_back_files"] = files
         store.save_protos(protos)
         thread = latest.get("thread")
         name = proto.get("feature") or ""
@@ -387,6 +406,7 @@ def save_proto(patch):
             text = f"Prototype {name} v{v}: validated"
         else:
             text = f"Prototype {name} v{v}: sent back: {reason}"
+    uploads.attach(files, "project", proto.get("project"))
     try:
         f = feature.owner_of(pid)
         if f and (f.get("at") or 0) <= 2:  # later stages never read the prototype again
@@ -413,7 +433,7 @@ def save_proto(patch):
             now = datetime.now(timezone.utc)
             if any(pm._guarded([], "fill", lambda: pm.fill_continues(pm.state(), i, now), False) for i in ids):
                 text += f" If nobody continues, pm fill sends an agent after {pm.SENT_DAYS} days."
-        relay.enqueue_message(to, text)
+        relay.enqueue_message(to, text + uploads.agent_text(files))
     except Exception as e:  # the decision is saved (T3 unreadable, outbox corrupt): say so instead of a 500
         sys.stderr.write(f"factory serve: proto relay failed: {type(e).__name__}\n")
         return 200, {"delivered": False, "why": f"message not queued ({type(e).__name__})", "version": latest}
@@ -1117,8 +1137,11 @@ def save_roadmap(patch):
             iid = patch.get("id")
             if not iid:
                 return 400, {"error": "id is required"}
+            files = None if patch.get("files") is None else uploads.media(patch["files"])  # None: leave them
             item = roadmap.update(iid, title=patch.get("title"), due=patch.get("due"),
-                                  note=patch.get("note"), project=patch.get("project"))
+                                  note=patch.get("note"), project=patch.get("project"), files=files)
+            if files:
+                uploads.attach(files, "roadmap", iid)
             return 200, {"ok": True, "item": item}
     except roadmap.RoadmapError as e:
         if e.code == "now_full":
@@ -2312,6 +2335,7 @@ def events_data(q):
 
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
+UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
 MACHINE_AGENTS_PATH = re.compile(r"^/api/machines/([a-z0-9-]{1,32})/agents$")
 MAX_MACHINE_BODY = 1024 * 1024
 # string-or-null fields a remote machine may send (no per-row tokens: the Office never reads them)
@@ -2694,6 +2718,9 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 hint = b"<!doctype html><p>Office not installed: run <code>factory office install &lt;file.html&gt;</code></p>\n"
                 return self._send(404, hint, "text/html; charset=utf-8", [("Content-Security-Policy", csp(hint))])
+        m = UPLOAD_PATH.fullmatch(p)
+        if m:
+            return self._upload(m.group(1))
         m = PROTO_PATH.fullmatch(p)
         if m:
             rel = os.path.join("protos", m.group(1), f"v{int(m.group(2))}.html")
@@ -2705,6 +2732,46 @@ class Handler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return self._json(404, {"error": "not found"})
         return self._json(404, {"error": "not found"})
+
+    def _upload(self, uid):
+        """One attached video or image, for the page to show. A video player asks for byte ranges."""
+        try:
+            ctype = uploads.MEDIA[uploads.meta(uid)["ext"]]  # other files are for agents, never for the browser
+            f = open(uploads.file_path(uid), "rb")
+        except (uploads.UploadError, KeyError, OSError):
+            return self._json(404, {"error": "not found"})
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            start, end, code = 0, size - 1, 200
+            r = re.fullmatch(r"bytes=([0-9]{0,12})-([0-9]{0,12})", self.headers.get("Range", ""))
+            if r and any(r.groups()):
+                a, b = r.groups()
+                if a:
+                    start, end = int(a), min(int(b), size - 1) if b else size - 1
+                else:
+                    start = max(size - int(b), 0)
+                code = 206
+                if start > end:
+                    return self._send(416, b"", ctype, [("Content-Range", f"bytes */{size}")])
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(end - start + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if code == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.send_header("Cache-Control", "private, max-age=3600, no-transform")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self'; media-src 'self'")
+            self.end_headers()
+            f.seek(start)
+            left = end - start + 1
+            try:
+                while left and (part := f.read(min(left, 64 * 1024))):
+                    self.wfile.write(part)
+                    left -= len(part)
+            except OSError:  # the player stopped reading or seeked away: it asks again
+                self.close_connection = True
 
     def _post(self):
         p = self._gate()
