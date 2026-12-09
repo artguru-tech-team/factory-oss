@@ -1689,6 +1689,27 @@ class AutopilotMaxPerDayTest(Base):
         self.assertIn("bad count", self.fails("autopilot", "set", "ds", "--max-per-day", "lots"))
         self.assertEqual(self.entry()["max_per_day"], 3)
 
+    def test_cli_follow_default(self):
+        def own():
+            return {pid: e.get("max_per_day") for pid, e in store.autopilot()["projects"].items()}
+
+        def follow_default(*extra):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["autopilot", "follow-default", *extra]), 0)
+            return out.getvalue()
+
+        self.seed("a", "t-a", max_per_day=4)
+        self.seed("b", "t-b", max_per_day=2)
+        self.seed("c", "t-c", max_per_day=4)
+        self.follow("d", "t-d")
+        self.assertIn("bad --only-max", self.fails("autopilot", "follow-default", "--only-max", "0"))
+        self.assertIn("2 projects now follow the default (4 per day); 1 keep their own max",
+                      follow_default("--only-max", "4"))
+        self.assertEqual(own(), {"a": None, "b": 2, "c": None, "d": None})
+        self.assertIn("1 projects now follow", follow_default())
+        self.assertEqual(own(), dict.fromkeys("abcd"))
+        self.assertIn("0 projects now follow the default (4 per day); 0 keep", follow_default())
+
 
 class AutopilotAutoEnrolTest(Base):
     def setUp(self):

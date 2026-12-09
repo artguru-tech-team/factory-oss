@@ -190,7 +190,9 @@ async function runView(name, viewport, interact) {
 
     posts = 0;
     await page.click('[data-ap-cap="def"]');
-    expect((await line("def")).includes("Changes 1 project on the default; 1 with its own max keeps it."), `hint: ${await line("def")}`);
+    expect((await line("def")).includes("Changes 1 project that uses the default; 1 with its own max keeps it."), `hint: ${await line("def")}`);
+    await page.fill("#apCapIn", "1001");
+    expect((await page.textContent("#apCapNote")) === "", "1001 still shows a hint");
     for (const bad of ["0", "1001"]) {
       await page.fill("#apCapIn", bad);
       await page.click("[data-ap-cap-save]");
@@ -233,6 +235,7 @@ async function runView(name, viewport, interact) {
     await page.waitForSelector("#apDrawer[open] #apMaxDef");
     expect(await page.isChecked("#apMaxDef") && await page.isDisabled("#apMaxN"), "default radio should start checked with the input disabled");
     expect((await page.textContent("#apDwSlide")).includes("Use the default (6 per day)"), "default radio label wrong");
+    expect((await page.textContent("#apDwSlide")).includes("factory autopilot set rel --max-per-day N"), "drawer hint lacks the CLI command");
     await page.check("#apMaxOwn");
     expect(await page.isEnabled("#apMaxN"), "own max input stayed disabled");
     await page.fill("#apMaxN", "2.5");
@@ -255,6 +258,26 @@ async function runView(name, viewport, interact) {
     await page.waitForSelector("#apDrawer", { state: "hidden" });
     expect((await today("rel")).includes("0/6") && (await today("rel")).includes("default"), `rel back to default: ${await today("rel")}`);
     expect(!("max_per_day" in stored().projects.rel), "own max not cleared");
+
+    // A capped project with no held events still says why, for its own max and for the global cap.
+    for (const [why, used, cap, text] of [
+      ["own", 6, 20, "This project used all 6 of its wakes today. Raise its max below or raise the default on the page, or wait until tomorrow."],
+      ["global", 1, 1, "All projects together used the global cap of 1. Raise it from the explainer on the page, or wait until tomorrow."],
+    ]) {
+      await page.evaluate(([used, cap]) => {
+        DATA.autopilot.projects.find(p => p.project === "rel").nudged_today = used;
+        DATA.autopilot.daily_cap = cap;
+        render();
+      }, [used, cap]);
+      await page.click('[data-ap-row="rel"] .goal');
+      await page.waitForSelector("#apDrawer[open] .hcallout", { timeout: 5000 });
+      const callout = (await page.textContent("#apDwSlide .hcallout")).replace(/\s+/g, " ").trim();
+      expect(callout === `Daily cap reached ${text}`, `${why} callout: ${callout}`);
+      const warn = await page.locator("#apDwSlide .hstat.warn .l").allTextContents();
+      expect(JSON.stringify(warn) === JSON.stringify([why === "own" ? "wakes today" : "all projects"]), `${why} warn stats: ${warn}`);
+      await page.screenshot({ path: `${outDir}/autopilot-${name}-capped-${why}.png` });
+      await page.click("#apDwClose");
+    }
 
     // Pause all: the banner with a single Resume must appear, "All automations paused at HH:MM".
     await page.click("[data-ap-pause]");

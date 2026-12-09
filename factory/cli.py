@@ -2451,6 +2451,19 @@ def autopilot_default(a):
     return cfg, f"ok: autopilot default {n} nudges per day for a project without its own max"
 
 
+def autopilot_follow_default(a):
+    only = None if a.only_max is None else _ap_max_per_day(a.only_max, "--only-max")
+    with lock():
+        cfg = store.autopilot()
+        own = [e for e in cfg.get("projects", {}).values() if e.get("max_per_day") is not None]
+        moved = [e for e in own if only is None or e["max_per_day"] == only]
+        for e in moved:
+            del e["max_per_day"]
+        store.save_autopilot(cfg)
+    return cfg, (f"ok: {len(moved)} projects now follow the default ({autopilot.default_max(cfg)} per day); "
+                 f"{len(own) - len(moved)} keep their own max")
+
+
 def autopilot_pause(a):
     return autopilot.set_paused(True), "ok: autopilot paused"
 
@@ -4035,6 +4048,9 @@ def parser():
     p.add_argument("n", help=f"nudges per day across all projects (default {autopilot.DEFAULT_DAILY_CAP})")
     p = cmd(g, "default", autopilot_default, "set the daily nudge max of projects without their own", write=True)
     p.add_argument("n", help=f"nudges per project per day (starts at {autopilot.DEFAULT_MAX_PER_DAY})")
+    p = cmd(g, "follow-default", autopilot_follow_default, "drop projects' own daily max so they follow the default",
+            write=True)
+    p.add_argument("--only-max", metavar="N", help="only the projects whose own max is N")
     cmd(g, "pause", autopilot_pause, "pause all autopilot nudges", write=True)
     cmd(g, "resume", autopilot_resume, "resume autopilot nudges", write=True)
     p = cmd(g, "done", autopilot_done, "the goal is met: disable it and record done", write=True)

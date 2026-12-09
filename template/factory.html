@@ -5432,10 +5432,11 @@ const apDefaultMax=()=>(DATA.autopilot&&DATA.autopilot.default_max_per_day)||4;
 const AP_MAX=1000,AP_MAX_ERR=`Whole number from 1 to ${AP_MAX}.`;  // per-project max, as store.per_day_ok; the global cap has none
 const apWhole=(v,max=Infinity)=>/^\d+$/.test(v.trim())&&+v>=1&&+v<=max?+v:null;
 function apCapHint(k,v){
-  const n=apWhole(v);
+  const n=apWhole(v,k==="cap"?Infinity:AP_MAX);
   if(k==="cap")return n&&n<apTotal()?`Today's total is already ${apTotal()}: lowering the cap below it holds further nudges until tomorrow.`:"";
   const def=apRows().filter(p=>!p.own_max),own=apRows().length-def.length;
-  return `Changes ${apPlural(def.length,"project")} on the default${own?`; ${own} with ${own===1?"its own max keeps it":"their own max keep it"}`:""}.`+(n&&def.some(p=>p.nudged_today>=n)?" Some of them already used that many today and stop until tomorrow.":"");
+  if(!n)return "";
+  return `Changes ${apPlural(def.length,"project")} that ${def.length===1?"uses":"use"} the default${own?`; ${own} with ${own===1?"its own max keeps it":"their own max keep it"}`:""}.`+(def.some(p=>p.nudged_today>=n)?" Some of them already used that many today and stop until tomorrow.":"");
 }
 function apCapLine(k){
   const cap=k==="cap",cur=cap?DATA.autopilot.daily_cap:apDefaultMax(),b=`<b class="mono" style="color:var(--paper)">${esc(cur)}</b>`,u=apCap&&apCap.k===k?apCap:null;
@@ -7243,19 +7244,24 @@ function apHistKind(r){
 function apDrawerHist(p){
   const name=(DATA.projects.find(x=>x.id===p.project)||{name:p.project}).name,ap=DATA.autopilot||{};
   const wakes=[p.every_hours>0?`Timer ${p.every_hours}h`:"Timer off",...Object.keys(AP_EVENTS).filter(k=>p.events[k]).map(k=>AP_EVENTS[k][0])].join(" · ");
-  const total=apTotal(),capped=p.nudged_today>=p.max_per_day||total>=ap.daily_cap;
-  const callout=p.held.length?`<div class="hcallout"><div class="cbody"><b>${apPlural(p.held.length,"event")} held${capped?" · daily cap reached":p.state==="running"?" · session working":""}</b>
-      <div>${capped?"The cap is reached, so these wait until tomorrow. They are not dropped.":"They go out as one nudge when the session is idle."}</div>
+  const total=apTotal(),why=p.nudged_today>=p.max_per_day?"own":total>=ap.daily_cap?"global":"",held=p.held.length;
+  const title=why?`<b style="color:var(--red)">Daily cap reached</b>${held?` · ${apPlural(held,"event")} held`:""}`
+    :`<b>${apPlural(held,"event")} held${p.state==="running"?" · session working":""}</b>`;
+  const text=why==="own"?`This project used all ${esc(p.max_per_day)} of its wakes today. Raise its max below${p.own_max?"":" or raise the default on the page"}, or wait until tomorrow.`
+    :why==="global"?`All projects together used the global cap of ${esc(ap.daily_cap)}. Raise it from the explainer on the page, or wait until tomorrow.`
+    :"They go out as one nudge when the session is idle.";
+  const callout=why||held?`<div class="hcallout"><div class="cbody">${title}
+      <div>${text}${why&&held?" Held events wait, they are not dropped.":""}</div>
       ${p.held.map(h=>`<div style="margin-top:4px"><span class="mono ash">${hm(h.at)}</span> · ${esc(h.text)}</div>`).join("")}</div>
-      <button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-send="${esc(p.project)}"${capped||!p.enabled?" disabled":""}>Deliver now</button></div>`:"";
+      ${held?`<button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-send="${esc(p.project)}"${why||!p.enabled?" disabled":""}>Deliver now</button>`:""}</div>`:"";
   const items=[...(p.history||[])].reverse().map(h=>{const[k,t]=apHistKind(h.result);
     return `<li class="hitem"><span class="ht" ${Tf("Wake event time (UTC).")}>${hm(h.at)}</span><i class="hd ${k}"></i><div><div class="hx"><span class="k ${k}">${k}</span>${esc(t)}</div>${h.since?`<div class="hs">since ${hm(h.since)}</div>`:""}</div></li>`}).join("");
   return `<h3 class="pp-title">${esc(name)}</h3>
     <div class="mono fog" style="font-size:11px">${p.pr?`PR #${p.pr}`:"no PR linked"} · thread ${esc(p.thread||"—")}</div>
     <div class="goal" style="margin-top:8px;max-width:52ch">${esc(p.goal)}</div>
     <div class="props"><span class="prop" ${Tf("Configured autopilot wake triggers.")}><span class="ash">Wakes on</span> ${esc(wakes)}</span><span class="prop" ${Tf("Current T3 session state and any waiting inbox item ID.")}><i class="dot ${AP_DOT[p.state]||"d-done"}"></i> ${esc(p.stateLabel||"—")}</span></div>
-    <div class="hstats"><div class="hstat" ${Tf("Nudges sent to this project today / per-project daily cap.")}><div class="n">${p.nudged_today}<small>/${p.max_per_day}</small></div><div class="l">wakes today</div></div>
-      <div class="hstat" ${Tf("Total nudges sent across all projects today / global daily cap.")}><div class="n">${total}<small>/${ap.daily_cap}</small></div><div class="l">all projects</div></div>
+    <div class="hstats"><div class="hstat${why==="own"?" warn":""}" ${Tf("Nudges sent to this project today / per-project daily cap.")}><div class="n">${p.nudged_today}<small>/${p.max_per_day}</small></div><div class="l">wakes today</div></div>
+      <div class="hstat${why==="global"?" warn":""}" ${Tf("Total nudges sent across all projects today / global daily cap.")}><div class="n">${total}<small>/${ap.daily_cap}</small></div><div class="l">all projects</div></div>
       <div class="hstat${p.held.length?" warn":""}" ${Tf("PR events queued until this thread becomes idle.")}><div class="n">${p.held.length}</div><div class="l">held for this thread</div></div></div>
     ${callout}
     <div class="hsec">Wake history</div>
@@ -7309,7 +7315,7 @@ function apDrawerEdit(p){
       <label class="maxopt"><input type="radio" name="apMax" id="apMaxDef"${p.own_max?"":" checked"}>Use the default (${esc(apDefaultMax())} per day)</label>
       <label class="maxopt"><input type="radio" name="apMax" id="apMaxOwn"${p.own_max?" checked":""}>Own max <input id="apMaxN" class="input mono" inputmode="numeric" aria-label="Own max per day" value="${esc(p.own_max?p.max_per_day:apDefaultMax())}"${p.own_max?"":" disabled"}></label>
       <div class="err" id="apMaxErr" role="alert" style="display:none">${AP_MAX_ERR}</div>
-      <div class="ev-note" style="margin:0">The global cap of ${esc(DATA.autopilot.daily_cap)} per day across projects still applies on top.</div></div>
+      <div class="ev-note" style="margin:0">Own max: whole number from 1 to ${AP_MAX}. Same as <span class="mono">factory autopilot set ${esc(p.project)} --max-per-day N</span> (or <span class="mono">--max-per-day default</span>). The global cap still applies on top.</div></div>
     <div class="field"><label>Wake on PR events</label><div class="ev-list" id="apEvList">${Object.keys(AP_EVENTS).map(k=>`<label class="ev-opt${p.pr?"":" dis"}"><input type="checkbox" data-ap-ev="${k}"${p.events[k]&&p.pr?" checked":""}${p.pr?"":" disabled"}><div><div class="t">${AP_EVENTS[k][0]}</div><div class="d">${AP_EVENTS[k][1]}</div></div></label>`).join("")}</div>
       <div class="ev-note">${p.pr?"All off by default. Events are checked every 30 minutes and held while the session is working.":"No PR linked yet. Link a PR to this project to turn event wakes on; the timer still works."}</div></div>
     <div class="preview"><div class="preview-h">Nudge preview<span class="pv-tabs" id="apPvTabs"></span></div><div class="preview-body" id="apPvBody"></div><div class="preview-f" id="apPvFoot" ${Tf("Target thread and wake count per trigger.")}></div></div>
