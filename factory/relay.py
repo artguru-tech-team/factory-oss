@@ -31,7 +31,9 @@ _worker_lock = threading.Lock()
 
 # outbox kinds addressed to a thread (not an inbox answer): expiry and liveness apply, no inbox item
 MESSAGE_KINDS = ("message", "autopilot", "release", "pm-talk", "pm-ping", "uptime")
-PM_REPLY_HINT = "Answer with `factory pm reply \"<short answer>\"` (at most 5 lines): the owner reads only the talk box, not this thread."
+DETAILS_MARK = "---details---"  # a line of its own in a `factory pm reply`: the talk box shows what is above it, folds what is below
+PM_REPLY_HINT = ("Answer with `factory pm reply \"<short answer>\"` (at most 5 lines). For more, add a line "
+                 f"`{DETAILS_MARK}` and the details below it: the box folds them. The owner reads only the talk box, not this thread.")
 
 def mask_url(url):
     """Mask a webhook URL: show scheme and host[:port], path masked as /…"""
@@ -327,7 +329,7 @@ def launches(now=None):
     return out
 
 
-def _append_message_entry(items, thread, text, kind="message", label=None, at=None):
+def _append_message_entry(items, thread, text, kind="message", label=None, at=None, parts=None):
     """Build and append a relay message entry to items; returns (entry, launch_titles)."""
     at = at or now_iso()
     base_id = f"m-{at}"
@@ -347,6 +349,8 @@ def _append_message_entry(items, thread, text, kind="message", label=None, at=No
              "kind": kind, "state": "queued", "tries": 0, "at": at}
     if label:
         entry["label"] = label
+    if parts:
+        entry["parts"] = parts
     items.append(entry)
     titles = requested_launches(text) if thread and thread == config.get("assign.dispatcher") else []
     return entry, titles
@@ -360,15 +364,16 @@ def _record_launches(titles, at):
     store.write(LAUNCHES_REL, kept + [{"title": t, "at": at} for t in titles])
 
 
-def enqueue_message(thread, text, kind="message", label=None):
+def enqueue_message(thread, text, kind="message", label=None, parts=None):
     """Append a relay outbox entry for a message to an agent (under store.lock()).
 
     kind="message" (the default) and "pm-talk" wrap the text as a message from the dashboard. kind in ("autopilot",
     "release", "pm-ping", "uptime") stores the text verbatim (it already names its source) and never says who sent it.
-    "pm-talk" and "pm-ping" also end with PM_REPLY_HINT in `text`; `raw` keeps the words the page shows."""
+    "pm-talk" and "pm-ping" also end with PM_REPLY_HINT in `text`; `raw` keeps the words the page shows.
+    parts: optional [{text, cmd}] stored on the entry for the page (plain words, with the raw command behind a fold)."""
     with store.lock():
         items = load_outbox()
-        entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label)
+        entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label, parts=parts)
         _save_outbox(items)
         _record_launches(titles, entry["at"])
     return entry

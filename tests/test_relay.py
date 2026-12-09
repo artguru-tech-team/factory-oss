@@ -745,6 +745,13 @@ class RelayTest(unittest.TestCase):
             self.assertTrue(first_post_id.startswith(f"d1-{same_timestamp}-"))
             self.assertTrue(second_post_id.startswith(f"d1-{same_timestamp}-"))
 
+    def test_ping_parts_are_stored_and_come_back_in_thread_history(self):
+        relay.enqueue_message("t-pm", "Morning run done", kind="pm-ping", parts=[{"text": "2 left", "cmd": "factory x"}])
+        relay.enqueue_message("t-pm", "Morning run done again", kind="pm-ping")
+        got = {it["raw"]: it for it in relay.thread_history("t-pm")}
+        self.assertEqual(got["Morning run done"]["parts"], [{"text": "2 left", "cmd": "factory x"}])
+        self.assertNotIn("parts", got["Morning run done again"])
+
     def test_autopilot_nudge_is_delivered_not_marked_stale(self):
         run_json("relay", "set", "--webhook", self.webhook_url)
         relay.enqueue_message("t-auto", "Autopilot nudge from the factory dashboard: keep going", kind="autopilot")
