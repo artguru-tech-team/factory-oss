@@ -16,6 +16,7 @@ from . import feature, levels, relay, runner, sources, store, t3
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
 DEFAULT_MAX_PER_DAY = 4
+MAX_PER_DAY_LIMIT = 1000  # store.autopilot() refuses a file with a larger one
 DEFAULT_DAILY_CAP = 12
 HISTORY_MAX = 50
 EVENTS = ("ci", "merged", "review")  # PR events a project can wake on; all off by default
@@ -349,6 +350,12 @@ def _parked(proj):
     return bool(proj and proj.get("parked"))
 
 
+def default_max_per_day(cfg):
+    """The per-project cap a new entry starts with: the one `factory autopilot cap --per-project` stored, else 4."""
+    v = cfg.get("max_per_day")
+    return v if type(v) is int and 1 <= v <= MAX_PER_DAY_LIMIT else DEFAULT_MAX_PER_DAY
+
+
 def make_entry(thread, goal="", every_hours=DEFAULT_EVERY, enabled=True,
                max_per_day=DEFAULT_MAX_PER_DAY, events=None, workers=1,
                goal_source="cli", goal_status="set", asked_at=None):
@@ -417,6 +424,7 @@ def _enrol(cfg, projects, agents, dry, only, now):
             goal=_goal(proj),
             every_hours=DEFAULT_EVERY,
             enabled=True,
+            max_per_day=default_max_per_day(cfg),
             events={k: True for k in EVENTS},
             goal_source="auto",
         )

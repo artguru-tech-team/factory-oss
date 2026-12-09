@@ -747,7 +747,7 @@ def save_autopilot(patch):
             if (other := autopilot.thread_taken(cfg, thread, pid)):
                 return 409, {"error": f"that session already runs autopilot for {other!r}"}
             entry = {"thread": thread, "goal": goal.strip(), "every_hours": every,
-                     "enabled": enabled, "max_per_day": autopilot.DEFAULT_MAX_PER_DAY,
+                     "enabled": enabled, "max_per_day": autopilot.default_max_per_day(cfg),
                      "events": events, "goal_source": "page", "last_nudge_at": None, "history": []}
             if ask:
                 entry["goal_status"] = "asked"
