@@ -3462,13 +3462,13 @@ function dlBanner(l){
   if(r&&dlOwner()&&!d){
     const sentNote=l.notes?.find(n=>n.at===r.sentAt)?.text;
     const who=r.who?dlName(r.who):"";
-    if(r.why==="noanswer")return `<div class="sd-note ret"><b>Returned to you.</b> ${esc(r.note)}. You sent it ${dlStamp(r.sentAt)} UTC${sentNote?` with the note <q>${esc(sentNote)}</q>`:""}. Answer it, or send it to someone else.</div>`;
+    if(r.why==="noanswer")return `<div class="sd-note ret"><b>Returned to you.</b> ${esc(r.note)}. You sent it ${dlStamp(r.sentAt)} UTC${sentNote?` with the note <q>${esc(sentNote)}</q>`:"."} Answer it, or send it to someone else.</div>`;
     if(r.why==="handback")return `<div class="sd-note ret"><b>${esc(who)} handed it back.</b> <q>${esc(r.note)}</q></div>`;
     return `<div class="sd-note ret"><b>Worker ${esc(who)} returned it.</b> ${esc(r.note)}</div>`;
   }
   if(d&&dlHolds(l)){
     const left=dlLeftH(d);
-    return `<div class="sd-note sent"><b>${esc(dlActor(d.by))} sent you this</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` <q>${esc(d.note)}</q>`:""}<br><span class="fog">If you do not answer by ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC (${dlHrs(Math.max(0,left))} left), it goes back to the owner with a note. Your answer goes straight to <span class="mono">${esc(l.target||"the agent")}</span>.</span></div>`;
+    return `<div class="sd-note sent"><b>${esc(dlActor(d.by))} sent you this</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` <q>${esc(d.note)}</q>`:""}<br><span class="fog">If you do not answer by ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC (${dlHrs(Math.max(0,left))} left), it goes back to the owner with a note. Your answer goes straight to ${l.target&&l.target!=="no session"?`<span class="mono">${esc(l.target)}</span>`:"the agent"}.</span></div>`;
   }
   return "";
 }

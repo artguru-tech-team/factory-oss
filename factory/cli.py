@@ -3287,7 +3287,7 @@ def merges_apply(a):
 
 def _recipient(to, kind):
     """{type, id} for --to: a team person or an autopilot worker; --type says which when both exist."""
-    people = {p["id"] for p in team.parse(config.get("team"))[0] or []}
+    people = {p["id"] for p in delegate.people()}
     kinds = [k for k, ok in (("person", to in people), ("worker", to in store.autopilot()["projects"])) if ok and kind in (None, k)]
     if len(kinds) != 1:
         raise FactoryError(f"{to!r} is both a person and a worker: add --type person|worker" if kinds else
@@ -3297,19 +3297,13 @@ def _recipient(to, kind):
 
 def inbox_send(a):
     to = _recipient(a.to, a.type)
-    try:
-        it, warning = delegate.send(team.OWNER, a.item, to, a.note or "", a.timeout_h)
-    except delegate.Refused as e:
-        raise FactoryError(str(e))
+    it, warning = delegate.send(team.OWNER, a.item, to, a.note or "", a.timeout_h)
     out = f"{it['id']} sent to {to['type']} {to['id']} (returns after {a.timeout_h} h)"
     return {"id": it["id"], "state": delegate.view(it), "warning": warning}, out + (f"\nwarning: {warning}" if warning else "")
 
 
 def _inbox_owner(fn, *args):
-    try:
-        it = fn(team.OWNER, *args)
-    except delegate.Refused as e:
-        raise FactoryError(str(e))
+    it = fn(team.OWNER, *args)
     return {"id": it["id"], "state": delegate.view(it)}, f"{it['id']}: {it['history'][-1]['text']}"
 
 
@@ -3331,35 +3325,25 @@ def inbox_sweep(a):
 
 
 def inbox_queue(a):
-    try:
-        rows = delegate.queue(a.worker)
-    except delegate.Refused as e:
-        raise FactoryError(str(e))
+    rows = delegate.queue(a.worker)
     return rows, "\n".join(f"{r['id']}\t{r['status']}\t{r['project']}\t{r['title']}" + (f"\tnote: {r['note']}" if r["note"] else "")
                            for r in rows) or "the queue is empty"
 
 
-def _inbox_worker(fn, *args, **kw):
-    try:
-        return fn(*args, **kw)
-    except delegate.Refused as e:
-        raise FactoryError(str(e))
-
-
 def inbox_pick(a):
-    it = _inbox_worker(delegate.pick, a.item, a.worker)
+    it = delegate.pick(a.item, a.worker)
     return {"id": it["id"], "state": delegate.view(it)}, f"{it['id']}: picked up"
 
 
 def inbox_done(a):
-    status, body = _inbox_worker(delegate.done, a.item, a.result, a.pr or "", a.worker, a.choice)
+    status, body = delegate.done(a.item, a.result, a.pr or "", a.worker, a.choice)
     if status != 200:
         raise FactoryError(body.get("error", f"not saved ({status})"))
     return {"id": a.item}, f"{a.item}: done"
 
 
 def inbox_return(a):
-    it = _inbox_worker(delegate.worker_return, a.item, a.note, a.worker)
+    it = delegate.worker_return(a.item, a.note, a.worker)
     return {"id": it["id"], "state": delegate.view(it)}, f"{it['id']}: given back to the owner"
 
 

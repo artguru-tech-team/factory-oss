@@ -211,6 +211,32 @@ class SendTest(Base):
         self.assertEqual((code, out), (0, {"returned": ["s2"]}))
         self.assertEqual(self.inbox_item("s2")["returned"]["note"], "worker fix-lane did not pick it up in 24 h")
 
+    def test_a_holder_demoted_to_viewer_cannot_answer(self):
+        self.sent("s1", "rae")
+        self.people({**PEOPLE, "rae": {**PEOPLE["rae"], "projects": {"checkout": "viewer"}}})  # demoted after the send
+        code, body = self.as_("rae@example.com", "/api/inbox/answer", {"s1": {"choice": "a"}})
+        self.assertEqual((code, "viewer" in body.get("error", "")), (403, True), body)
+        self.assertNotIn("s1", self.saved())
+
+    def test_sweep_skips_a_malformed_delegation_and_returns_the_others(self):
+        self.sent("s1")
+        self.sent("s2")
+        self.backdate("s1", 30)
+        self.backdate("s2", 30)
+        box = store.inbox()
+        next(it for it in box["items"] if it["id"] == "s1")["delegation"]["timeoutH"] = "soon"  # hand-edited
+        store.write("inbox.json", box)
+        code, out, err = run("inbox", "sweep")
+        self.assertEqual((code, out), (0, {"returned": ["s2"]}), err)
+        self.assertEqual(self.inbox_item("s1")["delegation"]["timeoutH"], "soon")
+
+    def test_a_too_long_worker_result_leaves_nothing_behind(self):
+        self.sent("s1", "fix-lane", "worker")
+        code, _, err = run("inbox", "done", "s1", "--result", "x" * 3990, "--pr", "https://example.com/" + "y" * 100)
+        self.assertEqual(code, 1, err)
+        d = self.inbox_item("s1")["delegation"]
+        self.assertEqual((d["status"], "result" in d, "s1" in self.saved()), ("queued", False, False))
+
     # ---- workers ----
     def test_worker_state_machine(self):
         code, body = self.send("s1", "fix-lane", "worker", note="Please fix it.")

@@ -59,12 +59,12 @@ def _note(item, by, text, now):
     item.setdefault("notes", []).append({"by": by, "at": store.iso(now), "text": text})
 
 
-def _people():
+def people():
     return team.parse(config.get("team"))[0] or []
 
 
 def person_name(pid):
-    return next((p["name"] for p in _people() if p["id"] == pid), pid)
+    return next((p["name"] for p in people() if p["id"] == pid), pid)
 
 
 def _name(to):
@@ -102,10 +102,7 @@ def _timeout(value):
 
 def can_receive(person, project):
     """Why a team person cannot be sent an item of this project (a viewer cannot answer), or None."""
-    roles = person["projects"]
-    if roles.get(project) == "viewer" or (roles and all(r == "viewer" for r in roles.values())):
-        return f"{person['name']} is a viewer and cannot answer Inbox items"
-    return None
+    return f"{person['name']} is a viewer and cannot answer Inbox items" if team.is_viewer(person, project) else None
 
 
 def worker_warning(worker):
@@ -143,9 +140,8 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
             raise Refused(409, f"{item_id} is already answered")
         if (d := team.active_delegation(it)):
             raise Refused(409, f"{item_id} was already sent to {_name(d['to'])}: take it back first")
-        warning = None
         if to["type"] == "person":
-            person = next((p for p in _people() if p["id"] == to["id"]), None)
+            person = next((p for p in people() if p["id"] == to["id"]), None)
             if not person:
                 raise Refused(400, f"no person {to['id']!r} on the team")
             if to["id"] == who.id:
@@ -155,7 +151,6 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
         else:
             if to["id"] not in store.autopilot()["projects"]:
                 raise Refused(400, f"no worker {to['id']!r}: workers are the autopilot projects")
-            warning = worker_warning(to["id"])
         it["delegation"] = {"to": to, "by": _actor(who), "note": note, "sentAt": store.iso(now), "timeoutH": timeout_h,
                             "status": "queued" if to["type"] == "worker" else "waiting"}
         it.pop("returned", None)
@@ -163,7 +158,7 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
             _note(it, _actor(who), note, now)
         _line(it, _actor(who), f"sent it to {_name(to)} (returns after {_hours(timeout_h)})", now, "hi")
         store.write("inbox.json", box)
-        return it, warning
+    return it, worker_warning(to["id"]) if to["type"] == "worker" else None  # a T3 read: after the lock every writer waits on
 
 
 def nudge(who, item_id, now=None):
@@ -260,8 +255,11 @@ def sweep(now=None):
             d = team.active_delegation(it) if isinstance(it, dict) else None
             if not d or d["status"] == "picked" or it.get("id") in answered:
                 continue  # a worker that picked it up is working on it
-            if _ts(d["sentAt"]) + timedelta(hours=d["timeoutH"]) > now:
-                continue
+            try:
+                if _ts(d["sentAt"]) + timedelta(hours=d["timeoutH"]) > now:
+                    continue
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue  # a hand-edited delegation must not stop the others from returning
             who = _name(d["to"])
             verb = "pick it up" if d["to"]["type"] == "worker" else "answer"
             note = f"{who} did not {verb} in {_hours(d['timeoutH'])}"
@@ -342,6 +340,9 @@ def done(item_id, result, pr_url="", worker=None, choice=None, now=None):
     goes to the asking agent like any answer. Returns serve.save_answers' (status, body)."""
     from . import serve  # late: serve imports this module
     result, pr_url = _text(result, "the result", required=True), _text(pr_url, "the PR link")
+    note = result + (f" {pr_url}" if pr_url else "")
+    if len(note) > MAX_NOTE:
+        raise Refused(400, f"the result and the PR link must be under {MAX_NOTE} characters together")
     with store.lock():
         box = store.inbox()
         it, d = _mine(box, item_id, worker, ("queued", "picked"))
@@ -349,13 +350,18 @@ def done(item_id, result, pr_url="", worker=None, choice=None, now=None):
         choice = choice or (it.get("reco") if it.get("reco") in options else options[0])
         if choice not in options:
             raise Refused(400, f"choice must be one of {', '.join(options)}")
-        d["result"] = result
-        if pr_url:
-            d["resultUrl"] = pr_url
-        store.write("inbox.json", box)
         who = team.Who(id=d["to"]["id"], name=d["to"]["id"], worker=True)
-    note = result + (f" {pr_url}" if pr_url else "")
-    return serve.save_answers({item_id: {"choice": choice, "note": note}}, who)
+    status, body = serve.save_answers({item_id: {"choice": choice, "note": note}}, who)
+    if status == 200:  # kept only once the answer is saved: a refused answer leaves no result behind
+        with store.lock():
+            box = store.inbox()
+            it = next((x for x in box.get("items", []) if isinstance(x, dict) and x.get("id") == item_id), None)
+            if it and isinstance(d := it.get("delegation"), dict):  # status is "done" now: not an active delegation
+                d["result"] = result
+                if pr_url:
+                    d["resultUrl"] = pr_url
+                store.write("inbox.json", box)
+    return status, body
 
 
 # ---------- the API ----------

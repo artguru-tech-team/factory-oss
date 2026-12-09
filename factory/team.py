@@ -231,6 +231,19 @@ def active_delegation(item):
     return d if ok and d["to"].get("type") in ("person", "worker") else None
 
 
+def is_viewer(person, project):
+    """True when this team person can only look at the project (a viewer on it, or on every project they have)."""
+    roles = person["projects"]
+    return roles.get(project) == "viewer" or (bool(roles) and all(r == "viewer" for r in roles.values()))
+
+
+def _on_team(pid):
+    try:
+        return next((p for p in parse(config.get("team"))[0] or [] if p["id"] == pid), None)
+    except store.FactoryError:
+        return None
+
+
 def answer_refusal(who, item, prior):
     """Why `who` may not answer this open inbox item, or None. prior is the saved answer, if any.
     Money, production, merge and customer email gates are the owner's. A PM answers only on a project they
@@ -242,6 +255,8 @@ def answer_refusal(who, item, prior):
         to = d["to"]
         if not who.id or to.get("id") != who.id or (to["type"] == "worker") != who.worker:
             return f"{item.get('id')} was sent to {to.get('id')}: only they or the owner can answer it"
+        if not who.worker and (p := _on_team(who.id)) and is_viewer(p, item.get("project")):  # demoted after the send
+            return f"{who.name} is a viewer and cannot answer Inbox items"
         return f"{item.get('id')} is already answered" if prior else None
     if item.get("project") not in who.pm:
         return _refused(who, "the owner or that project's PM")
@@ -482,9 +497,9 @@ def waiting_on(people, items, answered):
             continue
         if d := active_delegation(it):  # sent by the owner: it waits on that person alone (a worker's queue is not a person's)
             holder = next((p for p in people if d["to"]["type"] == "person" and p["id"] == d["to"]["id"]), None)
+            if holder:
+                out[holder["id"]].append(it)
             if holder or d["to"]["type"] == "worker":
-                if holder:
-                    out[holder["id"]].append(it)
                 continue
         if it.get("kind") == "applied":
             continue
