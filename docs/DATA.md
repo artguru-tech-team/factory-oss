@@ -140,7 +140,7 @@ A `fix` entry waits 14 days after a send (not 3). `send_agent(..., cap=N)` with 
 
 ## The Ask panel (state and API)
 
-- `/`, Ctrl/Cmd-K or the header button open it. It sends a question about an inbox item, a project or the page to the item's live agent thread, else `pm.threads.<product>`, else `pm.thread`. An agent that is not live at send time is replaced by the factory PM. Delegates, subagents and scheduled runs are never picked, nor a feature run or agent row whose state is failed or unknown.
+- `/`, Ctrl/Cmd-K or the header button open it. It sends a question about an inbox item, a project or the page to the item's live agent thread, else `pm.threads.<product>`, else `pm.thread`. An agent that is not live at send time is replaced by the factory PM. Delegates, subagents and scheduled runs are never picked. An agent row whose state is failed or unknown is skipped; the thread that filed the item, a feature run and the autopilot session are picked whatever their last run did.
 - `asks.jsonl`: `{id, ctx: {kind, id, label, product} or null, mode: "ask", to, thread, text, at, msg, reply, repliedAt, fellBack}`. `msg` is the relay entry (kind `ask`), `fellBack` the name of the agent that was meant. The agent answers with `factory reply <id> "<text>"`.
 - Owner only: `GET /api/ask/route?kind&id`, `GET /api/ask?kind&id` (that context's last 20), `GET /api/ask?id` (one question), `POST /api/ask {text[, kind, id, to]}`. `kind` is `inbox`, `project` or `page`; the server resolves the title and product from `id`. For anyone else, `GET /api/messages` leaves the `ask` and `pm-talk` entries out.
 
