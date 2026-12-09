@@ -5493,7 +5493,7 @@ def snooze_item(item_id, day=None, undo=False, now=None):
             new = {**old, "until": store.iso(now)}
         else:
             try:
-                if not isinstance(day, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", day):
+                if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
                     raise ValueError
                 date = datetime.strptime(day, "%Y-%m-%d").date()
             except ValueError:

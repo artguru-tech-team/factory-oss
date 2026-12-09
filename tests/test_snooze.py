@@ -48,7 +48,7 @@ class Snooze(Base):
         store.write("answers.json", {"a2": {"choice": "a"}})
         for iid, day, why in (("a3", DAY, "memo cannot be snoozed"), ("a2", DAY, "answered"), ("nope", DAY, "no open inbox item"),
                               ("a1", NOW.date().isoformat(), "after today"), ("a1", "2026-02-31", "YYYY-MM-DD"),
-                              ("a1", "20261120", "YYYY-MM-DD"), ("a1", 5, "YYYY-MM-DD"), ("a1", None, "not snoozed")):
+                              ("a1", "20261120", "YYYY-MM-DD"), ("a1", "\u0662\u0660\u0663\u0660-01-01", "YYYY-MM-DD"), ("a1", 5, "YYYY-MM-DD"), ("a1", None, "not snoozed")):
             with self.subTest(iid=iid, day=day), self.assertRaisesRegex(store.FactoryError, why):
                 pm.snooze_item(iid, day, now=NOW)
         self.assertNotIn("snooze", self.got("a1"))
