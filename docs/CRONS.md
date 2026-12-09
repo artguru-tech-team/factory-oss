@@ -10,9 +10,10 @@ systemd user timers.
 
 - **32 factory lines**: 29 installed (26 timed jobs and the 3 `@reboot` watchdogs) plus the 3
   support lines, which are `#off` until the owner says go. The dispatch route added two more
-  `#off` lines on 2026-12-05 (its watchdog and boot line). Every installed line runs through
-  `factory job run`, which records start, end and exit code in the factory state (`jobs.json`);
-  the `#off` lines carry the wrapper too, so they turn on already recording.
+  `#off` lines on 2026-12-05 (its watchdog and boot line), and the implement pipeline one more on
+  2026-12-09 (`implement advance --all`). Every installed line runs through `factory job run`,
+  which records start, end and exit code in the factory state (`jobs.json`); the `#off` lines
+  carry the wrapper too, so they turn on already recording.
 - **Drift, now closed**: the installed crontab had four factory lines the repo file lacked
   (the PM memo, the release comms relay, the public-office watchdog and its boot line); the
   repo file now carries all of them, so the next cron sync converges the host to the audited
@@ -70,6 +71,7 @@ stop the jobs it measures.
 | `fixlane-triage` | daily 06:00 | 25 h | triage the board into the fix lane | `fixlane.log` |
 | `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, hand blocked agent PRs to the review agent (owner item after 3 days), collect results | `fixlane.log` |
 | `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
+| `implement` | `*/10` (`#off`) | 20 min | advance every filed, building or reviewing implementation: merge built tickets, launch builders, open and follow the integration PR | `implement.log` |
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |

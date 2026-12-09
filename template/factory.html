@@ -1082,10 +1082,19 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-talk .hd .nm{font-weight:600;color:var(--paper);font-size:14px;line-height:1.25}.pm-talk .hd .st{color:var(--fog);font-size:12px;line-height:1.3}
 .pm-ib{background:transparent;border:1px solid var(--line);color:var(--mist);border-radius:8px;padding:5px 9px;font:12px var(--sans);cursor:pointer;white-space:nowrap;text-decoration:none;display:inline-flex;align-items:center;gap:4px}.pm-ib:hover{color:var(--paper);border-color:var(--smoke)}
 .pm-ib.warn{border-color:var(--orange);color:var(--orange)}.pm-ib:disabled{opacity:.45;cursor:default}
+.pm-ib.pm-thread-link{border-color:#4a4e20;color:var(--lime)}.pm-ib.pm-thread-link:hover{background:rgba(228,242,34,.08)}
 .pm-msgs{flex:1;min-height:0;overflow-y:auto;padding:14px 14px 6px;display:flex;flex-direction:column;gap:6px}
 .pm-day{align-self:center;font:11px var(--mono);color:var(--fog);margin:10px 0 4px;text-transform:uppercase;letter-spacing:.06em}
 .pm-ev{align-self:center;display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;justify-content:center;font-size:12px;color:var(--fog);background:var(--obsidian);border:1px dashed var(--line);border-radius:999px;padding:4px 12px;margin:4px 0;max-width:100%}
 .pm-ev b{color:var(--mist);font-weight:500}.pm-ev .t{font:11px var(--mono)}
+.pm-ev button.lnk,.pm-det-btn{background:none;border:0;padding:0;color:var(--fog);font:inherit;cursor:pointer}.pm-ev button.lnk:hover,.pm-det-btn:hover{color:var(--paper)}
+.pm-evw{align-self:center;display:flex;flex-direction:column;align-items:center;max-width:100%}
+.pm-cmds{margin:2px 0 6px;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.45 var(--mono);background:var(--obsidian);border:1px solid var(--line);border-radius:6px;padding:8px;color:var(--fog);max-height:140px;overflow:auto}
+.pm-det-btn{font-size:12px;margin-top:6px;display:inline-flex;gap:4px;align-items:center}.pm-det-btn .c{display:inline-block;font-size:10px;transition:transform .15s}.pm-det-btn[aria-expanded=true] .c{transform:rotate(90deg)}
+.pm-det{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:13px;color:var(--mist)}
+.pm-strip{align-self:flex-start;margin-left:32px;max-width:92%;display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--obsidian);font-size:12.5px;color:var(--mist)}
+.pm-strip.work{border-color:#4a4e20}.pm-strip.late{border-color:rgba(242,153,74,.5);background:#211a12}.pm-strip .sub{color:var(--fog);font-size:12px;margin-top:2px}.pm-strip .pm-ib{margin-top:8px}
+.pm-spin{width:12px;height:12px;border-radius:50%;border:2px solid var(--smoke);border-top-color:var(--lime);animation:pm-sp .8s linear infinite;flex:none;margin-top:3px}@keyframes pm-sp{to{transform:rotate(360deg)}}
 .pm-msg,.pm-typing-row{display:flex;gap:8px;align-items:flex-end;max-width:82%}.pm-msg.me{align-self:flex-end;flex-direction:row-reverse}.pm-msg.pm,.pm-typing-row{align-self:flex-start}
 .pm-msg>div:last-child,.pm-typing-row>div:last-child{min-width:0}
 .pm-msg .pm-av,.pm-typing-row .pm-av{width:24px;height:24px;font-size:10px;border-radius:7px}.pm-msg[data-cont="1"] .pm-av{visibility:hidden}
@@ -1113,7 +1122,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-askf textarea{flex:1;min-width:0;resize:none;min-height:40px;max-height:140px;background:var(--obsidian);border:1px solid var(--line);color:var(--paper);border-radius:10px;padding:9px 12px;font:13.5px/1.4 var(--sans);outline:none}.pm-askf textarea:focus{border-color:#4a4e20}
 .pm-askf .pm-send{background:var(--lime);color:#111;border:0;border-radius:10px;height:40px;padding:0 16px;font:600 13px var(--sans);cursor:pointer;flex:none}.pm-askf .pm-send:disabled{opacity:.4;cursor:default}
 .pm-hint{font:11px var(--mono);color:var(--fog);padding:0 14px 10px;margin-top:-4px}
-@media(max-width:600px){.pm-talk{height:560px}.pm-talk.no-thread,.pm-talk.big{height:auto}.pm-msg,.pm-typing-row{max-width:94%}.pm-talk.big{inset:0;border-radius:0}.pm-talk .hd .st{font-size:11px}.pm-ib.pm-thread-link{display:none}.pm-askf textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media(max-width:600px){.pm-talk{height:560px}.pm-talk.no-thread,.pm-talk.big{height:auto}.pm-msg,.pm-typing-row{max-width:94%}.pm-talk.big{inset:0;border-radius:0}.pm-talk .hd .st{font-size:11px}.pm-askf textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 @media(max-width:560px){.pm-dl{grid-template-columns:1fr}.pm-dl dt{margin-top:4px}}
 .pm-lc{overflow-x:auto;background:var(--carbon);border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin-bottom:8px}
 .pm-prio{border-collapse:collapse;width:100%;min-width:720px;font-size:12px}
@@ -10326,7 +10335,12 @@ function pmRule(body,key,msg){
 /* the talk box: messages go to the PM agent's own thread (config pm.thread). The relay keeps what was sent and how it was delivered. */
 let pmTalk={set:null,live:null,thread:null,items:[],sending:false,restarted:false},pmTalkDraft="",pmTalkTimer=null,pmTalkSeq=0,pmTalkScroll=null,pmTalkBig=false,pmTalkJump=0,pmTalkPending=null,pmTalkFail=null,pmTalkConfirm=null;
 const pmTalkActDone={},pmTalkActSnap={},pmTalkActDoneTargets={};
-const PM_TALK_POLL=20e3,PM_TALK_GIVE_UP=600e3;  // refetch every 20 s while waiting, for at most 10 min
+const PM_TALK_POLL=20e3,PM_TALK_GIVE_UP=600e3,PM_TALK_RETRY_MAX=24*36e5;  // refetch every 20 s while waiting, for at most 10 min; no Retry on a message older than 24 h
+const pmTalkOpen={};  // the folds (a reply's Details, a ping's commands) the owner opened, by message key
+const pmTalkFailed=m=>m.state==="failed"||m.state==="stale"||m.state==="undelivered"||m.state==="fail-post";
+const pmTalkCanRetry=m=>Date.now()-Date.parse(m.at)<PM_TALK_RETRY_MAX;
+// the PM picked the message up (delivered) and has not answered yet: show "working", not the waiting dots
+const pmTalkWorking=()=>{const m=pmTalkLast();return pmTalkWaiting()&&m.state==="delivered"&&!pmTalkLate(m)};
 const pmTalkItems=()=>{
   const list=[...(pmTalk.items||[])];
   if(pmTalkPending&&!list.some(x=>x.kind==="pm-talk"&&x.text===pmTalkPending.text&&Math.abs(Date.parse(x.at||0)-Date.parse(pmTalkPending.at))<60e3))list.push(pmTalkPending);
@@ -10335,7 +10349,7 @@ const pmTalkItems=()=>{
 };
 const pmTalkLast=()=>{const l=pmTalkItems();return l[l.length-1]||null};
 // waiting for the PM: the newest item is the owner's message and no reply came after it
-const pmTalkWaiting=()=>{const m=pmTalkLast();return !!m&&m.kind==="pm-talk"&&m.state!=="failed"&&m.state!=="stale"&&m.state!=="undelivered"&&m.state!=="fail-post"};
+const pmTalkWaiting=()=>{const m=pmTalkLast();return !!m&&m.kind==="pm-talk"&&!pmTalkFailed(m)};
 const pmTalkLate=m=>Date.now()-Date.parse(m.at)>=PM_TALK_GIVE_UP;
 const pmTalkWait=()=>{const m=pmTalkLast();return (pmTalkWaiting()&&!pmTalkLate(m))||(pmTalk.restarted&&pmTalk.live===false&&Date.now()-pmTalk.restartedAt<PM_TALK_GIVE_UP)};
 // the message list keeps its place when it is redrawn, and follows the newest message when the owner was at the bottom
@@ -10603,7 +10617,7 @@ function pmTalkLoad(){
     pmTalk={...pmTalk,...b,restarted:pmTalk.restarted&&b.live===false};
     if(added>0){const m=document.querySelector(".pm-msgs");if(m&&m.scrollHeight-m.clientHeight-m.scrollTop>=8)pmTalkJump+=added;else pmTalkJump=0;}
     if(route.view==="pm")pmTalkRender();
-  }).catch(()=>{}).finally(()=>{if(n!==pmTalkSeq)return;clearTimeout(pmTalkTimer);if(pmTalkWait()&&route.view==="pm")pmTalkTimer=setTimeout(pmTalkLoad,PM_TALK_POLL)});
+  }).catch(()=>{}).finally(()=>{if(n!==pmTalkSeq)return;clearTimeout(pmTalkTimer);if(route.view!=="pm")return;if(pmTalkWait())pmTalkTimer=setTimeout(pmTalkLoad,PM_TALK_POLL);else if(pmTalkWaiting())pmTalkRender()});  // past 10 min: one last draw shows the late state
 }
 function pmTalkSend(text){
   text=(text||"").trim();if(!text||pmTalk.sending)return;
@@ -10629,7 +10643,7 @@ function pmTalkRetry(id){
 }
 function pmTalkCopy(key,btn){
   const m=pmTalkItems().find(x=>pmTalkKey(x)===key);if(!m)return;
-  copyText(m.text,()=>{btn.textContent="copied";setTimeout(()=>{if(document.contains(btn))btn.textContent="copy"},1200)},()=>toast("Could not copy",false,true));
+  copyText(m.text+(m.details?"\n\n"+m.details:""),()=>{btn.textContent="copied";setTimeout(()=>{if(document.contains(btn))btn.textContent="copy"},1200)},()=>toast("Could not copy",false,true));
 }
 function pmTalkRestart(){
   if(pmBusy.has("restart"))return;
@@ -10637,16 +10651,29 @@ function pmTalkRestart(){
   pmPost({action:"restart-agent"}).then(()=>{pmTalk.restarted=true;pmTalk.restartedAt=Date.now();toast("Asked the dispatcher to relaunch the PM agent");pmTalkLoad()}).catch(pmFail).finally(()=>{pmBusy.delete("restart");render()});
 }
 function pmTalkRunRow(m,ctx){
-  const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?(\s+Chore:.*)?)?$/i);
-  const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · "))+(mm[2]?pmTalkInline(mm[2],ctx):""):pmTalkInline(txt,ctx);
-  const fail=(m.state==="failed"||m.state==="stale"||m.state==="undelivered")?` · <span class="fail">not sent · <button type="button" data-pm-retry="${esc(m.id)}">Retry</button></span>`:"";
-  return `<div class="pm-ev" ${Tf("Morning PM run notice.")}><span class="t">${esc(pmTalkTime(m.at))}</span><b>Morning run</b><span>${body}</span> · <a class="pm-ref pr" href="${esc(hrefOf(route.product,"agents","pm","run"))}" data-pm-see-today ${T("Scroll to Today's PM memo")}>see Today</a>${fail}</div>`;
+  const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?(\s+Chore:.*)?)?$/i),parts=Array.isArray(m.parts)?m.parts.filter(x=>x&&typeof x.text==="string"):[];
+  // a ping that carries `parts` shows them in plain words and keeps the raw commands behind a fold; an older plain-text one shows as it was
+  const body=mm?esc(mm[1].split(/,\s*/).filter(p=>!/^0\s+(ready|held)$/i.test(p)).join(" · "))+(parts.length?parts.map(x=>" · "+esc(x.text)).join(""):mm[2]?pmTalkInline(mm[2],ctx):""):pmTalkInline(txt,ctx);
+  const fail=pmTalkFailed(m)?' · <span class="fail">not delivered</span>':"";  // a system note: never a Retry, the next run replaces it
+  const key="ev:"+m.id,open=pmTalkOpen[key],cmds=parts.filter(x=>x.cmd);
+  const fold=cmds.length?` · <button type="button" class="lnk" data-pm-det="${esc(key)}" aria-expanded="${!!open}">${open?"hide":"show"} commands</button>`:"";
+  return `<div class="pm-evw"><div class="pm-ev" ${Tf("Morning PM run notice.")}><span class="t">${esc(pmTalkTime(m.at))}</span><b>Morning run</b><span>${body}</span> · <a class="pm-ref pr" href="${esc(hrefOf(route.product,"agents","pm","run"))}" data-pm-see-today ${T("Scroll to Today's PM memo")}>see Today</a>${fold}${fail}</div>${open&&cmds.length?`<pre class="pm-cmds">${esc(cmds.map(x=>x.cmd).join("\n"))}</pre>`:""}</div>`;
+}
+function pmTalkDetails(mk,details,ctx){
+  const open=pmTalkOpen[mk];
+  return `<button type="button" class="pm-det-btn" data-pm-det="${esc(mk)}" aria-expanded="${!!open}"><span class="c">▸</span> Details</button>${open?`<div class="pm-det">${pmTalkFmt(details,ctx)}</div>`:""}`;
+}
+function pmTalkStrip(m,tUrl){
+  if(pmTalkLate(m))return `<div class="pm-strip late" role="status"><div><div><b>No answer here after ${(n=>n<120?n+" min":Math.round(n/60)+" h")(Math.round((Date.now()-Date.parse(m.at))/60e3))}.</b></div><div class="sub">The PM may have answered in its own thread, or be busy.</div>${tUrl?`<a class="pm-ib pm-thread-link" href="${esc(tUrl)}" target="_blank" rel="noopener noreferrer">Open the PM thread ↗</a>`:""}</div></div>`;
+  if(pmTalkWorking())return `<div class="pm-strip work" role="status"><span class="pm-spin"></span><div><b>PM is working</b></div></div>`;
+  return `<div class="pm-typing-row" data-pm-typing><div class="pm-av">PM</div><div class="pm-b pm-typing" aria-label="PM is answering"><span></span><span></span><span></span></div></div>`;
 }
 function pmTalkBox(d){
   const t=pmTalk;if(t.set===null)return "";
   const off=t.set&&t.live===false,auto=(d&&d.auto)||{usedToday:0,cap:3};
   const restarting=off&&t.restarted&&Date.now()-t.restartedAt<PM_TALK_GIVE_UP;
   const stText=!t.set?"no thread yet":restarting?"Restart asked: the dispatcher relaunches the thread (about 1 min)":off?"offline: its thread stopped. The morning checks still ran."
+    :pmTalkWorking()?`working on your message · ${auto.usedToday??0} of ${auto.cap??3} agents sent today`
     :`online · answers in about 2 min · ${auto.usedToday??0} of ${auto.cap??3} agents sent today`;
   const tUrl=t3ThreadUrl(t.thread);
   const rightBtns=!t.set?"":`${off?`<button class="pm-ib warn" type="button" data-pm-restart ${pmBusy.has("restart")||restarting?"disabled":""}>Restart</button>`:""}${tUrl?`<a class="pm-ib pm-thread-link" href="${esc(tUrl)}" target="_blank" rel="noopener noreferrer" title="Open the agent's T3 thread">Thread ↗</a>`:""}<button class="pm-ib" type="button" data-pm-big title="${pmTalkBig?"Exit full screen":"Expand"}" aria-label="${pmTalkBig?"Exit full screen":"Expand"}" aria-pressed="${pmTalkBig}">${pmTalkBig?"✕":"⤢"}</button>`;
@@ -10660,12 +10687,13 @@ function pmTalkBox(d){
     if(dLbl&&dLbl!==day){msgsHtml+=`<div class="pm-day" ${Tf("Date of these PM chat messages.")}>${esc(dLbl)}</div>`;day=dLbl;prev=null}
     if(m.kind==="pm-ping"||m.kind==="pm-run"){msgsHtml+=pmTalkRunRow(m,ctx);prev=m;continue}
     const isMe=m.kind==="pm-talk",cont=prev&&prev.kind===m.kind&&(new Date(m.at)-new Date(prev.at))<5*60e3;
-    const wait=m===last&&pmTalkWaiting(),failed=isMe&&(m.state==="failed"||m.state==="stale"||m.state==="undelivered"||m.state==="fail-post");
+    const wait=m===last&&pmTalkWaiting(),failed=isMe&&pmTalkFailed(m);
     let meta="";
     if(isMe){
       if(failed){
         const why=m.error?esc(m.error):"dispatcher offline";
-        meta=`<span class="fail">not sent: ${why} · <button type="button" data-pm-retry="${esc(m.id)}" ${pmBusy.has("retry:"+m.id)?"disabled":""}>Retry</button></span>`;
+        meta=pmTalkCanRetry(m)?`<span class="fail">not sent: ${why} · <button type="button" data-pm-retry="${esc(m.id)}" ${pmBusy.has("retry:"+m.id)?"disabled":""}>Retry</button></span>`
+          :'<span class="fail">not sent · too old to retry</span>';
       }else if(wait){
         meta=pmTalkLate(m)?'<span class="late">no answer yet: the PM may be busy</span>':"sent · waiting for the PM";
       }else{
@@ -10679,7 +10707,7 @@ function pmTalkBox(d){
     const tStr=pmTalkTime(m.at),metaLine=isMe?`${tStr?`<span title="${esc(m.at||"")}">${esc(tStr)}</span>`:""}<span>${meta}</span><button class="pm-copy" type="button" data-pm-talk-copy="${esc(mk)}">copy</button>`
       :`<span title="${esc(m.at||"")}">PM${tStr?" · "+esc(tStr):""}</span><button class="pm-copy" type="button" data-pm-talk-copy="${esc(mk)}">copy</button>`;
     const tipAttr=/\d/.test(m.text||"")?T("PM chat message."):"";
-    msgsHtml+=`<div class="pm-msg ${isMe?"me":"pm"}"${cont?' data-cont="1"':""}>${isMe?"":'<div class="pm-av">PM</div>'}<div><div class="pm-b" ${tipAttr}>${pmTalkFmt(m.text,ctx)}${actsHtml}${confirmHtml}</div><div class="meta" ${Tf("Message sender, local time, and delivery state.")}>${metaLine}</div></div></div>`;
+    msgsHtml+=`<div class="pm-msg ${isMe?"me":"pm"}"${cont?' data-cont="1"':""}>${isMe?"":'<div class="pm-av">PM</div>'}<div><div class="pm-b" ${tipAttr}>${pmTalkFmt(m.text,ctx)}${m.details?pmTalkDetails(mk,m.details,ctx):""}${actsHtml}${confirmHtml}</div><div class="meta" ${Tf("Message sender, local time, and delivery state.")}>${metaLine}</div></div></div>`;
     prev=m;
   }
   const prod=((d.roadmaps||[])[0]||{}).name,stuck=(d.lifecycle||[]).find(x=>x.stuck);
@@ -10690,8 +10718,8 @@ function pmTalkBox(d){
   }
   if(off){
     msgsHtml+=`<div class="pm-off" ${Tf("PM agent offline notice.")}><h3>The PM is offline</h3>Its T3 thread stopped. Restart asks the dispatcher to relaunch it with its brief (about 1 min). You can read the history meanwhile.</div>`;
-  }else if(pmTalkWaiting()&&!pmTalkLate(last)){
-    msgsHtml+=`<div class="pm-typing-row" data-pm-typing><div class="pm-av">PM</div><div class="pm-b pm-typing" aria-label="PM is answering"><span></span><span></span><span></span></div></div>`;
+  }else if(pmTalkWaiting()){
+    msgsHtml+=pmTalkStrip(last,tUrl);
   }
   const qs=[`How is ${prod||"each product"} doing?`,"What is stuck and why?",stuck?`Start the agent for ${stuck.title} now`:"Start an agent on the most stuck feature now"];
   const footer=off?(restarting?`<div class="pm-hint" style="padding-top:8px">Restart asked: waiting for the dispatcher.</div>`:"")
@@ -10913,6 +10941,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-pm-jump]")){const m=document.querySelector(".pm-msgs");if(m)m.scrollTop=m.scrollHeight;pmTalkJump=0;$(".pm-jump")?.classList.remove("on");return}
   if(x=e.target.closest("[data-pm-talk-copy]")){pmTalkCopy(x.dataset.pmTalkCopy,x);return}
   if(x=e.target.closest("[data-pm-retry]")){pmTalkRetry(x.dataset.pmRetry);return}
+  if(x=e.target.closest("[data-pm-det]")){const k=x.dataset.pmDet;pmTalkOpen[k]=!pmTalkOpen[k];pmTalkRender();return}
   if(x=e.target.closest("[data-pm-talk-act]")){pmTalkActionRun(x.dataset.pmTalkAct,+x.dataset.idx);return}
   if(e.target.closest("[data-pm-talk-confirm]")){pmTalkConfirmRun();return}
   if(e.target.closest("[data-pm-talk-cancel]")){pmTalkConfirm=null;pmTalkRender();return}

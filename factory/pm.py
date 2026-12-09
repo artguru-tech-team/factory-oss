@@ -348,8 +348,31 @@ def close(pid, note="", now=None, by="pm"):
             p.pop("parked", None)  # a closed project is done or dropped, not set aside
             if note := note.strip():
                 p["closeNote"] = note
+            # a finished plan marks its roadmap rows done; dropped work keeps its row. The rows to move are saved
+            # with the close itself, so a reopen finds them even if the moves below fail or the process dies.
+            if (u := roadmap._units(p)) and 0 < u[1] <= u[0]:
+                try:
+                    rows = {i["id"]: i.get("lane") for i in roadmap.load()["items"] if _linked(p, i) and i.get("lane") != "done"}
+                except Exception:
+                    rows = {}  # an unreadable roadmap must not fail the close; the page flag still shows the row
+                if rows:
+                    p["closedRows"] = rows
             store.save_project(p)
+        rows = p.get("closedRows", {})
+        for rid in rows:  # outside store.lock: move takes it. A failed move leaves the row out of Done: nothing to undo
+            _move_row(rid, "done")
+        if rows and not store.find_project(pid).get("closedAt"):  # a reopen raced the moves: put back what landed after it
+            _restore_rows(rows)
     return p
+
+
+def _move_row(rid, lane):
+    """Best effort: a failure (e.g. a Notion write error) leaves the row where it is and returns False."""
+    try:
+        roadmap.move(rid, lane)
+        return True
+    except Exception:
+        return False
 
 
 def reopen(pid):
@@ -358,8 +381,23 @@ def reopen(pid):
         if not p.get("closedAt"):
             raise FactoryError(f"project {pid!r} is not closed")
         p.pop("closedAt"), p.pop("closeNote", None)
+        rows = p.pop("closedRows", {})
         store.save_project(p)
+    _restore_rows(rows)  # more work is coming: the rows the close marked done go back
     return p
+
+
+def _restore_rows(rows):
+    """Put rows the close moved back in their old lane (Next if it refuses), skipping any row
+    someone already moved out of Done. ponytail: a row whose both moves fail stays in Done
+    with no record; it shows in Done on the page and a hand move fixes it."""
+    try:
+        lanes = {i["id"]: i.get("lane") for i in roadmap.load()["items"]}
+    except Exception:
+        return
+    for rid, lane in rows.items():
+        if lanes.get(rid) == "done":
+            _move_row(rid, lane or "next") or _move_row(rid, "next")
 
 
 def snooze(pid, days, now=None):
@@ -2459,14 +2497,17 @@ def _first_unfinished_phase(p):
 
 def _project_roadmap_row(p, rows=None):
     """(1-based index in `rows`, row) for the roadmap row linked to `p` (row.project or product+feat), or (None, None)."""
-    pid = p["id"]
     rows = roadmap.items() if rows is None else rows
     for k, i in enumerate(rows, 1):
-        if i.get("project") == pid or (
-            i.get("product") == p.get("product") and p.get("feat") and i.get("id") == p.get("feat")
-        ):
+        if _linked(p, i):
             return k, i
     return None, None
+
+
+def _linked(p, i):
+    """Is roadmap row i linked to project p (row.project, or the same product and the project's feat id)?"""
+    return i.get("project") == p["id"] or (
+        i.get("product") == p.get("product") and bool(p.get("feat")) and i.get("id") == p.get("feat"))
 
 
 def _phase_brief_line(ph):
@@ -3119,20 +3160,43 @@ def reply(text, now=None):
     return entry
 
 
+def split_details(text):
+    """A reply's (short, details): the text above and below the first line that is only relay.DETAILS_MARK, each stripped.
+    No marker, or nothing on one side of it: (the whole text, None)."""
+    parts = re.split(rf"^[ \t]*{re.escape(relay.DETAILS_MARK)}[ \t\r]*$", text, maxsplit=1, flags=re.M)
+    short, details = (p.strip() for p in (parts + [""])[:2])
+    return (short, details) if short and details else (short or details or text.strip(), None)
+
+
 def talk_view():
     """What the talk box shows: {set, live, items}. live is False when no thread is set and None when T3 cannot be read
-    (not the same as offline). items: the last TALK_SHOWN of the owner's messages and the PM's replies (`reply`), oldest
-    first, as {id, kind, text, state, at, error}; a reply has kind "pm-reply" and no state. The relay keeps what was sent
-    and its delivery state."""
+    (not the same as offline). items: the last TALK_SHOWN of the owner's messages, the morning pings and the PM's replies
+    (`reply`), oldest first, as {id, kind, text, state, at, error}. A reply has kind "pm-reply", no state, and `details`
+    when it carries relay.DETAILS_MARK (`text` is then only what is above it). A ping carries `parts` [{text, cmd}] when
+    it was sent with them. A failed ping is left out once a later ping was delivered: it can never be retried to any use.
+    The relay keeps what was sent and its delivery state."""
     thread = agent_thread()
     if not thread:
         return {"set": False, "live": False, "items": []}
-    rows = [{"id": it.get("id"), "kind": it["kind"], "text": it.get("raw") or it.get("text") or "", "state": it.get("state"),
-             "at": it.get("at"), "error": it.get("lastError")}
-            for it in relay.thread_history(thread) if it.get("kind") in (TALK_KIND, PING_KIND)]
+    hist = [it for it in relay.thread_history(thread) if it.get("kind") in (TALK_KIND, PING_KIND)]
+    last_ok = max((it.get("at") or "" for it in hist if it["kind"] == PING_KIND and it.get("state") == "delivered"), default="")
+    rows = []
+    for it in hist:
+        if it["kind"] == PING_KIND and it.get("state") in ("failed", "stale", "undelivered") and last_ok > (it.get("at") or ""):
+            continue
+        row = {"id": it.get("id"), "kind": it["kind"], "text": it.get("raw") or it.get("text") or "", "state": it.get("state"),
+               "at": it.get("at"), "error": it.get("lastError")}
+        raw = it.get("parts")  # stored data: keep only well-formed {text[, cmd]} so the page never trips on it
+        if parts := [{"text": x["text"], **({"cmd": x["cmd"]} if isinstance(x.get("cmd"), str) else {})}
+                     for x in (raw if isinstance(raw, list) else []) if isinstance(x, dict) and isinstance(x.get("text"), str)]:
+            row["parts"] = parts
+        rows.append(row)
     talk = state().get("talk")
-    rows += [{"id": f"r-{x['at']}", "kind": "pm-reply", "text": x["text"], "state": None, "at": x["at"], "error": None}
-             for x in (talk if isinstance(talk, list) else []) if isinstance(x, dict) and isinstance(x.get("at"), str) and isinstance(x.get("text"), str)]
+    for x in (talk if isinstance(talk, list) else []):
+        if isinstance(x, dict) and isinstance(x.get("at"), str) and isinstance(x.get("text"), str):
+            short, details = split_details(x["text"])
+            rows.append({"id": f"r-{x['at']}", "kind": "pm-reply", "text": short, "state": None, "at": x["at"], "error": None,
+                         **({"details": details} if details else {})})
     rows.sort(key=lambda x: x["at"] or "")  # stable: a message and a reply in the same second keep the message first
     return {"set": True, "live": relay.is_thread_live(thread), "thread": thread, "items": rows[-TALK_SHOWN:]}
 
@@ -3189,11 +3253,15 @@ def ping_agent(item, gates, acts, now):
                 return
             st["pingedOn"] = today
             store.write(PM_REL, st)
+        # the page shows `parts` in plain words and keeps the command behind a fold
+        n = len(unlinked)
+        parts = [{"text": f"{n} prototype{' is' if n == 1 else 's are'} not linked to a project",
+                  "cmd": "\n".join(f"factory proto link {u} --project <project>" for u in unlinked)}] if n else []
         try:
             relay.enqueue_message(thread, f"Morning run done: {_n(gates, 'gate', 'gates')}, {_n(len(acts['did']), 'action', 'actions')}, "
                                           f"{len(acts['held'])} held. Report what you did."
                                   + (f" Chore: link each unlinked prototype with `factory proto link <id> --project <project>`: "
-                                     f"{', '.join(unlinked[:10])}." if unlinked else ""), kind=PING_KIND, label="PM")
+                                     f"{', '.join(unlinked[:10])}." if unlinked else ""), kind=PING_KIND, label="PM", parts=parts)
         except Exception:
             with store.lock():  # a failed send must not use up the day
                 st = state()

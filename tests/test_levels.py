@@ -182,12 +182,11 @@ class CatalogueAndPolicyTest(LevelsBase):
         for act in levels.ACTIONS:
             self.assertEqual(act["enforced"], act["id"] in used, f"{act['id']}: enforced={act['enforced']}, call site={act['id'] in used}")
         self.assertEqual({a["id"] for a in levels.ACTIONS if not a["enforced"]},
-                         {"read-repo", "read-t3", "open-pr", "design-default", "rollback-release", "merge-pr", "change-now",
+                         {"read-repo", "read-t3", "design-default", "rollback-release", "merge-pr", "change-now",
                           "deploy-prod", "email-customer", "spend-money"})
         expected_notes = {
             "read-repo": "not enforced yet",
             "read-t3": "not enforced yet",
-            "open-pr": "not enforced yet",
             "design-default": "not enforced yet",
             "spend-money": "not enforced yet",
             "rollback-release": "governed by the release plan",

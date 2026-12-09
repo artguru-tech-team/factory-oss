@@ -40,9 +40,6 @@ jobs:
       PR_NUMBER: ${{ github.event.pull_request.number }}
       REPO: ${{ github.repository }}
       TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-      REVIEW_JSON: ${{ github.workspace }}/ci-review-out/review.json
-      COMMENT_FILE: ${{ github.workspace }}/ci-review-out/review-comment.md
-      STATUS_FILE: ${{ github.workspace }}/ci-review-out/review-status.env
     steps:
       - name: Checkout base (trusted)
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -59,6 +56,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # claude-code-action runs git in the workspace root (git config, git diff HEAD, then it restores
+      # .claude/, CLAUDE.md and similar from the base branch). The checkouts sit in base/ and pr/, so give
+      # it an empty repo here: nothing PR-controlled is at the root, and the restore fetches main from origin.
+      - name: Empty git repo at the workspace root
+        run: |
+          git init -q .
+          git -c user.name=ci -c user.email=ci@invalid commit -q --allow-empty -m "workspace root"
+          git remote add origin "${{ github.server_url }}/${REPO}"
+          # Shallow, so the action's own fetch of the base branch also stays at depth 1.
+          git fetch -q --depth=1 --no-tags origin "$BASE_REF"
+
       - name: Post pending review status
         env:
           GH_TOKEN: ${{ github.token }}
@@ -69,8 +77,18 @@ jobs:
             -f description="CI review running" \
             -f target_url="${TARGET_URL}"
 
+      # Outside the workspace, so the only file the review session may write sits away from base/ and pr/.
       - name: Output folder outside the checkouts
-        run: mkdir -p "$(dirname "$REVIEW_JSON")"
+        run: |
+          out="$RUNNER_TEMP/ci-review-out"
+          mkdir -p "$out"
+          { echo "REVIEW_JSON=$out/review.json"; echo "COMMENT_FILE=$out/review-comment.md"; echo "STATUS_FILE=$out/review-status.env"
+            echo "PR_DIFF=$out/pr.diff"; echo "PR_LOG=$out/pr.log"; } >> "$GITHUB_ENV"
+          # The session gets no shell: git options such as --output write files and a written .git/config runs
+          # programs (core.fsmonitor). This trusted step renders what it needs, with drivers and hooks off.
+          safe=(-c core.fsmonitor= -c core.hooksPath=/dev/null)
+          git -C pr "${safe[@]}" diff --text --no-ext-diff --no-textconv "${BASE_SHA}...${HEAD_SHA}" > "$out/pr.diff"
+          git -C pr "${safe[@]}" log --no-ext-diff --no-textconv --stat --format='commit %H%nAuthor: %an%n%n%B' "${BASE_SHA}..${HEAD_SHA}" > "$out/pr.log"
 
       - name: Prepare review prompt
         run: |
@@ -82,8 +100,11 @@ jobs:
           head_sha = os.environ["HEAD_SHA"]
           review_json = os.environ["REVIEW_JSON"]
 
-          prompt = f"""The repository code under review lives in `pr/`. Inspect only `pr/` (using `Read`, `Grep`, `Glob`, and `git -C pr ...`); do not run code or read `base/`.
-          Perform an adversarial code review of `git -C pr diff {base_sha}...{head_sha}`.
+          pr_diff = os.environ["PR_DIFF"]
+          pr_log = os.environ["PR_LOG"]
+
+          prompt = f"""The repository code under review lives in `pr/`. Inspect only `pr/` and the two files below, using `Read`, `Grep` and `Glob`; you have no shell, and do not read `base/`.
+          Perform an adversarial code review of the change from {base_sha} to {head_sha}. Its diff is in `{pr_diff}` and its commits are in `{pr_log}`.
           Look specifically for:
           - correctness bugs and broken edge cases
           - security holes and trust-boundary bypasses
@@ -120,7 +141,13 @@ jobs:
         uses: anthropics/claude-code-action@c148296601107048fe24605a3dfb32a317a6f4c7 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          claude_args: --allowedTools "Read,Grep,Glob,Bash(git -C pr diff:*),Bash(git -C pr log:*),Bash(git -C pr show:*),Write"
+          # The job token (scoped to the permissions above) instead of the Claude GitHub App's OIDC exchange,
+          # which needs id-token: write and fails without it. The action still refuses actors without write access.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
+          # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
+          # /proc (the session's environment) and the root .git/ (where the action writes the job token as origin) cannot be read.
+          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**),Read(/${{ github.workspace }}/.git/**)"
           prompt: ${{ env.REVIEW_PROMPT }}
 
       - name: Validate review output
@@ -161,7 +188,13 @@ jobs:
         uses: anthropics/claude-code-action@c148296601107048fe24605a3dfb32a317a6f4c7 # v1
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          claude_args: --allowedTools "Read,Grep,Glob,Bash(git -C pr diff:*),Bash(git -C pr log:*),Bash(git -C pr show:*),Write"
+          # The job token (scoped to the permissions above) instead of the Claude GitHub App's OIDC exchange,
+          # which needs id-token: write and fails without it. The action still refuses actors without write access.
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
+          # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
+          # /proc (the session's environment) and the root .git/ (where the action writes the job token as origin) cannot be read.
+          claude_args: --permission-mode default --allowedTools "Read,Grep,Glob,Edit(/${{ env.REVIEW_JSON }})" --disallowedTools "Bash,WebFetch,WebSearch,Read(//proc/**),Read(/${{ github.workspace }}/.git/**)"
           prompt: ${{ env.RETRY_PROMPT }}
 
       - name: Validate review output (retry)
@@ -204,11 +237,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PYTHONPATH=base python3 -s - <<'PY'
-          import os, sys
+          import os, re, sys
           sys.path[:] = [os.path.abspath("base")] + [p for p in sys.path if p not in ("", ".", os.getcwd())]
           from factory import review
 
           data = review.validate_review(review._load_review_file(os.environ["REVIEW_JSON"]))
+          # The comment is public: refuse output that carries anything shaped like a token. Defense in depth only:
+          # the session cannot read its environment, and an encoded token would pass this check.
+          if re.search(r"sk-ant-|gh[pousr]_[A-Za-z0-9]{20}|github_pat_|ACTIONS_RUNTIME_TOKEN", repr(data)):
+              sys.exit("review output holds a token-shaped string; nothing posted")
           verdict = data["verdict"]
           findings = data["findings"]
           rules = data["rules_wanted"]

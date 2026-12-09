@@ -132,18 +132,18 @@ def owner_of(pid, failed=False, recs=None):
     return None
 
 
-def _next_id():
+def _next_id(seq_rel=SEQ_REL, prefix="f"):
     with store.lock():
-        seq_data = store.read(SEQ_REL, {"seq": 0})
+        seq_data = store.read(seq_rel, {"seq": 0})
         if not isinstance(seq_data, dict) or type(seq_data.get("seq", 0)) is not int:
-            raise FactoryError(f"{store.path(SEQ_REL)} is invalid")
+            raise FactoryError(f"{store.path(seq_rel)} is invalid")
         n = seq_data.get("seq", 0) + 1
-        store.write(SEQ_REL, {"seq": n})
-    return f"f{n}"
+        store.write(seq_rel, {"seq": n})
+    return f"{prefix}{n}"
 
 
-def _write_feature(rec):
-    rel = _feature_rel(rec["id"])
+def _write_feature(rec, rel_fn=_feature_rel):
+    rel = rel_fn(rec["id"])
     with store.lock():
         store.write(rel, rec)
 
@@ -160,11 +160,12 @@ def _update_feature(fid, mutator):
 
 
 @contextmanager
-def _feature_lock(fid):
-    """Non-blocking per-feature lock, separate from store.lock() and never taken inside it."""
-    _feature_rel(fid)
-    store.mkdir(store.path(FEATURES_DIR))
-    with open(store.path(FEATURES_DIR, f"{fid}.lock"), "w") as f:
+def _feature_lock(fid, rel_fn=_feature_rel):
+    """Non-blocking per-record lock (<dir>/<id>.lock next to the record), separate from store.lock() and never
+    taken inside it. rel_fn maps an id to its record path and validates it."""
+    rel = rel_fn(fid)
+    store.mkdir(os.path.dirname(store.path(rel)))
+    with open(store.path(rel[:-len(".json")] + ".lock"), "w") as f:
         try:
             fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
@@ -666,10 +667,10 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
     return _advance_result(rec, "none", f"waiting on prototype validation ({status})")
 
 
-def _open_feature_pr(rec):
-    """The open PR on factory/feat/<id> from the repo owner's own branch, or None."""
+def _open_feature_pr(rec, head=None):
+    """The open PR on head (default factory/feat/<id>) from the repo owner's own branch, or None."""
     prs = _gh_json(
-        "pr", "list", "-R", rec["repo"], "--head", f"factory/feat/{rec['id']}",
+        "pr", "list", "-R", rec["repo"], "--head", head or f"factory/feat/{rec['id']}",
         "--state", "open", "--json", "number,headRefOid,headRepositoryOwner",
     )
     owner = rec["repo"].split("/", 1)[0].lower()
