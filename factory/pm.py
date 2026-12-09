@@ -4946,11 +4946,13 @@ def control_relaunch(thread, account, family=None, private=False, by="owner", no
 MESSAGE_HOLD = timedelta(minutes=1)  # the same text to the same thread inside this window is a double POST
 
 
-def control_message(thread, text, by="owner", now=None):
+def control_message(thread, text, by="owner", now=None, about=None, enqueue=None):
     """Send a steering message to a live non-subagent thread via the relay.
     by="owner" (the page) runs without a gate and passes a budget cap with a `warning` in the result; by="pm" (the CLI)
     checks pause-all, then the `send-agent` level, then the budgets of the product and of the thread's account. An ask
-    shows the whole text and approves that text only; the same text goes to the same thread once per MESSAGE_HOLD."""
+    shows the whole text and approves that text only; the same text goes to the same thread once per MESSAGE_HOLD.
+    about: (product, project) the message concerns, which the checks use instead of the thread's own.
+    enqueue(tid): queues it instead of a plain message (the Ask panel's "Do it")."""
     now = now or datetime.now(timezone.utc)
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 2000:
         raise FactoryError("text must be 1..2000 characters")
@@ -4958,7 +4960,7 @@ def control_message(thread, text, by="owner", now=None):
         raise PausedAll(PAUSED)
     tid, row, _meta = _resolve_control_thread(thread)
     title = row.get("task") or tid
-    product, pid = _thread_project_scope(tid, row, title=title)
+    product, pid = about or _thread_project_scope(tid, row, title=title)
     if by != "owner" and (thread_record(state(), tid) or {}).get("act") == STOPPED:
         raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Control does)")
     private, text = _private_repo(product), text.strip()
@@ -4980,7 +4982,7 @@ def control_message(thread, text, by="owner", now=None):
             st["claims"][key] = {"at": store.iso(now)}
             store.write(PM_REL, st)
         try:
-            entry = relay.enqueue_message(tid, text)
+            entry = enqueue(tid) if enqueue else relay.enqueue_message(tid, text)
         except BaseException:
             with store.lock():
                 st = state()

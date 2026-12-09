@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import access_jwt, ask, build, cli, config, feature, pm, relay, serve, store, t3
+from factory import access_jwt, ask, budget, build, cli, config, feature, jobs, levels, pm, relay, serve, store, t3
 from tests import datasource_env
 from tests.test_supervisor import make_fake_t3_db
 
@@ -173,6 +173,139 @@ class SendTest(Base):
         self.assertEqual(cli.main(["pm", "thread", "t-acme", "--product", "nope"]), 1)
 
 
+class DoItTest(Base):
+    def inbox(self, sender="ask"):
+        return [x for x in store.inbox()["items"] if x.get("from") == sender]
+
+    def held(self, text="merge it", **kw):
+        rec = ask.send(text, "inbox", "d1", mode="do", **kw)
+        self.assertIsNone(rec["msg"])
+        return rec, next(x for x in self.inbox() if x["id"] == rec["item"])
+
+    def answer(self, item, choice, note="", who=serve.team.OWNER):
+        return serve.save_answers({item["id"]: {"choice": choice, "note": note}}, who)
+
+    def test_a_plain_request_is_sent_and_must_ask_before_the_four_gates(self):
+        rec = ask.send("re-run the checks", "inbox", "d1", mode="do")
+        [entry] = relay.load_outbox()
+        self.assertEqual((entry["id"], entry["kind"], entry["thread"], entry["raw"]),
+                         (rec["msg"], "ask", "t-item", "re-run the checks"))
+        self.assertIn("run `factory ask` before any merge, deploy, customer email or spend", entry["text"])
+        self.assertIn(f'factory reply {rec["id"]}', entry["text"])
+        self.assertEqual((rec["mode"], self.inbox()), ("do", []))
+
+    def test_words_that_hold_and_words_that_do_not(self):
+        for text in ("Merge it", "DEPLOY now", "e-mail the list", "pay the invoice", "spend it", "move the money"):
+            self.assertTrue(ask._HELD.search(text), text)
+        for text in ("re-run the checks", "fix the payload", "check the emergency page"):
+            self.assertIsNone(ask._HELD.search(text), text)
+
+    def test_the_today_item_says_what_who_and_about_what(self):
+        rec, item = self.held("merge it, then tell me")
+        self.assertEqual((item["project"], item["kind"], item["thread"], item["reco"]), ("widgets", "action", None, None))
+        self.assertEqual(item["options"], [["approve", "Approve"], ["reject", "Reject"]])
+        for part in ("merge it, then tell me", "Agent: widgets builder", 'inbox d1: Ship "widgets"?', "It mentions merge."):
+            self.assertIn(part, item["context"])
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(relay.SENDER_ROUTING["ask"], "code")
+        self.assertEqual(relay.threadless_route(item)[0], "skip")
+        self.assertEqual(ask.send("merge it, then tell me", "inbox", "d1", mode="do")["id"], rec["id"])  # a double press
+        self.assertEqual(len(self.inbox()), 1)
+
+    def test_approve_sends_the_stored_request_once(self):
+        rec, item = self.held()
+        self.assertEqual(self.answer(item, "approve", "squash it")[0], 200)
+        [entry] = relay.load_outbox()
+        self.assertEqual((entry["raw"], entry["thread"], entry["kind"]), ("merge it", "t-item", "ask"))
+        self.assertIn("run `factory ask` before any merge", entry["text"])
+        self.assertIn('The owner added: "squash it".', entry["text"])
+        self.assertEqual(self.inbox(), [])
+        self.assertEqual(store.inbox()["resolved"][-1]["answer"]["choice"], "approve")
+        got = ask.get(rec["id"])
+        self.assertEqual((got["decision"], got["msg"], got["state"]), ("approve", entry["id"], "queued"))
+        self.assertEqual(self.answer(item, "approve")[0], 409)
+        with self.assertRaises(ask.AlreadyDecided):  # two clicks that both read the open item
+            ask.decide(item, "approve")
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_reject_sends_nothing_ever(self):
+        rec, item = self.held()
+        self.assertEqual(self.answer(item, "reject", "no")[0], 200)
+        self.assertEqual(self.answer(item, "approve")[0], 409)
+        with self.assertRaises(ask.AlreadyDecided):
+            ask.decide(item, "approve")
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual((ask.get(rec["id"])["decision"], ask.get(rec["id"])["msg"]), ("reject", None))
+
+    def test_an_item_resolved_without_an_answer_sends_nothing(self):
+        rec, item = self.held()
+        store.resolve_item(item["id"])
+        self.assertEqual(self.answer(item, "approve")[0], 409)
+        self.assertEqual((relay.load_outbox(), ask.get(rec["id"])["decision"]), ([], "closed"))
+
+    def test_approve_after_the_thread_closed_goes_to_the_factory_pm(self):
+        rec, item = self.held()
+        self.close("t-item")
+        self.assertEqual(self.answer(item, "approve")[0], 200)
+        self.assertEqual(relay.load_outbox()[-1]["thread"], "t-factory")
+        self.assertEqual(ask.get(rec["id"])["fellBack"], "widgets builder")
+
+    def test_off_refuses_held_or_not(self):
+        levels.set_level("send-agent", "off", product="acme", by="owner")
+        self.assertEqual(ask.route("inbox", "d1")["do"]["level"], "off")
+        for text in ("re-run the checks", "merge it"):
+            with self.assertRaisesRegex(store.FactoryError, "off here"):
+                ask.send(text, "inbox", "d1", mode="do")
+        self.assertEqual((relay.load_outbox(), len(store.inbox()["items"])), ([], 2))
+        ask.send("why?", "inbox", "d1")  # a question is not an action
+
+    def test_ask_first_holds_a_plain_request(self):
+        levels.set_level("send-agent", "ask", by="owner")
+        rec, item = self.held("re-run the checks")
+        self.assertIn("ask first", item["context"])
+        self.assertEqual(self.inbox("levels"), [])
+        self.assertEqual(self.answer(item, "approve")[0], 200)
+        self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_pause_all_refuses(self):
+        pm.control_pause_all(True)
+        self.assertTrue(ask.route("inbox", "d1")["do"]["paused"])
+        with self.assertRaises(pm.PausedAll):
+            ask.send("re-run the checks", "inbox", "d1", mode="do")
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(ask.conversation("inbox", "d1")["items"], [])
+
+    def test_a_reached_budget_refuses(self):
+        with mock.patch.object(budget, "check_product", return_value={"over": True, "warnings": []}) as check, \
+                mock.patch.object(budget, "cap_message", return_value="acme reached its budget"), \
+                self.assertRaises(pm.BudgetReached):
+            ask.send("re-run the checks", "inbox", "d1", mode="do")
+        self.assertEqual(check.call_args.args[0], "acme")  # the item's product, whoever the thread is
+        self.assertEqual(relay.load_outbox(), [])
+
+    def test_a_bad_mode_is_refused(self):
+        with self.assertRaises(store.FactoryError):
+            ask.send("hi", mode="run")
+
+
+class RowContextTest(Base):
+    def test_session_release_and_job_rows(self):
+        store.write("products.json", {"acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": [], "run_labels": []}})
+        self.thread("t-run", "run the sweep", run="running")
+        r = ask.route("session", "t-run")
+        self.assertEqual((r["ctx"]["label"], r["rule"]), ("run the sweep", "t-run"))
+        store.write("release.json", {**ask.release.release(), "products": {"web": {
+            "display_name": "Acme web", "repo": "o/r", "flow": sorted(ask.release.ALLOWED_FLOWS)[0], "base": "main",
+            "head": "develop", "red_paths": [], "checks": [], "project": "widgets", "mode": sorted(ask.release.ALLOWED_MODES)[0]}}})
+        self.assertEqual(ask.route("release", "web")["ctx"],
+                         {"kind": "release", "id": "web", "label": "Acme web", "product": "acme"})
+        with mock.patch.object(jobs, "load", return_value={"nightly": {}}):
+            self.assertEqual(ask.route("job", "nightly")["ctx"]["label"], "nightly")
+            for kind in ("session", "release", "job"):
+                with self.assertRaises(ask.Unknown, msg=kind):
+                    ask.route(kind, "nope")
+
+
 class ApiTest(Base):
     def setUp(self):
         super().setUp()
@@ -199,6 +332,17 @@ class ApiTest(Base):
         self.assertEqual((status, rec["ctx"]["label"]), (200, 'Ship "widgets"?'))
         self.assertEqual(self.req("/api/ask?kind=inbox&id=d1")[1]["items"][0]["id"], rec["id"])
         self.assertEqual(self.req("/api/ask?id=" + rec["id"])[1]["text"], "why?")
+
+    def test_do_it_over_http(self):
+        status, rec = self.req("/api/ask", {"text": "merge it", "kind": "inbox", "id": "d1", "mode": "do"})
+        self.assertEqual((status, rec["msg"], rec["lever"]["id"], rec["lever"]["from"]), (200, None, rec["item"], "ask"))
+        self.assertEqual(relay.load_outbox(), [])
+        two = {rec["item"]: {"choice": "approve"}, "d2": {"choice": "a"}}
+        self.assertEqual(self.req("/api/answers", two)[0], 400)
+        self.assertEqual(self.req("/api/answers", {rec["item"]: {"choice": "a"}})[0], 400)
+        self.assertEqual(self.req("/api/answers", {rec["item"]: {"choice": "approve"}})[0], 200)
+        self.assertEqual(self.req("/api/answers", {rec["item"]: {"choice": "approve"}})[0], 409)
+        self.assertEqual([x["raw"] for x in relay.load_outbox()], ["merge it"])
 
     def test_bad_and_unknown_ids(self):
         for path, want in (("/api/ask/route?kind=inbox&id=d9", 404), ("/api/ask/route?kind=project&id=..%2Fx", 404),
@@ -228,6 +372,10 @@ class ApiTest(Base):
             history = "/api/messages?thread=t-factory"
             self.assertEqual([x["raw"] for x in self.req(history, headers=tunnel)[1]], ["shared note"])
             self.assertEqual(self.req("/api/pm/talk", headers=tunnel)[0], 403)
+            held = ask.send("merge it", "project", "widgets", mode="do")
+            status, got = self.req("/api/answers", {held["item"]: {"choice": "approve"}}, tunnel)
+            self.assertEqual((status, got.get("refused")), (403, "role"))
+            self.assertEqual(len(relay.load_outbox()), 3)
         self.assertEqual(sorted(x["raw"] for x in self.req(history)[1]), ["private question", "private talk", "shared note"])
 
 
