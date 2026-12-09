@@ -104,7 +104,7 @@ async function runView(name, viewport, { asked, other }) {
   await page.locator("#askTh summary").last().click();
   await noScroll("panel with an answer");
 
-  check("an open panel without a draft does not hold the reload", await page.evaluate(() => { dirty = false; return quiet(); }));  // the note typed above set dirty
+  check("an open panel in use holds the reload", await page.evaluate(() => { dirty = false; return !quiet(); }));  // the note typed above set dirty
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press("n");
   check("N opens + New beside the panel", await page.evaluate(() => !!document.querySelector(":popover-open")));

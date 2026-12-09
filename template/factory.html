@@ -12938,8 +12938,8 @@ function pollInbox(){
     }))
     .catch(()=>{});
 }
-// one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen
-const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing;
+// one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen, no Ask panel in use
+const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing&&!askHolds();
 setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}tick()},1000);
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);

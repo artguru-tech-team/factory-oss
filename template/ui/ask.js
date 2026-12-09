@@ -10,6 +10,7 @@ const askSet=(sel,html)=>{const el=$(sel);if(el._h!==html){el._h=html;el.innerHT
 const askUrl=(path,c)=>c?`${path}?kind=${c.kind}&id=${encodeURIComponent(c.id)}`:path;
 const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
 const askWaiting=m=>!m.reply&&!pmTalkFailed(m)&&!askGone(m);
+const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
 const askPageLabel=id=>{const [,g,t,s]=id.split("/");return GROUPS[g]&&tabDef(g,t)?navLabel(g,t,s):id};
 function askPageCtx(){
   if(route.id&&proj(route.id))return {kind:"project",id:route.id};
