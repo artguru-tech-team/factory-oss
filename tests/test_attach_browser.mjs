@@ -83,7 +83,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await ready(gateForm, 1);
   const says = await p.locator(`${gateForm} .vb-gets`).innerText();
   ok(says.startsWith("No agent reads this ask") && !says.includes("agent gets"), `an ask no agent reads says so: ${says}`);
-  // a session linked while the page is open gets the files, so the line must follow the thread
+  // a session linked after load gets the files, so the line must follow the thread
   const linked = await p.evaluate(id => {
     const lever = DATA.levers.find(x => x.id === id), say = () => { vbDraw("ib:" + id); return document.querySelector(`#main [data-vb="ib:${id}"] .vb-gets`).textContent; };
     lever.thread = "t-agent";

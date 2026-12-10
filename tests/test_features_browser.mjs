@@ -271,13 +271,21 @@ try {
     body: JSON.stringify({ error: "the feature is being advanced right now; try again in a minute" }),
   }));
   const busyResp = page.waitForResponse(r => r.url().includes("/api/features") && r.request().method() === "POST" && r.status() === 409);
+  let busyPosts = 0;
+  const countBusy = r => { if (r.url().includes("/api/features") && r.method() === "POST") busyPosts++; };
+  page.on("request", countBusy);
+  // Chrome can log the failed load after the response resolves, so wait for the line itself
+  const busyLogged = page.waitForEvent("console", m => m.text().includes("409"));
   await page.locator('#drawer [data-ff-act="retry"][data-id="f4"]').click();
   await busyResp;
+  await busyLogged;
   expectHttpError = false;
   const errToastText = await page.locator("#drawer .ff-toast.toast-err").innerText();
   expect(errToastText.includes("being advanced right now"), `Busy retry error toast missing: ${errToastText}`);
   expect(await page.locator('#drawer .ff-f[data-ff="f4"] .ff-bad').count() === 1, "Busy retry removed failed banner");
   expect(!(await page.locator('#drawer [data-ff-act="retry"][data-id="f4"]').isDisabled()), "Busy retry left Retry button disabled");
+  expect(busyPosts === 1, `Busy retry sent ${busyPosts} POSTs`);
+  page.off("request", countBusy);
   await page.unroute(/\/api\/features/);
 
   const retryResp = page.waitForResponse(r => r.url().includes("/api/features") && r.request().method() === "POST");
