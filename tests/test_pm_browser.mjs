@@ -69,13 +69,13 @@ const shot = (page, name) => page.screenshot({ path: path.join(outDir, name), fu
 const apiPm = page => page.evaluate(async url => (await fetch(url)).json(), `${base.origin}/api/pm${base.search}`);
 const FROW = ".pm-row:has(.pm-acts)";  // a sweep finding (Merged, not in prod rows carry no buttons)
 const PM_NAV = {
-  brief: { hash: "#/acme/agents/pm/run", wait: '[data-gsub="run"][aria-current="true"]' },
-  rules: { hash: "#/acme/agents/pm/rules", wait: '[data-gsub="rules"][aria-current="true"]' },
-  life: { hash: "#/acme/projects/lifecycle/stages", wait: '[data-gsub="stages"][aria-current="true"]' },
-  sweep: { hash: "#/acme/projects/lifecycle/sweep", wait: '[data-gsub="sweep"][aria-current="true"]' },
-  sig: { hash: "#/acme/projects/board/signals", wait: '[data-gsub="signals"][aria-current="true"]' },
-  rm: { hash: "#/acme/projects/board/drafts", wait: '[data-gsub="drafts"][aria-current="true"]' },
-  after: { hash: "#/acme/ship/day", wait: '[data-gtab="day"][aria-selected="true"]' },
+  brief: { hash: "#/acme/agents/team/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
+  rules: { hash: "#/acme/settings/policies/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
+  life: { hash: "#/acme/pipeline/flow/stages", wait: '[data-gsub="stages"][aria-current="true"]' },
+  sweep: { hash: "#/acme/pipeline/flow/sweep", wait: '[data-gsub="sweep"][aria-current="true"]' },
+  sig: { hash: "#/acme/pipeline/flow/signals", wait: '[data-gsub="signals"][aria-current="true"]' },
+  rm: { hash: "#/acme/pipeline/flow/drafts", wait: '[data-gsub="drafts"][aria-current="true"]' },
+  after: { hash: "#/acme/pipeline/launch/day", wait: '[data-gsub="day"][aria-current="true"]' },
 };
 const tab = async (page, k) => {
   if (k === "prio") {
@@ -161,7 +161,7 @@ try {
 
   // After launch: newest first, live chips, shop's recorded day-1 check, a verdict then Undo
   await launchDec.locator("button", { hasText: "See launch" }).click();
-  await page.waitForSelector('[data-gtab="day"][aria-selected="true"]');
+  await page.waitForSelector('[data-gsub="day"][aria-current="true"]');
   await page.waitForSelector(".pm-launch");
   const cards = page.locator(".pm-launch");
   expect((await cards.count()) === 2, `launch cards ${await cards.count()} != 2`);
