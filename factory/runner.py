@@ -24,9 +24,20 @@ _WRAPPER_SH = '"$@" < "$RUN/in.txt" >> "$RUN/out.jsonl" 2>> "$RUN/err.log"; echo
 _TRAILING_MD_RE = re.compile(r"[\s*_`]+$")
 
 
+def resolve(run_id, threads):
+    """The thread id behind a run id, among loaded T3 threads: `title:<title>` (what `T3Runner.launch` returns) is the
+    newest thread titled so, or None when there is none yet; any other value is returned as it is."""
+    if str(run_id).startswith("title:"):
+        return _newest_titled(threads, run_id[len("title:"):])
+    return run_id
+
+
 def _resolve_title(con, title):
     """Newest live thread id whose title matches exactly, or None."""
-    _, threads = t3.load_threads(con)
+    return _newest_titled(t3.load_threads(con)[1], title)
+
+
+def _newest_titled(threads, title):
     matches = [(tid, info) for tid, info in threads.items() if info.get("title") == title]
     if not matches:
         return None

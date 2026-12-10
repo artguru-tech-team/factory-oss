@@ -1,7 +1,9 @@
 // Playwright check for the Ask panel (1280 and 390 px). Opens by / and Ctrl/Cmd-K, a / typed in a textarea stays a
 // character, the chip shows the row id and can be removed, a question is sent, `factory reply` answers it and the
 // answer appears. Also: one draft per item, Escape and N around the open panel, an override whose thread closed, a
-// failed and a forgotten question. Run: PLAYWRIGHT=<playwright/index.mjs> node tests/test_ask_browser.mjs
+// failed and a forgotten question. "Do it": "merge it" needs your yes and adds one Today row, which is approved
+// (desktop) or rejected (mobile); a plain request is sent. Ask buttons on session, release, job and project rows.
+// Run: PLAYWRIGHT=<playwright/index.mjs> node tests/test_ask_browser.mjs   (SHOTS=<dir> saves screenshots)
 
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -52,9 +54,84 @@ async function runView(name, viewport, { asked, other }) {
     document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth + 1
     && [...document.querySelectorAll("#askPanel[open] *")].every(e => e.closest("pre,.ask-chip") || e.getBoundingClientRect().right <= innerWidth + 1)));
 
+  const shot = async what => { if (process.env.SHOTS) await page.screenshot({ path: path.join(process.env.SHOTS, `${name}-${what}.png`) }); };
+  const outbox = () => { try { return JSON.parse(fs.readFileSync(file("relay.json"), "utf8")); } catch (_) { return []; } };
+  const count = async () => +(await page.locator(".inbox .panel-h .ct").innerText());
+
   await page.goto(`${info.url}#/all/inbox/waiting`, { waitUntil: "networkidle" });
   await page.waitForSelector(".ib");
   await noScroll("inbox");
+
+  // Do it: a gated word is held in Today, a plain request is sent
+  const before = await count(), merge = `merge it (${name})`, rerun = `re-run the checks (${name})`;
+  const level = page.locator("#askLv");
+  await askRow(asked);
+  await box.fill(merge);
+  check("preview: needs your yes", (await level.innerText()).includes("Needs your yes"), await level.innerText());
+  await shot("1-preview");
+  await page.click("#askDo");
+  await thread.locator("text=Filed in Today").waitFor();
+  const held = asks().find(a => a.text === merge);
+  check("held: filed, not sent", !!held?.item && !held.msg && !outbox().some(e => e.raw === merge), JSON.stringify(held));
+  check("Today count goes up by 1", await count() === before + 1, `${before} -> ${await count()}`);
+  await noScroll("panel with a held request");
+  await shot("2-held");
+  await box.fill(rerun);
+  check("preview: sends", (await level.innerText()).startsWith("Do it sends this"), await level.innerText());
+  await page.click("#askDo");
+  await thread.locator(`text=${rerun}`).waitFor();
+  await page.waitForFunction(() => !document.querySelector("#askIn").value);
+  const plain = asks().find(a => a.text === rerun);
+  check("a plain Do it is sent once", !!plain?.msg && !plain.item && outbox().filter(e => e.raw === rerun).length === 1, JSON.stringify(plain));
+  await shot("3-sent");
+  await thread.locator("[data-ask-today]").click();
+  const row = page.locator(`.ib[data-id=${held.item}]`);
+  await row.locator("form").waitFor();
+  const shown = await row.innerText();
+  check("the Today row shows request, agent and item", [merge, "Agent: ", `inbox ${asked}`].every(t => shown.includes(t)), shown);
+  check("it offers no message-a-session box", await row.locator(".ib-msg").count() === 0);
+  await noScroll("held row open");
+  await row.scrollIntoViewIfNeeded();
+  await shot("4-today");
+  const choice = name === "desktop" ? "approve" : "reject";
+  check("it says the agent still asks before the four gates", shown.includes("still run `factory ask`"), shown);
+  await row.locator(`input[value=${choice}]`).check();
+  await row.locator("button[type=submit]").click();
+  await row.waitFor({ state: "detached" });
+  const told = await page.locator("#toast").innerText();
+  check("the toast says what happened", told.startsWith(choice === "approve" ? "Queued for " : "Rejected. Nothing was sent."), told);
+  await shot("5-answered");
+  check("the answered request leaves Today", await count() === before);
+  await page.waitForTimeout(500);
+  check(`${choice}: sent ${choice === "approve" ? "once" : "never"}`, outbox().filter(e => e.raw === merge).length === (choice === "approve" ? 1 : 0));
+  await askRow(asked);
+  check("the panel shows the outcome", (await thread.innerText()).includes(choice === "approve" ? "Do it" : "Rejected. Nothing was sent."), await thread.innerText());
+  await close();
+
+  // a "Do it" that was not delivered offers no second agent: the first one may still act on it
+  rewrite("relay.json", t => JSON.stringify(JSON.parse(t).map(e => e.id === plain.msg ? { ...e, state: "stale", lastError: "thread no longer live" } : e)));
+  await askRow(asked);
+  await thread.locator(".ask-m.err").first().waitFor();
+  check("a Do it offers no factory PM", await thread.locator(`[data-ask-pm="${plain.id}"]`).count() === 0 && plain.thread !== "free2");
+  await close();
+
+  for (const [kind, hash, chipText] of [
+    ["session", "#/all/agents/sessions", "Session ·"], ["session", "#/all/agents/control", "Session ·"],
+    ["release", "#/all/ship/release/products", "Release · Acme web"], ["job", "#/all/health/jobs", "Job · nightly-backup"],
+    ["project", "#/all/projects/cards", "ds"]]) {
+    await page.goto(`${info.url}${hash}`);
+    const button = page.locator(`#main [data-ask-kind=${kind}]${kind === "project" ? "[data-ask-id=ds]" : ""}`).first();
+    await button.waitFor({ timeout: 15000 });
+    await noScroll(hash);
+    await button.evaluate(e => e.scrollIntoView({ block: "center" }));
+    await shot(`row-${hash.split("/").slice(2).join("-")}`);
+    await button.click();
+    await loaded();
+    check(`${kind} row on ${hash}: Ask opens with its chip`, (await chip.innerText()).includes(chipText), await chip.innerText());
+    await close();
+  }
+  await page.goto(`${info.url}#/all/inbox/waiting`);
+  await page.waitForSelector(".ib");
 
   await page.keyboard.press("/");
   await loaded();

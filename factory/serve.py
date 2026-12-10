@@ -5,7 +5,9 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
-GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one (owner)
+GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
+                       a "Do it" until the owner answers its Today item (owner)
+GET  /api/flow         one row per item across the seven stages, from stored data (flow.data; owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner sends an item on, or manages one sent (delegate.py)
@@ -31,7 +33,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, delegate, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, delegate, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -63,6 +65,10 @@ def save_answers(patch, who=team.OWNER):
     relay_queue = []
     close_threadless = []
     touched = False
+    held = next((it for it in store.inbox().get("items", []) if isinstance(it, dict) and it.get("id") in patch
+                 and it.get("from") == ask.KIND and it.get("ask_id")), None)
+    if held:
+        return save_held(held, patch, who)
     try:  # where a note on an item with no thread goes reads T3: before the lock, which every writer waits on
         routes = {it["id"]: relay.threadless_route(it) for it in store.inbox().get("items", [])
                   if isinstance(it, dict) and it.get("id") in patch and not it.get("thread")}
@@ -136,6 +142,29 @@ def save_answers(patch, who=team.OWNER):
         except Exception as e:
             sys.stderr.write(f"relay trigger failed: {e}\n")
     return 200, open_answers()
+
+
+def save_held(item, patch, who):
+    """Approve or Reject a held "Do it" (ask.decide). It is the owner's, and answered on its own. An Approve also
+    returns `held` {to, fellBack, warning} beside the answers: who it was queued for, and a reached budget."""
+    if why := team.answer_refusal(who, item, None):
+        return 403, {"error": why, "refused": "role"}
+    v = patch[item["id"]]
+    if len(patch) != 1 or not isinstance(v, dict) or v.get("choice") not in ("approve", "reject"):
+        return 400, {"error": f"{item['id']}: answer it on its own, with approve or reject"}
+    note = v.get("note") or ""
+    if not isinstance(note, str) or len(note) > MAX_NOTE:
+        return 400, {"error": f"{item['id']}: note must be text under {MAX_NOTE} characters"}
+    try:
+        rec, warning = ask.decide(item, v["choice"], note)
+    except ask.AlreadyDecided:
+        return 409, {"error": "already handled", "id": item["id"]}
+    except store.FactoryError as e:  # the item stays open and its row shows why
+        return 400, {"error": str(e).rstrip(".")}
+    if v["choice"] != "approve":
+        return 200, open_answers()
+    relay.trigger_delivery_async()
+    return 200, {**open_answers(), "held": {"to": rec["to"], "fellBack": rec["fellBack"], "warning": warning}}
 
 
 def open_answers():
@@ -1976,18 +2005,23 @@ def ask_data(path, q):
 
 
 def save_ask(patch):
-    """POST /api/ask {text[, kind, id, to]}: queue the owner's question. Returns (status, the stored record)."""
-    if not isinstance(patch, dict) or not all(isinstance(patch.get(k) or "", str) for k in ("text", "kind", "id", "to")):
-        return 400, {"error": "expected {text[, kind, id, to]}"}
+    """POST /api/ask {text[, kind, id, to, mode]}: queue the owner's question, or "Do it" (mode "do"). Returns
+    (status, the stored record); a held request also carries `lever`, its new Today row."""
+    if not isinstance(patch, dict) or not all(isinstance(patch.get(k) or "", str) for k in ("text", "kind", "id", "to", "mode")):
+        return 400, {"error": "expected {text[, kind, id, to, mode]}"}
     try:
-        rec = ask.send(patch.get("text"), patch.get("kind") or "", patch.get("id") or "", patch.get("to"))
+        rec = ask.send(patch.get("text"), patch.get("kind") or "", patch.get("id") or "", patch.get("to"),
+                       patch.get("mode") or "ask")
     except pm.NoAgent as e:
         return 409, {"error": str(e)}
     except ask.Unknown as e:
         return 404, {"error": str(e)}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    relay.trigger_delivery_async()
+    if rec["msg"]:
+        relay.trigger_delivery_async()
+    elif item := next((x for x in store.inbox()["items"] if x["id"] == rec.get("item")), None):
+        rec = {**rec, "lever": build.lever(item)}
     return 200, rec
 
 
@@ -2629,9 +2663,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
-        if p in ("/api/ask", "/api/ask/route"):
-            if why := team.refusal(self.who, "/api/ask"):  # the questions and answers are the owner's, reads too
+        if p in ("/api/ask", "/api/ask/route", "/api/flow"):
+            # the questions and answers, and every item with who it waits on, are the owner's, reads too
+            if why := team.refusal(self.who, "/api/ask"):
                 return self._json(403, {"error": why, "refused": "role"})
+            if p == "/api/flow":
+                return self._json(200, flow.data())
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())

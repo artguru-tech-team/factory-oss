@@ -1,4 +1,4 @@
-/* ---------- Ask panel: a question to an agent about what you look at (factory/ask.py) ---------- */
+/* ---------- Ask panel: a question or "Do it" to an agent about what you look at (factory/ask.py) ---------- */
 var askDrafts={};  // {context key: unsent text}. var: hasMsgDraft can run before this line does
 function askHasDraft(){return Object.values(askDrafts||{}).some(v=>v.trim())}  // holds the 5-minute reload, like the talk box draft
 const askKey=c=>c&&c.kind!=="page"?c.kind+":"+c.id:"";  // an item keeps its own draft; the pages share one, which follows you
@@ -8,9 +8,11 @@ const askDlg=$("#askPanel");
 
 const askSet=(sel,html)=>{const el=$(sel);if(el._h!==html){el._h=html;el.innerHTML=html;return true}};  // a poll must not close an open select or Details
 const askUrl=(path,c)=>c?`${path}?kind=${c.kind}&id=${encodeURIComponent(c.id)}`:path;
+const askKinds={session:"Session",release:"Release",job:"Job",item:"Item"};  // their ids say little: the chip shows the name
+const askUnsent=m=>m.item&&!m.msg;  // a held "Do it": waits on the owner, or was dropped
 const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
-const askWaiting=m=>!m.reply&&!pmTalkFailed(m)&&!askGone(m);
-const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
+const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);
+const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
 const askPageLabel=id=>{const [,g,t,s]=id.split("/");return GROUPS[g]&&tabDef(g,t)?navLabel(g,t,s):id};
 function askPageCtx(){
   if(route.id&&proj(route.id))return {kind:"project",id:route.id};
@@ -53,37 +55,60 @@ function askLoad(){
     .catch(e=>{if(n===askUI.seq){askUI.err=e.message;askDraw()}})
     .finally(()=>{
       const w=askUI.items.filter(askWaiting);
-      if(n===askUI.seq&&askDlg.open&&w.length)askUI.timer=setTimeout(askLoad,w.every(pmTalkLate)?ASK_POLL_LATE:ASK_POLL);
+      if(n===askUI.seq&&askDlg.open&&w.length)askUI.timer=setTimeout(askLoad,w.every(m=>askUnsent(m)||pmTalkLate(m))?ASK_POLL_LATE:ASK_POLL);
     });
 }
-function askSend(text,to){
+function askSend(text,to,mode="ask"){
   text=(text||"").trim();if(!text||askUI.busy)return;
   const c=askUI.ctx,k=askKey(c);askUI.busy=true;askUI.err="";
-  pmPostTo("api/ask",{text,...(c?{kind:c.kind,id:c.id}:{}),to:to||askUI.who||askUI.route?.rule||undefined})
-    .then(()=>{
+  pmPostTo("api/ask",{text,mode,...(c?{kind:c.kind,id:c.id}:{}),to:to||askUI.who||askUI.route?.rule||undefined})
+    .then(r=>{
       if((askDrafts[k]||"").trim()===text){delete askDrafts[k];if(askKey(askUI.ctx)===k)$("#askIn").value=""}
-      askUI.route=null;askLoad();
+      // a held request is a new Today row: show it and count it now, not at the next build
+      if(r.lever&&proj(r.lever.project)&&!DATA.levers.some(l=>l.id===r.lever.id)){DATA.levers.push(r.lever);renderPreservingDraft()}
+      askUI.route=null;askLoad();askLevel();
     })
     .catch(e=>{askUI.err="Not sent: "+e.message;askDraw()})
     .finally(()=>{askUI.busy=false});
 }
+// the line under the composer: what "Do it" would do with this text. The server decides again at send time
+function askLevel(){
+  const r=askUI.route,d=r?.do,level=r?.agents.find(a=>a.thread===(askUI.who||r.rule))?.level,t=$("#askIn").value.trim(),off=level==="off";
+  $("#askDo").disabled=off;
+  askSet("#askLv",!d?"":off?`<span class="badge rb">Off</span>Sending an agent is off here, so Do it is refused.`
+    :!t?"A Do it that mentions merge, deploy, email or money waits for your yes."
+    :level==="ask"||new RegExp(`\\b(${d.words.join("|")})\\b`,"i").test(t)?`<span class="badge warn">Needs your yes</span>Do it files a Today item. Nothing is sent until you approve.`
+    :d.paused?`<span class="badge warn">Paused</span>All agents are paused, so Do it is refused.`
+    :"Do it sends this to the agent. It must ask you before any merge, deploy, customer email or spend.");
+}
+// the owner just answered an inbox row: a held request leaves Today, and the panel shows what became of it
+function askDecided(id,choice,held){
+  if(DATA.levers.find(l=>l.id===id)?.from!=="ask")return;
+  DATA.levers=DATA.levers.filter(l=>l.id!==id);
+  if(choice!=="approve")toast("Rejected. Nothing was sent.");
+  else toast(`Queued for ${held.to}.${held.fellBack?` ${held.fellBack} is closed.`:""}${held.warning?" "+held.warning:""}`,false,held.warning?"warn":false);
+  if(askDlg.open)askLoad();
+}
 function askMsg(m,fmt){
-  const mine=`<div class="ask-m me"><div class="who">You · ${esc(pmTalkTime(m.at))}</div><div class="tx">${esc(m.text)}</div></div>`;
+  const mine=`<div class="ask-m me"><div class="who">You · ${m.mode==="do"?"Do it · ":""}${esc(pmTalkTime(m.at))}</div><div class="tx">${esc(m.text)}</div></div>`;
   const fell=m.fellBack?`<div class="ask-m err"><b>${esc(m.fellBack)} was unreachable.</b> Sent to the ${esc(m.to)} instead.</div>`:"";
   if(m.reply)return mine+fell+`<div class="ask-m"><div class="who">${esc(m.to)} · ${esc(pmTalkTime(m.repliedAt))}</div>${pmTalkFmt(m.reply,fmt)}${m.details?`<details><summary>Details</summary>${pmTalkFmt(m.details,fmt)}</details>`:""}</div>`;
+  if(askUnsent(m))return mine+fell+(m.decision?`<div class="ask-m sys"><b>${m.decision==="reject"?"Rejected":"Closed without your yes"}.</b> Nothing was sent.</div>`
+    :`<div class="ask-m"><span class="badge warn">Needs your yes</span> Filed in Today as ${esc(m.item)}. Nothing is sent to ${esc(m.to)} until you approve.<div class="ask-acts"><a class="btn sm" href="${esc(hrefOf("all","inbox","waiting"))}" data-ask-today="${esc(m.item)}">Open Today</a></div></div>`);
   const url=t3ThreadUrl(m.thread),factory=askUI.route?.factory;
   const open=url?`<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open the thread ↗</a>`:"";
-  const toPm=factory&&factory!==m.thread?`<button class="btn sm" type="button" data-ask-pm="${esc(m.id)}" data-ask-to="${esc(factory)}">Send to the factory PM</button>`:"";
+  // never for a "Do it": the first agent may still act on it, and two must not
+  const toPm=m.mode!=="do"&&factory&&factory!==m.thread?`<button class="btn sm" type="button" data-ask-pm="${esc(m.id)}" data-ask-to="${esc(factory)}">Send to the factory PM</button>`:"";
   if(pmTalkFailed(m))return mine+fell+`<div class="ask-m err">Not delivered${m.error?": "+esc(m.error):""}.<div class="ask-acts">${pmTalkCanRetry(m)?`<button class="btn sm" type="button" data-ask-retry="${esc(m.msg)}">Retry</button>`:""}${toPm}</div></div>`;
   if(askGone(m))return mine+fell+`<div class="ask-m sys"><b>Closed: no answer recorded.</b><div class="ask-acts">${open}${toPm}</div></div>`;
   if(pmTalkLate(m))return mine+fell+`<div class="ask-m sys"><b>No answer here yet.</b> ${esc(m.to)} may have answered in its own thread, or be busy.<div class="ask-acts">${open}${toPm}</div></div>`;
   return mine+fell+`<div class="ask-m sys"><span class="pm-spin"></span> ${m.state==="delivered"?`${esc(m.to)} is working on it`:`Sent, waiting for ${esc(m.to)}`}</div>`;
 }
 function askDraw(){
-  const c=askUI.ctx,r=askUI.route,info=r&&r.ctx,page=c&&c.kind==="page";
+  const c=askUI.ctx,r=askUI.route,info=r&&r.ctx,page=c&&c.kind==="page",named=c&&askKinds[c.kind];
   const prod=info&&info.product?((DATA.products[info.product]||{}).name||info.product):"";
   askSet("#askCtx",!c?`<span class="ask-chip none">No context</span><button class="btn sm" type="button" data-ask-page>Add this page</button>`
-    :`<span class="ask-chip"><span>${page?`Page · <b>${esc(askPageLabel(c.id))}</b>`:`<b>${esc(c.id)}</b>`}${prod?" · "+esc(prod):""}${!page&&info?" · "+esc(info.label):""}</span><button type="button" data-ask-rm aria-label="Remove context" title="Remove context">×</button></span>`);
+    :`<span class="ask-chip"><span>${page?`Page · <b>${esc(askPageLabel(c.id))}</b>`:named?`${named} · <b>${esc(info?info.label:"…")}</b>`:`<b>${esc(c.id)}</b>`}${prod?" · "+esc(prod):""}${!page&&!named&&info?" · "+esc(info.label):""}</span><button type="button" data-ask-rm aria-label="Remove context" title="Remove context">×</button></span>`);
   const agents=r?r.agents:[],rule=agents.find(a=>a.thread===r.rule),pick=agents.find(a=>a.thread===askUI.who)||rule;
   let why="";
   if(pick){
@@ -97,7 +122,8 @@ function askDraw(){
     :askUI.err?"":!r?`<div class="ask-empty">Loading…</div>`:`<div class="ask-empty">${c?"No question about this yet.":"No context attached. The factory PM answers."}</div>`)
     +(askUI.err?`<div class="ask-m err" role="alert">${esc(askUI.err)}</div>`:"");
   if(askSet("#askTh",body)&&(end||askUI.err))th.scrollTop=th.scrollHeight;
-  askSet("#askQs",(c&&!page?["What is blocking this?"]:["What needs me today?","Summarize this week"]).map(q=>`<button class="btn sm" type="button" data-ask-q="${esc(q)}">${esc(q)}</button>`).join(""));
+  askSet("#askQs",(c&&!page?["What is blocking this?","Re-run the checks"]:["What needs me today?","Summarize this week"]).map(q=>`<button class="btn sm" type="button" data-ask-q="${esc(q)}">${esc(q)}</button>`).join(""));
+  askLevel();
 }
 
 askDlg.addEventListener("click",e=>{
@@ -105,12 +131,15 @@ askDlg.addEventListener("click",e=>{
   if(t.closest("[data-ask-close]"))return askClose();
   if(t.closest("[data-ask-rm]"))return askContext(null,true);
   if(t.closest("[data-ask-page]"))return askContext(askPageCtx(),true);
-  if(x=t.closest("[data-ask-q]")){askDrafts[askKey(askUI.ctx)]=$("#askIn").value=x.dataset.askQ;return $("#askIn").focus()}
+  if(x=t.closest("[data-ask-q]")){askDrafts[askKey(askUI.ctx)]=$("#askIn").value=x.dataset.askQ;askLevel();return $("#askIn").focus()}
+  if(t.closest("#askDo"))return askSend($("#askIn").value,null,"do");
+  // the link goes to Today; already there, nothing would redraw. An unsaved answer on another row is left alone
+  if(x=t.closest("[data-ask-today]")){askClose();if(!dirty){openLever=x.dataset.askToday;render()}return}
   if(x=t.closest("[data-ask-retry]"))return void relayRetry(x.dataset.askRetry).then(askLoad).catch(e=>{askUI.err=e.message;askDraw()});
-  if(x=t.closest("[data-ask-pm]")){const m=askUI.items.find(i=>i.id===x.dataset.askPm);if(m)askSend(m.text,x.dataset.askTo)}
+  if(x=t.closest("[data-ask-pm]")){const m=askUI.items.find(i=>i.id===x.dataset.askPm);if(m)askSend(m.text,x.dataset.askTo,m.mode)}
 });
 askDlg.addEventListener("change",e=>{if(e.target.id==="askAgent"){askUI.who=e.target.value;askDraw()}});
-askDlg.addEventListener("input",e=>{if(e.target.id==="askIn")askDrafts[askKey(askUI.ctx)]=e.target.value});
+askDlg.addEventListener("input",e=>{if(e.target.id==="askIn"){askDrafts[askKey(askUI.ctx)]=e.target.value;askLevel()}});
 askDlg.addEventListener("submit",e=>{e.preventDefault();askSend($("#askIn").value)});
 askDlg.addEventListener("cancel",e=>{e.preventDefault();askClose()});
 const askCtrlK=e=>(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k";
