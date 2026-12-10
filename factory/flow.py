@@ -8,7 +8,7 @@ from `card.mergedAt` (the first build that saw it merged)."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import autopilot, board, config, org, pm, release, runner, sources, store, t3
+from . import autopilot, board, config, org, pm, release, runner, sources, store, t3, team
 
 REL = "flow.json"
 STAGES = ("Idea", "Prototype", "Validated", "Build", "Review", "Released", "Day 7/30")
@@ -171,7 +171,7 @@ def _open_asks():
     """({id: question waiting on you}, {item id it is about: the oldest of them})."""
     answers, every, first = store.read("answers.json", {}), {}, {}
     for it in store.inbox()["items"]:
-        if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers:
+        if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers or team.active_delegation(it):
             continue
         # an unstick question is about its feature, whichever project it was filed under
         key = it.get("feature") if it.get("from") == pm.UNSTICK_SENDER else None

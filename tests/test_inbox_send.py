@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import autopilot, build, cli, config, notify, relay, store, t3, team
+from factory import autopilot, build, cli, config, flow, notify, relay, store, t3, team
 from tests.test_team import Base, item, tunnel, token
 
 PEOPLE = {
@@ -504,6 +504,12 @@ class SendTest(Base):
         self.assertEqual(waits(), ["olive"])
         self.people({k: v for k, v in PEOPLE.items() if k != "rae"})
         self.assertEqual(waits(), ["olive"])
+
+    def test_flow_does_not_count_a_sent_item_as_waiting_on_the_owner(self):
+        self.assertIn("s1", flow._open_asks()[0])
+        self.sent("s1")
+        self.assertNotIn("s1", flow._open_asks()[0])
+        self.assertIn("s2", flow._open_asks()[0])
 
 
 if __name__ == "__main__":
