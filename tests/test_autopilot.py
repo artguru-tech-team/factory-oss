@@ -566,44 +566,6 @@ class AutopilotCliTest(Base):
         self.assertIn("bad cap", self.fails("autopilot", "cap", "0"))
         self.assertEqual(store.autopilot()["daily_cap"], 30)
 
-    def test_cap_refuses_an_empty_call(self):
-        self.assertIn("give a daily cap n, or --per-project", self.fails("autopilot", "cap"))
-        for bad in ("0", "-3", "abc", "1.5", "1001", "1_0", "+5", "\u0661\u0662", " 5"):
-            self.assertIn("bad --per-project", self.fails("autopilot", "cap", "--per-project", bad))
-        self.assertIn("bad --max-per-day", self.fails("autopilot", "add", "ds", "--thread", "t1", "--goal", "g", "--force", "--max-per-day", "1001"))
-
-    def test_cap_per_project_sets_every_project(self):
-        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}}):
-            self.ok("autopilot", "add", "ds", "--thread", "t1", "--goal", "g1")
-        with mock.patch("sys.stdout"):
-            cli.main(["project", "add", "ds2", "--product", "bk", "--kind", "build", "--name", "DS2"])
-        with mock.patch.object(autopilot, "agent_rows", return_value={}):
-            self.ok("autopilot", "add", "ds2", "--thread", "t2", "--goal", "g2", "--force", "--off")
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["autopilot", "cap", "--per-project", "8"]), 0)
-        self.assertIn("ok: per-project cap 8 on 2 projects", out.getvalue())
-        cfg = store.autopilot()
-        self.assertEqual({e["max_per_day"] for e in cfg["projects"].values()}, {8})
-        self.assertEqual(cfg["daily_cap"], autopilot.DEFAULT_DAILY_CAP)
-        # both at once: the shared cap and every project's own
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            self.assertEqual(cli.main(["autopilot", "cap", "30", "--per-project", "3"]), 0)
-        cfg = store.autopilot()
-        self.assertEqual((cfg["daily_cap"], {e["max_per_day"] for e in cfg["projects"].values()}), (30, {3}))
-        self.assertIn("autopilot daily cap 30 nudges across all projects", out.getvalue())
-        # a project added later starts with the stored per-project cap, not the default
-        with mock.patch("sys.stdout"):
-            cli.main(["project", "add", "ds3", "--product", "bk", "--kind", "build", "--name", "DS3"])
-        with mock.patch.object(autopilot, "agent_rows", return_value={}):
-            self.ok("autopilot", "add", "ds3", "--thread", "t3", "--goal", "g3", "--force", "--off")
-        self.assertEqual(store.autopilot()["projects"]["ds3"]["max_per_day"], 3)
-
-    def test_default_max_per_day_falls_back_on_a_bad_value(self):
-        for v, want in ((7, 7), (None, 4), (0, 4), (5000, 4), ("8", 4), (True, 4)):
-            self.assertEqual(autopilot.default_max_per_day({"max_per_day": v}), want)
-
     def test_workers_flag(self):
         with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {"state": "done"}}):
             self.ok("autopilot", "add", "ds", "--thread", "t1", "--goal", "g1", "--workers", "3")
@@ -1656,6 +1618,120 @@ class AgentRowsTest(unittest.TestCase):
         con.close.assert_called_once()
 
 
+class AutopilotMaxPerDayTest(Base):
+    def entry(self, pid="ds"):
+        return store.autopilot()["projects"][pid]
+
+    def follow(self, pid="ds", thread="idle1", **cfg_kw):
+        self.seed(pid, thread, max_per_day=None, **cfg_kw)
+
+    def test_helper_falls_back_to_the_config_default(self):
+        self.assertEqual(autopilot.max_per_day({}, {}), 4)
+        self.assertEqual(autopilot.max_per_day({"default_max_per_day": 6}, {}), 6)
+        self.assertEqual(autopilot.max_per_day({"default_max_per_day": 6}, {"max_per_day": None}), 6)
+        self.assertEqual(autopilot.max_per_day({"default_max_per_day": 6}, {"max_per_day": 2}), 2)
+
+    def test_cap_check_uses_the_default(self):
+        self.follow(default_max_per_day=1)
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["nudged_on"] = {NOW.date().isoformat(): 1}
+        store.save_autopilot(cfg)
+        agents = {"idle1": {"state": "done", "since": "2026-10-27T12:00:00Z"}}
+        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
+             mock.patch("factory.relay.enqueue_message") as me:
+            summary, _ = autopilot.run(now=NOW)
+            self.assertEqual(summary["results"], {"ds": "skipped project cap (1/1 today)"})
+            me.assert_not_called()
+            autopilot.set_limit("default_max_per_day", 2)
+            self.assertEqual(autopilot.decide(store.autopilot(), "ds", NOW, agents, {}, True, False)[0], "nudged")
+
+    def test_store_refuses_a_bad_default(self):
+        for bad in (0, "4", True, 1001, None):
+            store.write("autopilot.json", {"paused": False, "default_max_per_day": bad, "projects": {}})
+            with self.assertRaises(store.FactoryError):
+                store.autopilot()
+
+    def test_page_data_tells_default_from_own(self):
+        self.follow("a", default_max_per_day=7)
+        self.seed("b", "idle-b", max_per_day=2)
+        with mock.patch.object(autopilot, "agent_rows", return_value={}):
+            data = build.autopilot_data({}, [], NOW, [])
+        self.assertEqual(data["default_max_per_day"], 7)
+        self.assertEqual([(r["project"], r["max_per_day"], r["own_max"]) for r in data["projects"]],
+                         [("a", 7, False), ("b", 2, True)])
+
+    def test_save_sets_clears_and_refuses_max_per_day(self):
+        self.seed("ds", "idle1", max_per_day=4)
+
+        def save(**kw):
+            return serve.save_autopilot({"action": "save", "project": "ds", **kw})[0]
+
+        self.assertEqual(save(max_per_day=9), 200)
+        self.assertEqual(self.entry()["max_per_day"], 9)
+        for bad in (0, -1, 2.5, "3", True, 1001):
+            self.assertEqual(save(max_per_day=bad), 400, bad)
+        self.assertEqual(self.entry()["max_per_day"], 9)
+        self.assertEqual(save(workers=2), 200)  # no key: untouched
+        self.assertEqual(self.entry()["max_per_day"], 9)
+        self.assertEqual(save(max_per_day=None), 200)
+        self.assertNotIn("max_per_day", self.entry())
+
+    def test_cap_and_default_actions(self):
+        for action, key in (("cap", "daily_cap"), ("default", "default_max_per_day")):
+            self.assertEqual(serve.save_autopilot({"action": action, "value": 6}), (200, {key: 6}))
+            for bad in (0, 2.5, "7", True, None):
+                self.assertEqual(serve.save_autopilot({"action": action, "value": bad})[0], 400, (action, bad))
+            self.assertEqual(store.autopilot()[key], 6)
+        self.assertEqual(serve.save_autopilot({"action": "default", "value": 1001})[0], 400)
+
+    def test_page_add_follows_the_default_unless_given_one(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["product", "set", "shop", "--name", "Shop"])
+            cli.main(["project", "add", "a", "--product", "shop", "--kind", "build", "--name", "A"])
+            cli.main(["project", "add", "b", "--product", "shop", "--kind", "build", "--name", "B"])
+        with mock.patch.object(autopilot, "agent_rows", return_value={"t1": {}, "t2": {}}):
+            for pid, thread, extra in (("a", "t1", {}), ("b", "t2", {"max_per_day": 2})):
+                code, body = serve.save_autopilot(
+                    {"action": "add", "project": pid, "thread": thread, "goal": "g", **extra})
+                self.assertEqual(code, 200, body)
+        self.assertNotIn("max_per_day", self.entry("a"))
+        self.assertEqual(self.entry("b")["max_per_day"], 2)
+
+    def test_cli_default_and_set_max_per_day(self):
+        self.seed("ds", "idle1", max_per_day=4)
+        self.ok("autopilot", "default", "6")
+        self.assertEqual(store.autopilot()["default_max_per_day"], 6)
+        self.assertIn("bad default", self.fails("autopilot", "default", "0"))
+        self.ok("autopilot", "set", "ds", "--max-per-day", "default")
+        self.assertNotIn("max_per_day", self.entry())
+        self.ok("autopilot", "set", "ds", "--max-per-day", "3")
+        self.assertEqual(self.entry()["max_per_day"], 3)
+        self.assertIn("bad --max-per-day", self.fails("autopilot", "set", "ds", "--max-per-day", "0"))
+        self.assertIn("bad count", self.fails("autopilot", "set", "ds", "--max-per-day", "lots"))
+        self.assertEqual(self.entry()["max_per_day"], 3)
+
+    def test_cli_follow_default(self):
+        def own():
+            return {pid: e.get("max_per_day") for pid, e in store.autopilot()["projects"].items()}
+
+        def follow_default(*extra):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["autopilot", "follow-default", *extra]), 0)
+            return out.getvalue()
+
+        self.seed("a", "t-a", max_per_day=4)
+        self.seed("b", "t-b", max_per_day=2)
+        self.seed("c", "t-c", max_per_day=4)
+        self.follow("d", "t-d")
+        self.assertIn("bad --only-max", self.fails("autopilot", "follow-default", "--only-max", "0"))
+        self.assertIn("2 projects now follow the default (4 per day); 1 keep their own max",
+                      follow_default("--only-max", "4"))
+        self.assertEqual(own(), {"a": None, "b": 2, "c": None, "d": None})
+        self.assertIn("1 projects now follow", follow_default())
+        self.assertEqual(own(), dict.fromkeys("abcd"))
+        self.assertIn("0 projects now follow the default (4 per day); 0 keep", follow_default())
+
+
 class AutopilotAutoEnrolTest(Base):
     def setUp(self):
         super().setUp()
@@ -1690,7 +1766,7 @@ class AutopilotAutoEnrolTest(Base):
         self.assertTrue(entry["enabled"])
         self.assertEqual(entry["every_hours"], 3)
         self.assertEqual(entry["events"], {"ci": True, "merged": True, "review": True})
-        self.assertEqual(entry["max_per_day"], 4)
+        self.assertNotIn("max_per_day", entry)  # a new enrol follows the default
         self.assertEqual(entry["workers"], 1)
         self.assertEqual(entry["goal"], "DS: every plan unit merged through the review loop")
         self.assertEqual(entry["goal_source"], "auto")
@@ -1702,17 +1778,6 @@ class AutopilotAutoEnrolTest(Base):
             summary, _ = autopilot.run(now=NOW)
         self.assertEqual(summary["results"]["ds"], "nudged")
         self.assertEqual(me.call_args.args[0], "t-new")
-
-    def test_auto_enrol_uses_the_stored_per_project_cap(self):
-        self._add_project("ds", name="DS")
-        cfg = store.autopilot()
-        cfg["max_per_day"] = 9
-        store.save_autopilot(cfg)
-        agents = {"t-new": {"state": "done", "since": "2026-10-27T12:00:00Z", "project": "ds"}}
-        with mock.patch.object(autopilot, "agent_rows", return_value=agents), \
-             mock.patch("factory.relay.enqueue_message"):
-            autopilot.run(now=NOW)
-        self.assertEqual(store.autopilot()["projects"]["ds"]["max_per_day"], 9)
 
     def test_existing_off_entry_stays_off(self):
         self._add_project("ds", name="DS")

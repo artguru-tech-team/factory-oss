@@ -2282,10 +2282,10 @@ def _ap_wake_check(every, events):
         raise e
 
 
-def _ap_max_per_day(v, flag="--max-per-day"):
-    n = int(v) if re.fullmatch(r"[0-9]+", str(v)) else 0  # ASCII digits only, like count()
-    if not 1 <= n <= autopilot.MAX_PER_DAY_LIMIT:
-        raise FactoryError(f"bad {flag} {v!r}: a whole number from 1 to {autopilot.MAX_PER_DAY_LIMIT}")
+def _ap_max_per_day(v, what="--max-per-day"):
+    n = count(v)
+    if autopilot.max_error(n):
+        raise FactoryError(f"bad {what} {v!r}: a whole number from 1 to {autopilot.MAX_PER_DAY_LIMIT}")
     return n
 
 
@@ -2344,7 +2344,7 @@ def autopilot_add(a):
         _ap_check_free(cfg, a.thread, a.project)
         entry = autopilot.make_entry(
             a.thread, goal=goal, every_hours=every, enabled=enabled,
-            max_per_day=autopilot.default_max_per_day(cfg) if max_per_day is None else max_per_day, events=events,
+            max_per_day=max_per_day, events=events,
             workers=1 if a.workers is None else _ap_workers(a.workers),
             goal_source="cli", goal_status=goal_status, asked_at=asked_at,
         )
@@ -2373,7 +2373,9 @@ def autopilot_set(a):
             entry["every_hours"] = 0
         entry["events"] = _ap_events(a, entry)
         _ap_wake_check(entry.get("every_hours", autopilot.DEFAULT_EVERY), entry["events"])
-        if a.max_per_day is not None:
+        if a.max_per_day == "default":
+            entry.pop("max_per_day", None)
+        elif a.max_per_day is not None:
             entry["max_per_day"] = _ap_max_per_day(a.max_per_day)
         if a.workers is not None:
             entry["workers"] = _ap_workers(a.workers)
@@ -2436,28 +2438,30 @@ def autopilot_list(a):
 
 
 def autopilot_cap(a):
-    if a.n is None and a.per_project is None:
-        raise FactoryError("give a daily cap n, or --per-project M")
-    n = None if a.n is None else count(a.n)
-    if n is not None and n < 1:
+    n = count(a.n)
+    if n < 1:
         raise FactoryError(f"bad cap {a.n!r}: a whole number >= 1")
-    per_project = None if a.per_project is None else _ap_max_per_day(a.per_project, "--per-project")
+    cfg = autopilot.set_limit("daily_cap", n)
+    return cfg, f"ok: autopilot daily cap {n} nudges across all projects"
+
+
+def autopilot_default(a):
+    n = _ap_max_per_day(a.n, "default")
+    cfg = autopilot.set_limit("default_max_per_day", n)
+    return cfg, f"ok: autopilot default {n} nudges per day for a project without its own max"
+
+
+def autopilot_follow_default(a):
+    only = None if a.only_max is None else _ap_max_per_day(a.only_max, "--only-max")
     with lock():
         cfg = store.autopilot()
-        if n is not None:
-            cfg["daily_cap"] = n
-        projects = cfg.setdefault("projects", {})
-        if per_project is not None:
-            cfg["max_per_day"] = per_project  # projects added later start with it too
-            for entry in projects.values():
-                entry["max_per_day"] = per_project
+        own = [e for e in cfg.get("projects", {}).values() if e.get("max_per_day") is not None]
+        moved = [e for e in own if only is None or e["max_per_day"] == only]
+        for e in moved:
+            del e["max_per_day"]
         store.save_autopilot(cfg)
-    parts = []
-    if n is not None:
-        parts.append(f"autopilot daily cap {n} nudges across all projects")
-    if per_project is not None:
-        parts.append(f"per-project cap {per_project} on {len(projects)} projects")
-    return cfg, "ok: " + "; ".join(parts)
+    return cfg, (f"ok: {len(moved)} projects now follow the default ({autopilot.default_max(cfg)} per day); "
+                 f"{len(own) - len(moved)} keep their own max")
 
 
 def autopilot_pause(a):
@@ -4014,7 +4018,7 @@ def parser():
     timer.add_argument("--every", type=int, help="hours between nudges (1, 3, 6, 12, 24; default 3)")
     timer.add_argument("--timer-off", action="store_true", help="no timer nudges: wake only on PR events (needs a --wake-* flag)")
     _wake_flags(p)
-    p.add_argument("--max-per-day", type=int, help="at most this many nudges per day (default 4)")
+    p.add_argument("--max-per-day", type=int, help="this project's own max nudges per day (omitted: follows `autopilot default`)")
     p.add_argument("--workers", type=int, help="parallel delegate workers a nudge may start (1-4, default 1)")
     p.add_argument("--off", action="store_true", help="add it disabled")
     p.add_argument("--force", action="store_true", help="add even when the thread is not a live T3 thread")
@@ -4030,7 +4034,7 @@ def parser():
     timer.add_argument("--every", type=int, help="hours between nudges (1, 3, 6, 12, 24); turns the timer back on")
     timer.add_argument("--timer-off", action="store_true", help="no timer nudges (needs a PR event on)")
     _wake_flags(p)
-    p.add_argument("--max-per-day", type=int)
+    p.add_argument("--max-per-day", metavar="N|default", help="own max nudges per day; 'default' follows `autopilot default`")
     p.add_argument("--workers", type=int, help="parallel delegate workers a nudge may start (1-4)")
     p.add_argument("--thread")
     p.add_argument("--force", action="store_true")
@@ -4040,10 +4044,13 @@ def parser():
     p = cmd(g, "remove", autopilot_remove, "remove a project from autopilot", write=True)
     p.add_argument("project")
     cmd(g, "list", autopilot_list, "list projects on autopilot")
-    p = cmd(g, "cap", autopilot_cap, "set the daily nudge cap, or every project's own cap", write=True)
-    p.add_argument("n", nargs="?", help=f"nudges per day across all projects (default {autopilot.DEFAULT_DAILY_CAP})")
-    p.add_argument("--per-project",
-                   help=f"at most this many nudges per day for every project, now and added later (default {autopilot.DEFAULT_MAX_PER_DAY})")
+    p = cmd(g, "cap", autopilot_cap, "set the daily nudge cap shared by all projects", write=True)
+    p.add_argument("n", help=f"nudges per day across all projects (default {autopilot.DEFAULT_DAILY_CAP})")
+    p = cmd(g, "default", autopilot_default, "set the daily nudge max of projects without their own", write=True)
+    p.add_argument("n", help=f"nudges per project per day (starts at {autopilot.DEFAULT_MAX_PER_DAY})")
+    p = cmd(g, "follow-default", autopilot_follow_default, "drop projects' own daily max so they follow the default",
+            write=True)
+    p.add_argument("--only-max", metavar="N", help="only the projects whose own max is N")
     cmd(g, "pause", autopilot_pause, "pause all autopilot nudges", write=True)
     cmd(g, "resume", autopilot_resume, "resume autopilot nudges", write=True)
     p = cmd(g, "done", autopilot_done, "the goal is met: disable it and record done", write=True)

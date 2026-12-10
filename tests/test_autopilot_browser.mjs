@@ -1,6 +1,7 @@
 // Playwright check for the Autopilot (Automation) view.
 // At 390 and 1440 px: no console/page errors, no horizontal scroll, the projects table renders,
-// the toggle POSTs, the Add-project drawer refuses an empty goal, and Pause all shows the banner.
+// the toggle POSTs, the Add-project drawer refuses an empty goal, the daily caps are editable,
+// and Pause all shows the banner.
 // Screenshots land in docs/screenshots/autopilot-*.png.
 
 import { spawn } from "node:child_process";
@@ -147,6 +148,7 @@ async function runView(name, viewport, interact) {
     // Add drawer: an empty goal must be refused with the inline error.
     await page.click("[data-ap-add]");
     await page.waitForSelector("#apDrawer[open]", { timeout: 5000 });
+    await page.selectOption("#apAddThread", "run1");  // without a session the drawer stops before the goal check
     await page.click("[data-ap-add-save]");
     await page.waitForTimeout(200);
     const errShown = await page.evaluate(() => {
@@ -169,6 +171,113 @@ async function runView(name, viewport, interact) {
     await page.click("[data-ap-drawer-close]");
     const refreshResumed = await page.evaluate(() => !hasMsgDraft());
     if (!refreshResumed) errors.push("auto-refresh did not resume after closing the drawer");
+
+    // Daily caps: both banner lines, their inline editors, and the drawer's default / own max radios.
+    const line = k => page.textContent(`[data-ap-capline="${k}"]`).then(t => t.replace(/\s+/g, " ").trim());
+    const today = pid => page.textContent(`[data-ap-row="${pid}"] td.today`).then(t => t.replace(/\s+/g, " ").trim());
+    const postBody = async act => {
+      const req = page.waitForRequest(r => r.method() === "POST" && r.url().includes("api/autopilot"));
+      await act();
+      return JSON.parse((await req).postData() || "{}");
+    };
+    const stored = () => JSON.parse(fs.readFileSync(path.join(factoryHome, "autopilot.json"), "utf8"));
+    const expect = (ok, msg) => { if (!ok) errors.push(msg); };
+
+    expect((await line("cap")).includes("Max 12 nudges per day across projects (today 0/12)"), `cap line: ${await line("cap")}`);
+    expect((await line("def")).includes("Default max per project: 4 nudges per day (1 of 2 projects use it"), `default line: ${await line("def")}`);
+    expect((await today("ds")).includes("0/4") && (await today("ds")).includes("own max"), `ds chip: ${await today("ds")}`);
+    expect((await today("rel")).includes("0/4") && (await today("rel")).includes("default"), `rel chip: ${await today("rel")}`);
+
+    posts = 0;
+    await page.click('[data-ap-cap="def"]');
+    expect((await line("def")).includes("Changes 1 project that uses the default; 1 with its own max keeps it."), `hint: ${await line("def")}`);
+    await page.fill("#apCapIn", "1001");
+    expect((await page.textContent("#apCapNote")) === "", "1001 still shows a hint");
+    for (const bad of ["0", "1001"]) {
+      await page.fill("#apCapIn", bad);
+      await page.click("[data-ap-cap-save]");
+      expect((await line("def")).includes("Whole number from 1 to 1000.") && posts === 0, `${bad} was not refused: ${await line("def")} posts=${posts}`);
+    }
+
+    // The draft and the focus survive a background redraw, and the editor holds the auto reload.
+    await page.fill("#apCapIn", "6");
+    const kept = await page.evaluate(() => {
+      renderPreservingDraft();
+      return document.activeElement?.id === "apCapIn" && document.activeElement.value === "6" && !quiet();
+    });
+    expect(kept, "cap editor lost its draft or focus on a redraw");
+
+    // A server error stays inline with Retry.
+    const before500 = errors.length;
+    await page.route("**/api/autopilot*", r => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":"disk full"}' }));
+    await page.press("#apCapIn", "Enter");
+    await page.waitForSelector(".caperr");
+    expect((await line("def")).includes("Not saved: disk full Retry"), `server error line: ${await line("def")}`);
+    await page.screenshot({ path: `${outDir}/autopilot-${name}-default-error.png` });
+    await page.unroute("**/api/autopilot*");
+    errors.splice(before500, errors.length - before500, ...errors.slice(before500).filter(e => !e.includes("500")));
+
+    const defBody = await postBody(() => page.click(".caperr [data-ap-cap-save]"));
+    expect(defBody.action === "default" && defBody.value === 6, `default POST: ${JSON.stringify(defBody)}`);
+    await page.waitForSelector(".capok");
+    expect(stored().default_max_per_day === 6, "default not written");
+    expect((await today("rel")).includes("0/6") && (await today("ds")).includes("0/4"), `chips after default: ${await today("rel")} / ${await today("ds")}`);
+    await page.waitForSelector(".capok", { state: "detached", timeout: 4000 });
+
+    await page.click('[data-ap-cap="cap"]');
+    await page.fill("#apCapIn", "20");
+    const capBody = await postBody(() => page.click("[data-ap-cap-save]"));
+    expect(capBody.action === "cap" && capBody.value === 20, `cap POST: ${JSON.stringify(capBody)}`);
+    await page.waitForSelector(".capok");
+    expect((await line("cap")).includes("(today 0/20)") && stored().daily_cap === 20, `cap not saved: ${await line("cap")}`);
+
+    await page.click('[data-ap-edit="rel"]');
+    await page.waitForSelector("#apDrawer[open] #apMaxDef");
+    expect(await page.isChecked("#apMaxDef") && await page.isDisabled("#apMaxN"), "default radio should start checked with the input disabled");
+    expect((await page.textContent("#apDwSlide")).includes("Use the default (6 per day)"), "default radio label wrong");
+    expect((await page.textContent("#apDwSlide")).includes("factory autopilot set rel --max-per-day N"), "drawer hint lacks the CLI command");
+    await page.check("#apMaxOwn");
+    expect(await page.isEnabled("#apMaxN"), "own max input stayed disabled");
+    await page.fill("#apMaxN", "2.5");
+    posts = 0;
+    await page.click("[data-ap-edit-save]");
+    expect(await page.isVisible("#apMaxErr") && posts === 0, `2.5 was not refused (posts=${posts})`);
+    await page.fill("#apMaxN", "3");
+    const ownBody = await postBody(() => page.click("[data-ap-edit-save]"));
+    expect(ownBody.max_per_day === 3, `own max POST: ${JSON.stringify(ownBody)}`);
+    await page.waitForSelector("#apDrawer", { state: "hidden" });
+    expect((await today("rel")).includes("0/3") && (await today("rel")).includes("own max"), `rel own max: ${await today("rel")}`);
+    expect(stored().projects.rel.max_per_day === 3, "own max not written");
+
+    await page.click('[data-ap-edit="rel"]');
+    await page.waitForSelector("#apDrawer[open] #apMaxDef");
+    await page.check("#apMaxDef");
+    expect(await page.isDisabled("#apMaxN"), "input should disable again");
+    const clearBody = await postBody(() => page.click("[data-ap-edit-save]"));
+    expect(clearBody.max_per_day === null, `clear POST: ${JSON.stringify(clearBody)}`);
+    await page.waitForSelector("#apDrawer", { state: "hidden" });
+    expect((await today("rel")).includes("0/6") && (await today("rel")).includes("default"), `rel back to default: ${await today("rel")}`);
+    expect(!("max_per_day" in stored().projects.rel), "own max not cleared");
+
+    // A capped project with no held events still says why, for its own max and for the global cap.
+    for (const [why, used, cap, text] of [
+      ["own", 6, 20, "This project used all 6 of its wakes today. Raise its max with Edit or raise the default on the page, or wait until tomorrow."],
+      ["global", 1, 1, "All projects together used the global cap of 1. Raise it from the explainer on the page, or wait until tomorrow."],
+    ]) {
+      await page.evaluate(([used, cap]) => {
+        DATA.autopilot.projects.find(p => p.project === "rel").nudged_today = used;
+        DATA.autopilot.daily_cap = cap;
+        render();
+      }, [used, cap]);
+      await page.click('[data-ap-row="rel"] .goal');
+      await page.waitForSelector("#apDrawer[open] .hcallout", { timeout: 5000 });
+      const callout = (await page.textContent("#apDwSlide .hcallout")).replace(/\s+/g, " ").trim();
+      expect(callout === `Daily cap reached ${text}`, `${why} callout: ${callout}`);
+      const warn = await page.locator("#apDwSlide .hstat.warn .l").allTextContents();
+      expect(JSON.stringify(warn) === JSON.stringify([why === "own" ? "wakes today" : "all projects"]), `${why} warn stats: ${warn}`);
+      await page.screenshot({ path: `${outDir}/autopilot-${name}-capped-${why}.png` });
+      await page.click("#apDwClose");
+    }
 
     // Pause all: the banner with a single Resume must appear, "All automations paused at HH:MM".
     await page.click("[data-ap-pause]");

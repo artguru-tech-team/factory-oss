@@ -86,7 +86,7 @@ def setup_temp_factory(base_dir=None):
                                       {"at": iso(now - timedelta(minutes=30)), "type": "review", "pr": "o/r#95",
                                        "text": "Review on #95 asked for changes: 3 comments. Address them."}]}
     cfg["projects"]["rel"] = {"thread": "wait1", "goal": "Wait for merge of #95 before continuing",
-                              "every_hours": 6, "enabled": True, "max_per_day": 4,
+                              "every_hours": 6, "enabled": True,  # no max_per_day: follows the default
                               "last_nudge_at": None, "history": []}
     store.save_autopilot(cfg)
 

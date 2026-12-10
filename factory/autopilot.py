@@ -16,8 +16,8 @@ from . import feature, levels, relay, runner, sources, store, t3
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
 DEFAULT_MAX_PER_DAY = 4
-MAX_PER_DAY_LIMIT = 1000  # store.autopilot() refuses a file with a larger one
 DEFAULT_DAILY_CAP = 12
+MAX_PER_DAY_LIMIT = store.MAX_PER_DAY_LIMIT
 HISTORY_MAX = 50
 EVENTS = ("ci", "merged", "review")  # PR events a project can wake on; all off by default
 NO_WAKE = "Turn on the timer or at least one event."
@@ -211,6 +211,15 @@ def set_paused(paused):
     return {"paused": cfg["paused"], "pausedAt": cfg["pausedAt"]}
 
 
+def set_limit(key, value):
+    """Write `daily_cap` or `default_max_per_day`; the caller validated the value."""
+    with store.lock():
+        cfg = store.autopilot()
+        cfg[key] = value
+        store.save_autopilot(cfg)
+    return cfg
+
+
 def deliverable(thread, forced=False):
     """Checked again by the relay right before an autopilot nudge goes out (it may have waited in
     the outbox): True to send, False to drop it (paused, project off or gone, session not idle),
@@ -350,34 +359,45 @@ def _parked(proj):
     return bool(proj and proj.get("parked"))
 
 
-def default_max_per_day(cfg):
-    """The per-project cap a new entry starts with: the one `factory autopilot cap --per-project` stored, else 4."""
-    v = cfg.get("max_per_day")
-    return v if type(v) is int and 1 <= v <= MAX_PER_DAY_LIMIT else DEFAULT_MAX_PER_DAY
-
-
 def make_entry(thread, goal="", every_hours=DEFAULT_EVERY, enabled=True,
-               max_per_day=DEFAULT_MAX_PER_DAY, events=None, workers=1,
+               max_per_day=None, events=None, workers=1,
                goal_source="cli", goal_status="set", asked_at=None):
-    """Build one autopilot project entry; shared by `factory autopilot add` and auto-enrol."""
+    """Build one autopilot project entry; shared by `factory autopilot add`, the page add and auto-enrol."""
     ev = events_of({"events": events}) if events is not None else events_of({})
     entry = {
         "thread": thread,
         "goal": goal,
         "every_hours": every_hours,
         "enabled": enabled,
-        "max_per_day": max_per_day,
         "events": ev,
         "workers": workers,
         "goal_source": goal_source,
         "last_nudge_at": None,
         "history": [],
     }
+    if max_per_day is not None:  # absent = follows default_max_per_day
+        entry["max_per_day"] = max_per_day
     if goal_status:
         entry["goal_status"] = goal_status
     if asked_at:
         entry["asked_at"] = asked_at
     return entry
+
+
+def default_max(cfg):
+    """The per-project daily max a project without its own one gets."""
+    return cfg.get("default_max_per_day") or DEFAULT_MAX_PER_DAY
+
+
+def max_per_day(cfg, entry):
+    """A project's daily nudge max: its own `max_per_day`, else the config default."""
+    return entry.get("max_per_day") or default_max(cfg)
+
+
+def max_error(v):
+    if not store.per_day_ok(v):
+        return f"max per day must be a whole number from 1 to {MAX_PER_DAY_LIMIT}"
+    return None
 
 
 PICK_STATES = ("running", "waiting", "done")  # failed, stalled and unknown sessions are not worth driving
@@ -424,7 +444,6 @@ def _enrol(cfg, projects, agents, dry, only, now):
             goal=_goal(proj),
             every_hours=DEFAULT_EVERY,
             enabled=True,
-            max_per_day=default_max_per_day(cfg),
             events={k: True for k in EVENTS},
             goal_source="auto",
         )
@@ -475,7 +494,7 @@ def decide(cfg, pid, now, agents, inbox_threads, dry, require_due, allow_waiting
         return fin("skipped working"), None
     if agents[thread].get("workers_running"):
         return fin("skipped workers running"), None
-    mine_cap = entry.get("max_per_day", DEFAULT_MAX_PER_DAY)
+    mine_cap = max_per_day(cfg, entry)
     if (mine := _nudged_today(entry, now)) >= mine_cap:
         return fin(f"skipped project cap ({mine}/{mine_cap} today)"), None
     total_cap = cfg.get("daily_cap", DEFAULT_DAILY_CAP)

@@ -642,12 +642,21 @@ def save_upload(query, data):
 
 
 def save_autopilot(patch):
-    """POST /api/autopilot: toggle / save / add / send / pause / resume. Returns (status, body)."""
+    """POST /api/autopilot: toggle / save / add / send / cap / default / pause / resume. Returns (status, body)."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
     action = patch.get("action")
     if action in ("pause", "resume"):
         return 200, autopilot.set_paused(action == "pause")
+    if action in ("cap", "default"):
+        value = patch.get("value")
+        if action == "default" and (err := autopilot.max_error(value)):
+            return 400, {"error": err}
+        if type(value) is not int or value < 1:
+            return 400, {"error": "value must be a whole number, 1 or more"}
+        key = "daily_cap" if action == "cap" else "default_max_per_day"
+        autopilot.set_limit(key, value)
+        return 200, {key: value}
     if action == "toggle":
         pid, enabled = patch.get("project"), patch.get("enabled")
         if not isinstance(pid, str) or not isinstance(enabled, bool):
@@ -674,6 +683,9 @@ def save_autopilot(patch):
             return 400, {"error": err}
         workers = patch.get("workers")
         if workers is not None and (err := autopilot.workers_error(workers)):
+            return 400, {"error": err}
+        own = patch.get("max_per_day")
+        if own is not None and (err := autopilot.max_error(own)):
             return 400, {"error": err}
         with store.lock():
             cfg = store.autopilot()
@@ -702,6 +714,10 @@ def save_autopilot(patch):
                 entry["events"] = on
             if workers is not None:
                 entry["workers"] = workers
+            if own is not None:
+                entry["max_per_day"] = own
+            elif "max_per_day" in patch:  # null: back to the default
+                entry.pop("max_per_day", None)
             store.save_autopilot(cfg)
         return 200, entry
     if action == "add":
@@ -729,6 +745,9 @@ def save_autopilot(patch):
             return 400, {"error": err}
         if not isinstance(enabled, bool):
             return 400, {"error": "enabled must be a boolean"}
+        own = patch.get("max_per_day")
+        if own is not None and (err := autopilot.max_error(own)):
+            return 400, {"error": err}
         try:
             store.find_project(pid)
         except store.FactoryError as e:
@@ -746,15 +765,9 @@ def save_autopilot(patch):
                 return 409, {"error": f"project {pid!r} is already on autopilot"}
             if (other := autopilot.thread_taken(cfg, thread, pid)):
                 return 409, {"error": f"that session already runs autopilot for {other!r}"}
-            entry = {"thread": thread, "goal": goal.strip(), "every_hours": every,
-                     "enabled": enabled, "max_per_day": autopilot.default_max_per_day(cfg),
-                     "events": events, "goal_source": "page", "last_nudge_at": None, "history": []}
-            if ask:
-                entry["goal_status"] = "asked"
-                entry["asked_at"] = store.now_iso()
-            else:
-                entry["goal_status"] = "set"
-            cfg["projects"][pid] = entry
+            cfg["projects"][pid] = autopilot.make_entry(
+                thread, goal.strip(), every, enabled, max_per_day=own, events=events, goal_source="page",
+                goal_status="asked" if ask else "set", asked_at=store.now_iso() if ask else None)
             store.save_autopilot(cfg)
         if ask:
             msg = autopilot.ask_message(pid)
