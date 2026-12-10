@@ -496,6 +496,66 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(base_sha, "tip_sha_1234567")
         self.assertEqual(unmapped, [])
 
+    @mock.patch.object(sources, "gh_json")
+    def test_unreleased_prs_with_base_sha_skips_tip_lookup(self, mock_gh):
+        product = {
+            "repo": "org/repo",
+            "flow": "release-branch",
+            "base": "develop",
+            "head": "main",
+        }
+        def fake_gh(cmd, path):
+            if path == "repos/org/repo/commits/develop":
+                raise AssertionError("should not read base branch tip when base_sha is given")
+            if path == "repos/org/repo/compare/main...green_sha_123":
+                return {
+                    "commits": [{"sha": "green_sha_123", "parents": [{}]}],
+                }
+            if path == "repos/org/repo/commits/green_sha_123/pulls":
+                return [{"number": 42, "merged_at": "2026-11-01T10:00:00Z", "base": {"ref": "develop"}}]
+            if path == "repos/org/repo/pulls/42":
+                return {"number": 42, "title": "Green PR", "merged_at": "2026-11-01T10:00:00Z", "changed_files": 0}
+            if path.startswith("repos/org/repo/pulls/42/files"):
+                return []
+            raise AssertionError(f"unexpected path: {path}")
+        mock_gh.side_effect = fake_gh
+        prs, base_sha, unmapped = release.unreleased_prs(product, base_sha="green_sha_123")
+        self.assertEqual(base_sha, "green_sha_123")
+        self.assertEqual([p["number"] for p in prs], [42])
+        self.assertEqual(unmapped, [])
+
+    @mock.patch.object(sources, "gh_json")
+    def test_newest_green_sha_skips_non_green_tip(self, mock_gh):
+        product = {"repo": "org/repo", "base": "develop"}
+        def fake_gh(cmd, path):
+            if path == "repos/org/repo/commits?sha=develop&per_page=30":
+                return [{"sha": "tip_red"}, {"sha": "mid_green"}, {"sha": "older_green"}]
+            if path == "repos/org/repo/commits/tip_red/status":
+                return {"total_count": 0}
+            if path == "repos/org/repo/commits/tip_red/check-runs?per_page=100&page=1":
+                return {"check_runs": [{"conclusion": "failure"}]}
+            if path == "repos/org/repo/commits/mid_green/status":
+                return {"total_count": 0}
+            if path == "repos/org/repo/commits/mid_green/check-runs?per_page=100&page=1":
+                return {"check_runs": [{"conclusion": "success"}]}
+            raise AssertionError(f"unexpected path: {path}")
+        mock_gh.side_effect = fake_gh
+        self.assertEqual(release.newest_green_sha(product), "mid_green")
+
+    @mock.patch.object(sources, "gh_json")
+    def test_newest_green_sha_returns_none_when_none_green(self, mock_gh):
+        product = {"repo": "org/repo", "base": "develop"}
+        def fake_gh(cmd, path):
+            if path == "repos/org/repo/commits?sha=develop&per_page=30":
+                return [{"sha": "c1"}, {"sha": "c2"}]
+            if path.endswith("/status"):
+                return {"total_count": 0}
+            if "/check-runs" in path:
+                return {"check_runs": [{"conclusion": "failure"}]}
+            raise AssertionError(f"unexpected path: {path}")
+        mock_gh.side_effect = fake_gh
+        self.assertIsNone(release.newest_green_sha(product))
+
     def test_rollback_sets_hold(self):
         self.ok(
             "release", "product", "add", "app",
@@ -1657,7 +1717,8 @@ class ReleasePlanTest(unittest.TestCase):
         self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
         self.ok("release", "product", "set", "app", "--mode", "live", "--yellow-path", ".github/workflows/**")
         pr = make_pr(7, files=[".github/workflows/ci.yml", "tests/test_x.py"])
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.relay.enqueue_message"):
             verdicts = release.plan(now=self.mon)
@@ -1674,7 +1735,8 @@ class ReleasePlanTest(unittest.TestCase):
         )
         self.ok("release", "product", "set", "c2e", "--mode", "live")
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green", title="Feature A")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
             verdicts = release.plan(now=self.mon)
@@ -1706,7 +1768,8 @@ class ReleasePlanTest(unittest.TestCase):
             "--thread", "t-c2e-thread",
         )
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green", title="Feature A")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
             verdicts = release.plan(now=self.mon)
@@ -1735,7 +1798,8 @@ class ReleasePlanTest(unittest.TestCase):
                 raise FactoryError("GitHub rate limit exceeded")
             return ([make_pr(201, "2026-11-01T10:00:00Z", color="green")], "basesha", [])
 
-        with mock.patch("factory.release.unreleased_prs", side_effect=mock_unreleased), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", side_effect=mock_unreleased), \
              mock.patch("factory.release.ci_green", return_value=True):
             verdicts = release.plan(now=self.mon)
 
@@ -1758,7 +1822,8 @@ class ReleasePlanTest(unittest.TestCase):
         )
         self.ok("release", "product", "set", "c2e", "--mode", "live")
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])) as mock_unreleased, \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])) as mock_unreleased, \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
             verdicts1 = release.plan(now=self.mon)
@@ -1784,7 +1849,8 @@ class ReleasePlanTest(unittest.TestCase):
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green")
         today = {"merge": [], "agents": [{"repo_pr": "org/c2e#5", "number": 5, "title": "x", "job": "fix"}],
                  "pending_actions": [], "asks": [], "blocked": False, "mode": "live", "snapshot_at": None}
-        with mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
              mock.patch("factory.queue.today", return_value=today), \
@@ -1795,7 +1861,8 @@ class ReleasePlanTest(unittest.TestCase):
             self.assertTrue(first["c2e"].get("queue_relayed"))
 
         # Second call with new PRs: verdict is frozen because queue_relayed is set
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
              mock.patch("factory.queue.today", return_value=today), \
@@ -1810,7 +1877,8 @@ class ReleasePlanTest(unittest.TestCase):
                 "--project", "c2e-proj", "--thread", "t-c2e")
         self.ok("release", "product", "set", "c2e", "--mode", "live")
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")) as mock_queue, \
              mock.patch("factory.relay.enqueue_message"):
@@ -1842,6 +1910,7 @@ class ReleasePlanTest(unittest.TestCase):
                  "asks_new": [{"number": 50, "title": "stale PR", "classification": {"group": "you", "why": "broken"}}],
                  "blocked": False, "mode": "live", "snapshot_at": None}
         with mock.patch("factory.config.get", side_effect=lambda k, default=None: "https://factory.example.com" if k == "site.url" else default), \
+             mock.patch("factory.release.newest_green_sha", return_value=None), \
              mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
@@ -1928,7 +1997,8 @@ class ReleasePlanTest(unittest.TestCase):
         release.save_release(data)
 
         # Non-ship verdict (e.g. no unreleased PRs -> wait)
-        with mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
@@ -1979,7 +2049,8 @@ class ReleasePlanTest(unittest.TestCase):
         release.save_release(data)
 
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green", title="Feature A")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
@@ -2017,7 +2088,8 @@ class ReleasePlanTest(unittest.TestCase):
         }
         release.save_release(data)
 
-        with mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
             verdicts = release.plan(now=self.mon)
@@ -2034,7 +2106,8 @@ class ReleasePlanTest(unittest.TestCase):
         )
         self.ok("release", "product", "set", "c2e", "--mode", "live")
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green", title="Feature A")
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", side_effect=Exception("GitHub API down")), \
              mock.patch("factory.relay.enqueue_message"):
@@ -2066,7 +2139,8 @@ class ReleasePlanTest(unittest.TestCase):
         }
         release.save_release(data)
 
-        with mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
             verdicts1 = release.plan(now=self.mon)
@@ -2090,7 +2164,8 @@ class ReleasePlanTest(unittest.TestCase):
             "--project", "factory-proj",
         )
         # Without only, factory is skipped
-        with mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True):
             all_verdicts = release.plan(now=self.mon)
             self.assertIn("c2e", all_verdicts)
@@ -2121,7 +2196,8 @@ class ReleasePlanTest(unittest.TestCase):
                 "--project", "store-proj", "--thread", "t-store")
 
     def _plan_red_ci(self, prs, now=None):
-        with mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=False), \
              mock.patch("factory.relay.enqueue_message"):
             release.plan(now=now or self.mon)
@@ -2256,7 +2332,8 @@ class ReleasePlanTest(unittest.TestCase):
         self.ok("release", "product", "set", "c2e", "--mode", "live")
         prs = [make_pr(1, "2026-11-08T06:00:00Z", files=["a.py", "tests/test_a.py"])]
         bad = {"ok": False, "checks": [{"name": "home", "ok": False, "detail": "status 502"}]}
-        with mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.release.check", return_value=bad), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue, \
@@ -2278,7 +2355,8 @@ class ReleasePlanTest(unittest.TestCase):
         self.ok("release", "product", "set", "c2e", "--mode", "live")
         prs = [make_pr(1, "2026-11-08T06:00:00Z", files=["a.py", "tests/test_a.py"])]
         bad = {"ok": False, "checks": [{"name": "home", "ok": False, "detail": "redirect 302 to https://evil.example/x"}]}
-        with mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.release.check", return_value=bad), \
              mock.patch("factory.relay.enqueue_message"), \
@@ -2310,7 +2388,8 @@ class ReleasePlanTest(unittest.TestCase):
                 release.save_release(st)
                 yield
 
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr_stale], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr_stale], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.store.lock", side_effect=mock_lock_preempt), \
              mock.patch("factory.store.add_ask_item") as mock_ask:
@@ -2354,7 +2433,8 @@ class ReleasePlanTest(unittest.TestCase):
                     raise RuntimeError("Slack API timeout")
             enqueued_threads.append(thread)
 
-        with mock.patch("factory.release.unreleased_prs", side_effect=mock_unreleased), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", side_effect=mock_unreleased), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.relay.enqueue_message", side_effect=mock_enqueue):
             # First run: A succeeds, B raises
@@ -2565,7 +2645,8 @@ class ReleasePlanTest(unittest.TestCase):
         )
         pr = make_pr(101, "2026-11-01T10:00:00Z", color="green")
         tuesday = datetime(2026, 11, 3, 8, 0, tzinfo=timezone.utc)  # the verdict depends on the weekday
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.release._now_utc", return_value=tuesday), \
              mock.patch("factory.relay.enqueue_message") as mock_enqueue:
@@ -2601,7 +2682,8 @@ class ReleasePlanTest(unittest.TestCase):
         pr101 = make_pr(101, "2026-10-25T10:00:00Z", color="green", title="Feature Old")
         pr102 = make_pr(102, "2026-11-01T10:00:00Z", color="green", title="Feature New")
 
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr101, pr102], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr101, pr102], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True):
             verdicts = release.plan(now=self.mon)
 
@@ -2628,7 +2710,8 @@ class ReleasePlanTest(unittest.TestCase):
         pr101 = make_pr(101, "2026-10-25T10:00:00Z", color="green", title="Feature Old")
         pr102 = make_pr(102, "2026-11-01T10:00:00Z", color="green", title="Feature New")
 
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr101, pr102], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr101, pr102], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True):
             verdicts = release.plan(now=self.mon)
 
@@ -2680,6 +2763,20 @@ class ReleasePlanTest(unittest.TestCase):
             msg = release.plan_message("c2e", verdicts["c2e"], prs)
             self.assertIn("Cut from: c2_head_sha", msg)
 
+    def test_plan_passes_newest_green_sha_through(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        pr = make_pr(7, "2026-11-01T10:00:00Z", color="green")
+        with mock.patch("factory.release.newest_green_sha", return_value="green_sha_777") as mock_newest, \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "green_sha_777", [])) as mock_unreleased, \
+             mock.patch("factory.release.ci_green", return_value=True) as mock_ci:
+            verdicts = release.plan(now=self.mon)
+        mock_newest.assert_called_once()
+        mock_unreleased.assert_called_once_with(mock.ANY, base_sha="green_sha_777")
+        mock_ci.assert_called_once_with(mock.ANY, "green_sha_777")
+        self.assertEqual(verdicts["app"]["verdict"], "ship-all")
+        self.assertNotIn("CI is not green", verdicts["app"]["reasons"])
+        self.assertEqual(verdicts["app"]["baseSha"], "green_sha_777")
+
     def test_plan_relay_claims_stored_verdict(self):
         self.ok(
             "release", "product", "add", "c2e",
@@ -2722,7 +2819,8 @@ class ReleasePlanTest(unittest.TestCase):
             enqueued_msgs.append(msg)
 
         # A computed a green verdict for pr101
-        with mock.patch("factory.release.unreleased_prs", return_value=([pr101], "basesha", [])), \
+        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr101], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.store.lock", side_effect=mock_lock_overwrite), \
              mock.patch("factory.relay.enqueue_message", side_effect=mock_enqueue):

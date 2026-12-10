@@ -434,7 +434,21 @@ def par(fn, items):
         return list(ex.map(fn, items))
 
 
-def unreleased_prs(product: dict, details: bool = True) -> tuple[list[dict], str | None, list[str]]:
+def newest_green_sha(product: dict, limit: int = 30) -> str | None:
+    """Return the newest commit SHA on product's base branch with green CI, or None."""
+    repo = product["repo"]
+    base = product.get("base", "develop")
+    commits = sources.gh_json("api", f"repos/{repo}/commits?sha={base}&per_page={limit}") or []
+    if not isinstance(commits, list):
+        return None
+    for c in commits:
+        sha = c.get("sha") if isinstance(c, dict) else None
+        if sha and ci_green(product, sha):
+            return sha
+    return None
+
+
+def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = None) -> tuple[list[dict], str | None, list[str]]:
     """details=False builds each PR from the commit lookup alone: number, title and mergedAt, no labels, files or patch."""
     repo = product["repo"]
     base = product.get("base", "develop")
@@ -445,8 +459,9 @@ def unreleased_prs(product: dict, details: bool = True) -> tuple[list[dict], str
     else:
         head = product.get("head", "main")
 
-    base_commit = sources.gh_json("api", f"repos/{repo}/commits/{base}") or {}
-    base_sha = base_commit.get("sha")
+    if base_sha is None:
+        base_commit = sources.gh_json("api", f"repos/{repo}/commits/{base}") or {}
+        base_sha = base_commit.get("sha")
     compare = sources.gh_json("api", f"repos/{repo}/compare/{head}...{base_sha}")
     commits = compare.get("commits") or []
     total_commits = compare.get("total_commits", 0)
@@ -1435,7 +1450,11 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             prs = []
         else:
             try:
-                prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
+                green_sha = newest_green_sha(prod_cfg) if prod_cfg.get("flow") != "factory" else None
+                if green_sha:
+                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green_sha)
+                else:
+                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
                 shipped_set = set(state.get("shipped_prs", {}).get(name, []))
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
