@@ -114,6 +114,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   // the Ask panel stays open beside the page, so a paste on the page must still reach its box
   await p.click("#askBtn");
   ok(await p.evaluate(() => Boolean(vbOnly())), "with Ask open, the page's one box still takes a paste");
+  const listed = await p.locator(`${form} .vb-fl li`).count();
+  await fire("#askPanel", "paste", [{ name: "image.png", type: "image/png", b64: media.png }]);
+  ok(await p.locator(`${form} .vb-fl li`).count() === listed, "a paste inside Ask adds nothing to the page's box");
   await p.evaluate(() => document.querySelector("#askPanel").close());
   await p.click(`${form} [aria-label="Remove after.png"]`);
   ok((await p.locator(`${form} .vb-gone`).innerText()).includes("Removed after.png"), "removal offers Undo");

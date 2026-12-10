@@ -13778,7 +13778,7 @@ document.addEventListener("paste",e=>{
  // Word and Excel copy the text and a picture of it: keep the text
  const files=f.length&&!(t.trim()&&c.types.includes("text/html"));
  if(!b){
-  const z=files&&(e.target.closest?.("[data-vzone]")||!field&&vbOnly());
+  const z=files&&(e.target.closest?.("[data-vzone]")||!field&&!e.target.closest?.("#askPanel")&&vbOnly());
   if(vbTakes(z)){e.preventDefault();vbAdd(z.dataset.vzone,f,true)}
   return;
  }

@@ -2822,7 +2822,7 @@ def project_brief(pid, unit=None):
 
     box = store.inbox()
     ans = store.read("answers.json", {})
-    open_items = []
+    open_items, answer_files = [], []
     for it in box.get("items", []):
         if it.get("project") != pid:
             continue
@@ -2841,12 +2841,13 @@ def project_brief(pid, unit=None):
             rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at"),
                              **({"files": uploads.paths(a["files"])} if a.get("files") else {}),
                              **({"by": a["by"]} if a.get("by") else {})}
+            answer_files += [{**f, "about": it["id"]} for f in a.get("files") or []]
         open_items.append(rec)
 
     from . import build
     decs = sorted(build.log_rows(box, [p], {pid}), key=lambda r: str(r.get("at") or ""), reverse=True)
 
-    material = uploads.agent_text((p.get("files") or []) + ((row or {}).get("files") or [])).strip()
+    material = uploads.agent_text((p.get("files") or []) + ((row or {}).get("files") or []) + answer_files).strip()
     obj = {
         "product": {"id": prod_id, "name": prod_name},
         "roadmap": rm_info,

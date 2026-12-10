@@ -60,8 +60,10 @@ class AttachTest(unittest.TestCase):
     def test_the_project_brief_shows_the_files_of_an_answer(self):
         iid, a = self.ask(), self.upload()
         self.answer(iid, [{"id": a}])
-        [item] = pm.project_brief(self.pid)[0]["openItems"]
+        obj, text = pm.project_brief(self.pid)
+        [item] = obj["openItems"]
         self.assertEqual([f["path"] for f in item["answer"]["files"]], [uploads.file_path(a)])
+        self.assertIn(f"{uploads.file_path(a)} (demo.mp4), for question {iid}", text)  # agents read the text
 
     def test_an_answer_without_files_is_as_before(self):
         iid = self.ask()
