@@ -169,7 +169,8 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
                 raise Refused(400, f"no worker {to['id']!r}: workers are the autopilot projects")
         it["delegation"] = {"to": to, "by": _actor(who), "note": note, "sentAt": store.iso(now), "timeoutH": timeout_h,
                             "status": "queued" if to["type"] == "worker" else "waiting"}
-        it.pop("returned", None)
+        for gone in ("returned", "snooze", "snoozePrev"):  # someone is on it now: a snooze would hide it from them
+            it.pop(gone, None)
         if note:
             _note(it, _actor(who), note, now)
         _line(it, _actor(who), f"sent it to {_name(to)} (returns after {_hours(timeout_h)})", now, "hi")

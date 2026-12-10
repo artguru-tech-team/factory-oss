@@ -180,6 +180,7 @@ RULES = {
     "/api/inbox/send": OWNER_ONLY,
     "/api/inbox/takeback": OWNER_ONLY,
     "/api/inbox/timeout": OWNER_ONLY,
+    "/api/inbox/snooze": OWNER_ONLY,
     "/api/levels": OWNER_ONLY,
     "/api/messages": OWNER_ONLY,
     "/api/pm": OWNER_ONLY,
@@ -496,11 +497,11 @@ def waiting_on(people, items, answered):
     """{person id: [open inbox items that wait on that person]}. The rule the Inbox page draws (tmMine in
     template/factory.html) and answer_refusal enforces: an item filed `--for-pm`, not urgent, goes to the
     project's PM when it has one; everything else, and every urgent gate, waits on the owners. An `applied`
-    item is only information and an answered one is done."""
+    item is only information, an answered one is done and a snoozed one waits for its day."""
     owners = [p for p in people if p["role"] == "owner"]
     out = {p["id"]: [] for p in people}
     for it in items:
-        if it.get("id") in answered:
+        if it.get("id") in answered or store.snoozed(it):
             continue
         if d := active_delegation(it):  # sent by the owner: it waits on that person alone (a worker's queue is not a person's)
             if d["to"]["type"] == "person":  # one removed or demoted since can no longer answer: the owners can take it back

@@ -11,7 +11,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import autopilot, build, cli, config, flow, notify, relay, store, t3, team
+from factory import autopilot, build, cli, config, delegate, flow, notify, pm, relay, store, t3, team
 from tests.test_team import Base, item, tunnel, token
 
 PEOPLE = {
@@ -506,10 +506,30 @@ class SendTest(Base):
         self.assertEqual(waits(), ["olive"])
 
     def test_flow_does_not_count_a_sent_item_as_waiting_on_the_owner(self):
-        self.assertIn("s1", flow._open_asks()[0])
+        now = datetime.now(timezone.utc)
+        self.assertEqual(flow._open_asks(now)[1]["checkout"]["id"], "s1")
         self.sent("s1")
-        self.assertNotIn("s1", flow._open_asks()[0])
-        self.assertIn("s2", flow._open_asks()[0])
+        every, first = flow._open_asks(now)
+        self.assertEqual(first["checkout"]["id"], "s2")
+        self.assertIn("s1", every)  # still open: its feature record keeps it
+
+    # ---- an item is snoozed or sent, never both ----
+    def later(self):
+        return (datetime.now(timezone.utc) + timedelta(days=3)).strftime("%Y-%m-%d")
+
+    def test_sending_a_snoozed_item_wakes_it(self):
+        pm.snooze_item("s1", self.later())
+        self.sent("s1")
+        self.assertFalse({"snooze", "snoozePrev"} & set(self.inbox_item("s1")))
+        waits = team.waiting_on(delegate.people(), store.inbox()["items"], {})
+        self.assertIn("s1", [it["id"] for it in waits["pat"]])
+
+    def test_a_sent_item_cannot_be_snoozed(self):
+        self.sent("s1")
+        code, body = self.owner_post("/api/inbox/snooze", {"id": "s1", "until": self.later()})
+        self.assertEqual(code, 400, body)
+        self.assertIn("take it back", body["error"])
+        self.assertNotIn("snooze", self.inbox_item("s1"))
 
 
 if __name__ == "__main__":

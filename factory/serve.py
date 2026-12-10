@@ -4,10 +4,12 @@ GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
+POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id": ..., "undo": <the snooze it returned>}
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
                        a "Do it" until the owner answers its Today item (owner)
 GET  /api/flow         one row per item across the seven stages, from stored data (flow.data; owner)
+GET  /api/flow/item    one row (?id): its next-action button, stage history and questions asked about it (owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner sends an item on, or manages one sent (delegate.py)
@@ -144,6 +146,17 @@ def save_answers(patch, who=team.OWNER):
     return 200, open_answers()
 
 
+def save_snooze(patch):
+    """{id, until: "YYYY-MM-DD" | null} or {id, undo: <the snooze that call returned>}."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("id"), str) \
+            or ("until" in patch) == ("undo" in patch) or not isinstance(patch.get("undo", {}), dict):
+        return 400, {"error": "expected {id, until} or {id, undo: <snooze>}"}
+    try:
+        return 200, {"id": patch["id"], "snooze": pm.snooze_item(patch["id"], patch.get("until"), undo=patch.get("undo"))}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
 def save_held(item, patch, who):
     """Approve or Reject a held "Do it" (ask.decide). It is the owner's, and answered on its own. An Approve also
     returns `held` {to, fellBack, warning} beside the answers: who it was queued for, and a reached budget."""
@@ -196,7 +209,8 @@ def open_inbox():
             except Exception:
                 pass
     state = {it["id"]: v for it in box.get("items", []) if isinstance(it, dict) and "id" in it and (v := delegate.view(it))}
-    out = {"open": open_ids, "closed": closed}
+    snooze = {it["id"]: it["snooze"] for it in box.get("items", []) if isinstance(it, dict) and "id" in it and it.get("snooze")}
+    out = {"open": open_ids, "closed": closed, "snooze": snooze}
     if state:  # only when something was sent on, so a box that never was keeps its old answer
         out["state"] = state
     return out
@@ -747,8 +761,9 @@ def save_autopilot(patch):
                 entry["proposal"] = None
                 entry["goal_source"] = "proposal"
             elif goal is not None:
+                if goal.strip() != (entry.get("goal") or "").strip():  # the page sends the goal with every save
+                    entry["goal_source"] = "page"
                 entry["goal"] = goal.strip()
-                entry["goal_source"] = "page"
                 entry["goal_status"] = "set"
                 entry["proposal"] = None
             if every is not None:
@@ -2567,6 +2582,7 @@ POST_ROUTES = {
     "/api/inbox/send": lambda h, b: delegate.api("send", h.who, b),
     "/api/inbox/takeback": lambda h, b: delegate.api("takeback", h.who, b),
     "/api/inbox/timeout": lambda h, b: delegate.api("timeout", h.who, b),
+    "/api/inbox/snooze": lambda h, b: save_snooze(b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
     "/api/pm": lambda h, b: save_pm(b),
@@ -2663,12 +2679,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
-        if p in ("/api/ask", "/api/ask/route", "/api/flow"):
+        if p in ("/api/ask", "/api/ask/route", "/api/flow", "/api/flow/item"):
             # the questions and answers, and every item with who it waits on, are the owner's, reads too
             if why := team.refusal(self.who, "/api/ask"):
                 return self._json(403, {"error": why, "refused": "role"})
             if p == "/api/flow":
                 return self._json(200, flow.data())
+            if p == "/api/flow/item":
+                ref = parse_qs(urlparse(self.path).query).get("id", [""])[0]
+                got = flow.item(ref)
+                return self._json(200, got) if got else self._json(404, {"error": f"no item {ref!r} in the flow"})
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())
@@ -2743,7 +2763,7 @@ class Handler(BaseHTTPRequestHandler):
             box = store.inbox()
             open_items = []
             for it in box.get("items", []):
-                if isinstance(it, dict) and "id" in it:
+                if isinstance(it, dict) and "id" in it and not store.snoozed(it):
                     open_items.append({
                         k: it.get(k) for k in ("id", "kind", "title", "context", "options", "reco", "project", "from", "thread", "at")
                     })

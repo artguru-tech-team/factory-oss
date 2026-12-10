@@ -120,3 +120,17 @@ Prototype: `prototype/infra.html` (v4). The owner validated Approach B ("B") on 
 - **Layout (Approach B - Server Fleet Topology)**: Host-centric operational matrix (`db-01.example.com`, `node-1.example.com`, `worker-01.example.com`) showing machine vitals (RAM, disk, CPU progress meters with safety thresholds), active runbooks, and inline action levers.
 - **Runbook Execution**: Automatic runbook restarts use exponential backoff (`[1.5, 3.0, 6.0, 12.0, 30.0, 60.0]` seconds) per d1229 and never rerun a task that changes state. Terminal logs of unattended runs are preserved and inspectable.
 - **Health Checks Matrix**: 6 check categories polled every 30 minutes across all nodes: Disk, Memory, Services, TLS certificates, Backups, and Crons.
+
+## Snooze an inbox item (validated 2026-12-09)
+The owner validated version 2 of the prototype.
+- Presets: a day ahead; the coming Monday; one month ahead on an equal date (clamped when the month is shorter); or any later date. The clock button or `s` opens them.
+- Snoozed work sits in its own **Snoozed** section, out of every waiting count. Answering, moving and waking it stay possible.
+- Wake-up is **08:00 UTC** on the chosen date, Saturdays and Sundays too, and a woken item takes the first place. Waking by hand behaves alike.
+- The PM's morning run lists what sleeps in a single sentence under its steps ("Snoozed, nothing to do"), keeping the 5-step cap for decisions. Sleeping items never cause a memo by themselves.
+- A memo has no snooze: while one stays open, no newer one gets filed.
+
+Chosen while building, not part of the validation:
+- The growth memo, the merge batch and the retro have no snooze either, for the memo's reason.
+- A session whose only open question sleeps can still file a new one from chat, from a message written after the snooze.
+- Only an owner snoozes.
+- Agents of a project with a sleeping question remain held, since nobody answered it.

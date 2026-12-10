@@ -15,6 +15,8 @@ const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGon
 const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
 const askPageLabel=id=>{const [,g,t,s]=id.split("/");return GROUPS[g]&&tabDef(g,t)?navLabel(g,t,s):id};
 function askPageCtx(){
+  const open=flowAskCtx();  // the Flow row drawer is what you look at
+  if(open)return open;
   if(route.id&&proj(route.id))return {kind:"project",id:route.id};
   if(openLever&&document.querySelector(`#main [data-form="${CSS.escape(openLever)}"]`))return {kind:"inbox",id:openLever};
   return {kind:"page",id:[route.product||"all",route.group,route.tab,route.sec].filter(Boolean).join("/")};
@@ -27,7 +29,8 @@ function askShow(){
   need?askDlg.showModal():askDlg.show();
 }
 function askOpen(ctx){
-  const fresh=!askDlg.open||ctx!==undefined;
+  const row=flowAskCtx();  // from the Flow row drawer, an open panel moves to that row too
+  const fresh=!askDlg.open||ctx!==undefined||(row&&askKey(row)!==askKey(askUI.ctx));
   askShow();
   if(fresh)askContext(ctx===undefined?askPageCtx():ctx);
   $("#askIn").focus();
@@ -65,7 +68,8 @@ function askSend(text,to,mode="ask"){
     .then(r=>{
       if((askDrafts[k]||"").trim()===text){delete askDrafts[k];if(askKey(askUI.ctx)===k)$("#askIn").value=""}
       // a held request is a new Today row: show it and count it now, not at the next build
-      if(r.lever&&proj(r.lever.project)&&!DATA.levers.some(l=>l.id===r.lever.id)){DATA.levers.push(r.lever);renderPreservingDraft()}
+      // one already listed was perhaps snoozed, and asking again brought it back
+      if(r.lever&&proj(r.lever.project)){const had=DATA.levers.find(l=>l.id===r.lever.id);if(had)had.snooze=r.lever.snooze;else DATA.levers.push(r.lever);renderPreservingDraft()}
       askUI.route=null;askLoad();askLevel();
     })
     .catch(e=>{askUI.err="Not sent: "+e.message;askDraw()})
@@ -89,7 +93,7 @@ function askDecided(id,choice,held){
   else toast(`Queued for ${held.to}.${held.fellBack?` ${held.fellBack} is closed.`:""}${held.warning?" "+held.warning:""}`,false,held.warning?"warn":false);
   if(askDlg.open)askLoad();
 }
-function askMsg(m,fmt){
+function askMsg(m,fmt,readOnly){  // readOnly: the Flow drawer shows the exchange, the panel acts on it
   const mine=`<div class="ask-m me"><div class="who">You · ${m.mode==="do"?"Do it · ":""}${esc(pmTalkTime(m.at))}</div><div class="tx">${esc(m.text)}</div></div>`;
   const fell=m.fellBack?`<div class="ask-m err"><b>${esc(m.fellBack)} was unreachable.</b> Sent to the ${esc(m.to)} instead.</div>`:"";
   if(m.reply)return mine+fell+`<div class="ask-m"><div class="who">${esc(m.to)} · ${esc(pmTalkTime(m.repliedAt))}</div>${pmTalkFmt(m.reply,fmt)}${m.details?`<details><summary>Details</summary>${pmTalkFmt(m.details,fmt)}</details>`:""}</div>`;
@@ -98,8 +102,8 @@ function askMsg(m,fmt){
   const url=t3ThreadUrl(m.thread),factory=askUI.route?.factory;
   const open=url?`<a class="btn sm" href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open the thread ↗</a>`:"";
   // never for a "Do it": the first agent may still act on it, and two must not
-  const toPm=m.mode!=="do"&&factory&&factory!==m.thread?`<button class="btn sm" type="button" data-ask-pm="${esc(m.id)}" data-ask-to="${esc(factory)}">Send to the factory PM</button>`:"";
-  if(pmTalkFailed(m))return mine+fell+`<div class="ask-m err">Not delivered${m.error?": "+esc(m.error):""}.<div class="ask-acts">${pmTalkCanRetry(m)?`<button class="btn sm" type="button" data-ask-retry="${esc(m.msg)}">Retry</button>`:""}${toPm}</div></div>`;
+  const toPm=!readOnly&&m.mode!=="do"&&factory&&factory!==m.thread?`<button class="btn sm" type="button" data-ask-pm="${esc(m.id)}" data-ask-to="${esc(factory)}">Send to the factory PM</button>`:"";
+  if(pmTalkFailed(m))return mine+fell+`<div class="ask-m err">Not delivered${m.error?": "+esc(m.error):""}.<div class="ask-acts">${!readOnly&&pmTalkCanRetry(m)?`<button class="btn sm" type="button" data-ask-retry="${esc(m.msg)}">Retry</button>`:""}${toPm}</div></div>`;
   if(askGone(m))return mine+fell+`<div class="ask-m sys"><b>Closed: no answer recorded.</b><div class="ask-acts">${open}${toPm}</div></div>`;
   if(pmTalkLate(m))return mine+fell+`<div class="ask-m sys"><b>No answer here yet.</b> ${esc(m.to)} may have answered in its own thread, or be busy.<div class="ask-acts">${open}${toPm}</div></div>`;
   return mine+fell+`<div class="ask-m sys"><span class="pm-spin"></span> ${m.state==="delivered"?`${esc(m.to)} is working on it`:`Sent, waiting for ${esc(m.to)}`}</div>`;
@@ -161,6 +165,7 @@ document.addEventListener("click",e=>{
   else if(e.target.closest("#askBtn"))askOpen();
 });
 addEventListener("hashchange",()=>{  // registered after the page's own handler, so route and drawers are current
+  flowShut();  // a link or Back leaves the Flow row drawer: first, else the panel stays modal over the next page
   if(!askDlg.open)return;
   askShow();
   if(askUI.ctx&&askUI.ctx.kind==="page"&&askUI.ctx.id!==askPageCtx().id)askContext(askPageCtx());

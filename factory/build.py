@@ -979,6 +979,7 @@ def lever(it, handles=None):
     if why := delegate.not_sendable(it):
         lv["noSend"] = why  # the page shows a lock instead of Send to...
     lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
+    lv["snooze"] = it.get("snooze")
     return lv
 
 

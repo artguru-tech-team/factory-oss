@@ -50,14 +50,25 @@ def touches_sensitive(goal):
     return bool(SENSITIVE_RE.search(text))
 
 
-def nudge_text(goal, project, source="the dashboard", workers=1, reviewer=None):
+def rolling(entry, pid):
+    """True when the goal can never be met: the automatic goal of an open run or loop project moves to the next item."""
+    if entry.get("goal_source") != "auto":
+        return False
+    try:
+        proj = store.find_project(pid)
+    except store.FactoryError:
+        return False
+    return proj.get("kind", "build") != "build" and not proj.get("closedAt")
+
+
+def nudge_text(goal, project, source="the dashboard", workers=1, reviewer=None, can_done=True):
     rev_clause = f"Assigned reviewer for this project is {reviewer}. " if reviewer and reviewer.lower() != "you" else ""
     return (f"Autopilot nudge from the factory dashboard (goal set from {source}): {goal}. "
             f"Keep going toward it. If something blocks you, ask with `factory ask`. "
             f"{rev_clause}"
             f"{GATE if touches_sensitive(goal) else ''}"
             f"{WORKERS.format(n=workers) if workers > 1 else ''}"
-            f"When the goal is met, run `factory autopilot done {project}`.")
+            f"{f'When the goal is met, run `factory autopilot done {project}`.' if can_done else ''}").rstrip()
 
 
 def ask_message(project, note=None):
@@ -757,7 +768,7 @@ def _queue(action, entry, pid, nudges, forced=False, asks=None):
         workers = 1 if hold else effort.project_workers(pid) or entry.get("workers", 1)
         rev_name = effort.reviewer_name(pid)
         held = pending(entry)
-        text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name)
+        text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name, can_done=not rolling(entry, pid))
         text = hold + text + _asks_line(asks, pid) + delegate.queue_line(pid)
         for h in held:
             h["nudge"] = text  # kept until settle() sees how the nudge ended
