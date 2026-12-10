@@ -50,6 +50,9 @@ async function runView(name, viewport) {
   const late = row("apgone").locator(".flow-age");
   const colour = await late.evaluate(e => getComputedStyle(e).borderTopColor);
   check("over the limit is a red pill", await late.innerText() === "20d" && (await late.getAttribute("class")).includes("flow-over") && colour === "rgb(235, 87, 87)", colour);
+  const stuck = row("acme/shop#1793").locator(".flow-age");
+  check("a stuck bug says stuck, not red", await stuck.innerText() === "stuck" && (await stuck.getAttribute("class")).includes("flow-stuck") && !(await stuck.getAttribute("class")).includes("flow-over"));
+  check("a stuck bug is not counted over limit", (await page.locator(".flow-bar .meta-line").innerText()).includes("2 over limit"), await page.locator(".flow-bar .meta-line").innerText());
   check("a seen stage change dates a bug", await row("acme/shop#1763").locator(".flow-age.flow-over").innerText() === "4d");
   check("within the limit is not red", await row("ds").locator(".flow-age.flow-over").count() === 0);
   check("waits on you: the question is the next action", (await row("rel").innerText()).includes("waits on you") && (await row("rel").innerText()).includes("Validate the release prototype"));

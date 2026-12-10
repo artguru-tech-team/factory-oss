@@ -148,8 +148,8 @@ A `fix` entry waits 14 days after a send (not 3). `send_agent(..., cap=N)` with 
 
 ## Flow (Projects > Flow)
 
-- `GET /api/flow` (owner only): `{stages, rows, warnings, asOf: {pm, board}}`, built from `pm-snapshot.json`, the feature records and `board-cache.json`. It never calls GitHub, so a project appears only after the next product manager run. A row is `{id, type: "feature" or "bug", title, product, project, stage: 0-6, since, age, limitDays, over, owner: {kind, name}, waitsOnYou, next, thread}`, plus `url` on a bug. `age` is null when no source recorded when the item reached its stage. The stage limits are the product manager's.
-- `flow.json`: `{item id: {stage, at}}`, written by `factory build`. `at` is when a build saw the item change stage, null for the first sight of it.
+- `GET /api/flow` (owner only): `{stages, rows, warnings, asOf: {pm, board}}`, built from `pm-snapshot.json`, the feature records and `board-cache.json`. It never calls GitHub, so a project appears only after the next product manager run. A row is `{id, type: "feature" or "bug", title, product, project, stage: 0-6, since, age, limitDays, over, owner: {kind, name}, waitsOnYou, next, thread}`, plus `url` and `stuck` on a bug. `age` is null when no source recorded when the item reached its stage. The stage limits are the product manager's. Open questions are read live; a feature record sets the stage unless it last moved before a later stage the snapshot saw begin.
+- `flow.json`: `{item id: {stage, at[, card]}}`, written by `factory build`. `at` is when a build saw the item change stage, null for the first sight of it. `card` (`{title, product, url, pr}`) is kept for a merged bug, so it stays listed after the board drops it, until its PR ships. A row whose source cannot be read keeps its entry unchanged; an unreadable or wrong-shaped entry is dropped.
 
 ## Support digest (state, not page data)
 

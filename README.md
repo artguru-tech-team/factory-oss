@@ -83,7 +83,7 @@ A guard protects against development checkouts writing live state: when running 
 | `retro.jsonl` | weekly retro runs (`{type: "run", id, date, last, run_count, ask_id, candidates}`), applied batches, and 30-day rejection records (`{type: "rejection", run_id, fingerprint, date, kind, title}`) written under `store.lock()` |
 | `events.jsonl`, `events.1.jsonl` | the event log and its previous file (see Events); `events.lock` serializes writers and readers |
 | `events-agents.json` | `{at, agents}`: each agent's state at the last build and when that build collected it, the baseline for `agent.status` events; an older build that finishes after a newer one logs nothing (safe to delete: the next build starts a new one) |
-| `flow.json` | `{item id: {stage, at}}`: the stage each Flow row was in at the last build, for its time in stage |
+| `flow.json` | `{item id: {stage, at[, card]}}`: the stage each Flow row was in at the last build, for its time in stage |
 | `inbox.json` | open inbox items and resolved ones (the decision log) |
 | `questions.json` | one row for each model call of the + New questions: `{history: [{at, cost_usd, error?}]}`, the last 200 |
 | `answers.json` | The owner's answers, written by the page through `POST /api/answers` |

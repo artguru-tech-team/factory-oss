@@ -46,7 +46,7 @@ def main():
 
     def board(third):
         store.write("board-cache.json", {"fetchedAt": store.iso(now), "error": None, "repoErrors": {}, "cards": [
-            card(2008, "building", "Premium post stays locked after payment"), card(1793, "waiting", "Swipe follow-ups"),
+            card(2008, "building", "Premium post stays locked after payment"), card(1793, "waiting", "Swipe follow-ups", stuck=True),
             card(1763, third, "postMessage error in the embedded checkout", product="pulse")]})
 
     board("building")

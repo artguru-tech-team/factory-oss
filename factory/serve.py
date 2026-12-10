@@ -2644,14 +2644,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
-        if p in ("/api/ask", "/api/ask/route"):
-            if why := team.refusal(self.who, "/api/ask"):  # the questions and answers are the owner's, reads too
+        if p in ("/api/ask", "/api/ask/route", "/api/flow"):
+            # the questions and answers, and every item with who it waits on, are the owner's, reads too
+            if why := team.refusal(self.who, "/api/ask"):
                 return self._json(403, {"error": why, "refused": "role"})
+            if p == "/api/flow":
+                return self._json(200, flow.data())
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
-        if p == "/api/flow":
-            if why := team.refusal(self.who, "/api/ask"):  # every item and who it waits on: the owner's, like /api/ask
-                return self._json(403, {"error": why, "refused": "role"})
-            return self._json(200, flow.data())
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())
         if p == "/api/messages":

@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import access_jwt, ask, config, flow, pm, serve, sources, store
+from factory import access_jwt, ask, assign, build, config, flow, pm, relay, runner, serve, sources, store
 from tests.test_ask import Base
 
 NOW = datetime(2030, 3, 10, 12, 0, tzinfo=timezone.utc)
@@ -33,6 +33,18 @@ def card(n, col, **kw):
 def board(*cards, **kw):
     store.write("board-cache.json", {"cards": list(cards), "fetchedAt": ago(minutes=5), "error": None,
                                      "repoErrors": {}, **kw})
+
+
+def launched(title):
+    """The run id a T3 feature launch really returns."""
+    with mock.patch.object(assign, "dispatcher", return_value="t-factory"), \
+            mock.patch.object(assign, "quota_hint", return_value="any"), mock.patch.object(relay, "enqueue_message"):
+        return runner.T3Runner().launch("brief", title)
+
+
+def questions(*items, **kw):
+    store.write("inbox.json", {"seq": 9, "resolved": [], "items": [
+        {"project": "widgets", "kind": "urgent", "title": qid, "id": qid, **extra} for qid, extra in items]})
 
 
 def feature_record(n, at, cur="run", project="widgets", **kw):
@@ -87,6 +99,8 @@ class StageTest(FlowBase):
         board(card(1, "waiting"))
         row = self.rows()["acme/shop#1"]
         self.assertEqual((row["stage"], row["waitsOnYou"]), (4, True))
+        store.write(flow.REL, {"acme/shop#1": {"stage": 1, "at": None}})  # a bug never goes below Build
+        self.assertEqual(self.rows()["acme/shop#1"]["stage"], 3)
 
 
 class AgeTest(FlowBase):
@@ -103,6 +117,24 @@ class AgeTest(FlowBase):
         events = store.events(typ="item.stage")["events"]
         self.assertEqual([(e["item"], e["from"], e["stage"]) for e in events],
                          [("acme/shop#1", None, "Build"), ("acme/shop#1", "Build", "Review")])
+
+    def test_the_limit_itself_is_not_over(self):
+        board(card(1, "building"))
+        flow.record(NOW - timedelta(days=9))
+        board(card(1, "review"))
+        flow.record(NOW - timedelta(days=pm.STUCK_DAYS["Review"]))
+        self.assertFalse(self.rows()["acme/shop#1"]["over"])
+
+    def test_an_old_snapshot_ages_to_now(self):
+        snapshot(life("acme:a", "Build", 1), life("acme:b", "Build", 20, unread=True), at=ago(days=10))
+        got = self.rows()
+        self.assertEqual((got["acme:a"]["age"], got["acme:a"]["over"], got["acme:a"]["next"]), ("11d", True, "No update"))
+        self.assertFalse(got["acme:b"]["over"])  # the PM could not read its stage: no verdict
+
+    def test_a_stuck_bug_is_marked_not_over(self):
+        board(card(1, "building", stuck=True))
+        row = self.rows()["acme/shop#1"]
+        self.assertEqual((row["stuck"], row["over"], row["age"]), (True, False, None))
 
     def test_days_from_the_snapshot_hours_from_a_timestamp(self):
         snapshot(life("acme:old", "Roadmap", 20, stuck=True), life("acme:new", "Roadmap"))
@@ -156,9 +188,74 @@ class MergeTest(FlowBase):
         self.assertEqual(self.rows()["widgets"]["owner"], {"kind": "person", "name": "You"})
         pm.set_thread("t-acme", "acme")
         self.assertEqual(self.rows()["widgets"]["owner"], {"kind": "agent", "name": "Acme PM"})
-        feature_record(1, 3, run_id="t-item")  # titled "widgets builder"
+        feature_record(1, 3, run_id=launched("widgets builder"))
         row = self.rows()["widgets"]
         self.assertEqual((row["owner"], row["thread"]), ({"kind": "agent", "name": "Builder"}, "t-item"))
+        self.assertEqual(ask.route("project", "widgets")["rule"], "t-item")  # the same thread Ask picks
+        feature_record(1, 3, run_id=launched("not started yet"))
+        self.assertIsNone(self.rows()["widgets"]["thread"])
+
+    def test_failed_subagent_and_disabled_sessions_do_not_own(self):
+        store.write("products.json", {"acme": {"name": "Acme", "workspaces": ["/w/acme"], "repos": [], "run_labels": []}})
+        store.save_project({**store.find_project("widgets"), "match": ["wdg"]})
+        snapshot(life("widgets", "Build", 1))
+        self.thread("t-fail", "wdg failed", run="failed")
+        self.thread("t-odd", "wdg unknown", run="no-such-status")
+        self.thread("t-sub", "wdg subagent", run="running", lineage={"relationshipToParent": "subagent"})
+        self.thread("t-off", "paused autopilot")
+        feature_record(1, 3, run_id=launched("wdg subagent"))
+        store.save_autopilot({"paused": False, "projects": {"widgets": {
+            "thread": "t-off", "goal": "g", "every_hours": 3, "max_per_day": 3, "enabled": False}}})
+        self.assertIsNone(self.rows()["widgets"]["thread"])
+        self.thread("t-run", "wdg builder", run="running")
+        self.assertEqual(self.rows()["widgets"]["thread"], "t-run")
+
+    def test_resolved_questions_stop_waiting_at_once(self):
+        snapshot(life("widgets", "Build", 1, asked="d7"))
+        self.assertEqual((self.rows()["widgets"]["waitsOnYou"], self.rows()["widgets"]["next"]), (False, "latest update"))
+
+    def test_the_record_waiting_on_you_is_the_row(self):
+        questions(("d1", {}), ("d5", {}))
+        feature_record(1, 2, ask_id="d5")
+        feature_record(2, 3)
+        row = self.rows()["widgets"]
+        self.assertEqual((row["stage"], row["waitsOnYou"], row["next"]), (1, True, "d5"))
+
+    def test_an_unstick_question_belongs_to_its_feature(self):
+        snapshot(life("widgets", "Build", 1), life("acme:x", "Roadmap", 20))
+        questions(("d3", {"from": pm.UNSTICK_SENDER, "feature": "acme:x"}))
+        got = self.rows()
+        self.assertEqual((got["acme:x"]["waitsOnYou"], got["widgets"]["waitsOnYou"]), (True, False))
+
+    def test_a_release_after_the_snapshot_shows(self):
+        snapshot(life("widgets", "Build", 1))
+        feature_record(1, 7, cur="done", since=ago(hours=1), doneAt=ago(hours=1))
+        self.assertEqual(self.rows()["widgets"]["stage"], 5)
+
+    def test_a_stale_record_does_not_hide_a_later_snapshot_stage(self):
+        snapshot(life("widgets", "Day 7", 7))
+        feature_record(1, 3, cur="fail", since=ago(days=90))
+        row = self.rows()["widgets"]
+        self.assertEqual((row["stage"], row["age"], row["next"]), (6, "7d", "latest update"))
+        feature_record(1, 3, cur="fail", since=ago(hours=5), msg="boom")  # failed after Day 7 began: it is news
+        self.assertEqual((self.rows()["widgets"]["stage"], self.rows()["widgets"]["next"]), (3, "Failed: boom"))
+        snapshot(life("widgets", "Build", 1))  # not past the record: even an old failure stands
+        feature_record(1, 3, cur="fail", since=ago(days=90), msg="boom")
+        self.assertEqual(self.rows()["widgets"]["next"], "Failed: boom")
+
+    def test_a_record_keeps_the_snapshots_words(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        feature_record(1, 3)
+        self.assertEqual(self.rows()["widgets"]["next"], "No update")
+        snapshot(life("widgets", "Build", 1))
+        self.assertEqual(self.rows()["widgets"]["next"], "latest update")
+
+    def test_rows_waiting_then_over_then_by_stage_and_title(self):
+        snapshot(life("acme:b", "Build", 1), life("acme:a", "Build", 1), life("acme:idea", "Roadmap", 1),
+                 life("acme:late", "Review", 9, stuck=True), life("acme:ask", "Day 7", 1))
+        questions(("d3", {"from": pm.UNSTICK_SENDER, "feature": "acme:ask"}))
+        self.assertEqual([r["id"] for r in flow.data(NOW)["rows"]],
+                         ["acme:ask", "acme:late", "acme:idea", "acme:a", "acme:b"])
 
 
 class SourceTest(FlowBase):
@@ -194,6 +291,105 @@ class SourceTest(FlowBase):
                          {"kind": "item", "id": "acme/shop#1", "label": "Bug 1", "product": "acme"})
         with self.assertRaises(ask.Unknown):
             ask.route("item", "acme/shop#2")
+
+
+class RecordTest(FlowBase):
+    PR = {"number": 7, "repo": "acme/shop"}
+
+    def release(self, *shipped):
+        return mock.patch.object(flow.release, "release", return_value={
+            "products": {"shop": {"repo": "acme/shop"}}, "shipped_prs": {"shop": list(shipped)}, "journal": []})
+
+    def log(self):
+        return [(e["item"], e["from"], e["stage"]) for e in store.events(typ="item.stage")["events"]]
+
+    def test_a_merged_bug_stays_until_its_pr_ships(self):
+        with self.release():
+            board(card(1, "merged", pr=self.PR))
+            flow.record(NOW - timedelta(days=6))
+            board()  # the board forgets a merge after a day
+            flow.record(NOW - timedelta(days=5))
+            row = self.rows()["acme/shop#1"]
+            self.assertEqual((row["stage"], row["title"], row["limitDays"], row["next"]),
+                             (4, "Bug 1", pm.STUCK_DAYS["Develop"], "Merged, not in prod yet"))
+        with self.release(7):
+            self.assertEqual(self.rows()["acme/shop#1"]["stage"], 5)
+            flow.record(NOW)
+            flow.record(NOW + timedelta(hours=1))
+            self.assertIn("acme/shop#1", store.read(flow.REL, {}))
+            flow.record(NOW + timedelta(days=2))
+            self.assertEqual(store.read(flow.REL, {}), {})
+        self.assertEqual(self.log(), [("acme/shop#1", None, "Review"), ("acme/shop#1", "Review", "Released")])
+
+    def test_a_failed_source_logs_no_false_change(self):
+        snapshot(life("widgets", "Roadmap", 1))
+        feature_record(1, 4)
+        board(card(1, "merged", pr=self.PR), card(2, "merged", pr={**self.PR, "number": 8}))
+        with self.release(7):
+            flow.record(NOW)
+        first, before = self.log(), store.read(flow.REL, {})
+        with mock.patch.object(flow.release, "release", side_effect=store.FactoryError("bad")):
+            store.write_text("features/f1.json", "{not json")
+            flow.record(NOW)
+        self.assertEqual((self.log(), store.read(flow.REL, {})), (first, before))
+        feature_record(1, 4)
+        for broken in (pm.SNAP_REL, "features/f1.json"):
+            store.write_text(broken, "{not json")
+            with self.release(7):
+                flow.record(NOW)
+            self.assertEqual(self.log(), first, broken)
+            snapshot(life("widgets", "Roadmap", 1))
+            feature_record(1, 4)
+
+    def test_a_permanent_warning_does_not_stop_pruning(self):
+        board(card(1, "building"), {**card(2, "building"), "id": "acme/web#2", "repo": "acme/web"})
+        flow.record(NOW)
+        board(repoErrors={"acme/web": "gone"})
+        flow.record(NOW)
+        self.assertEqual(list(store.read(flow.REL, {})), ["acme/web#2"])
+
+    def test_a_damaged_flow_file_is_empty_then_rewritten(self):
+        board(card(1, "building"))
+        for text in ("{not json", "[1]", '{"acme/shop#1": 5}', '{"acme/shop#1": {"stage": "x"}}',
+                     '{"acme/shop#1": {"stage": 99}}', '{"gone#1": {"stage": 4, "card": 3}}',
+                     '{"gone#1": {"stage": 4, "card": {"product": []}}}'):
+            store.write_text(flow.REL, text)
+            self.assertEqual(list(self.rows()), ["acme/shop#1"], text)
+            self.assertEqual(ask.route("item", "acme/shop#1")["ctx"]["label"], "Bug 1", text)
+            flow.record(NOW)
+            self.assertEqual(store.read(flow.REL, {}), {"acme/shop#1": {"stage": 3, "at": None}}, text)
+
+    def test_wrong_shaped_error_lists_are_warnings(self):
+        store.write(pm.SNAP_REL, {"at": ago(hours=1), "lifecycle": [], "errors": ["x"]})
+        board(card(1, "building"), repoErrors=["x"])
+        got = flow.data(NOW)
+        self.assertEqual([r["id"] for r in got["rows"]], ["acme/shop#1"])
+        self.assertEqual(len(got["warnings"]), 2, got["warnings"])
+
+    def test_the_build_records_each_change_once(self):
+        # a build refreshes the board cache from GitHub: here it reads back what the test wrote
+        with mock.patch.object(build.board, "collect", side_effect=lambda *a: store.read("board-cache.json", {})):
+            for column in ("building", "review"):
+                board(card(1, column))
+                build.build()
+                build.build()
+        self.assertEqual(self.log(), [("acme/shop#1", None, "Build"), ("acme/shop#1", "Build", "Review")])
+
+    def test_overlapping_builds_wait_for_each_other(self):
+        board(card(1, "building"))
+        with store.lock("flow.lock"):
+            other = threading.Thread(target=flow.record, daemon=True)
+            other.start()
+            other.join(0.3)
+            self.assertTrue(other.is_alive())
+            board(card(1, "review"))  # what it reads once the lock is free, not what was there when it started
+        other.join(10)
+        self.assertEqual(self.log(), [("acme/shop#1", None, "Review")])
+
+    def test_merge_it_on_a_bug_row_says_why_not(self):
+        board(card(1, "review"))
+        with self.assertRaisesRegex(store.FactoryError, "This row has no project"):
+            ask.send("merge it", "item", "acme/shop#1", mode="do")
 
 
 class ApiTest(FlowBase):

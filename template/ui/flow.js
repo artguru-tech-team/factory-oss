@@ -19,8 +19,8 @@ function flowRow(r,stages){
   const cells=stages.map((name,i)=>{
     if(r.type==="bug"&&i<3)return `<td class="flow-st flow-skip" title="A bug skips ${esc(name)}">-</td>`;
     if(i===r.stage){
-      const tip=`${name}: ${r.age?r.age+" in this stage":"when it got here is unknown"}${r.limitDays!=null?`, limit ${r.limitDays} days`:""}${r.over?" (over)":""}`;
-      return `<td class="flow-st"><span class="flow-age${r.over?" flow-over":""}" ${Tf(tip)} aria-label="${esc(tip)}">${esc(r.age||"unknown")}</span></td>`;
+      const tip=`${name}: ${r.age?r.age+" in this stage":"when it got here is unknown"}${r.limitDays!=null?`, limit ${r.limitDays} days`:""}${r.over?" (over)":""}${r.stuck?". The bug board marks it stuck.":""}`;
+      return `<td class="flow-st"><span class="flow-age${r.over?" flow-over":r.stuck?" flow-stuck":""}" ${Tf(tip)} aria-label="${esc(tip)}">${esc(r.stuck?"stuck":r.age||"unknown")}</span></td>`;
     }
     const done=i<r.stage;
     return `<td class="flow-st"><i class="flow-dot${done?"":" flow-todo"}" role="img" aria-label="${esc(name)}: ${done?"passed":"not reached"}"></i></td>`;

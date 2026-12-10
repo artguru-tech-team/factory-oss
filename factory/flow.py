@@ -1,12 +1,13 @@
 """The Flow screen: one row per item across seven stages, merged from the product manager's stored snapshot (open
 projects and Now rows), the feature records and the bug board's cached cards. Nothing here calls GitHub.
 
-flow.json keeps {item id: {stage, at}}, written by the build (`record`). `at` is when a build saw the item change
-stage; it is null for an item that was already there the first time, because when it got there is unknown."""
+flow.json keeps {item id: {stage, at[, card]}}, written by the build (`record`). `at` is when a build saw the item change
+stage; it is null for an item that was already there the first time, because when it got there is unknown. `card` is
+kept for a merged bug: the board drops it after a day, and it stays listed until its PR ships."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import autopilot, config, org, pm, release, sources, store, t3
+from . import autopilot, board, org, pm, release, runner, sources, store, t3
 
 REL = "flow.json"
 STAGES = ("Idea", "Prototype", "Validated", "Build", "Review", "Released", "Day 7/30")
@@ -18,59 +19,69 @@ LIMITS = tuple(pm.STUCK_DAYS.get(n) for n in ("Roadmap", "Prototype", "Validated
 FEATURE_STAGE = (IDEA, PROTOTYPE, VALIDATED, BUILD, REVIEW, REVIEW, REVIEW, RELEASED)  # by a feature record's `at`
 FEATURE_NEXT = {IDEA: "Prototype not started", PROTOTYPE: "Prototype in progress", VALIDATED: "Build not started",
                 BUILD: "Build in progress", REVIEW: "Review in progress", RELEASED: "Released"}
-BUG_STAGE = {"intake": BUILD, "triage": BUILD, "building": BUILD, "review": REVIEW}
-BUG_NEXT = {"intake": "Triage it", "triage": "Waiting for a builder", "building": "Build in progress",
-            "review": "Review and merge its PR"}
+BUG_STEP = {"intake": (BUILD, "Triage it"), "triage": (BUILD, "Waiting for a builder"),
+            "building": (BUILD, "Build in progress"), "review": (REVIEW, "Review and merge its PR")}
 NO_SNAPSHOT = "No product manager run yet, so projects are missing: run `factory pm memo`."
 
 
-def _clip(text):
-    text = " ".join(str(text or "").split())
-    return text if len(text) <= 120 else text[:117] + "..."
+def _hidden(projects, pid):
+    """True for a project that is gone, closed or parked. projects None: unknown, so nothing is hidden."""
+    if projects is None:
+        return False
+    p = projects.get(pid)
+    return not p or bool(p.get("closedAt") or p.get("parked"))
 
 
-def _project_rows(snap, projects):
-    """{item id: row} from the snapshot's lifecycle rows. projects None: they could not be read, so keep every row."""
+def _project_rows(snap, projects, now):
+    """{item id: row} from the snapshot's lifecycle rows, with their days counted up to now."""
     out, at = {}, pm._ts(snap.get("at"))
+    passed = max(0, (now - at).days) if at else 0
     for r in snap.get("lifecycle") or []:
         pid = r.get("project")
-        if pid and projects is not None:
-            p = projects.get(pid)
-            if not p or p.get("closedAt") or p.get("parked"):
-                continue
-        name, days = r.get("stageName"), r.get("days")
-        stage = PM_STAGE.get(name, IDEA)
+        if pid and _hidden(projects, pid):
+            continue
+        name, days, limit = r.get("stageName"), r.get("days"), r.get("limit")
+        today = None if days is None else days + passed
+        # the PM's own verdict, with its exceptions; plus a limit crossed since it ran
+        over = bool(r.get("stuck")) or (not r.get("unread") and limit is not None and days is not None
+                                        and days <= limit < today)
         out[r["id"]] = {
             "id": r["id"], "type": "feature", "title": r.get("title") or r["id"], "product": r.get("product"),
-            "project": pid, "stage": stage, "days": days,
+            "project": pid, "stage": PM_STAGE.get(name, IDEA), "days": today,
             "since": (at - timedelta(days=days)).date().isoformat() if at and days is not None else None,
-            "limitDays": r.get("limit"), "over": bool(r.get("stuck")),  # the PM's own verdict, with its exceptions
-            "next": pm.STUCK_NEXT[name].capitalize() if r.get("stuck") and name in pm.STUCK_NEXT else r.get("note"),
-            "waitsOnYou": bool(r.get("asked"))}
+            "limitDays": limit, "over": over, "unsure": bool(r.get("unread")),
+            "next": pm.STUCK_NEXT[name].capitalize() if over and name in pm.STUCK_NEXT else r.get("note"),
+            "waitsOnYou": False}  # questions are read live, never from the snapshot
     return out
 
 
 def _add_features(rows, records, projects, snap_at, asks):
     """Feature records are live, the snapshot is not: a project's open record sets its stage, as does one released
-    after the snapshot. One row per project: the record with a question waiting on you, else the newest open one."""
+    after the snapshot. A record that last moved before the snapshot's later stage began is stale and sets nothing,
+    unless its question is still open. One row per project: the record waiting on you, else the newest open one."""
     by_project = {}
     for f in sorted(records, key=lambda f: (f.get("ask_id") in asks, f["at"] < 7, int(f["id"][1:]))):
         done = f["at"] >= 7
         if not done or not snap_at or (pm._ts(f.get("doneAt")) or snap_at) > snap_at or f["project"] not in rows:
             by_project[f["project"]] = f
     for pid, f in by_project.items():
-        p = (projects or {}).get(pid)
-        if projects is not None and (not p or p.get("closedAt") or p.get("parked")):
+        if _hidden(projects, pid):
             continue
+        p = (projects or {}).get(pid)
         at = f["at"]
         # at 2 the prototype exists: it is validated once no question about it is open
         stage = PROTOTYPE if at == 2 and f.get("ask_id") else FEATURE_STAGE[max(0, min(at, 7))]
         old = rows.get(pid) or {}
+        moved, reached = pm._ts(f.get("since")), pm._ts(old.get("since"))
+        if f.get("ask_id") not in asks and old and old["stage"] > stage and moved and reached and reached > moved:
+            continue
+        # the snapshot's text (stuck reason or latest update) holds while it speaks of this stage
+        said = old.get("next") if old and (old["stage"] == stage or not old["over"]) else None
         rows[pid] = {
             "id": pid, "type": "feature", "title": old.get("title") or (p or {}).get("name") or f["idea"] or pid,
             "product": old.get("product") or f["product"], "project": pid, "stage": stage, "since": f.get("since"),
-            "limitDays": LIMITS[stage], "waitsOnYou": old.get("waitsOnYou", False),
-            "next": f"Failed: {f.get('msg') or 'see the feature'}" if f.get("cur") == "fail" else FEATURE_NEXT[stage],
+            "limitDays": LIMITS[stage], "waitsOnYou": False, "ask": f.get("ask_id"),
+            "next": f"Failed: {f.get('msg') or 'see the feature'}" if f.get("cur") == "fail" else said or FEATURE_NEXT[stage],
             "run": f.get("run_id") if f.get("cur") != "done" else None}
 
 
@@ -81,8 +92,20 @@ def _shipped(pr, rel):
     return not keys or any(pr.get("number") in rel["shipped_prs"].get(k, ()) for k in keys)
 
 
-def _bug_rows(rows, cards, seen, rel):
-    for c in cards:
+def _remembered(cards, seen, now):
+    """Merged bugs the board no longer lists: kept until their PR ships, then shown Released as long as the board
+    shows a merge."""
+    listed = {c["id"] for c in cards}
+    for cid, s in seen.items():
+        if cid in listed or not s.get("card"):
+            continue
+        at = pm._ts(s.get("at"))
+        if s["stage"] != RELEASED or (at and now - at < board.MERGE_WINDOW):
+            yield {**s["card"], "id": cid, "col": "merged"}
+
+
+def _bug_rows(rows, cards, seen, rel, now):
+    for c in [*cards, *_remembered(cards, seen, now)]:
         col, pr = c["col"], c.get("pr") or {}
         if col == "waiting":  # needs-decision says nothing about the stage: it stays where it was last seen
             stage = max(BUILD, (seen.get(c["id"]) or {}).get("stage", BUILD))
@@ -91,60 +114,103 @@ def _bug_rows(rows, cards, seen, rel):
             stage = RELEASED if rel and _shipped(pr, rel) else REVIEW
             nxt = "Released" if stage == RELEASED else "Merged, not in prod yet"
         else:
-            stage, nxt = BUG_STAGE[col], BUG_NEXT[col]
+            stage, nxt = BUG_STEP[col]
+        stuck = bool(c.get("stuck"))
         rows[c["id"]] = {
             "id": c["id"], "type": "bug", "title": c.get("title") or c["id"], "product": c.get("product"),
             "project": None, "url": c.get("url"), "stage": stage, "since": None,
-            "limitDays": None if stage >= RELEASED else LIMITS[stage], "stuck": bool(c.get("stuck")),
-            "next": "Check why it is stuck" if c.get("stuck") and col != "waiting" else nxt,
-            "waitsOnYou": col == "waiting"}
+            "limitDays": None if stage >= RELEASED else pm.STUCK_DAYS["Develop"] if col == "merged" else LIMITS[stage],
+            "stuck": stuck, "next": "Check why it is stuck" if stuck and col != "waiting" else nxt,
+            "waitsOnYou": col == "waiting",
+            "unsure": col == "merged" and rel is None,  # in prod or not cannot be told
+            "card": {k: c.get(k) for k in ("title", "product", "url", "pr")} if col == "merged" else None}
+
+
+def _seen():
+    """flow.json. Unreadable or wrong-shaped counts as empty, entry by entry: the next build rewrites it."""
+    try:
+        raw = store.read(REL, {})
+    except (OSError, store.FactoryError):
+        return {}
+
+    def ok(v):
+        if not isinstance(v, dict) or type(v.get("stage")) is not int or not 0 <= v["stage"] < len(STAGES):
+            return False
+        card = v.get("card", {})
+        return isinstance(card, dict) and isinstance(card.get("pr") or {}, dict) \
+            and all(isinstance(card.get(k), (str, type(None))) for k in ("title", "product", "url"))
+
+    return {k: v for k, v in raw.items() if ok(v)} if isinstance(raw, dict) else {}
 
 
 def _open_asks():
-    """{item id the question is about: the oldest open question waiting on you}."""
-    answers, out = store.read("answers.json", {}), {}
+    """({id: question waiting on you}, {item id it is about: the oldest of them})."""
+    answers, every, first = store.read("answers.json", {}), {}, {}
     for it in store.inbox()["items"]:
         if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers:
             continue
         # an unstick question is about its feature, whichever project it was filed under
         key = it.get("feature") if it.get("from") == pm.UNSTICK_SENDER else None
-        out.setdefault(key or it.get("project"), it)
-    return out
+        every[it["id"]] = it
+        first.setdefault(key or it.get("project"), it)
+    return every, first
 
 
 def items(now=None):
-    """(rows without owners, warnings, {source: when it was read}). A source that cannot be read adds a warning and the
-    others still list."""
+    """(rows without owners, warnings, {source: when it was read}, lost). A source that cannot be read adds a warning
+    and the others still list. lost(item id) is True when the source that would list it could not be read."""
     from .build import features_data  # build imports this module to record stages
-    now, warnings = now or datetime.now(timezone.utc), []
-    read = lambda name, fn, default=None: pm._guarded(warnings, name, fn, default)
-    projects = read("projects", lambda: {p["id"]: p for p in store.projects()})
-    seen = read(REL, lambda: dict(store.read(REL, {})), {})
-    asks = read("inbox", _open_asks, {})
-    snap = read("product manager snapshot", lambda: store.read(pm.SNAP_REL, None), {})
+    now, warnings, bad = now or datetime.now(timezone.utc), [], set()
+
+    def read(source, name, fn, default=None):
+        before = len(warnings)
+        out = pm._guarded(warnings, name, fn, default)
+        if len(warnings) > before:
+            bad.add(source)
+        return out
+
+    projects = read("snapshot", "projects", lambda: {p["id"]: p for p in store.projects()})
+    seen = _seen()
+    every, first = read(None, "inbox", _open_asks, ({}, {}))
+    snap = read("snapshot", "product manager snapshot", lambda: store.read(pm.SNAP_REL, None), {})
     if snap is None:
         warnings.append(NO_SNAPSHOT)
     snap = snap if isinstance(snap, dict) else {}
-    rows = read("product manager snapshot", lambda: _project_rows(snap, projects), {})
-    warnings += [f"product manager: {e}" for e in (snap.get("errors") or {}).get("life") or []]
-    records = read("features", lambda: features_data(now, warnings), [])
-    read("features", lambda: _add_features(rows, records, projects, pm._ts(snap.get("at")),
-                                           {it["id"] for it in asks.values()}))
-    board = read("bug board", lambda: dict(store.read("board-cache.json", {})), {})
-    rel = read("release.json", release.release)
-    read("bug board", lambda: _bug_rows(rows, board.get("cards") or [], seen, rel))
-    if board.get("error"):
-        warnings.append(f"bug board: {board['error']}")
-    warnings += [f"bug board {repo}: {e}" for repo, e in (board.get("repoErrors") or {}).items()]
+    rows = read("snapshot", "product manager snapshot", lambda: _project_rows(snap, projects, now), {})
+    life = read("snapshot", "product manager snapshot",
+                lambda: [str(e) for e in (snap.get("errors") or {}).get("life") or []], [])
+    warnings += [f"product manager: {e}" for e in life]
+    if any(not e.startswith(("unreleased ", "lifecycle ")) for e in life):  # those two name their own rows
+        bad.add("snapshot")
+    records = read("features", "features", lambda: features_data(now, warnings), [])
+    read("features", "features",
+         lambda: _add_features(rows, records, projects, pm._ts(snap.get("at")), set(every)))
+    cached = read("bug", "bug board", lambda: dict(store.read("board-cache.json", {})), {})
+    rel = read(None, "release.json", release.release)
+    read("bug", "bug board", lambda: _bug_rows(rows, cached.get("cards") or [], seen, rel, now))
+    if cached.get("error"):
+        bad.add("bug")
+        warnings.append(f"bug board: {cached['error']}")
+    repo_errors = read("bug", "bug board", lambda: dict((cached.get("repoErrors") or {}).items()), {})
+    warnings += [f"bug board {repo}: {e}" for repo, e in repo_errors.items()]
     for row in rows.values():
-        _finish(row, asks.get(row["id"]), seen.get(row["id"]), now)
-    return list(rows.values()), list(dict.fromkeys(warnings)), {"pm": snap.get("at"), "board": board.get("fetchedAt")}
+        if row["type"] == "feature":  # a row with no record shows the snapshot's stage: wrong if a record is unreadable
+            row["unsure"] = bool(row.get("unsure")) or "snapshot" in bad or ("features" in bad and "run" not in row)
+        _finish(row, every.get(row.pop("ask", None)) or first.get(row["id"]), seen.get(row["id"]), now)
+
+    def lost(item):
+        if "#" in item:  # a bug: <repo>#<number>
+            return "bug" in bad or item.split("#")[0] in repo_errors
+        return bool(bad & {"snapshot", "features"}) or any(e.startswith(f"lifecycle {item}: ") for e in life)
+
+    as_of = {"pm": snap.get("at"), "board": cached.get("fetchedAt")}
+    return list(rows.values()), list(dict.fromkeys(warnings)), as_of, lost
 
 
 def _finish(row, question, seen, now):
     """Add age and over, and let an open question set the next action."""
     days = row.pop("days", None)  # the snapshot counts whole days: no hours are claimed for it
-    if not row["since"] and seen and seen.get("stage") == row["stage"]:
+    if not row["since"] and seen and seen["stage"] == row["stage"]:
         row["since"] = seen.get("at")
     t, age = pm._ts(row["since"]), None
     if days is None and t:
@@ -153,10 +219,10 @@ def _finish(row, question, seen, now):
     row["age"] = age or (None if days is None else f"{days}d")
     if "over" not in row:
         limit = row["limitDays"]
-        row["over"] = row.pop("stuck", False) or (limit is not None and days is not None and days > limit)
+        row["over"] = limit is not None and days is not None and days > limit
     if question:
         row.update(waitsOnYou=True, next=question.get("title") or question["id"])
-    row["next"] = _clip(row["next"])
+    row["next"] = pm._clip(" ".join(str(row["next"] or "").split()), 120)
 
 
 def _live_threads(rows, warnings):
@@ -166,14 +232,13 @@ def _live_threads(rows, warnings):
     try:
         products, projects = store.products(), store.projects()
         with closing(t3.connect()) as con:
-            threads = t3.load_threads(con)[1]
-            agents = t3.agents(products, projects, con=con)[0]
+            proj = t3.load_projections(con)
+            agents = t3.agents(products, projects, con=con, proj=proj)[0]
         auto = store.autopilot()["projects"]
     except Exception as e:
         warnings.append(f"sessions could not be read, so owners may be wrong ({type(e).__name__})")
         return {}
-    by_thread, dispatcher = {a["thread"]: a for a in agents}, config.get("assign.dispatcher")
-    agents.sort(key=lambda a: ask._STATE_RANK.get(a["state"], 4))
+    threads, by_thread = proj["threads"], {a["thread"]: a for a in agents}
     out = {}
     for row in rows:
         pid = row["project"]
@@ -181,8 +246,7 @@ def _live_threads(rows, warnings):
             continue
         entry = auto.get(pid) or {}
         found = [row.get("run"), entry.get("thread") if entry.get("enabled", True) else None]
-        found += [a["thread"] for a in agents if a.get("project") == pid and a["state"] not in ("failed", "unknown")
-                  and a["thread"] != dispatcher]
+        found = [runner.resolve(x, threads) for x in found] + ask.project_agents(agents, pid)
         tid = next((t for t in found if t in threads and autopilot.drivable(t)
                     and not t3.is_child_thread(t, threads[t])), None)
         if tid:
@@ -193,41 +257,46 @@ def _live_threads(rows, warnings):
 
 def data(now=None):
     """GET /api/flow."""
-    rows, warnings, as_of = items(now)
+    rows, warnings, as_of, _ = items(now)
     live = _live_threads(rows, warnings)
     names = pm._guarded(warnings, "products", store.products, {})
+    pms = {p: pm._guarded(warnings, "config", lambda: pm.agent_thread(p), None)
+           for p in {r["product"] for r in rows if r["product"]}}
     for row in rows:
-        row.pop("run", None)
+        for internal in ("run", "unsure", "card"):
+            row.pop(internal, None)
         thread, role = live.get(row["id"], (None, None))
         product = row["product"]
         if role:
             owner = ("agent", role)
-        elif product and pm._guarded(warnings, "config", lambda: pm.agent_thread(product), None):
+        elif pms.get(product):
             owner = ("agent", f"{(names.get(product) or {}).get('name') or product} PM")
         else:
             owner = ("person", "You")
         row.update(thread=thread, owner={"kind": owner[0], "name": owner[1]})
-    rows.sort(key=lambda r: (not r["waitsOnYou"], not r["over"], r["stage"], str(r["title"]).lower()))
+    rows.sort(key=lambda r: (not r["waitsOnYou"], not (r["over"] or r.get("stuck")), r["stage"], str(r["title"]).lower()))
     return {"stages": STAGES, "rows": rows, "warnings": list(dict.fromkeys(warnings)), "asOf": as_of}
 
 
 def record(now=None):
-    """Note each item's stage and emit one `item.stage` event per change (`from` null: the first sight of it). Items
-    that are gone are forgotten only when every source was read."""
-    rows, warnings, _ = items(now)
-    at, events = store.iso(now) if now else store.now_iso(), []
-    with store.lock():
-        seen = store.read(REL, {})
-        new = {} if not warnings else dict(seen)
+    """Note each item's stage and emit one `item.stage` event per change (`from` null: the first sight of it). A row
+    whose source failed keeps what was seen and logs nothing; a gone item is forgotten once its source reads again."""
+    with store.lock("flow.lock"):  # one build at a time, read to event: an older read never undoes a newer one
+        rows, _, _, lost = items(now)
+        at, events, seen = store.iso(now) if now else store.now_iso(), [], _seen()
+        new = {k: v for k, v in seen.items() if lost(k)}
         for row in rows:
             old = seen.get(row["id"])
-            if old and old.get("stage") == row["stage"]:
-                new[row["id"]] = old
+            if row["unsure"]:
+                if old:
+                    new[row["id"]] = old
                 continue
-            new[row["id"]] = {"stage": row["stage"], "at": at if old else None}
-            events.append({"item": row["id"], "stage": STAGES[row["stage"]],
-                           "from": STAGES[old["stage"]] if old else None, "project": row["project"]})
-        if new != seen:
-            store.write(REL, new)
-    for e in events:
-        store.emit("item.stage", **e)
+            same = old and old["stage"] == row["stage"]
+            new[row["id"]] = {"stage": row["stage"], "at": old.get("at") if same else at if old else None,
+                              **({"card": row["card"]} if row.get("card") else {})}
+            if not same:
+                events.append({"item": row["id"], "stage": STAGES[row["stage"]],
+                               "from": STAGES[old["stage"]] if old else None, "project": row["project"]})
+        store.write(REL, new)  # always: this is also what replaces a damaged file
+        for e in events:
+            store.emit("item.stage", **e)
