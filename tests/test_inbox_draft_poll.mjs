@@ -168,7 +168,7 @@ try {
     // Read counts before resolving A
     const countsBefore = await page.evaluate(() => {
       const ibCt = document.querySelector(".inbox .panel-h .ct")?.textContent?.trim() || "";
-      const sideHome = document.querySelector('#side .nav[data-group="inbox"] .cnt')?.textContent?.trim() || "";
+      const sideHome = document.querySelector('#side .nav[data-group="today"] .cnt')?.textContent?.trim() || "";
       const cardBadges = [...document.querySelectorAll(".card .cnt")].map(el => el.textContent.trim());
       const stripBadges = [...document.querySelectorAll("#dwStrip a .cnt")].map(el => el.textContent.trim());
       const grpHeader = document.querySelector(".grp-h span.fog")?.textContent?.trim() || "";
@@ -212,7 +212,7 @@ try {
     // Read counts after resolving A
     const countsAfter = await page.evaluate(() => {
       const ibCt = document.querySelector(".inbox .panel-h .ct")?.textContent?.trim() || "";
-      const sideHome = document.querySelector('#side .nav[data-group="inbox"] .cnt')?.textContent?.trim() || "";
+      const sideHome = document.querySelector('#side .nav[data-group="today"] .cnt')?.textContent?.trim() || "";
       const cardBadges = [...document.querySelectorAll(".card .cnt")].map(el => el.textContent.trim());
       const stripBadges = [...document.querySelectorAll("#dwStrip a .cnt")].map(el => el.textContent.trim());
       const grpHeader = document.querySelector(".grp-h span.fog")?.textContent?.trim() || "";

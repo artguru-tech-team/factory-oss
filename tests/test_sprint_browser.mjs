@@ -1,4 +1,4 @@
-// Playwright browser test for unit 3 "Projects > Sprint":
+// Playwright browser test for the sprint board (Pipeline > Flow > Sprint board):
 // - Column placement rules: Proto (waiting proto / 0-unit no-proto), Build (validated proto / no-proto with merged units),
 //   Review (open PR + CI badge), Ship (all units merged, open), Done (closed in last 7 days with all units merged)
 // - Excludes closed > 7d, dropped closed projects, and loop projects
@@ -6,9 +6,9 @@
 //   progress bar d/t units, due date (late/soon/due), unit-2 forecast pill (late / no forecast), waiting-on-you Inbox link
 // - Done-this-week and "Everything shipped" state (beta)
 // - Header counts, "How to read this page" banner, column header tooltips
-// - Product filter vs "all", routes #/acme/projects/sprint/board and #/acme/projects/sprint
-// - Priority sub-tab still renders PM priority table; fit & effort remain marked prototype placeholders
-// - Sprint tab & board sub-tab have no prototype mark in nav or Coverage
+// - Product filter vs "all", routes #/acme/pipeline/flow/sprint and the old #/acme/projects/sprint
+// - Priority still renders the PM priority table; the old effort dial stub redirects to the board
+// - Flow tab and the board pill have no prototype mark in nav or Coverage
 // - No horizontal page scroll at 390 px (5 columns scroll inside .sboard-w)
 // - Escape closes the project drawer opened from a card
 //
@@ -85,14 +85,14 @@ async function newPage(viewport) {
 
 const waitStable = page => page.waitForTimeout(250);
 
-// ---- 1. #/acme/projects/sprint redirects/canonicalises to #/acme/projects/sprint/board & renders all 5 columns ----
+// ---- 1. the old #/acme/projects/sprint redirects to #/acme/pipeline/flow/sprint & renders all 5 columns ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   await page.goto(url + "#/acme/projects/sprint", { waitUntil: "domcontentloaded" });
   await waitStable(page);
 
   const hash = await page.evaluate(() => location.hash);
-  check(hash === "#/acme/projects/sprint/board", `#/acme/projects/sprint canonicalised to ${hash}`);
+  check(hash === "#/acme/pipeline/flow/sprint", `#/acme/projects/sprint canonicalised to ${hash}`);
 
   const board = await page.evaluate(() => {
     const colCards = col => [...document.querySelectorAll(`[data-sprint-col="${col}"] [data-sprint-card]`)].map(el => el.dataset.sprintCard);
@@ -111,10 +111,9 @@ const waitStable = page => page.waitForTimeout(250);
         badges: [...el.querySelectorAll(".badge")].map(b => b.textContent.trim()),
       } : null;
     };
-    const sprintTabMark = document.querySelector('[data-gtab="sprint"] .mk')?.textContent || "";
-    const boardSubMark = document.querySelector('[data-gsub="board"] .mk')?.textContent || "";
+    const sprintTabMark = document.querySelector('[data-gtab="flow"] .mk')?.textContent || "";
+    const boardSubMark = document.querySelector('[data-gsub="sprint"] .mk')?.textContent || "";
     const fitSubMark = document.querySelector('[data-gsub="fit"] .mk')?.textContent.trim() || "";
-    const effortSubMark = document.querySelector('[data-gsub="effort"] .mk')?.textContent.trim() || "";
     return {
       cols: {
         Proto: colCards("Proto"),
@@ -130,7 +129,6 @@ const waitStable = page => page.waitForTimeout(250);
       sprintTabMark,
       boardSubMark,
       fitSubMark,
-      effortSubMark,
       cards: {
         protoWait: cardInfo("acme-proto-wait"),
         protoNone: cardInfo("acme-proto-none"),
@@ -160,8 +158,7 @@ const waitStable = page => page.waitForTimeout(250);
 
   check(board.sprintTabMark === "" && board.boardSubMark === "",
     `sprint tab (${board.sprintTabMark}) and board sub-tab (${board.boardSubMark}) have no prototype mark`);
-  check(board.fitSubMark === "" && board.effortSubMark === "Prototype",
-    `fit (${board.fitSubMark}) has no mark and effort (${board.effortSubMark}) keeps Prototype mark`);
+  check(board.fitSubMark === "", `fit (${board.fitSubMark}) has no mark`);
 
   check(board.cols.Proto.includes("acme-proto-wait") && board.cols.Proto.includes("acme-proto-none"),
     `Proto column has waiting-proto and 0-unit-no-proto projects: ${JSON.stringify(board.cols.Proto)}`);
@@ -190,7 +187,7 @@ const waitStable = page => page.waitForTimeout(250);
     `opening Parked (1) shows project name, reason and parked date: "${parkedRowText}"`);
   await page.click('#main [data-sprint-parked-row="acme-parked"] a.nm');
   await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
-  check((await page.evaluate(() => location.hash)) === "#/acme/projects/sprint/board/acme-parked",
+  check((await page.evaluate(() => location.hash)) === "#/acme/pipeline/flow/sprint/acme-parked",
     "parked project name link opens its drawer");
   const pd = await page.evaluate(() => ({pos: document.querySelector("#dwPos").textContent,
     strip: document.querySelectorAll('#dwStrip [aria-current="true"]').length,
@@ -198,7 +195,7 @@ const waitStable = page => page.waitForTimeout(250);
   check(pd.pos === "1 / 1" && pd.strip === 1, `parked drawer walks the parked list, not the board: ${JSON.stringify(pd)}`);
   check(pd.banner.includes("Parked") && pd.banner.includes("Waiting on Q1 translation budget."), `parked drawer says it is parked and why: ${pd.banner}`);
   await page.keyboard.press("ArrowRight");
-  check((await page.evaluate(() => location.hash)) === "#/acme/projects/sprint/board/acme-parked", "ArrowRight in a parked drawer stays put");
+  check((await page.evaluate(() => location.hash)) === "#/acme/pipeline/flow/sprint/acme-parked", "ArrowRight in a parked drawer stays put");
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector("#drawer").open, null, { timeout: 5000 });
   await waitStable(page);
@@ -229,7 +226,7 @@ const waitStable = page => page.waitForTimeout(250);
     `review card shows agent and #101 CI green badge: ${JSON.stringify(board.cards.review)}`);
   check(board.cards.review.hasBar && board.cards.review.text.includes("4/6 units"),
     `review card shows progress bar and 4/6 units`);
-  check(board.cards.review.hasWait && board.cards.review.waitHref === "#/acme/inbox/waiting",
+  check(board.cards.review.hasWait && board.cards.review.waitHref === "#/acme/today/waiting",
     `review card shows waiting on you Inbox link (${board.cards.review.waitHref})`);
   check(!board.cards.buildVal.badges.includes("Acme"),
     "single-product view omits product chip on cards");
@@ -237,16 +234,16 @@ const waitStable = page => page.waitForTimeout(250);
   // Opening project drawer from card name: the drawer has its own URL, survives a reload, Escape closes it
   await page.click('[data-sprint-card="acme-review"] a.nm');
   await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
-  check((await page.evaluate(() => location.hash)) === "#/acme/projects/sprint/board/acme-review",
-    "card opens its drawer at #/acme/projects/sprint/board/acme-review");
+  check((await page.evaluate(() => location.hash)) === "#/acme/pipeline/flow/sprint/acme-review",
+    "card opens its drawer at #/acme/pipeline/flow/sprint/acme-review");
   const stripOrder = await page.evaluate(() => [...document.querySelectorAll("#dwStrip a")].map(a => a.getAttribute("href").split("/").pop()));
   const boardOrder = await page.evaluate(() => [...document.querySelectorAll("[data-sprint-card]")].map(e => e.dataset.sprintCard));
   check(JSON.stringify(stripOrder) === JSON.stringify(boardOrder), `drawer strip follows the board's column order: ${JSON.stringify(stripOrder)} vs ${JSON.stringify(boardOrder)}`);
   const dwTitle = await page.locator("#drawer .pp-title").textContent();
   check(dwTitle.trim() === "Catalog search", `card name opens project drawer (${dwTitle})`);
   await page.keyboard.press("ArrowRight");
-  await page.waitForFunction(() => location.hash.endsWith("/board/acme-ship"), null, { timeout: 5000 }).catch(() => {});
-  check((await page.evaluate(() => location.hash)) === "#/acme/projects/sprint/board/acme-ship", "ArrowRight walks to the next card in board order");
+  await page.waitForFunction(() => location.hash.endsWith("/sprint/acme-ship"), null, { timeout: 5000 }).catch(() => {});
+  check((await page.evaluate(() => location.hash)) === "#/acme/pipeline/flow/sprint/acme-ship", "ArrowRight walks to the next card in board order");
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
   check((await page.locator("#drawer .pp-title").textContent()).trim() === "Public office", "the drawer survives a reload");
@@ -254,13 +251,13 @@ const waitStable = page => page.waitForTimeout(250);
   page.once("dialog", d => d.accept());
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector("#drawer").open, null, { timeout: 5000 });
-  check((await page.evaluate(() => location.hash)) === "#/acme/projects/sprint/board",
-    "Escape closes drawer and keeps #/acme/projects/sprint/board");
+  check((await page.evaluate(() => location.hash)) === "#/acme/pipeline/flow/sprint",
+    "Escape closes drawer and keeps #/acme/pipeline/flow/sprint");
   check((await page.evaluate(() => dirty)) === false, "closing the drawer clears an unsaved answer");
 
   // Clicking "waiting on you: open in Inbox" navigates to Inbox with item open
   await page.click('[data-sprint-card="acme-review"] [data-sprint-inbox]');
-  await page.waitForFunction(() => location.hash === "#/acme/inbox/waiting", null, { timeout: 5000 });
+  await page.waitForFunction(() => location.hash === "#/acme/today/waiting", null, { timeout: 5000 });
   await waitStable(page);
   const openInInbox = await page.evaluate(() => document.querySelectorAll("#main .ib.open").length);
   check(openInInbox === 1, `waiting on you link opens Inbox with item expanded (open=${openInInbox})`);
@@ -289,7 +286,7 @@ const waitStable = page => page.waitForTimeout(250);
     "beta with 0 parked projects hides the Parked panel");
 
   // A board link to a project that is not on this board drops back to the board
-  for (const h of ["#/beta/projects/sprint/board/acme-review", "#/acme/projects/sprint/board/acme-loop"]) {
+  for (const h of ["#/beta/pipeline/flow/sprint/acme-review", "#/acme/pipeline/flow/sprint/acme-loop"]) {
     await page.goto(url + h, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     const st = await page.evaluate(() => ({ hash: location.hash, open: document.querySelector("#drawer").open }));
@@ -328,7 +325,7 @@ const waitStable = page => page.waitForTimeout(250);
   await page.close();
 }
 
-// ---- 3. Priority sub-tab, Fit/Effort placeholders, Coverage ----
+// ---- 3. Priority, the removed effort stub, Coverage ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   await page.goto(url + "#/acme/projects/sprint/priority", { waitUntil: "domcontentloaded" });
@@ -337,17 +334,8 @@ const waitStable = page => page.waitForTimeout(250);
   check(prioText.includes("Catalog search") && !prioText.includes("No numbers on this page"),
     "sprint/priority still renders the PM priority table");
 
-  for (const [sub, title] of [["effort", "Effort dial"]]) {
-    await page.goto(url + `#/acme/projects/sprint/${sub}`, { waitUntil: "domcontentloaded" });
-    await waitStable(page);
-    const stub = await page.evaluate(() => ({
-      hasStub: Boolean(document.querySelector("#main .stub-card")),
-      mk: document.querySelector("#main .stub-card .mk")?.textContent.trim() || "",
-      h2: document.querySelector("#main .stub-card h2")?.textContent.trim() || "",
-    }));
-    check(stub.hasStub && stub.mk === "Prototype" && stub.h2.includes(title),
-      `sprint/${sub} stays Prototype placeholder (${JSON.stringify(stub)})`);
-  }
+  await page.goto(url + "#/acme/projects/sprint/effort", { waitUntil: "domcontentloaded" });
+  await page.waitForFunction(() => location.hash === "#/acme/pipeline/flow/sprint", null, { timeout: 5000 });
 
   await page.goto(url + "#/all/settings/coverage", { waitUntil: "domcontentloaded" });
   await waitStable(page);
@@ -355,17 +343,14 @@ const waitStable = page => page.waitForTimeout(250);
     const trs = [...document.querySelectorAll("#main .tbl tbody tr")];
     return trs.map(tr => tr.textContent.replace(/\s+/g, " ").trim());
   });
-  const boardRow = covRows.find(r => r.includes("#/<product>/projects/sprint/board"));
-  const fitRow = covRows.find(r => r.includes("#/<product>/projects/sprint/fit"));
-  const effortRow = covRows.find(r => r.includes("#/<product>/projects/sprint/effort"));
+  const boardRow = covRows.find(r => r.includes("#/<product>/pipeline/flow/sprint"));
+  const fitRow = covRows.find(r => r.includes("#/<product>/pipeline/flow/fit"));
   check(boardRow && boardRow.includes("built") && !boardRow.includes("Prototype"),
-    `Coverage marks projects/sprint/board as built (${boardRow})`);
+    `Coverage marks the sprint board as built (${boardRow})`);
   check(fitRow && fitRow.includes("built") && !fitRow.includes("Prototype"),
-    `Coverage marks projects/sprint/fit as built (${fitRow})`);
-  check(effortRow && effortRow.includes("Prototype"),
-    `Coverage marks projects/sprint/effort as Prototype (${effortRow})`);
+    `Coverage marks the fit check as built (${fitRow})`);
 
-  check(errors.length === 0, `priority/fit/effort/coverage: ${errors.join("; ")}`);
+  check(errors.length === 0, `priority/fit/coverage: ${errors.join("; ")}`);
   await page.close();
 }
 

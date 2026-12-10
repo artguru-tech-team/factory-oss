@@ -583,7 +583,7 @@ try {
   // item 13: each tile explains itself and the inbox tile links to the inbox
   const xs = await t6.locator(".pm-stat .x").allInnerTexts();
   expect(xs.length === 5 && xs[0] === "From the first customer ask to 30 days after launch." && xs[2] === "Checked at day 1, 7 and 30 after shipping.", `tile lines: ${xs}`);
-  expect((await t6.locator("a.pm-stat").getAttribute("href")).endsWith("#/acme/inbox/waiting"), "the inbox tile links to the inbox");
+  expect((await t6.locator("a.pm-stat").getAttribute("href")).endsWith("#/acme/today/waiting"), "the inbox tile links to the inbox");
   expect((await t6.locator(".pm-src").first().innerText()).includes("unreleased shop"), "sources list the failing read");
   expect((await t6.locator(".pm-sw:not(:disabled)").count()) === 7 && (await t6.locator(".pm-lock").count()) === 4, "7 rules on or off, 4 that always ask");
 
@@ -696,7 +696,7 @@ try {
   expect((await t6.locator(".pm-gate").nth(0).locator("b").count()) === 0 && (await t6.locator(".pm-gate").nth(1).locator("b").count()) === 0, "a recommendation with no break has nothing bold");
   expect((await gateBtns(0)) === "Done, I topped up,Not now,See signals" && (await gateBtns(1)) === "Open the email,Not now,See launch", `money and email gate buttons: ${await gateBtns(0)} | ${await gateBtns(1)}`);
   await t6.locator(".pm-gate").nth(1).locator("button", { hasText: "Open the email" }).click();
-  await t6.waitForSelector('[data-gtab="comms"][aria-selected="true"]');
+  await t6.waitForSelector('[data-gsub="comms"][aria-current="true"]');
   await t6.unroute("**/api/pm*");
   await t6.goto(pmUrl);
   await t6.waitForSelector(".pm-memo");
@@ -847,10 +847,10 @@ try {
   const chatCopyBtn = richBubble.locator("[data-pm-talk-copy]");
   await chatCopyBtn.click();
   await t6.waitForFunction(() => [...document.querySelectorAll("[data-pm-talk-copy]")].some(b => b.textContent === "copied"));
-  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox a1633 link route");
-  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox d1 link route");
-  expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/projects/cards/kyc-lock"), "project link route");
-  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/ship/prs/list"), "known PR link route");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/today/waiting"), "inbox a1633 link route");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/today/waiting"), "inbox d1 link route");
+  expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/pipeline/projects/cards/kyc-lock"), "project link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/pipeline/flow/open-prs"), "known PR link route");
   expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/pipeline/flow/open-prs"), "unknown PR link route");
   // clicking project link opens the project drawer, and back returns to PM
   await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').click();

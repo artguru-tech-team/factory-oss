@@ -100,13 +100,14 @@ try {
   const authUrl = url;
   await pageInit.goto(authUrl, { waitUntil: "networkidle" });
 
-  // Navigate to Ship > Comms tab
-  await pageInit.click('#side button[data-group="ship"]');
-  await pageInit.waitForSelector('button[data-gtab="comms"]');
+  // Navigate to Pipeline > Launch & grow > Comms
+  await pageInit.click('#side button[data-group="pipeline"]');
+  await pageInit.click('button[data-gtab="launch"]');
+  await pageInit.waitForSelector('button[data-gsub="comms"]');
 
   // Trigger loading state by switching to comms tab
   console.log("Checking loading skeleton...");
-  await pageInit.click('button[data-gtab="comms"]');
+  await pageInit.click('button[data-gsub="comms"]');
   const skeletonVisible = await pageInit.locator(".rc-skeleton-shimmer").first().waitFor({ state: "visible", timeout: 1500 }).then(() => true, () => false);
   assert(skeletonVisible, "Loading skeleton is visible during delayed /api/comms fetch");
 
@@ -187,9 +188,9 @@ try {
   console.log("Checking Friday card at 2026-11-14T12:00Z...");
   const { page: pageSat } = await newPage({ width: 1280, height: 800 }, "2026-11-14T12:00:00Z");
   await pageSat.goto(authUrl, { waitUntil: "networkidle" });
-  await pageSat.click('#side button[data-group="ship"]');
-  await pageSat.waitForSelector('button[data-gtab="comms"]');
-  await pageSat.click('button[data-gtab="comms"]');
+  await pageSat.click('#side button[data-group="pipeline"]');
+  await pageSat.click('button[data-gtab="launch"]');
+  await pageSat.click('button[data-gsub="comms"]');
   await pageSat.waitForSelector(".rc-product-tab");
   const satFriCard = await pageSat.locator(".rc-timeline-item.next-friday").textContent();
   assert(!satFriCard.includes("nothing user-facing shipped"), "At 2026-11-14T12:00Z, the Friday card never says 'nothing user-facing shipped'");
@@ -530,15 +531,15 @@ try {
   // Test Suite 9: Outside Button Styles Integrity
   // ----------------------------------------------------
   console.log("\n=== Test Suite 9: Outside Button Styles Integrity ===");
-  // Verify that an outside button, like #officeBtn or [data-gtab="intake"], hasn't been corrupted by .rc styles
-  const outsideBtn = pageInit.locator('button[data-gtab="intake"]');
+  // Verify that an outside button, like #officeBtn or [data-gtab="policies"], hasn't been corrupted by .rc styles
+  const outsideBtn = pageInit.locator('button[data-gtab="policies"]');
   const outsideBg = await outsideBtn.evaluate(el => window.getComputedStyle(el).backgroundColor);
   const outsideColor = await outsideBtn.evaluate(el => window.getComputedStyle(el).color);
   assert(outsideBg !== undefined && outsideColor !== undefined, `Outside button styles remain accessible (bg: ${outsideBg}, color: ${outsideColor})`);
 
   // Check that .rc-btn-primary is scoped to .rc and not leaked to global buttons
   const isGlobalBtnModified = await pageInit.evaluate(() => {
-    const btn = document.querySelector('button[data-gtab="intake"]');
+    const btn = document.querySelector('button[data-gtab="policies"]');
     return btn.classList.contains("rc-btn-primary");
   });
   assert(!isGlobalBtnModified, "Global button does not have .rc styles applied");
@@ -549,7 +550,7 @@ try {
   console.log("\n=== Test Suite 10: Mobile 390px Viewport Responsiveness ===");
   const { page: pageMobile } = await newPage({ width: 390, height: 844 });
   await pageMobile.goto(authUrl + "#/all/ship/release", { waitUntil: "networkidle" });
-  await pageMobile.click('button[data-gtab="comms"]');
+  await pageMobile.click('button[data-gsub="comms"]');
   await pageMobile.waitForSelector(".rc", { state: "visible" });
 
   const screens = ["home", "changelog", "email", "video", "approval", "rules"];
