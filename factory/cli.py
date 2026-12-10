@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -315,7 +315,7 @@ def pm_propose_roadmap(a):
     except ValueError as e:
         raise FactoryError(f"{a.file} is not valid JSON: {e}")
     r = pm.propose_roadmap(a.product, rows, a.sources or "")
-    return r, f"ok: {a.product} draft of {len(r['rows'])} rows, see Product manager > Roadmaps"
+    return r, f"ok: {a.product} draft of {len(r['rows'])} rows, see {screens.name('projects/board/drafts')}"
 
 
 def pm_roadmaps(a):

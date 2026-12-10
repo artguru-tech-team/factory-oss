@@ -70,6 +70,13 @@ class RoutingTest(Base):
         self.assertEqual(ask.route("page", "all/inbox/waiting")["rule"], "t-factory")
         self.assertEqual(ask.route("", "")["rule"], "t-factory")
 
+    def test_a_page_keeps_its_view_as_id_and_reads_as_the_screen_it_is_now(self):
+        self.assertEqual(ask.route("page", "all/inbox/waiting")["ctx"]["label"], "Today > Waiting on me")
+        rec = ask.send("what needs me?", "page", "all/inbox/waiting")
+        self.assertIn("It is about page all/inbox/waiting, the screen Today > Waiting on me. ",
+                      relay.load_outbox()[0]["text"])
+        self.assertEqual([x["id"] for x in ask.conversation("page", "all/inbox/waiting")["items"]], [rec["id"]])
+
     def test_an_autopilot_session_is_the_projects_thread(self):
         store.save_autopilot({"paused": False, "projects": {"widgets": {
             "thread": "t-item", "goal": "g", "every_hours": 3, "max_per_day": 3, "enabled": True}}})

@@ -133,8 +133,16 @@ async function runView(name, viewport, { asked, other }) {
   await page.goto(`${info.url}#/all/inbox/waiting`);
   await page.waitForSelector(".ib");
 
+  // a record as stored before the menu moved: the id is the view, so the same screen still shows it
+  const before5 = `asked before the menu moved (${name})`;
+  fs.appendFileSync(file("asks.jsonl"), JSON.stringify({ id: `qold${name}`, mode: "ask", to: "Factory PM", thread: "free2",
+    ctx: { kind: "page", id: "all/inbox/waiting", label: "inbox > waiting", product: null },
+    text: before5, at: new Date().toISOString(), msg: null, reply: "answered then", repliedAt: new Date().toISOString(), fellBack: null }) + "\n");
+
   await page.keyboard.press("/");
   await loaded();
+  await thread.locator(`text=${before5}`).waitFor({ timeout: 5000 }).catch(() => {});
+  check("a conversation stored under the old page id still shows", (await thread.innerText()).includes(before5), await thread.innerText());
   check("/ opens with the page chip", (await chip.innerText()).includes("Today > Waiting on me"), await chip.innerText());
   await page.keyboard.type("a/b");
   check("/ in the panel's textarea stays a character", await box.inputValue() === "a/b");

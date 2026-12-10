@@ -629,6 +629,40 @@ const redirects = [
   await page.close();
 }
 
+// ---- 11. phone: no history entry for the current tab, the selected pill stays in view, the header fits ----
+for (const width of [320, 360, 390]) {
+  const { page, errors } = await newPage({ width, height: 844 });
+  await page.goto(url + "#/acme/pipeline/flow/items", { waitUntil: "domcontentloaded" });
+  await waitStable(page);
+  const length = await page.evaluate(() => history.length);
+  for (const sel of ['#bottombar [data-group="pipeline"]', '#main [data-gtab="flow"]']) {
+    await page.click(sel);
+    await waitStable(page);
+    const now = await page.evaluate(() => history.length);
+    check(now === length, `${width}: ${sel} on its own screen adds ${now - length} history entries`);
+  }
+  const pillSeen = () => page.evaluate(() => {
+    const row = document.querySelector("#main .secrow").getBoundingClientRect();
+    const on = document.querySelector('#main .secrow [aria-current="true"]').getBoundingClientRect();
+    return on.left >= row.left - 1 && on.right <= row.right + 1;
+  });
+  for (const hash of ["#/acme/ship/prs/list", "#/acme/pipeline/flow/fit", "#/acme/pipeline/flow/items"]) {
+    await page.goto(url + hash, { waitUntil: "domcontentloaded" });
+    await waitStable(page);
+    check(await pillSeen(), `${width}: ${hash}: the selected pill is off screen`);
+    await page.evaluate(() => render());
+    check(await pillSeen(), `${width}: ${hash}: the selected pill is off screen after a re-render`);
+  }
+  // with "Got it" pressed the header also holds the restore link
+  await page.click("[data-how-off]");
+  await waitStable(page);
+  check(await page.locator("#howRestoreBtn").isVisible(), `${width}: no restore link after Got it`);
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  check(over <= 0, `${width}: the header scrolls sideways by ${over}px after Got it`);
+  check(errors.length === 0, `phone ${width}: ${errors.join("; ")}`);
+  await page.close();
+}
+
 await browser.close();
 cleanup();
 console.log(`nav browser test: ${checks - problems.length}/${checks} checks passed`);

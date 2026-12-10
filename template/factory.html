@@ -60,7 +60,7 @@ button[data-tip],a[data-tip],label[data-tip],input[data-tip],select[data-tip],su
 .topbar h1{font-size:14px;white-space:nowrap;flex:none}
 .topbar .sub{font-size:12px;color:var(--fog);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
-@media(max-width:480px){.how-restore{font-size:11px}.topbar-in{gap:6px;padding:0 12px}}
+@media(max-width:480px){.how-restore{font-size:0;padding:6px}.how-restore::after{content:"?";font-size:13px}.topbar-in{gap:6px;padding:0 12px}}
 .ptabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:0 16px 10px}
 .ptab{height:28px;padding:0 10px;border-radius:9999px;background:var(--wash);color:var(--mist);font-size:12px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
 .ptab[aria-current=page]{background:var(--paper);color:var(--void);font-weight:510}
@@ -7047,7 +7047,7 @@ function viewControl(){
         </div>
       </div>
       <div class="ctrl-banner-acts">
-        <a class="btn sm" href="#/all/settings/policies/levels">Action levels</a>
+        <a class="btn sm" href="${hrefOf("all","settings","policies","levels")}">Action levels</a>
       </div>
     </div>`;
   }
@@ -7385,7 +7385,7 @@ function viewAutopilotTab(prod){
   </div>`;
   const empty=`<div class="box empty" style="text-align:center;padding:48px 16px">
       <h2 style="justify-content:center;margin-bottom:8px">No projects on autopilot${hidden?" here":""}</h2>
-      <p class="fog" style="font-size:13px">${hidden?`${hidden} project${hidden>1?"s are":" is"} on autopilot in other products. <a href="#/all/agents/autopilot">Show all</a>`:"Add a project to send scheduled progress nudges to its active T3 session."}</p>
+      <p class="fog" style="font-size:13px">${hidden?`${hidden} project${hidden>1?"s are":" is"} on autopilot in other products. <a href="${hrefOf("all","agents","autopilot")}">Show all</a>`:"Add a project to send scheduled progress nudges to its active T3 session."}</p>
       <button class="btn primary" type="button" style="margin-top:16px" data-ap-add>+ Add project</button>
     </div>`;
   const table=`<div class="box" style="padding:0;overflow:hidden"><table class="tbl wakeup"><thead><tr>
@@ -10967,7 +10967,7 @@ function viewPm(){
       <p class="fog" style="font-size:13px;margin:6px 0 0">It is set in one place, Settings &gt; Policies &gt; Action levels: a level per action, product and project overrides, the locked actions and the PM caps.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <a class="btn primary sm" href="${lvHref}">Open Action levels</a>
-        <a class="btn sm" href="${hrefOf(route.product,"agents","pm","run")}">Back to Runs and chat</a>
+        <a class="btn sm" href="${hrefOf(route.product,"agents","pm","run")}">Back to PM</a>
       </div></div>`;
   }
   const d=DATA.pm||{};
@@ -11397,7 +11397,7 @@ const routeOfView=(...v)=>ROUTES[viewOf(v.filter(Boolean).join("/"))];
 const navLabel=(...v)=>routeOfView(...v).name;
 const prodOK=p=>p==="all"||Object.prototype.hasOwnProperty.call(DATA.products,p);
 /* a place in the menu, and the link to a screen named by its view: call sites say what they open, not where it sits */
-const navHref=(p,g,t,s)=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
+const navHref=(p,g,t,s=pillsOf(tabDef(g,t))[0][0])=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
 const hrefOf=(p,...v)=>{const at=routeOfView(...v);return navHref(p,at.g,at.t,at.s)};
 const cardHref=(p,id)=>`${hrefOf(p,"projects","cards")}/${id}`;
 const sprintHref=(p,id)=>`${hrefOf(p,"projects","sprint","board")}/${id}`;
@@ -11421,10 +11421,6 @@ function navSyncState(r){
   else if(key==="agents/supervisor")autoTab="supervisor";
   if(navView(r)!=="pm"||pmTab!=="brief")pmTalkBig=false;
   return r;
-}
-/* the mark of the tab, or of the sub-tab inside it; "" = built */
-function navMark(r){
-  return routeOfView(r.group,r.tab,r.sec).mark;
 }
 /* the renderer of a view; "" = none (marked or new page) */
 function navView(r){
@@ -12019,8 +12015,7 @@ const STUB_WHAT={
  "usage/metrics":"Factory metrics over time: time to green, merge rate, cost per merged pull request, interventions.",
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
- "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
- "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it."};
+ "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access."};
 const STUB_INFO={
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
  "usage/metrics":{terms:["metrics","factory metrics"],protoTerms:["factory metrics","metrics"],why:"Know whether the factory is getting faster or just busier."},
@@ -12059,10 +12054,10 @@ function stubProto(key,baseKey,matchedProj){
   return null;
 }
 function viewPlaceholder(r){
-  const spot=ROUTES[[r.group,r.tab,r.sec].filter(Boolean).join("/")];
+  const spot=routeOfView(r.group,r.tab,r.sec);
   const baseKey=r.group+"/"+r.tab,key=baseKey+(r.sec?"/"+r.sec:"");
   const what=STUB_WHAT[key]||STUB_WHAT[baseKey]||"Not built yet.";
-  const mark=navMark(r),info=STUB_INFO[key]||STUB_INFO[baseKey]||{};
+  const mark=spot.mark,info=STUB_INFO[key]||STUB_INFO[baseKey]||{};
   const mp=stubProject(key,baseKey),mpr=stubProto(key,baseKey,mp);
   const pHref=mp?cardHref(mp.product,mp.id):"";
   const latestV=mpr?protoLatest(mpr):null;
@@ -12078,7 +12073,7 @@ function viewPlaceholder(r){
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
      ${mp?`<a class="btn sm" href="${esc(pHref)}">Open project</a>`:""}
      ${protoUrl?`<a class="btn sm" href="${esc(protoUrl)}" target="_blank" rel="noopener">See the prototype</a>`:""}
-     <a class="btn sm" href="#/${esc(r.product)}/settings/coverage">See it on Coverage</a>
+     <a class="btn sm" href="${esc(hrefOf(r.product,"settings","coverage"))}">Open Where did it go?</a>
    </div>
    <p class="cov-note">No numbers on this page until they are real.</p></div>`;
 }
@@ -12322,7 +12317,7 @@ function viewJobs(){
   if(svLoading)return digestRow+svSkeleton();
   const sv=DATA.supervisor||{};
   if(sv.error)return digestRow+`<div class="banner stop" role="status" style="margin:16px 0"><div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read the supervisor</div><p class="fog" style="font-size:13px;margin:0">Fix or restore <span class="mono">supervisor.json</span> in the factory home. <span class="mono">${esc(sv.error)}</span></p></div>`;
-  if(!sv.lastRun)return digestRow+`<div class="banner warn" role="status" style="margin:16px 0">The supervisor has not run yet, so no job heartbeat is recorded. Install the cron line from <span class="mono">deploy/crontab.txt</span>, then check <a href="#/${route.product}/agents/supervisor" style="text-decoration:underline;text-underline-offset:3px">Agents > Team > Supervisor</a>.</div>`;
+  if(!sv.lastRun)return digestRow+`<div class="banner warn" role="status" style="margin:16px 0">The supervisor has not run yet, so no job heartbeat is recorded. Install the cron line from <span class="mono">deploy/crontab.txt</span>, then check <a href="${hrefOf(route.product,"agents","supervisor")}" style="text-decoration:underline;text-underline-offset:3px">Agents > Team > Supervisor</a>.</div>`;
   const body=svJobsTables(sv);
   return digestRow+(body||`<div class="box" style="margin-top:16px"><p class="fog" style="font-size:13px;margin:0">No job snapshot yet: it appears after the next supervisor run.</p></div>`);
 }
@@ -12387,7 +12382,7 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
     const stBadge=`<span class="badge" style="${evCss}" ${Tf(evTip0+(a.msg?" "+a.msg:""))}>${ev}</span>`;
     const when=a.at?`<span class="mono fog" ${Tf("UTC timestamp when the alert webhook arrived.")}>${esc(svWhen(a.at))} (${ago(a.at)} ago)</span>`:"—";
     const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:a.status==null&&a.msg?String(a.msg).slice(0,60):"—"))}</span>`;
-    const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="${hrefOf("all","inbox","waiting")}" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Today > Waiting on me.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="#/all/inbox/history" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Today > Decisions.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
+    const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="${hrefOf("all","inbox","waiting")}" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Today > Waiting on me.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="${hrefOf("all","inbox","history")}" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Today > Decisions.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
     return `<tr><td>${when}</td><td>${mName}</td><td>${stBadge}</td><td>${itemCell}</td></tr>`;
   }).join("")}</tbody></table></div>`:`<div class="box"><p class="fog" style="font-size:13px;margin:0">No alerts yet.</p></div>`;
   return top+`<h2>Inbox alerts ${measuredLbl("uptime.jsonl webhook log")}</h2><p class="fog" style="font-size:13px;margin:4px 0 10px" ${Tf("Threshold from config uptime.dispatch_after (default 10 min).")}>An agent is dispatched when a down item stays unanswered for ${esc(dispMin)} min</p>`+alertsBody;
@@ -12542,7 +12537,7 @@ function render(){
   const scoped=PRODUCT_VIEWS.has(route.group)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab+"/"+route.sec);
   $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${navHref(k,ng,nt,ns)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
   $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:""}</button>`).join("");
-  const td=tabDef(ng,nt),here=ROUTES[[route.group,route.tab,route.sec].filter(Boolean).join("/")];
+  const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
   $("#title").textContent=G.label;
   $("#subtitle").textContent=td[1]+(here.label?` · ${here.label}`:"");
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}</button>`).join("")}</div></div>`;
@@ -12585,6 +12580,9 @@ function render(){
     :effProd==="all"?viewAll():viewHome(effProd);
   const tmBack=route.view==="team"?tmPlace($("#main")):null;
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
+  // on a phone the pill row scrolls and every render starts it at 0: centre the selected pill (scrollIntoView would move the page too)
+  const row=$("#main").querySelector?.(".secrow"),on=row?.querySelector('[aria-current="true"]');
+  if(on?.getBoundingClientRect)row.scrollLeft=on.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-on.offsetWidth)/2;
   tmBack?.();
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(route.view==="org")ogAfterRender();
@@ -12957,7 +12955,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
   const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
   const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
-  // a tab or group opens its first pill; the URL gains the pill on render
+  // a tab or group opens its first pill
   const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const g=grp.dataset.group;location.hash=navHref(g==="today"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,g,GROUPS[g].tabs[0][0]);return}
   const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],gt.dataset.gtab);return}
   const gs=e.target.closest("[data-gsub]");if(gs){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],route.nav[1],gs.dataset.gsub);return}

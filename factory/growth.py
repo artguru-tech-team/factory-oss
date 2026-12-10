@@ -19,7 +19,7 @@ import unicodedata
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import config, store
+from . import config, screens, store
 from .store import FactoryError
 
 GROWTH_REL = "growth.json"
@@ -800,7 +800,7 @@ def memo(now=None):
     fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
     step_texts = [store.strip_links(_step(d)) for d in dec[:4 - bool(bad)]]
     title = (step_texts[0].split(":")[0] if step_texts else fix)[:80]
-    steps = ["Open Factory > Growth > Today (1 min)"] + [s[:200] for s in step_texts] + ([fix] if bad else [])
+    steps = [f"Open {screens.name('agents/growth/today')} (1 min)"] + [s[:200] for s in step_texts] + ([fix] if bad else [])
     item = store.add_ask_item(anchor, "action", title, "Growth agent memo",
                               "\n".join(f"{n}. {t}" for n, t in enumerate(steps, 1)), [["done", "Done"], ["blocked", "Blocked"]],
                               None, f"{len(dec)} decision(s) waiting, {len(bad)} source(s) failed.", MEMO_SENDER, None)
