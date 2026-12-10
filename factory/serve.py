@@ -8,6 +8,8 @@ GET  /api/uploads/<id> one attached video or image, in byte ranges
 POST /api/answers      {"<item id>": {"choice": "a", "note": "...", "files": [{"id"}]}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
                        a "Do it" until the owner answers its Today item (owner)
+GET  /api/flow         one row per item across the seven stages, from stored data (flow.data; owner)
+GET  /api/flow/item    one row (?id): its next-action button, stage history and questions asked about it (owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
@@ -31,7 +33,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -155,17 +157,20 @@ def save_held(item, patch, who):
     v = patch[item["id"]]
     if len(patch) != 1 or not isinstance(v, dict) or v.get("choice") not in ("approve", "reject"):
         return 400, {"error": f"{item['id']}: answer it on its own, with approve or reject"}
-    if v.get("files"):  # only the stored request is sent: refuse rather than drop them
-        return 400, {"error": f"{item['id']}: a held request takes no files"}
+    try:
+        files = uploads.media(v.get("files"))
+    except uploads.UploadError as e:
+        return 400, {"error": f"{item['id']}: {e}"}
     note = v.get("note") or ""
     if not isinstance(note, str) or len(note) > MAX_NOTE:
         return 400, {"error": f"{item['id']}: note must be text under {MAX_NOTE} characters"}
     try:
-        rec, warning = ask.decide(item, v["choice"], note)
+        rec, warning = ask.decide(item, v["choice"], note, files)
     except ask.AlreadyDecided:
         return 409, {"error": "already handled", "id": item["id"]}
     except store.FactoryError as e:  # the item stays open and its row shows why
         return 400, {"error": str(e).rstrip(".")}
+    uploads.attach(files, "project", item.get("project"))
     if v["choice"] != "approve":
         return 200, open_answers()
     relay.trigger_delivery_async()
@@ -756,8 +761,9 @@ def save_autopilot(patch):
                 entry["proposal"] = None
                 entry["goal_source"] = "proposal"
             elif goal is not None:
+                if goal.strip() != (entry.get("goal") or "").strip():  # the page sends the goal with every save
+                    entry["goal_source"] = "page"
                 entry["goal"] = goal.strip()
-                entry["goal_source"] = "page"
                 entry["goal_status"] = "set"
                 entry["proposal"] = None
             if every is not None:
@@ -2670,9 +2676,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
-        if p in ("/api/ask", "/api/ask/route"):
-            if why := team.refusal(self.who, "/api/ask"):  # the questions and answers are the owner's, reads too
+        if p in ("/api/ask", "/api/ask/route", "/api/flow", "/api/flow/item"):
+            # the questions and answers, and every item with who it waits on, are the owner's, reads too
+            if why := team.refusal(self.who, "/api/ask"):
                 return self._json(403, {"error": why, "refused": "role"})
+            if p == "/api/flow":
+                return self._json(200, flow.data())
+            if p == "/api/flow/item":
+                ref = parse_qs(urlparse(self.path).query).get("id", [""])[0]
+                got = flow.item(ref)
+                return self._json(200, got) if got else self._json(404, {"error": f"no item {ref!r} in the flow"})
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())

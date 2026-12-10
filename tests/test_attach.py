@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import cli, pm, relay, roadmap, serve, store, team, uploads
+from factory import ask, build, cli, pm, relay, roadmap, serve, store, team, uploads
 from tests.test_protos import add_products
 from tests.test_supervisor import make_fake_t3_db
 
@@ -65,14 +65,24 @@ class AttachTest(unittest.TestCase):
         self.assertEqual([f["path"] for f in item["answer"]["files"]], [uploads.file_path(a)])
         self.assertIn(f"{uploads.file_path(a)} (demo.mp4), for question {iid}", text)  # agents read the text
 
-    def test_a_held_request_refuses_files_rather_than_dropping_them(self):
+    def test_an_approved_held_request_sends_the_files(self):
+        rec = {"id": "q1", "text": "tidy the table", "ctx": None, "mode": "do", "thread": "t-1", "to": "agent",
+               "scope": ["shop", self.pid], "fellBack": None}
         with store.lock():
-            iid = store.insert_ask_item(self.pid, "action", "Do it: x", "short", "context",
-                                        [["approve", "Approve"], ["reject", "Reject"]], None, "", "ask", None,
-                                        extra={"ask_id": "q1", "ask_to": ["t-1", "agent"]})["id"]
-        code, body = serve.save_answers({iid: {"choice": "approve", "files": [{"id": self.upload()}]}}, team.OWNER)
-        self.assertEqual((code, body["error"]), (400, f"{iid}: a held request takes no files"))
-        self.assertIn(iid, [x["id"] for x in store.inbox()["items"]])
+            item = store.insert_ask_item(self.pid, "action", "Do it: x", "short", "context",
+                                         [["approve", "Approve"], ["reject", "Reject"]], None, "", "ask", None,
+                                         extra={"ask_id": "q1", "ask_to": ["t-1", "agent"]})
+            store.append_line(ask.ASKS_REL, {**rec, "item": item["id"]})
+        self.assertFalse(build.lever(item)["no_agent"])
+        a = self.upload()
+        with mock.patch.object(pm, "_resolve_control_thread"), mock.patch.object(pm, "owner_warning", return_value=None), \
+                mock.patch.object(relay, "is_thread_live", return_value=True):
+            code, answers = serve.save_answers({item["id"]: {"choice": "approve", "files": [{"id": a}]}}, team.OWNER)
+        self.assertEqual(code, 200, answers)
+        [entry] = relay.load_outbox()
+        self.assertIn(uploads.file_path(a), entry["text"])
+        self.assertEqual(store.read("answers.json", {})[item["id"]]["files"][0]["id"], a)
+        self.assertEqual(uploads.meta(a)["used"]["id"], self.pid)
 
     def test_an_answer_without_files_is_as_before(self):
         iid = self.ask()

@@ -21,9 +21,9 @@ def load():
     return cfg
 
 
-def get(key, default=None):
-    """Get a config value by dotted key, returning default if unset."""
-    cur = load()
+def get(key, default=None, cfg=None):
+    """Get a config value by dotted key, returning default if unset. cfg: an already loaded config."""
+    cur = load() if cfg is None else cfg
     for part in key.split("."):
         if not isinstance(cur, dict) or part not in cur:
             return default

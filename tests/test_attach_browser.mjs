@@ -78,7 +78,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   // ---------- a held request ----------
   const doIt = read("inbox.json").items.find(x => x.title === "Do it: tidy the table").id;
   await p.click(`#main [data-lever="${doIt}"]`);
-  ok(await p.locator(`#main form[data-form="${doIt}"] textarea`).count() === 1 && await p.locator(`#main form[data-form="${doIt}"] .vb`).count() === 0, "a held request offers a note and no attach box");
+  ok(await p.locator(`#main form[data-form="${doIt}"] textarea`).count() === 1 && await p.locator(`#main form[data-form="${doIt}"] .vb`).count() === 1, "a held request offers a note and the attach box");
 
   // ---------- an ask only code reads ----------
   const gate = read("inbox.json").items.find(x => x.from === "levels" && x.title === "Allow the next step?").id;

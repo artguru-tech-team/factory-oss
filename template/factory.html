@@ -2683,6 +2683,32 @@ dialog.ask-p::backdrop{background:transparent}
 .ask-lv{margin-top:6px;font-size:12px;color:var(--fog)} .ask-lv .badge{margin-right:4px}
 @media(max-width:480px){#askBtn kbd{display:none}}
 /* --- End Ask panel --- */
+/* --- Flow (ui/flow.js) --- */
+.flow-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.flow-warn>span{min-width:0;overflow-wrap:anywhere}  /* a source error is often one long URL */
+.flow-box{position:relative;overflow-x:auto;max-width:100%;padding:0}  /* positioned: an sr-only cell must not widen the page */
+.flow{width:100%;min-width:980px;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.flow th{text-align:left;font-weight:400;font-size:11px;color:var(--fog);padding:10px 6px}
+.flow td{padding:10px 6px;border-top:.5px solid var(--graphite);vertical-align:middle;overflow-wrap:anywhere}
+.flow tr>:first-child{padding-left:14px} .flow tr>:last-child{padding-right:14px}
+.flow .flow-st{text-align:center;padding-left:1px;padding-right:1px}
+.flow td.flow-skip{color:var(--fog);opacity:.5}
+.flow-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);opacity:.65}
+.flow-dot.flow-todo{width:6px;height:6px;background:none;border:1px solid var(--fog)}
+.flow-age{display:inline-block;padding:1px 5px;border-radius:999px;border:1px solid var(--graphite);background:var(--wash);color:var(--paper);font-size:11px;white-space:nowrap}
+.flow-age.flow-over{border-color:var(--red);background:rgba(235,87,87,.2);color:#fca5a5}
+.flow-age.flow-stuck{border-color:var(--orange);color:var(--orange)}
+.flow .flow-t{color:var(--paper)} .flow .flow-id{font-size:11px;color:var(--fog);margin-top:2px}
+.flow tbody tr[data-flow-id]{cursor:pointer} .flow tbody tr[data-flow-id]:hover{background:var(--wash)} .flow tbody tr:focus-visible{outline:2px solid var(--iris);outline-offset:-2px}
+@media(min-width:721px){#flowDrawer{width:min(540px,calc(100vw - 16px))}}
+#flowDwBody{overflow-wrap:anywhere} #flowDwBody>h2{margin:20px 0 8px}
+.flow-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 0;font-size:13px}
+.flow-facts dt{font-size:11px;color:var(--fog)} .flow-facts dd{margin:2px 0 0;color:var(--paper)} .flow-facts dd.flow-late{color:#fca5a5}
+.flow-meter{height:5px;border-radius:3px;background:var(--graphite);margin-top:10px;overflow:hidden} .flow-meter i{display:block;height:100%;background:var(--iris)} .flow-meter.flow-over i{background:var(--red)}
+.flow-next{margin:16px 0 0} .flow-next p{margin:0 0 8px;color:var(--paper)} .flow-next p.meta-line{color:var(--fog)}
+.flow-conv{display:flex;flex-direction:column;gap:8px}
+.flow-tl{list-style:none;margin:8px 0 0;padding:0 0 0 14px;border-left:1px solid var(--graphite);font-size:13px} .flow-tl li{margin-bottom:10px} .flow-tl .mono{font-size:11px;color:var(--fog);margin-left:6px}
+/* --- End Flow --- */
 </style>
 </head>
 <body>
@@ -2715,6 +2741,11 @@ dialog.ask-p::backdrop{background:transparent}
   <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your message" placeholder="Ask a question, or tell the agent what to do" autofocus></textarea>
     <div class="ask-lv" id="askLv" aria-live="polite"></div>
     <div class="ask-foot"><button class="btn" type="submit">Ask</button><button class="btn primary" type="button" id="askDo">Do it</button><span class="fog">Ask: answer only. Do it: the agent acts. Enter asks.</span></div></form>
+</dialog>
+<dialog class="drawer" id="flowDrawer" aria-labelledby="flowDwTitle">
+  <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="flowDwTitle"></span>
+    <button class="icon-btn" type="button" data-flow-close aria-label="Close" style="margin-left:auto">×</button></div>
+  <div class="dw-body" tabindex="-1" autofocus><div class="dw-slide" id="flowDwBody"></div></div>
 </dialog>
 <dialog class="drawer" id="protoDrawer" aria-labelledby="protoDwTitle">
   <div class="dw-bar" id="protoDwBar"><span class="handle" aria-hidden="true"></span>
@@ -3547,8 +3578,7 @@ function renderContext(s){
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.from==="ask"?"ask panel":l.target||"no session";
-  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
-  const noteBox=`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`;
+  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
@@ -3559,7 +3589,7 @@ function leverRow(l){
     <p class="ctx">${renderContext(l.context)} <a href="#/p/${p.id}">Open project</a></p>
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
-    ${l.from==="ask"?noteBox:vbZone("ib:"+l.id,noteBox)}
+    ${vbZone("ib:"+l.id,`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`)}
     <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
@@ -10800,11 +10830,12 @@ function viewPmLife(d){
       :f.stuck&&!f.unread?`<button class="btn primary" type="button" data-pm-unstick="${esc(f.id)}" ${busy}>Unstick</button>`:"")+pmAgentBtn(f.agent)};
   return why+`<div class="pm-lc"><table class="pm-prio pm-life"><tr><th>Feature</th>${S.map(s=>`<th ${Tf(`Lifecycle stage: ${s}.`)}>${esc(s)}</th>`).join("")}<th>Days</th><th></th></tr>${d.lifecycle.map(f=>{const p=pmAgentPanel(f.agent);return `<tr class="${f.nudged?"gone":""}"><td><div class="t">${esc(f.title)}</div><div class="e" ${Tf("Roadmap tag and current stage summary.")}><span class="pm-tag">${esc(f.tag)}</span>${esc(f.note)}</div></td>${S.map((_,j)=>`<td>${dot(f,j)}</td>`).join("")}<td class="mono${f.stuck?" n":""}" ${Tf(f.stuck?"Days in current stage (exceeds stage limit).":"Days in current stage.")}>${f.days==null?"–":(f.stuck?"stuck ":"")+f.days+"d"}</td><td><div class="pm-acts">${acts(f)}</div></td></tr>${p?`<tr class="pm-agent-row"><td colspan="${S.length+3}">${p}</td></tr>`:""}`}).join("")}</table></div>`;
 }
+const pmUnstickMsg=r=>r.item?`Asked you: inbox item ${r.item}`:"Agent asked: the dispatcher launches it";
 function pmUnstick(id,undo){
   const key="life:"+id;if(pmBusy.has(key))return;
   pmBusy.add(key);render();
   pmPost({action:"unstick",feature:id,undo})
-    .then(r=>{pmPatchLocal({action:"unstick",feature:id,undo},r);toast(undo?"Undone":r.item?`Asked you: inbox item ${r.item}`:"Agent asked: the dispatcher launches it")})
+    .then(r=>{pmPatchLocal({action:"unstick",feature:id,undo},r);toast(undo?"Undone":pmUnstickMsg(r))})
     .catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete(key);render()});
 }
 /* phase 4d: Roadmaps. An agent proposes a first roadmap (factory pm propose-roadmap); Approve adds a row to the
@@ -11244,7 +11275,7 @@ const MK_TIP={planned:"Planned: not built yet. The page shows what it will do an
 const mkBadge=(k,inBtn=false)=>k?`<span class="mk mk-${k}"${inBtn?"":" "+Tf(MK_TIP[k])}>${MK_TXT[k]}</span>`:"";
 const GROUPS={
  inbox:{label:"Inbox",icon:"inbox",global:true,tabs:[["waiting","Waiting"],["history","History"]]},
- projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
+ projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["flow","Flow"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
  ship:{label:"Ship",icon:"ship",prod:true,tabs:[["changelog","Changelog",0,[["timeline","Timeline"],["coming","Coming next"]]],["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["control","Control"],["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
@@ -11294,6 +11325,7 @@ function navView(r){
     case "inbox/waiting":return "waiting";
     case "inbox/history":return "log";
     case "projects/cards":return r.id?"project":"home";
+    case "projects/flow":return "flow";
     case "projects/board":return (r.sec==="drafts"||r.sec==="signals")?"pm":"roadmap";
     case "projects/lifecycle":return "pm";
     case "projects/prototypes":return "prototypes";
@@ -12274,6 +12306,7 @@ const HOW_TO_READ={
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
  "projects/cards":"All projects for the selected product, sorted with items waiting on you and off-track projects first. The burn-up at the top sums scope (grey) and merged units (purple) across build projects, with weekly merged bars underneath. Click any card to open its drawer.",
+ "projects/flow":"One row per item, one column per stage. Features and bugs share the rows; a bug skips Idea, Prototype and Validated. A red age means the item sat longer than the product manager's limit for that stage, and \"unknown\" means no one recorded when it got there. Open a row for its next action, past conversations and history. Ask on a row talks to the agent responsible for it.",
  "projects/board/lanes":"The roadmap lanes (Now, Next, Later, Done). Order inside Now is the priority agents follow; drag cards or use the menu to move them. Yellow badges flag rows where agent activity disagrees with the lane.",
  "projects/board/drafts":"First-draft roadmaps proposed by the PM agent for products without one. Each row shows the goal and evidence behind it; approve rows individually or all at once to add them to the roadmap.",
  "projects/board/signals":"Customer asks and unanswered items from the last 7 days, matched to roadmap rows. Mark OK or Ignore, or queue a prototype when enough tickets ask for something new.",
@@ -12435,6 +12468,7 @@ function render(){
     :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")
     :route.view==="skills"?viewSkills(effProd)
+    :route.view==="flow"?viewFlow(effProd)
     :route.view==="prototypes"?viewProtos(effProd)
     :route.view==="automation"?viewAutomation(effProd)
     :route.view==="control"?viewControl()
@@ -12476,6 +12510,7 @@ function render(){
   if(route.view==="automation"&&autoTab==="board"&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
   if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
   if(route.view==="tokens")budgetAfterRender();
+  if(route.view==="flow")flowLoad();
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(route.view==="pm"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(route.view!=="pm"||pmTab!=="brief")pmTalkBig=false;

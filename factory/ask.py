@@ -7,7 +7,7 @@ import re
 import secrets
 from contextlib import closing
 
-from . import autopilot, config, feature, jobs, levels, pm, relay, release, runner, store, supervisor, t3
+from . import autopilot, config, feature, flow, jobs, levels, pm, relay, release, runner, store, supervisor, t3, uploads
 from .store import FactoryError
 
 ASKS_REL = "asks.jsonl"
@@ -80,9 +80,20 @@ def context(kind, ref):
         if ref not in names:
             raise Unknown(f"no job {ref!r}")
         label, product = ref, None
+    elif kind == "item":  # a Flow row with no project of its own: a bug card or a Now row
+        row = next((r for r in flow.items()[0] if r["id"] == ref), None)
+        if not row:
+            raise Unknown(f"no flow item {ref!r}")
+        label, product, project = row["title"], row["product"], row["project"]
     else:
-        raise FactoryError("kind must be inbox, project, session, release, job or page")
+        raise FactoryError("kind must be inbox, project, session, release, job, item or page")
     return {"kind": kind, "id": ref, "label": label, "product": product, "project": project, "thread": thread}
+
+
+def project_agents(rows, pid, dispatcher):
+    """Thread ids of a project's agents that can answer, best state first."""
+    return [r["thread"] for r in sorted(rows, key=lambda r: _STATE_RANK.get(r["state"], 4))
+            if r.get("project") == pid and r["state"] not in ("failed", "unknown") and r.get("thread") != dispatcher]
 
 
 def _item_threads(ctx):
@@ -102,12 +113,10 @@ def _item_threads(ctx):
     try:
         with closing(t3.connect()) as con:
             threads = t3.load_threads(con)[1]
-            found = [runner._resolve_title(con, x[6:]) if str(x).startswith("title:") else x for x in found]
+            found = [runner.resolve(x, threads) for x in found]
             if pid:
                 rows = t3.agents(store.products(), store.projects(), con=con)[0]
-                found += [r["thread"] for r in sorted(rows, key=lambda r: _STATE_RANK.get(r["state"], 4))
-                          if r.get("project") == pid and r["state"] not in ("failed", "unknown")
-                          and r.get("thread") != config.get("assign.dispatcher")]
+                found += project_agents(rows, pid, config.get("assign.dispatcher"))
     except Exception:  # T3 unreadable: the PMs still answer
         pass
     return threads, [x for x in dict.fromkeys(found) if autopilot.drivable(x) and not x.startswith("title:")
@@ -244,19 +253,21 @@ def _suffix(rec):
     return about + hint.format(id=rec["id"])
 
 
-def _anchor(project, thread):
+def _anchor(project, thread, kind=None):
     """The project a held request is filed under: its own, else the target thread's. Never an unrelated one."""
     pid = project or pm.thread_scope(thread)[1]
     if any(p["id"] == pid and not store.why_hidden(p) for p in store.projects()):
         return pid
+    fix = "This row has no project: ask from a project's own page." if kind == "item" else \
+        "Ask from a project or one of its rows."
     raise FactoryError("this needs your yes, but neither this item nor the agent's thread has a project to file the "
-                       "approval under: nothing was sent. Ask from a project or one of its rows.")
+                       f"approval under: nothing was sent. {fix}")
 
 
 def _hold(rec, scope, why):
     """File the Today item a held "Do it" waits on. The same request to the same agent is filed once."""
-    anchor = _anchor(scope[1], rec["thread"])
     c = rec["ctx"]
+    anchor = _anchor(scope[1], rec["thread"], c and c["kind"])
     about = f"{c['kind']} {c['id']}: {c['label']}" if c else "nothing in particular"
     context_text = (f"Request: {rec['text']}\nAgent: {rec['to']}\nAbout: {about}\n{why}\n"
                     "Approve sends the request to the agent once. Reject sends nothing. After Approve the agent will "
@@ -270,7 +281,8 @@ def _hold(rec, scope, why):
         item = store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,
-            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]]})
+            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]],
+                   **({"about": c["id"]} if c and c["kind"] in ("item", "project") else {})})
         rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
         store.append_line(ASKS_REL, rec)
     return rec
@@ -286,7 +298,7 @@ def today_row(item):
             "context": f"{item['context']}\n{name} is closed now: Approve sends this to the {FACTORY_PM}."}
 
 
-def decide(item, choice, note=""):
+def decide(item, choice, note="", files=()):
     """The owner answered a held "Do it" (item: its open Today item). "approve" queues the stored request once, "reject"
     drops it. The item is closed in the same lock that queues, so a second answer finds it gone (AlreadyDecided).
     Approve is refused, and the item stays open, when `send-agent` is now off or all agents are paused. A reached
@@ -309,7 +321,7 @@ def decide(item, choice, note=""):
         if entry:
             refuse()
         answers = store.read("answers.json", {})
-        answers[item["id"]] = {"choice": choice, "note": note, "at": store.now_iso()}
+        answers[item["id"]] = {"choice": choice, "note": note, **({"files": files} if files else {}), "at": store.now_iso()}
         store.write("answers.json", answers)
         sent = {"msg": entry["id"], "at": entry["at"], "to": rec["to"], "thread": rec["thread"],
                 "fellBack": rec["fellBack"]} if entry else {}
@@ -329,6 +341,7 @@ def decide(item, choice, note=""):
     pm._resolve_control_thread(rec["thread"])  # the refusals of control_message: T3 unreadable, a closed thread, a subagent
     warning = pm.owner_warning(rec["thread"], product, project)
     extra = f" The owner added: {json.dumps(note.strip(), ensure_ascii=False)}." if note.strip() else ""
+    extra += uploads.agent_text(files)
     relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle)
     return rec, warning
 
@@ -376,7 +389,10 @@ def get(aid):
 def conversation(kind="", ref=""):
     """GET /api/ask?kind&id: the last SHOWN questions asked in this context, oldest first."""
     context(kind, ref)  # refuses an unknown one
-    key = (kind, ref) if kind else None
-    rows = [x for x in store.read_lines(ASKS_REL)
-            if ((x["ctx"]["kind"], x["ctx"]["id"]) if x.get("ctx") else None) == key]
-    return {"items": _views(rows[-SHOWN:])}
+    return {"items": asked((kind, ref) if kind else None)}
+
+
+def asked(*keys):
+    """The last SHOWN questions asked in any of these contexts ((kind, id), or None for no context), oldest first."""
+    return _views([x for x in store.read_lines(ASKS_REL)
+                   if ((x["ctx"]["kind"], x["ctx"]["id"]) if x.get("ctx") else None) in keys][-SHOWN:])
