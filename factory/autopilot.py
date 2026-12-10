@@ -236,6 +236,14 @@ def deliverable(thread, forced=False):
     return forced and state in ("done", "waiting") and not row.get("workers_running")
 
 
+def _session_of(worker):
+    """The session of an autopilot worker, or None when it is not one or the settings cannot be read."""
+    try:
+        return (store.autopilot()["projects"].get(worker) or {}).get("thread")
+    except store.FactoryError:  # the page and the Control view still list who waits
+        return None
+
+
 def open_inbox_threads(threads=None):
     """{thread id: [unanswered inbox item ids]}: the questions a session is waiting on you for.
     An answered item waits on the agent (it applies the answer, then resolves it), not on you.
@@ -247,13 +255,12 @@ def open_inbox_threads(threads=None):
         except Exception:
             threads = {}
     out, answered = {}, store.read("answers.json", {})
-    workers = store.autopilot()["projects"]
     for it in store.read("inbox.json", {"items": []}).get("items", []):
         if isinstance(it, dict) and it.get("thread") and it.get("id") not in answered:
             tid = it["thread"]
             it_id = str(it.get("id") or "?")
             d = team.active_delegation(it)  # sent to a worker: that worker's session is the one to answer, not one that waits
-            holder = (workers.get(d["to"].get("id")) or {}).get("thread") if d and d["to"]["type"] == "worker" else None
+            holder = _session_of(d["to"].get("id")) if d and d["to"]["type"] == "worker" else None
             for t in [tid, *(t3.thread_ancestors(tid, threads) if threads else [])]:
                 if t != holder and it_id not in out.setdefault(t, []):
                     out[t].append(it_id)
@@ -273,12 +280,12 @@ def _other_work(pid):
 
 def _held_by_asks(pid, ids):
     """True when the open inbox items `ids` of project pid's session stop its nudge: it has nothing else to do (no free
-    plan unit, no item the owner sent it), or
+    plan unit, no item the owner sent it that it has not picked up), or
     one is a question chatscan found in the chat (it closes that item, unanswered, once the session gets a new message)."""
     if not ids:
         return False
     scans = {it.get("id") for it in store.inbox()["items"] if it.get("from") == "scan"}
-    return bool(scans & set(ids)) or not (_other_work(pid) or delegate.queue_line(pid))
+    return bool(scans & set(ids)) or not (_other_work(pid) or delegate.unpicked(pid))
 
 
 def _asks_line(ids, pid):

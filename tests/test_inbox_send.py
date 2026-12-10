@@ -463,6 +463,34 @@ class SendTest(Base):
         con.close()
         self.assertIn("out of quota", self.sent("s1", "fix-lane", "worker").get("warning") or "")
 
+    def test_a_picked_item_does_not_lift_the_hold_of_another_ask(self):
+        self.edit("s2", thread="t-fix")
+        self.sent("s1", "fix-lane", "worker")
+        self.assertEqual(run("inbox", "pick", "s1")[0], 0)
+        self.assertTrue(autopilot._held_by_asks("fix-lane", ["s2"]))  # or it is nudged again and again until s1 times out
+
+    def test_open_asks_survive_a_damaged_autopilot_file(self):
+        self.sent("s1", "fix-lane", "worker")
+        with open(os.path.join(self.tmp.name, "autopilot.json"), "w") as f:
+            f.write("{not json")
+        self.assertIn("s1", autopilot.open_inbox_threads({})["t1"])
+        box = store.inbox()
+        for it in box["items"]:
+            it.pop("delegation", None)
+        store.write("inbox.json", box)
+        self.assertIn("s2", autopilot.open_inbox_threads({})["t1"])
+
+    def test_a_late_worker_result_is_not_written_on_a_newer_send(self):
+        self.sent("s1", "fix-lane", "worker")
+
+        def resent(*_):  # the item changed hands while the answer was being saved
+            self.edit("s1", delegation={**self.inbox_item("s1")["delegation"], "sentAt": ago(0)[:-1] + ".5Z", "status": "queued"})
+            return 200, {}
+
+        with mock.patch("factory.serve.save_answers", side_effect=resent):
+            self.assertEqual(run("inbox", "done", "s1", "--result", "old result", "--choice", "a")[0], 0)
+        self.assertNotIn("result", self.inbox_item("s1")["delegation"])
+
 
 if __name__ == "__main__":
     unittest.main()

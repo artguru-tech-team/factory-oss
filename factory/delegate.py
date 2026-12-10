@@ -303,7 +303,7 @@ def row(it):
     """What a worker needs to do one item sent to it: the question and everything that travels with it."""
     d = it["delegation"]
     return {"id": it["id"], "project": it.get("project"), "title": it.get("title"), "status": d["status"],
-            "sentAt": d["sentAt"], "note": d.get("note", ""), "options": it.get("options", []),
+            "sentAt": d.get("sentAt", ""), "note": d.get("note", ""), "options": it.get("options", []),
             **{k: it.get(k) for k in ("short", "context", "reco", "why")},
             "notes": it.get("notes", []), "history": it.get("history", [])}
 
@@ -314,6 +314,14 @@ def queue(worker):
     rows = [row(it) for it in store.inbox().get("items", []) if isinstance(it, dict)
             for d in [team.active_delegation(it)] if d and d["to"] == {"type": "worker", "id": worker}]
     return sorted(rows, key=lambda r: r["sentAt"])
+
+
+def unpicked(worker):
+    """True when the worker has an item it has not picked up yet."""
+    try:
+        return any(r["status"] == "queued" for r in queue(worker))
+    except FactoryError:
+        return False
 
 
 def queue_line(worker):
@@ -378,13 +386,14 @@ def done(item_id, result, pr_url="", worker=None, choice=None, now=None):
         options = [o[0] for o in it.get("options", [])]
         if choice not in options:  # no default: a worker's result is not a decision the factory may guess
             raise Refused(400, f"choose the option the result answers with --choice: one of {', '.join(options)}")
-        who = team.Who(id=d["to"]["id"], name=d["to"]["id"], worker=True)
+        who, sent_at = team.Who(id=d["to"]["id"], name=d["to"]["id"], worker=True), d.get("sentAt")
     status, body = serve.save_answers({item_id: {"choice": choice, "note": note}}, who)
     if status == 200:  # kept only once the answer is saved: a refused answer leaves no result behind
         with store.lock():
             box = store.inbox()
             it = next((x for x in box.get("items", []) if isinstance(x, dict) and x.get("id") == item_id), None)
-            if it and isinstance(d := it.get("delegation"), dict):  # status is "done" now: not an active delegation
+            # status is "done" now, so not an active delegation; never write on a later send of the same item
+            if it and isinstance(d := it.get("delegation"), dict) and d.get("sentAt") == sent_at:
                 d["result"] = result
                 if pr_url:
                     d["resultUrl"] = pr_url
