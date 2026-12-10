@@ -75,6 +75,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     else for (const type of ["dragover", "drop"]) target.dispatchEvent(new DragEvent(type, { dataTransfer: data, bubbles: true, cancelable: true }));
   }, [selector, kind, files]);
 
+  // ---------- a held request ----------
+  const held = read("inbox.json").items.find(x => x.title === "Do it: tidy the table").id;
+  await p.click(`#main [data-lever="${held}"]`);
+  ok(await p.locator(`#main form[data-form="${held}"] textarea`).count() === 1 && await p.locator(`#main form[data-form="${held}"] .vb`).count() === 0, "a held request offers a note and no attach box");
+
   // ---------- an ask only code reads ----------
   const gate = read("inbox.json").items.find(x => x.from === "levels" && x.title === "Allow the next step?").id;
   const gateForm = `#main form[data-form="${gate}"]`;

@@ -2652,6 +2652,7 @@ button.tm-chip{font-family:inherit;cursor:pointer;text-align:left}
 /* --- Ask panel (ui/ask.js) --- */
 .btn.askb{color:var(--teal);border-color:rgba(2,184,204,.45)}
 .ib-top>.askb{margin-top:8px} .card-meta .askb{margin-left:auto}
+.lrow-w{display:flex;align-items:center;border-top:.5px solid var(--graphite)} .lrow-w:first-child{border-top:0} .lrow-w>.lrow{flex:1;min-width:0} .lrow-w>.askb{margin:0 12px 0 4px;flex:none}
 dialog.ask-p{position:fixed;inset:0 0 0 auto;margin:0;padding:0;border:0;border-left:1px solid var(--smoke);width:min(420px,100vw);max-width:100vw;height:100dvh;max-height:100dvh;background:var(--carbon);color:var(--mist);box-shadow:-12px 0 32px rgba(0,0,0,.5);z-index:20}
 dialog.ask-p[open]{display:flex;flex-direction:column}
 dialog.ask-p::backdrop{background:transparent}
@@ -2678,7 +2679,8 @@ dialog.ask-p::backdrop{background:transparent}
 .ask-empty{padding:24px 8px;text-align:center;color:var(--fog);font-size:13px}
 .ask-c{padding:12px 16px calc(12px + env(safe-area-inset-bottom));border-top:.5px solid var(--graphite)}
 .ask-c textarea{padding:8px 10px;resize:vertical} .ask-c textarea:focus{outline:1px solid var(--teal)}
-.ask-foot{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px}
+.ask-foot{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px} .ask-foot .btn{flex:none}
+.ask-lv{margin-top:6px;font-size:12px;color:var(--fog)} .ask-lv .badge{margin-right:4px}
 @media(max-width:480px){#askBtn kbd{display:none}}
 /* --- End Ask panel --- */
 </style>
@@ -2708,10 +2710,11 @@ dialog.ask-p::backdrop{background:transparent}
   <div class="dw-body" id="dwBody" tabindex="-1" autofocus><div class="dw-slide" id="dwSlide"></div></div>
 </dialog>
 <dialog class="ask-p" id="askPanel" aria-label="Ask panel">
-  <div class="ask-h"><b>Ask</b><span class="fog">a question to an agent</span><button class="icon-btn" type="button" data-ask-close aria-label="Close">×</button></div>
+  <div class="ask-h"><b>Ask</b><span class="fog">a message to an agent</span><button class="icon-btn" type="button" data-ask-close aria-label="Close">×</button></div>
   <div class="ask-ctx" id="askCtx"></div><div class="ask-who" id="askWho"></div><div class="ask-th" id="askTh" aria-live="polite"></div>
-  <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your question" placeholder="Ask a question" autofocus></textarea>
-    <div class="ask-foot"><button class="btn primary" type="submit">Ask</button><span class="fog">Answer only, nothing changes. Enter sends.</span></div></form>
+  <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your message" placeholder="Ask a question, or tell the agent what to do" autofocus></textarea>
+    <div class="ask-lv" id="askLv" aria-live="polite"></div>
+    <div class="ask-foot"><button class="btn" type="submit">Ask</button><button class="btn primary" type="button" id="askDo">Do it</button><span class="fog">Ask: answer only. Do it: the agent acts. Enter asks.</span></div></form>
 </dialog>
 <dialog class="drawer" id="protoDrawer" aria-labelledby="protoDwTitle">
   <div class="dw-bar" id="protoDwBar"><span class="handle" aria-hidden="true"></span>
@@ -3394,6 +3397,7 @@ function milestones(p,s){
 }
 
 /* ---------- blocks ---------- */
+function askButton(kind,id,name){return id?`<button class="btn sm askb" type="button" data-ask-kind="${kind}" data-ask-id="${esc(id)}" aria-label="Ask about ${esc(name||id)}">Ask</button>`:""}
 function card(p){
   const s=stats(p);let body="";
   if(p.kind==="build")body=`<div class="bd-spark"><div class="bd-main">${breakdown(s.scopes[0],false)}</div>${sparkline(p,s)}</div>`+milestones(p,s);
@@ -3406,7 +3410,7 @@ function card(p){
   return `<article class="card${p.closedAt?" closed":""}" data-open="${p.id}" tabindex="0" aria-label="Open ${esc(p.name)}">
    <div class="card-h">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span>${p.closedAt?`<span class="pm-closed" ${Tf(p.closeNote||"Closed date (UTC).")}>closed ${md(new Date(p.closedAt))}</span>`:""}${leverCount(p)}<span class="right">${right}</span></div>
    ${body}
-   <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early&&!s.noPlan?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}<button class="btn sm askb" type="button" data-ask-kind="project" data-ask-id="${esc(p.id)}" aria-label="Ask about ${esc(p.name)}">Ask</button></div>
+   <div class="card-meta">${health(s.health)}<span class="sep"></span><span class="mono" ${Tf(p.kind==="build"?"Latest phase due date and 7-day merge forecast.":p.kind==="loop"?"Linked roadmap feature.":"Oldest open issue age vs target limit.")}>${p.kind==="build"?targetOf(p,s)+(s.slip>0?` · <span style="color:var(--orange)">predicted ${md(s.predicted)}</span>`:s.noFc&&!s.fin&&!s.early&&!s.noPlan?` · <span style="color:var(--orange)">no forecast</span>`:""):p.kind==="run"?targetOf(p,s):esc(p.feat)}</span>${chips(p)?`<span class="sep"></span>${chips(p)}`:""}${askButton("project",p.id,p.name)}</div>
    ${s.last?`<div class="upd"><span class="mono">${esc(s.last[1])}</span><span class="txt">${esc(s.last[3])}</span><span class="mono ash" ${Tf("Time elapsed since this update was posted.")}>${ago(s.last[0])}</span></div>`:""}${tmCard(p.id)}${cardBlock(p.id)}</article>`;
 }
 // ---- session search: the assign sheet and Waiting on you share it ----
@@ -3542,20 +3546,21 @@ function renderContext(s){
 }
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
-  const target=l.target||"no session";
+  const target=l.from==="ask"?"ask panel":l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
+  const noteBox=`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`;
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">
     <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${tmRouteTag(l)}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
-    <button class="btn sm askb" type="button" data-ask-kind="inbox" data-ask-id="${esc(l.id)}" aria-label="Ask about ${esc(l.id)}">Ask</button>${t3Btn(l.thread,"ic","Open in T3",l.target)}
+    ${askButton("inbox",l.id)}${t3Btn(l.thread,"ic","Open in T3",l.target)}
    </div>
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
     <p class="ctx">${renderContext(l.context)} <a href="#/p/${p.id}">Open project</a></p>
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
-    ${vbZone("ib:"+l.id,`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`)}
-    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${leverMsg(l)}`:""}</div>`;
+    ${l.from==="ask"?noteBox:vbZone("ib:"+l.id,noteBox)}
+    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
@@ -3606,7 +3611,7 @@ function viewAll(){
     const ps=projOrder(k),ag=DATA.agents.filter(a=>a.product===k);
     return `<div class="grp-h"><h2><a href="#/${k}">${esc(pr.name)}</a></h2><span class="fog" style="font-size:12px"><a href="${hrefOf(k,"inbox","waiting")}" style="color:inherit;text-decoration:underline;text-underline-offset:3px" ${T("Open questions waiting on you in this product.")}>${waitingOnYou(k)} waiting</a> · ${num(ag.filter(a=>a.state==="running").length,"Running agent sessions in this product.")} running · ${num(`${fmtTok(sumTok(ag))} Claude tokens`, `Claude tokens scanned (${DATA.tokens.window}).`)}</span></div>
      <div class="list">${ps.map(p=>{const s=stats(p),pc=p.kind==="loop"?s.pct:s.pct;
-      return `<a class="lrow" href="#/p/${p.id}">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span><span class="r" ${T(p.kind==="run"?`${s.open} open items in run lane.`:p.kind==="loop"?`${pc}% from baseline to target.`:`${s.d}/${s.t} units merged (${pc}%).`)}>${p.kind==="run"?s.open+" open":pie(pc)+pc+"%"+(p.kind==="loop"?" of the way":"")}</span><span class="sub">${health(s.health,true)}${leverCount(p,true)}${chips(p,true)}${tmRowPm(p.id)}</span><span class="date" ${T(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span></a>`}).join("")}</div>`}).join("")}</section>`;
+      return `<div class="lrow-w"><a class="lrow" href="#/p/${p.id}">${kindIcon(p.kind)}<span class="nm">${esc(p.name)}</span><span class="r" ${T(p.kind==="run"?`${s.open} open items in run lane.`:p.kind==="loop"?`${pc}% from baseline to target.`:`${s.d}/${s.t} units merged (${pc}%).`)}>${p.kind==="run"?s.open+" open":pie(pc)+pc+"%"+(p.kind==="loop"?" of the way":"")}</span><span class="sub">${health(s.health,true)}${leverCount(p,true)}${chips(p,true)}${tmRowPm(p.id)}</span><span class="date" ${T(p.kind==="build"?"Latest phase due date.":p.kind==="loop"?"Loop metric target.":"Oldest open item age vs limit.")}>${esc(targetOf(p,s))}</span></a>${askButton("project",p.id,p.name)}</div>`}).join("")}</div>`}).join("")}</section>`;
 }
 const PROV_NAME={claude:"Claude",antigravity:"Antigravity",opencode:"OpenCode"};
 const PROV_NOTE={claude:"plans, reviews, prod",antigravity:"bulk build",opencode:"bulk build"};
@@ -3941,7 +3946,7 @@ function viewAgents(prod){
       <td class="c-state">${stateCell(a, down)}</td>
       <td class="c-since num mono fog" ${Tf((a.since ? a.since.slice(0,16).replace("T"," ") : "")+" UTC — time since session started or last changed.")}>${ago(a.since)}<span class="only-m"> · ${fmtTok(a.tokens)}</span></td>
       <td class="c-tokens num mono" ${Tf("Tokens recorded for this session in "+DATA.tokens.window+".")}>${fmtTok(a.tokens)}</td>
-      <td class="c-action num" style="vertical-align:middle;padding-right:12px"><div class="acts" style="gap:6px;flex-wrap:wrap">${actionBtn}${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div></td>
+      <td class="c-action num" style="vertical-align:middle;padding-right:12px"><div class="acts" style="gap:6px;flex-wrap:wrap">${actionBtn}${askButton("session",a.thread,a.task)}${t3Btn(a.thread,"btn","Open in T3",a.hc)}</div></td>
     </tr>
     ${isOpen ? `<tr class="agent-msg-tr" id="agent-tray-${esc(a.hc)}"><td colspan="8" class="agent-msg-td">${renderAgentMessagePanel(a)}</td></tr>` : ''}`;
   }).join("") : `<tr class="empty-tr"><td colspan="8">No agent matches this filter. <button class="linkbtn" type="button" data-clear>Clear filters</button></td></tr>`;
@@ -7169,7 +7174,7 @@ function viewControl(){
         ${showMore?`<button class="linkbtn" type="button" data-ctrl-act="toggle-out" data-id="${esc(a.id)}" style="font-size:11px;margin-top:2px">${isOutExpanded?"less":"more"}</button>`:""}
       </td>
       <td class="c-pr">${prHtml}</td>
-      <td class="c-acts"><div class="ctrl-row-acts">${recBtn}${stopBtn}${relaunchBtn}${msgBtn}${pauseProjBtn}${t3Link}</div></td>
+      <td class="c-acts"><div class="ctrl-row-acts">${recBtn}${stopBtn}${relaunchBtn}${msgBtn}${pauseProjBtn}${askButton("session",a.thread,a.task)}${t3Link}</div></td>
     </tr>
     ${isSteerOpen?`<tr class="ctrl-steer-tr" data-ctrl-steer-row="${esc(a.id)}"><td colspan="8"><div class="ctrl-steer-panel">
       <div class="ctrl-steer-h"><span>Steer ${esc(a.project||a.id)} · <span class="mono fog" ${Tf("Target T3 thread identifier.")}>${esc(a.hc||a.id)}</span></span><button class="btn xs" type="button" data-ctrl-act="toggle-steer" data-id="${esc(a.id)}">Close</button></div>
@@ -9174,7 +9179,7 @@ function relCard(name,p,gp){
   const busy=releaseBusy?" disabled":"";
   const btn=gp?`<button class="btn sm" type="button" disabled ${T("Resume all first")}>Paused (all)</button>`:`<button class="btn sm${p.paused?" danger":""}" type="button"${busy} data-rl-${p.paused?"resume":"pause"}="${esc(name)}" ${T(p.paused?"Resume releases for this product.":"Pause releases for this product.")}>${p.paused?"Resume":"Pause"}</button>`;
   return `<div class="rl-card${paused?" paused":""}${p.error?" err":""}${hold?" hold":""}" data-rl-card="${esc(name)}">
-    <div class="rl-head"><div><div class="rl-name">${esc(p.name)} <span class="rl-mode ${esc(p.mode)}" ${Tf(p.mode==="live"?"Live: release manager merges and deploys automatically.":"Dry run: evaluates verdicts without cutting or deploying.")}>${esc(p.mode||"?")}</span></div><div class="rl-repo">${esc(p.repo||"")}</div></div>${btn}</div>
+    <div class="rl-head"><div><div class="rl-name">${esc(p.name)} <span class="rl-mode ${esc(p.mode)}" ${Tf(p.mode==="live"?"Live: release manager merges and deploys automatically.":"Dry run: evaluates verdicts without cutting or deploying.")}>${esc(p.mode||"?")}</span></div><div class="rl-repo">${esc(p.repo||"")}</div></div><span style="display:flex;gap:6px">${askButton("release",name,p.name)}${btn}</span></div>
     <div class="rl-verdict"><span class="rl-pill ${pill[1]}" ${Tf("Latest release verdict for this product.")}>${v&&REL_SCORE[v.score]?`<i ${T("release risk: "+v.score)} style="display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:6px;background:${REL_SCORE[v.score]}"></i>`:""}${esc(pill[0])}</span><ul class="rl-list">${reasons.map(r=>`<li>${esc(r)}</li>`).join("")}${ship}${held}</ul></div>
     ${holdBox}${errBox}${v&&v.relayError?`<div class="rl-box err"><b style="color:var(--red)">Could not reach the release thread</b><div class="mono">${esc(v.relayError)}</div></div>`:""}${p.inFlightSince?`<div class="fog" style="font-size:12px">Release in flight since ${relWhen(p.inFlightSince)} UTC</div>`:""}
     <div><div class="rl-sec">Last events (UTC)</div>${evs}</div>
@@ -12160,8 +12165,8 @@ function svJobsTables(sv){
   };
   const hbSil=(sn.jobs||[]).filter(j=>j.silenced).length;
   const runSil=(sn.runs||[]).filter(j=>j.silenced).length;
-  const jobs=(sn.jobs||[]).length?`<h2>Job heartbeats${asOf}${svSilencedBadge(hbSil,"silenced job heartbeat"+(hbSil===1?"":"s"))} ${measuredLbl("supervisor.json heartbeats")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Max age</th><th>Last write</th><th>Status</th></tr></thead><tbody>${sn.jobs.map(j=>`<tr><td class="mono">${esc(j.name)}</td><td ${Tf("Maximum allowed age before job is marked late.")}>${esc(j.max_min)} min</td><td ${Tf("Timestamp of the job's last output file write (UTC).")}>${j.last?esc(svWhen(j.last))+" ("+ago(j.last)+" ago)":"never"}</td>${statusCell(j,j.stale?"late":"ok",j.stale?"var(--orange)":"var(--green)",j.stale?"Last heartbeat exceeded max age.":"Heartbeat within max age.")}</tr>`).join("")}</tbody></table></div>`:"";
-  const runs=(sn.runs||[]).length?`<h2>Job runs${asOf}${svSilencedBadge(runSil)} ${measuredLbl("jobs.json via factory job run")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Window</th><th>Last end</th><th>Exit</th><th>Fails in a row</th><th>Status</th><th>Heartbeat</th></tr></thead><tbody>${sn.runs.map(j=>`<tr><td class="mono">${esc(j.name)}</td><td ${Tf("Expected interval window for cron completion.")}>${j.window?esc(j.window)+" min":"—"}</td><td ${Tf("Timestamp when the last wrapped run finished.")}>${j.ended?esc(svWhen(j.ended))+" ("+ago(j.ended)+" ago)":"never ended"}</td><td ${Tf("Process exit code of the last run (0 = success).")}>${j.exit==null?"—":esc(j.exit)}</td><td${j.failing?' style="color:var(--red)"':""} ${Tf("Consecutive non-zero exits; 3 triggers degraded/failing.")}>${esc(j.fails)}</td>${statusCell(j,j.failing?"failing":j.late?"late":"ok",j.failing?"var(--red)":j.late?"var(--orange)":"var(--green)",j.failing?"Failed 3+ consecutive runs.":j.late?"Last finished run older than expected window.":"Completed within window with exit 0.")}<td class="mono" ${Tf("Pings Uptime Kuma after each run. Turn on: factory secret set uptime-push-"+j.name+" and factory config set uptime.url <Kuma base URL>")}>${j.heartbeat?"on":"off"}</td></tr>`).join("")}</tbody></table><div class="fog" style="font-size:12px;padding:8px 12px">From <span class="mono">jobs.json</span>: cron lines wrapped with <span class="mono">factory job run</span> record every start, end and exit code. The supervisor raises a finding when one is late or failed 3 times in a row.</div></div>`:"";
+  const jobs=(sn.jobs||[]).length?`<h2>Job heartbeats${asOf}${svSilencedBadge(hbSil,"silenced job heartbeat"+(hbSil===1?"":"s"))} ${measuredLbl("supervisor.json heartbeats")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Max age</th><th>Last write</th><th>Status</th></tr></thead><tbody>${sn.jobs.map(j=>`<tr><td class="mono">${esc(j.name)} ${askButton("job",j.name)}</td><td ${Tf("Maximum allowed age before job is marked late.")}>${esc(j.max_min)} min</td><td ${Tf("Timestamp of the job's last output file write (UTC).")}>${j.last?esc(svWhen(j.last))+" ("+ago(j.last)+" ago)":"never"}</td>${statusCell(j,j.stale?"late":"ok",j.stale?"var(--orange)":"var(--green)",j.stale?"Last heartbeat exceeded max age.":"Heartbeat within max age.")}</tr>`).join("")}</tbody></table></div>`:"";
+  const runs=(sn.runs||[]).length?`<h2>Job runs${asOf}${svSilencedBadge(runSil)} ${measuredLbl("jobs.json via factory job run")}</h2><div class="box" style="padding:0;overflow:auto"><table class="tbl"><thead><tr><th>Job</th><th>Window</th><th>Last end</th><th>Exit</th><th>Fails in a row</th><th>Status</th><th>Heartbeat</th></tr></thead><tbody>${sn.runs.map(j=>`<tr><td class="mono">${esc(j.name)} ${askButton("job",j.name)}</td><td ${Tf("Expected interval window for cron completion.")}>${j.window?esc(j.window)+" min":"—"}</td><td ${Tf("Timestamp when the last wrapped run finished.")}>${j.ended?esc(svWhen(j.ended))+" ("+ago(j.ended)+" ago)":"never ended"}</td><td ${Tf("Process exit code of the last run (0 = success).")}>${j.exit==null?"—":esc(j.exit)}</td><td${j.failing?' style="color:var(--red)"':""} ${Tf("Consecutive non-zero exits; 3 triggers degraded/failing.")}>${esc(j.fails)}</td>${statusCell(j,j.failing?"failing":j.late?"late":"ok",j.failing?"var(--red)":j.late?"var(--orange)":"var(--green)",j.failing?"Failed 3+ consecutive runs.":j.late?"Last finished run older than expected window.":"Completed within window with exit 0.")}<td class="mono" ${Tf("Pings Uptime Kuma after each run. Turn on: factory secret set uptime-push-"+j.name+" and factory config set uptime.url <Kuma base URL>")}>${j.heartbeat?"on":"off"}</td></tr>`).join("")}</tbody></table><div class="fog" style="font-size:12px;padding:8px 12px">From <span class="mono">jobs.json</span>: cron lines wrapped with <span class="mono">factory job run</span> record every start, end and exit code. The supervisor raises a finding when one is late or failed 3 times in a row.</div></div>`:"";
   return jobs+runs;
 }
 function viewJobs(){
@@ -12989,7 +12994,9 @@ document.addEventListener("submit",e=>{
        return;
      }
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
-     for(const k in answers)delete answers[k];Object.assign(answers,b);vbForget(vk);openLever=null;dirty=false;render()
+     const {held,...saved}=b;
+     for(const k in answers)delete answers[k];Object.assign(answers,saved);vbForget(vk);openLever=null;dirty=false;
+     askDecided(id,choice,held);render()
    }),()=>fail("the server did not answer"));
 });
 let closedInfo={};

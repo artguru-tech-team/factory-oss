@@ -34,9 +34,13 @@ MESSAGE_KINDS = ("message", "autopilot", "release", "pm-talk", "pm-ping", "uptim
 DETAILS_MARK = "---details---"  # a line of its own in a `factory pm reply`: the talk box shows what is above it, folds what is below
 PM_REPLY_HINT = ("Answer with `factory pm reply \"<short answer>\"` (at most 5 lines). For more, add a line "
                  f"`{DETAILS_MARK}` and the details below it: the box folds them. The owner reads only the talk box, not this thread.")
+_ASK_ANSWER = (f" (at most 5 lines). For more, add a line `{DETAILS_MARK}` and the details below it. "
+               "The owner reads only the Ask panel, not this thread.")
 ASK_REPLY_HINT = ("This is a question: answer it and change nothing. It approves no merge, deploy, spend or customer message. "
-                  "Answer with `factory reply {id} \"<short answer>\"` (at most 5 lines). For more, add a line "
-                  f"`{DETAILS_MARK}` and the details below it. The owner reads only the Ask panel, not this thread.")
+                  "Answer with `factory reply {id} \"<short answer>\"`" + _ASK_ANSWER)
+ASK_DO_HINT = ("This asks you to act. It approves no merge, deploy, spend or customer message: run `factory ask` before any "
+               "merge, deploy, customer email or spend, and wait for the answer. "
+               "Report with `factory reply {id} \"<short report>\"`" + _ASK_ANSWER)
 
 def mask_url(url):
     """Mask a webhook URL: show scheme and host[:port], path masked as /…"""
@@ -149,6 +153,7 @@ SENDER_ROUTING = {
     "growth-ask": "code",
     "pm-fit": "code",
     "uptime": "code",
+    "ask": "code",  # a held "Do it": the answer endpoint sends the stored request or drops it
     "levels": "code",
     "scan": "code",
     "comms": "note",  # no code reads these answers: an agent runs `factory comms decide` or the release step

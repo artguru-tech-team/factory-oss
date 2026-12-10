@@ -65,6 +65,15 @@ class AttachTest(unittest.TestCase):
         self.assertEqual([f["path"] for f in item["answer"]["files"]], [uploads.file_path(a)])
         self.assertIn(f"{uploads.file_path(a)} (demo.mp4), for question {iid}", text)  # agents read the text
 
+    def test_a_held_request_refuses_files_rather_than_dropping_them(self):
+        with store.lock():
+            iid = store.insert_ask_item(self.pid, "action", "Do it: x", "short", "context",
+                                        [["approve", "Approve"], ["reject", "Reject"]], None, "", "ask", None,
+                                        extra={"ask_id": "q1", "ask_to": ["t-1", "agent"]})["id"]
+        code, body = serve.save_answers({iid: {"choice": "approve", "files": [{"id": self.upload()}]}}, team.OWNER)
+        self.assertEqual((code, body["error"]), (400, f"{iid}: a held request takes no files"))
+        self.assertIn(iid, [x["id"] for x in store.inbox()["items"]])
+
     def test_an_answer_without_files_is_as_before(self):
         iid = self.ask()
         self.assertEqual(self.answer(iid, [])[0], 200)

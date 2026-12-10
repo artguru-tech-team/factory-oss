@@ -16,6 +16,10 @@ def more():
                        [["a", "Ship it"], ["b", "Not now"]], "a", "", "claude", "t-agent")
     store.add_ask_item("healthy", "action", "Allow the next step?", "A code gate", "Only the factory reads this one.",
                        [["a", "Allow"], ["b", "Not now"]], "a", "", "levels", None)
+    with store.lock():
+        store.insert_ask_item("healthy", "action", "Do it: tidy the table", "Do it by claude", "A held request",
+                              [["approve", "Approve"], ["reject", "Reject"]], None, "", "ask", None,
+                              extra={"ask_id": "q1", "ask_to": ["t-agent", "claude"]})
     roadmap.add("acme", "now", "Attach videos where you write to an agent")
 
 
