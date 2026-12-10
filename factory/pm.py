@@ -221,7 +221,11 @@ def sweep(now=None):
         pid, name, finished = p["id"], p["name"], done(p)
         if finished:
             n = sum(ph["total"] for ph in p["phases"])
-            out["finished"].append({"project": pid, "title": name, "evidence": f"{n}/{n} units merged",
+            # work the plan does not count: the owner closes it, the PM does not (plan)
+            nxt = [str(x) for x in p.get("next") or [] if x is not None and str(x).strip()] if isinstance(p.get("next"), list) else []
+            out["finished"].append({"project": pid, "title": name,
+                                    "evidence": f"{n}/{n} units merged" + (f", but next still lists {_clip(', '.join(nxt), 80)}" if nxt else ""),
+                                    "hold": bool(nxt),
                                     "actions": [_act("close", "Close"), _act("snooze", "Keep open", days=FINISHED_SNOOZE)]})
         if not finished and (t := last_touch(p)) and (age := (now - t).days) > qd:
             out["quiet"].append({"project": pid, "title": name, "evidence": f"no update, plan change or result since {_day(t)} ({age} days)",
@@ -3312,7 +3316,7 @@ def plan(r, now, st=None, blocked=None):
     # the cheap cleanups first, in finding order: close finished projects, mark validated prototypes built
     if not errs["sweep"]:
         for f in r.get("findings") or []:
-            if f["group"] == "finished":
+            if f["group"] == "finished" and not f.get("hold"):
                 add("close", "close", f["project"], f"Close {f['title']}", f"{f['evidence']}, still open.")
             elif f["group"] == "proto":
                 add("built", "built", f["key"], f"Mark {f['title']} built", f"{f['evidence']}.")
