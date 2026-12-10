@@ -281,7 +281,8 @@ def _hold(rec, scope, why):
         item = store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,
-            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]]})
+            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]],
+                   **({"about": c["id"]} if c and c["kind"] in ("item", "project") else {})})
         rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
         store.append_line(ASKS_REL, rec)
     return rec
@@ -387,7 +388,10 @@ def get(aid):
 def conversation(kind="", ref=""):
     """GET /api/ask?kind&id: the last SHOWN questions asked in this context, oldest first."""
     context(kind, ref)  # refuses an unknown one
-    key = (kind, ref) if kind else None
-    rows = [x for x in store.read_lines(ASKS_REL)
-            if ((x["ctx"]["kind"], x["ctx"]["id"]) if x.get("ctx") else None) == key]
-    return {"items": _views(rows[-SHOWN:])}
+    return {"items": asked((kind, ref) if kind else None)}
+
+
+def asked(*keys):
+    """The last SHOWN questions asked in any of these contexts ((kind, id), or None for no context), oldest first."""
+    return _views([x for x in store.read_lines(ASKS_REL)
+                   if ((x["ctx"]["kind"], x["ctx"]["id"]) if x.get("ctx") else None) in keys][-SHOWN:])

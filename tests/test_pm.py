@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import assign, autopilot, cli, config, feature, levels, pm, quota, relay, release, roadmap, serve, sources, store, t3
+from factory import assign, autopilot, cli, config, feature, flow, levels, pm, quota, relay, release, roadmap, serve, sources, store, t3
 
 from tests.test_supervisor import make_fake_t3_db
 
@@ -1938,6 +1938,27 @@ class Phase4(Base):
         self.assertEqual(serve.save_pm({"action": "unstick", "feature": "rev", "undo": True})[0], 200)
         self.assertIsNone(self.rows()["rev"]["nudged"])
         self.assertEqual(len(sent), 1)  # the sent agent stays
+
+    def test_the_flow_drawer_offers_unstick_only_when_the_server_takes_it(self):
+        self.stuck_review()
+        self.agents()
+        row = self.rows()["rev"]
+        store.write(pm.SNAP_REL, {"at": store.iso(self.T), "lifecycle": [row], "errors": {"life": []}})
+        offered = lambda: flow.item("rev", self.T)["action"]
+        self.assertEqual(offered(), {"kind": "unstick"})
+        # a question you answered and its agent has not closed: the row no longer waits on you, the server still refuses
+        iid = store.add_ask_item("rev", "action", "q", "s", "", [["a", "A"]], None, "", pm.UNSTICK_SENDER, None,
+                                 extra={"feature": "rev", "stage": row["stageName"]})["id"]
+        store.write("answers.json", {iid: {"choice": "a", "at": store.iso(self.T)}})
+        self.assertEqual(offered(), {"kind": "asked", "item": iid})
+        status, body = serve.save_pm({"action": "unstick", "feature": "rev"})
+        self.assertEqual(status, 400)
+        self.assertIn(f"has an open question ({iid})", body["error"])
+        store.write("answers.json", {})
+        store.resolve_item(iid)
+        self.assertEqual(offered(), {"kind": "unstick"})
+        self.assertEqual(serve.save_pm({"action": "unstick", "feature": "rev"})[0], 200)  # the drawer's own post
+        self.assertEqual(offered()["kind"], "nudged")
 
     def test_build_step_names_the_project(self):
         self.project("slow", createdAt=self.ago(12))
