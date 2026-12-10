@@ -318,6 +318,8 @@ def decide(item, choice, note=""):
     if relay.is_thread_live(rec["thread"]) is False:
         target, fell = _factory_instead(rec["thread"], rec["to"])
         rec.update(to=target["name"], thread=target["thread"], fellBack=fell)
+    if (pm.thread_record(pm.state(), rec["thread"]) or {}).get("act") == pm.STOPPED:  # as control_message refuses it
+        raise FactoryError(f"{rec['to']} was stopped: a message would start it again. Relaunch it on Agents > Control, then approve.")
     warning = pm.owner_warning(rec["thread"], product, project)
     extra = f" The owner added: {json.dumps(note.strip(), ensure_ascii=False)}." if note.strip() else ""
     relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle)

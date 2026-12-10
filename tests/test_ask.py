@@ -344,6 +344,16 @@ class DoItTest(Base):
         self.assertEqual(self.answer(item, "approve")[0], 200)
         self.assertEqual(len(relay.load_outbox()), 1)
 
+    def test_approve_is_refused_onto_a_stopped_thread_and_the_item_stays(self):
+        rec, item = self.held()
+        st = pm.state()
+        st.setdefault("threads", {})[rec["thread"]] = {"act": pm.STOPPED, "at": store.now_iso(), "by": "owner"}
+        store.write("pm.json", st)
+        status, got = self.answer(item, "approve")
+        self.assertEqual((status, "was stopped" in got["error"]), (400, True))
+        self.assertEqual((relay.load_outbox(), [x["id"] for x in self.inbox()], ask.get(rec["id"])["decision"]),
+                         ([], [item["id"]], None))
+
     def test_a_reached_budget_only_warns_on_approve(self):
         _, item = self.held()
         with mock.patch.object(budget, "check_product",
