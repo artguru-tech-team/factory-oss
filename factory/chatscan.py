@@ -158,7 +158,7 @@ def _skip_reason(con, tid, th, now, open_threads, slept, open_ids, filed_keys, i
     _, key, created, text = last
     if not (dt := t3.utc_ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
         return "asked less than 10 minutes ago", None, None
-    tail = text[-600:]
+    tail = text[text.rfind("\n", 0, max(0, len(text) - 600)) + 1:]  # whole lines: a cut can drop the "nothing" before "is waiting on you"
     rest = ACK.sub("", tail)
     asks = ASKS.search(tail) and (rest == tail or ASKS.search(rest) or OWN_ASK.search(rest))
     if not asks or NOT_WAITING.search(tail):
