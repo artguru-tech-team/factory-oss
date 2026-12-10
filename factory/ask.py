@@ -387,7 +387,10 @@ def get(aid):
 def conversation(kind="", ref=""):
     """GET /api/ask?kind&id: the last SHOWN questions asked in this context, oldest first."""
     context(kind, ref)  # refuses an unknown one
-    key = (kind, ref) if kind else None
-    rows = [x for x in store.read_lines(ASKS_REL)
-            if ((x["ctx"]["kind"], x["ctx"]["id"]) if x.get("ctx") else None) == key]
-    return {"items": _views(rows[-SHOWN:])}
+    return {"items": asked((kind, ref) if kind else None)}
+
+
+def asked(*keys):
+    """The last SHOWN questions asked in any of these contexts ((kind, id), or None for no context), oldest first."""
+    return _views([x for x in store.read_lines(ASKS_REL)
+                   if ((x["ctx"]["kind"], x["ctx"]["id"]) if x.get("ctx") else None) in keys][-SHOWN:])

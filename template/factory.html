@@ -2664,6 +2664,7 @@ dialog.ask-p::backdrop{background:transparent}
 /* --- End Ask panel --- */
 /* --- Flow (ui/flow.js) --- */
 .flow-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.flow-warn>span{min-width:0;overflow-wrap:anywhere}  /* a source error is often one long URL */
 .flow-box{position:relative;overflow-x:auto;max-width:100%;padding:0}  /* positioned: an sr-only cell must not widen the page */
 .flow{width:100%;min-width:980px;border-collapse:collapse;table-layout:fixed;font-size:13px}
 .flow th{text-align:left;font-weight:400;font-size:11px;color:var(--fog);padding:10px 6px}
@@ -2677,6 +2678,15 @@ dialog.ask-p::backdrop{background:transparent}
 .flow-age.flow-over{border-color:var(--red);background:rgba(235,87,87,.2);color:#fca5a5}
 .flow-age.flow-stuck{border-color:var(--orange);color:var(--orange)}
 .flow .flow-t{color:var(--paper)} .flow .flow-id{font-size:11px;color:var(--fog);margin-top:2px}
+.flow tbody tr[data-flow-id]{cursor:pointer} .flow tbody tr[data-flow-id]:hover{background:var(--wash)} .flow tbody tr:focus-visible{outline:2px solid var(--iris);outline-offset:-2px}
+@media(min-width:721px){#flowDrawer{width:min(540px,calc(100vw - 16px))}}
+#flowDwBody{overflow-wrap:anywhere} #flowDwBody>h2{margin:20px 0 8px}
+.flow-facts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 0;font-size:13px}
+.flow-facts dt{font-size:11px;color:var(--fog)} .flow-facts dd{margin:2px 0 0;color:var(--paper)} .flow-facts dd.flow-late{color:#fca5a5}
+.flow-meter{height:5px;border-radius:3px;background:var(--graphite);margin-top:10px;overflow:hidden} .flow-meter i{display:block;height:100%;background:var(--iris)} .flow-meter.flow-over i{background:var(--red)}
+.flow-next{margin:16px 0 0} .flow-next p{margin:0 0 8px;color:var(--paper)} .flow-next p.meta-line{color:var(--fog)}
+.flow-conv{display:flex;flex-direction:column;gap:8px}
+.flow-tl{list-style:none;margin:8px 0 0;padding:0 0 0 14px;border-left:1px solid var(--graphite);font-size:13px} .flow-tl li{margin-bottom:10px} .flow-tl .mono{font-size:11px;color:var(--fog);margin-left:6px}
 /* --- End Flow --- */
 </style>
 </head>
@@ -2710,6 +2720,11 @@ dialog.ask-p::backdrop{background:transparent}
   <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your message" placeholder="Ask a question, or tell the agent what to do" autofocus></textarea>
     <div class="ask-lv" id="askLv" aria-live="polite"></div>
     <div class="ask-foot"><button class="btn" type="submit">Ask</button><button class="btn primary" type="button" id="askDo">Do it</button><span class="fog">Ask: answer only. Do it: the agent acts. Enter asks.</span></div></form>
+</dialog>
+<dialog class="drawer" id="flowDrawer" aria-labelledby="flowDwTitle">
+  <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="flowDwTitle"></span>
+    <button class="icon-btn" type="button" data-flow-close aria-label="Close" style="margin-left:auto">×</button></div>
+  <div class="dw-body" tabindex="-1" autofocus><div class="dw-slide" id="flowDwBody"></div></div>
 </dialog>
 <dialog class="drawer" id="protoDrawer" aria-labelledby="protoDwTitle">
   <div class="dw-bar" id="protoDwBar"><span class="handle" aria-hidden="true"></span>
@@ -12150,7 +12165,7 @@ const HOW_TO_READ={
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
  "projects/cards":"All projects for the selected product, sorted with items waiting on you and off-track projects first. The burn-up at the top sums scope (grey) and merged units (purple) across build projects, with weekly merged bars underneath. Click any card to open its drawer.",
- "projects/flow":"One row per item, one column per stage. Features and bugs share the rows; a bug skips Idea, Prototype and Validated. A red age means the item sat longer than the product manager's limit for that stage, and \"unknown\" means no one recorded when it got there. Ask on a row talks to the agent responsible for it.",
+ "projects/flow":"One row per item, one column per stage. Features and bugs share the rows; a bug skips Idea, Prototype and Validated. A red age means the item sat longer than the product manager's limit for that stage, and \"unknown\" means no one recorded when it got there. Open a row for its next action, past conversations and history. Ask on a row talks to the agent responsible for it.",
  "projects/board/lanes":"The roadmap lanes (Now, Next, Later, Done). Order inside Now is the priority agents follow; drag cards or use the menu to move them. Yellow badges flag rows where agent activity disagrees with the lane.",
  "projects/board/drafts":"First-draft roadmaps proposed by the PM agent for products without one. Each row shows the goal and evidence behind it; approve rows individually or all at once to add them to the roadmap.",
  "projects/board/signals":"Customer asks and unanswered items from the last 7 days, matched to roadmap rows. Mark OK or Ignore, or queue a prototype when enough tickets ask for something new.",

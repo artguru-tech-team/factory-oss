@@ -5,10 +5,11 @@ flow.json keeps {item id: {stage, at[, card]}}, written by the build (`record`).
 stage; it is null for an item that was already there the first time, because when it got there is unknown. `card` is
 kept for a merged bug: the board drops it after a day, and it stays listed until its PR ships, for at most MERGED_KEEP
 from `card.mergedAt` (the first build that saw it merged)."""
+import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import autopilot, board, config, org, pm, release, runner, sources, store, t3
+from . import autopilot, board, config, feature, org, pm, release, runner, sources, store, t3
 
 REL = "flow.json"
 STAGES = ("Idea", "Prototype", "Validated", "Build", "Review", "Released", "Day 7/30")
@@ -23,6 +24,7 @@ FEATURE_NEXT = {IDEA: "Prototype not started", PROTOTYPE: "Prototype in progress
 BUG_STEP = {"intake": (BUILD, "Triage it"), "triage": (BUILD, "Waiting for a builder"),
             "building": (BUILD, "Build in progress"), "review": (REVIEW, "Review and merge its PR")}
 MERGED_KEEP = timedelta(days=30)  # a PR that no release ever logs must not stay listed for good
+HISTORY_SHOWN = 40
 NO_SNAPSHOT = "No product manager run yet, so projects are missing: run `factory pm memo`."
 
 
@@ -244,8 +246,9 @@ def _finish(row, question, seen, now):
     if "over" not in row:
         limit = row["limitDays"]
         row["over"] = limit is not None and days is not None and days > limit
+    row["days"] = days
     if question:
-        row.update(waitsOnYou=True, next=question.get("title") or question["id"])
+        row.update(waitsOnYou=True, next=question.get("title") or question["id"], question=question["id"])
     row["next"] = pm._clip(" ".join(str(row["next"] or "").split()), 120)
 
 
@@ -280,9 +283,11 @@ def _live_threads(rows, warnings, cfg):
     return out
 
 
-def data(now=None):
-    """GET /api/flow."""
+def data(now=None, only=None):
+    """GET /api/flow. only: keep just that item id."""
     rows, warnings, as_of, _ = items(now)
+    if only is not None:
+        rows = [r for r in rows if r["id"] == only]
     cfg = pm._guarded(warnings, "config", config.load, {})
     live = _live_threads(rows, warnings, cfg)
     names = pm._guarded(warnings, "products", store.products, {})
@@ -302,6 +307,80 @@ def data(now=None):
         row.update(thread=thread, owner={"kind": owner[0], "name": owner[1]})
     rows.sort(key=lambda r: (not r["waitsOnYou"], not (r["over"] or r.get("stuck")), r["stage"], str(r["title"]).lower()))
     return {"stages": STAGES, "rows": rows, "warnings": list(dict.fromkeys(warnings)), "asOf": as_of}
+
+
+def _action(row, now):
+    """The one button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
+    {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at}: an
+    unstick is already out; None: nothing to press."""
+    pid = row["project"]
+    if row["stage"] == PROTOTYPE and pid:
+        protos, p = store.protos(), store.find_project(pid)
+        own = [f.get("proto_id") for f in reversed(feature._list_features(pid)) if f.get("cur") != "done"]
+        mine = [x for i in own for x in protos if x["id"] == i] + pm._open_protos(p, protos, store.thread_links())
+        x = next((x for x in mine if x["versions"][0].get("status") == "waiting"), None)
+        if x:
+            v = x["versions"][0]
+            rel = str(v.get("file") or f"protos/{x['id']}/v{v['v']}.html")
+            return {"kind": "validate", "proto": x["id"], "v": v["v"], "name": x.get("feature") or x["id"],
+                    "url": f"{rel}?t={store.proto_token(rel)}" if rel.startswith("protos/") else None}
+    if not row["over"] or row["waitsOnYou"]:
+        return None
+    # unstick works on the product manager's own rows, never a bug; at its Prototype stage it only asks for a validation
+    snap = store.read(pm.SNAP_REL, {})
+    stage = next((r.get("stageName") for r in snap.get("lifecycle") or [] if r.get("id") == row["id"]), "Prototype")
+    if stage == "Prototype" or not _project_rows(snap, None, now)[row["id"]]["over"]:
+        return None
+    at = pm._ts((pm.state()["nudged"].get(row["id"]) or {}).get("at"))
+    if at and now - at < timedelta(days=pm.NUDGE_DAYS):
+        return {"kind": "nudged", "at": store.iso(at)}
+    return {"kind": "unstick"}
+
+
+def _history(ref, pid):
+    """{items: [{at, text}] newest first, note}: the stage changes the builds saw, plus the log of the project's own
+    features. Nothing earlier is known, and the note says since when."""
+    events = store.events(typ="item.stage", limit=sys.maxsize)["events"]
+    out = [{"at": e.get("at"), "text": f"Moved from {e['from']} to {e.get('stage')}" if e.get("from")
+            else f"First seen in {e.get('stage')}"} for e in events if e.get("item") == ref]
+    for f in feature._list_features(pid) if pid else []:
+        log = f.get("history")
+        out += [{"at": h.get("at"), "text": f"{f['id']}: {pm._clip(' '.join(str(h.get('event') or '').split()), 160)}"}
+                for h in (log if isinstance(log, list) else []) if isinstance(h, dict)]
+    out = sorted((x for x in out if pm._ts(x["at"])), key=lambda x: pm._ts(x["at"]))[::-1][:HISTORY_SHOWN]
+    if not events:
+        note = "No stage change is recorded yet: recording starts with the next build."
+    else:
+        note = f"Stage changes are recorded since {str(events[0].get('at'))[:10]}."
+        if not out:
+            note = f"Nothing is recorded for this item yet. {note}"
+    return {"items": out, "note": note}
+
+
+def _asked(ref, pid):
+    """The questions and "Do it" requests about an item: asked on its row, its project, or one of its inbox items."""
+    from . import ask  # ask imports this module for its item context
+    keys = [("item", ref)]
+    if pid:
+        box = store.inbox()
+        keys += [("project", pid)] + [("inbox", x.get("id")) for x in [*box["items"], *box["resolved"]]
+                                      if x.get("project") == pid]
+    return ask.asked(*keys)
+
+
+def item(ref, now=None):
+    """GET /api/flow/item?id: one row with its button, its history and what was asked about it. None: no such item."""
+    now = now or datetime.now(timezone.utc)
+    got = data(now, only=ref)
+    if not got["rows"]:
+        return None
+    row, warnings = got["rows"][0], got["warnings"]
+    pid = row["project"]
+    return {"row": row, "stages": STAGES,
+            "action": pm._guarded(warnings, "next action", lambda: _action(row, now), None),
+            "history": pm._guarded(warnings, "history", lambda: _history(ref, pid), None),
+            "asks": pm._guarded(warnings, "conversations", lambda: _asked(ref, pid), None),
+            "warnings": warnings}
 
 
 def record(now=None):

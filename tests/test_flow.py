@@ -7,6 +7,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
+from urllib.parse import quote
 
 from factory import access_jwt, ask, assign, build, config, feature, flow, pm, relay, runner, serve, sources, store
 from tests.test_ask import Base
@@ -488,9 +489,10 @@ class ApiTest(FlowBase):
         self.addCleanup(srv.shutdown)
         self.url = f"http://127.0.0.1:{srv.server_address[1]}/api/flow?k={self.key}"
 
-    def get(self, headers=None):
+    def get(self, headers=None, item=None):
+        url = self.url if item is None else self.url.replace("/api/flow?", f"/api/flow/item?id={quote(item)}&")
         try:
-            with urllib.request.urlopen(urllib.request.Request(self.url, headers=headers or {}), timeout=5) as resp:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=5) as resp:
                 return resp.status, json.loads(resp.read())
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
@@ -507,6 +509,155 @@ class ApiTest(FlowBase):
                 mock.patch.object(access_jwt, "person_email", return_value="pat@example.com"):
             status, got = self.get({"Cf-Ray": "x"})
         self.assertEqual((status, got.get("refused"), "rows" in got), (403, "role", False))
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=True), \
+                mock.patch.object(access_jwt, "person_email", return_value="pat@example.com"):
+            status, got = self.get({"Cf-Ray": "x"}, item="acme/shop#1")
+        self.assertEqual((status, got.get("refused"), "row" in got), (403, "role", False))
+
+    def test_one_item_by_its_id(self):
+        board(card(1, "building"))
+        status, got = self.get(item="acme/shop#1")
+        self.assertEqual((status, got["row"]["id"], got["asks"]), (200, "acme/shop#1", []))
+        status, got = self.get(item="acme/shop#2")
+        self.assertEqual((status, got["error"]), (404, "no item 'acme/shop#2' in the flow"))
+
+
+class ItemTest(FlowBase):
+    def proto(self, pid="widgets-proto", v=2, status="waiting", **kw):
+        store.save_protos([*store.protos(), {"id": pid, "product": "acme", "project": "widgets", "feature": "Widgets",
+                                            "versions": [{"v": v, "status": status}], **kw}])
+
+    def test_history_is_the_seen_stage_changes_and_the_feature_log_newest_first(self):
+        board(card(1, "building"))
+        with mock.patch.object(store, "now_iso", return_value=ago(days=3)):
+            flow.record(NOW - timedelta(days=3))
+        board(card(1, "review"), card(2, "building"))
+        with mock.patch.object(store, "now_iso", return_value=ago(days=1)):
+            flow.record(NOW - timedelta(days=1))
+        got = flow.item("acme/shop#1", NOW)["history"]
+        self.assertEqual([(h["at"], h["text"]) for h in got["items"]],
+                         [(ago(days=1), "Moved from Build to Review"), (ago(days=3), "First seen in Build")])
+        self.assertEqual(got["note"], f"Stage changes are recorded since {ago(days=3)[:10]}.")
+        # a project row: its features' own log is merged in by time, another project's is not
+        feature_record(1, 3, history=[{"at": ago(days=9), "event": "launched prototyper (title:x)", "stage": "proto"},
+                                      {"at": ago(hours=1), "event": "validated", "stage": "validated"},
+                                      "garbled", {"event": "undated"}])
+        feature_record(2, 3, project="other", history=[{"at": ago(hours=1), "event": "not mine"}])
+        with mock.patch.object(store, "now_iso", return_value=ago(hours=2)):
+            flow.record(NOW)
+        self.assertEqual([h["text"] for h in flow.item("widgets", NOW)["history"]["items"]],
+                         ["f1: validated", "First seen in Build", "f1: launched prototyper (title:x)"])
+
+    def test_history_keeps_the_newest_entries(self):
+        feature_record(1, 3, history=[{"at": ago(hours=n), "event": f"step {n}"} for n in range(flow.HISTORY_SHOWN + 5)])
+        got = flow.item("widgets", NOW)["history"]["items"]
+        self.assertEqual((len(got), got[0]["text"]), (flow.HISTORY_SHOWN, "f1: step 0"))
+
+    def test_an_empty_history_says_since_when_and_invents_nothing(self):
+        board(card(1, "building"))
+        got = flow.item("acme/shop#1", NOW)
+        self.assertEqual(got["history"], {
+            "items": [], "note": "No stage change is recorded yet: recording starts with the next build."})
+        with mock.patch.object(store, "now_iso", return_value=ago(days=2)):
+            flow.record(NOW - timedelta(days=2))
+        board(card(1, "building"), card(2, "building"))
+        self.assertEqual(flow.item("acme/shop#2", NOW)["history"], {
+            "items": [], "note": f"Nothing is recorded for this item yet. Stage changes are recorded since {ago(days=2)[:10]}."})
+        self.assertEqual((got["asks"], got["action"], got["row"]["age"]), ([], None, None))
+
+    def test_the_conversations_about_the_item(self):
+        board(card(1, "building"), card(2, "building"))
+        feature_record(1, 3)
+        ask.send("about the bug", "item", "acme/shop#1")
+        ask.send("about the other bug", "item", "acme/shop#2")
+        ask.send("about the project", "project", "widgets")
+        store.write("inbox.json", {"seq": 3, "resolved": [{"id": "d1", "project": "widgets", "title": "old"}],
+                                   "items": [{"id": "d3", "project": "other", "title": "not mine", "kind": "urgent"}]})
+        ask.send("about its answered question", "inbox", "d1")
+        ask.send("about another question", "inbox", "d3")
+        ask.send("about nothing")
+        texts = lambda ref: [m["text"] for m in flow.item(ref, NOW)["asks"]]
+        self.assertEqual(texts("acme/shop#1"), ["about the bug"])
+        self.assertEqual(texts("widgets"), ["about the project", "about its answered question"])
+        ask.reply(flow.item("acme/shop#1", NOW)["asks"][0]["id"], "It is a race.")
+        self.assertEqual(flow.item("acme/shop#1", NOW)["asks"][0]["reply"], "It is a race.")
+
+    def test_validate_the_waiting_prototype_of_a_prototype_row(self):
+        snapshot(life("widgets", "Prototype", 1))
+        self.proto()
+        action = flow.item("widgets", NOW)["action"]
+        self.assertEqual((action["kind"], action["proto"], action["v"]), ("validate", "widgets-proto", 2))
+        rel = "protos/widgets-proto/v2.html"
+        self.assertEqual(action["url"], f"{rel}?t={store.proto_token(rel)}")
+        # the button's own post takes it
+        self.assertEqual(serve.save_proto({"id": action["proto"], "v": action["v"], "action": "validate"})[0], 200)
+        self.assertIsNone(flow.item("widgets", NOW)["action"])
+
+    def test_only_a_file_under_protos_becomes_a_link(self):
+        snapshot(life("widgets", "Prototype", 1))
+        store.save_protos([{"id": "p", "product": "acme", "project": "widgets",
+                            "versions": [{"v": 1, "status": "waiting", "file": "javascript:alert(1)"}]}])
+        self.assertIsNone(flow.item("widgets", NOW)["action"]["url"])
+
+    def test_no_validate_past_the_prototype_stage(self):
+        snapshot(life("widgets", "Build", 1))
+        self.proto()
+        self.assertIsNone(flow.item("widgets", NOW)["action"])
+
+    def test_the_feature_records_prototype_wins(self):
+        feature_record(1, 2, ask_id="d9", proto_id="named-by-the-feature")
+        self.proto()
+        self.proto("named-by-the-feature", v=1, project=None, no_project=True)
+        self.assertEqual(flow.item("widgets", NOW)["action"]["proto"], "named-by-the-feature")
+
+    def test_unstick_only_what_the_pm_has_over_its_limit(self):
+        stuck = life("widgets", "Build", 30, stuck=True)
+        snapshot(stuck, life("acme:fresh", "Build", 1), life("acme:proto", "Prototype", 30, stuck=True))
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "unstick"})
+        self.assertIsNone(flow.item("acme:fresh", NOW)["action"])
+        self.assertIsNone(flow.item("acme:proto", NOW)["action"])  # unstick there needs a waiting version
+        board(card(1, "building"))
+        flow.record(NOW - timedelta(days=40))
+        board(card(1, "review"))
+        flow.record(NOW - timedelta(days=30))
+        self.assertIsNone(flow.item("acme/shop#1", NOW)["action"])  # over, but the PM does not follow bugs
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "nudged", "at": ago(days=1)})
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {},
+                                "nudged": {"widgets": {"at": ago(days=pm.NUDGE_DAYS + 1)}}})
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "unstick"})
+
+    def test_an_open_question_replaces_unstick(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        questions(("d7", {}))
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["row"]["question"], got["action"]), ("d7", None))
+
+    def test_a_record_that_moved_on_beats_the_stuck_snapshot(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        feature_record(1, 4)
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["row"]["stage"], got["action"]), (4, None))
+
+    def test_over_by_its_record_alone_is_not_unstick_able(self):
+        snapshot(life("widgets", "Build", 1))
+        feature_record(1, 3, since=ago(days=30))
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["row"]["over"], got["action"]), (True, None))  # unstick would refuse: not stuck
+
+    def test_a_part_that_cannot_be_read_leaves_the_rest(self):
+        board(card(1, "building"))
+        with open(store.path(ask.ASKS_REL), "w") as f:
+            f.write("not json\n")
+        got = flow.item("acme/shop#1", NOW)
+        self.assertEqual((got["asks"], got["row"]["id"]), (None, "acme/shop#1"))
+        self.assertTrue(any(w.startswith("conversations: ") for w in got["warnings"]))
+
+    def test_an_unknown_id_is_none(self):
+        board(card(1, "building"))
+        self.assertIsNone(flow.item("acme/shop#2", NOW))
+        self.assertIsNone(flow.item("", NOW))
 
 
 if __name__ == "__main__":

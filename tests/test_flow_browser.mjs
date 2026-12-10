@@ -1,6 +1,8 @@
 // Playwright check for Projects > Flow (1280 and 390 px): one row per item, a bug shows a dash in its first three
 // stages, an over-limit age is a red pill, "unknown" where no time was recorded, the type, waiting and product
 // filters, Ask opens the panel with the row as context, the table scrolls inside its box and the page never does.
+// The row drawer: Enter and click open it, Escape closes it, it shows the past exchange and the history, its button
+// posts to the existing endpoint, and the 5-minute reload waits only while it is open.
 // Run: PLAYWRIGHT=<playwright/index.mjs> node tests/test_flow_browser.mjs   (SHOTS=<dir> saves screenshots)
 
 import { spawn } from "node:child_process";
@@ -99,6 +101,119 @@ async function runView(name, viewport) {
   await noScroll("panel on a bug row");
   await shot("4-ask-bug");
   await page.click("[data-ask-close]");
+
+  const dw = page.locator("#flowDrawer"), body = page.locator("#flowDwBody"), isOpen = () => dw.evaluate(d => d.open);
+  const openRow = async id => { await row(id).locator(".flow-id").click(); await body.locator(".flow-facts").waitFor(); };
+  const noDrawerScroll = async what => {
+    await noScroll(what);
+    check(`no sideways scroll in the drawer: ${what}`, await dw.locator(".dw-body").evaluate(e => e.scrollWidth <= e.clientWidth + 1));
+  };
+  check("Ask on a row does not open the drawer", !(await isOpen()));
+  await row("rel").locator("[data-ask-kind]").press("Enter");
+  check("Enter on the row's Ask button: the panel only", !(await isOpen()) && await page.locator("#askPanel").evaluate(d => d.open));
+  await page.click("[data-ask-close]");
+
+  await row("rel").focus();
+  await page.keyboard.press("Enter");
+  await body.locator(".flow-facts").waitFor();
+  check("Enter on a row opens its drawer", await isOpen());
+  check("stage, owner and time against the limit", /Prototype[\s\S]*Owner[\s\S]*1d · limit 7d/i.test(await body.locator(".flow-facts").innerText()), await body.locator(".flow-facts").innerText());
+  check("the time bar", await body.locator(".flow-meter i").getAttribute("style") === "width:14%", await body.locator(".flow-meter i").getAttribute("style"));
+  const talk = await body.locator(".flow-conv").innerText();
+  check("a P1 exchange shows", talk.includes("Why is it still waiting?") && talk.includes("Version 2 needs your OK"), talk);
+  check("history says since when", /Stage changes are recorded since \d{4}-\d\d-\d\d\./.test(await body.innerText()));
+  check("the first sight is not dressed up as a move", (await body.locator(".flow-tl li").allInnerTexts()).join("|").startsWith("First seen in Prototype"));
+  check("an open drawer holds the 5-minute reload", await page.evaluate(() => !quiet()));
+  await noDrawerScroll("drawer on a waiting project");
+  await shot("5-drawer-waiting");
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("#flowDrawer").open);
+  check("Escape closes it", !(await isOpen()));
+  check("the focus goes back to the row", await page.evaluate(() => document.activeElement.dataset.flowId) === "rel");
+  check("then the reload counts down again", await page.evaluate(() => quiet()));
+
+  await openRow("rel");
+  await page.keyboard.press("/");
+  await page.waitForSelector("#askAgent");
+  check("/ in the drawer asks about the item", (await chip.innerText()).includes("rel"), await chip.innerText());
+  await page.fill("#askIn", `What changes in v2, ${name}?`);
+  await page.press("#askIn", "Enter");
+  await page.waitForFunction(n => document.querySelector("#askTh").innerText.includes(`What changes in v2, ${n}?`), name);
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(n => document.querySelector("#flowDwBody .flow-conv").innerText.includes(`What changes in v2, ${n}?`), name);
+  check("Escape closes the panel first, and the drawer shows the new question", await isOpen());
+  check("the drawer has no dead buttons on an exchange", await body.locator(".flow-conv button").count() === 0);
+
+  const posts = [];
+  await page.route(/\/api\/(pm|protos)(\?|$)/, async route => {
+    const req = route.request();
+    if (req.method() !== "POST") return route.continue();
+    posts.push([new URL(req.url()).pathname, req.postDataJSON()]);
+    const json = req.url().includes("/api/pm") ? { ok: true, thread: "t" } : { delivered: true, to: "the agent", version: { v: 2, status: "waiting" } };
+    await route.fulfill({ json });
+  });
+  if (name === "desktop") {
+    await body.locator("[data-flow-act]").click();
+    await page.waitForSelector("#flowDrawer .ff-toast");
+    check("Validate posts to /api/protos", JSON.stringify(posts) === JSON.stringify([["/api/protos", { id: "rel-proto", v: 2, action: "validate" }]]), JSON.stringify(posts));
+  }
+  await page.click("#flowDrawer [data-flow-close]");
+
+  await openRow("apgone");
+  check("over the limit: red full bar", await body.locator(".flow-meter.flow-over i").getAttribute("style") === "width:100%");
+  check("no conversation yet says so", (await body.locator(".flow-conv").innerText()).includes("No question about this item yet."));
+  await shot("6-drawer-stuck");
+  posts.length = 0;
+  check("the stuck row offers Unstick", await body.locator("[data-flow-act]").innerText() === "Unstick");
+  await body.locator("[data-flow-act]").click();
+  await page.waitForSelector("#flowDrawer .ff-toast");
+  check("Unstick posts to /api/pm", JSON.stringify(posts) === JSON.stringify([["/api/pm", { action: "unstick", feature: "apgone" }]]), JSON.stringify(posts));
+  await page.unroute(/\/api\/(pm|protos)(\?|$)/);
+  await page.mouse.click(5, 5);
+  if (await isOpen()) await page.keyboard.press("Escape");
+
+  await openRow("ds");
+  const log = (await body.locator(".flow-tl li").allInnerTexts()).join("|");
+  check("the feature's log is in the history, newest first", /First seen in Build.*\|f1: prototype validated.*\|f1: launched prototyper/.test(log), log);
+  await page.click("#flowDrawer [data-flow-close]");
+
+  await openRow("acme/shop#1763");
+  check("a bug's stage timeline", /Moved from Build to Review.*\|First seen in Build/.test((await body.locator(".flow-tl li").allInnerTexts()).join("|")));
+  check("a bug has no action button, and links its issue", await body.locator("[data-flow-act]").count() === 0 && await body.locator('a[href="https://example.test/acme/shop/1763"]').count() === 1);
+  await noDrawerScroll("drawer on a bug");
+  await shot("7-drawer-bug");
+  await page.click("#flowDrawer [data-flow-close]");
+
+  if (name === "mobile") {  // last, since it changes the stored prototype: the real round trip
+    await openRow("rel");
+    await body.locator("[data-flow-act]").click();
+    await page.waitForFunction(() => !document.querySelector("#flowDwBody [data-flow-act]"));
+    check("a real validate removes the button", (await body.innerText()).includes("Answer in Today"));
+    await shot("8-drawer-validated");
+    await body.locator("[data-flow-today]").click();
+    await page.waitForSelector("#main [data-form]");
+    check("Answer in Today opens that question and closes the drawer", !(await isOpen()) && (await page.locator("#main [data-form]").count()) === 1 && page.url().includes("inbox/waiting"));
+  } else {
+    await openRow("ds");
+    await body.locator('a:has-text("Open the project")').click();
+    await page.waitForFunction(() => location.hash.includes("projects/cards/ds"));
+    check("the project link closes the row drawer", !(await isOpen()));
+    await page.goto(`${info.url}#/all/projects/flow`, { waitUntil: "networkidle" });
+    await rows.first().waitFor();
+    await page.click("#askBtn");
+    await openRow("rel");
+    await body.locator("[data-flow-today]").click();
+    await page.waitForSelector("#main [data-form]");
+    const panel = await page.locator("#askPanel").evaluate(d => [d.open, d.matches(":modal")]);
+    check("an Ask panel left open stays beside the next page, not modal over it", panel[0] && !panel[1], String(panel));
+    await page.click("[data-ask-close]");
+  }
+
+  // a source error is often one long URL: it must wrap, not widen the page
+  await page.goto(`${info.url}#/all/projects/flow`, { waitUntil: "networkidle" });
+  await rows.first().waitFor();
+  await page.evaluate(() => { flowUI.data.warnings = [`bug board: gh api search/issues?q=${"repo%3Aacme%2Fshop+".repeat(30)}`]; render(); });
+  await noScroll("a long source warning");
 
   check("no console errors", errors.length === 0, errors.join(" | "));
   await page.close();
