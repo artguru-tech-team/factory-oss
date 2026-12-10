@@ -7,7 +7,7 @@ import re
 import secrets
 from contextlib import closing
 
-from . import autopilot, config, feature, flow, jobs, levels, pm, relay, release, runner, store, supervisor, t3
+from . import autopilot, config, feature, flow, jobs, levels, pm, relay, release, runner, store, supervisor, t3, uploads
 from .store import FactoryError
 
 ASKS_REL = "asks.jsonl"
@@ -302,7 +302,7 @@ def today_row(item):
             "context": f"{item['context']}\n{name} is closed now: Approve sends this to the {FACTORY_PM}."}
 
 
-def decide(item, choice, note=""):
+def decide(item, choice, note="", files=()):
     """The owner answered a held "Do it" (item: its open Today item). "approve" queues the stored request once, "reject"
     drops it. The item is closed in the same lock that queues, so a second answer finds it gone (AlreadyDecided).
     Approve is refused, and the item stays open, when `send-agent` is now off or all agents are paused. A reached
@@ -325,7 +325,7 @@ def decide(item, choice, note=""):
         if entry:
             refuse()
         answers = store.read("answers.json", {})
-        answers[item["id"]] = {"choice": choice, "note": note, "at": store.now_iso()}
+        answers[item["id"]] = {"choice": choice, "note": note, **({"files": files} if files else {}), "at": store.now_iso()}
         store.write("answers.json", answers)
         sent = {"msg": entry["id"], "at": entry["at"], "to": rec["to"], "thread": rec["thread"],
                 "fellBack": rec["fellBack"]} if entry else {}
@@ -345,6 +345,7 @@ def decide(item, choice, note=""):
     pm._resolve_control_thread(rec["thread"])  # the refusals of control_message: T3 unreadable, a closed thread, a subagent
     warning = pm.owner_warning(rec["thread"], product, project)
     extra = f" The owner added: {json.dumps(note.strip(), ensure_ascii=False)}." if note.strip() else ""
+    extra += uploads.agent_text(files)
     relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle)
     return rec, warning
 

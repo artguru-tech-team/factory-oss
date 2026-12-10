@@ -620,6 +620,7 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
 
     if status == "sent-back":
         reason = latest.get("sent_back_reason") or latest.get("note") or "changes requested"
+        shown = uploads.agent_text(latest.get("sent_back_files"))  # the paths go to the agent, not the history
         new_rev = (rec.get("rev") or 0) + 1
         with _launching(rec, f"proto-rev:{new_rev}", f"Relaunch prototyper for feature {fid}",
                         f"Prototype {rec.get('proto_id')} sent back (rev {new_rev}): {reason}", now_dt, by) as who:
@@ -633,13 +634,13 @@ def _advance_validated(rec, now_dt, now_iso, by="pm"):
                     f"Prototype {rec['proto_id']} was sent back (rev {new_rev}): {reason}\n"
                     f"Update the prototype and register the new version with:\n"
                     f'factory proto add --product {rec["product"]} --project {rec["project"]} --feature "{fid} {_idea_short(rec["idea"])}" '
-                    f'--file <path> --look-at "<what to check>"\nThen stop.'
+                    f'--file <path> --look-at "<what to check>"\nThen stop.{shown}'
                 )
                 r.send(run_id, msg)
                 new_run_id = run_id
             else:
                 new_run_id = _launch(
-                    _proto_brief({**rec, "rev": new_rev}, reason=reason),
+                    _proto_brief({**rec, "rev": new_rev}, reason=reason + shown),
                     f"feature {fid}: prototype rev {new_rev}",
                     fid,
                 )

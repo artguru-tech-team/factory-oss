@@ -819,6 +819,7 @@ def answered(since=None, ids=None, sender=None):
             label = next((t for k, t in it["options"] if k == a["choice"]), a["choice"])
             out.append({"id": it["id"], "project": it["project"], "title": it["title"], "choice": a["choice"],
                         "choiceLabel": label, "note": a.get("note", ""), "at": a["at"], "from": it.get("from"),
+                        **({"files": uploads.paths(a["files"])} if a.get("files") else {}),
                         **({"by": a["by"]} if a.get("by") else {})})
     return sorted(out, key=lambda x: x["at"])
 
@@ -843,6 +844,7 @@ def answers(a):
             break
         time.sleep(min(2, max(0.1, deadline - time.time())))
     text = "\n".join(f"{x['id']}\t{x['choice']}\t{x['choiceLabel']}\t{x['note']}"
+                     + (f"\tfiles: {', '.join(f['path'] for f in x['files'])}" if x.get("files") else "")
                      + (f"\tby {x['by']['name']} (project PM, not the owner)" if x.get("by") else "") for x in out) or "no answers"
     return out, text
 
@@ -2150,6 +2152,8 @@ def proto_show(a):
              f"{proto.get('project') or ''}"]
     for v in proto.get("versions", []):
         lines.append(f"  v{v.get('v', '?')} {v.get('status', '?')} {v.get('date', '')}")
+        if v.get("status") == "sent-back":
+            lines += [f"    file: {f['path']} ({f['name']})" for f in uploads.paths(v.get("sent_back_files"))]
     return proto, "\n".join(lines)
 
 
@@ -2225,6 +2229,7 @@ def roadmap_list(a):
             if it.get("note"):  # "what done means": the owner writes it for agents
                 # every line indented, so a note can never pass for a lane header or a ranked item
                 lines += ["        " + ln.replace("\t", " ") for ln in it["note"].splitlines()]
+            lines += [f"        file: {f['path']} ({f['name']})" for f in uploads.paths(it.get("files"))]
         lines.append("")
 
     stale = [f"{prod}: {' '.join(str(src.get('error') or src.get('warning')).split())} (last sync {src.get('syncedAt') or 'never'})"
