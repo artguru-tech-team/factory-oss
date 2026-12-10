@@ -372,7 +372,14 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
 .held-strip .btn,.hcallout .btn{margin-left:auto;flex:none}
 .hcallout{margin:0 0 18px}.hcallout .cbody{min-width:0;flex:1}
 .tbl.wakeup{table-layout:fixed}
-.tbl.wakeup th:nth-child(2){width:120px}.tbl.wakeup th:nth-child(3){width:270px}.tbl.wakeup th:nth-child(4){width:70px}.tbl.wakeup th:nth-child(5){width:130px}.tbl.wakeup th:nth-child(6){width:270px}
+.tbl.wakeup th:nth-child(2){width:120px}.tbl.wakeup th:nth-child(3){width:200px}.tbl.wakeup th:nth-child(4){width:90px}.tbl.wakeup th:nth-child(5){width:70px}.tbl.wakeup th:nth-child(6){width:110px}.tbl.wakeup th:nth-child(7){width:270px}
+.nudges{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:999px;font:11px var(--mono);color:var(--fog);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}
+.nudges.capped{color:var(--red);background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.4)}
+.today .sub{font-size:11px;color:var(--ash);margin-top:2px}.today .sub.capped{color:var(--red)}
+.capline{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;color:var(--mist)}
+.capedit{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}.capedit .input{width:72px;height:28px;font-size:12px;padding:0 8px}.capedit .btn.primary{height:26px;padding:0 10px}
+.capok{color:var(--green);font-size:12px}.caperr{color:var(--red);font-size:12px}.capnote{color:var(--ash);font-size:11.5px}
+.maxopt{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mist);min-height:28px}.maxopt .input{width:90px;height:28px}.maxopt .input:disabled{opacity:.45}
 .tbl.wakeup tbody tr{cursor:pointer}
 .tbl.wakeup tbody tr:hover td{background:var(--wash2)}
 .tbl.wakeup tbody tr:focus-visible{outline:1.5px solid var(--mist);outline-offset:-2px}
@@ -424,9 +431,10 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
   .tbl.wakeup td.p{grid-column:1;grid-row:1}
   .tbl.wakeup td.state{grid-column:2;grid-row:1;justify-self:end}
   .tbl.wakeup td.wakes{grid-column:1/-1;grid-row:2}
-  .tbl.wakeup td.next{grid-column:1;grid-row:3;align-self:center}
-  .tbl.wakeup td.held{grid-column:2;grid-row:3;justify-self:end;align-self:center}
-  .tbl.wakeup td:last-child{grid-column:1/-1;grid-row:4;padding-top:8px;border-top:.5px solid rgba(255,255,255,.05)}
+  .tbl.wakeup td.today{grid-column:1/-1;grid-row:3;display:flex;flex-wrap:wrap;align-items:center;gap:8px}.tbl.wakeup td.today::before{content:"Wakes today";font-size:11px;color:var(--ash)}.tbl.wakeup td.today .sub{margin:0}
+  .tbl.wakeup td.next{grid-column:1;grid-row:4;align-self:center}
+  .tbl.wakeup td.held{grid-column:2;grid-row:4;justify-self:end;align-self:center}
+  .tbl.wakeup td:last-child{grid-column:1/-1;grid-row:5;padding-top:8px;border-top:.5px solid rgba(255,255,255,.05)}
   .goal{max-width:none}.held-strip{flex-wrap:wrap}.held-strip .btn{margin-left:0}
 }
 
@@ -5491,6 +5499,48 @@ const apProject=pid=>(DATA.autopilot&&DATA.autopilot.projects||[]).find(p=>p.pro
 const apStateOf=thread=>{const a=(DATA.agents||[]).find(x=>x.thread===thread)||((DATA.autopilot&&DATA.autopilot.sessions)||[]).find(x=>x.thread===thread);return a?{state:a.state,stateLabel:AP_STATE_LABEL[a.state]||a.state,idle_since:a.since,tokens:a.tokens,task:a.task||""}:{state:"gone",stateLabel:"Thread gone",idle_since:null,tokens:null,task:""}};
 const apEveryOpts=(sel,withOff)=>(withOff?`<option value="0" ${sel===0?"selected":""}>Off</option>`:"")+AP_EVERY.map(h=>`<option value="${h}" ${h===sel?"selected":""}>Every ${h} hour${h>1?"s":""}</option>`).join("");
 const apPlural=(n,w)=>`${n} ${w}${n===1?"":"s"}`;
+let apCap=null,apCapSaved=null,apCapTimer=0;  // apCap: the open cap editor in the banner, {k:"cap"|"def",val,err,srv,busy}
+const apRows=()=>(DATA.autopilot&&DATA.autopilot.projects)||[];
+const apTotal=()=>apRows().reduce((n,x)=>n+(x.nudged_today||0),0);
+const apDefaultMax=()=>(DATA.autopilot&&DATA.autopilot.default_max_per_day)||4;
+const AP_MAX=1000,AP_MAX_ERR=`Whole number from 1 to ${AP_MAX}.`;  // per-project max, as store.per_day_ok; the global cap has none
+const apWhole=(v,max=Infinity)=>/^\d+$/.test(v.trim())&&+v>=1&&+v<=max?+v:null;
+function apCapHint(k,v){
+  const n=apWhole(v,k==="cap"?Infinity:AP_MAX);
+  if(k==="cap")return n&&n<apTotal()?`Today's total is already ${apTotal()}: lowering the cap below it holds further nudges until tomorrow.`:"";
+  const def=apRows().filter(p=>!p.own_max),own=apRows().length-def.length;
+  if(!n)return "";
+  return `Changes ${apPlural(def.length,"project")} that ${def.length===1?"uses":"use"} the default${own?`; ${own} with ${own===1?"its own max keeps it":"their own max keep it"}`:""}.`+(def.some(p=>p.nudged_today>=n)?" Some of them already used that many today and stop until tomorrow.":"");
+}
+function apCapLine(k){
+  const cap=k==="cap",cur=cap?DATA.autopilot.daily_cap:apDefaultMax(),b=`<b class="mono" style="color:var(--paper)">${esc(cur)}</b>`,u=apCap&&apCap.k===k?apCap:null;
+  if(!u){
+    const text=cap?`Max ${b} nudges per day across projects <span class="fog">(today ${apTotal()}/${esc(cur)})</span>`
+      :`Default max per project: ${b} nudges per day <span class="fog">(${apRows().filter(p=>!p.own_max).length} of ${apRows().length} projects use it, new projects start with it)</span>`;
+    return `<div class="capline" data-ap-capline="${k}"><span>${text}</span><button class="btn sm" type="button" data-ap-cap="${k}">Edit ${cap?"cap":"default"}</button>${apCapSaved===k?'<span class="capok" role="status">Saved</span>':""}</div>`;
+  }
+  const dis=u.busy?" disabled":"",note=apCapHint(k,u.val);
+  return `<div class="capline" data-ap-capline="${k}"><span class="capedit">${cap?"Max":"Default max per project:"} <input class="input mono" id="apCapIn" inputmode="numeric" value="${esc(u.val)}" aria-label="${cap?"Global daily cap":"Default max per project"}"${u.err?' aria-invalid="true" style="border-color:var(--red)"':""}${dis}> ${cap?"nudges per day across projects":"nudges per day"}
+      <button class="btn primary sm" type="button" data-ap-cap-save${dis}>${u.busy?"Saving…":"Save"}</button>
+      <button class="btn sm" type="button" data-ap-cap-cancel${dis}>Cancel</button></span>
+    ${u.err?`<span class="caperr" role="alert">${esc(u.err)}</span>`:u.srv?`<span class="caperr" role="alert">Not saved: ${esc(u.srv)} <button class="btn sm" type="button" data-ap-cap-save>Retry</button></span>`:`<span class="capnote" id="apCapNote">${esc(note)}</span>`}</div>`;
+}
+function apCapOpen(k){
+  apCap={k,val:String(k==="cap"?DATA.autopilot.daily_cap:apDefaultMax())};apCapSaved=null;render();
+  const i=$("#apCapIn");if(i)i.select();
+}
+function apCapSave(){
+  const u=apCap;if(!u||u.busy)return;
+  const cap=u.k==="cap",n=apWhole(u.val,cap?Infinity:AP_MAX);u.srv="";
+  if(n===null){u.err=cap?"Whole number, 1 or more.":AP_MAX_ERR;render();const i=$("#apCapIn");if(i)i.focus();return}
+  u.err="";u.busy=true;render();
+  apPost(cap?"cap":"default",{value:n},()=>{
+    if(cap)DATA.autopilot.daily_cap=n;
+    else{DATA.autopilot.default_max_per_day=n;apRows().forEach(p=>{if(!p.own_max)p.max_per_day=n})}
+    apCap=null;apCapSaved=u.k;clearTimeout(apCapTimer);
+    apCapTimer=setTimeout(()=>{apCapSaved=null;const el=document.querySelector(".capok");if(el)el.remove()},2500);
+  },err=>{u.busy=false;u.srv=err.message});
+}
 
 /* --- Changelog & Home What's New --- */
 const CL_SEEN_KEY = "fac_changelog_last_seen_v1";
@@ -7133,7 +7183,7 @@ function viewAutopilotTab(prod){
       <button class="btn primary" type="button" style="margin-top:16px" data-ap-add>+ Add project</button>
     </div>`;
   const table=`<div class="box" style="padding:0;overflow:hidden"><table class="tbl wakeup"><thead><tr>
-      <th>Project / session</th><th>State</th><th>Wakes on</th><th>Held</th><th>Next nudge</th><th style="text-align:right">Autopilot</th>
+      <th>Project / session</th><th>State</th><th>Wakes on</th><th>Wakes today</th><th>Held</th><th>Next nudge</th><th style="text-align:right">Autopilot</th>
     </tr></thead><tbody>${projects.map(apRow).join("")}</tbody></table></div>`;
   const heldRows=projects.filter(p=>p.held.length),nHeld=heldRows.reduce((n,p)=>n+p.held.length,0);
   const strip=!paused&&heldRows.length?`<div class="held-strip" role="status">
@@ -7143,7 +7193,8 @@ function viewAutopilotTab(prod){
   const footer=paused?"Autopilot is paused.":`<span ${Tf("Next scheduled autopilot cron run and last PR event check time (UTC).")}>Next run and event check ${ap?esc(ap.next_run):"—"}${ap&&ap.last_check?`, last check ${hm(ap.last_check)}`:""}.</span> Last run: ${num(ap?ap.last_nudged:0,"Projects nudged on the latest autopilot sweep.")} nudged, ${num(ap?ap.last_skipped:0,"Projects skipped (busy, paused, cap, or waiting) on the latest sweep.")} skipped. ${measuredLbl("autopilot.json & T3 thread state")}`;
   return `${t3Banner}${pauseBanner}${header}
     <div class="banner" style="margin:0 0 16px;color:var(--fog);line-height:1.5">
-      <strong style="color:var(--paper);font-weight:510">Open projects are enrolled automatically</strong> when they have an agent session, and the supervisor flags the ones without. Skips sessions waiting on you. Skips sessions that are working or still have workers running. Max ${ap?esc(ap.daily_cap):"12"} nudges per day across projects. Goals that touch production, money or merges are nudged too: the session asks you at the gate. Stops when done criteria are met.
+      <strong style="color:var(--paper);font-weight:510">Open projects are enrolled automatically</strong> when they have an agent session, and the supervisor flags the ones without. Skips sessions waiting on you. Skips sessions that are working or still have workers running. Goals that touch production, money or merges are nudged too: the session asks you at the gate. Stops when done criteria are met.
+      ${ap?apCapLine("cap")+apCapLine("def"):""}
     </div>
     ${strip}${projects.length?table:empty}
     <div class="fog" style="font-size:12px;margin-top:12px">${footer}</div>`;
@@ -7161,6 +7212,11 @@ function apWakes(p){
     ? `<span class="wchip${p.enabled&&!paused?" on":""}" ${Tf(`Timer every ${p.every_hours} hours`)}>Timer <span class="n">${p.every_hours}h</span></span>`
     : `<span class="wchip dis" ${Tf("Timer is off for this project")}>Timer off</span>`;
   return `<div class="wakes">${timer}${Object.keys(AP_EVENTS).map(ev).join("")}</div>${noPr?'<div class="nopr">No PR linked yet</div>':""}`;
+}
+
+function apToday(p){
+  const n=p.nudged_today||0,own=n>=p.max_per_day,all=apTotal()>=DATA.autopilot.daily_cap,why=p.enabled&&(own||all);
+  return `<span class="nudges${why?" capped":""}" ${Tf("Nudges today / this project's max per day.")}>${n}/${esc(p.max_per_day)}</span><div class="sub">${p.own_max?"own max":"default"}</div>${why?`<div class="sub capped">capped${own?"":" by global cap"}</div>`:""}`;
 }
 
 function apGoalHTML(p){
@@ -7238,6 +7294,7 @@ function apRow(p){
       ${apGoalHTML(p)}<div class="thread">thread · ${esc(p.thread||"—")}</div></td>
     <td class="state"><span class="stt" ${Tf("Live thread status and waiting item id if blocked on your answer.")}><i class="dot ${AP_DOT[p.state]||"d-done"}"></i><span>${esc(p.stateLabel||"—")}</span>${p.workersRunning?`<span class="fog" style="font-size:11px" ${Tf("Active child workers running in this thread.")}>· ${p.workersRunning} worker${p.workersRunning>1?"s":""} running</span>`:""}</span></td>
     <td class="wakes">${apWakes(p)}</td>
+    <td class="today">${apToday(p)}</td>
     <td class="held">${held}</td>
     <td class="next"><div class="due" ${Tf("Next scheduled timer nudge (UTC).")}>${esc(due)}</div><div class="sub" ${Tf("Latest PR event check (UTC).")}>${esc(check)}</div></td>
     <td><div class="acts">
@@ -7261,19 +7318,24 @@ function apHistKind(r){
 function apDrawerHist(p){
   const name=(DATA.projects.find(x=>x.id===p.project)||{name:p.project}).name,ap=DATA.autopilot||{};
   const wakes=[p.every_hours>0?`Timer ${p.every_hours}h`:"Timer off",...Object.keys(AP_EVENTS).filter(k=>p.events[k]).map(k=>AP_EVENTS[k][0])].join(" · ");
-  const total=(ap.projects||[]).reduce((n,x)=>n+(x.nudged_today||0),0),capped=p.nudged_today>=p.max_per_day||total>=ap.daily_cap;
-  const callout=p.held.length?`<div class="hcallout"><div class="cbody"><b>${apPlural(p.held.length,"event")} held${capped?" · daily cap reached":p.state==="running"?" · session working":""}</b>
-      <div>${capped?"The cap is reached, so these wait until tomorrow. They are not dropped.":"They go out as one nudge when the session is idle."}</div>
+  const total=apTotal(),why=p.nudged_today>=p.max_per_day?"own":total>=ap.daily_cap?"global":"",held=p.held.length;
+  const title=why?`<b style="color:var(--red)">Daily cap reached</b>${held?` · ${apPlural(held,"event")} held`:""}`
+    :`<b>${apPlural(held,"event")} held${p.state==="running"?" · session working":""}</b>`;
+  const text=why==="own"?`This project used all ${esc(p.max_per_day)} of its wakes today. Raise its max with Edit${p.own_max?"":" or raise the default on the page"}, or wait until tomorrow.`
+    :why==="global"?`All projects together used the global cap of ${esc(ap.daily_cap)}. Raise it from the explainer on the page, or wait until tomorrow.`
+    :"They go out as one nudge when the session is idle.";
+  const callout=why||held?`<div class="hcallout"><div class="cbody">${title}
+      <div>${text}${why&&held?" Held events wait, they are not dropped.":""}</div>
       ${p.held.map(h=>`<div style="margin-top:4px"><span class="mono ash">${hm(h.at)}</span> · ${esc(h.text)}</div>`).join("")}</div>
-      <button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-send="${esc(p.project)}"${capped||!p.enabled?" disabled":""}>Deliver now</button></div>`:"";
+      ${held?`<button class="btn" type="button" style="height:28px;padding:0 8px;font-size:12px" data-ap-send="${esc(p.project)}"${why||!p.enabled?" disabled":""}>Deliver now</button>`:""}</div>`:"";
   const items=[...(p.history||[])].reverse().map(h=>{const[k,t]=apHistKind(h.result);
     return `<li class="hitem"><span class="ht" ${Tf("Wake event time (UTC).")}>${hm(h.at)}</span><i class="hd ${k}"></i><div><div class="hx"><span class="k ${k}">${k}</span>${esc(t)}</div>${h.since?`<div class="hs">since ${hm(h.since)}</div>`:""}</div></li>`}).join("");
   return `<h3 class="pp-title">${esc(name)}</h3>
     <div class="mono fog" style="font-size:11px">${p.pr?`PR #${p.pr}`:"no PR linked"} · thread ${esc(p.thread||"—")}</div>
     <div class="goal" style="margin-top:8px;max-width:52ch">${esc(p.goal)}</div>
     <div class="props"><span class="prop" ${Tf("Configured autopilot wake triggers.")}><span class="ash">Wakes on</span> ${esc(wakes)}</span><span class="prop" ${Tf("Current T3 session state and any waiting inbox item ID.")}><i class="dot ${AP_DOT[p.state]||"d-done"}"></i> ${esc(p.stateLabel||"—")}</span></div>
-    <div class="hstats"><div class="hstat" ${Tf("Nudges sent to this project today / per-project daily cap.")}><div class="n">${p.nudged_today}<small>/${p.max_per_day}</small></div><div class="l">wakes today</div></div>
-      <div class="hstat" ${Tf("Total nudges sent across all projects today / global daily cap.")}><div class="n">${total}<small>/${ap.daily_cap}</small></div><div class="l">all projects</div></div>
+    <div class="hstats"><div class="hstat${why==="own"?" warn":""}" ${Tf("Nudges sent to this project today / per-project daily cap.")}><div class="n">${p.nudged_today}<small>/${p.max_per_day}</small></div><div class="l">wakes today</div></div>
+      <div class="hstat${why==="global"?" warn":""}" ${Tf("Total nudges sent across all projects today / global daily cap.")}><div class="n">${total}<small>/${ap.daily_cap}</small></div><div class="l">all projects</div></div>
       <div class="hstat${p.held.length?" warn":""}" ${Tf("PR events queued until this thread becomes idle.")}><div class="n">${p.held.length}</div><div class="l">held for this thread</div></div></div>
     ${callout}
     <div class="hsec">Wake history</div>
@@ -7323,6 +7385,11 @@ function apDrawerEdit(p){
       <div class="asknote">Session answers with <code>factory autopilot propose ${esc(p.project)} "&lt;goal&gt;" --why "..."</code></div></div>
     <div class="field"><label for="apEditEvery">Timer</label><select id="apEditEvery" class="select">${apEveryOpts(p.every_hours,true)}</select></div>
     <div class="field"><label for="apEditWorkers">Workers per nudge</label><select id="apEditWorkers" class="select">${[1,2,3,4].map(n=>`<option value="${n}" ${n===(p.workers||1)?"selected":""}>${n===1?"1 (the session alone)":n+" parallel workers"}</option>`).join("")}</select></div>
+    <div class="field" role="radiogroup" aria-label="Max wakes per day"><label>Max wakes per day <span class="ash">(this project)</span></label>
+      <label class="maxopt"><input type="radio" name="apMax" id="apMaxDef"${p.own_max?"":" checked"}>Use the default (${esc(apDefaultMax())} per day)</label>
+      <label class="maxopt"><input type="radio" name="apMax" id="apMaxOwn"${p.own_max?" checked":""}>Own max <input id="apMaxN" class="input mono" inputmode="numeric" aria-label="Own max per day" value="${esc(p.own_max?p.max_per_day:apDefaultMax())}"${p.own_max?"":" disabled"}></label>
+      <div class="err" id="apMaxErr" role="alert" style="display:none">${AP_MAX_ERR}</div>
+      <div class="ev-note" style="margin:0">Own max: whole number from 1 to ${AP_MAX}. Same as <span class="mono">factory autopilot set ${esc(p.project)} --max-per-day N</span> (or <span class="mono">--max-per-day default</span>). The global cap still applies on top.</div></div>
     <div class="field"><label>Wake on PR events</label><div class="ev-list" id="apEvList">${Object.keys(AP_EVENTS).map(k=>`<label class="ev-opt${p.pr?"":" dis"}"><input type="checkbox" data-ap-ev="${k}"${p.events[k]&&p.pr?" checked":""}${p.pr?"":" disabled"}><div><div class="t">${AP_EVENTS[k][0]}</div><div class="d">${AP_EVENTS[k][1]}</div></div></label>`).join("")}</div>
       <div class="ev-note">${p.pr?"All off by default. Events are checked every 30 minutes and held while the session is working.":"No PR linked yet. Link a PR to this project to turn event wakes on; the timer still works."}</div></div>
     <div class="preview"><div class="preview-h">Nudge preview<span class="pv-tabs" id="apPvTabs"></span></div><div class="preview-body" id="apPvBody"></div><div class="preview-f" id="apPvFoot" ${Tf("Target thread and wake count per trigger.")}></div></div>
@@ -7386,14 +7453,14 @@ function syncApDrawer(){
   if(!dw.open)dw.showModal();
 }
 
-function apPost(action,body,onOk){
+function apPost(action,body,onOk,onErr){
   fetch("api/autopilot"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action,...body})})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
       if(onOk)onOk(b);
       render();
     }))
-    .catch(err=>{toast("Not saved: "+err.message);render();});
+    .catch(err=>{if(onErr)onErr(err);else toast("Not saved: "+err.message);render();});
 }
 
 function apToggle(pid,on){
@@ -7416,7 +7483,7 @@ function apAdd(ask){
   if(ask){
     apPost("add",{project:proj,thread:thread,ask:true,every_hours:every,enabled:false},b=>{
       const st=apStateOf(b.thread||thread);
-      (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:"",goal_status:"asked",asked_at:b.asked_at,every_hours:b.every_hours||every,enabled:false,max_per_day:b.max_per_day||4,last_nudge_at:null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:"waiting_goal",events:b.events||{},pr:null,held:[]});
+      (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:"",goal_status:"asked",asked_at:b.asked_at,every_hours:b.every_hours||every,enabled:false,max_per_day:apDefaultMax(),own_max:false,nudged_today:0,last_nudge_at:null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:"waiting_goal",events:b.events||{},pr:null,held:[]});
       closeApDrawer();toast("Asked session for a goal");
     });
     return;
@@ -7424,7 +7491,7 @@ function apAdd(ask){
   if(!goal){$("#apAddGoalErr").style.display="block";return}
   apPost("add",{project:proj,thread:thread,goal:goal,every_hours:every,enabled:enabled},b=>{
     const st=apStateOf(b.thread||thread);
-    (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:b.goal||goal,goal_status:"set",every_hours:b.every_hours||every,enabled:!!b.enabled,max_per_day:b.max_per_day||4,last_nudge_at:b.last_nudge_at||null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:b.enabled?"warm":"off",events:b.events||{},pr:null,held:[]});
+    (DATA.autopilot.projects=DATA.autopilot.projects||[]).push({project:b.project||proj,thread:b.thread||thread,goal:b.goal||goal,goal_status:"set",every_hours:b.every_hours||every,enabled:!!b.enabled,max_per_day:apDefaultMax(),own_max:false,nudged_today:0,last_nudge_at:b.last_nudge_at||null,history:b.history||[],state:st.state,stateLabel:st.stateLabel,idle_since:st.idle_since,tokens:st.tokens,last_result:null,last_result_at:null,next_due:null,nudge:b.enabled?"warm":"off",events:b.events||{},pr:null,held:[]});
     closeApDrawer();toast("Project added");
   });
 }
@@ -7498,9 +7565,11 @@ function apSave(){
   if(!d.goal){$("#apEditGoalErr").style.display="block"}
   if(d.every===0&&!Object.values(d.events).some(Boolean)){
     const e=$("#apEvErr");e.textContent="Turn on the timer or at least one event.";e.style.display="block";$("#apEvList").classList.add("invalid");return}
+  const own=$("#apMaxOwn").checked,max=own?apWhole($("#apMaxN").value,AP_MAX):null;
+  if(own&&max===null){$("#apMaxErr").style.display="block";$("#apMaxN").focus();return}
   if(!d.goal)return;
-  apPost("save",{project:apEditing,goal:d.goal,every_hours:d.every,events:d.events,workers:d.workers},b=>{
-    const p=apProject(apEditing);if(p){p.goal=b.goal;p.every_hours=b.every_hours;p.events=b.events||d.events;p.workers=b.workers||d.workers;}
+  apPost("save",{project:apEditing,goal:d.goal,every_hours:d.every,events:d.events,workers:d.workers,max_per_day:max},b=>{
+    const p=apProject(apEditing);if(p){p.goal=b.goal;p.every_hours=b.every_hours;p.events=b.events||d.events;p.workers=b.workers||d.workers;p.own_max=own;p.max_per_day=max||apDefaultMax();}
     closeApDrawer();toast("Saved");
   });
 }
@@ -9746,7 +9815,7 @@ function pmUndo(id){
     .catch(e=>{pmBusy.delete(id);render();toast(e.message,false,true)});
 }
 function pmCloseAll(){
-  pmOpen().filter(f=>f.group==="finished").reduce((p,f)=>p.then(()=>pmDo(f.id,f.actions.findIndex(a=>a.action==="close"))),Promise.resolve());
+  pmClosable().reduce((p,f)=>p.then(()=>pmDo(f.id,f.actions.findIndex(a=>a.action==="close"))),Promise.resolve());
 }
 function pmFindingActs(f,main=(f.actions[0]||{}).action){
   const h=pmHandled[f.id],busy=pmBusy.has(f.id);
@@ -9972,7 +10041,7 @@ function pmDecActs(x){
   if(x.kind==="signal")return pmActs("sig:"+x.signal,pmSigBtns(x.signal))+later+see;
   if(x.kind==="late")return `<button class="btn primary" type="button" data-pm-redate>Re-date all</button>`+later+see;
   if(x.kind==="stalled"){const f=pmRows().find(r=>r.id===x.finding);return (f?pmFindingActs(f,"snooze"):"")+later+see}
-  if(x.group==="finished")return (pmOpen().some(f=>f.group==="finished")?`<button class="btn primary" type="button" data-pm-closeall>Close all</button>`:`<span class="pm-done">✓ Closed</span>`)+later+see;
+  if(x.group==="finished")return (pmClosable().length?`<button class="btn primary" type="button" data-pm-closeall>Close all</button>`:pmOpen().some(f=>f.group==="finished")?"":`<span class="pm-done">✓ Closed</span>`)+later+see;
   return later+see;
 }
 /* phase 6b: Today follows prototype v7. Gates first, then what the PM did alone (with Undo), what it held back, the numbers,
@@ -10654,11 +10723,13 @@ function viewPmRm(d){
       open?`<div class="pm-acts"><button class="btn primary" type="button" data-pm-rmall="${esc(c.product)}" data-at="${esc(c.at)}" ${busy}>Approve all</button></div>`:c.agent?`<div class="pm-acts">${pmAgentBtn(c.agent)}</div>${pmAgentPanel(c.agent)}`:""}${
       c.rows.length?`<div class="pm-lc"><table class="pm-prio"><tr><th>Lane</th><th>Row</th><th>Goal</th><th>Evidence</th><th></th></tr>${c.rows.map(x=>pmRmRow(c,x)).join("")}</table></div>`:""}</div>`}).join("");
 }
+// finished projects "Close all" may close: one that still lists next work (hold) is closed by hand
+const pmClosable=()=>pmOpen().filter(f=>f.group==="finished"&&!f.hold);
 function viewPmSweep(d){
   const need=pmOpen().length,cnt=g=>pmOpen().filter(f=>f.group===g).length,unrel=pmUnrel();
   const meta=`<div class="pm-meta" ${Tf("Items checked and timestamp of latest PM sweep (UTC).")}>checked ${num(d.checked.projects,"Open and recent projects scanned by PM sweep.")} projects, ${num(d.checked.prototypes,"Prototypes checked by PM sweep.")} prototypes · ${hm(d.at)} UTC ${measuredLbl("PM sweep over plans, prototypes & GitHub")}</div>`;
   const head=`<div class="pm-head"><div><div class="pm-lede" ${Tf("Counts of open PM sweep findings across finished, unbuilt prototype, unlinked prototype, quiet, and late categories.")}>${need?`<b>${num(need,"Open findings from the latest PM sweep.")} thing${need>1?"s":""} slipped.</b> ${cnt("finished")} finished and still open, ${cnt("proto")} validated prototype${cnt("proto")===1?"":"s"} not marked built, ${cnt("unlinked")} with no project, ${cnt("quiet")} quiet, ${cnt("late")} late.`:"<b>Nothing slipped.</b>"}</div>${meta}</div>
-    <div class="pm-acts">${cnt("finished")>1?`<button class="btn primary" type="button" data-pm-closeall ${T("Close every finished open project found in the sweep.")}>Close all finished (${cnt("finished")})</button>`:""}</div></div>`;
+    <div class="pm-acts">${pmClosable().length>1?`<button class="btn primary" type="button" data-pm-closeall ${T("Close every finished open project whose next list is empty. A project that still lists next work is closed one by one.")}>Close all finished (${pmClosable().length})</button>`:""}</div></div>`;
   const merged=unrel.length&&!pmFilter?`<div class="pm-grp"><h2><span class="pm-dot" style="background:var(--orange)"></span>Merged, not in prod <span class="ct" ${Tf("Unreleased PRs merged to base branch.")}>${unrel.reduce((a,u)=>a+u.prs.length,0)}</span></h2><div class="why">Merged into the base branch, not released yet.</div>${unrel.map(u=>
     `<div class="pm-row"><div class="main"><div class="t">${esc(u.name)} <span class="pm-tag" ${Tf("Unreleased merged PR count.")}>${u.error?"read failed":u.prs.length}</span></div><div class="e">${u.error?esc("Could not read: "+u.error)
       :u.prs.map(p=>`<a href="https://github.com/${esc(u.repo)}/pull/${p.number}" target="_blank" rel="noopener">#${p.number}</a> ${esc(p.title)}`).join(" · ")}</div></div></div>`).join("")}</div>`:"";
@@ -12726,6 +12797,9 @@ document.addEventListener("click",e=>{
   const tReask=e.target.closest("[data-ap-toggle-reask]");if(tReask){const b=$("#apReaskBox");if(b)b.style.display=b.style.display==="none"?"block":"none";return}
   const sReask=e.target.closest("[data-ap-send-reask]");if(sReask){apSendReask(sReask.dataset.apSendReask);return}
   const editSave=e.target.closest("[data-ap-edit-save]");if(editSave){apSave();return}
+  const capOpen=e.target.closest("[data-ap-cap]");if(capOpen){apCapOpen(capOpen.dataset.apCap);return}
+  if(e.target.closest("[data-ap-cap-save]")){apCapSave();return}
+  if(e.target.closest("[data-ap-cap-cancel]")){apCap=null;render();return}
   const tg=e.target.closest("[data-ap-toggle]");if(tg){apToggle(tg.dataset.apToggle,tg.checked);return}
   const svc=e.target.closest("[data-sv-card]");if(svc&&!e.target.closest(".sv-detail")&&!(e.detail>0&&String(getSelection()).length)){const k=svc.dataset.svCard;svOpen.has(k)?svOpen.delete(k):svOpen.add(k);render();document.querySelector(`[data-sv-card="${CSS.escape(k)}"]`)?.focus();return}
 });
@@ -12772,6 +12846,7 @@ document.addEventListener("change",e=>{
   const rcjs=e.target.closest("[data-rc-job-select]");if(rcjs){if(rcActiveJobId!==rcjs.value)rcFrameIndex=0;rcActiveJobId=rcjs.value;render();return}
   if(e.target.id==="apAddProj"){apFillThreads(e.target.value)}
   if(e.target.id==="apAddThread"){apSyncAddT3()}
+  if(e.target.name==="apMax"){const own=e.target.id==="apMaxOwn",i=$("#apMaxN");i.disabled=!own;$("#apMaxErr").style.display="none";if(own)i.focus()}
   if(e.target.id==="apAddGoal"||e.target.id==="apEditGoal"){e.target.style.borderColor=""}
   if(e.target.matches("[data-ap-ev]")&&e.target.checked)apPreview=e.target.dataset.apEv;
   if(e.target.matches("[data-ap-ev],#apEditEvery,#apEditWorkers"))apRefreshPreview();
@@ -12779,7 +12854,13 @@ document.addEventListener("change",e=>{
   if(e.target.closest("[data-bautopromote]")){boardToggleAutoPromote(e.target.checked);return}
   const svl=e.target.closest("[data-sv-live]");if(svl){svToggleLive(svl);return}
 });
+document.addEventListener("keydown",e=>{
+  if(e.target.id==="apCapIn"){if(e.key==="Enter")apCapSave();else if(e.key==="Escape"){apCap=null;render()}}
+  else if(e.target.id==="apMaxN"&&e.key==="Enter")apSave();
+});
 document.addEventListener("input",e=>{
+  if(e.target.id==="apCapIn"&&apCap){apCap.val=e.target.value;const h=$("#apCapNote");if(h)h.textContent=apCapHint(apCap.k,apCap.val)}
+  if(e.target.id==="apMaxN")$("#apMaxErr").style.display="none";
   if(e.target.id==="apAddGoal"||e.target.id==="apEditGoal"){
     const err=e.target.id==="apAddGoal"?$("#apAddGoalErr"):$("#apEditGoalErr");
     if(err&&err.style.display!=="none")err.style.display=e.target.value.trim()?"none":"block";
@@ -12926,6 +13007,7 @@ function renderPreservingDraft(){
     if(fresh)fresh.replaceWith(savedAgentForm);
   }
 
+  if(activeRef&&activeRef.id==="apCapIn")activeRef=document.getElementById("apCapIn");  // redrawn from apCap
   if(activeRef&&document.contains(activeRef)){
     activeRef.focus();
     if(selStart!==null&&selEnd!==null&&typeof activeRef.setSelectionRange==="function"){
@@ -12964,9 +13046,8 @@ function pollInbox(){
     .catch(()=>{});
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen
-const quiet=()=>!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]")&&!QB.editing;
+const quiet=()=>!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open], .capedit")&&!QB.editing;
 setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}snzWake();tick()},1000);
-pollInbox();
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);
 /* ---------- features: 7 gated stages (Home cards, project page, actions) ---------- */

@@ -45,7 +45,7 @@ def seed():
     store.write("products.json", {"acme": {"name": "Acme", "workspaces": [], "repos": ["acme/app"], "run_labels": []},
                                   "store": {"name": "Store", "workspaces": [], "repos": [], "run_labels": []},
                                   "tools": {"name": "Tools", "workspaces": [], "repos": [], "run_labels": []}})
-    project("fee-engine", "Usage-based billing engine", [phase("Build", 17, 17, day(-9))])
+    project("fee-engine", "Usage-based billing engine", [phase("Build", 17, 17, day(-9))], next=["Go-live checklist"])  # held: not in Close all
     project("landing", "Switch the homepage to the new theme", [phase("Build", 16, 16, day(-3))])
     project("release-panel", "Release manager panel", [phase("Build", 6, 6, day(-5))])
     project("kyc-lock", "Lock SSO: require SSO for admins", [phase("Build", 1, 4, day(30))], created=13, history={})

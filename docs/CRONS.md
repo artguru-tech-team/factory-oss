@@ -8,12 +8,12 @@ systemd user timers.
 
 ## What the audit found
 
-- **32 factory lines**: 29 installed (26 timed jobs and the 3 `@reboot` watchdogs) plus the 3
-  support lines, which are `#off` until the owner says go. The dispatch route added two more
-  `#off` lines on 2026-12-05 (its watchdog and boot line), and the implement pipeline one more on
-  2026-12-09 (`implement advance --all`). Every installed line runs through `factory job run`,
-  which records start, end and exit code in the factory state (`jobs.json`); the `#off` lines
-  carry the wrapper too, so they turn on already recording.
+- **35 factory lines**: 31 installed (27 timed jobs and the 4 `@reboot` lines) plus 4 `#off`
+  lines: the 3 support lines and the implement pipeline's `implement advance --all` (added
+  2026-12-09), which wait for the owner's go. The dispatch route added two lines on 2026-12-05
+  (its watchdog and boot line), turned on after the owner's go (d2736). Every installed line runs
+  through `factory job run`, which records start, end and exit code in the factory state
+  (`jobs.json`); the `#off` lines carry the wrapper too, so they turn on already recording.
 - **Drift, now closed**: the installed crontab had four factory lines the repo file lacked
   (the PM memo, the release comms relay, the public-office watchdog and its boot line); the
   repo file now carries all of them, so the next cron sync converges the host to the audited
@@ -84,8 +84,8 @@ stop the jobs it measures.
 | `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
 | `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
-| `dispatch-watchdog` | `*/5` (`#off`) | 10 min | the dispatch route watchdog | `dispatch.log` |
-| `dispatch-boot` | `@reboot` (`#off`) | — | boot the dispatch route | `dispatch.log` |
+| `dispatch-watchdog` | `*/5` | 10 min | the dispatch route watchdog | `dispatch.log` |
+| `dispatch-boot` | `@reboot` | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
 | `watchdog-boot` | `@reboot` | — | the watchdog after a reboot | cron mail / script |
 | `public-watchdog` | `*/5` | 10 min | the public-office watchdog | `serve-public.log` |
@@ -128,8 +128,9 @@ dispatch route included, so they must not depend on it.
    write schedules and deploy, and reaches no other project): `factory secret set trigger-secret-key`.
 2. The signing key, the same value on both sides: `factory secret set dispatch-signing-key` on the
    host (`openssl rand -hex 32`), `FACTORY_DISPATCH_KEY` in the project's production environment.
-3. The route: remove `#off` from the `factory-dispatch-watchdog` and `factory-dispatch-boot` lines
-   and release.
+3. The route: the `factory-dispatch-watchdog` and `factory-dispatch-boot` lines are on in
+   `deploy/crontab.txt` (they only start the route, which refuses everything until the signing key
+   is set). The next release installs them.
 4. A public hostname for `127.0.0.1:3048`, with no login in front (the signature is the login) and
    a rate limit at the edge, because strangers' connections count against the route's cap of 32:
    `factory config set dispatch.url https://<host>`, and `FACTORY_DISPATCH_URL` (the same address)
@@ -161,7 +162,8 @@ Before rolling a release back, run `factory dispatch back` for every moved job, 
 version is, check out the older version, then stop the process on port 3048. An older route may lack
 a job in its allowlist, or its watchdog line may still be `#off`. A version without the route is
 worse: its `cron sync` puts every cron line back and its `job run` takes no lock, so a job could
-otherwise run twice at once.
+otherwise run twice at once. Write down every job you brought back: once the fix ships, move each
+one again with `factory dispatch move <job>`.
 
 ### While jobs are moved
 
