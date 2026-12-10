@@ -541,11 +541,23 @@ class AutopilotCliTest(Base):
         self.assertIn("still has plan units open: finish them, or close the project with factory project close", err)
         self.assertTrue(store.autopilot()["projects"]["ds"]["enabled"])
 
-        # run and loop projects refuse
-        self.assertIn("ops is a run project: it never finishes, so autopilot stays on",
-                      self.fails("autopilot", "done", "ops"))
-        self.assertIn("lp is a loop project: it never finishes, so autopilot stays on",
-                      self.fails("autopilot", "done", "lp"))
+        # the automatic goal of a run or loop project is never met: refused, and the nudge does not ask for it
+        cfg = store.autopilot()
+        for pid in ("ops", "lp"):
+            cfg["projects"][pid]["goal_source"] = "auto"
+        store.save_autopilot(cfg)
+        for pid, kind in (("ops", "run"), ("lp", "loop")):
+            self.assertIn(f"automatic goal of a {kind} project", self.fails("autopilot", "done", pid))
+            self.assertTrue(store.autopilot()["projects"][pid]["enabled"])
+            self.assertTrue(autopilot.rolling(cfg["projects"][pid], pid))
+        self.assertNotIn("autopilot done", autopilot.nudge_text("g", "ops", can_done=False))
+
+        # a goal written by hand has an end, whatever the kind of project
+        for pid in ("ops", "lp"):
+            self.ok("autopilot", "set", pid, "--goal", "one thing")
+            self.assertFalse(autopilot.rolling(store.autopilot()["projects"][pid], pid))
+            self.ok("autopilot", "done", pid)
+            self.assertFalse(store.autopilot()["projects"][pid]["enabled"])
 
         # build project with pm.done == True succeeds
         p["phases"] = [{"name": "A", "total": 2, "merged": 2}]
