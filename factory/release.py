@@ -435,7 +435,11 @@ def par(fn, items):
 
 
 def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | None]:
-    """Return (newest_green_sha, tip_sha) along product's base branch first-parent line."""
+    """Return (newest_green_sha, tip_sha) along product's base branch first-parent line.
+
+    limit is a ceiling: the walk also stops where the first-parent line leaves the
+    100-commit list, and at the first commit whose CI cannot be read (an unread commit
+    is never reported as not green, so the caller falls back to the tip)."""
     repo = product["repo"]
     base = product.get("base", "develop")
     # The dated list mixes in PR-branch commits; the walk below keeps first parents only.
@@ -457,7 +461,7 @@ def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | 
             if ci_green(product, cur_sha):
                 return (cur_sha, tip_sha)
         except Exception:
-            pass
+            return (None, tip_sha)
         parents = by_sha[cur_sha].get("parents") or []
         if not isinstance(parents, list) or not parents or not isinstance(parents[0], dict):
             break
@@ -1472,9 +1476,10 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     green, tip = newest_green_sha(prod_cfg)
                 else:
                     green, tip = None, None
+                shipped_set = set(state.get("shipped_prs", {}).get(name, []))
                 if green and green != tip:
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
-                    if not prs:
+                    if not [p for p in prs if p["number"] not in shipped_set]:
                         prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
                         ci = ci_green(prod_cfg, base_sha)
                     else:
@@ -1486,7 +1491,6 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                 else:
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
                     ci = ci_green(prod_cfg, base_sha)
-                shipped_set = set(state.get("shipped_prs", {}).get(name, []))
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
                 yellow_paths = prod_cfg.get("yellow_paths", [])

@@ -593,7 +593,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(release.newest_green_sha(product), ("dev_green", "tip_merge"))
 
     @mock.patch.object(sources, "gh_json")
-    def test_newest_green_sha_continues_when_ci_green_raises(self, mock_gh):
+    def test_newest_green_sha_stops_when_ci_green_raises(self, mock_gh):
         product = {"repo": "org/repo", "base": "develop"}
         def fake_gh(cmd, path):
             if path == "repos/org/repo/commits?sha=develop&per_page=100":
@@ -609,7 +609,8 @@ class ReleaseTest(unittest.TestCase):
                 return {"check_runs": [{"conclusion": "success"}]}
             raise AssertionError(f"unexpected path: {path}")
         mock_gh.side_effect = fake_gh
-        self.assertEqual(release.newest_green_sha(product), ("mid_green", "tip_err"))
+        # An unreadable commit is not "not green": stop and let the caller use the tip.
+        self.assertEqual(release.newest_green_sha(product), (None, "tip_err"))
 
     def test_rollback_sets_hold(self):
         self.ok(
@@ -2864,6 +2865,25 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertEqual(mock_unreleased.call_count, 2)
         mock_ci.assert_called_once_with(mock.ANY, "redtip9876543")
         v = verdicts["app"]
+        self.assertEqual(v["verdict"], "wait")
+        self.assertIn("CI is not green", v["reasons"])
+        self.assertEqual(v["baseSha"], "redtip9876543")
+
+    def test_plan_cut_with_only_shipped_prs_falls_back_to_tip(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        data = release.release()
+        data.setdefault("shipped_prs", {})["app"] = [5]
+        release.save_release(data)
+        shipped = make_pr(5, "2026-11-01T09:00:00Z", color="green")
+        pr = make_pr(7, "2026-11-01T10:00:00Z", color="green")
+        def fake_unreleased(cfg, **kw):
+            if kw.get("base_sha") == "green1234567":
+                return ([shipped], "green1234567", [])
+            return ([shipped, pr], "redtip9876543", [])
+        with mock.patch("factory.release.newest_green_sha", return_value=("green1234567", "redtip9876543")), \
+             mock.patch("factory.release.unreleased_prs", side_effect=fake_unreleased), \
+             mock.patch("factory.release.ci_green", return_value=False):
+            v = release.plan(now=self.mon)["app"]
         self.assertEqual(v["verdict"], "wait")
         self.assertIn("CI is not green", v["reasons"])
         self.assertEqual(v["baseSha"], "redtip9876543")
