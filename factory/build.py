@@ -978,6 +978,7 @@ def lever(it, handles=None):
     # a held "Do it" is code-routed, yet Approve sends its agent the request, the note and the files
     lv["no_agent"] = not tid and relay.code_read(it) and it.get("from") != ask.KIND  # the attach box then promises no agent
     lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
+    lv["snooze"] = it.get("snooze")
     return lv
 
 

@@ -128,3 +128,17 @@ Prototype: v3 on the Prototypes tab.
 - At most 10 files per message, 200 MB each, no total per message. Each uploads on its own; a refused file does not cancel the others. Save refuses until every upload has succeeded or been removed.
 - The agent gets the files and no transcript. No screen recording from the page.
 - In the build: the summary of what an agent receives appears only with an attachment, so a plain answer looks as before.
+
+## Snooze an inbox item (validated 2026-12-09)
+The owner validated version 2 of the prototype.
+- Presets: a day ahead; the coming Monday; one month ahead on an equal date (clamped when the month is shorter); or any later date. The clock button or `s` opens them.
+- Snoozed work sits in its own **Snoozed** section, out of every waiting count. Answering, moving and waking it stay possible.
+- Wake-up is **08:00 UTC** on the chosen date, Saturdays and Sundays too, and a woken item takes the first place. Waking by hand behaves alike.
+- The PM's morning run lists what sleeps in a single sentence under its steps ("Snoozed, nothing to do"), keeping the 5-step cap for decisions. Sleeping items never cause a memo by themselves.
+- A memo has no snooze: while one stays open, no newer one gets filed.
+
+Chosen while building, not part of the validation:
+- The growth memo, the merge batch and the retro have no snooze either, for the memo's reason.
+- A session whose only open question sleeps can still file a new one from chat, from a message written after the snooze.
+- Only an owner snoozes.
+- Agents of a project with a sleeping question remain held, since nobody answered it.

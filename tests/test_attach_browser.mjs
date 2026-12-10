@@ -136,6 +136,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.locator(`${form} .vb`).scrollIntoViewIfNeeded();
   await shot("inbox-attached");
 
+  // snoozing moves the open row to another section; its unsaved files go with it
+  const inRow = `#main .ib[data-id="${lever}"]`;
+  await p.click(`${form} [data-snz-menu]`);
+  await p.click(`${inRow} .snz-menu [data-snz] >> nth=0`);
+  await p.waitForSelector(`#main .snz-list .ib[data-id="${lever}"] form`);
+  ok(await p.locator(`${form} .vb-fl li`).count() === 3, "a snoozed row keeps its unsaved files");
+  await p.click(`${form} [data-snz-off]`);
+  await p.waitForSelector(`${form} [data-snz-menu]`);
+  ok(await p.locator(`${form} .vb-fl li`).count() === 3, "and still has them once woken");
+
   // a failed file and an unfinished one block Save
   await p.route("**/api/uploads?*", r => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":"the connection dropped"}' }));
   await p.setInputFiles(`${form} .vb input[type=file]`, [png("lost.png")]);

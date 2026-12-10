@@ -5,6 +5,7 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 GET  /api/uploads/<id> one attached video or image, in byte ranges
+POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id": ..., "undo": <the snooze it returned>}
 POST /api/answers      {"<item id>": {"choice": "a", "note": "...", "files": [{"id"}]}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
                        a "Do it" until the owner answers its Today item (owner)
@@ -149,6 +150,17 @@ def save_answers(patch, who=team.OWNER):
     return 200, open_answers()
 
 
+def save_snooze(patch):
+    """{id, until: "YYYY-MM-DD" | null} or {id, undo: <the snooze that call returned>}."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("id"), str) \
+            or ("until" in patch) == ("undo" in patch) or not isinstance(patch.get("undo", {}), dict):
+        return 400, {"error": "expected {id, until} or {id, undo: <snooze>}"}
+    try:
+        return 200, {"id": patch["id"], "snooze": pm.snooze_item(patch["id"], patch.get("until"), undo=patch.get("undo"))}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+
+
 def save_held(item, patch, who):
     """Approve or Reject a held "Do it" (ask.decide). It is the owner's, and answered on its own. An Approve also
     returns `held` {to, fellBack, warning} beside the answers: who it was queued for, and a reached budget."""
@@ -205,7 +217,8 @@ def open_inbox():
                     closed[k] = {"resolvedAt": resolved_at, "answeredAt": answered_at}
             except Exception:
                 pass
-    return {"open": open_ids, "closed": closed}
+    snooze = {it["id"]: it["snooze"] for it in box.get("items", []) if isinstance(it, dict) and "id" in it and it.get("snooze")}
+    return {"open": open_ids, "closed": closed, "snooze": snooze}
 def live_agent_rows():
     """The current agents rows that name a T3 thread, by thread id."""
     with closing(t3.connect()) as con:
@@ -2580,6 +2593,7 @@ POST_ROUTES = {
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/growth": lambda h, b: save_growth(b),
+    "/api/inbox/snooze": lambda h, b: save_snooze(b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
     "/api/pm": lambda h, b: save_pm(b),
@@ -2760,7 +2774,7 @@ class Handler(BaseHTTPRequestHandler):
             box = store.inbox()
             open_items = []
             for it in box.get("items", []):
-                if isinstance(it, dict) and "id" in it:
+                if isinstance(it, dict) and "id" in it and not store.snoozed(it):
                     open_items.append({
                         k: it.get(k) for k in ("id", "kind", "title", "context", "options", "reco", "project", "from", "thread", "at")
                     })

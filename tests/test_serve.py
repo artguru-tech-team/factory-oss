@@ -233,11 +233,11 @@ class ServerTest(unittest.TestCase):
                 mock.patch.object(access_jwt, "is_person", return_value=True):
             code, out = self.req("/api/inbox/open", headers=tunnel)
             self.assertEqual(code, 200)
-            self.assertEqual(json.loads(out), {"open": ["d1"], "closed": {}})
+            self.assertEqual(json.loads(out), {"open": ["d1"], "closed": {}, "snooze": {}})
         # local with key returns 200 and open list
         code, out = self.req("/api/inbox/open" + k)
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(out), {"open": ["d1"], "closed": {}})
+        self.assertEqual(json.loads(out), {"open": ["d1"], "closed": {}, "snooze": {}})
 
         # update items in inbox.json
         store.write("inbox.json", {"seq": 2, "resolved": [], "items": [
@@ -246,13 +246,13 @@ class ServerTest(unittest.TestCase):
         ]})
         code, out = self.req("/api/inbox/open" + k)
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(out), {"open": ["d1", "d2"], "closed": {}})
+        self.assertEqual(json.loads(out), {"open": ["d1", "d2"], "closed": {}, "snooze": {}})
 
         # resolve all items
         store.write("inbox.json", {"seq": 2, "resolved": [{"id": "d1"}, {"id": "d2"}], "items": []})
         code, out = self.req("/api/inbox/open" + k)
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(out), {"open": [], "closed": {}})
+        self.assertEqual(json.loads(out), {"open": [], "closed": {}, "snooze": {}})
 
     def test_answers_409_on_resolved_item_and_message_wording(self):
         k = "?k=" + self.key

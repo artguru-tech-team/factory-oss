@@ -97,7 +97,7 @@ function flowBody(it){
     +(href?`<a class="btn sm" href="${esc(href)}"${href[0]==="#"?"":' target="_blank" rel="noopener noreferrer"'}>${r.project?"Open the project":"Open the issue ↗"}</a>`:"");
   // no undo exists for a validation: this line is the guard, so it names exactly what the button approves
   const note=!a?"":a.kind==="validate"?`Validate approves the prototype "${a.name}" (${a.proto}), version ${a.v}. There is no undo.`
-    :a.kind==="asked"?`Your answer on ${a.item} waits for its agent, so Unstick is not offered yet.`:a.kind==="nudged"?`Unstuck on ${a.at.slice(0,10)}: waiting for the result.`:"Unstick sends the agent this stage needs. It never merges.";
+    :a.kind==="asked"?`Your answer on ${a.item} waits for its agent, so Unstick is not offered yet.`:a.kind==="snoozed"?`Your question ${a.item} is snoozed, so Unstick is not offered until you answer it.`:a.kind==="nudged"?`Unstuck on ${a.at.slice(0,10)}: waiting for the result.`:"Unstick sends the agent this stage needs. It never merges.";
   const fmt=pmTalkContext(),none=t=>`<p class="meta-line">${t}</p>`;
   return `<div class="dw-title">${esc(r.title)}</div>
 ${d.warnings.length?`<div class="banner warn" role="status"><span>${d.warnings.map(esc).join(" · ")}</span></div>`:""}
