@@ -212,10 +212,6 @@ def sweep(now=None):
     projects = store.projects()
     by_id = {p["id"]: p for p in projects}
     protos = store.protos()
-    try:
-        asking = {it.get("project") for it in store.inbox()["items"]}  # projects with an open inbox item
-    except (FactoryError, AttributeError, KeyError, TypeError):  # missing or a bad shape
-        asking = None  # unreadable: hold every finished project rather than close one with an open ask
     nudge_act = lambda pid: _act("nudge", "Nudge agent", disabled=None if pid in on_ap else "not on autopilot: no agent session to nudge")
     out = {g: [] for g in GROUPS}
 
@@ -225,11 +221,11 @@ def sweep(now=None):
         pid, name, finished = p["id"], p["name"], done(p)
         if finished:
             n = sum(ph["total"] for ph in p["phases"])
-            # open work the plan does not count: the owner closes it, the PM does not (plan)
-            ask = "the inbox could not be read" if asking is None else "an inbox item is open" if pid in asking else None
-            hold = "; ".join(x for x in (p.get("next") and f"next still lists {_clip(', '.join(map(str, p['next'])), 80)}", ask) if x)
-            out["finished"].append({"project": pid, "title": name, "evidence": f"{n}/{n} units merged" + (f", but {hold}" if hold else ""),
-                                    "hold": bool(hold),
+            # work the plan does not count: the owner closes it, the PM does not (plan)
+            nxt = [str(x) for x in p.get("next") or [] if x is not None and str(x).strip()] if isinstance(p.get("next"), list) else []
+            out["finished"].append({"project": pid, "title": name,
+                                    "evidence": f"{n}/{n} units merged" + (f", but next still lists {_clip(', '.join(nxt), 80)}" if nxt else ""),
+                                    "hold": bool(nxt),
                                     "actions": [_act("close", "Close"), _act("snooze", "Keep open", days=FINISHED_SNOOZE)]})
         if not finished and (t := last_touch(p)) and (age := (now - t).days) > qd:
             out["quiet"].append({"project": pid, "title": name, "evidence": f"no update, plan change or result since {_day(t)} ({age} days)",

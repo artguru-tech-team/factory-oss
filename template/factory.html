@@ -9672,7 +9672,7 @@ function pmUndo(id){
     .catch(e=>{pmBusy.delete(id);render();toast(e.message,false,true)});
 }
 function pmCloseAll(){
-  pmOpen().filter(f=>f.group==="finished").reduce((p,f)=>p.then(()=>pmDo(f.id,f.actions.findIndex(a=>a.action==="close"))),Promise.resolve());
+  pmClosable().reduce((p,f)=>p.then(()=>pmDo(f.id,f.actions.findIndex(a=>a.action==="close"))),Promise.resolve());
 }
 function pmFindingActs(f,main=(f.actions[0]||{}).action){
   const h=pmHandled[f.id],busy=pmBusy.has(f.id);
@@ -9898,7 +9898,7 @@ function pmDecActs(x){
   if(x.kind==="signal")return pmActs("sig:"+x.signal,pmSigBtns(x.signal))+later+see;
   if(x.kind==="late")return `<button class="btn primary" type="button" data-pm-redate>Re-date all</button>`+later+see;
   if(x.kind==="stalled"){const f=pmRows().find(r=>r.id===x.finding);return (f?pmFindingActs(f,"snooze"):"")+later+see}
-  if(x.group==="finished")return (pmOpen().some(f=>f.group==="finished")?`<button class="btn primary" type="button" data-pm-closeall>Close all</button>`:`<span class="pm-done">✓ Closed</span>`)+later+see;
+  if(x.group==="finished")return (pmClosable().length?`<button class="btn primary" type="button" data-pm-closeall>Close all</button>`:pmOpen().some(f=>f.group==="finished")?"":`<span class="pm-done">✓ Closed</span>`)+later+see;
   return later+see;
 }
 /* phase 6b: Today follows prototype v7. Gates first, then what the PM did alone (with Undo), what it held back, the numbers,
@@ -10580,11 +10580,13 @@ function viewPmRm(d){
       open?`<div class="pm-acts"><button class="btn primary" type="button" data-pm-rmall="${esc(c.product)}" data-at="${esc(c.at)}" ${busy}>Approve all</button></div>`:c.agent?`<div class="pm-acts">${pmAgentBtn(c.agent)}</div>${pmAgentPanel(c.agent)}`:""}${
       c.rows.length?`<div class="pm-lc"><table class="pm-prio"><tr><th>Lane</th><th>Row</th><th>Goal</th><th>Evidence</th><th></th></tr>${c.rows.map(x=>pmRmRow(c,x)).join("")}</table></div>`:""}</div>`}).join("");
 }
+// finished projects "Close all" may close: one that still lists next work (hold) is closed by hand
+const pmClosable=()=>pmOpen().filter(f=>f.group==="finished"&&!f.hold);
 function viewPmSweep(d){
   const need=pmOpen().length,cnt=g=>pmOpen().filter(f=>f.group===g).length,unrel=pmUnrel();
   const meta=`<div class="pm-meta" ${Tf("Items checked and timestamp of latest PM sweep (UTC).")}>checked ${num(d.checked.projects,"Open and recent projects scanned by PM sweep.")} projects, ${num(d.checked.prototypes,"Prototypes checked by PM sweep.")} prototypes · ${hm(d.at)} UTC ${measuredLbl("PM sweep over plans, prototypes & GitHub")}</div>`;
   const head=`<div class="pm-head"><div><div class="pm-lede" ${Tf("Counts of open PM sweep findings across finished, unbuilt prototype, unlinked prototype, quiet, and late categories.")}>${need?`<b>${num(need,"Open findings from the latest PM sweep.")} thing${need>1?"s":""} slipped.</b> ${cnt("finished")} finished and still open, ${cnt("proto")} validated prototype${cnt("proto")===1?"":"s"} not marked built, ${cnt("unlinked")} with no project, ${cnt("quiet")} quiet, ${cnt("late")} late.`:"<b>Nothing slipped.</b>"}</div>${meta}</div>
-    <div class="pm-acts">${cnt("finished")>1?`<button class="btn primary" type="button" data-pm-closeall ${T("Close every finished open project found in the sweep.")}>Close all finished (${cnt("finished")})</button>`:""}</div></div>`;
+    <div class="pm-acts">${pmClosable().length>1?`<button class="btn primary" type="button" data-pm-closeall ${T("Close every finished open project whose next list is empty. A project that still lists next work is closed one by one.")}>Close all finished (${pmClosable().length})</button>`:""}</div></div>`;
   const merged=unrel.length&&!pmFilter?`<div class="pm-grp"><h2><span class="pm-dot" style="background:var(--orange)"></span>Merged, not in prod <span class="ct" ${Tf("Unreleased PRs merged to base branch.")}>${unrel.reduce((a,u)=>a+u.prs.length,0)}</span></h2><div class="why">Merged into the base branch, not released yet.</div>${unrel.map(u=>
     `<div class="pm-row"><div class="main"><div class="t">${esc(u.name)} <span class="pm-tag" ${Tf("Unreleased merged PR count.")}>${u.error?"read failed":u.prs.length}</span></div><div class="e">${u.error?esc("Could not read: "+u.error)
       :u.prs.map(p=>`<a href="https://github.com/${esc(u.repo)}/pull/${p.number}" target="_blank" rel="noopener">#${p.number}</a> ${esc(p.title)}`).join(" · ")}</div></div></div>`).join("")}</div>`:"";
