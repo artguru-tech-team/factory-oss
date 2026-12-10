@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import cli, relay, roadmap, serve, store, team, uploads
+from factory import cli, pm, relay, roadmap, serve, store, team, uploads
 from tests.test_protos import add_products
 from tests.test_supervisor import make_fake_t3_db
 
@@ -56,6 +56,12 @@ class AttachTest(unittest.TestCase):
         [row] = cli.answered()
         self.assertEqual([f["path"] for f in row["files"]], [uploads.file_path(a), uploads.file_path(b)])
         self.assertEqual(store.resolve_item(iid)["answer"]["files"][0]["id"], a)
+
+    def test_the_project_brief_shows_the_files_of_an_answer(self):
+        iid, a = self.ask(), self.upload()
+        self.answer(iid, [{"id": a}])
+        [item] = pm.project_brief(self.pid)[0]["openItems"]
+        self.assertEqual([f["path"] for f in item["answer"]["files"]], [uploads.file_path(a)])
 
     def test_an_answer_without_files_is_as_before(self):
         iid = self.ask()

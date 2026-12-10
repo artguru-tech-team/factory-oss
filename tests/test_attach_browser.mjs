@@ -144,7 +144,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   ok(!(await p.locator(`${form} .vb-err`).allInnerTexts()).some(t => t.includes("uploading")), "the message goes when the upload ends");
   await p.unroute("**/api/uploads?*");
 
-  await p.fill(`${form} textarea`, "Merge it. The video shows the relaunch.");
+  await p.fill(`${form} textarea`, "Ship it. The video shows the button.");
   await p.click(`${form} button[type=submit]`);
   await p.waitForFunction(id => document.querySelector(`#main [data-lever="${id}"]`)?.textContent.includes("with 1 video and 3 images"), lever);
   const saved = read("answers.json")[lever];

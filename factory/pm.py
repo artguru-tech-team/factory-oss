@@ -2839,6 +2839,7 @@ def project_brief(pid, unit=None):
         if a:
             label = next((t for k, t in it.get("options", []) if k == a.get("choice")), a.get("choice"))
             rec["answer"] = {"choice": a.get("choice"), "label": label, "note": a.get("note", ""), "at": a.get("at"),
+                             **({"files": uploads.paths(a["files"])} if a.get("files") else {}),
                              **({"by": a["by"]} if a.get("by") else {})}
         open_items.append(rec)
 
