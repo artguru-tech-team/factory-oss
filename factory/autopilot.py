@@ -11,7 +11,7 @@ import unicodedata
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import delegate, feature, levels, relay, runner, sources, store, t3
+from . import delegate, feature, levels, relay, runner, sources, store, t3, team
 
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
@@ -247,15 +247,16 @@ def open_inbox_threads(threads=None):
         except Exception:
             threads = {}
     out, answered = {}, store.read("answers.json", {})
+    workers = store.autopilot()["projects"]
     for it in store.read("inbox.json", {"items": []}).get("items", []):
         if isinstance(it, dict) and it.get("thread") and it.get("id") not in answered:
             tid = it["thread"]
             it_id = str(it.get("id") or "?")
-            out.setdefault(tid, []).append(it_id)
-            if threads:
-                for anc in t3.thread_ancestors(tid, threads):
-                    if it_id not in out.setdefault(anc, []):
-                        out[anc].append(it_id)
+            d = team.active_delegation(it)  # sent to a worker: that worker's session is the one to answer, not one that waits
+            holder = (workers.get(d["to"].get("id")) or {}).get("thread") if d and d["to"]["type"] == "worker" else None
+            for t in [tid, *(t3.thread_ancestors(tid, threads) if threads else [])]:
+                if t != holder and it_id not in out.setdefault(t, []):
+                    out[t].append(it_id)
     return out
 
 
@@ -271,12 +272,13 @@ def _other_work(pid):
 
 
 def _held_by_asks(pid, ids):
-    """True when the open inbox items `ids` of project pid's session stop its nudge: the plan has nothing else to do, or
+    """True when the open inbox items `ids` of project pid's session stop its nudge: it has nothing else to do (no free
+    plan unit, no item the owner sent it), or
     one is a question chatscan found in the chat (it closes that item, unanswered, once the session gets a new message)."""
     if not ids:
         return False
     scans = {it.get("id") for it in store.inbox()["items"] if it.get("from") == "scan"}
-    return bool(scans & set(ids)) or not _other_work(pid)
+    return bool(scans & set(ids)) or not (_other_work(pid) or delegate.queue_line(pid))
 
 
 def _asks_line(ids, pid):

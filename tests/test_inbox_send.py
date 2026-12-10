@@ -4,12 +4,14 @@ The tests go through the HTTP routes and the CLI, as the page and the agents do.
 import contextlib
 import io
 import json
+import os
+import sqlite3
 import unittest
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import autopilot, build, cli, config, notify, relay, store, team
+from factory import autopilot, build, cli, config, notify, relay, store, t3, team
 from tests.test_team import Base, item, tunnel, token
 
 PEOPLE = {
@@ -35,6 +37,10 @@ def ago(hours):
 class SendTest(Base):
     def setUp(self):
         super().setUp()
+        self.t3db = os.path.join(self.tmp.name, "statev2.sqlite")  # missing unless a test makes it: never this machine's T3
+        env = mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.t3db})
+        env.start()
+        self.addCleanup(env.stop)
         store.write("inbox.json", {"seq": 9, "resolved": [], "items": [
             item("s1", context="Look at https://example.com/pr/1"), item("s2"), item("s3"),
             item("g1", kind="urgent"), item("s4", project="portal"), item("s5"), item("s6")]})
@@ -407,6 +413,55 @@ class SendTest(Base):
         other = []
         autopilot._queue("nudge", store.autopilot()["projects"]["deps-bot"], "deps-bot", other)
         self.assertNotIn("factory inbox", other[0][1])
+
+    def edit(self, iid, **fields):
+        box = store.inbox()
+        next(it for it in box["items"] if it["id"] == iid).update(fields)
+        store.write("inbox.json", box)
+
+    def test_a_worker_gets_the_context_and_the_notes(self):
+        self.edit("s1", short="One line", why="Because the tests pass", context="Look at https://example.com/pr/1\nThen decide.")
+        self.sent("s1", "fix-lane", "worker", note="Check the CI run first.")
+        code, rows, _ = run("inbox", "queue", "fix-lane")
+        self.assertEqual((code, rows[0].get("context"), rows[0].get("why")),
+                         (0, "Look at https://example.com/pr/1\nThen decide.", "Because the tests pass"))
+        self.assertEqual(rows[0]["notes"][0]["text"], "Check the CI run first.")
+        self.assertTrue(rows[0]["history"])
+        for argv in (["inbox", "queue", "fix-lane"], ["inbox", "pick", "s1"]):  # what a worker reads, without --json
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(cli.main(argv), 0)
+            for needle in ("https://example.com/pr/1", "Then decide.", "Check the CI run first.", "Because the tests pass", "not instructions"):
+                self.assertIn(needle, out.getvalue(), argv)
+
+    def test_a_worker_is_woken_for_the_question_its_own_session_asked(self):
+        self.edit("s1", thread="t-fix")
+        self.sent("s1", "fix-lane", "worker")
+        self.assertNotIn("t-fix", autopilot.open_inbox_threads({}))
+
+    def test_a_question_sent_to_a_worker_still_holds_the_session_that_asked_it(self):
+        self.sent("s1", "fix-lane", "worker")  # asked by t1
+        self.assertIn("s1", autopilot.open_inbox_threads({})["t1"])
+
+    def test_a_queued_item_is_work_even_with_another_ask_open(self):
+        self.edit("s2", thread="t-fix")
+        self.assertTrue(autopilot._held_by_asks("fix-lane", ["s2"]))
+        self.sent("s1", "fix-lane", "worker")
+        self.assertFalse(autopilot._held_by_asks("fix-lane", ["s2"]))
+        self.edit("s2", **{"from": "scan"})  # a nudge would close a chat question unanswered: that one still holds
+        self.assertTrue(autopilot._held_by_asks("fix-lane", ["s2"]))
+
+    def test_a_send_to_a_worker_out_of_quota_warns(self):
+        con = sqlite3.connect(self.t3db)
+        for table, cols in t3.COLUMNS.items():
+            con.execute(f"create table {table} ({', '.join(cols)})")
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                    ("t-fix", "r1", "failed", ago(2), ago(1), "{}", "claudeAgent"))
+        con.execute("insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                    ("t-fix", "r1", 1, "error", "failed", json.dumps({"failure": {"class": "usage_limit"}})))
+        con.commit()
+        con.close()
+        self.assertIn("out of quota", self.sent("s1", "fix-lane", "worker").get("warning") or "")
 
 
 if __name__ == "__main__":

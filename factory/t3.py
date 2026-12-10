@@ -504,6 +504,13 @@ def _run_state(status, is_waiting, silent, updated=None, requested=None, complet
     return "unknown", completed or updated
 
 
+def out_of_quota(con, tid):
+    """True when the thread's last run stopped on a usage limit. Reads that one thread: cheap enough to do on a click."""
+    run = con.execute("select run_id, status from orchestration_v2_projection_runs "
+                      "where thread_id = ? order by requested_at desc, rowid desc limit 1", (tid,)).fetchone()
+    return bool(run) and run[1] in FAILED and failure_reason(last_failure(con, tid, run[0]))[0] == "quota"
+
+
 def thread_status(con, tid, now=None):
     """Return 'running', 'waiting', 'done', or 'failed' for one T3 thread."""
     row = con.execute(
