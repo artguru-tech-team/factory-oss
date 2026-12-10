@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, comms, config, cron, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -350,9 +350,15 @@ def pm_memo(a):
 
 def pm_thread(a):
     if a.id:
-        pm.set_thread(a.id)
-    t = pm.agent_thread()
-    return {"thread": t}, (f"ok: PM agent thread set to {t}" if a.id else t or "no PM agent yet: run `factory pm thread <id>`")
+        pm.set_thread(a.id, a.product)
+    t = pm.agent_thread(a.product)
+    who, flag = (f"{a.product} PM", f" --product {a.product}") if a.product else ("PM agent", "")
+    return {"thread": t}, (f"ok: {who} thread set to {t}" if a.id else t or f"no {who} yet: run `factory pm thread <id>{flag}`")
+
+
+def ask_reply(a):
+    r = asks.reply(a.ask_id, a.text)
+    return r, f"ok: reply stored on {r['id']}: the Ask panel shows it"
 
 
 def pm_reply(a):
@@ -3687,6 +3693,7 @@ def parser():
     p.add_argument("--busy", type=int, help=f"agents the PM keeps working, 0 to {pm.BUSY_MAX} (0, the default, keeps none: pm fill sends nothing)")
     p = cmd(g, "thread", pm_thread, "show the PM agent's thread id, or set it (config pm.thread): the page's talk box and the morning ping message that thread", write=True)
     p.add_argument("id", nargs="?")
+    p.add_argument("--product", help="this product's PM (config pm.threads.<product>), which the Ask panel asks about it")
     p = cmd(g, "reply", pm_reply, "answer the owner in the Today tab's talk box (the PM agent runs it; at most 4000 characters). Put a line `---details---` after a short answer (at most 5 lines) and the rest below it: the box shows the short answer and folds the details", write=True)
     p.add_argument("text", help="the short answer; optionally a line `---details---` and the details below it")
     p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, restore a re-dated phase, drop a queued nudge, or ask the dispatcher to stop an agent's thread", write=True)
@@ -3863,6 +3870,9 @@ def parser():
     p.add_argument("--wait", type=float, help="seconds to wait for an answer")
     p.add_argument("--id", action="append", help="only this item id (repeat)")
     p.add_argument("--from", dest="sender", help="only items from this agent handle")
+    p = cmd(sub, "reply", ask_reply, "answer a question the owner sent from the Ask panel (the message names its id)", write=True)
+    p.add_argument("ask_id", help="the question id, like q1a2b3c4")
+    p.add_argument("text", help="the short answer; optionally a line `---details---` and the details below it")
     p = cmd(sub, "resolve", resolve, "move an answered or applied item to the decision log", write=True)
     p.add_argument("id")
     p = cmd(sub, "snooze", snooze, "hide an open inbox item until a day; it comes back on top at 08:00 UTC", write=True)

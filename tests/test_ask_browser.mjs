@@ -1,0 +1,163 @@
+// Playwright check for the Ask panel (1280 and 390 px). Opens by / and Ctrl/Cmd-K, a / typed in a textarea stays a
+// character, the chip shows the row id and can be removed, a question is sent, `factory reply` answers it and the
+// answer appears. Also: one draft per item, Escape and N around the open panel, an override whose thread closed, a
+// failed and a forgotten question. Run: PLAYWRIGHT=<playwright/index.mjs> node tests/test_ask_browser.mjs
+
+import { execFileSync, spawn } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+if (!process.env.PLAYWRIGHT) { console.error("Set PLAYWRIGHT to the path of playwright/index.mjs"); process.exit(2); }
+const { chromium } = await import(process.env.PLAYWRIGHT);
+
+const proc = spawn("python3", [path.join(__dirname, "setup_ask_browser.py")], {
+  cwd: repoRoot, env: { ...process.env, PYTHONPATH: repoRoot }, stdio: ["ignore", "pipe", "inherit"] });
+const cleanup = () => { try { proc.kill("SIGTERM"); } catch (_) {} };
+process.on("exit", cleanup);
+const info = await new Promise((resolve, reject) => {
+  let buf = "";
+  proc.stdout.on("data", c => { buf += c; const i = buf.indexOf("\n"); if (i !== -1) resolve(JSON.parse(buf.slice(0, i))); });
+  proc.on("exit", code => { if (code) reject(new Error(`setup exited ${code}`)); });
+}).catch(e => { console.error(e); cleanup(); process.exit(1); });
+
+const browser = await chromium.launch({ args: ["--no-sandbox"] });
+const problems = [];
+const check = (name, ok, extra = "") => { if (!ok) problems.push(`${name} ${extra}`); else console.log(`  ok  ${name}`); };
+const file = f => path.join(info.factoryHome, f);
+const asks = () => { try { return fs.readFileSync(file("asks.jsonl"), "utf8").trim().split("\n").map(JSON.parse); } catch (_) { return []; } };
+const factory = (...args) => execFileSync(path.join(repoRoot, "bin", "factory"), args,
+  { env: { ...process.env, FACTORY_HOME: info.factoryHome }, stdio: "pipe" });
+// skips the store lock: safe because nothing else writes these files while the case runs
+const rewrite = (f, fn) => { fs.writeFileSync(file(f + ".t"), fn(fs.readFileSync(file(f), "utf8"))); fs.renameSync(file(f + ".t"), file(f)); };
+const archive = (thread, at) => execFileSync("python3", ["-c",
+  "import sqlite3,sys\nwith sqlite3.connect(sys.argv[1]) as c: c.execute('update orchestration_v2_projection_threads set archived_at=? where thread_id=?',(sys.argv[3] or None,sys.argv[2]))",
+  file("statev2.sqlite"), thread, at]);
+
+async function runView(name, viewport, { asked, other }) {
+  console.log(`[${name}] ${viewport.width}x${viewport.height} (${asked}, ${other})`);
+  const page = await browser.newPage({ viewport });
+  const errors = [];
+  page.on("console", m => { if (m.type() === "error" && !m.text().includes("Content Security Policy") && !m.text().includes("Failed to load resource")) errors.push(m.text()); });
+  page.on("pageerror", e => errors.push(e.message));
+  const chip = page.locator("#askCtx"), box = page.locator("#askIn"), thread = page.locator("#askTh");
+  const isOpen = () => page.evaluate(() => document.querySelector("#askPanel").open);
+  const loaded = () => page.waitForSelector("#askAgent");
+  const picked = () => page.locator("#askAgent option:checked").innerText();
+  const close = () => page.click("[data-ask-close]");
+  const askRow = async id => { await page.click(`[data-ask-kind=inbox][data-ask-id=${id}]`); await loaded(); };
+  const noScroll = async what => check(`no horizontal scroll: ${what}`, await page.evaluate(() =>
+    document.scrollingElement.scrollWidth <= document.scrollingElement.clientWidth + 1
+    && [...document.querySelectorAll("#askPanel[open] *")].every(e => e.closest("pre,.ask-chip") || e.getBoundingClientRect().right <= innerWidth + 1)));
+
+  await page.goto(`${info.url}#/all/inbox/waiting`, { waitUntil: "networkidle" });
+  await page.waitForSelector(".ib");
+  await noScroll("inbox");
+
+  await page.keyboard.press("/");
+  await loaded();
+  check("/ opens with the page chip", (await chip.innerText()).includes("Inbox > Waiting"), await chip.innerText());
+  await page.keyboard.type("a/b");
+  check("/ in the panel's textarea stays a character", await box.inputValue() === "a/b");
+  await box.fill("");
+  await page.keyboard.press("Escape");
+  check("Escape closes", !(await isOpen()));
+  for (const key of ["Control+k", "Meta+k"]) {
+    await page.keyboard.press(key);
+    check(`${key} opens`, await isOpen());
+    await close();
+  }
+  await page.click(`[data-lever=${asked}]`);
+  const note = page.locator("#main textarea[name=note]");
+  await note.click();
+  await page.keyboard.type("n/a");
+  check("/ in an answer note stays a character", await note.inputValue() === "n/a" && !(await isOpen()));
+  await note.fill("");
+
+  await askRow(asked);
+  check("chip shows the row id", (await chip.innerText()).includes(asked));
+  check("the item's thread is picked", (await picked()).includes("ship the release"), await picked());
+  await box.fill("typed for this row");
+  await close();
+  await askRow(other);
+  check("a draft stays with its item", await box.inputValue() === "");
+  await close();
+  await askRow(asked);
+  check("the item's draft is back", await box.inputValue() === "typed for this row");
+  await page.click("[data-ask-rm]");
+  await loaded();
+  check("chip removed", (await chip.innerText()).includes("No context"));
+  check("removing the chip keeps the text", await box.inputValue() === "typed for this row");
+
+  const question = `What needs me? (${name})`;
+  await box.fill(question);
+  await box.press("Enter");
+  await page.waitForSelector("#askTh .ask-m.sys");
+  const sent = asks().filter(a => a.text === question);
+  check("sent once, with no context, to the factory PM", sent.length === 1 && sent[0].ctx === null && sent[0].thread === "free2", JSON.stringify(sent));
+  check("the box is empty after sending", await box.inputValue() === "");
+  factory("reply", sent[0].id, "Nothing urgent.\n---details---\n```\npytest -q tests/test_a_very_long_file_name_that_has_to_scroll_inside_its_box.py::test_totals\n```");
+  await page.waitForSelector("#askTh >> text=Nothing urgent.", { timeout: 15000 });
+  check("the answer appears", true);
+  await page.locator("#askTh summary").last().click();
+  await noScroll("panel with an answer");
+
+  check("an open panel in use holds the reload", await page.evaluate(() => { dirty = false; return !quiet(); }));  // the note typed above set dirty
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press("n");
+  check("N opens + New beside the panel", await page.evaluate(() => !!document.querySelector(":popover-open")));
+  await page.keyboard.press("Escape");
+  check("Escape on that menu leaves the panel open", await isOpen());
+  await close();
+
+  // the owner overrides to a second item thread, which then closes: the panel must send where it says
+  await askRow(asked);
+  await page.selectOption("#askAgent", "free1");
+  archive("free1", new Date().toISOString());
+  await box.fill(`first (${name})`);
+  await box.press("Enter");
+  await page.waitForFunction(() => document.querySelector("#askAgent") && !document.querySelector("#askAgent option[value=free1]"));
+  check("the closed override is dropped", (await picked()).includes("ship the release"), await picked());
+  await box.fill(`second (${name})`);
+  await box.press("Enter");
+  await page.waitForFunction(t => document.querySelector("#askTh").innerText.includes(t), `second (${name})`);
+  const second = asks().find(a => a.text === `second (${name})`);
+  check("the next question goes to the shown agent", second?.thread === "busy" && !second.fellBack, JSON.stringify(second));
+  await close();
+  archive("free1", "");
+
+  // delivery failed: the factory PM is offered
+  const first = asks().find(a => a.text === `first (${name})`);
+  await page.waitForTimeout(500);  // let the relay finish with the new entries
+  rewrite("relay.json", t => JSON.stringify(JSON.parse(t).map(e => e.id === second.msg ? { ...e, state: "stale", lastError: "thread no longer live" } : e)));
+  await askRow(asked);
+  const toPm = thread.locator(`[data-ask-pm="${second.id}"]`);
+  check("a failed question offers the factory PM", await toPm.count() === 1);
+  await noScroll("failed question");
+  await toPm.click();
+  await page.waitForFunction(() => document.querySelectorAll("#askTh .ask-m.me").length >= 3);
+  check("it is sent to the factory PM", asks().some(a => a.text === second.text && a.thread === "free2"));
+  await close();
+
+  // the relay forgot a day-old question: closed, not "waiting"
+  rewrite("relay.json", t => JSON.stringify(JSON.parse(t).filter(e => e.id !== first.msg)));
+  rewrite("asks.jsonl", t => t.trim().split("\n").map(JSON.parse)
+    .map(a => JSON.stringify(a.id === first.id ? { ...a, at: "2020-01-01T00:00:00Z" } : a)).join("\n") + "\n");
+  await askRow(asked);
+  check("a forgotten question is closed", (await thread.innerText()).includes("no answer recorded"));
+
+  check("no console errors", errors.length === 0, errors.join(" | "));
+  await page.close();
+}
+
+try {
+  await runView("desktop", { width: 1280, height: 800 }, info.items.desktop);
+  await runView("mobile", { width: 390, height: 844 }, info.items.mobile);
+  if (problems.length) { console.error(`\nFAILED (${problems.length}):\n` + problems.join("\n")); process.exitCode = 1; }
+  else console.log("\nAsk panel browser checks PASSED.");
+} finally {
+  await browser.close();
+  cleanup();
+}
