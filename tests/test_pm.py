@@ -90,6 +90,23 @@ class Sweep(Base):
         self.assertEqual([(a["action"], a.get("days")) for a in done["actions"]], [("close", None), ("snooze", 7)])
         self.assertEqual(done["evidence"], "6/6 units merged")
 
+    def test_finished_with_open_next_or_an_open_ask_is_held_for_the_owner(self):
+        self.project("nx", [phase("A", 4, 4)], next=["prod set-up"])
+        self.project("ask", [phase("A", 4, 4)])
+        self.project("ok", [phase("A", 4, 4)])
+        store.add_ask_item("ask", "action", "Set up prod?", "", "", [], "", "", "agent", None)
+        f = {x["project"]: x for x in pm.sweep(NOW)["findings"] if x["group"] == "finished"}
+        self.assertEqual({k: (v["hold"], v["evidence"]) for k, v in f.items()}, {
+            "nx": (True, "4/4 units merged, but next still lists prod set-up"),
+            "ask": (True, "4/4 units merged, but an inbox item is open"),
+            "ok": (False, "4/4 units merged")})
+        r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
+             "lifecycle": [], "signals": [], "roadmaps": []}
+        self.assertEqual([c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"], ["ok"])
+        store.write("inbox.json", {"seq": 1, "items": "broken", "resolved": []})  # unreadable: hold rather than guess
+        ok = next(x for x in pm.sweep(NOW)["findings"] if x["project"] == "ok")
+        self.assertEqual((ok["hold"], ok["evidence"]), (True, "4/4 units merged, but the inbox could not be read"))
+
     def test_parked_project_is_not_quiet_or_late(self):
         self.project("pk", [phase("A", 1, 4, due="2026-10-01")], createdAt=iso(60),
                      parked={"reason": "budget", "at": iso(30)})
