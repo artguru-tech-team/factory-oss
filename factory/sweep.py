@@ -535,6 +535,24 @@ def foreign_reason(trace_json, span_id):
     return None
 
 
+SCRIPT_EXTENSIONS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".py")
+# Scripts the browser itself injects (Chrome on iOS, in-app browsers), not ours
+INJECTED_PREFIXES = EXTENSION_PREFIXES + ("app:///executors/",)
+
+
+def sentry_foreign_reason(frames):
+    """Return a reason when none of a Sentry event's in-app frames is one of our script files,
+    or None. A page URL as the file (`app:///en/explore`) or `<anonymous>` is a script the
+    browser or a third party ran in the page; an event with no frames proves nothing."""
+    if not frames:
+        return None
+    for f in frames:
+        name = (f.get("filename") or "").split("?", 1)[0]
+        if not name.lower().startswith(INJECTED_PREFIXES) and name.lower().endswith(SCRIPT_EXTENSIONS):
+            return None
+    return "no stack frame in our scripts (" + ", ".join(sorted({f.get("filename") or "?" for f in frames}))[:200] + ")"
+
+
 def signoz_frames(stacktrace):
     """The first 8 non-empty lines of a stacktrace string."""
     return [ln for ln in (stacktrace or "").splitlines() if ln.strip()][:8]
@@ -810,6 +828,7 @@ def candidate_body(c, cfg):
             frames = sentry_frames(_sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token")))
         except Exception:
             frames = []
+        c["frames"] = frames
         return sentry_body(c["raw"], frames)
     if c["source"] == "planetscale":
         return planetscale_body(c["raw"])
@@ -972,6 +991,14 @@ def run(source="all", dry=False, now=None):
 
         body = candidate_body(c, cfg)  # detail fetch only for issues that will be filed
         title = _format_title(src, c["title"])
+
+        if src == "sentry" and cfg.get("foreign_filter", True):
+            reason = sentry_foreign_reason(c.get("frames"))
+            if reason:
+                seen_markers.add(m)
+                skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
+                lines[i] = f"{src} {repo} {key}: skipped (foreign source: {reason}): {title}"
+                return "foreign"
 
         if src == "signoz" and cfg.get("foreign_filter", True):
             detail = c.get("detail") or {}
