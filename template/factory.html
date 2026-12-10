@@ -11370,7 +11370,6 @@ const GROUPS={
   ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["access","Access and refresh","settings/general/access","planned"]]],
   ["sources","Products & sources","agents/growth/src"],
   ["skills","Skills","agents/skills"],
-  ["fit","Roadmap fit","settings/fit","planned"],
   ["coverage","Where did it go?","settings/coverage"]]}
 };
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
@@ -12021,7 +12020,6 @@ const STUB_WHAT={
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
  "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
- "settings/fit":"Where each roadmap item lands in this layout, so a new feature fills a slot instead of adding a tab.",
  "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it."};
 const STUB_INFO={
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
@@ -12029,7 +12027,6 @@ const STUB_INFO={
  "health/infra":{terms:["infra"],protoTerms:["infra"],why:"Automate routine server checks, restarts, and disk or TLS alerts."},
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
- "settings/fit":{terms:["roadmap fit"],protoTerms:["roadmap fit"],why:"The mapping is hand-written for one roadmap, so there is nothing generic to show yet."},
 };
 function stubMatchText(hay,term){
   const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
