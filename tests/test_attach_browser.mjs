@@ -99,6 +99,12 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   }, gate);
   ok(linked.startsWith("What the agent gets"), `a linked ask names what the agent gets: ${linked}`);
   await p.locator(`${gateForm} .vb`).screenshot({ path: path.join(outDir, `inbox-code-only-${w}.png`) });
+  // leaving the page discards the unsaved answer, files included
+  await p.evaluate(() => { location.hash = "#/all/agents"; });
+  await p.waitForSelector(gateForm, { state: "detached" });
+  await p.evaluate(() => { location.hash = "#/all/inbox"; });
+  await p.click(`#main [data-lever="${gate}"]`);
+  ok(await p.locator(`${gateForm} .vb-fl li`).count() === 0, "a discarded answer keeps no file");
 
   // ---------- inbox answer ----------
   const lever = read("inbox.json").items.find(x => x.thread === "t-agent").id;
