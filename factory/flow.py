@@ -180,7 +180,9 @@ def _about(it):
         return it.get("feature")
     if sender == levels.SENDER:
         return it.get("level_project")
-    return it.get("about") or it.get("project")  # about: a held "Do it" names the item it was asked on
+    if sender == "ask" and it.get("about"):  # a held "Do it" (ask.KIND) names the item it was asked on
+        return it["about"]
+    return it.get("project")
 
 
 def _open_asks():
@@ -366,6 +368,7 @@ def _action(row, now):
 def _history(ref, pid):
     """{items: [{at, text}] newest first, note}: the stage changes the builds saw, plus the log of the project's own
     features. Nothing earlier is known, and the note says since when."""
+    # ponytail: store.events reads the whole log on each drawer open; index events by item if the log grows large
     events = store.events(typ="item.stage", limit=sys.maxsize)["events"]
     out = [{"at": e.get("at"), "text": f"Moved from {e['from']} to {e.get('stage')}" if e.get("from")
             else f"First seen in {e.get('stage')}"} for e in events if e.get("item") == ref]

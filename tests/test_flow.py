@@ -566,6 +566,11 @@ class ItemTest(FlowBase):
             "items": [], "note": f"Nothing is recorded for this item yet. Stage changes are recorded since {ago(days=2)[:10]}."})
         self.assertEqual((got["asks"], got["action"], got["row"]["age"]), ([], None, None))
 
+    def test_only_a_held_do_it_may_name_another_item(self):
+        self.assertEqual(flow._about({"from": "ask", "about": "acme/shop#1", "project": "p"}), "acme/shop#1")
+        self.assertEqual(flow._about({"from": "agent", "about": "acme/shop#1", "project": "p"}), "p")
+        self.assertEqual(flow._about({"from": "ask", "project": "p"}), "p")
+
     def test_the_conversations_about_the_item(self):
         board(card(1, "building"), card(2, "building"))
         feature_record(1, 3)
