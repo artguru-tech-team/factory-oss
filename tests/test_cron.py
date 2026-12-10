@@ -45,6 +45,7 @@ class Plan(unittest.TestCase):
         self.assertIn(("add", "factory-pm-fill"), changes)
         self.assertIn(("add", "factory-pm"), changes)
         self.assertNotIn(("add", "factory-support"), changes)
+        self.assertNotIn(("add", "factory-implement"), changes)  # #off until the owner says go
 
 
 class Sync(unittest.TestCase):

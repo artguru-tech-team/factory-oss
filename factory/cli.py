@@ -57,11 +57,7 @@ def text(s, what):
     return s
 
 
-def project_of_kind(pid, kind):
-    p = store.find_project(pid)
-    if p["kind"] != kind:
-        raise FactoryError(f"project {pid!r} is a {p['kind']} project, not {kind}")
-    return p
+project_of_kind = store.project_of_kind
 
 
 # ---------- products ----------
@@ -559,11 +555,7 @@ def pm_fit_ask(a):
 
 # ---------- build plans ----------
 
-def phase_of(p, name):
-    for ph in p["phases"]:
-        if ph["name"] == name:
-            return ph
-    raise FactoryError(f"no phase {name!r} in {p['id']} (phases: {', '.join(x['name'] for x in p['phases']) or 'none'})")
+phase_of = store.phase_of
 
 
 def phase_name(s):
@@ -669,21 +661,7 @@ def plan_remove(a):
 
 
 def plan_units(a):
-    with lock():
-        p = project_of_kind(a.project, "build")
-        ph = phase_of(p, a.phase)
-        if ph.get("prs") and (a.merged is not None or a.in_pr is not None):
-            raise FactoryError(f"counts of {a.phase} come from its PRs ({', '.join(k for k, _ in ph['prs'])}): the build sets them; "
-                               f"only --blocked is set by hand (unlink with factory plan phase ... --pr '')")
-        new = {k: count(v) if v is not None else ph[k] for k, v in (("merged", a.merged), ("inPR", a.in_pr), ("blocked", a.blocked))}
-        if ph.get("prs") and sum(u for _, u in ph["prs"]) + ph.get("handMerged", 0) + new["blocked"] > ph["total"]:
-            raise FactoryError(f"blocked {new['blocked']} + the units its PRs carry ({sum(u for _, u in ph['prs'])})"
-                               f" + kept merged ({ph.get('handMerged', 0)}) is more than the phase total {ph['total']}")
-        if not ph.get("prs") and sum(new.values()) > ph["total"]:
-            raise FactoryError(f"merged + in PR + blocked = {sum(new.values())} is more than the phase total {ph['total']}")
-        ph.update(new)
-        snapshot(p)
-        store.save_project(p)
+    ph = store.set_units(a.project, a.phase, *(None if v is None else count(v) for v in (a.merged, a.in_pr, a.blocked)))
     return ph, f"ok: {a.project} {a.phase}: {ph['merged']} merged, {ph['inPR']} in PR, {ph['blocked']} blocked of {ph['total']}"
 
 
@@ -3349,6 +3327,73 @@ def infra_log(a):
     return recent, "\n".join(lines)
 
 
+# ---------- implement ----------
+
+def implement_check(a):
+    from . import implement
+    clean, ws, warnings = implement.check(a.file)
+    n = len(clean["tickets"])
+    obj = {"spec": clean["spec"], "tickets": n, "waves": ws, "warnings": warnings}
+    return obj, "\n".join([f"ok: {n} tickets in {len(ws)} waves"] + [f"warning: {w}" for w in warnings])
+
+
+def implement_start(a):
+    from . import implement
+    return implement.start(a.target, a.project)
+
+
+def implement_decompose_record(a):
+    from . import implement
+    return implement.decompose_record(a.id, a.file)
+
+
+def implement_retry(a):
+    from . import implement
+    return implement.retry(a.id)
+
+
+def implement_file(a):
+    from . import implement
+    return implement.file(a.id, a.dry_run)
+
+
+def implement_plan_sync(a):
+    from . import implement
+    return implement.plan_sync(a.id)
+
+
+def implement_advance(a):
+    from . import implement
+    if bool(a.id) == a.all:
+        raise FactoryError("pass an implementation id or --all")
+    return implement.advance(a.id, a.all)
+
+
+def implement_result(a):
+    from . import implement
+    return implement.result(a.id, a.pos, a.patch, a.result)
+
+
+def implement_merge(a):
+    from . import implement
+    return implement.merge(a.id, a.pos)
+
+
+def implement_spec_check(a):
+    from . import implement
+    return implement.spec_check(a.id, a.verdict, a.sha, a.note)
+
+
+def implement_show(a):
+    from . import implement
+    return implement.show(a.id)
+
+
+def implement_list(a):
+    from . import implement
+    return implement.list_records()
+
+
 # ---------- review ----------
 
 def review_record(a):
@@ -3617,8 +3662,8 @@ def parser():
     p.add_argument("--busy", type=int, help=f"agents the PM keeps working, 0 to {pm.BUSY_MAX} (0, the default, keeps none: pm fill sends nothing)")
     p = cmd(g, "thread", pm_thread, "show the PM agent's thread id, or set it (config pm.thread): the page's talk box and the morning ping message that thread", write=True)
     p.add_argument("id", nargs="?")
-    p = cmd(g, "reply", pm_reply, "answer the owner in the Today tab's talk box (the PM agent runs it; at most 4000 characters)", write=True)
-    p.add_argument("text")
+    p = cmd(g, "reply", pm_reply, "answer the owner in the Today tab's talk box (the PM agent runs it; at most 4000 characters). Put a line `---details---` after a short answer (at most 5 lines) and the rest below it: the box shows the short answer and folds the details", write=True)
+    p.add_argument("text", help="the short answer; optionally a line `---details---` and the details below it")
     p = cmd(g, "undo", pm_undo, "undo something the PM did alone in the last 3 days: remove a keep verdict, reopen a project it closed, put a prototype back to validated, restore a re-dated phase, drop a queued nudge, or ask the dispatcher to stop an agent's thread", write=True)
     p.add_argument("kind", choices=[*pm.CHEAP_KINDS, *pm.AGENT_KINDS, pm.RELAUNCH_KIND])
     p.add_argument("target", help="the launch id, the project or prototype id, or the agent's target, as `pm memo` printed it")
@@ -4446,6 +4491,44 @@ def parser():
     p.add_argument("--dry-run", action="store_true", help="build payload without sending over HTTP")
     p.add_argument("--project", help="project ID for sample trace (default: fac-metrics)")
     p.add_argument("--endpoint", help="override OTLP HTTP endpoint")
+
+    g = group("implement", "implement-spec pipeline: decompose a spec issue into tickets and track them")
+    p = cmd(g, "check", implement_check, "validate a decomposition JSON file and print its build waves")
+    p.add_argument("file", help="path to the decomposition JSON file")
+    p = cmd(g, "start", implement_start, "check the spec issue, write the record and launch the decompose agent", write=True)
+    p.add_argument("target", help="OWNER/REPO#SPEC: the spec issue")
+    p.add_argument("--project", required=True, help="factory project id")
+    p = cmd(g, "decompose-record", implement_decompose_record, "store the decompose agent's JSON on the record", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("--file", required=True, help="path to the decomposition JSON file")
+    p = cmd(g, "retry", implement_retry, "relaunch the decompose agent after a failed decomposition", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p = cmd(g, "file", implement_file, "file one issue per ticket and create the integration branch", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("--dry-run", action="store_true", help="print each gh call and change nothing")
+    p = cmd(g, "plan-sync", implement_plan_sync, "count the tickets as units of a phase of the build project", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p = cmd(g, "advance", implement_advance, "launch builders, merge built tickets, then open the PR and follow its "
+            "review", write=True)
+    p.add_argument("id", nargs="?", help="implementation id (i<n>)")
+    p.add_argument("--all", action="store_true",
+                   help="advance every filed, building or reviewing implementation (for cron)")
+    p = cmd(g, "result", implement_result, "store a builder's patch and result and mark the ticket built", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("pos", type=int, help="ticket position")
+    p.add_argument("--patch", required=True, help="path to the builder's patch file")
+    p.add_argument("--result", required=True, help="path to the builder's RESULT.md")
+    p = cmd(g, "merge", implement_merge, "apply a built ticket onto the integration branch and push it", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("pos", type=int, help="ticket position")
+    p = cmd(g, "spec-check", implement_spec_check, "record the spec check verdict for the PR's current head", write=True)
+    p.add_argument("id", help="implementation id (i<n>)")
+    p.add_argument("--verdict", required=True, choices=("pass", "fail"), help="the /prd-verify verdict")
+    p.add_argument("--sha", required=True, help="the PR head SHA (headRefOid) the verdict was made on")
+    p.add_argument("--note", required=True, help="one line on why")
+    p = cmd(g, "show", implement_show, "show one implementation record")
+    p.add_argument("id", help="implementation id (i<n>)")
+    cmd(g, "list", implement_list, "list implementation records")
 
     from . import review as review_mod
     g = group("review", "PR review verdicts and risk routing")

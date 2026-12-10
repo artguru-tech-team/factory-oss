@@ -6,7 +6,7 @@
   "plugins": [
     {
       "name": "factory",
-      "description": "Factory dashboard plugin: skills (factory, factory-policies, release-manager, intake), agents (triage, prototyper, builder, simplifier, reviewer), and the PreToolUse merge-gate hook.",
+      "description": "Factory dashboard plugin: skills (factory, factory-policies, release-manager, intake, implement), agents (triage, prototyper, builder, simplifier, reviewer), and the PreToolUse merge-gate hook.",
       "source": "./",
       "category": "productivity"
     }

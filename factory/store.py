@@ -435,10 +435,44 @@ def why_hidden(p):
     return None
 
 
+def project_of_kind(pid, kind):
+    p = find_project(pid)
+    if p["kind"] != kind:
+        raise FactoryError(f"project {pid!r} is a {p['kind']} project, not {kind}")
+    return p
+
+
+def phase_of(p, name):
+    for ph in p["phases"]:
+        if ph["name"] == name:
+            return ph
+    raise FactoryError(f"no phase {name!r} in {p['id']} (phases: {', '.join(x['name'] for x in p['phases']) or 'none'})")
+
+
 def snapshot(p):
     """Record today's scope and merged count: the project graph is drawn from these."""
     p["history"][datetime.now(timezone.utc).date().isoformat()] = [sum(x["total"] for x in p["phases"]),
                                              sum(x["merged"] for x in p["phases"])]
+
+
+def set_units(pid, phase, merged, in_pr, blocked):
+    """Set a build phase's unit counts by hand; None keeps a count. Returns the phase."""
+    with lock():
+        p = project_of_kind(pid, "build")
+        ph = phase_of(p, phase)
+        if ph.get("prs") and (merged is not None or in_pr is not None):
+            raise FactoryError(f"counts of {phase} come from its PRs ({', '.join(k for k, _ in ph['prs'])}): the build sets them; "
+                               f"only --blocked is set by hand (unlink with factory plan phase ... --pr '')")
+        new = {k: v if v is not None else ph[k] for k, v in (("merged", merged), ("inPR", in_pr), ("blocked", blocked))}
+        if ph.get("prs") and sum(u for _, u in ph["prs"]) + ph.get("handMerged", 0) + new["blocked"] > ph["total"]:
+            raise FactoryError(f"blocked {new['blocked']} + the units its PRs carry ({sum(u for _, u in ph['prs'])})"
+                               f" + kept merged ({ph.get('handMerged', 0)}) is more than the phase total {ph['total']}")
+        if not ph.get("prs") and sum(new.values()) > ph["total"]:
+            raise FactoryError(f"merged + in PR + blocked = {sum(new.values())} is more than the phase total {ph['total']}")
+        ph.update(new)
+        snapshot(p)
+        save_project(p)
+    return ph
 
 
 def refuse_same_name(product, name, existing):

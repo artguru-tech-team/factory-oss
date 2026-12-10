@@ -254,6 +254,102 @@ class Close(Base):
         row = build.project_data(store.find_project("a"), store.products()["acme"], NOW.date(), [])
         self.assertEqual((row["closedAt"], row["closeNote"]), ("2026-11-12T08:00:00Z", "done"))
 
+    def roadmap_row(self, pid, lane="now"):
+        store.write("roadmap.json", {"items": [{"id": "r1", "product": "acme", "title": "Row", "lane": lane, "rank": 1,
+                                                "source": "factory", "project": pid}], "sources": {}})
+
+    def lane(self):
+        return roadmap.load()["items"][0]["lane"]
+
+    def test_closing_a_finished_plan_marks_its_roadmap_row_done(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "done")
+
+    def test_closing_a_finished_plan_marks_a_row_linked_by_feat_done(self):
+        self.project("a", [phase("A", 4, 4)])
+        p = store.find_project("a")
+        p["feat"] = "r1"
+        store.save_project(p)
+        self.roadmap_row(None)
+        pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "done")
+
+    def test_the_close_records_its_rows_before_moving_them(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        seen = []
+        with mock.patch.object(roadmap, "move", side_effect=lambda rid, lane, **kw: seen.append(store.find_project("a").get("closedRows"))):
+            pm.close("a", "", NOW)
+        self.assertEqual(seen, [{"r1": "now"}])
+
+    def test_closing_an_unfinished_plan_leaves_its_roadmap_row(self):
+        self.project("a", [phase("A", 1, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "dropped", NOW)
+        self.assertEqual(self.lane(), "now")
+
+    def test_a_failing_roadmap_move_does_not_stop_the_close(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        with mock.patch.object(roadmap, "move", side_effect=roadmap.RoadmapError("Notion error", code="notion_error")) as move:
+            pm.close("a", "", NOW)
+        move.assert_called_once_with("r1", "done")
+        self.assertTrue(store.find_project("a")["closedAt"])
+        self.assertEqual(self.lane(), "now")
+
+    def test_reopening_puts_the_rows_the_close_marked_done_back_in_their_lane(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        pm.close("a", "", NOW)
+        self.assertEqual(store.find_project("a")["closedRows"], {"r1": "later"})
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "later")
+        self.assertNotIn("closedRows", store.find_project("a"))
+
+    def test_reopening_falls_back_to_next_when_the_old_lane_refuses_the_row(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "", NOW)
+        real = roadmap.move
+        def full_now(rid, lane, **kw):
+            if lane == "now":
+                raise roadmap.RoadmapError("Now is full", code="now_full")
+            return real(rid, lane, **kw)
+        with mock.patch.object(roadmap, "move", side_effect=full_now):
+            pm.reopen("a")
+        self.assertEqual(self.lane(), "next")
+
+    def test_reopening_leaves_a_row_someone_moved_out_of_done_after_the_close(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        pm.close("a", "", NOW)
+        roadmap.move("r1", "icebox")
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "icebox")
+
+    def test_a_reopen_racing_the_close_moves_gets_its_rows_back(self):
+        self.project("a", [phase("A", 4, 4)])
+        self.roadmap_row("a", lane="later")
+        real = roadmap.move
+        def reopen_meanwhile(rid, lane, **kw):
+            real(rid, lane, **kw)
+            if lane == "done":
+                pm.reopen("a")
+        with mock.patch.object(roadmap, "move", side_effect=reopen_meanwhile):
+            pm.close("a", "", NOW)
+        self.assertEqual(self.lane(), "later")
+        self.assertNotIn("closedRows", store.find_project("a"))
+
+    def test_reopening_leaves_a_row_marked_done_by_hand_after_an_unfinished_close(self):
+        self.project("a", [phase("A", 1, 4)])
+        self.roadmap_row("a")
+        pm.close("a", "dropped", NOW)
+        roadmap.move("r1", "done")
+        pm.reopen("a")
+        self.assertEqual(self.lane(), "done")
+
 
 class Memo(Base):
     def test_no_item_on_an_empty_sweep(self):
@@ -5500,8 +5596,9 @@ class TodayTalk(Base):
             self.mocks[target.rsplit(".", 1)[1]] = p.start()
             self.addCleanup(p.stop)
 
-    def enqueue(self, thread, text, kind="message", label=None):
+    def enqueue(self, thread, text, kind="message", label=None, parts=None):
         self.sent.append((thread, text, kind, label))
+        self.parts = parts
         return {"id": f"m-{len(self.sent)}", "thread": thread, "raw": text, "kind": kind, "state": "queued"}
 
     def hist(self, n, kind="pm-talk", thread="t-pm"):
@@ -5573,6 +5670,77 @@ class TodayTalk(Base):
         store.write("pm.json", st)
         self.assertEqual(pm.reply("fresh")["text"], "fresh")
         self.assertEqual(len(store.read("pm.json", None)["talk"]), 1)
+
+    def test_a_reply_splits_at_the_details_line(self):
+        pm.set_thread("t-pm")
+        mark = relay.DETAILS_MARK
+        pm.reply(f"Short answer.\n{mark}\n1. First\n2. Second", now=datetime(2026, 11, 12, 8, 1, tzinfo=timezone.utc))
+        pm.reply("No marker: shown whole.\nSecond line.", now=datetime(2026, 11, 12, 8, 2, tzinfo=timezone.utc))
+        pm.reply(f"Marker, nothing after it.\n  {mark}  \n", now=datetime(2026, 11, 12, 8, 3, tzinfo=timezone.utc))
+        pm.reply(f"A {mark} inside a line is not a marker", now=datetime(2026, 11, 12, 8, 4, tzinfo=timezone.utc))
+        a, b, c, d = serve.pm_talk_data()[1]["items"]
+        self.assertEqual((a["text"], a["details"]), ("Short answer.", "1. First\n2. Second"))
+        self.assertEqual((b["text"], "details" in b), ("No marker: shown whole.\nSecond line.", False))
+        self.assertEqual((c["text"], "details" in c), ("Marker, nothing after it.", False))
+        self.assertEqual((d["text"], "details" in d), (f"A {mark} inside a line is not a marker", False))
+        self.assertIn(mark, relay.PM_REPLY_HINT)  # the PM is told the marker in every message it gets
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            cli.main(["pm", "reply", "--help"])
+        self.assertIn(mark, out.getvalue())  # `pm reply --help` documents it
+
+    def test_the_morning_ping_carries_plain_parts_and_old_pings_have_none(self):
+        pm.set_thread("t-pm")
+        found = {"findings": [{"group": "unlinked", "key": f"acme-p{i}"} for i in range(2)]}
+        with mock.patch("factory.pm.sweep", return_value=found):
+            pm.ping_agent({"id": "x"}, 1, {"did": [], "held": []}, NOW)
+        (thread, text, kind, label), = self.sent
+        self.assertEqual(self.parts, [{"text": "2 prototypes are not linked to a project",
+                                       "cmd": "factory proto link acme-p0 --project <project>\nfactory proto link acme-p1 --project <project>"}])
+        self.assertIn("Chore: link each unlinked prototype", text)  # the PM still gets the whole sentence
+        self.sent.clear()
+        st = pm.state(); st.pop("pingedOn", None); store.write(pm.PM_REL, st)
+        with mock.patch("factory.pm.sweep", return_value={"findings": []}):
+            pm.ping_agent({"id": "x"}, 1, {"did": [], "held": [1]}, NOW)
+        self.assertEqual(self.parts, [])
+        # the page gets `parts` back from the relay entry, and nothing for an old ping
+        self.history = [dict(self.hist(1, kind="pm-ping")[0], parts=[{"text": "t", "cmd": "c"}]), dict(self.hist(2, kind="pm-ping")[1])]
+        a, b = pm.talk_view()["items"]
+        self.assertEqual((a["parts"], "parts" in b), ([{"text": "t", "cmd": "c"}], False))
+
+    def test_a_failed_ping_goes_once_a_later_ping_was_delivered(self):
+        pm.set_thread("t-pm")
+        ping = lambda i, state: dict(self.hist(i + 1, kind="pm-ping")[i], id=f"p{i}", state=state)
+        mine = dict(self.hist(1)[0], id="mine", state="failed", at="2026-11-12T08:00:30Z")
+        ids = lambda: [x["id"] for x in pm.talk_view()["items"]]
+        self.history = [ping(0, "failed"), ping(1, "stale"), mine]
+        self.assertEqual(ids(), ["p0", "mine", "p1"])  # no later delivered ping: they stay, and say not delivered
+        self.history = [ping(0, "failed"), ping(1, "delivered"), ping(2, "undelivered"), mine]
+        self.assertEqual(ids(), ["mine", "p1", "p2"])  # p0 is gone; p2 is newer than the delivered p1, so it stays
+        self.history = [ping(0, "delivered"), ping(1, "failed"), ping(2, "failed"), ping(3, "delivered")]
+        self.assertEqual(ids(), ["p0", "p3"])
+        # the owner's own failed message is never hidden, whatever came after
+        self.history = [mine, ping(1, "delivered")]
+        self.assertEqual(ids(), ["mine", "p1"])
+        # same second: a failed ping is not "older" than the delivered one; a later ping only sent (not confirmed) hides nothing
+        self.history = [ping(0, "failed"), dict(ping(0, "delivered"), id="p0b")]
+        self.assertEqual(ids(), ["p0", "p0b"])
+        self.history = [ping(0, "failed"), ping(1, "sent")]
+        self.assertEqual(ids(), ["p0", "p1"])
+
+    def test_garbled_ping_parts_are_dropped_not_passed_to_the_page(self):
+        pm.set_thread("t-pm")
+        base = dict(self.hist(1, kind="pm-ping")[0], id="p0", state="delivered")
+        for bad in ("abc", {"a": 1}, [None, 3, {"cmd": "x"}]):
+            self.history = [dict(base, parts=bad)]
+            self.assertNotIn("parts", pm.talk_view()["items"][0])
+        self.history = [dict(base, parts=[None, {"text": "8 left", "cmd": 5}, {"text": "go", "cmd": "factory x"}])]
+        self.assertEqual(pm.talk_view()["items"][0]["parts"], [{"text": "8 left"}, {"text": "go", "cmd": "factory x"}])
+
+    def test_split_details_takes_crlf_and_never_empties_a_reply(self):
+        mark = relay.DETAILS_MARK
+        self.assertEqual(pm.split_details(f"a\r\n{mark}\r\nb"), ("a", "b"))
+        self.assertEqual(pm.split_details(mark), (mark, None))
 
     def test_the_ping_skips_a_quiet_day_and_goes_once_per_local_day(self):  # item 4
         pm.set_thread("t-pm")
@@ -5734,7 +5902,9 @@ class TodayTalk(Base):
         self.assertEqual([(x["kind"], x["state"]) for x in rows], [("pm-talk", "queued"), ("pm-ping", "queued")])
         self.assertIn("what is stuck?", rows[0]["text"])
         self.assertTrue(rows[0]["text"].startswith("Message from"))
-        self.assertEqual(rows[1]["text"], "Morning run done: 2 gates, 0 actions, 0 held. Report what you did.")  # verbatim, no sender
+        self.assertEqual(rows[1]["text"], f"Morning run done: 2 gates, 0 actions, 0 held. Report what you did. {relay.PM_REPLY_HINT}")  # no sender
+        # both kinds tell the PM how to answer: its brief is compacted out of the long-lived thread
+        self.assertTrue(all(x["text"].endswith(relay.PM_REPLY_HINT) for x in rows))
         with mock.patch("factory.relay.is_thread_live", return_value=True):
             self.assertEqual([x["text"] for x in pm.talk_view()["items"]][0], "what is stuck?")
 

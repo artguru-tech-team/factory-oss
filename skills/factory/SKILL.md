@@ -66,6 +66,9 @@ factory flow, a PR into `develop`) or one the daily merge batch lists (factory f
 `merges.repos`, a PR into that product's base branch); elsewhere, still ask with `factory ask`. Goal met: `factory autopilot done
 <project>`, which stops the nudges.
 
+**Spec to PR:** to build a spec issue with agents (tickets, builders, one integration PR), follow the
+`implement` skill (`factory implement`).
+
 **Loop projects:** one line per experiment.
 - `factory loop start <project> "<change>"` when it starts
 - `factory loop record <project> "<change>" --value X --kept` (or `--discarded`) when it ends
