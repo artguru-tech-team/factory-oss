@@ -5512,9 +5512,10 @@ NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo repla
                  "retro": "the retro cannot be snoozed: no newer one is filed while it is open"}
 
 
-def snooze_item(item_id, day=None, undo=False, now=None):
+def snooze_item(item_id, day=None, undo=None, now=None):
     """Snooze an open inbox item until `day` (YYYY-MM-DD, after today in UTC). day None un-snoozes it: it is back at
-    once. undo takes back the last of those two. An item in NEVER_SNOOZED is refused.
+    once. undo is the snooze one of those two returned: it takes that change back, only while it is still the last one.
+    An item in NEVER_SNOOZED is refused.
     Returns the item's snooze afterwards, or None."""
     now = now or datetime.now(timezone.utc)
     with store.lock():
@@ -5527,9 +5528,9 @@ def snooze_item(item_id, day=None, undo=False, now=None):
         if item_id in store.read("answers.json", {}):
             raise FactoryError(f"{item_id} is already answered: it waits on its agent, not on you")
         old = it.get("snooze")
-        if undo:
-            if "snoozePrev" not in it:
-                return old
+        if undo is not None:
+            if "snoozePrev" not in it or old != undo:  # another tab or the CLI changed it, or it was undone already
+                raise FactoryError(f"{item_id} changed since, so there is nothing to undo")
             new = it.pop("snoozePrev")
         elif day is None:
             if not store.snoozed(it, now):
@@ -5545,7 +5546,7 @@ def snooze_item(item_id, day=None, undo=False, now=None):
             if date <= now.astimezone(timezone.utc).date():
                 raise FactoryError("pick a day after today")
             new = {"until": f"{day}T{SNOOZE_HOUR:02d}:00:00Z", "at": store.iso(now)}
-        if not undo:
+        if undo is None:
             it["snoozePrev"] = old
         if new is None:
             it.pop("snooze", None)

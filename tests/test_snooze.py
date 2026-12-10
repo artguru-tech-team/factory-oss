@@ -38,11 +38,21 @@ class Snooze(Base):
         back = pm.snooze_item("a1", None, now=NOW)
         self.assertEqual(back, {"until": store.iso(NOW), "at": first["at"], "off": True})  # `until` is when it came back
         self.assertFalse(store.snoozed(self.got("a1"), NOW))
-        self.assertEqual(pm.snooze_item("a1", undo=True), first)
-        self.assertIsNone(pm.snooze_item("a2", undo=True))  # never snoozed: nothing to take back
-        pm.snooze_item("a2", DAY, now=NOW)
-        self.assertIsNone(pm.snooze_item("a2", undo=True))
+        self.assertEqual(pm.snooze_item("a1", undo=back), first)
+        new = pm.snooze_item("a2", DAY, now=NOW)
+        self.assertIsNone(pm.snooze_item("a2", undo=new))
         self.assertNotIn("snooze", self.got("a2"))
+
+    def test_undo_of_a_change_that_is_no_longer_the_last_one_is_refused(self):
+        first = pm.snooze_item("a1", DAY, now=NOW)
+        later = pm.snooze_item("a1", (NOW + timedelta(days=30)).date().isoformat(), now=NOW)  # another tab, or the CLI
+        for iid, stale in (("a1", first), ("a2", first)):  # a2 was never snoozed
+            with self.subTest(iid=iid), self.assertRaisesRegex(store.FactoryError, "nothing to undo"):
+                pm.snooze_item(iid, undo=stale)
+        self.assertEqual(self.got("a1")["snooze"], later)
+        self.assertEqual(pm.snooze_item("a1", undo=later), first)
+        with self.assertRaisesRegex(store.FactoryError, "nothing to undo"):  # one step back only
+            pm.snooze_item("a1", undo=first)
 
     def test_refusals(self):
         store.write("answers.json", {"a2": {"choice": "a"}})
@@ -65,9 +75,9 @@ class Snooze(Base):
         status, body = serve.save_snooze({"id": "a1", "until": far})
         self.assertEqual((status, body["id"], body["snooze"]["until"]), (200, "a1", f"{far}T08:00:00Z"))
         self.assertEqual(serve.open_inbox()["snooze"], {"a1": body["snooze"]})
-        self.assertEqual(serve.save_snooze({"id": "a1", "undo": True}), (200, {"id": "a1", "snooze": None}))
+        self.assertEqual(serve.save_snooze({"id": "a1", "undo": body["snooze"]}), (200, {"id": "a1", "snooze": None}))
         self.assertEqual(serve.open_inbox()["snooze"], {})
-        for bad in (None, [], {}, {"id": 1}, {"id": "a1"}, {"id": "a3", "until": far}, {"id": "zz", "until": far}):
+        for bad in (None, [], {}, {"id": 1}, {"id": "a1"}, {"id": "a1", "undo": True}, {"id": "a1", "until": far, "undo": {}}, {"id": "a3", "until": far}, {"id": "zz", "until": far}):
             with self.subTest(bad=bad):
                 self.assertEqual(serve.save_snooze(bad)[0], 400)
         pm_login = team.Who(id="p", name="P", pm=frozenset({"late"}))

@@ -4,7 +4,7 @@ GET  /                 the built page (~/.factory/site/factory.html)
 GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
-POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id": ..., "undo": true}
+POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id": ..., "undo": <the snooze it returned>}
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
                        a "Do it" until the owner answers its Today item (owner)
@@ -138,11 +138,12 @@ def save_answers(patch, who=team.OWNER):
 
 
 def save_snooze(patch):
-    """{id, until: "YYYY-MM-DD" | null} or {id, undo: true}."""
-    if not isinstance(patch, dict) or not isinstance(patch.get("id"), str) or not ("until" in patch or patch.get("undo") is True):
-        return 400, {"error": "expected {id, until} or {id, undo: true}"}
+    """{id, until: "YYYY-MM-DD" | null} or {id, undo: <the snooze that call returned>}."""
+    if not isinstance(patch, dict) or not isinstance(patch.get("id"), str) \
+            or ("until" in patch) == ("undo" in patch) or not isinstance(patch.get("undo", {}), dict):
+        return 400, {"error": "expected {id, until} or {id, undo: <snooze>}"}
     try:
-        return 200, {"id": patch["id"], "snooze": pm.snooze_item(patch["id"], patch.get("until"), undo=patch.get("undo") is True)}
+        return 200, {"id": patch["id"], "snooze": pm.snooze_item(patch["id"], patch.get("until"), undo=patch.get("undo"))}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
 

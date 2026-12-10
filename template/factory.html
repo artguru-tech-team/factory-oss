@@ -3483,7 +3483,7 @@ function renderContext(s){
   }
   return out+esc(t.slice(last));
 }
-const SNZ={menu:null,open:true,rows:{},seq:0,flash:null};  // rows: id -> {busy} or {err, retry}
+const SNZ={menu:null,open:true,rows:{},last:{},seq:0,flash:null};  // rows: id -> {busy} or {err, retry}; last: id -> the snooze this tab saved, for Undo
 const SNZ_CLOCK='<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.8"/><path d="M8 5.6v3l2 1.3M3 2.5 1.5 4M13 2.5 14.5 4"/></svg>';
 const SNZ_MEMO="Snoozed, nothing to do:";  // the line pm.py puts under the memo's steps; the page draws it live
 const snzDay=(s,year)=>new Date(s).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",...(year?{year:"numeric"}:{}),timeZone:"UTC"});
@@ -12700,7 +12700,7 @@ function snzSave(id,body,done){
    .then(r=>r.json().catch(()=>({})).then(b=>{
      if(r.status===403&&!b.refused&&!b.error?.includes("key"))signedOut=true;
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
-     delete SNZ.rows[id];SNZ.seq++;
+     delete SNZ.rows[id];SNZ.seq++;SNZ.last[id]=b.snooze;
      const l=DATA.levers.find(x=>x.id===id);if(l)l.snooze=b.snooze;
      done?.(b);snzRender();
    }),()=>fail("the server did not answer"));
@@ -12725,7 +12725,7 @@ function snzClick(e){
     return true;
   }
   if(b=on("data-snz-off")){const id=b.dataset.snzOff;snzSave(id,{until:null},()=>{SNZ.flash=id;toast(`<span>Back in the Inbox, at the top.</span>${snzUndoBtn(id)}`,true)});return true}
-  if(b=on("data-snz-undo")){$("#toast").style.display="none";snzSave(b.dataset.snzUndo,{undo:true});return true}
+  if(b=on("data-snz-undo")){$("#toast").style.display="none";snzSave(b.dataset.snzUndo,{undo:SNZ.last[b.dataset.snzUndo]});return true}
   if(b=on("data-snz-retry")){SNZ.rows[b.dataset.snzRetry]?.retry?.();return true}
   if(b=on("data-snz-dismiss")){delete SNZ.rows[b.dataset.snzDismiss];snzRender();return true}
   if(on("data-snz-toggle")){SNZ.open=!SNZ.open;snzRender();return true}
