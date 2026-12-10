@@ -726,7 +726,7 @@ def signals(now=None):
     old_items = [{"id": f"inbox:{it['id']}", "src": "Inbox", "title": str(it.get("title") or ""), "tickets": 0, "at": it["at"],
                   "evidence": f"open {_ago(now, at)}, waiting on you"}
                  for it in box["items"] if it.get("from") not in (MEMO_SENDER, UNSTICK_SENDER, "support-digest", "support-weekly", "suggest-digest")
-                 and (at := _ts(it.get("at"))) and now - at > timedelta(hours=INBOX_OLD_HOURS)]
+                 and not store.snoozed(it, now) and (at := _ts(it.get("at"))) and now - at > timedelta(hours=INBOX_OLD_HOURS)]
     out += _guarded(errs, "answers.json", answers, []) + _guarded(errs, "relay.json", messages, []) + old_items
     rows = _guarded(errs, "roadmap.json", lambda: [i for i in roadmap.items() if i.get("lane") != "done"], [])
     st = _guarded(errs, "pm.json", state, None) or {"signals": {}, "sent": {}}
@@ -1345,7 +1345,7 @@ def overview(now=None):
              "stuck": sum(r["stuck"] for r in life),
              "launched": sum(c["day"] < WATCH_DAYS and not c["verdict"] for c in cards),
              "signals": sum(not s.get("hidden") for s in sig["signals"]),
-             "inbox": _guarded(errs["brief"], "inbox.json", lambda: len(_inbox()), 0)}
+             "inbox": _guarded(errs["brief"], "inbox.json", lambda: sum(not store.snoozed(i, now) for i in _inbox()), 0)}
     st = _guarded(errs["brief"], "pm.json", state, None) or {"runs": [], "sent": {}, "skipped": {}}
     runs = _page_runs(st, since)
     rms = _guarded(errs["rm"], "roadmap", lambda: roadmaps(now), [])  # reads roadmap.json, like the priority tab
@@ -1410,7 +1410,7 @@ def serve_payload(now=None):
     snap["auto"] = auto_view(st, now)
     snap["will"] = [c for c in plan(snap, now, st) if (c["kind"], c["target"]) not in _did_today(st, now)]
     stats = snap.get("stats") if isinstance(snap.get("stats"), dict) else {}
-    stats["inbox"] = _guarded([], "inbox.json", lambda: len(_inbox()), 0)
+    stats["inbox"] = _guarded([], "inbox.json", lambda: sum(not store.snoozed(i, now) for i in _inbox()), 0)
     snap["stats"] = stats
     if "stageGrid" not in snap:
         snap["stageGrid"] = stage_grid(snap, now=now)
@@ -5501,6 +5501,72 @@ def _open_memo():
         return any(it["id"] not in answers and it.get("from") == MEMO_SENDER for it in mine)
 
 
+SNOOZE_HOUR = 8  # UTC: a snoozed inbox item comes back when the morning memo runs, weekends included
+
+
+# an open item from one of these stops the next one being filed (growth.MEMO_SENDER, merges.SENDER,
+# retro.SENDER), so none sleeps
+NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo replaces it",
+                 "growth": "the growth memo cannot be snoozed: no newer one is filed while it is open",
+                 "merges": "the merge batch cannot be snoozed: no newer one is filed while it is open",
+                 "retro": "the retro cannot be snoozed: no newer one is filed while it is open"}
+
+
+def snooze_item(item_id, day=None, undo=None, now=None):
+    """Snooze an open inbox item until `day` (YYYY-MM-DD, after today in UTC). day None un-snoozes it: it is back at
+    once. undo is the snooze one of those two returned: it takes that change back, only while it is still the last one.
+    An item in NEVER_SNOOZED is refused.
+    Returns the item's snooze afterwards, or None."""
+    now = now or datetime.now(timezone.utc)
+    with store.lock():
+        box = store.inbox()
+        it = next((x for x in box["items"] if x["id"] == item_id), None)
+        if not it:
+            raise FactoryError(f"no open inbox item {item_id!r}")
+        if it.get("from") in NEVER_SNOOZED:
+            raise FactoryError(NEVER_SNOOZED[it["from"]])
+        if item_id in store.read("answers.json", {}):
+            raise FactoryError(f"{item_id} is already answered: it waits on its agent, not on you")
+        old = it.get("snooze")
+        if undo is not None:
+            if "snoozePrev" not in it or old != undo:  # another tab or the CLI changed it, or it was undone already
+                raise FactoryError(f"{item_id} changed since, so there is nothing to undo")
+            new = it.pop("snoozePrev")
+        elif day is None:
+            if not store.snoozed(it, now):
+                raise FactoryError(f"{item_id} is not snoozed")
+            new = {**old, "until": store.iso(now), "off": True}  # the page's clock may be behind ours
+        else:
+            try:
+                if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+                    raise ValueError
+                date = datetime.strptime(day, "%Y-%m-%d").date()
+            except ValueError:
+                raise FactoryError(f"bad day {day!r}: use YYYY-MM-DD")
+            if date <= now.astimezone(timezone.utc).date():
+                raise FactoryError("pick a day after today")
+            new = {"until": f"{day}T{SNOOZE_HOUR:02d}:00:00Z", "at": store.iso(now)}
+        if undo is None:
+            it["snoozePrev"] = old
+        if new is None:
+            it.pop("snooze", None)
+        else:
+            it["snooze"] = new
+        store.write("inbox.json", box)
+        return new
+
+
+def _memo_snoozed(now):
+    """The memo's line naming every snoozed item still unanswered, soonest first, or None. It is outside the numbered
+    steps: nothing to do about them, and they never file a memo by themselves."""
+    answers = store.read("answers.json", {})
+    rows = sorted((it for it in _inbox() if store.snoozed(it, now) and it["id"] not in answers),
+                  key=lambda it: it["snooze"]["until"])
+    names = [f"{it['id']} {' '.join(store.strip_links(it.get('title')).split())} (back {d:%a} {d.day} {d:%b})"
+             for it in rows if (d := _ts(it["snooze"]["until"]))]
+    return f"Snoozed, nothing to do: {'; '.join(names)}." if names else None
+
+
 def memo(now=None):
     """The item run_memo filed, or None."""
     return run_memo(now)[0]
@@ -5583,8 +5649,10 @@ def _file_memo(now):
     anchor = next((pid for pid in cands if not store.why_hidden(store.find_project(pid))), cands[0] if cands else None)
     if anchor is None:  # an inbox item needs a project to sit on
         return None, acts, dec
+    asleep = _guarded([], "inbox.json", lambda: _memo_snoozed(now), None)
     item = store.add_ask_item(anchor, "action", title, "Product manager memo",
-                              "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1)), [["done", "Done"], ["blocked", "Blocked"]],
+                              "\n".join([f"{i}. {s}" for i, s in enumerate(steps, 1)] + ([asleep] if asleep else [])),
+                              [["done", "Done"], ["blocked", "Blocked"]],
                               None, f"Checked {r['checked']['projects']} projects, {r['checked']['prototypes']} prototypes "
                                     f"and {_n(len(r['signals']), 'signal', 'signals')}."
                                     + (f" The PM did {_n(len(acts['did']), 'thing', 'things')} alone: see Today." if acts["did"] else ""),

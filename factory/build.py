@@ -976,6 +976,7 @@ def lever(it, handles=None):
     tid = it.get("thread")
     lv["target"] = ((handles or {}).get(tid) if tid else None) or "no session"
     lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
+    lv["snooze"] = it.get("snooze")
     return lv
 
 

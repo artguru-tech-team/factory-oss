@@ -160,6 +160,36 @@ main{padding:0 16px 96px;min-width:0}
 .ib-row .s{font-size:12px;color:var(--fog);line-height:1.4}
 .ib-row .when{margin-left:auto;font:11px var(--mono);color:var(--ash);white-space:nowrap;padding-top:2px}
 .ib.done .t{color:var(--fog);font-weight:400}
+/* snooze */
+.ib{position:relative}
+.ib.snoozed .t{color:var(--mist);font-weight:400}
+.ib.snoozed .prio{opacity:.6}
+.ib.back{box-shadow:inset 2px 0 0 var(--lime)}
+.ib.flash{animation:snz-flash 1.6s ease-out}
+@keyframes snz-flash{from{background:rgba(228,242,34,.12)}to{background:transparent}}
+.snz-btn{width:26px;height:26px;margin-top:8px}
+.badge.back{color:var(--lime);background:rgba(228,242,34,.12);height:18px;font-size:11px}
+.badge.snz{color:#c9b4fb;background:rgba(139,92,246,.18)}
+.snz-h{display:flex;align-items:center;gap:8px;width:100%;padding:10px 14px;border:0;border-top:.5px solid var(--graphite);background:none;cursor:pointer;text-align:left;font-size:12px;color:var(--fog)}
+.snz-h:hover{color:var(--paper);background:var(--wash2)}
+.snz-h b{color:var(--mist);font-weight:510}
+.snz-h svg{transition:transform .15s}
+.snz-h[aria-expanded=true] svg{transform:rotate(90deg)}
+.snz-list{background:rgba(0,0,0,.18)}
+.snz-acts{display:flex;gap:10px;align-items:center;padding:0 14px 10px 40px;margin-top:-4px;font-size:11px;color:var(--ash)}
+.snz-menu{position:absolute;z-index:20;right:14px;top:40px;width:272px;max-width:calc(100% - 28px);background:var(--obsidian);border-radius:10px;box-shadow:inset 0 0 0 1px var(--smoke),0 12px 32px rgba(0,0,0,.55);padding:6px}
+.snz-menu h3{font-size:11px;color:var(--ash);font-weight:510;padding:6px 8px 4px;margin:0}
+.snz-mi{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 8px;border-radius:6px;background:none;border:0;cursor:pointer;font-size:13px;color:var(--mist);text-align:left}
+.snz-mi:hover,.snz-mi:focus-visible{background:var(--wash);color:var(--paper)}
+.snz-mi .d{margin-left:auto;font:12px var(--mono);color:var(--fog)}
+.snz-mi[aria-current=true]{color:#c9b4fb}
+.snz-pick{display:flex;gap:6px;padding:6px 8px 4px}
+.snz-pick input{flex:1;min-width:0;height:30px;border-radius:6px;border:1px solid var(--graphite);background:var(--carbon);color:var(--paper);font:13px var(--sans);padding:0 8px;color-scheme:dark}
+.snz-menu .foot{font-size:11px;color:var(--ash);padding:6px 8px 4px;border-top:.5px solid var(--graphite);margin-top:4px}
+.snz-err{margin:0 14px 10px 40px;padding:8px 10px;border-radius:6px;background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.35);font-size:12px;color:var(--mist);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.snz-memo{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--fog)}
+.snz-memo b{color:#c9b4fb;font-weight:510}
+@media (max-width:720px){.snz-btn{width:40px;height:40px;margin-top:6px}.snz-mi{height:44px}.snz-pick input,.snz-pick .btn.sm{height:44px;font-size:16px}}
 .ib-body{padding:2px 14px 14px 40px}
 .ib-msg{margin:0 14px 14px 40px;padding-top:12px;border-top:.5px dashed var(--graphite);display:grid;gap:8px}
 .ib-msg h3{margin:0;font-size:12px;font-weight:510;color:var(--mist)}
@@ -2842,7 +2872,10 @@ const sumTok=ag=>ag.reduce((s,a)=>s+(a.tokens||0),0);
 const proj=id=>DATA.projects.find(p=>p.id===id);
 const agentsOf=p=>DATA.agents.filter(a=>a.project===p.id);
 const answers={...DATA.answers};
-const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
+// snooze: snooze.until is when the item comes back (08:00 UTC on its day, or the moment it was un-snoozed)
+const snzAsleep=l=>Boolean(!answers[l.id]&&l.snooze&&!l.snooze.off&&new Date(l.snooze.until)>Date.now());
+const snzBack=l=>Boolean(!answers[l.id]&&l.snooze&&!snzAsleep(l));
+const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!snzAsleep(l)&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
 let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="";
 const agentMessages={},threadStates={},isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
@@ -2926,6 +2959,7 @@ function kindIcon(k){
   return `<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="1.5" width="13" height="13" rx="3.5" fill="none" stroke="var(--teal)" stroke-width="1.4"/><path d="M5 6h6M5 8.5h6M5 11h3.5" stroke="var(--teal)" stroke-width="1.4" stroke-linecap="round"/></svg>`;
 }
 function leverIcon(k){
+  if(k==="snoozed")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Snoozed"><circle cx="8" cy="8.5" r="5.8" fill="none" stroke="#c9b4fb" stroke-width="1.5"/><path d="M8 5.6v3l2 1.3" fill="none" stroke="#c9b4fb" stroke-width="1.5" stroke-linecap="round"/></svg>`;
   if(k==="urgent")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Needs you"><rect x="1" y="1" width="14" height="14" rx="3.5" fill="var(--red)"/><path d="M8 4.5v4.3" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="11.2" r="1" fill="#fff"/></svg>`;
   if(k==="action")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Action for you"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--mist)" stroke-width="1.5"/><circle cx="8" cy="8" r="2.2" fill="var(--mist)"/></svg>`;
   return `<svg class="prio" viewBox="0 0 16 16" aria-label="Applied by default"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-dasharray="2.4 2"/><path d="M5.4 8.2l1.7 1.7 3.5-3.6" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -3449,31 +3483,71 @@ function renderContext(s){
   }
   return out+esc(t.slice(last));
 }
+const SNZ={menu:null,open:true,rows:{},last:{},seq:0,flash:null};  // rows: id -> {busy} or {err, retry}; last: id -> the snooze this tab saved, for Undo
+const SNZ_CLOCK='<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.8"/><path d="M8 5.6v3l2 1.3M3 2.5 1.5 4M13 2.5 14.5 4"/></svg>';
+const SNZ_MEMO="Snoozed, nothing to do:";  // the line pm.py puts under the memo's steps; the page draws it live
+const snzDay=(s,year)=>new Date(s).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",...(year?{year:"numeric"}:{}),timeZone:"UTC"});
+const snzSoonest=(a,b)=>a.snooze.until.localeCompare(b.snooze.until);
+function snzPresets(now=new Date()){
+  const y=now.getUTCFullYear(),m=now.getUTCMonth(),d=now.getUTCDate(),day=(mm,dd)=>new Date(Date.UTC(y,mm,dd)).toISOString().slice(0,10);
+  const last=new Date(Date.UTC(y,m+2,0)).getUTCDate();  // next month: same day, or that month's last one
+  return [["Tomorrow",day(m,d+1)],["Next week",day(m,d+(((8-now.getUTCDay())%7)||7))],["Next month",day(m+1,Math.min(d,last))]];
+}
+function snzMenu(l){
+  const cur=snzAsleep(l)?l.snooze.until.slice(0,10):"",presets=snzPresets();
+  return `<div class="snz-menu" role="menu" aria-label="Snooze until"><h3>${cur?`Snoozed until ${snzDay(cur)}. Move it to`:"Snooze until"}</h3>
+   ${presets.map(([t,d],i)=>`<button type="button" class="snz-mi" role="menuitem" data-snz="${l.id}" data-day="${d}" aria-current="${cur===d}">${t}<span class="d">${snzDay(d)}</span><span class="kbd">${i+1}</span></button>`).join("")}
+   <div class="snz-pick"><input type="date" min="${presets[0][1]}" value="${cur}" aria-label="Pick a date"><button type="button" class="btn sm" data-snz-pick="${l.id}">Snooze</button></div>
+   <div class="err" style="padding:0 8px" hidden></div>
+   <div class="foot">It comes back to the top of the Inbox at 08:00 UTC that day, when the morning memo runs.${cur?"":" Until then it waits under Snoozed."}</div></div>`;
+}
+// why this login cannot snooze l, or "": an open item from these senders stops the next one (pm.NEVER_SNOOZED), and only an owner snoozes
+const SNZ_NEVER=new Map([["pm","The memo cannot be snoozed: tomorrow's memo replaces it."],["growth","The growth memo cannot be snoozed: no newer one is filed while it is open."],["merges","The merge batch cannot be snoozed: no newer one is filed while it is open."],["retro","The retro cannot be snoozed: no newer one is filed while it is open."]]);
+const snzWhyNot=l=>SNZ_NEVER.get(l.from)||(tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":"");
+function snzButton(l){
+  if(answers[l.id])return "";
+  const why=snzWhyNot(l);
+  if(why)return `<button type="button" class="icon-btn snz-btn" disabled aria-label="Snooze" ${T(why)}>${SNZ_CLOCK}</button>`;
+  if(SNZ.rows[l.id]?.busy)return `<span class="icon-btn snz-btn" style="cursor:default">${cellLoader("sm")}</span>`;
+  const tip=snzAsleep(l)?"Change the snooze date":"Snooze (s)";
+  return `<button type="button" class="icon-btn snz-btn" data-snz-menu="${l.id}" aria-haspopup="menu" aria-expanded="${SNZ.menu===l.id}" aria-label="${tip}" ${T(tip)}>${SNZ_CLOCK}</button>`;
+}
+function snzContext(l){
+  const memo=l.from==="pm",ctx=memo?String(l.context||"").split("\n").filter(x=>!x.startsWith(SNZ_MEMO)).join("\n"):l.context,z=memo?DATA.levers.filter(snzAsleep).sort(snzSoonest):[];
+  return `<p class="ctx">${renderContext(ctx)} <a href="#/p/${l.project}">Open project</a></p>${z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(x.title)} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:""}`;
+}
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.from==="ask"?"ask panel":l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
-  return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
+  const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err;
+  return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${tmRouteTag(l)}</span></span><span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span></button>
-    ${askButton("inbox",l.id)}${t3Btn(l.thread,"ic","Open in T3",l.target)}
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at 08:00 UTC on this day.")}>back ${snzDay(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    ${askButton("inbox",l.id)}${t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
    </div>
+   ${SNZ.menu===l.id?snzMenu(l):""}
+   ${asleep&&!open?`<div class="snz-acts">${snzWhyNot(l)?"":`<button type="button" class="linkbtn" data-snz-off="${l.id}" ${SNZ.rows[l.id]?.busy?"disabled":""}>Un-snooze</button>`}<span>snoozed ${snzDay(l.snooze.at)}</span></div>`:""}
+   ${err?`<div class="snz-err" role="alert"><b style="color:var(--red);font-weight:510">${esc(err)}</b><span>Nothing changed.</span><button type="button" class="btn sm" data-snz-retry="${l.id}">Retry</button><button type="button" class="linkbtn" data-snz-dismiss="${l.id}">Dismiss</button></div>`:""}
    ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
-    <p class="ctx">${renderContext(l.context)} <a href="#/p/${p.id}">Open project</a></p>
+    ${asleep?`<p class="why"><span class="badge snz">${SNZ_CLOCK} Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
+    ${snzContext(l)}
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     <textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>
-    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
+    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
   const order={urgent:0,action:1,applied:2};
-  list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||order[a.kind]-order[b.kind]);
+  const back=l=>snzBack(l)?l.snooze.until:"";  // back from snooze: above everything, newest return first
+  list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||back(b).localeCompare(back(a))||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
-  const {rows,pills}=tmScope(list);
-  return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${pills}${rows.length?rows.map(leverRow).join(""):`<p class="empty">${pills?"Nothing here waits on you. All items shows the rest.":`Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.`}</p>`}
+  const {rows:scoped,pills}=tmScope(list),rows=scoped.filter(l=>!snzAsleep(l)),z=scoped.filter(snzAsleep).sort(snzSoonest);
+  const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzDay(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(leverRow).join("")}</div>`:""}`:"";
+  return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
+   ${pills}${rows.length?rows.map(leverRow).join(""):`<p class="empty">${pills?"Nothing here waits on you. All items shows the rest.":z.length?`Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzDay(z[0].snooze.until)}.`:`Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.`}</p>`}${snoozed}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -12605,10 +12679,76 @@ document.addEventListener("keydown",e=>{
   if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("tr[data-pc-id]")){e.preventDefault();openCostDrawer(e.target.dataset.pcId);return}
   if($("#costDrawer")?.open&&!/TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)){if(e.key==="ArrowRight"){e.preventDefault();stepCostDrawer(1);return}if(e.key==="ArrowLeft"){e.preventDefault();stepCostDrawer(-1);return}}
   if((route.view!=="project"&&!(route.view==="sprint"&&route.id))||/TEXTAREA|INPUT/.test(document.activeElement.tagName))return;if(e.key==="ArrowRight")step(1);if(e.key==="ArrowLeft")step(-1)});
-// inbox keyboard: j/k move, Enter open, 1-4 pick an option, Cmd/Ctrl+Enter save
+// ---- snooze actions ----
+const SNZ_KEPT=["textarea",".form-foot .primary",".msg"];  // the typed answer, then the nodes a save in flight writes to
+function snzRender(){  // a redraw that keeps the typed answer (with caret and focus), and those nodes only while it is saving
+  const act=document.activeElement;
+  const keep=dirty?[...document.querySelectorAll("form[data-form]")].map(f=>[f.closest("#drawer")?"#drawer ":"#main ",f.dataset.form,SNZ_KEPT.slice(0,f.querySelector(".form-foot .primary")?.textContent==="Saving…"?3:1).map(q=>f.querySelector(q)),f.querySelector("input[name=c]:checked")?.value]):[];
+  render();
+  for(const [root,id,nodes,c] of keep){const f=document.querySelector(root+`form[data-form="${id}"]`);if(!f)continue;nodes.forEach((n,i)=>n&&f.querySelector(SNZ_KEPT[i])?.replaceWith(n));for(const r of f.querySelectorAll("input[name=c]"))r.checked=r.value===c}
+  if(act?.tagName==="TEXTAREA"&&document.contains(act))act.focus();
+  SNZ.flash=null;
+}
+// snooze state changed by itself (a poll, or its time came): other drafts keep their own form
+function snzRedraw(){if(hasMsgDraft()||pending409.size)renderPreservingDraft();else snzRender()}
+let snzSeen=Date.now();
+function snzWake(){const was=snzSeen;snzSeen=Date.now();if(DATA.levers.some(l=>{const t=Date.parse(l.snooze?.until);return t>was&&t<=snzSeen}))snzRedraw()}
+function snzSave(id,body,done){
+  SNZ.menu=null;SNZ.seq++;SNZ.rows[id]={busy:true};snzRender();
+  const fail=t=>{SNZ.rows[id]={err:`Could not ${body.undo?"undo":body.until?"snooze":"un-snooze"}: ${t}.`,retry:()=>snzSave(id,body,done)};snzRender()};
+  fetch("api/inbox/snooze"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,...body})})
+   .then(r=>r.json().catch(()=>({})).then(b=>{
+     if(r.status===403&&!b.refused&&!b.error?.includes("key"))signedOut=true;
+     if(!r.ok)return fail(b.error||"the server answered "+r.status);
+     delete SNZ.rows[id];SNZ.seq++;SNZ.last[id]=b.snooze;
+     const l=DATA.levers.find(x=>x.id===id);if(l)l.snooze=b.snooze;
+     done?.(b);snzRender();
+   }),()=>fail("the server did not answer"));
+}
+const snzUndoBtn=id=>` <button type="button" class="linkbtn" data-snz-undo="${id}">Undo</button>`;
+function snzSet(id,day){
+  const l=DATA.levers.find(x=>x.id===id);if(!l)return;
+  const moved=snzAsleep(l);
+  snzSave(id,{until:day},b=>{
+    if(openLever===id&&!dirty)openLever=null;
+    toast(`<span>${moved?"Moved":"Snoozed"} until <b>${snzDay(b.snooze.until,true)}</b>. It waits under Snoozed.</span>${snzUndoBtn(id)}`,true);
+  });
+}
+function snzClick(e){
+  const on=s=>e.target.closest(`[${s}]`);
+  let b;
+  if(b=on("data-snz-menu")){SNZ.menu=SNZ.menu===b.dataset.snzMenu?null:b.dataset.snzMenu;snzRender();document.querySelector(".snz-mi")?.focus();return true}
+  if(b=on("data-snz")){snzSet(b.dataset.snz,b.dataset.day);return true}
+  if(b=on("data-snz-pick")){
+    const input=b.parentNode.querySelector("input"),v=input.value,er=b.closest(".snz-menu").querySelector(".err");
+    if(!v||v<input.min){er.hidden=false;er.textContent=v?"Pick a day after today.":"Pick a date first."}else snzSet(b.dataset.snzPick,v);
+    return true;
+  }
+  if(b=on("data-snz-off")){const id=b.dataset.snzOff;snzSave(id,{until:null},()=>{SNZ.flash=id;toast(`<span>Back in the Inbox, at the top.</span>${snzUndoBtn(id)}`,true)});return true}
+  if(b=on("data-snz-undo")){$("#toast").style.display="none";snzSave(b.dataset.snzUndo,{undo:SNZ.last[b.dataset.snzUndo]});return true}
+  if(b=on("data-snz-retry")){SNZ.rows[b.dataset.snzRetry]?.retry?.();return true}
+  if(b=on("data-snz-dismiss")){delete SNZ.rows[b.dataset.snzDismiss];snzRender();return true}
+  if(on("data-snz-toggle")){SNZ.open=!SNZ.open;snzRender();return true}
+  if(SNZ.menu&&!e.target.closest(".snz-menu")){SNZ.menu=null;document.querySelectorAll(".snz-menu").forEach(m=>m.remove());document.querySelectorAll("[data-snz-menu]").forEach(x=>x.setAttribute("aria-expanded","false"))}
+  return false;
+}
+// true when the key was the snooze menu's, or "s" opened it
+function snzKey(e,typing){
+  if(SNZ.menu){
+    if(e.key==="Escape"){e.preventDefault();SNZ.menu=null;snzRender();return true}
+    if(e.key==="Enter"&&e.target.matches?.(".snz-pick input")){e.preventDefault();e.target.parentNode.querySelector("[data-snz-pick]").click();return true}
+    if(!typing&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&/^[123]$/.test(e.key)){e.preventDefault();snzSet(SNZ.menu,snzPresets()[+e.key-1][1]);return true}
+  }
+  if(e.key!=="s"||typing||e.metaKey||e.ctrlKey||e.altKey)return false;
+  const btn=document.querySelector("#main .ib.kfocus [data-snz-menu]")||document.querySelector("#main .ib.open [data-snz-menu]");
+  if(!btn)return false;
+  e.preventDefault();btn.click();return true;
+}
+// inbox keyboard: j/k move, Enter open, s snooze, 1-4 pick an option, Cmd/Ctrl+Enter save
 let kIdx=-1;
 document.addEventListener("keydown",e=>{
   const typing=/TEXTAREA|INPUT/.test(document.activeElement.tagName);
+  if(snzKey(e,typing))return;
   const lmt=e.target.closest?.("[data-lm-text]");
   if(lmt&&(e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();if(lmt.value.trim())lmSend(lmt.dataset.lmText);return}
   if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){const f=document.querySelector("[data-form]");if(f){e.preventDefault();f.requestSubmit()}return}
@@ -12625,7 +12765,7 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="sprint"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="sprint"&&route.id))scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -12667,6 +12807,7 @@ document.addEventListener("click",e=>{
   if(e.target.closest("#prCostViewCached")){prCostState.ignoreTelemetryErr=true;render();return}
   const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
   const tt=e.target.closest("[data-tok-toggle]");if(tt){showAllTokens=!showAllTokens;render();return}
+  if(snzClick(e))return;
   const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever&&!confirm("Discard your unsaved answer?"))return;openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
   const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){location.hash=cardHref(route.product,c.dataset.open);return}
@@ -12958,6 +13099,7 @@ function renderPreservingDraft(){
   }
 }
 function pollInbox(){
+  const seq=SNZ.seq;  // a poll that started before a snooze save must not undo it on screen
   fetch("api/inbox/open"+Q)
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(r.status===403&&!b.error?.includes("key")){if(!signedOut){signedOut=true;renderPreservingDraft()}return}
@@ -12973,7 +13115,13 @@ function pollInbox(){
           if(msg)msg.innerHTML=`<span class="ok">${esc(closedMsg(info||{},true))}</span>`;
         }
       }
-      if(DATA.levers.length!==prev){
+      let moved=false;
+      if(b.snooze&&seq===SNZ.seq)for(const l of DATA.levers){
+        const s=b.snooze[l.id]||null;
+        if(JSON.stringify(s)!==JSON.stringify(l.snooze||null)){l.snooze=s;moved=true}
+      }
+      if(moved)snzRedraw();
+      else if(DATA.levers.length!==prev){
         if(quiet())render();
         else renderPreservingDraft();
       }
@@ -12981,8 +13129,8 @@ function pollInbox(){
     .catch(()=>{});
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen, no Ask panel in use
-const quiet=()=>!dirty&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing&&!askHolds();
-setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}tick()},1000);
+const quiet=()=>!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing&&!askHolds();
+setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}snzWake();tick()},1000);
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);
 /* ---------- features: 7 gated stages (Home cards, project page, actions) ---------- */

@@ -273,19 +273,23 @@ def _hold(rec, scope, why):
                     "Approve sends the request to the agent once. Reject sends nothing. After Approve the agent will "
                     "still run `factory ask` before a merge, deploy, customer email or spend.")
     with store.lock():
-        waiting = {x["id"] for x in store.inbox()["items"]}
+        waiting = {x["id"]: x for x in store.inbox()["items"]}
         same = next((r for r in store.read_lines(ASKS_REL) if r.get("item") in waiting
                      and (r["text"], r["thread"], r["ctx"]) == (rec["text"], rec["thread"], rec["ctx"])), None)
-        if same:
-            return same
-        item = store.insert_ask_item(
+        item = None if same else store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,
             extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]],
                    **({"about": c["id"]} if c and c["kind"] in ("item", "project") else {})})
-        rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
-        store.append_line(ASKS_REL, rec)
-    return rec
+        if item:
+            rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
+            store.append_line(ASKS_REL, rec)
+    if same and store.snoozed(waiting[same["item"]]):  # asked again: it is wanted now. Outside the lock, which it takes
+        try:
+            pm.snooze_item(same["item"])
+        except FactoryError:  # answered, closed or un-snoozed meanwhile: the request is held all the same
+            pass
+    return same or rec
 
 
 def today_row(item):

@@ -142,7 +142,7 @@ def _run_lane(product, projects):
     return _visible(lanes[0]) if len(lanes) == 1 else None
 
 
-def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
+def _skip_reason(con, tid, th, now, open_threads, slept, open_ids, filed_keys, id_col):
     """Why this thread gets no item, or (None, key, text) when it waits on the owner in chat."""
     if not autopilot.drivable(tid) or t3.is_child_thread(tid, th):
         return "not a top-level session", None, None
@@ -156,7 +156,7 @@ def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
     if not last or last[0] != "assistant":
         return "newest message is not the agent's", None, None
     _, key, created, text = last
-    if not (dt := t3.ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
+    if not (dt := t3.utc_ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
         return "asked less than 10 minutes ago", None, None
     tail = text[-600:]
     rest = ACK.sub("", tail)
@@ -167,6 +167,8 @@ def _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col):
         return "reports on other sessions, asks nothing", None, None
     if set(INBOX_ID.findall(tail)) & open_ids:
         return "names an open inbox item", None, None
+    if tid in slept and not ((at := t3.utc_ts(slept[tid])) and dt > at):
+        return "its question is snoozed", None, None
     if tid in open_threads:
         return "already has an open inbox item", None, None
     if filed_keys.get(tid) == key:
@@ -182,7 +184,10 @@ def run(dry_run=False, verbose=False, now=None, con=None):
     try:
         roots, threads = t3.load_threads(con)
         items = [it for it in store.inbox().get("items", []) if isinstance(it, dict)]
-        open_threads = {it.get("thread") for it in items}
+        open_threads = {it.get("thread") for it in items if not store.snoozed(it, now)}
+        # a snoozed item stands for what its session said up to the snooze: only a later message is a new question
+        slept = {it.get("thread"): it["snooze"].get("at") for it in
+                 sorted((x for x in items if store.snoozed(x, now)), key=lambda x: str(x["snooze"].get("at")))}
         open_ids = {it.get("id") for it in items}
         filed_keys = store.read("chatscan.json", {})
         products, projects = store.products(), store.projects()
@@ -213,7 +218,7 @@ def run(dry_run=False, verbose=False, now=None, con=None):
             th = threads[tid]
             session_name = (th.get("title") or tid).strip().replace("\n", " ")
             title = f"Answer {session_name[:50]}: it asked you in chat"
-            reason, key, text = _skip_reason(con, tid, th, now, open_threads, open_ids, filed_keys, id_col)
+            reason, key, text = _skip_reason(con, tid, th, now, open_threads, slept, open_ids, filed_keys, id_col)
             project = None
             if not reason:
                 product = t3.thread_product(th, threads, roots, products)
