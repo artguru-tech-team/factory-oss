@@ -6,32 +6,38 @@ function flowState(){
   try{saved=JSON.parse(sessionStorage.getItem("factory.flow"))||{}}catch(_){/* storage blocked: start unfiltered */}
   return flowUI={data:null,err:"",loading:false,kind:saved.kind||"all",wait:!!saved.wait};  // filters outlive the 5-minute reload
 }
-function flowLoad(){
+function flowLoad(again){  // resolves to why a refresh of a shown table failed, if it did
   const f=flowState();
-  if(f.data||f.err||f.loading)return;
+  if(!again&&(f.data||f.err||f.loading))return;
   f.loading=true;
-  pmFetch("api/flow").then(d=>{f.data=d},e=>{f.err=e.message})
+  return pmFetch("api/flow").then(d=>{f.data=d;f.err=""},e=>{
+    if(f.data)return e.message;  // what is shown stays
+    f.err=e.message;
+  })
     .finally(()=>{f.loading=false;if(route.view==="flow")renderPreservingDraft()});
 }
 const flowProd=k=>k?(DATA.products[k]||{}).name||k:"no product";
 const flowWhen=at=>at?(at.slice(0,10)===new Date().toISOString().slice(0,10)?"":at.slice(5,10)+" ")+hm(at):"never";
+const flowAge=r=>r.stuck?"stuck":r.age||"unknown";
+const flowType=r=>`<span class="badge${r.type==="bug"?" rb":""}">${r.type}</span>`;
+const flowWaits=r=>r.waitsOnYou?'<span class="badge warn">waits on you</span> ':"";
 function flowRow(r,stages){
   const cells=stages.map((name,i)=>{
     if(r.type==="bug"&&i<3)return `<td class="flow-st flow-skip" title="A bug skips ${esc(name)}">-</td>`;
     if(i===r.stage){
       const tip=`${name}: ${r.age?r.age+" in this stage":"when it got here is unknown"}${r.limitDays!=null?`, limit ${r.limitDays} days`:""}${r.over?" (over)":""}${r.stuck?". The bug board marks it stuck.":""}`;
-      return `<td class="flow-st"><span class="flow-age${r.over?" flow-over":r.stuck?" flow-stuck":""}" ${Tf(tip)} aria-label="${esc(tip)}">${esc(r.stuck?"stuck":r.age||"unknown")}</span></td>`;
+      return `<td class="flow-st"><span class="flow-age${r.over?" flow-over":r.stuck?" flow-stuck":""}" ${Tf(tip)} aria-label="${esc(tip)}">${esc(flowAge(r))}</span></td>`;
     }
     const done=i<r.stage;
     return `<td class="flow-st"><i class="flow-dot${done?"":" flow-todo"}" role="img" aria-label="${esc(name)}: ${done?"passed":"not reached"}"></i></td>`;
   }).join("");
-  const href=r.project&&proj(r.project)?cardHref(r.product,r.project):/^https:\/\//.test(r.url||"")?r.url:"";
-  const title=href?`<a class="flow-t" href="${esc(href)}"${href[0]==="#"?"":' target="_blank" rel="noopener noreferrer"'}>${esc(r.title)}</a>`:`<span class="flow-t">${esc(r.title)}</span>`;
-  return `<tr data-flow-id="${esc(r.id)}"><td ${T("The item, its id and its product.")}><span class="badge${r.type==="bug"?" rb":""}">${r.type}</span> ${title}<div class="flow-id"><span class="mono">${esc(r.id)}</span> · ${esc(flowProd(r.product))}</div></td>${cells}
+  return `<tr data-flow-id="${esc(r.id)}" tabindex="0" aria-haspopup="dialog"><td ${T("The item, its id and its product. Open the row for its history and past conversations.")}>${flowType(r)} <span class="flow-t">${esc(r.title)}</span><div class="flow-id"><span class="mono">${esc(r.id)}</span> · ${esc(flowProd(r.product))}</div></td>${cells}
 <td ${T("Who has it: the live session's role, else the product PM, else you.")}><span class="badge${r.owner.kind==="agent"?" issue":" builder"}">${r.owner.kind}</span> ${esc(r.owner.name)}</td>
-<td ${T("The next action: your open question on it, else what the product manager or the agent step says.")}>${r.waitsOnYou?'<span class="badge warn">waits on you</span> ':""}<span${r.waitsOnYou?' class="flow-t"':""}>${esc(r.next)}</span></td>
-<td><button class="btn sm" type="button" data-ask-kind="${r.project?"project":"item"}" data-ask-id="${esc(r.project||r.id)}" aria-label="Ask about ${esc(r.title)}">Ask</button></td></tr>`;
+<td ${T("The next action: your open question on it, else what the product manager or the agent step says.")}>${flowWaits(r)}<span${r.waitsOnYou?' class="flow-t"':""}>${esc(r.next)}</span></td>
+<td>${flowAskBtn(r,"Ask")}</td></tr>`;
 }
+const flowCtx=r=>({kind:r.project?"project":"item",id:r.project||r.id});
+const flowAskBtn=(r,label)=>{const c=flowCtx(r);return `<button class="btn sm" type="button" data-ask-kind="${c.kind}" data-ask-id="${esc(c.id)}" aria-label="Ask about ${esc(r.title)}">${label}</button>`};
 function viewFlow(prod){
   const f=flowState(),d=f.data;
   if(f.err)return `<div class="banner stop" role="alert" style="margin-top:12px"><span>Flow could not be loaded: ${esc(f.err)}</span><button class="btn sm" type="button" data-flow-retry style="margin-left:auto">Retry</button></div>`;
@@ -42,7 +48,7 @@ function viewFlow(prod){
   const pill=(on,attr,label)=>`<button type="button" class="pill" aria-current="${on}" ${attr}>${label}</button>`;
   const bar=[["all","All"],["feature","Features"],["bug","Bugs"]].map(([k,l])=>pill(f.kind===k,`data-flow-kind="${k}"`,l)).join("")
     +pill(f.wait,`data-flow-wait ${T("Show only the items that wait on your answer.")}`,`Waiting on me · ${typed.filter(r=>r.waitsOnYou).length}`);
-  const warn=d.warnings.length?`<div class="banner warn" role="status"><span><b style="color:var(--paper)">Some sources could not be read, so this list may be incomplete.</b> ${d.warnings.map(esc).join(" · ")}</span></div>`:"";
+  const warn=d.warnings.length?`<div class="banner warn flow-warn" role="status"><span><b style="color:var(--paper)">Some sources could not be read, so this list may be incomplete.</b> ${d.warnings.map(esc).join(" · ")}</span></div>`:"";
   return `<div class="flow-bar">${bar}<span class="meta-line" style="margin-left:auto" ${Tf("Items shown, those over their stage limit, and when the stored project and bug data was read.")}>${rows.length} item${rows.length===1?"":"s"} · ${rows.filter(r=>r.over).length} over limit · projects as of ${esc(flowWhen(d.asOf.pm))} · bugs as of ${esc(flowWhen(d.asOf.board))} UTC</span></div>${warn}
 <div class="panel flow-box" tabindex="0" role="region" aria-label="Flow table"><table class="flow">
 <colgroup><col style="width:200px">${d.stages.map(()=>'<col style="width:60px">').join("")}<col style="width:112px"><col><col style="width:62px"></colgroup>
@@ -61,3 +67,87 @@ document.addEventListener("click",e=>{
 });
 // read again on the next visit
 addEventListener("hashchange",()=>{if(flowUI&&route.view!=="flow")Object.assign(flowUI,{data:null,err:""})});
+
+/* ---------- the row drawer: stage, owner, time, the next action, past questions and history ---------- */
+var flowItem;  // {id, d, err, busy} while the drawer is open. var: askPageCtx can run before this line does
+const flowDlg=$("#flowDrawer");
+function flowAskCtx(){
+  const r=flowItem&&flowItem.d&&flowDlg.open&&flowItem.d.row;
+  return r?flowCtx(r):null;
+}
+function flowShut(){if(flowDlg.open)flowDlg.close()}
+function flowOpen(id){
+  flowItem={id,d:null,err:"",busy:false};
+  flowDraw();flowDlg.showModal();flowItemLoad();
+}
+function flowItemLoad(){
+  const it=flowItem;
+  pmFetch("api/flow/item?id="+encodeURIComponent(it.id)).then(d=>{it.d=d;it.err=""},e=>{it.err=e.message})
+    .finally(()=>{it.busy=false;if(it===flowItem)flowDraw()});
+}
+function flowBody(it){
+  const d=it.d,r=d.row,a=d.action,limit=r.limitDays;
+  const used=r.over?100:limit&&r.days!=null?Math.min(100,Math.round(r.days/limit*100)):null;
+  const href=r.project&&proj(r.project)?cardHref(r.product,r.project):/^https:\/\//.test(r.url||"")?r.url:"";
+  const busy=it.busy?"disabled":"";
+  const acts=(a&&a.kind==="validate"?`<button class="btn sm primary" type="button" data-flow-act ${busy}>Validate v${esc(String(a.v))}</button>${a.url?`<a class="btn sm" href="${esc(a.url)}" target="_blank" rel="noopener">Open the prototype ↗</a>`:""}`
+    :a&&a.kind==="unstick"?`<button class="btn sm primary" type="button" data-flow-act ${busy}>Unstick</button>`:"")
+    +(r.question?`<a class="btn sm" href="${esc(hrefOf("all","inbox","waiting"))}" data-ask-today="${esc(r.question)}">Answer in Today</a>`:"")
+    +flowAskBtn(r,"Ask about this")
+    +(href?`<a class="btn sm" href="${esc(href)}"${href[0]==="#"?"":' target="_blank" rel="noopener noreferrer"'}>${r.project?"Open the project":"Open the issue ↗"}</a>`:"");
+  // no undo exists for a validation: this line is the guard, so it names exactly what the button approves
+  const note=!a?"":a.kind==="validate"?`Validate approves the prototype "${a.name}" (${a.proto}), version ${a.v}. There is no undo.`
+    :a.kind==="asked"?`Your answer on ${a.item} waits for its agent, so Unstick is not offered yet.`:a.kind==="nudged"?`Unstuck on ${a.at.slice(0,10)}: waiting for the result.`:"Unstick sends the agent this stage needs. It never merges.";
+  const fmt=pmTalkContext(),none=t=>`<p class="meta-line">${t}</p>`;
+  return `<div class="dw-title">${esc(r.title)}</div>
+${d.warnings.length?`<div class="banner warn" role="status"><span>${d.warnings.map(esc).join(" · ")}</span></div>`:""}
+<dl class="flow-facts"><div><dt>Stage</dt><dd>${esc(d.stages[r.stage])}</dd></div><div><dt>Owner</dt><dd>${esc(r.owner.name)}</dd></div>
+<div><dt>In stage</dt><dd class="${r.over?"flow-late":""}">${esc(flowAge(r))} · ${limit!=null?`limit ${esc(String(limit))}d`:"no limit"}${r.over?" · over":""}</dd></div></dl>
+${used!=null?`<div class="flow-meter${r.over?" flow-over":""}" role="img" aria-label="${r.over?"Over":used+"% of"} the stage limit"><i style="width:${used}%"></i></div>`:""}
+<div class="box flow-next"><h2>Next action</h2><p>${flowWaits(r)}${esc(r.next)}</p>${note?none(esc(note)):""}<div class="ask-acts">${acts}</div></div>
+<h2>Conversations about this item</h2>
+<div class="flow-conv">${!d.asks?none("They could not be read."):d.asks.map(m=>askMsg(m,fmt,true)).join("")||none("No question about this item yet.")}</div>
+<h2>History</h2>${!d.history?none("It could not be read."):`${none(esc(d.history.note))}<ol class="flow-tl">${d.history.items.map(h=>`<li>${esc(h.text)} <span class="mono">${esc(h.at.slice(0,10))} ${hm(h.at)}</span></li>`).join("")}</ol>`}`;
+}
+function flowDraw(){
+  const it=flowItem,r=it.d&&it.d.row;
+  $("#flowDwTitle").innerHTML=r?`${flowType(r)} <span class="mono">${esc(r.id)}</span> · ${esc(flowProd(r.product))}`:`<span class="mono">${esc(it.id)}</span>`;
+  $("#flowDwBody").innerHTML=(it.err?`<div class="banner stop" role="alert"><span>This item could not be loaded: ${esc(it.err)}</span></div>`:"")
+    +(it.d?flowBody(it):it.err?"":`<p class="meta-line" role="status">Loading…</p>`);
+}
+// the button posts to the endpoint its own page uses; the server checks the state again
+function flowAct(){
+  const it=flowItem,a=it.d.action,id=it.d.row.id;
+  if(it.busy)return;
+  it.busy=true;flowDraw();
+  const post=a.kind==="validate"
+    ?pmPostTo("api/protos",{id:a.proto,v:a.v,action:"validate"}).then(b=>{
+      const p=DATA.protos.find(p=>p.id===a.proto);  // the Prototypes page shows it before the next build
+      if(p&&p.versions[0].v===a.v)p.versions[0]={...b.version,token:p.versions[0].token};
+      return b.delivered?`Validated. Sent to ${b.to}.`:`Validated: ${b.why||"no message sent"}.`;
+    })
+    :pmPost({action:"unstick",feature:id}).then(b=>{pmLoaded=false;return pmUnstickMsg(b)});
+  let said="";
+  post.then(msg=>ffToast(said=msg),e=>ffToast(said="Not done: "+e.message,false,true)).finally(()=>{
+    flowItemLoad();
+    // one toast says both: a second one would cover the action's result
+    flowLoad(true).then(why=>{if(why)ffToast(`${said.replace(/\.?$/,".")} The table was not refreshed: ${why}`,false,true)});
+  });
+}
+document.addEventListener("click",e=>{
+  const tr=e.target.closest("tr[data-flow-id]");
+  if(tr&&!e.target.closest("a,button"))flowOpen(tr.dataset.flowId);
+});
+document.addEventListener("keydown",e=>{
+  if((e.key==="Enter"||e.key===" ")&&e.target.matches?.("tr[data-flow-id]")){e.preventDefault();flowOpen(e.target.dataset.flowId)}
+});
+flowDlg.addEventListener("click",e=>{
+  const t=e.target.closest("[data-ask-today]");
+  if(t)pendingOpenLever=t.dataset.askToday;  // the link goes to Today, which then opens that row
+  else if(e.target===flowDlg||e.target.closest("[data-flow-close]"))flowDlg.close();
+  else if(e.target.closest("[data-flow-act]"))flowAct();
+});
+// the redraw after an action replaced the row, so the browser cannot give the focus back by itself
+flowDlg.addEventListener("close",()=>{if(!flowDlg.open)document.querySelector(`tr[data-flow-id="${CSS.escape(flowItem.id)}"]`)?.focus()});
+// what was just asked shows. The reload replaces the button that had the focus, so the drawer takes it
+askDlg.addEventListener("close",()=>{if(flowDlg.open&&!askDlg.open){flowDlg.querySelector(".dw-body").focus();flowItemLoad()}});
