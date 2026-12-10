@@ -454,6 +454,13 @@ class RecordTest(FlowBase):
                 build.build()
         self.assertEqual(self.log(), [("acme/shop#1", None, "Build"), ("acme/shop#1", "Build", "Review")])
 
+    def test_a_failed_emit_loses_no_change(self):
+        board(card(1, "building"))
+        with mock.patch.object(store, "emit", side_effect=OSError("disk full")), self.assertRaises(OSError):
+            flow.record()
+        flow.record()  # nothing was stored, so the next build emits the change it could not
+        self.assertEqual(self.log(), [("acme/shop#1", None, "Build")])
+
     def test_overlapping_builds_wait_for_each_other(self):
         board(card(1, "building"))
         with store.lock("flow.lock"):

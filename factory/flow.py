@@ -88,8 +88,6 @@ def _add_features(rows, records, projects, snap_at, asks):
             continue
         p = (projects or {}).get(pid)
         at = f["at"]
-        # at 2 the prototype exists: it is validated once no question about it is open
-        stage = PROTOTYPE if at == 2 and f.get("ask_id") else FEATURE_STAGE[max(0, min(at, 7))]
         old = rows.get(pid) or {}
         # the snapshot's text (stuck reason or latest update) holds while it speaks of this stage, and until the record
         # moves again
@@ -326,6 +324,7 @@ def record(now=None):
             if not same:
                 events.append({"item": row["id"], "stage": STAGES[row["stage"]],
                                "from": STAGES[old["stage"]] if old else None, "project": row["project"]})
-        store.write(REL, new)  # always: this is also what replaces a damaged file
+        # events first: a failed write repeats them at the next build, a failed emit after the write would lose them
         for e in events:
             store.emit("item.stage", **e)
+        store.write(REL, new)  # always: this is also what replaces a damaged file
