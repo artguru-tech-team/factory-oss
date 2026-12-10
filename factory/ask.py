@@ -276,8 +276,9 @@ def _hold(rec, scope, why):
                     "still run `factory ask` before a merge, deploy, customer email or spend.")
     with store.lock():
         waiting = {x["id"]: x for x in store.inbox()["items"]}
+        key = lambda x: x and (x["kind"], x["id"])  # not the label: a screen rename must not file the request twice
         same = next((r for r in store.read_lines(ASKS_REL) if r.get("item") in waiting
-                     and (r["text"], r["thread"], r["ctx"]) == (rec["text"], rec["thread"], rec["ctx"])), None)
+                     and (r["text"], r["thread"], key(r["ctx"])) == (rec["text"], rec["thread"], key(rec["ctx"]))), None)
         item = None if same else store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,

@@ -11,15 +11,18 @@ TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 @functools.lru_cache(maxsize=None)
 def names():
     """{view: "Group > Tab[ > Pill]"}. GROUPS is JSON but for its bare keys: tests/test_build.py holds it to that."""
-    with open(TEMPLATE, encoding="utf-8") as f:
-        body = f.read().split("const GROUPS=", 1)[1].split("\n};", 1)[0] + "}"
     out = {}
-    for group in json.loads(re.sub(r"([{,]\s*)(\w+):", r'\1"\2":', body)).values():
-        for tab in group["tabs"]:
-            for pill in tab[2] if isinstance(tab[2], list) else [[None, None, tab[2]]]:
-                out[pill[2]] = " > ".join(filter(None, (group["label"], tab[1], pill[1])))
+    try:
+        with open(TEMPLATE, encoding="utf-8") as f:
+            body = f.read().split("const GROUPS=", 1)[1].split("\n};", 1)[0] + "}"
+        for group in json.loads(re.sub(r"([{,]\s*)(\w+):", r'\1"\2":', body)).values():
+            for tab in group["tabs"]:
+                for pill in tab[2] if isinstance(tab[2], list) else [[None, None, tab[2]]]:
+                    out[pill[2]] = " > ".join(filter(None, (group["label"], tab[1], pill[1])))
+    except Exception:  # a screen name is never worth a lost memo: tests/test_build.py catches a menu that does not parse
+        return {}
     return out
 
 
 def name(view):
-    return names()[view]
+    return names().get(view) or view.replace("/", " > ")

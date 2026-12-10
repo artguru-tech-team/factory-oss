@@ -42,7 +42,7 @@ The supervisor (every 30 min) reads the records and raises a finding when:
   (live mode only; quiet for the rest of the episode, which ends when a success clears the
   streak and the finding resolves).
 
-`factory job list` shows every job's last end, exit code and streak; the Automation > Supervisor
+`factory job list` shows every job's last end, exit code and streak; the Agents > Team > Supervisor
 tab shows the same as the Job runs table. This is the answer to a past outage where a deploy left
 a job failing silently run after run: the log kept being written, so a log-age check said "ok".
 A record of what the run actually exited is the signal; a log's mtime is not.

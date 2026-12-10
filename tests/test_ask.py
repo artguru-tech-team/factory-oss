@@ -401,6 +401,14 @@ class DoItTest(Base):
         self.assertIn("acme reached its budget", got["held"]["warning"])
         self.assertEqual(len(relay.load_outbox()), 1)
 
+    def test_a_held_request_filed_under_an_old_screen_name_is_not_filed_again(self):
+        rec, item = self.held()
+        with store.lock():  # as if the request was filed before a rename changed the context's label
+            ask._update(rec["id"], ctx={**rec["ctx"], "label": "an old > screen name"})
+        again = ask.send("merge it", "inbox", "d1", mode="do")
+        self.assertEqual((again["id"], again["item"]), (rec["id"], item["id"]))
+        self.assertEqual(sum(1 for x in self.inbox() if x.get("ask_id")), 1)
+
     def test_the_same_words_about_two_rows_are_two_requests(self):
         for ctx in (("inbox", "d2"), ("project", "widgets")):
             self.assertEqual(ask.send("Re-run the checks", *ctx, mode="do")["thread"], "t-factory")

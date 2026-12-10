@@ -3415,7 +3415,7 @@ function viewFit(prod){
       ?`<span class="badge" ${Tf(`You answered Inbox ${askedId}; the PM agent tells the features' agents.`)}>Answered: ${esc(FIT_ANS[p.answered]||p.answered)}</span>`
       :askedId
       ?`<a class="badge" href="${hrefOf(p.product,"inbox","waiting")}" data-sprint-inbox="${esc(askedId)}" data-sprint-prod="${esc(p.product)}" data-fit-asked="${esc(askedId)}" ${Tf(`Inbox Decision ${askedId} filed to reconcile these features. Opens it in the Inbox.`)}>Inbox ${esc(askedId)}</a><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`
-      :`<button class="btn primary" type="button" data-fit-ask="${esc(p.id)}" ${busy?"disabled":""} ${T("File one Decision in the Inbox asking which plan changes so they stop clashing.")}>Ask agent to reconcile</button><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`;
+      :`<button class="btn primary" type="button" data-fit-ask="${esc(p.id)}" ${busy?"disabled":""} ${T("File one Decision in Today asking which plan changes so they stop clashing.")}>Ask agent to reconcile</button><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`;
     const whyHtml=p.source==="plan"
       ?`<div class="e why" ${Tf("Behaviour clash flagged by the PM agent from reading open plans.")}><span class="pm-tag">from plan reading</span>${esc(p.why)}</div>`
       :p.source==="both"
@@ -11803,7 +11803,7 @@ function tmVisit(){
   return at;
 }
 /* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
-const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in Today."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
 const TM_DIGEST_AT=["08:00","09:00","17:00"];
 function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
 function tmNotifyHtml(m){
@@ -12580,9 +12580,11 @@ function render(){
     :effProd==="all"?viewAll():viewHome(effProd);
   const tmBack=route.view==="team"?tmPlace($("#main")):null;
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
-  // on a phone the pill row scrolls and every render starts it at 0: centre the selected pill (scrollIntoView would move the page too)
-  const row=$("#main").querySelector?.(".secrow"),on=row?.querySelector('[aria-current="true"]');
-  if(on?.getBoundingClientRect)row.scrollLeft=on.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-on.offsetWidth)/2;
+  // on a phone the tab and pill rows scroll and every render starts them at 0: centre the selected one (scrollIntoView would move the page too)
+  for(const [r,sel] of [[".tabs",'[aria-selected="true"]'],[".secrow",'[aria-current="true"]']]){
+    const row=$("#main").querySelector?.(r),on=row?.querySelector(sel);
+    if(on?.getBoundingClientRect)row.scrollLeft=on.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-on.offsetWidth)/2;
+  }
   tmBack?.();
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(route.view==="org")ogAfterRender();

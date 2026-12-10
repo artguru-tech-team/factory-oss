@@ -877,6 +877,22 @@ class ScreenNames(unittest.TestCase):
                     wrong.append(f"{os.path.relpath(path, root)}: {at[:50]!r}")
         self.assertEqual(wrong, [])
 
+    def test_every_view_a_message_names_is_in_the_menu(self):
+        # screens.name falls back to the view path, so a removed view would only show up here
+        root, views = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), set(screens.names())
+        named = {v for path in glob.glob(os.path.join(root, "factory", "*.py"))
+                 for v in re.findall(r"screens\.name\('([^']+)'\)", open(path, encoding="utf-8").read())}
+        self.assertTrue(named)
+        self.assertEqual(named - views, set())
+
+    def test_a_menu_that_does_not_parse_falls_back_to_the_view_path(self):
+        screens.names.cache_clear()
+        try:
+            with mock.patch.object(screens, "TEMPLATE", os.devnull):
+                self.assertEqual(screens.name("inbox/waiting"), "inbox > waiting")
+        finally:
+            screens.names.cache_clear()
+
 
 if __name__ == "__main__":
     unittest.main()
