@@ -8,7 +8,7 @@ const askDlg=$("#askPanel");
 
 const askSet=(sel,html)=>{const el=$(sel);if(el._h!==html){el._h=html;el.innerHTML=html;return true}};  // a poll must not close an open select or Details
 const askUrl=(path,c)=>c?`${path}?kind=${c.kind}&id=${encodeURIComponent(c.id)}`:path;
-const askKinds={session:"Session",release:"Release",job:"Job"};  // their ids say little: the chip shows the name
+const askKinds={session:"Session",release:"Release",job:"Job",item:"Item"};  // their ids say little: the chip shows the name
 const askUnsent=m=>m.item&&!m.msg;  // a held "Do it": waits on the owner, or was dropped
 const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
 const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);

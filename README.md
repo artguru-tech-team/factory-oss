@@ -83,6 +83,7 @@ A guard protects against development checkouts writing live state: when running 
 | `retro.jsonl` | weekly retro runs (`{type: "run", id, date, last, run_count, ask_id, candidates}`), applied batches, and 30-day rejection records (`{type: "rejection", run_id, fingerprint, date, kind, title}`) written under `store.lock()` |
 | `events.jsonl`, `events.1.jsonl` | the event log and its previous file (see Events); `events.lock` serializes writers and readers |
 | `events-agents.json` | `{at, agents}`: each agent's state at the last build and when that build collected it, the baseline for `agent.status` events; an older build that finishes after a newer one logs nothing (safe to delete: the next build starts a new one) |
+| `flow.json` | `{item id: {stage, at}}`: the stage each Flow row was in at the last build, for its time in stage |
 | `inbox.json` | open inbox items and resolved ones (the decision log) |
 | `questions.json` | one row for each model call of the + New questions: `{history: [{at, cost_usd, error?}]}`, the last 200 |
 | `answers.json` | The owner's answers, written by the page through `POST /api/answers` |
@@ -844,6 +845,7 @@ One append-only log answers "what changed since I last looked": `events.jsonl` i
 | `nudge` | autopilot records a result for a project | `project`, `thread`, `result` |
 | `relay.delivered`, `relay.failed`, `relay.stale` | an outbox item is confirmed in its thread, is given up after 3 unconfirmed sends (a retried send logs nothing), or is dropped unsent (a message older than 24 hours, an answer that changed or closed, or a thread that is gone or, for autopilot, not idle) | `item`, `thread`, `error` |
 | `agent.status` | a build sees an agent's state differ from the previous build | `thread`, `project`, `hc`, `old`, `new` |
+| `item.stage` | a build sees a Flow item in a new stage, or sees it for the first time (`from` null) | `item`, `stage`, `from`, `project` |
 | `levels.skipped` | an autonomous action is skipped because its action level is `off` | `action`, `target`, `why`, `product`, `project` |
 
 Read it with `factory events [--since SEQ] [--type T] [--project P] [--limit N]` (read-only, `--json`) or `GET /api/events?since=SEQ` (same key and Access rules as the other `/api/*` routes; default limit 1000, at most 5000 per answer). A reader keeps the last seq it saw and asks for `--since` that seq.

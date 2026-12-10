@@ -2662,6 +2662,21 @@ dialog.ask-p::backdrop{background:transparent}
 .ask-lv{margin-top:6px;font-size:12px;color:var(--fog)} .ask-lv .badge{margin-right:4px}
 @media(max-width:480px){#askBtn kbd{display:none}}
 /* --- End Ask panel --- */
+/* --- Flow (ui/flow.js) --- */
+.flow-bar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:12px 0}
+.flow-box{position:relative;overflow-x:auto;max-width:100%;padding:0}  /* positioned: an sr-only cell must not widen the page */
+.flow{width:100%;min-width:980px;border-collapse:collapse;table-layout:fixed;font-size:13px}
+.flow th{text-align:left;font-weight:400;font-size:11px;color:var(--fog);padding:10px 6px}
+.flow td{padding:10px 6px;border-top:.5px solid var(--graphite);vertical-align:middle;overflow-wrap:anywhere}
+.flow tr>:first-child{padding-left:14px} .flow tr>:last-child{padding-right:14px}
+.flow .flow-st{text-align:center;padding-left:1px;padding-right:1px}
+.flow td.flow-skip{color:var(--fog);opacity:.5}
+.flow-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--green);opacity:.65}
+.flow-dot.flow-todo{width:6px;height:6px;background:none;border:1px solid var(--fog)}
+.flow-age{display:inline-block;padding:1px 5px;border-radius:999px;border:1px solid var(--graphite);background:var(--wash);color:var(--paper);font-size:11px;white-space:nowrap}
+.flow-age.flow-over{border-color:var(--red);background:rgba(235,87,87,.2);color:#fca5a5}
+.flow .flow-t{color:var(--paper)} .flow .flow-id{font-size:11px;color:var(--fog);margin-top:2px}
+/* --- End Flow --- */
 </style>
 </head>
 <body>
@@ -11103,7 +11118,7 @@ const MK_TIP={planned:"Planned: not built yet. The page shows what it will do an
 const mkBadge=(k,inBtn=false)=>k?`<span class="mk mk-${k}"${inBtn?"":" "+Tf(MK_TIP[k])}>${MK_TXT[k]}</span>`:"";
 const GROUPS={
  inbox:{label:"Inbox",icon:"inbox",global:true,tabs:[["waiting","Waiting"],["history","History"]]},
- projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
+ projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["flow","Flow"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
  ship:{label:"Ship",icon:"ship",prod:true,tabs:[["changelog","Changelog",0,[["timeline","Timeline"],["coming","Coming next"]]],["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
  agents:{label:"Agents",icon:"agents",global:true,tabs:[["control","Control"],["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
  usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
@@ -11153,6 +11168,7 @@ function navView(r){
     case "inbox/waiting":return "waiting";
     case "inbox/history":return "log";
     case "projects/cards":return r.id?"project":"home";
+    case "projects/flow":return "flow";
     case "projects/board":return (r.sec==="drafts"||r.sec==="signals")?"pm":"roadmap";
     case "projects/lifecycle":return "pm";
     case "projects/prototypes":return "prototypes";
@@ -12133,6 +12149,7 @@ const HOW_TO_READ={
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
  "projects/cards":"All projects for the selected product, sorted with items waiting on you and off-track projects first. The burn-up at the top sums scope (grey) and merged units (purple) across build projects, with weekly merged bars underneath. Click any card to open its drawer.",
+ "projects/flow":"One row per item, one column per stage. Features and bugs share the rows; a bug skips Idea, Prototype and Validated. A red age means the item sat longer than the product manager's limit for that stage, and \"unknown\" means no one recorded when it got there. Ask on a row talks to the agent responsible for it.",
  "projects/board/lanes":"The roadmap lanes (Now, Next, Later, Done). Order inside Now is the priority agents follow; drag cards or use the menu to move them. Yellow badges flag rows where agent activity disagrees with the lane.",
  "projects/board/drafts":"First-draft roadmaps proposed by the PM agent for products without one. Each row shows the goal and evidence behind it; approve rows individually or all at once to add them to the roadmap.",
  "projects/board/signals":"Customer asks and unanswered items from the last 7 days, matched to roadmap rows. Mark OK or Ignore, or queue a prototype when enough tickets ask for something new.",
@@ -12294,6 +12311,7 @@ function render(){
     :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
     :route.view==="quota"?viewQuota(route.sec||"accounts")
     :route.view==="skills"?viewSkills(effProd)
+    :route.view==="flow"?viewFlow(effProd)
     :route.view==="prototypes"?viewProtos(effProd)
     :route.view==="automation"?viewAutomation(effProd)
     :route.view==="control"?viewControl()
@@ -12335,6 +12353,7 @@ function render(){
   if(route.view==="automation"&&autoTab==="board"&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
   if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
   if(route.view==="tokens")budgetAfterRender();
+  if(route.view==="flow")flowLoad();
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(route.view==="pm"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(route.view!=="pm"||pmTab!=="brief")pmTalkBig=false;

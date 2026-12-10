@@ -7,7 +7,7 @@ import re
 import secrets
 from contextlib import closing
 
-from . import autopilot, config, feature, jobs, levels, pm, relay, release, runner, store, supervisor, t3
+from . import autopilot, config, feature, flow, jobs, levels, pm, relay, release, runner, store, supervisor, t3
 from .store import FactoryError
 
 ASKS_REL = "asks.jsonl"
@@ -80,8 +80,13 @@ def context(kind, ref):
         if ref not in names:
             raise Unknown(f"no job {ref!r}")
         label, product = ref, None
+    elif kind == "item":  # a Flow row with no project of its own: a bug card or a Now row
+        row = next((r for r in flow.items()[0] if r["id"] == ref), None)
+        if not row:
+            raise Unknown(f"no flow item {ref!r}")
+        label, product, project = row["title"], row["product"], row["project"]
     else:
-        raise FactoryError("kind must be inbox, project, session, release, job or page")
+        raise FactoryError("kind must be inbox, project, session, release, job, item or page")
     return {"kind": kind, "id": ref, "label": label, "product": product, "project": project, "thread": thread}
 
 
