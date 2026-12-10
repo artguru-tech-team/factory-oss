@@ -156,7 +156,7 @@ def _skip_reason(con, tid, th, now, open_threads, slept, open_ids, filed_keys, i
     if not last or last[0] != "assistant":
         return "newest message is not the agent's", None, None
     _, key, created, text = last
-    if not (dt := t3.ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
+    if not (dt := t3.utc_ts(created)) or now.timestamp() - dt.timestamp() < MIN_IDLE:
         return "asked less than 10 minutes ago", None, None
     tail = text[-600:]
     rest = ACK.sub("", tail)
