@@ -111,6 +111,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await ready(form, 4);
   const names = await p.locator(`${form} .vb-fl b`).allInnerTexts();
   ok(names.some(n => n.startsWith("Pasted image")), `a paste is named: ${names}`);
+  // the Ask panel stays open beside the page, so a paste on the page must still reach its box
+  await p.click("#askBtn");
+  ok(await p.evaluate(() => Boolean(vbOnly())), "with Ask open, the page's one box still takes a paste");
+  await p.evaluate(() => document.querySelector("#askPanel").close());
   await p.click(`${form} [aria-label="Remove after.png"]`);
   ok((await p.locator(`${form} .vb-gone`).innerText()).includes("Removed after.png"), "removal offers Undo");
   await p.click(`${form} [data-vundo]`);

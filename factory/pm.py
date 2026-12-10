@@ -3127,18 +3127,29 @@ class NoAgent(FactoryError):
     """config pm.thread is not set: serve maps it to 409."""
 
 
-def agent_thread():
-    """The PM agent's T3 thread id (config pm.thread), or None when none is set."""
-    t = config.get("pm.thread")
+def agent_thread(product=None):
+    """The PM agent's T3 thread id (config pm.thread, or pm.threads.<product>), or None when none is set."""
+    t = (config.get("pm.threads") or {}).get(product) if product else config.get("pm.thread")
     return t.strip() if isinstance(t, str) and t.strip() else None
 
 
-def set_thread(tid):
-    """Store the PM agent's thread id in config pm.thread. Returns it."""
+def set_thread(tid, product=None):
+    """Store the PM agent's thread id in config pm.thread, or one product's PM in pm.threads.<product> (the Ask panel
+    asks it about that product). Returns the history entry."""
     tid = tid.strip() if isinstance(tid, str) else ""
     if not tid or len(tid) > 128 or re.search(r"\s", tid):
         raise FactoryError("the thread id must be one word of at most 128 characters")
-    return config.set_value("pm.thread", tid, by="pm")
+    if product and (product not in store.products() or "." in product):
+        raise FactoryError(f"no product {product!r} (see: factory product list)")
+    return config.set_value(f"pm.threads.{product}" if product else "pm.thread", tid, by="pm")
+
+
+def clean_text(text, limit, what="text"):
+    """The stripped text, refused when empty or over limit characters."""
+    text = text.strip() if isinstance(text, str) else ""
+    if not text or len(text) > limit:
+        raise FactoryError(f"{what} must be 1..{limit} characters")
+    return text
 
 
 def talk(text):
@@ -3146,18 +3157,14 @@ def talk(text):
     thread = agent_thread()
     if not thread:
         raise NoAgent(NO_AGENT)
-    text = text.strip() if isinstance(text, str) else ""
-    if not text or len(text) > TALK_MAX:
-        raise FactoryError(f"text must be 1..{TALK_MAX} characters")
+    text = clean_text(text, TALK_MAX)
     return relay.enqueue_message(thread, text, kind=TALK_KIND, label="PM")
 
 
 def reply(text, now=None):
     """The PM agent's answer to the owner, shown in the talk box: appended to pm.json `talk` {at, text, by: "pm"}, the last
     REPLIES_KEPT kept. Returns the entry. Refuses empty text and text over REPLY_MAX characters."""
-    text = text.strip() if isinstance(text, str) else ""
-    if not text or len(text) > REPLY_MAX:
-        raise FactoryError(f"the reply must be 1..{REPLY_MAX} characters")
+    text = clean_text(text, REPLY_MAX, "the reply")
     entry = {"at": store.iso(now or datetime.now(timezone.utc)), "text": text, "by": "pm"}
     with store.lock():
         st = state()

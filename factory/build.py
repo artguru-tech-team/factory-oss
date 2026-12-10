@@ -5,6 +5,7 @@ stops the build, so the last good page stays and shows its age; the exceptions a
 read and projects not ready to draw, which are left out with a warning (DATA.warnings, stdout).
 """
 import contextlib
+import glob
 import json
 import os
 import sqlite3
@@ -19,6 +20,7 @@ from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
 MARKER = "/*DATA*/null"
+UI_MARKER = "/*UI*/"  # template/ui/*.js go here, into the one inline script the CSP hashes
 PROV_COLORS = {"Claude": "var(--mist)", "Antigravity": "var(--iris)", "OpenCode": "var(--orange)",
                "LiteLLM": "var(--teal)", "Codex": "var(--lav)"}
 EXTRA_DONE_WINDOW = timedelta(hours=24)
@@ -976,6 +978,11 @@ def render(data):
         tpl = f.read()
     if tpl.count(MARKER) != 1:
         raise FactoryError(f"template {TEMPLATE} must contain {MARKER} exactly once")
+    ui = ""
+    for path in sorted(glob.glob(os.path.join(os.path.dirname(TEMPLATE), "ui", "*.js"))):
+        with open(path, encoding="utf-8") as f:
+            ui += f.read()
+    tpl = tpl.replace(UI_MARKER, ui)
     # cron and agents build concurrently: write under the state lock, and never let a build that
     # started earlier replace the page a later one already wrote. The stamp goes first, so a crash
     # between the two writes can only make the next older build skip, never a newer one.
