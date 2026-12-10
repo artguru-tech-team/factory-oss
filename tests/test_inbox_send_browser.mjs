@@ -87,6 +87,8 @@ try {
   const waitOrder = await order(o.page);
   check("returned items come first in Waiting", waitOrder[0] === ids.late && waitOrder.includes(ids.open), waitOrder.join());
   check("what was sent is not in the owner's Waiting list", !waitOrder.includes(ids.toSam) && !waitOrder.includes(ids.queued), waitOrder.join());
+  const noSnooze = await o.page.evaluate(id => snzWhyNot(DATA.levers.find(x => x.id === id)), ids.toSam);
+  check("the project page offers no Snooze on a sent item", /take it back first/.test(noSnooze), noSnooze);
   check("the returned item carries an orange Returned tag", (await rowOf(o.page, ids.late).locator(".badge.ret").innerText()) === "Returned");
   await rowOf(o.page, ids.late).locator("[data-lever]").click();
   const banner = await rowOf(o.page, ids.late).locator(".sd-note.ret").innerText();
@@ -242,12 +244,18 @@ json.dump(d,open(p,"w"))`;
   check("the banner carries the owner's note and the deadline", /owner sent you this/.test(sb) && /Jo set this up, ask her\./.test(sb) && /If you do not answer by/.test(sb) && /goes straight to/.test(sb), sb);
   const sHist = await rowOf(s.page, ids.handback).locator(".sd-hist").innerText();
   check("history says The owner, not You", /The owner sent it to Sam Rivera/.test(sHist) && !/\bYou\b/.test(sHist), sHist);
+  const holderWhy = await s.page.evaluate(id => snzWhyNot(DATA.levers.find(x => x.id === id)), ids.handback);
+  check("the holder is told only the owner can snooze", holderWhy === "Only the owner can snooze.", holderWhy);
   await shot(s.page, "09-teammate-waiting-1280.png");
   // hand back needs a note
   await rowOf(s.page, ids.handback).locator("[data-dl-hb]").click();
   await s.page.click(`[data-dl-hb-go="${ids.handback}"]`);
   check("handing back without a note is refused", /Say why/.test(await s.page.locator("#dlHbMsg").innerText()) && Boolean(item(ids.handback).delegation));
   await s.page.fill("#dlHbNote", "I do not know this one: Jo set it up.");
+  // a snooze change elsewhere (a poll, or its time came) redraws the page: the note being typed stays
+  await s.page.evaluate(() => snzRedraw());
+  const kept = [await s.page.inputValue("#dlHbNote"), await s.page.evaluate(() => document.activeElement?.id)];
+  check("a snooze redraw keeps the hand-back note and focus", kept.join() === "I do not know this one: Jo set it up.,dlHbNote", kept.join());
   await shot(s.page, "10-teammate-hand-back-1280.png");
   await s.page.click(`[data-dl-hb-go="${ids.handback}"]`);
   await s.page.waitForFunction(id => !document.querySelector(`[data-id="${id}"]`), ids.handback);

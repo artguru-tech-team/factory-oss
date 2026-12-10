@@ -3728,7 +3728,7 @@ function sdSend(){
   const isW=SD.mode==="worker",to=SD.to,note=SD.note.trim();
   ffPostJson("api/inbox/send",{item:l.id,to:{type:isW?"worker":"person",id:to},note,timeoutH:SD.timeoutH})
     .then(b=>{
-      SD.busy=false;dlApply(l,b.state);l.snooze=null;$("#sendDlg").close();openLever=null;dlOpen=null;dirty=false;
+      SD.busy=false;dlApply(l,b.state);l.snooze=null;SNZ.seq++;$("#sendDlg").close();openLever=null;dlOpen=null;dirty=false;
       const name=isW?to:dlName({type:"person",id:to});
       render();
       ffToast((isW?`Queued for ${name}. It is in Worker queue.`:`Sent to ${name}. It is in Delegated until they answer.`)+(b.warning?` ${b.warning}.`:""),false,Boolean(b.warning)?"warn":false);
@@ -3787,7 +3787,7 @@ function snzMenu(l){
 }
 // why this login cannot snooze l, or "": an open item from these senders stops the next one (pm.NEVER_SNOOZED), and only an owner snoozes
 const SNZ_NEVER=new Map([["pm","The memo cannot be snoozed: tomorrow's memo replaces it."],["growth","The growth memo cannot be snoozed: no newer one is filed while it is open."],["merges","The merge batch cannot be snoozed: no newer one is filed while it is open."],["retro","The retro cannot be snoozed: no newer one is filed while it is open."]]);
-const snzWhyNot=l=>SNZ_NEVER.get(l.from)||(tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":"");
+const snzWhyNot=l=>SNZ_NEVER.get(l.from)||(tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":dlActive(l)?"It was sent to someone: take it back first.":"");
 function snzButton(l){
   if(answers[l.id])return "";
   const why=snzWhyNot(l);
@@ -12986,7 +12986,7 @@ function snzRender(){  // a redraw that keeps the typed answer (with caret and f
   SNZ.flash=null;
 }
 // snooze state changed by itself (a poll, or its time came): other drafts keep their own form
-function snzRedraw(){if(hasMsgDraft()||pending409.size)renderPreservingDraft();else snzRender()}
+function snzRedraw(){if(hasMsgDraft()||pending409.size||dlHb)renderPreservingDraft();else snzRender()}
 let snzSeen=Date.now();
 function snzWake(){const was=snzSeen;snzSeen=Date.now();if(DATA.levers.some(l=>{const t=Date.parse(l.snooze?.until);return t>was&&t<=snzSeen}))snzRedraw()}
 function snzSave(id,body,done){
