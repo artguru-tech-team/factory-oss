@@ -90,6 +90,18 @@ class Sweep(Base):
         self.assertEqual([(a["action"], a.get("days")) for a in done["actions"]], [("close", None), ("snooze", 7)])
         self.assertEqual(done["evidence"], "6/6 units merged")
 
+    def test_finished_with_open_next_work_is_held_for_the_owner(self):
+        self.project("nx", [phase("A", 4, 4)], next=["prod set-up", ""])
+        self.project("blank", [phase("A", 4, 4)], next=["", "  "])
+        self.project("ok", [phase("A", 4, 4)])
+        f = {x["project"]: x for x in pm.sweep(NOW)["findings"] if x["group"] == "finished"}
+        self.assertEqual({k: (v["hold"], v["evidence"]) for k, v in f.items()}, {
+            "nx": (True, "4/4 units merged, but next still lists prod set-up"),
+            "blank": (False, "4/4 units merged"), "ok": (False, "4/4 units merged")})
+        r = {"errors": {k: [] for k in ("sweep", "after", "sig", "life", "rm")}, "findings": list(f.values()), "launches": [],
+             "lifecycle": [], "signals": [], "roadmaps": []}
+        self.assertEqual(sorted(c["target"] for c in pm.plan(r, NOW) if c["kind"] == "close"), ["blank", "ok"])
+
     def test_parked_project_is_not_quiet_or_late(self):
         self.project("pk", [phase("A", 1, 4, due="2026-10-01")], createdAt=iso(60),
                      parked={"reason": "budget", "at": iso(30)})

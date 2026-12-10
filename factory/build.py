@@ -5,6 +5,7 @@ stops the build, so the last good page stays and shows its age; the exceptions a
 read and projects not ready to draw, which are left out with a warning (DATA.warnings, stdout).
 """
 import contextlib
+import glob
 import json
 import os
 import sqlite3
@@ -19,6 +20,7 @@ from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
 MARKER = "/*DATA*/null"
+UI_MARKER = "/*UI*/"  # template/ui/*.js go here, into the one inline script the CSP hashes
 PROV_COLORS = {"Claude": "var(--mist)", "Antigravity": "var(--iris)", "OpenCode": "var(--orange)",
                "LiteLLM": "var(--teal)", "Codex": "var(--lav)"}
 EXTRA_DONE_WINDOW = timedelta(hours=24)
@@ -357,7 +359,7 @@ def autopilot_data(products, projects, now, warnings):
     except FactoryError as e:
         warnings.append(f"autopilot.json: {e}")
         return {"paused": False, "pausedAt": None, "daily_cap": autopilot.DEFAULT_DAILY_CAP,
-                "projects": [], "error": str(e), "t3Error": None}
+                "default_max_per_day": autopilot.DEFAULT_MAX_PER_DAY, "projects": [], "error": str(e), "t3Error": None}
     try:
         by_thread = autopilot.agent_rows(products, projects, now)
         t3_error = None
@@ -413,7 +415,7 @@ def autopilot_data(products, projects, now, warnings):
             nudge = "warm"
         rows.append({
             "project": pid, "thread": thread, "goal": goal, "every_hours": every, "enabled": enabled,
-            "max_per_day": entry.get("max_per_day", autopilot.DEFAULT_MAX_PER_DAY),
+            "max_per_day": autopilot.max_per_day(cfg, entry), "own_max": entry.get("max_per_day") is not None,
             "workers": entry.get("workers", 1), "workersRunning": (row or {}).get("workers_running", 0),
             "last_nudge_at": last_nudge, "next_due": next_due,
             "state": state, "stateLabel": state_label,
@@ -435,7 +437,8 @@ def autopilot_data(products, projects, now, warnings):
         warnings.append(f"pause-all cannot be read, shown as paused: {e}")
         paused_all = True
     return {"paused": bool(cfg.get("paused")), "pausedAt": cfg.get("pausedAt"), "pausedAll": paused_all,
-            "daily_cap": cfg.get("daily_cap", autopilot.DEFAULT_DAILY_CAP), "projects": rows,
+            "daily_cap": cfg.get("daily_cap", autopilot.DEFAULT_DAILY_CAP),
+            "default_max_per_day": autopilot.default_max(cfg), "projects": rows,
             "error": None, "t3Error": t3_error,
             "next_run": _next_run(now), "last_check": max((r["checked_at"] for r in rows if r["checked_at"]), default=None),
             "last_nudged": nudged, "last_skipped": skipped,
@@ -977,6 +980,11 @@ def render(data):
         tpl = f.read()
     if tpl.count(MARKER) != 1:
         raise FactoryError(f"template {TEMPLATE} must contain {MARKER} exactly once")
+    ui = ""
+    for path in sorted(glob.glob(os.path.join(os.path.dirname(TEMPLATE), "ui", "*.js"))):
+        with open(path, encoding="utf-8") as f:
+            ui += f.read()
+    tpl = tpl.replace(UI_MARKER, ui)
     # cron and agents build concurrently: write under the state lock, and never let a build that
     # started earlier replace the page a later one already wrote. The stamp goes first, so a crash
     # between the two writes can only make the next older build skip, never a newer one.

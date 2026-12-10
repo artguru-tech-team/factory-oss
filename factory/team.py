@@ -164,6 +164,7 @@ SERVICE_REFUSAL = "a service token may only push machine agents or uptime alerts
 RULES = {
     "/api/alerts": ALERT,
     "/api/answers": PROJECT_ASK,
+    "/api/ask": OWNER_ONLY,
     "/api/assign": OWNER_ONLY,
     "/api/autopilot": OWNER_ONLY,
     "/api/board": OWNER_ONLY,

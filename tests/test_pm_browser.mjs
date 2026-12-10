@@ -2,7 +2,7 @@
 // Covers: Today (tiles, morning memo with a failing launch first), Lifecycle (stage dots, stuck rows first, Unstick sends an agent, then
 // Undo; a failed merged-not-in-prod read shows its banner), Roadmap priority (Approve then Undo), Signals (an
 // ignored signal is gone after a reload), After launch (chips, a recorded day-1 check, a verdict then Undo, the launch kit line, Draft the missing then Undo, the asked line, its reply panel, Mark as told then Undo), the support-error banner, the quiet day, and on Projects: sidebar badge, tiles, filter by a tile, Close then
-// Undo (server and lists follow), Roadmaps (a proposed draft and an empty product, Approve one row, Drop then Undo another), Open prototype, Merged not in prod, the closed toggle on the Projects list, empty and
+// Undo (server and lists follow), a finished project with next work left out of Close all, Roadmaps (a proposed draft and an empty product, Approve one row, Drop then Undo another), Open prototype, Merged not in prod, the closed toggle on the Projects list, empty and
 // error states, phase 6b (Today's sections in v7's order, Undo, the rule switches, the talk box to the PM agent: a chip posts, offline shows Restart), Send agent (button per tab, preview, Cancel, Send, an error in the panel, dispatcher offline, 390 px), no horizontal scroll at 390 px, no console errors.
 // Screenshots go to SHOTS_DIR (default: a new temp dir).
 //   PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/pm-sweep-shots node tests/test_pm_browser.mjs
@@ -338,6 +338,9 @@ try {
   // default: 3 finished (fee-engine, landing, release-panel), 1 prototype, 2 quiet, 1 late
   const counts = await Promise.all(["finished", "proto", "quiet", "late"].map(g => tile(page, g)));
   expect(counts.join(",") === "3,1,2,1", `tiles ${counts} != 3,1,2,1`);
+  // fee-engine still lists next work: its row says so, and Close all counts only the other two
+  expect((await page.locator(".pm-row", { hasText: "Usage-based billing engine" }).first().innerText()).includes("but next still lists Go-live checklist"), "held row shows no next reason");
+  expect((await page.locator("[data-pm-closeall]").first().innerText()).includes("Close all finished (2)"), "Close all counts a held project");
   expect((await page.locator(FROW).count()) === 7, "default rows != 7");
   expect(await page.locator('[data-pm-act][data-tip*="autopilot"]').first().isDisabled(), "nudge on a project off autopilot should be disabled");
   await shot(page, "pm-default.png");
