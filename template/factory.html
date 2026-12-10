@@ -11763,7 +11763,7 @@ const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects 
 /* who an Inbox item was sent on to (factory/delegate.py); the Inbox rows below and the Send to... code read these */
 const DL_ACTIVE=["waiting","queued","picked"];
 const dlActive=l=>l.delegation&&DL_ACTIVE.includes(l.delegation.status)?l.delegation:null;
-const dlHolds=l=>{const d=dlActive(l);return Boolean(d&&d.to.type==="person"&&tmOn()&&TM.data.me.id&&TM.data.me.id===d.to.id)};
+const dlHolds=l=>{const d=dlActive(l);return Boolean(d&&d.to.type==="person"&&tmOn()&&TM.data.me.id&&TM.data.me.id===d.to.id&&!sdViewer(tmGet(TM.data.me.id)||{},l.project))};
 const dlPerson=id=>tmOn()?tmGet(id):null;
 const dlName=to=>to.type==="worker"?to.id:dlPerson(to.id)?.name||to.id;
 function tmRowPm(id){return tmOn()?tmPmNote(id):""}

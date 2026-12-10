@@ -491,6 +491,20 @@ class SendTest(Base):
             self.assertEqual(run("inbox", "done", "s1", "--result", "old result", "--choice", "a")[0], 0)
         self.assertNotIn("result", self.inbox_item("s1")["delegation"])
 
+    def test_a_sent_item_waits_on_the_owner_once_its_holder_cannot_answer(self):
+        self.edit("s1", for_pm=True)  # without the rule it would fall to the project's PM, who is refused
+        self.sent("s1", "rae")
+
+        def waits():
+            lists = team.waiting_on(team.parse(config.get("team"))[0], store.inbox()["items"], {})
+            return sorted(pid for pid, items in lists.items() if any(it["id"] == "s1" for it in items))
+
+        self.assertEqual(waits(), ["rae"])
+        self.people({**PEOPLE, "rae": {**PEOPLE["rae"], "projects": {"checkout": "viewer"}}})
+        self.assertEqual(waits(), ["olive"])
+        self.people({k: v for k, v in PEOPLE.items() if k != "rae"})
+        self.assertEqual(waits(), ["olive"])
+
 
 if __name__ == "__main__":
     unittest.main()

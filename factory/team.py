@@ -503,11 +503,11 @@ def waiting_on(people, items, answered):
         if it.get("id") in answered:
             continue
         if d := active_delegation(it):  # sent by the owner: it waits on that person alone (a worker's queue is not a person's)
-            holder = next((p for p in people if d["to"]["type"] == "person" and p["id"] == d["to"]["id"]), None)
-            if holder:
-                out[holder["id"]].append(it)
-            if holder or d["to"]["type"] == "worker":
-                continue
+            if d["to"]["type"] == "person":  # one removed or demoted since can no longer answer: the owners can take it back
+                holder = next((p for p in people if p["id"] == d["to"]["id"] and not is_viewer(p, it.get("project"))), None)
+                for p in [holder] if holder else owners:
+                    out[p["id"]].append(it)
+            continue
         if it.get("kind") == "applied":
             continue
         pm = None

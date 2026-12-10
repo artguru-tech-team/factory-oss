@@ -274,6 +274,19 @@ json.dump(d,open(p,"w"))`;
   check("reviewer page: console stays clean", l.errors.length === 0, l.errors.join(" | "));
   await l.ctx.close();
 
+  // ---------------- Sam is demoted to viewer while still holding items ----------------
+  const cfgFile = path.join(info.factoryHome, "config.json");
+  const cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
+  cfg.team.people.sam.projects = { checkout: "viewer" };
+  fs.writeFileSync(cfgFile, JSON.stringify(cfg));
+  const dm = await login("sam");
+  await go(dm.page, "waiting");
+  const dmOrder = await order(dm.page);
+  check("a holder demoted to viewer no longer has the sent item in Waiting", Boolean(item(ids.open).delegation) && !dmOrder.includes(ids.open), dmOrder.join());
+  await shot(dm.page, "13-demoted-holder-1280.png");
+  check("demoted page: console stays clean", dm.errors.length === 0, dm.errors.join(" | "));
+  await dm.ctx.close();
+
   // ---------------- 390 px: no sideways scroll ----------------
   const m = await login("olive", 390, 844);
   await go(m.page, "waiting");
