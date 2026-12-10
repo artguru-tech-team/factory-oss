@@ -108,6 +108,8 @@ CLI: `factory inbox send <item> --to <person|worker> [--type person|worker] [--n
 
 Notification: a person who chose `instant` gets one mail when an item is sent to them and one after each nudge (`notify.py`, state key `<id>@<sentAt>/<nudgedAt>` in `gates`); a person on `digest` finds it in the following digest; one on `inbox` is told nothing. No new channel.
 
+`notes` and `history` are not filtered per login: by design, every login that can read an item's `context` can read them too (`GET /api/inbox/open` and the page data).
+
 `factory inbox sweep` is the only thing that returns an item on a timeout: for each item whose person has not answered, or whose worker has not picked it up or has not finished it, by `sentAt + timeoutH` (`pickedAt + timeoutH` once picked), it removes the delegation, sets `returned.why = "noanswer"` with the note "<Name> did not answer in <N> h" ("did not pick it up" or "did not finish it" for a worker), and adds the history line. An answered item is left alone, and a delegation it cannot read is skipped without stopping the others. It holds the store lock and is idempotent. The page never computes a return.
 
 ## Error sweep (state, not page data)
