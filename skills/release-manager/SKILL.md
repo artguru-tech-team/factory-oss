@@ -204,7 +204,7 @@ changelog uses the PR titles.
    test (`factory ask --project <project-id> --kind action`).
 8. **Record:** `factory comms sent <job> --count <recipients the sender reported>`, or
    `factory comms failed <job> --reason "..."` when nothing went out (it stays due).
-9. **Plain sentences** (Ship > Changelog), every product, also when nothing was due: `factory comms changelog
+9. **Plain sentences** (Pipeline > Launch & grow > Changelog), every product, also when nothing was due: `factory comms changelog
    <product>` stores the release, then `factory comms plain todo --product <product> --json` lists the changes
    without a sentence. For the PR numbers of this release, write one sentence a non-technical person understands,
    from the title and body, never beyond them, into `{"<repo>#<n>": "sentence"}`, and run `factory comms plain set

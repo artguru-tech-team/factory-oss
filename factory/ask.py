@@ -315,9 +315,9 @@ def decide(item, choice, note="", files=()):
         if _level(rec["scope"]) == "off":
             raise FactoryError(OFF)
         if pm.paused_all():
-            raise FactoryError("All agents are paused, so nothing was sent. Resume them in Agents > Control, then approve.")
+            raise FactoryError("All agents are paused, so nothing was sent. Resume them in Agents > Live > Control, then approve.")
         if (pm.thread_record(pm.state(), rec["thread"]) or {}).get("act") == pm.STOPPED:  # as control_message refuses it
-            raise FactoryError(f"{rec['to']} was stopped: a message would start it again. Relaunch it on Agents > Control, then approve.")
+            raise FactoryError(f"{rec['to']} was stopped: a message would start it again. Relaunch it on Agents > Live > Control, then approve.")
 
     def settle(entry):  # the caller holds store.lock()
         if all(x["id"] != item["id"] for x in store.inbox()["items"]):

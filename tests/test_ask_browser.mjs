@@ -135,7 +135,7 @@ async function runView(name, viewport, { asked, other }) {
 
   await page.keyboard.press("/");
   await loaded();
-  check("/ opens with the page chip", (await chip.innerText()).includes("Inbox > Waiting"), await chip.innerText());
+  check("/ opens with the page chip", (await chip.innerText()).includes("Today > Waiting on me"), await chip.innerText());
   await page.keyboard.type("a/b");
   check("/ in the panel's textarea stays a character", await box.inputValue() === "a/b");
   await box.fill("");

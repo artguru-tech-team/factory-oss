@@ -1,4 +1,4 @@
-/* ---------- Projects > Flow: one row per item across the stages (factory/flow.py) ---------- */
+/* ---------- Pipeline > Flow: one row per item across the stages (factory/flow.py) ---------- */
 var flowUI;  // var with no value: the first render() runs before this line
 function flowState(){
   if(flowUI)return flowUI;

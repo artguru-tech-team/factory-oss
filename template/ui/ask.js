@@ -13,13 +13,16 @@ const askUnsent=m=>m.item&&!m.msg;  // a held "Do it": waits on the owner, or wa
 const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
 const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);
 const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
-const askPageLabel=id=>{const [,g,t,s]=id.split("/");return GROUPS[g]&&tabDef(g,t)?navLabel(g,t,s):id};
+// a page id is <product>/<place in the menu>; one asked before the menu moved names the view instead
+const askPageLabel=id=>{const p=id.split("/").slice(1),[g,t,s]=p,td=own(GROUPS,g)&&tabDef(g,t);
+  const view=td?pillsOf(td).find(y=>y[0]===(s||null))?.[2]:viewOf(p.join("/"));
+  return view?navLabel(view):id};
 function askPageCtx(){
   const open=flowAskCtx();  // the Flow row drawer is what you look at
   if(open)return open;
   if(route.id&&proj(route.id))return {kind:"project",id:route.id};
   if(openLever&&document.querySelector(`#main [data-form="${CSS.escape(openLever)}"]`))return {kind:"inbox",id:openLever};
-  return {kind:"page",id:[route.product||"all",route.group,route.tab,route.sec].filter(Boolean).join("/")};
+  return {kind:"page",id:[route.product||"all",...route.nav].filter(Boolean).join("/")};
 }
 // above an open drawer the panel has to be modal (the drawer is), else it sits beside a usable page
 function askShow(){

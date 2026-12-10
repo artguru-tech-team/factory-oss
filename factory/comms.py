@@ -17,7 +17,7 @@ DEFAULT_COMMS = {
     "deferred": {},
     "released": {},  # feature emails off: PRs a skipped feature job hands to the next digest, product -> {pr: date}
     "relayed": {},
-    "plain": {},  # "<owner/repo lower>#<n>" -> {text, by, at, checkedBy, checkedAt}: Ship > Changelog display only
+    "plain": {},  # "<owner/repo lower>#<n>" -> {text, by, at, checkedBy, checkedAt}: Pipeline > Launch & grow > Changelog display only
 }
 
 def comms_products(rel_data: dict | None = None) -> dict[str, dict]:
@@ -572,7 +572,7 @@ def _plain_write(entries: dict, caller: str, one) -> int:
 
 
 def set_plain(sentences: dict, known: set[str], caller: str) -> int:
-    """One plain sentence per change for Ship > Changelog. Nothing in comms reads it. Setting it again clears its check."""
+    """One plain sentence per change for Pipeline > Launch & grow > Changelog. Nothing in comms reads it. Setting it again clears its check."""
     def one(_plain, key, value):
         if key not in known:
             return None, "not a change of the changelog (see comms plain todo)"

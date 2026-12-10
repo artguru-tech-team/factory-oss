@@ -851,7 +851,7 @@ try {
   expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox d1 link route");
   expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/projects/cards/kyc-lock"), "project link route");
   expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/ship/prs/list"), "known PR link route");
-  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/ship/prs/list"), "unknown PR link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/pipeline/flow/open-prs"), "unknown PR link route");
   // clicking project link opens the project drawer, and back returns to PM
   await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').click();
   await t6.waitForSelector("#drawer[open]");

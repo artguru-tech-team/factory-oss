@@ -447,7 +447,7 @@ def _auto_nudge(pid, now, who):
         raise FactoryError(f"{pid}: {_hold_text(until)}")
     thread = (store.autopilot()["projects"].get(pid) or {}).get("thread")
     if (thread_record(st, thread) or {}).get("act") == STOPPED:
-        raise FactoryError(f"{pid}: its agent thread was stopped, only Relaunch on Agents > Control starts it again")
+        raise FactoryError(f"{pid}: its agent thread was stopped, only Relaunch on Agents > Live > Control starts it again")
     before = st["chores"].get(f"nudge:{pid}")
     r = nudge(pid, by=who, now=now)
     if not r["delivered"]:
@@ -2336,7 +2336,7 @@ class BudgetReached(FactoryError):
     """The product has reached 100% of its monthly spend budget."""
 
 
-PAUSED = "all factory agents are paused (resume them on Agents > Control)"
+PAUSED = "all factory agents are paused (resume them on Agents > Live > Control)"
 
 
 class PausedAll(CapReached):
@@ -3579,7 +3579,7 @@ def _thread_refusal(rec, act, who, now, auto=False):
     if rec.get("act") == act and at and now - at < (CLAIM_HOLD if act == STOPPED else RELAUNCH_HOLD):
         return f"was already asked to {'stop' if act == STOPPED else 'relaunch'} {store.iso(at)[:16].replace('T', ' ')} UTC"
     if act == RELAUNCHED and rec.get("act") == STOPPED and (auto or who != "owner"):
-        return "was stopped: only Relaunch on Agents > Control starts it again"
+        return "was stopped: only Relaunch on Agents > Live > Control starts it again"
     return None
 
 
@@ -3757,7 +3757,7 @@ def liveness(now=None, dry=False, spend_result=None, by="pm"):
     now = now or datetime.now(timezone.utc)
     if by != "owner" and paused_all(state()):
         return {"checked": 0, "relaunched": [],
-                "lines": ["paused: all factory agents paused (resume on Agents > Control)"]}
+                "lines": ["paused: all factory agents paused (resume on Agents > Live > Control)"]}
     watched = _watched(state(), now)
     out = {"checked": 0, "relaunched": [], "lines": []}
     if not watched:
@@ -4120,7 +4120,7 @@ def _fill(now, dry, by):
     if st.get("pausedAll"):
         return {"off": False, "paused": True, "busy": pol["busy"], "working": None, "sent": [],
                 "used": _used_today(st, now), "cap": pol["cap"], "watch": 0, "relaunched": [],
-                "lines": ["paused: all factory agents paused (resume on Agents > Control)"]}
+                "lines": ["paused: all factory agents paused (resume on Agents > Live > Control)"]}
     budget_lines = []
     has_budgets = False
     has_acct_budgets = False
@@ -4284,7 +4284,7 @@ def _fill(now, dry, by):
     return out
 
 
-# ---------- Agents > Control: live strip, why-empty, steering, relaunch, pause, fill queue ----------
+# ---------- Agents > Live > Control: live strip, why-empty, steering, relaunch, pause, fill queue ----------
 
 def _fmt_dur(delta):
     if delta is None:
@@ -4584,7 +4584,7 @@ def _ap_flags(ap_entry):
 
 
 def control_view(now=None, prs=None, events=None, session_to_thread=None):
-    """Everything the Agents > Control view needs: counts, why-empty reasons, agent rows, fill queue, accounts."""
+    """Everything the Agents > Live > Control view needs: counts, why-empty reasons, agent rows, fill queue, accounts."""
     now = now or datetime.now(timezone.utc)
     st = state()
     pol = auto_policy(st)
@@ -4989,7 +4989,7 @@ def control_message(thread, text, by="owner", now=None, about=None, enqueue=None
     title = row.get("task") or tid
     product, pid = about or _thread_project_scope(tid, row, title=title)
     if by != "owner" and (thread_record(state(), tid) or {}).get("act") == STOPPED:
-        raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Control does)")
+        raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Live > Control does)")
     private, text = _private_repo(product), text.strip()
     key = f"message:{tid}:{hashlib.sha256((subject + chr(0) + text if subject else text).encode()).hexdigest()[:12]}"
     with levels.gate("send-agent", key, product=product, project=pid, now=now, by=by,
@@ -5026,7 +5026,7 @@ def control_project_autopilot(project, paused, by="owner"):
     if not isinstance(paused, bool):
         raise FactoryError("paused must be true or false")
     if not paused and by != "owner":
-        raise FactoryError("only the owner (on Agents > Control) may resume autopilot")
+        raise FactoryError("only the owner (on Agents > Live > Control) may resume autopilot")
     pid = project.strip()
     autopilot.set_enabled(pid, not paused)
     return {"project": pid, "enabled": not paused, "paused": bool(paused)}
@@ -5039,7 +5039,7 @@ def control_pause_all(paused, now=None, by="owner"):
     if not isinstance(paused, bool):
         raise FactoryError("paused must be true or false")
     if not paused and by != "owner":
-        raise FactoryError("only the owner (on Agents > Control) may resume all factory agents")
+        raise FactoryError("only the owner (on Agents > Live > Control) may resume all factory agents")
     stamp = store.iso(now) if paused else None
     with store.lock():
         st = state()
@@ -5070,7 +5070,7 @@ def control_queue_skip(target, skipped=True, now=None, by="owner"):
     if not isinstance(skipped, bool):
         raise FactoryError("skipped must be true or false")
     if not skipped and by != "owner":
-        raise FactoryError("only the owner (on Agents > Control) may restore a skipped target")
+        raise FactoryError("only the owner (on Agents > Live > Control) may restore a skipped target")
     busy = _queue_busy(now)
     with store.lock():
         st = state()

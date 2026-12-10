@@ -491,7 +491,7 @@ try {
   const inboxBtnText = await inboxBtn.textContent();
   assert(inboxBtnText.trim() === "Open Inbox →", `Button text is exactly 'Open Inbox →' (found: ${inboxBtnText.trim()})`);
   const inboxBtnHref = await inboxBtn.getAttribute("href");
-  assert(inboxBtnHref === "#/all/home", `Open Inbox button links to '#/all/home' (found: ${inboxBtnHref})`);
+  assert(inboxBtnHref === "#/all/today/waiting", `Open Inbox button links to '#/all/today/waiting' (found: ${inboxBtnHref})`);
 
   // Verify preview buttons in approval card carry data-rc-target-job
   const emailPreviewFromApproval = pageInit.locator('#rc-screen-approval button[data-rc-goto-screen="email"]');

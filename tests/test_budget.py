@@ -149,7 +149,7 @@ class BudgetTests(unittest.TestCase):
             code, _, err = run_cli("budget", "set", "acme", "--monthly", monthly)
             self.assertNotEqual(code, 0)
             self.assertIn("only the owner can raise or remove a product budget", err)
-            self.assertIn("Change control on Usage > Spend", err)
+            self.assertIn("Change control on Factory > Spend & quota > Spend", err)
         self.assertEqual(budget.get_monthly("acme"), 150.0)
 
         # Validation errors
@@ -290,10 +290,10 @@ class BudgetTests(unittest.TestCase):
             # 1. Automated send_agent (by="pm") and send_as_pm refuse with exact FactoryError
             with self.assertRaises(store.FactoryError) as ctx:
                 pm.send_agent("unit", "acme-one", now=NOW, by="pm")
-            self.assertEqual(str(ctx.exception), "acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.")
+            self.assertEqual(str(ctx.exception), "acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.")
             with self.assertRaises(store.FactoryError) as ctx_rm:
                 pm.send_agent("roadmap", "acme", now=NOW, by="pm")
-            self.assertEqual(str(ctx_rm.exception), "acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.")
+            self.assertEqual(str(ctx_rm.exception), "acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.")
             with self.assertRaises(pm.BudgetReached):
                 pm.send_as_pm("unit", "acme-one", now=NOW)
             self.assertEqual(sent_msgs, [])
@@ -302,23 +302,23 @@ class BudgetTests(unittest.TestCase):
             pm.set_auto(busy=2, cap=10, by="owner")
             dry_res = pm.fill(now=NOW, dry=True)
             self.assertEqual(dry_res["sent"], ["beta-one"])
-            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month." in ln for ln in dry_res["lines"]))
+            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month." in ln for ln in dry_res["lines"]))
 
             live_res = pm.fill(now=NOW, dry=False)
             self.assertEqual(live_res["sent"], ["beta-one"])
-            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month." in ln for ln in live_res["lines"]))
+            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month." in ln for ln in live_res["lines"]))
             self.assertEqual(len(sent_msgs), 1)
             self.assertIn("Next unit on beta-one", sent_msgs[0][1])
 
             # 3. Owner's own send (by="owner") is allowed AND warned (dry and live)
             dry_owner = pm.send_agent("unit", "acme-one", dry=True, now=NOW, by="owner")
-            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.", dry_owner.get("warning", ""))
+            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.", dry_owner.get("warning", ""))
             err_buf = io.StringIO()
             with contextlib.redirect_stderr(err_buf):
                 owner_res = pm.send_agent("unit", "acme-one", now=NOW, by="owner")
             self.assertEqual(owner_res["title"], "Next unit on acme-one")
-            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.", owner_res.get("warning", ""))
-            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.", err_buf.getvalue())
+            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.", owner_res.get("warning", ""))
+            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.", err_buf.getvalue())
             self.assertEqual(len(sent_msgs), 2)
 
     def test_build_collect_includes_product_budgets(self):
@@ -409,20 +409,20 @@ class BudgetTests(unittest.TestCase):
              mock.patch.object(relay, "enqueue_message", side_effect=lambda t, m, **kw: (sent_msgs.append((t, m)), {"id": f"m-{len(sent_msgs)}"})[1]):
             # 1. pm.liveness dry & live hold over-budget relaunch and claim nothing
             dry_live = pm.liveness(now=NOW, dry=True)
-            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month." in ln for ln in dry_live["lines"]))
+            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month." in ln for ln in dry_live["lines"]))
             res_live = pm.liveness(now=NOW, dry=False)
             self.assertEqual(res_live["relaunched"], [])
-            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month." in ln for ln in res_live["lines"]))
+            self.assertTrue(any("held\tunit acme-one\tacme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month." in ln for ln in res_live["lines"]))
             self.assertEqual(pm.state()["threads"], {})
 
             # 2. supervisor.perform kind "relaunch" defers over-budget thread (both via sent record target and thread link)
             f = {"title": 'agent thread "Next unit on acme-one" died', "reason": "capacity"}
             res_sup1, counted1 = supervisor.perform(f, {"kind": "relaunch", "thread": "t-other", "title": "Next unit on acme-one"}, now=NOW)
-            self.assertEqual((res_sup1, counted1), ("deferred: acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.", False))
+            self.assertEqual((res_sup1, counted1), ("deferred: acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.", False))
 
             store.write("thread-projects.json", {"t-linked": "acme-one"})
             res_sup2, counted2 = supervisor.perform(f, {"kind": "relaunch", "thread": "t-linked", "title": "Custom thread title"}, now=NOW)
-            self.assertEqual((res_sup2, counted2), ("deferred: acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.", False))
+            self.assertEqual((res_sup2, counted2), ("deferred: acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.", False))
             self.assertEqual(sent_msgs, [])
 
     def test_target_product_resolution_and_unproducted_fill(self):
@@ -601,7 +601,7 @@ class BudgetTests(unittest.TestCase):
             err_buf = io.StringIO()
             with contextlib.redirect_stderr(err_buf):
                 sent = pm.send_agent("roadmap", "acme", now=NOW, by="owner")  # the owner's send passes the cap, with the warning
-            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month.", sent.get("warning", ""))
+            self.assertIn("acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month.", sent.get("warning", ""))
             self.assertEqual(sent["sent"]["by"], "owner")
 
             # Clear the sent record so the page's send-agent action exercises the HTTP endpoint cleanly
@@ -730,7 +730,7 @@ class BudgetTests(unittest.TestCase):
         write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
             ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 = 105%
         ])
-        cap_msg = "acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month."
+        cap_msg = "acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month."
         fake_cls, launched, sent, statuses = self._feature_runner()
 
         val_ask = store.add_ask_item(
@@ -817,7 +817,7 @@ class BudgetTests(unittest.TestCase):
         write_usage_cache(os.environ["FACTORY_USAGE_CACHE"], [
             ("t-acme", NOW - timedelta(hours=2), 20_000_000, 4_400_000),  # $210 = 105%
         ])
-        cap_msg = "acme has used its monthly budget. Raise it with the Change control on Usage > Spend or wait for next month."
+        cap_msg = "acme has used its monthly budget. Raise it with the Change control on Factory > Spend & quota > Spend or wait for next month."
         fake_cls, launched, _, _ = self._feature_runner()
 
         with mock.patch.dict(runner.BACKENDS, {"fake": fake_cls}):

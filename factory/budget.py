@@ -9,7 +9,7 @@ from .store import FactoryError
 
 WARN_PCT = 80.0
 CAP_PCT = 100.0
-OWNER_CONTROL = "the Change control on Usage > Spend"
+OWNER_CONTROL = "the Change control on Factory > Spend & quota > Spend"
 
 
 def fmt_usd(amount):

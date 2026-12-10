@@ -2489,7 +2489,7 @@ CONTROL_ACTIONS = (
 
 
 def control_data():
-    """GET /api/control: live Agents > Control snapshot."""
+    """GET /api/control: live Agents > Live > Control snapshot."""
     try:
         return 200, pm.control_view()
     except store.FactoryError as e:
@@ -2497,7 +2497,7 @@ def control_data():
 
 
 def save_control(patch):
-    """POST /api/control: owner actions on Agents > Control. Returns (status, body)."""
+    """POST /api/control: owner actions on Agents > Live > Control. Returns (status, body)."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
     action = patch.get("action")
