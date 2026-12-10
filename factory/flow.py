@@ -9,7 +9,7 @@ import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import autopilot, board, config, feature, org, pm, release, runner, sources, store, t3
+from . import autopilot, board, config, feature, growth, levels, org, pm, release, runner, sources, store, t3
 
 REL = "flow.json"
 STAGES = ("Idea", "Prototype", "Validated", "Build", "Review", "Released", "Day 7/30")
@@ -99,6 +99,8 @@ def _add_features(rows, records, projects, snap_at, asks):
             "id": pid, "type": "feature", "title": old.get("title") or (p or {}).get("name") or f["idea"] or pid,
             "product": old.get("product") or f["product"], "project": pid, "stage": stage, "since": f.get("since"),
             "limitDays": LIMITS[stage], "waitsOnYou": False, "ask": f.get("ask_id"),
+            # the one record this row is about, and its prototype: the next action, Validate and the drawer read these
+            "record": f["id"], "proto": f.get("proto_id") or (feature.expected_proto_id(f) if at == 1 else None),
             "next": f"Failed: {f.get('msg') or 'see the feature'}" if f.get("cur") == "fail" else said or FEATURE_NEXT[stage],
             "run": f.get("run_id") if f.get("cur") != "done" else None}
 
@@ -169,16 +171,27 @@ def _seen():
     return {k: v for k, v in raw.items() if ok(v)} if isinstance(raw, dict) else {}
 
 
+def _about(it):
+    """The item id an inbox entry is about, or None. Several senders file under an unrelated "anchor" project."""
+    sender = it.get("from")
+    if sender in (pm.MEMO_SENDER, growth.MEMO_SENDER):
+        return None
+    if sender == pm.UNSTICK_SENDER:
+        return it.get("feature")
+    if sender == levels.SENDER:
+        return it.get("level_project")
+    return it.get("about") or it.get("project")  # about: a held "Do it" names the item it was asked on
+
+
 def _open_asks():
     """({id: question waiting on you}, {item id it is about: the oldest of them})."""
     answers, every, first = store.read("answers.json", {}), {}, {}
     for it in store.inbox()["items"]:
         if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers:
             continue
-        # an unstick question is about its feature, whichever project it was filed under
-        key = it.get("feature") if it.get("from") == pm.UNSTICK_SENDER else None
         every[it["id"]] = it
-        first.setdefault(key or it.get("project"), it)
+        if key := _about(it):
+            first.setdefault(key, it)
     return every, first
 
 
@@ -249,6 +262,9 @@ def _finish(row, question, seen, now):
     row["days"] = days
     if question:
         row.update(waitsOnYou=True, next=question.get("title") or question["id"], question=question["id"])
+        named = question.get("proto")  # [id, version] on an unstick validation question
+        if "record" not in row and isinstance(named, list) and named:
+            row["proto"] = named[0]
     row["next"] = pm._clip(" ".join(str(row["next"] or "").split()), 120)
 
 
@@ -311,13 +327,15 @@ def data(now=None, only=None):
 
 def _action(row, now):
     """The one button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
-    {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at}: an
-    unstick is already out; None: nothing to press."""
+    {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at} or
+    {kind: asked, item}: an unstick is already out; None: nothing to press."""
     pid = row["project"]
     if row["stage"] == PROTOTYPE and pid:
-        protos, p = store.protos(), store.find_project(pid)
-        own = [f.get("proto_id") for f in reversed(feature._list_features(pid)) if f.get("cur") != "done"]
-        mine = [x for i in own for x in protos if x["id"] == i] + pm._open_protos(p, protos, store.thread_links())
+        protos = store.protos()
+        if "proto" in row:  # the row's record or its question names one: approving another would start the wrong build
+            mine = [x for x in protos if x["id"] == row["proto"]]
+        else:
+            mine = pm._open_protos(store.find_project(pid), protos, store.thread_links())
         x = next((x for x in mine if x["versions"][0].get("status") == "waiting"), None)
         if x:
             v = x["versions"][0]
@@ -329,8 +347,13 @@ def _action(row, now):
     # unstick works on the product manager's own rows, never a bug; at its Prototype stage it only asks for a validation
     snap = store.read(pm.SNAP_REL, {})
     stage = next((r.get("stageName") for r in snap.get("lifecycle") or [] if r.get("id") == row["id"]), "Prototype")
-    if stage == "Prototype" or not _project_rows(snap, None, now)[row["id"]]["over"]:
+    # a record that put the row in another stage than the snapshot: unstick would send that other stage's agent
+    if stage == "Prototype" or PM_STAGE.get(stage, IDEA) != row["stage"] \
+            or not _project_rows(snap, None, now)[row["id"]]["over"]:
         return None
+    item, asked_in = pm._open_questions(now).get(row["id"]) or (None, None)  # the server's own refusal rule
+    if item and asked_in in (None, stage):
+        return {"kind": "asked", "item": item}
     at = pm._ts((pm.state()["nudged"].get(row["id"]) or {}).get("at"))
     if at and now - at < timedelta(days=pm.NUDGE_DAYS):
         return {"kind": "nudged", "at": store.iso(at)}
@@ -360,12 +383,9 @@ def _history(ref, pid):
 def _asked(ref, pid):
     """The questions and "Do it" requests about an item: asked on its row, its project, or one of its inbox items."""
     from . import ask  # ask imports this module for its item context
-    keys = [("item", ref)]
-    if pid:
-        box = store.inbox()
-        keys += [("project", pid)] + [("inbox", x.get("id")) for x in [*box["items"], *box["resolved"]]
-                                      if x.get("project") == pid]
-    return ask.asked(*keys)
+    box = store.inbox()
+    return ask.asked(("item", ref), ("project", pid),  # no context has a null id
+                     *(("inbox", x.get("id")) for x in [*box["items"], *box["resolved"]] if _about(x) == ref))
 
 
 def item(ref, now=None):

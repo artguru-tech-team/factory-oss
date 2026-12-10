@@ -6,6 +6,7 @@
 // Run: PLAYWRIGHT=<playwright/index.mjs> node tests/test_flow_browser.mjs   (SHOTS=<dir> saves screenshots)
 
 import { spawn } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -131,6 +132,10 @@ async function runView(name, viewport) {
   check("Escape closes it", !(await isOpen()));
   check("the focus goes back to the row", await page.evaluate(() => document.activeElement.dataset.flowId) === "rel");
   check("then the reload counts down again", await page.evaluate(() => quiet()));
+  await page.keyboard.press(" ");
+  await body.locator(".flow-facts").waitFor();
+  check("Space opens a row too", await isOpen());
+  await page.click("#flowDrawer [data-flow-close]");
 
   await openRow("rel");
   await page.keyboard.press("/");
@@ -143,6 +148,63 @@ async function runView(name, viewport) {
   await page.waitForFunction(n => document.querySelector("#flowDwBody .flow-conv").innerText.includes(`What changes in v2, ${n}?`), name);
   check("Escape closes the panel first, and the drawer shows the new question", await isOpen());
   check("the drawer has no dead buttons on an exchange", await body.locator(".flow-conv button").count() === 0);
+  // opened by the button, which the reload on close replaces: the focus must not fall to the page
+  await body.locator(".flow-next [data-ask-kind]").click();
+  await page.waitForSelector("#askAgent");
+  const reloaded = page.waitForResponse(r => r.url().includes("/api/flow/item"));
+  await page.keyboard.press("Escape");
+  await reloaded;
+  await page.waitForTimeout(200);  // the redraw that follows the answer
+  check("the focus returns to the drawer when Ask closes over it", await page.evaluate(() => !!document.activeElement.closest("#flowDrawer")), await page.evaluate(() => document.activeElement.tagName));
+  const next = await body.locator(".flow-next").innerText();
+  check("a preview above Validate names what it approves", /Validate approves the prototype "Release notes" \(rel-proto\), version 2\. There is no undo\.[\s\S]*Validate v2/.test(next), next);
+  check("the drawer's project link is a real link", await body.locator('a:has-text("Open the project")').getAttribute("href").then(h => h.endsWith("projects/cards/rel")));
+  await shot("5b-drawer-validate-preview");
+
+  // a newer version lands while the drawer is open: the real server refuses, and the drawer says why
+  const protos = path.join(info.factoryHome, "protos.json"), before = fs.readFileSync(protos, "utf8");
+  const newer = JSON.parse(before);
+  newer[0].versions.unshift({ v: 3, status: "waiting" });
+  fs.writeFileSync(protos, JSON.stringify(newer));
+  await body.locator("[data-flow-act]").click();
+  await page.waitForSelector("#flowDrawer .ff-toast.toast-err");
+  const refused = await dw.locator(".ff-toast").innerText();
+  check("a 409 on Validate shows the server's message", refused === "Not done: v3 replaced v2", refused);
+  await shot("5c-drawer-409");
+  await page.waitForFunction(() => document.querySelector("#flowDwBody [data-flow-act]")?.innerText === "Validate v3");
+  check("then the drawer offers the new version", JSON.parse(fs.readFileSync(protos, "utf8"))[0].versions[0].status === "waiting");
+  fs.writeFileSync(protos, before);
+  await page.click("#flowDrawer [data-flow-close]");
+
+  // markup in stored text stays text
+  const evil = '<img src=x onerror="window.pwned=1">';
+  await page.route(/\/api\/flow\/item/, async route => {
+    const d = await (await route.fetch()).json();
+    Object.assign(d.row, { title: evil, next: evil, owner: { kind: "agent", name: evil } });
+    d.action = { kind: "validate", proto: evil, v: evil, name: evil, url: null };
+    d.history = { note: evil, items: [{ at: "2030-01-01T00:00:00Z", text: evil }] };
+    d.warnings = [evil];
+    await route.fulfill({ json: d });
+  });
+  await openRow("rel");
+  check("markup in a title is escaped", await body.locator(".dw-title").innerText() === evil && await dw.locator("img").count() === 0
+    && await page.evaluate(() => !window.pwned), String(await dw.locator("img").count()));
+  await page.unroute(/\/api\/flow\/item/);
+  await page.click("#flowDrawer [data-flow-close]");
+
+  // the panel is already open on the page: asking from the drawer moves it to the row
+  await page.click("#askBtn");
+  await page.waitForFunction(() => document.querySelector("#askCtx").innerText.startsWith("Page"));
+  await row("rel").focus();
+  await page.keyboard.press("Enter");
+  await body.locator(".flow-facts").waitFor();
+  await page.keyboard.press("Control+k");
+  await page.waitForFunction(() => document.querySelector("#askCtx").innerText.includes("rel"));
+  check("Ctrl-K from the drawer: the row is the context of an open panel", !(await chip.innerText()).startsWith("Page"), await chip.innerText());
+  await page.keyboard.press("Escape");
+  await page.waitForFunction(() => !document.querySelector("#askPanel").open);
+  await page.click("#flowDrawer [data-flow-close]");
+  await openRow("rel");
 
   const posts = [];
   await page.route(/\/api\/(pm|protos)(\?|$)/, async route => {
@@ -165,8 +227,14 @@ async function runView(name, viewport) {
   await shot("6-drawer-stuck");
   posts.length = 0;
   check("the stuck row offers Unstick", await body.locator("[data-flow-act]").innerText() === "Unstick");
+  const table = /\/api\/flow(\?|$)/;
+  await page.route(table, route => route.fulfill({ status: 500, json: { error: "disk full" } }));
   await body.locator("[data-flow-act]").click();
   await page.waitForSelector("#flowDrawer .ff-toast");
+  await page.waitForFunction(() => document.querySelector("#flowDrawer .ff-toast")?.innerText === "Agent asked: the dispatcher launches it. The table was not refreshed: disk full");
+  check("a failed refresh after an action keeps the table", await rows.count() === 7 && await page.locator("[data-flow-retry]").count() === 0, String(await rows.count()));
+  await shot("6b-refresh-failed");
+  await page.unroute(table);
   check("Unstick posts to /api/pm", JSON.stringify(posts) === JSON.stringify([["/api/pm", { action: "unstick", feature: "apgone" }]]), JSON.stringify(posts));
   await page.unroute(/\/api\/(pm|protos)(\?|$)/);
   await page.mouse.click(5, 5);
@@ -190,7 +258,7 @@ async function runView(name, viewport) {
     await page.waitForFunction(() => !document.querySelector("#flowDwBody [data-flow-act]"));
     check("a real validate removes the button", (await body.innerText()).includes("Answer in Today"));
     await shot("8-drawer-validated");
-    await body.locator("[data-flow-today]").click();
+    await body.locator(".flow-next [data-ask-today]").click();
     await page.waitForSelector("#main [data-form]");
     check("Answer in Today opens that question and closes the drawer", !(await isOpen()) && (await page.locator("#main [data-form]").count()) === 1 && page.url().includes("inbox/waiting"));
   } else {
@@ -202,7 +270,7 @@ async function runView(name, viewport) {
     await rows.first().waitFor();
     await page.click("#askBtn");
     await openRow("rel");
-    await body.locator("[data-flow-today]").click();
+    await body.locator(".flow-next [data-ask-today]").click();
     await page.waitForSelector("#main [data-form]");
     const panel = await page.locator("#askPanel").evaluate(d => [d.open, d.matches(":modal")]);
     check("an Ask panel left open stays beside the next page, not modal over it", panel[0] && !panel[1], String(panel));

@@ -29,7 +29,8 @@ function askShow(){
   need?askDlg.showModal():askDlg.show();
 }
 function askOpen(ctx){
-  const fresh=!askDlg.open||ctx!==undefined;
+  const row=flowAskCtx();  // from the Flow row drawer, an open panel moves to that row too
+  const fresh=!askDlg.open||ctx!==undefined||(row&&askKey(row)!==askKey(askUI.ctx));
   askShow();
   if(fresh)askContext(ctx===undefined?askPageCtx():ctx);
   $("#askIn").focus();

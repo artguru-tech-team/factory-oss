@@ -281,7 +281,8 @@ def _hold(rec, scope, why):
         item = store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,
-            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]]})
+            extra={"ask_id": rec["id"], "ask_to": [rec["thread"], rec["to"]],
+                   **({"about": c["id"]} if c and c["kind"] in ("item", "project") else {})})
         rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
         store.append_line(ASKS_REL, rec)
     return rec

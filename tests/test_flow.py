@@ -9,7 +9,7 @@ from http.server import ThreadingHTTPServer
 from unittest import mock
 from urllib.parse import quote
 
-from factory import access_jwt, ask, assign, build, config, feature, flow, pm, relay, runner, serve, sources, store
+from factory import access_jwt, ask, assign, build, config, feature, flow, growth, levels, pm, relay, runner, serve, sources, store
 from tests.test_ask import Base
 
 NOW = datetime(2030, 3, 10, 12, 0, tzinfo=timezone.utc)
@@ -611,6 +611,59 @@ class ItemTest(FlowBase):
         self.proto("named-by-the-feature", v=1, project=None, no_project=True)
         self.assertEqual(flow.item("widgets", NOW)["action"]["proto"], "named-by-the-feature")
 
+    def test_validate_is_the_record_the_row_is_about_not_the_newest_one(self):
+        # f1 waits on you; f2 is newer: rank and recency disagree
+        questions(("d1", {"title": 'Validate the prototype of "checkout"', "from": "feature"}))
+        feature_record(1, 2, ask_id="d1", proto_id="checkout-proto", since=ago(hours=9))
+        feature_record(2, 2, proto_id="search-proto", since=ago(hours=1))
+        self.proto("checkout-proto", v=3)
+        self.proto("search-proto", v=1)
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["row"]["record"], got["row"]["next"]), ("f1", 'Validate the prototype of "checkout"'))
+        action = got["action"]
+        self.assertEqual((action["proto"], action["v"]), ("checkout-proto", 3))
+        self.assertEqual(serve.save_proto({"id": action["proto"], "v": action["v"], "action": "validate"})[0], 200)
+        self.assertEqual(store.find_proto(store.protos(), "search-proto")["versions"][0]["status"], "waiting")
+        self.assertIsNone(flow.item("widgets", NOW)["action"])  # never the other record's, once this one is decided
+
+    def test_a_prototype_still_being_built_offers_no_other_one(self):
+        feature_record(1, 1)
+        self.proto("an-older-one")
+        self.assertIsNone(flow.item("widgets", NOW)["action"])
+        self.proto(feature.expected_proto_id(store.read("features/f1.json", None)), v=1)
+        self.assertEqual(flow.item("widgets", NOW)["action"]["v"], 1)
+
+    def test_without_a_record_the_open_validation_question_names_the_prototype(self):
+        snapshot(life("widgets", "Prototype", 9, stuck=True))
+        self.proto("newer")  # first in the file: the project's own pick would take it
+        self.proto("asked-about")
+        questions(("d4", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "proto": ["asked-about", 2]}))
+        self.assertEqual(flow.item("widgets", NOW)["action"]["proto"], "asked-about")
+
+    def test_a_question_filed_under_an_anchor_project_belongs_to_its_own_item(self):
+        snapshot(life("widgets", "Build", 1), life("acme:other", "Build", 1))
+        questions(("d5", {"from": pm.UNSTICK_SENDER, "feature": "acme:other", "kind": "action"}),
+                  ("a6", {"from": pm.MEMO_SENDER, "kind": "action"}),
+                  ("a7", {"from": growth.MEMO_SENDER, "kind": "action"}),
+                  ("a8", {"from": levels.SENDER, "kind": "action"}))  # a product-wide approval
+        for qid in ("d5", "a6", "a7", "a8"):
+            ask.send(f"about {qid}", "inbox", qid)
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["asks"], got["row"]["waitsOnYou"]), ([], False))
+        other = flow.item("acme:other", NOW)
+        self.assertEqual(([m["text"] for m in other["asks"]], other["row"]["question"]), (["about d5"], "d5"))
+
+    def test_a_held_do_it_belongs_to_the_item_it_was_asked_on(self):
+        board(card(1, "building"))
+        feature_record(1, 3)
+        with mock.patch.object(pm, "thread_scope", return_value=("acme", "widgets")):  # filed under the agent's project
+            held = ask.send("merge it", "item", "acme/shop#1", mode="do")
+        ask.send("why held?", "inbox", held["item"])
+        rows = self.rows()
+        self.assertEqual((rows["acme/shop#1"].get("question"), rows["widgets"]["waitsOnYou"]), (held["item"], False))
+        self.assertEqual([m["text"] for m in flow.item("acme/shop#1", NOW)["asks"]], ["merge it", "why held?"])
+        self.assertEqual(flow.item("widgets", NOW)["asks"], [])
+
     def test_unstick_only_what_the_pm_has_over_its_limit(self):
         stuck = life("widgets", "Build", 30, stuck=True)
         snapshot(stuck, life("acme:fresh", "Build", 1), life("acme:proto", "Prototype", 30, stuck=True))
@@ -639,6 +692,12 @@ class ItemTest(FlowBase):
         feature_record(1, 4)
         got = flow.item("widgets", NOW)
         self.assertEqual((got["row"]["stage"], got["action"]), (4, None))
+
+    def test_no_unstick_when_the_record_is_in_another_stage_than_the_snapshot(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        feature_record(1, 4, since=ago(days=20))
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["row"]["stage"], got["row"]["over"], got["action"]), (4, True, None))
 
     def test_over_by_its_record_alone_is_not_unstick_able(self):
         snapshot(life("widgets", "Build", 1))

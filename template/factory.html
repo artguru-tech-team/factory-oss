@@ -10690,11 +10690,12 @@ function viewPmLife(d){
       :f.stuck&&!f.unread?`<button class="btn primary" type="button" data-pm-unstick="${esc(f.id)}" ${busy}>Unstick</button>`:"")+pmAgentBtn(f.agent)};
   return why+`<div class="pm-lc"><table class="pm-prio pm-life"><tr><th>Feature</th>${S.map(s=>`<th ${Tf(`Lifecycle stage: ${s}.`)}>${esc(s)}</th>`).join("")}<th>Days</th><th></th></tr>${d.lifecycle.map(f=>{const p=pmAgentPanel(f.agent);return `<tr class="${f.nudged?"gone":""}"><td><div class="t">${esc(f.title)}</div><div class="e" ${Tf("Roadmap tag and current stage summary.")}><span class="pm-tag">${esc(f.tag)}</span>${esc(f.note)}</div></td>${S.map((_,j)=>`<td>${dot(f,j)}</td>`).join("")}<td class="mono${f.stuck?" n":""}" ${Tf(f.stuck?"Days in current stage (exceeds stage limit).":"Days in current stage.")}>${f.days==null?"–":(f.stuck?"stuck ":"")+f.days+"d"}</td><td><div class="pm-acts">${acts(f)}</div></td></tr>${p?`<tr class="pm-agent-row"><td colspan="${S.length+3}">${p}</td></tr>`:""}`}).join("")}</table></div>`;
 }
+const pmUnstickMsg=r=>r.item?`Asked you: inbox item ${r.item}`:"Agent asked: the dispatcher launches it";
 function pmUnstick(id,undo){
   const key="life:"+id;if(pmBusy.has(key))return;
   pmBusy.add(key);render();
   pmPost({action:"unstick",feature:id,undo})
-    .then(r=>{pmPatchLocal({action:"unstick",feature:id,undo},r);toast(undo?"Undone":r.item?`Asked you: inbox item ${r.item}`:"Agent asked: the dispatcher launches it")})
+    .then(r=>{pmPatchLocal({action:"unstick",feature:id,undo},r);toast(undo?"Undone":pmUnstickMsg(r))})
     .catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete(key);render()});
 }
 /* phase 4d: Roadmaps. An agent proposes a first roadmap (factory pm propose-roadmap); Approve adds a row to the
