@@ -338,7 +338,7 @@ try {
   // default: 3 finished (fee-engine, landing, release-panel), 1 prototype, 2 quiet, 1 late
   const counts = await Promise.all(["finished", "proto", "quiet", "late"].map(g => tile(page, g)));
   expect(counts.join(",") === "3,1,2,1", `tiles ${counts} != 3,1,2,1`);
-  // fee-engine still lists next work: its row says so, and Close all counts and closes only the other two
+  // fee-engine still lists next work: its row says so, and Close all counts only the other two
   expect((await page.locator(".pm-row", { hasText: "Usage-based billing engine" }).first().innerText()).includes("but next still lists Go-live checklist"), "held row shows no next reason");
   expect((await page.locator("[data-pm-closeall]").first().innerText()).includes("Close all finished (2)"), "Close all counts a held project");
   expect((await page.locator(FROW).count()) === 7, "default rows != 7");
