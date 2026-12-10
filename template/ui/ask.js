@@ -13,7 +13,8 @@ const askUnsent=m=>m.item&&!m.msg;  // a held "Do it": waits on the owner, or wa
 const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
 const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);
 const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
-const askPageLabel=id=>{const [,g,t,s]=id.split("/");return GROUPS[g]&&tabDef(g,t)?navLabel(g,t,s):id};
+// a page id is <product>/<view>: the view stays when a screen moves in the menu, so its conversation follows it
+const askPageLabel=id=>routeOfView(...id.split("/").slice(1))?.name||id;
 function askPageCtx(){
   const open=flowAskCtx();  // the Flow row drawer is what you look at
   if(open)return open;

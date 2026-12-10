@@ -260,7 +260,7 @@ async function runView(name, viewport) {
     await shot("8-drawer-validated");
     await body.locator(".flow-next [data-ask-today]").click();
     await page.waitForSelector("#main [data-form]");
-    check("Answer in Today opens that question and closes the drawer", !(await isOpen()) && (await page.locator("#main [data-form]").count()) === 1 && page.url().includes("inbox/waiting"));
+    check("Answer in Today opens that question and closes the drawer", !(await isOpen()) && (await page.locator("#main [data-form]").count()) === 1 && page.url().includes("today/waiting"));
   } else {
     await openRow("ds");
     await body.locator('a:has-text("Open the project")').click();

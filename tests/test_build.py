@@ -1,5 +1,7 @@
+import glob
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import tempfile
@@ -7,7 +9,7 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from factory import board, build, cli, skills, sources, store, t3, tokens
+from factory import board, build, cli, screens, skills, sources, store, t3, tokens
 from tests import datasource_env
 
 NOW = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
@@ -855,6 +857,41 @@ class PrCostsBoundTest(unittest.TestCase):
         self.assertTrue(d["prCosts"]["summary"]["truncated"])
         self.assertEqual(d["prCosts"]["summary"]["window"], "30d")
         self.assertNotIn("prCosts", build.public_view(d))
+
+
+class ScreenNames(unittest.TestCase):
+    def test_every_screen_written_in_messages_and_docs_is_in_the_menu(self):
+        names = set(screens.names().values())
+        names |= {n.rsplit(" > ", 1)[0] for n in names if n.count(" > ") == 2}  # a tab that holds pills
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        paths = [os.path.join(root, "README.md"), os.path.join(root, "docs", "DATA.md")]
+        paths += glob.glob(os.path.join(root, "factory", "*.py")) + glob.glob(os.path.join(root, "skills", "*", "*.md"))
+        wrong = []
+        for path in paths:
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for m in re.finditer(r"\b(?:Today|Pipeline|Agents|Factory|Settings) > [A-Z]", text):
+                at = text[m.start():]
+                hit = max((n for n in names if at.startswith(n)), key=len, default=None)
+                if not hit or at[len(hit):].startswith(" > "):
+                    wrong.append(f"{os.path.relpath(path, root)}: {at[:50]!r}")
+        self.assertEqual(wrong, [])
+
+    def test_every_view_a_message_names_is_in_the_menu(self):
+        # screens.name falls back to the view path, so a removed view would only show up here
+        root, views = os.path.dirname(os.path.dirname(os.path.abspath(__file__))), set(screens.names())
+        named = {v for path in glob.glob(os.path.join(root, "factory", "*.py"))
+                 for v in re.findall(r"screens\.name\('([^']+)'\)", open(path, encoding="utf-8").read())}
+        self.assertTrue(named)
+        self.assertEqual(named - views, set())
+
+    def test_a_menu_that_does_not_parse_falls_back_to_the_view_path(self):
+        screens.names.cache_clear()
+        try:
+            with mock.patch.object(screens, "TEMPLATE", os.devnull):
+                self.assertEqual(screens.name("inbox/waiting"), "inbox > waiting")
+        finally:
+            screens.names.cache_clear()
 
 
 if __name__ == "__main__":

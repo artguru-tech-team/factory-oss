@@ -60,7 +60,7 @@ button[data-tip],a[data-tip],label[data-tip],input[data-tip],select[data-tip],su
 .topbar h1{font-size:14px;white-space:nowrap;flex:none}
 .topbar .sub{font-size:12px;color:var(--fog);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .topbar .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
-@media(max-width:480px){.how-restore{font-size:11px}.topbar-in{gap:6px;padding:0 12px}}
+@media(max-width:480px){.how-restore{font-size:0;padding:6px}.how-restore::after{content:"?";font-size:13px}.topbar-in{gap:6px;padding:0 12px}}
 .ptabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:0 16px 10px}
 .ptab{height:28px;padding:0 10px;border-radius:9999px;background:var(--wash);color:var(--mist);font-size:12px;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
 .ptab[aria-current=page]{background:var(--paper);color:var(--void);font-weight:510}
@@ -111,6 +111,7 @@ main{padding:0 16px 96px;min-width:0}
   main{padding:0 32px 48px}
   .topbar-in{padding:0 32px}
   .tabs-wrap{margin:0 -32px;padding:0 32px}
+  .secrow{flex-wrap:wrap}  /* no scrollbar to find with a mouse; the phone swipes the row */
 }
 
 /* status */
@@ -928,7 +929,7 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .fld select option{background:var(--obsidian)}
 .fld input:focus,.fld select:focus,.fld textarea:focus{outline:none;border-color:var(--mist)}
 .kv{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:13px}
-.kv dt{color:var(--fog)} .kv dd{margin:0;color:var(--mist)}
+.kv dt{color:var(--fog)} .kv dd{margin:0;color:var(--mist);min-width:0;overflow-wrap:anywhere}
 .journal{display:grid;gap:6px;font-size:12px}
 .journal div{display:grid;grid-template-columns:80px 1fr;gap:10px}
 .journal .d{font-family:var(--mono);color:var(--ash)}
@@ -2748,7 +2749,7 @@ dialog.ask-p::backdrop{background:transparent}
     <header class="topbar"><div class="topbar-in">
       <svg class="brand-m" width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>
       <h1 id="title"></h1><span class="sub" id="subtitle"></span>
-      <div class="right"><button class="linkbtn how-restore" type="button" id="howRestoreBtn" hidden data-tip="Show the how-to-read help banner for this page.">How to read this page</button><a class="btn" id="officeBtn" aria-disabled="true" data-tip="Habblaud is not wired to the factory yet" tabindex="0" style="opacity:.45;cursor:not-allowed"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V4l6-2 6 2v10" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7h2M9 7h2M5 10h2M9 10h2" stroke="currentColor" stroke-width="1.3"/></svg>Office</a><button class="icon-btn" type="button" id="settingsBtn" aria-label="Settings" data-tip="Settings: team, policies, access, office and the Coverage table"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button><button class="btn" type="button" id="askBtn" aria-haspopup="dialog" data-tip="Ask an agent about this page. Keys: / or Ctrl/Cmd-K">Ask<kbd>/</kbd></button><button class="btn primary" type="button" id="qaBtn" popovertarget="qaMenu" aria-haspopup="menu" aria-expanded="false" data-tip="Add a feature, bug, roadmap idea or project, or put an agent to work. Key: N">+ New<kbd>N</kbd></button></div>
+      <div class="right"><button class="linkbtn how-restore" type="button" id="howRestoreBtn" hidden data-tip="Show the how-to-read help banner for this page.">How to read this page</button><a class="btn" id="officeBtn" aria-disabled="true" data-tip="Habblaud is not wired to the factory yet" tabindex="0" style="opacity:.45;cursor:not-allowed"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V4l6-2 6 2v10" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7h2M9 7h2M5 10h2M9 10h2" stroke="currentColor" stroke-width="1.3"/></svg>Office</a><button class="btn" type="button" id="askBtn" aria-haspopup="dialog" data-tip="Ask an agent about this page. Keys: / or Ctrl/Cmd-K">Ask<kbd>/</kbd></button><button class="btn primary" type="button" id="qaBtn" popovertarget="qaMenu" aria-haspopup="menu" aria-expanded="false" data-tip="Add a feature, bug, roadmap idea or project, or put an agent to work. Key: N">+ Idea<kbd>N</kbd></button></div>
     </div><nav class="ptabs" id="ptabs" aria-label="Products"></nav></header>
     <main id="main"></main>
   </div>
@@ -3362,7 +3363,7 @@ function sprintCard(item,prod){
 function viewSprint(prod){
   const items=sprintItems(prod),active=items.filter(x=>x.stage!=="Done"),doneWeek=items.filter(x=>x.stage==="Done");
   const lateCount=active.filter(x=>sprintDue(x.p,x.s,x.stage)[0]==="late").length;
-  const head=`<p class="sprint-lede"><b>Sprint:</b> ${num(items.length,"Build projects in the selected scope (in flight + closed this week).")} ${items.length===1?"feature":"features"}. ${num(active.length,"Build projects currently in flight.")} in flight, ${num(lateCount,"In-flight projects whose due date passed with units still open. A card's red \"Nd late\" pill is the forecast, a separate signal.")} past the due date, ${num(doneWeek.length,"Build projects closed in the last 7 days with every unit merged.")} shipped this week. Velocity and the forecast are in the burn-up on <a href="${hrefOf(prod,"projects","cards")}" style="text-decoration:underline;text-underline-offset:3px">Projects &gt; Cards</a>; waiting items are in the <a href="${hrefOf(prod,"inbox","waiting")}" style="text-decoration:underline;text-underline-offset:3px">Inbox</a>. ${measuredLbl("project plans, history, prototypes, and GitHub PRs")}</p>`;
+  const head=`<p class="sprint-lede"><b>Sprint:</b> ${num(items.length,"Build projects in the selected scope (in flight + closed this week).")} ${items.length===1?"feature":"features"}. ${num(active.length,"Build projects currently in flight.")} in flight, ${num(lateCount,"In-flight projects whose due date passed with units still open. A card's red \"Nd late\" pill is the forecast, a separate signal.")} past the due date, ${num(doneWeek.length,"Build projects closed in the last 7 days with every unit merged.")} shipped this week. Velocity and the forecast are in the burn-up on <a href="${hrefOf(prod,"projects","cards")}" style="text-decoration:underline;text-underline-offset:3px">Pipeline &gt; Projects</a>; waiting items are in the <a href="${hrefOf(prod,"inbox","waiting")}" style="text-decoration:underline;text-underline-offset:3px">Inbox</a>. ${measuredLbl("project plans, history, prototypes, and GitHub PRs")}</p>`;
   const parkedHtml=sprintParkedPanel(prod);
   if(!items.length){
     return head+`<div class="panel" style="margin-top:12px"><div class="empty" style="text-align:center;padding:32px 16px"><h3 style="margin:0 0 6px;font-size:15px;color:var(--paper)">No features in flight</h3><p class="fog" style="margin:0">Open build projects and projects finished this week show here.</p></div></div>`+parkedHtml;
@@ -3414,7 +3415,7 @@ function viewFit(prod){
       ?`<span class="badge" ${Tf(`You answered Inbox ${askedId}; the PM agent tells the features' agents.`)}>Answered: ${esc(FIT_ANS[p.answered]||p.answered)}</span>`
       :askedId
       ?`<a class="badge" href="${hrefOf(p.product,"inbox","waiting")}" data-sprint-inbox="${esc(askedId)}" data-sprint-prod="${esc(p.product)}" data-fit-asked="${esc(askedId)}" ${Tf(`Inbox Decision ${askedId} filed to reconcile these features. Opens it in the Inbox.`)}>Inbox ${esc(askedId)}</a><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`
-      :`<button class="btn primary" type="button" data-fit-ask="${esc(p.id)}" ${busy?"disabled":""} ${T("File one Decision in the Inbox asking which plan changes so they stop clashing.")}>Ask agent to reconcile</button><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`;
+      :`<button class="btn primary" type="button" data-fit-ask="${esc(p.id)}" ${busy?"disabled":""} ${T("File one Decision in Today asking which plan changes so they stop clashing.")}>Ask agent to reconcile</button><button class="btn" type="button" data-fit-dismiss="${esc(p.id)}" ${busy?"disabled":""} ${T("Dismiss this pair so the PM never flags it again.")}>Not a conflict</button>`;
     const whyHtml=p.source==="plan"
       ?`<div class="e why" ${Tf("Behaviour clash flagged by the PM agent from reading open plans.")}><span class="pm-tag">from plan reading</span>${esc(p.why)}</div>`
       :p.source==="both"
@@ -4309,7 +4310,7 @@ function viewTokens(prod,sec="by-day"){
       const capStr=hasCap?fmtCost(b.monthlyUsd):"No limit";
       const pctStr=pct!=null?`${Math.round(pct)}%`:"";
       const tagLabel=status==="cap"?"100% cap reached":status==="warn"?"80%+ warning":status==="ok"?"Within budget":"No limit";
-      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with Change on Usage > Spend.")
+      const tagTip=status==="cap"?(isAcct?"Monthly budget reached: quota routing skips this account until next month or until raised by the owner.":"Monthly budget reached: automated agent dispatch is blocked until raised with Change on Factory > Spend & quota > Spend.")
         :status==="warn"?"At or above 80% of monthly budget: warning issued."
         :status==="ok"?"Under 80% of monthly budget."
         :"No monthly budget set (no dispatch limit).";
@@ -5839,7 +5840,7 @@ function clSyncSideBadge() {
   const old = btn.querySelector("#sideUnreadCnt");
   const n = clUnreadRels().length;
   if (n > 0) {
-    const tip = `${n} unread release${n === 1 ? "" : "s"} in Ship > Changelog.`;
+    const tip = `${n} unread release${n === 1 ? "" : "s"} in Pipeline > Launch & grow > Changelog.`;
     if (old) {
       old.textContent = String(n);
       old.setAttribute("data-tip", tip);
@@ -6509,7 +6510,7 @@ function viewHomeWhatsNew() {
     return `<section class="wn-strip" aria-label="What's new"><div class="wn-head"><h2>What's new</h2><div class="right"><button type="button" class="btn sm" data-cl-retry>Retry</button></div></div><div style="padding:12px 14px;font-size:12.5px;color:var(--fog)">${esc(clError || clData.error)}</div></section>`;
   }
   if (!clData) {
-    return `<section class="wn-strip" aria-label="What's new"><div class="wn-head"><h2>What's new</h2><div class="right"><a class="btn sm" href="#${hrefOf(route.product, "ship", "changelog", "timeline")}">Open Changelog →</a></div></div><div style="padding:12px 14px;font-size:12.5px;color:var(--fog)">Loading latest releases…</div></section>`;
+    return `<section class="wn-strip" aria-label="What's new"><div class="wn-head"><h2>What's new</h2><div class="right"><a class="btn sm" href="${hrefOf(route.product, "ship", "changelog", "timeline")}">Open Changelog →</a></div></div><div style="padding:12px 14px;font-size:12.5px;color:var(--fog)">Loading latest releases…</div></section>`;
   }
   const releases = clData.releases || [];
   const prods = clData.products || [];
@@ -6582,7 +6583,7 @@ function viewHomeWhatsNew() {
       ${unreadCount ? `<span class="badge" style="color:var(--lime);background:rgba(228,242,34,.12)" ${Tf("Releases since your last visit.")}>${unreadCount} new since last visit</span>` : `<span class="badge">All caught up</span>`}
       <div class="right">
         ${unreadCount ? `<button type="button" class="btn sm" data-cl-seen>Mark seen</button>` : ""}
-        <a class="btn sm" href="#${hrefOf(route.product, "ship", "changelog", "timeline")}">Open Changelog →</a>
+        <a class="btn sm" href="${hrefOf(route.product, "ship", "changelog", "timeline")}">Open Changelog →</a>
       </div>
     </div>
     <div class="wn-grid">
@@ -6959,7 +6960,7 @@ function viewControl(){
       <div class="ctrl-banner-main">
         <span class="dot d-failed" style="margin-top:5px"></span>
         <div>
-          <div class="ctrl-banner-title">Could not load Agents &gt; Control</div>
+          <div class="ctrl-banner-title">Could not load Agents &gt; Live &gt; Control</div>
           <div class="ctrl-banner-sub" ${Tf("Error returned when loading control snapshot.")}>${esc(ctrlErr||"Control snapshot is unavailable.")}</div>
         </div>
       </div>
@@ -7046,7 +7047,7 @@ function viewControl(){
         </div>
       </div>
       <div class="ctrl-banner-acts">
-        <a class="btn sm" href="#/all/settings/policies/levels">Action levels</a>
+        <a class="btn sm" href="${hrefOf("all","settings","policies","levels")}">Action levels</a>
       </div>
     </div>`;
   }
@@ -7384,7 +7385,7 @@ function viewAutopilotTab(prod){
   </div>`;
   const empty=`<div class="box empty" style="text-align:center;padding:48px 16px">
       <h2 style="justify-content:center;margin-bottom:8px">No projects on autopilot${hidden?" here":""}</h2>
-      <p class="fog" style="font-size:13px">${hidden?`${hidden} project${hidden>1?"s are":" is"} on autopilot in other products. <a href="#/all/agents/autopilot">Show all</a>`:"Add a project to send scheduled progress nudges to its active T3 session."}</p>
+      <p class="fog" style="font-size:13px">${hidden?`${hidden} project${hidden>1?"s are":" is"} on autopilot in other products. <a href="${hrefOf("all","agents","autopilot")}">Show all</a>`:"Add a project to send scheduled progress nudges to its active T3 session."}</p>
       <button class="btn primary" type="button" style="margin-top:16px" data-ap-add>+ Add project</button>
     </div>`;
   const table=`<div class="box" style="padding:0;overflow:hidden"><table class="tbl wakeup"><thead><tr>
@@ -9152,7 +9153,7 @@ function viewReleaseComms(prod){
             <button class="rc-preview-link-btn" type="button" data-rc-goto-screen="changelog" data-rc-target-cl="${esc(targetClAt)}">📋 View in Changelog</button>
           </div>
           <div class="rc-approval-actions-bar">
-            <a href="#/all/home" class="rc-btn-primary" style="text-decoration:none">
+            <a href="${hrefOf("all","inbox","waiting")}" class="rc-btn-primary" style="text-decoration:none">
               <span>Open Inbox →</span>
             </a>
             <span class="rc-fog" style="font-size:12px">Inbox item ${esc(wj.ask_id || '')} &bull; Approvals (Send now / Edit first / Skip) are answered in your Factory Inbox.</span>
@@ -10966,7 +10967,7 @@ function viewPm(){
       <p class="fog" style="font-size:13px;margin:6px 0 0">It is set in one place, Settings &gt; Policies &gt; Action levels: a level per action, product and project overrides, the locked actions and the PM caps.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <a class="btn primary sm" href="${lvHref}">Open Action levels</a>
-        <a class="btn sm" href="${hrefOf(route.product,"agents","pm","run")}">Back to Runs and chat</a>
+        <a class="btn sm" href="${hrefOf(route.product,"agents","pm","run")}">Back to PM</a>
       </div></div>`;
   }
   const d=DATA.pm||{};
@@ -11343,28 +11344,62 @@ const ICON={
   close:'<path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>'
 };
 const ic=k=>`<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">${ICON[k]}</svg>`;
-/* ===== navigation: six groups + Settings behind the gear ===== */
+/* ===== navigation: Today, Pipeline, Agents, Factory and Settings ===== */
 const MK_TXT={planned:"Planned",prototype:"Prototype",build:"In build"};
 const MK_TIP={planned:"Planned: not built yet. The page shows what it will do and links to its project.",prototype:"Prototype: a prototype exists and waits for your OK or is being built from it.",build:"In build: being built right now from a validated prototype."};
 const mkBadge=(k,inBtn=false)=>k?`<span class="mk mk-${k}"${inBtn?"":" "+Tf(MK_TIP[k])}>${MK_TXT[k]}</span>`:"";
+/* A tab is [id, label, view, mark], or [id, label, pills] when it holds several screens; a pill is [id, label, view, mark].
+   The view is the screen's name from the seven-group layout. It is still what picks the content (navView, navSyncState,
+   HOW_TO_READ, the stubs), so moving a screen means moving its line here and nothing else. */
 const GROUPS={
- inbox:{label:"Inbox",icon:"inbox",global:true,tabs:[["waiting","Waiting"],["history","History"]]},
- projects:{label:"Projects",icon:"projects",prod:true,tabs:[["cards","Cards"],["flow","Flow"],["board","Board",0,[["lanes","Lanes"],["drafts","PM drafts"],["signals","Signals"]]],["lifecycle","Lifecycle",0,[["stages","Stages"],["sweep","Sweep"],["flow","Features"]]],["prototypes","Prototypes"],["sprint","Sprint",0,[["board","Sprint board"],["priority","Priority"],["fit","Fit check"],["effort","Effort dial","prototype"]]],["suggestions","Suggestions","build"]]},
- ship:{label:"Ship",icon:"ship",prod:true,tabs:[["changelog","Changelog",0,[["timeline","Timeline"],["coming","Coming next"]]],["intake","Intake",0,[["queue","Queue"],["rules","Rules and sweeps"]]],["prs","PRs",0,[["pipeline","Pipeline"],["list","Open PRs"]]],["release","Release",0,[["products","Per product"],["unreleased","Unreleased"]]],["comms","Comms",0,[["timeline","Timeline"],["changelog","Changelog"],["email","Email"],["video","Video"],["approval","Approval"],["rules","Rules"]]],["day","Day 7/30"]]},
- agents:{label:"Agents",icon:"agents",global:true,tabs:[["control","Control"],["sessions","Sessions"],["roles","Roles",0,[["chart","Org chart"],["timeline","Timeline 24 h"]]],["skills","Skills"],["autopilot","Autopilot"],["supervisor","Supervisor"],["pm","PM",0,[["run","Runs and chat"],["rules","Rules"]]],["growth","Growth",0,[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]]],["support","Support outputs",0,[["content","Content ideas"],["faq","Sales FAQ"],["battle","Battle cards"],["help","Help gaps"]]]]},
- usage:{label:"Usage",icon:"usage",global:true,tabs:[["tokens","Tokens",0,[["by-day","By day"],["by-agent","By agent"],["by-pr","By PR & issue"],["sources","Sources"]]],["quota","Quota",0,[["accounts","Accounts"],["dispatcher","Dispatcher read"]]],["spend","Spend"],["cost","Cost per PR"],["metrics","Metrics","prototype"]]},
- health:{label:"Health",icon:"health",global:true,tabs:[["jobs","Jobs"],["uptime","Uptime"],["infra","Infra","prototype"],["incidents","Incidents","planned"]]},
- settings:{label:"Settings",icon:"sliders",global:true,hidden:true,tabs:[["general","General",0,[["access","Access and refresh","planned"],["office","Office"],["oss","Open source","planned"]]],["team","Team",0,[["people","By person"],["matrix","Matrix"]]],["policies","Policies",0,[["levels","Action levels"],["review","Review routing"]]],["coverage","Coverage"]]}
+ today:{label:"Today",icon:"inbox",tabs:[["waiting","Waiting on me","inbox/waiting"],["decisions","Decisions","inbox/history"]]},
+ pipeline:{label:"Pipeline",icon:"projects",tabs:[
+  ["flow","Flow",[["items","Items","projects/flow"],["drafts","PM drafts","projects/board/drafts"],["signals","Signals","projects/board/signals"],["stages","Stages","projects/lifecycle/stages"],["features","Features","projects/lifecycle/flow"],["prototypes","Prototypes","projects/prototypes"],["sprint","Sprint board","projects/sprint/board"],["suggestions","Suggestions","projects/suggestions","build"],["intake","Intake queue","ship/intake/queue"],["prs","PR pipeline","ship/prs/pipeline"],["open-prs","Open PRs","ship/prs/list"],["unreleased","Unreleased","ship/release/unreleased"],["sweep","Sweep","projects/lifecycle/sweep"],["fit","Fit check","projects/sprint/fit"]]],
+  ["projects","Projects",[["cards","Burn-up","projects/cards"],["roadmap","Roadmap","projects/board/lanes"],["priority","Priority","projects/sprint/priority"]]],
+  ["launch","Launch & grow",[["changelog","Changelog","ship/changelog/timeline"],["coming","Coming next","ship/changelog/coming"],["releases","Release plans","ship/release/products"],["comms","Comms","ship/comms/timeline"],["notes","Comms changelog","ship/comms/changelog"],["email","Email","ship/comms/email"],["video","Video","ship/comms/video"],["approval","Approval","ship/comms/approval"],["day","Day 7/30","ship/day"],["experiments","Experiments","agents/growth/exps"]]]]},
+ agents:{label:"Agents",icon:"agents",tabs:[
+  ["live","Live",[["control","Control","agents/control"],["sessions","Sessions","agents/sessions"]]],
+  ["team","Team",[["chart","Org chart","agents/roles/chart"],["timeline","Timeline 24 h","agents/roles/timeline"],["supervisor","Supervisor","agents/supervisor"],["pm","PM","agents/pm/run"],["growth","Growth today","agents/growth/today"],["growth-runs","Growth runs","agents/growth/runs"],["content","Content ideas","agents/support/content"],["faq","Sales FAQ","agents/support/faq"],["battle","Battle cards","agents/support/battle"],["help","Help gaps","agents/support/help"]]],
+  ["autopilot","Autopilot","agents/autopilot"]]},
+ factory:{label:"Factory",icon:"health",tabs:[
+  ["metrics","Metrics","usage/metrics","prototype"],
+  ["spend","Spend & quota",[["by-day","By day","usage/tokens/by-day"],["by-agent","By agent","usage/tokens/by-agent"],["by-pr","By PR & issue","usage/tokens/by-pr"],["sources","Token sources","usage/tokens/sources"],["quota","Quota","usage/quota/accounts"],["dispatcher","Dispatcher read","usage/quota/dispatcher"],["spend","Spend","usage/spend"],["cost","Cost per PR","usage/cost"]]],
+  ["health","Health",[["jobs","Jobs","health/jobs"],["uptime","Uptime","health/uptime"],["infra","Infra","health/infra","prototype"],["incidents","Incidents","health/incidents","planned"]]]]},
+ settings:{label:"Settings",icon:"sliders",tabs:[
+  ["policies","Policies",[["levels","Action levels","settings/policies/levels"],["review","Review routing","settings/policies/review"],["intake","Intake rules","ship/intake/rules"],["comms","Comms rules","ship/comms/rules"],["pm","PM rules","agents/pm/rules"],["growth","Growth steering","agents/growth/steer"]]],
+  ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["access","Access and refresh","settings/general/access","planned"]]],
+  ["sources","Products & sources","agents/growth/src"],
+  ["skills","Skills","agents/skills"],
+  ["coverage","Where did it go?","settings/coverage"]]}
 };
-const navGroups=()=>Object.keys(GROUPS).filter(k=>!GROUPS[k].hidden);
-const tabDef=(g,t)=>GROUPS[g].tabs.find(x=>x[0]===t);
-const secsOf=(g,t)=>(tabDef(g,t)||[])[3]||null;
-const subDef=(g,t,s)=>{const ss=secsOf(g,t);return ss?ss.find(x=>x[0]===s):null};
-const navLabel=(g,t,s)=>GROUPS[g].label+" > "+tabDef(g,t)[1]+(s&&subDef(g,t,s)?" > "+subDef(g,t,s)[1]:"");
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
+const tabDef=(g,t)=>GROUPS[g].tabs.find(x=>x[0]===t);
+const pillsOf=t=>Array.isArray(t[2])?t[2]:[[null,t[1],t[2],t[3]]];
+/* the one map from an old route (the view) to its place now */
+const ROUTES={};
+for(const [g,G] of Object.entries(GROUPS))for(const t of G.tabs)for(const [s,label,view,mark] of pillsOf(t))
+  ROUTES[view]={g,t:t[0],s,name:G.label+" > "+t[1]+(s?" > "+label:""),label:s?label:"",mark:mark||""};
+/* every other old path -> the view it opens now: bare section names, a group or tab named without its section,
+   and the three screens that are gone (Office is the header button, the two stubs had nothing to show) */
+const OLD_VIEWS={home:"inbox/waiting",roadmap:"projects/board/lanes",pm:"agents/pm/run",growth:"agents/growth/today",
+ "support-outputs":"agents/support/content",agents:"agents/sessions",org:"agents/roles/chart",skills:"agents/skills",
+ prototypes:"projects/prototypes",automation:"ship/release/products",tokens:"usage/tokens/by-day",quota:"usage/quota/accounts",
+ log:"inbox/history",inbox:"inbox/waiting",projects:"projects/cards",ship:"ship/changelog/timeline",usage:"usage/tokens/by-day",
+ health:"health/jobs","projects/board":"projects/board/lanes","projects/lifecycle":"projects/lifecycle/stages",
+ "projects/sprint":"projects/sprint/board","projects/sprint/effort":"projects/sprint/board","ship/changelog":"ship/changelog/timeline",
+ "ship/intake":"ship/intake/queue","ship/prs":"ship/prs/pipeline","ship/release":"ship/release/products","ship/comms":"ship/comms/timeline",
+ "agents/roles":"agents/roles/chart","agents/pm":"agents/pm/run","agents/growth":"agents/growth/today",
+ "agents/support":"agents/support/content","usage/tokens":"usage/tokens/by-day","usage/quota":"usage/quota/accounts",
+ "settings/general":"settings/general/access","settings/general/office":"settings/coverage",
+ "settings/general/oss":"settings/coverage","settings/team":"settings/team/people"};
+const viewOf=path=>own(ROUTES,path)?path:own(OLD_VIEWS,path)?OLD_VIEWS[path]:"";
+const routeOfView=(...v)=>ROUTES[viewOf(v.filter(Boolean).join("/"))];
+const navLabel=(...v)=>routeOfView(...v).name;
 const prodOK=p=>p==="all"||Object.prototype.hasOwnProperty.call(DATA.products,p);
-const hrefOf=(p,g,t,s)=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
-const cardHref=(p,id)=>`#/${prodOK(p)?p:"all"}/projects/cards/${id}`;
+/* a place in the menu, and the link to a screen named by its view: call sites say what they open, not where it sits */
+const navHref=(p,g,t,s=pillsOf(tabDef(g,t))[0][0])=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
+const hrefOf=(p,...v)=>{const at=routeOfView(...v);return navHref(p,at.g,at.t,at.s)};
+const cardHref=(p,id)=>`${hrefOf(p,"projects","cards")}/${id}`;
 const sprintHref=(p,id)=>`${hrefOf(p,"projects","sprint","board")}/${id}`;
 /* every internal state a sub-path drives; called only when the route changed */
 function navSyncState(r){
@@ -11387,13 +11422,7 @@ function navSyncState(r){
   if(navView(r)!=="pm"||pmTab!=="brief")pmTalkBig=false;
   return r;
 }
-/* the mark of the tab, or of the sub-tab inside it; "" = built */
-function navMark(r){
-  const td=tabDef(r.group,r.tab);if(!td)return "planned";
-  const sd=r.sec?subDef(r.group,r.tab,r.sec):null;
-  return sd?(sd[2]||""):(td[2]||"");
-}
-/* map a new route to the old internal view key; "" = no old view (marked or new page) */
+/* the renderer of a view; "" = none (marked or new page) */
 function navView(r){
   switch(r.group+"/"+r.tab){
     case "inbox/waiting":return "waiting";
@@ -11418,53 +11447,52 @@ function navView(r){
     case "usage/quota":return "quota";
     case "health/jobs":return "jobs";
     case "health/uptime":return "uptime";
-    case "settings/general":return "settings";
     case "settings/team":return "team";
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
     case "settings/coverage":return "coverage";
     default:return "";
   }
 }
-/* old hash -> new path, so bookmarks keep working */
-const OLD_VIEWS={home:["inbox","waiting"],roadmap:["projects","board","lanes"],pm:["agents","pm","run"],
- growth:["agents","growth","today"],"support-outputs":["agents","support","content"],agents:["agents","sessions"],
- org:["agents","roles","chart"],skills:["agents","skills"],prototypes:["projects","prototypes"],
- automation:["ship","release","products"],tokens:["usage","tokens","by-day"],quota:["usage","quota","accounts"],
- log:["inbox","history"]};
+/* nav = where the screen sits in the menu (what the URL says); group/tab/sec = the view that renders there */
 function parse(){
   const h=location.hash.replace(/^#\/?/,"").split("/").filter(x=>x!=="");
-  const firstProd=Object.keys(DATA.products)[0]||"all";
+  const home=p=>({redirect:hrefOf(p,"inbox","waiting")});
+  const at=(product,view,id)=>{
+    const a=ROUTES[view],[group,tab,sec=null]=view.split("/");
+    const r={product,nav:[a.g,a.t,a.s],group,tab,sec,id,marked:Boolean(a.mark)};
+    r.view=r.marked?"":navView(r);
+    return r;
+  };
+  // a project id opens its drawer over the cards, or over the sprint board when it is a card or parked project there
+  const drawerId=(view,prod,id)=>!id?null
+    :view==="projects/cards"?(proj(id)?id:null)
+    :view==="projects/sprint/board"?([...sprintProjects(prod),...sprintParked(prod)].some(p=>p.id===id)?id:null):null;
   if(h[0]==="p"){
     const p=h[1]&&proj(h[1]);
-    return p?{redirect:cardHref(p.product,h[1])}:{redirect:hrefOf("all","inbox","waiting")};
+    return p?{redirect:cardHref(p.product,h[1])}:home("all");
   }
-  if(!h.length)return Object.assign({product:firstProd,group:"inbox",tab:"waiting",sec:null,id:null},{view:"waiting",marked:false});
-  if(h.length===1){ // bare product, or a bare old view name
-    if(own(OLD_VIEWS,h[0]))return {redirect:hrefOf("all",...OLD_VIEWS[h[0]])};
-    if(prodOK(h[0]))return {redirect:hrefOf(h[0],"projects","cards")};
-    return {redirect:hrefOf("all","inbox","waiting")};
-  }
+  if(!h.length)return at(Object.keys(DATA.products)[0]||"all","inbox/waiting",null);
+  if(h.length===1&&prodOK(h[0]))return {redirect:hrefOf(h[0],"projects","cards")};
   const prod=prodOK(h[0])?h[0]:"all";
-  if(h.length===2&&own(OLD_VIEWS,h[1]))return {redirect:hrefOf(prod,...OLD_VIEWS[h[1]])};
-  const G=own(GROUPS,h[1])?GROUPS[h[1]]:null;
-  if(!G)return {redirect:hrefOf(prod,"inbox","waiting")};
-  const td=G.tabs.find(x=>x[0]===h[2])||G.tabs[0];
-  let sec=h[3]||null,id=null;
-  const ss=td[3];
-  if(ss){
-    if(sec&&ss.some(x=>x[0]===sec)){if(h[1]==="projects"&&td[0]==="sprint"&&sec==="board"&&h[4]&&(sprintProjects(prod).some(p=>p.id===h[4])||sprintParked(prod).some(p=>p.id===h[4])))id=h[4];} // only a card or parked project on this board // a project id opens its drawer over the sprint board
-    else sec=ss[0][0];
-  }else if(h[1]==="projects"&&td[0]==="cards"&&sec){
-    if(proj(sec))id=sec; // a project id opens its drawer from the cards
-    sec=null;
-  }else sec=null;
-  const r={product:prod,group:h[1],tab:td[0],sec,id};
-  r.marked=Boolean(navMark(r));
-  r.view=r.marked?"":navView(r);
-  return r;
+  const [g,t,s,x]=h.length===1?h:h.slice(1); // one segment: a bare old section name
+  const G=own(GROUPS,g)?GROUPS[g]:null,td=G&&t?tabDef(g,t):null;
+  if(td){
+    const pill=pillsOf(td).find(y=>y[0]===s)||pillsOf(td)[0];
+    return at(prod,pill[2],drawerId(pill[2],prod,x));
+  }
+  // an old link: the longest part of the path the map knows, so bookmarks keep working
+  const old=[g,t,s,x].filter(Boolean);
+  for(let n=Math.min(old.length,3);n>0;n--){
+    const view=viewOf(old.slice(0,n).join("/"));
+    if(!view)continue;
+    const id=drawerId(view,prod,old[n]);
+    return {redirect:hrefOf(prod,view)+(id?"/"+id:"")};
+  }
+  return G?{redirect:navHref(prod,g,G.tabs[0][0])}:home(prod);
 }
 function routeKey(r){return [r.product,r.group,r.tab,r.sec,r.id].join("|")}
-/* tabs whose view lists every product: the product switcher is hidden there */
+/* views that can be read one product at a time get the product switcher, except those that always list every product */
+const PRODUCT_VIEWS=new Set(["projects","ship"]);
 const ALL_PRODUCT_VIEWS=new Set(["ship/changelog","projects/board/drafts","projects/board/signals","projects/lifecycle","projects/sprint/priority","ship/release","ship/day"]);
 /* nav clicks drop the open answer: ask first, like opening another item does */
 const navOk=()=>!dirty||confirm("Discard your unsaved answer?");
@@ -11775,7 +11803,7 @@ function tmVisit(){
   return at;
 }
 /* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
-const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in the Inbox."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in Today."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
 const TM_DIGEST_AT=["08:00","09:00","17:00"];
 function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
 function tmNotifyHtml(m){
@@ -11983,21 +12011,17 @@ $("#teamDrawer")?.addEventListener?.("close",()=>{ // a save redrew the card tha
 /* --- End Team --- */
 /* marked tabs: title, mark badge, one sentence of what the page will do */
 const STUB_WHAT={
- "projects/sprint/effort":"Dials agent effort per feature, from the per-project split the dispatcher already reads.",
  "projects/suggestions":"What users asked for in the public office, with votes; agents take items from here.",
  "usage/metrics":"Factory metrics over time: time to green, merge rate, cost per merged pull request, interventions.",
  "health/incidents":"When something broke: what happened, what fixed it, and what stops it next time.",
  "health/infra":"The servers this factory runs on, run by an agent: services, TLS, backups, worktrees.",
- "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access.",
- "settings/general/oss":"The open-source side of this dashboard: the public repo and how changes reach it."};
+ "settings/general/access":"Who may open this dashboard, how sessions refresh and how to revoke access."};
 const STUB_INFO={
- "projects/sprint/effort":{terms:["effort dial","sprint board","sprint"],protoTerms:["effort dial"],why:"Adjust agents per project against your daily review capacity."},
  "projects/suggestions":{terms:["suggestions","feature suggestions"],protoTerms:["suggestions","feature suggestions"],why:"Turn visitor requests from the public office into triaged roadmap rows."},
  "usage/metrics":{terms:["metrics","factory metrics"],protoTerms:["factory metrics","metrics"],why:"Know whether the factory is getting faster or just busier."},
  "health/infra":{terms:["infra"],protoTerms:["infra"],why:"Automate routine server checks, restarts, and disk or TLS alerts."},
  "health/incidents":{terms:["incidents","uptime","infra"],protoTerms:["incidents"],why:"Learn from every outage and track rollback drills per product."},
  "settings/general/access":{terms:["access and refresh"],protoTerms:["access"],why:"Move dashboard access from a query key to headers or cookies."},
- "settings/general/oss":{terms:["open source","oss"],protoTerms:["open source"],why:"Package a synthetic-data quickstart and secret-free setup export."}
 };
 function stubMatchText(hay,term){
   const escRe=s=>s.replace(/[.*+?^${}()|[\]\\]/g,"\\$&");
@@ -12030,16 +12054,16 @@ function stubProto(key,baseKey,matchedProj){
   return null;
 }
 function viewPlaceholder(r){
-  const td=tabDef(r.group,r.tab),sd=r.sec?subDef(r.group,r.tab,r.sec):null;
+  const spot=routeOfView(r.group,r.tab,r.sec);
   const baseKey=r.group+"/"+r.tab,key=baseKey+(r.sec?"/"+r.sec:"");
   const what=STUB_WHAT[key]||STUB_WHAT[baseKey]||"Not built yet.";
-  const mark=navMark(r),info=STUB_INFO[key]||STUB_INFO[baseKey]||{};
+  const mark=spot.mark,info=STUB_INFO[key]||STUB_INFO[baseKey]||{};
   const mp=stubProject(key,baseKey),mpr=stubProto(key,baseKey,mp);
   const pHref=mp?cardHref(mp.product,mp.id):"";
   const latestV=mpr?protoLatest(mpr):null;
   const protoUrl=mpr&&latestV&&latestV.v!=null?`${latestV.file||("protos/"+mpr.id+"/v"+latestV.v+".html")}${latestV.token?"?t="+encodeURIComponent(latestV.token):""}`:"";
   const whyMark=`${MK_TXT[mark]||"Planned"}: ${info.why||what}`;
-  return `<div class="panel stub-card" style="padding:14px"><h2>${esc(td[1])}${sd?` <span class="fog" style="font-weight:400">· ${esc(sd[1])}</span>`:""} ${mkBadge(mark)}</h2>
+  return `<div class="panel stub-card" style="padding:14px"><h2>${esc(tabDef(spot.g,spot.t)[1])}${spot.label?` <span class="fog" style="font-weight:400">· ${esc(spot.label)}</span>`:""} ${mkBadge(mark)}</h2>
    <p class="stub-what">${esc(what)}</p>
    <dl class="kv" style="margin:12px 0">
      <dt>Project</dt><dd>${mp?`<a href="${esc(pHref)}" style="text-decoration:underline;text-underline-offset:3px">Project: ${esc(mp.name)}</a>`:`<span class="fog">Not linked to a project yet</span>`}</dd>
@@ -12049,12 +12073,20 @@ function viewPlaceholder(r){
    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
      ${mp?`<a class="btn sm" href="${esc(pHref)}">Open project</a>`:""}
      ${protoUrl?`<a class="btn sm" href="${esc(protoUrl)}" target="_blank" rel="noopener">See the prototype</a>`:""}
-     <a class="btn sm" href="#/${esc(r.product)}/settings/coverage">See it on Coverage</a>
+     <a class="btn sm" href="${esc(hrefOf(r.product,"settings","coverage"))}">Open Where did it go?</a>
    </div>
    <p class="cov-note">No numbers on this page until they are real.</p></div>`;
 }
-/* the old section names, mapped by hand to their new place */
+/* the old section names, mapped by hand to the view that holds them now ("" = not a screen any more) */
 const OLD_WAY=[
+ ["Inbox","Waiting and History, now under Today","inbox/waiting"],
+ ["Projects > Cards, Board, Sprint","Burn-up, Roadmap and Priority","projects/cards"],
+ ["Projects > Flow, Lifecycle, Prototypes","One screen per stage of an item","projects/flow"],
+ ["Ship > Intake, PRs","Queue, pipeline and open PRs","ship/intake/queue"],
+ ["Ship > Changelog, Release, Comms","What shipped and what follows","ship/changelog/timeline"],
+ ["Usage","Tokens, quota, spend and cost per PR","usage/tokens/by-day"],
+ ["Health","Jobs and uptime, now under Factory","health/jobs"],
+ ["Settings > Team","People and their roles","settings/team/people"],
  ["Home","Project cards and the waiting list","projects/cards"],
  ["Home inbox","Everything waiting on you","inbox/waiting"],
  ["Roadmap","Now / Next / Later / Done lanes","projects/board/lanes"],
@@ -12084,21 +12116,18 @@ const OLD_WAY=[
  ["Tokens","Token telemetry","usage/tokens/by-day"],
  ["Quota","The quota board","usage/quota/accounts"],
  ["Decision log","Everything you answered","inbox/history"],
- ["Office","The public office","settings/general/office"]];
+ ["Office","The public office: the Office button at the top of every page",""]];
 function viewCoverage(){
   let rows="";
-  for(const g of Object.keys(GROUPS)){
-    rows+=`<tr><td colspan="3" style="color:var(--paper);font-weight:510">${GROUPS[g].label}</td></tr>`;
-    for(const t of GROUPS[g].tabs){
-      const ss=t[3]||[];
-      rows+=`<tr><td class="mono fog">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}</td><td class="cov-page">${t[1]}</td><td>${mkBadge(t[2]||"")||(ss.length?"":"built")}</td></tr>`;
-      for(const s of ss)rows+=`<tr><td class="mono fog" style="padding-left:24px">#/${GROUPS[g].prod?"&lt;product&gt;":"all"}/${g}/${t[0]}/${s[0]}</td><td class="cov-page" style="padding-left:24px">${s[1]}</td><td>${mkBadge(s[2]||"")||"built"}</td></tr>`;
+  const path=(view,g,t,s)=>`#/${PRODUCT_VIEWS.has(view.split("/")[0])?"&lt;product&gt;":"all"}/${g}/${t}${s?"/"+s:""}`;
+  for(const [g,G] of Object.entries(GROUPS)){
+    rows+=`<tr><td colspan="3" style="color:var(--paper);font-weight:510">${G.label}</td></tr>`;
+    for(const t of G.tabs){
+      if(Array.isArray(t[2]))rows+=`<tr><td class="mono fog">#/…/${g}/${t[0]}</td><td class="cov-page">${esc(t[1])}</td><td></td></tr>`;
+      for(const [s,label,view,mark] of pillsOf(t))rows+=`<tr><td class="mono fog"${s?' style="padding-left:24px"':""}>${path(view,g,t[0],s)}</td><td class="cov-page"${s?' style="padding-left:24px"':""}>${esc(label)}</td><td>${mkBadge(mark||"")||"built"}</td></tr>`;
     }
   }
-  const old=OLD_WAY.map(([n,w,path])=>{
-    const [g,t,s]=path.split("/");
-    return `<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td><a class="cov-page" href="${hrefOf(route.product,g,t,s)}" style="text-decoration:underline;text-underline-offset:3px">${navLabel(g,t,s)}</a></td></tr>`;
-  }).join("");
+  const old=OLD_WAY.map(([n,w,view])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">Office button</span>`}</td></tr>`).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
    <div style="padding:0 14px 10px;overflow:auto"><table class="tbl"><thead><tr><th>Route</th><th>Page</th><th>Mark</th></tr></thead><tbody>${rows}</tbody></table></div></div>
@@ -12249,15 +12278,6 @@ document.addEventListener("input",e=>{
   const w=e.target.closest("[data-rr-why]");
   if(w)(RR.draft[w.dataset.rrWhy]=RR.draft[w.dataset.rrWhy]||{}).why=w.value;
 });
-function viewSettingsGeneral(r){
-  if(r.sec==="office"){
-    const on=DATA.officeInstalled;
-    return `<div class="box" style="margin-top:16px"><h2>Office</h2>
-     <p class="fog" style="font-size:13px">The public office, served from this factory.</p>
-     ${on?`<p style="margin-top:10px"><a class="btn" href="office${location.search||""}">Open the office</a></p>`:`<p class="fog" style="font-size:13px;margin-top:10px">The office is not wired to this factory yet, so there is nothing to open.</p>`}</div>`;
-  }
-  return viewPlaceholder(r);
-}
 /* Health > Jobs: the scheduled jobs and their heartbeats (shared with the supervisor view) */
 function svJobsTables(sv){
   const sn=sv.snapshot;
@@ -12297,7 +12317,7 @@ function viewJobs(){
   if(svLoading)return digestRow+svSkeleton();
   const sv=DATA.supervisor||{};
   if(sv.error)return digestRow+`<div class="banner stop" role="status" style="margin:16px 0"><div style="display:flex;align-items:center;gap:8px;font-weight:510;color:var(--paper);margin-bottom:4px"><i class="dot d-failed"></i>Could not read the supervisor</div><p class="fog" style="font-size:13px;margin:0">Fix or restore <span class="mono">supervisor.json</span> in the factory home. <span class="mono">${esc(sv.error)}</span></p></div>`;
-  if(!sv.lastRun)return digestRow+`<div class="banner warn" role="status" style="margin:16px 0">The supervisor has not run yet, so no job heartbeat is recorded. Install the cron line from <span class="mono">deploy/crontab.txt</span>, then check <a href="#/${route.product}/agents/supervisor" style="text-decoration:underline;text-underline-offset:3px">Agents > Supervisor</a>.</div>`;
+  if(!sv.lastRun)return digestRow+`<div class="banner warn" role="status" style="margin:16px 0">The supervisor has not run yet, so no job heartbeat is recorded. Install the cron line from <span class="mono">deploy/crontab.txt</span>, then check <a href="${hrefOf(route.product,"agents","supervisor")}" style="text-decoration:underline;text-underline-offset:3px">Agents > Team > Supervisor</a>.</div>`;
   const body=svJobsTables(sv);
   return digestRow+(body||`<div class="box" style="margin-top:16px"><p class="fog" style="font-size:13px;margin:0">No job snapshot yet: it appears after the next supervisor run.</p></div>`);
 }
@@ -12362,7 +12382,7 @@ factory config set uptime.status_page &lt;slug&gt;</pre></div>`;
     const stBadge=`<span class="badge" style="${evCss}" ${Tf(evTip0+(a.msg?" "+a.msg:""))}>${ev}</span>`;
     const when=a.at?`<span class="mono fog" ${Tf("UTC timestamp when the alert webhook arrived.")}>${esc(svWhen(a.at))} (${ago(a.at)} ago)</span>`:"—";
     const mName=`<span ${T("Monitor name from Uptime Kuma webhook.")}>${esc(a.name||(a.monitor!=null?"#"+a.monitor:a.status==null&&a.msg?String(a.msg).slice(0,60):"—"))}</span>`;
-    const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="#/all/inbox/waiting" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Inbox > Waiting.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="#/all/inbox/history" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Inbox > History.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
+    const itemCell=a.item?(openIds.has(a.item)?`<a class="mono" href="${hrefOf("all","inbox","waiting")}" data-sprint-inbox="${esc(a.item)}" data-sprint-prod="all" style="text-decoration:underline;text-underline-offset:3px" ${T("Open this item in Today > Waiting on me.")}>${esc(a.item)}</a>`:`<a class="mono fog" href="${hrefOf("all","inbox","history")}" style="text-decoration:underline;text-underline-offset:3px" ${T("View resolved item in Today > Decisions.")}>${esc(a.item)}</a>`):`<span class="fog">—</span>`;
     return `<tr><td>${when}</td><td>${mName}</td><td>${stBadge}</td><td>${itemCell}</td></tr>`;
   }).join("")}</tbody></table></div>`:`<div class="box"><p class="fog" style="font-size:13px;margin:0">No alerts yet.</p></div>`;
   return top+`<h2>Inbox alerts ${measuredLbl("uptime.jsonl webhook log")}</h2><p class="fog" style="font-size:13px;margin:4px 0 10px" ${Tf("Threshold from config uptime.dispatch_after (default 10 min).")}>An agent is dispatched when a down item stays unanswered for ${esc(dispMin)} min</p>`+alertsBody;
@@ -12414,7 +12434,7 @@ const HOW_TO_READ={
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
  "agents/supervisor":"Supervisor heartbeat, findings raised when plans disagree with facts, job health, and host disk and memory usage. Live mode sends nudges and relaunches; Dry run only records what it would do.",
  "agents/pm/run":"Chat directly with the PM agent and review today's morning memo: gates needing you, undoable actions taken alone, items held back by the daily cap, and product stage counts.",
- "agents/pm/rules":"What the PM agent may do alone is set on Settings > Policies > Action levels; this tab links there.",
+ "agents/pm/rules":"What the PM agent may do alone is set on Settings > Policies > Action levels; this page links there.",
  "agents/growth/today":"The growth agent's morning memo: decisions waiting on you, source warnings, and any reversible test it started within limits.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
  "agents/growth/steer":"Weights for the growth scoring formula (impact^a × confidence^b / effort^c), the 1.5× focus product, standing exclusion rules, and money tags that always require your approval.",
@@ -12431,9 +12451,8 @@ const HOW_TO_READ={
  "usage/cost":"Merged PRs and closed issues joined with linked T3 builder and reviewer sessions. Click any row to inspect session telemetry and model pricing. PRs without a linked T3 session show cost unknown.",
  "health/jobs":"Scheduled cron jobs, their max age or expected window, last run time, and support digest daily spend vs cap. Amber means late and red means failing.",
  "health/uptime":"Uptime monitors per product from Uptime Kuma, plus recent down and recovery alerts filed to the Inbox. Green is up, red is down, amber is pending, and grey is maintenance.",
- "settings/general/office":"Link to the pixel-art office view served from this factory, when installed.",
  "settings/policies/review":"Each risk tier lists the review lenses that run, the model for each and the most rounds. A PR takes the tier of its triage risk: no triage means High, and a money path always means Money, which stays locked. Each change saves at once. Override sends one PR to another tier with a reason; Reset drops it.",
- "settings/coverage":"Complete route map showing every group, tab, and sub-tab with its build mark, followed by where every legacy section moved."
+ "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
 let howOffCache=null;
@@ -12497,30 +12516,34 @@ function render(){
   pmTalkKeep();
   route=parse();
   if(route.redirect){try{location.replace(route.redirect)}catch(_){/* a redirect replaces the hash; hashchange re-renders */}return}
-  if(!route.id){const canon=hrefOf(route.product,route.group,route.tab,route.sec);if(location.hash!==canon){try{history.replaceState(null,"",canon)}catch(_){}}}
+  const [ng,nt,ns]=route.nav;
+  if(!route.id){const canon=navHref(route.product,ng,nt,ns);if(location.hash!==canon){try{history.replaceState(null,"",canon)}catch(_){}}}
   if(routeKey(route)!==lastRouteKey){navSyncState(route);lastRouteKey=routeKey(route)}
   if(route.view!=="org"&&ogSel!==null){ // leaving the view with its drawer open: close it
     ogSel=null;$("#ogDrawer").classList.remove("on");$("#ogVeil").classList.remove("on");
   }
-  const G=GROUPS[route.group],keys=[...Object.keys(DATA.products),"all"];
+  const G=GROUPS[ng],keys=[...Object.keys(DATA.products),"all"];
   const cur=k=>route.product===k?'aria-current="page"':"",waitAll=waitingOnYou("all"),clUnread=clUnreadRels().length;
   const badge=waitAll?`<span class="cnt" ${T(waitAll+" item"+(waitAll===1?"":"s")+" waiting on you across all products.")}>${waitAll}</span>`:"";
-  const shipBadge=clUnread?`<span class="cnt lime" id="sideUnreadCnt" ${T(clUnread+" unread release"+(clUnread===1?"":"s")+" in Ship > Changelog.")}>${clUnread}</span>`:"";
-  const gtip={inbox:"Everything that waits on you, in one list.",projects:"Projects, board lanes, lifecycle, prototypes, sprint.",ship:"Intake, PRs, release, comms and day 7/30 checks.",agents:"Sessions, roles, skills and the agent lanes.",usage:"Tokens, quota, spend, cost per PR and metrics.",health:"Jobs, uptime, servers and incidents.",settings:"Team, policies, access, office and the Coverage table."};
+  const shipBadge=clUnread?`<span class="cnt lime" id="sideUnreadCnt" ${T(clUnread+" unread release"+(clUnread===1?"":"s")+" in Pipeline > Launch & grow > Changelog.")}>${clUnread}</span>`:"";
+  const gtip={today:"What waits on you, and what you already decided.",pipeline:"Every item from idea to release, the projects, and what happens after.",agents:"Live runs, the team of roles and autopilot.",factory:"The factory itself: metrics, spend, quota and health.",settings:"Policies, people, sources, skills and where each old screen went."};
+  const navCnt=k=>k==="today"?badge:k==="pipeline"?shipBadge:"";
+  const sideBtn=k=>`<button class="nav" data-group="${k}" aria-current="${ng===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${navCnt(k)}</button>`;
   $("#side").innerHTML=`<div class="brand"><svg width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>Factory</div>
-   ${navGroups().map(k=>`<button class="nav" data-group="${k}" aria-current="${route.group===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="inbox"?badge:k==="ship"?shipBadge:""}</button>`).join("")}
+   ${Object.keys(GROUPS).filter(k=>k!=="settings").map(sideBtn).join("")}
    <div class="sp"></div>
-   <button class="nav" data-group="settings" aria-current="${route.group==="settings"?"page":"false"}" ${T(gtip.settings)}>${ic("sliders")}Settings</button>
+   ${sideBtn("settings")}
    <div class="foot" ${Tf("UTC date and time when factory build generated this dashboard.")}>Built ${DATA.builtAt.slice(5,10)} ${hm(DATA.builtAt)} UTC</div>`;
-  const scoped=G.prod&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab+"/"+route.sec);
-  $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${hrefOf(k,route.group,route.tab,route.sec)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
-  $("#bottombar").innerHTML=navGroups().map(k=>`<button data-group="${k}" aria-current="${route.group===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="inbox"?badge:""}</button>`).join("");
-  const td=tabDef(route.group,route.tab),sd=route.sec?subDef(route.group,route.tab,route.sec):null;
+  const scoped=PRODUCT_VIEWS.has(route.group)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab+"/"+route.sec);
+  $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${navHref(k,ng,nt,ns)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
+  $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:""}</button>`).join("");
+  const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
   $("#title").textContent=G.label;
-  $("#subtitle").textContent=td[1]+(sd?` · ${sd[1]}`:"");
-  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${route.tab===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[2]?" "+MK_TIP[t[2]]:""))}>${t[1]}${t[2]?mkBadge(t[2],true):""}</button>`).join("")}</div></div>`;
-  const ss=secsOf(route.group,route.tab);
-  const secRow=ss?`<div class="secrow" role="group" aria-label="${td[1]} sections">${ss.map(s=>`<button class="pill" aria-current="${route.sec===s[0]}" data-gsub="${s[0]}" ${T("Show the "+s[1]+" section of "+td[1]+"."+(s[2]?" "+MK_TIP[s[2]]:""))}>${s[1]}${s[0]==="flow"&&route.group==="projects"&&route.tab==="lifecycle"?`<span class="ct">${feats("all").length}</span>`:s[0]==="by-pr"&&route.group==="usage"&&route.tab==="tokens"?`<span class="ct">${prCostCount()}</span>`:s[0]==="timeline"&&route.group==="ship"&&route.tab==="changelog"&&clData?`<span class="ct">${(clData.releases||[]).length}</span>`:s[0]==="coming"&&route.group==="ship"&&route.tab==="changelog"&&clData?`<span class="ct">${clComingTotal()}</span>`:""}${s[2]?mkBadge(s[2],true):""}</button>`).join("")}</div>`:"";
+  $("#subtitle").textContent=td[1]+(here.label?` · ${here.label}`:"");
+  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}</button>`).join("")}</div></div>`;
+  const pillCt=view=>view==="projects/lifecycle/flow"?feats("all").length:view==="usage/tokens/by-pr"?prCostCount()
+    :clData&&view==="ship/changelog/timeline"?(clData.releases||[]).length:clData&&view==="ship/changelog/coming"?clComingTotal():null;
+  const secRow=Array.isArray(td[2])?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
   const hKey=howKey(route),hOff=hKey?isHowOff(hKey):true,isSp=hKey==="projects/sprint/board";
   const howBanner=(hKey&&!hOff)?`<div class="banner how-banner${isSp?" sprint-how":""}" data-how-key="${esc(hKey)}"><span><b style="color:var(--paper)">How to read this page.</b> ${esc(HOW_TO_READ[hKey])}</span><button class="btn sm" type="button" data-how-off="${esc(hKey)}"${isSp?' data-sprint-how="off"':""} style="margin-left:auto" ${T("Hide this help. You can bring it back from the header link.")}>Got it</button></div>`:"";
   const hBtn=$("#howRestoreBtn");
@@ -12535,7 +12558,6 @@ function render(){
     :route.view==="coverage"?viewCoverage()
     :route.view==="jobs"?viewJobs()
     :route.view==="uptime"?viewUptime()
-    :route.view==="settings"?viewSettingsGeneral(route)
     :route.view==="levels"?viewLevels()
     :route.view==="team"?viewTeam(route.sec||"people")
     :route.view==="routing"?viewReviewRouting()
@@ -12558,6 +12580,11 @@ function render(){
     :effProd==="all"?viewAll():viewHome(effProd);
   const tmBack=route.view==="team"?tmPlace($("#main")):null;
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
+  // on a phone the tab and pill rows scroll and every render starts them at 0: centre the selected one (scrollIntoView would move the page too)
+  for(const [r,sel] of [[".tabs",'[aria-selected="true"]'],[".secrow",'[aria-current="true"]']]){
+    const row=$("#main").querySelector?.(r),on=row?.querySelector(sel);
+    if(on?.getBoundingClientRect)row.scrollLeft=on.getBoundingClientRect().left-row.getBoundingClientRect().left-(row.clientWidth-on.offsetWidth)/2;
+  }
   tmBack?.();
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
   if(route.view==="org")ogAfterRender();
@@ -12930,10 +12957,10 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
   const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
   const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
-  const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const G0=GROUPS[grp.dataset.group];location.hash=hrefOf(grp.dataset.group==="inbox"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,grp.dataset.group,G0.tabs[0][0],G0.tabs[0][3]?G0.tabs[0][3][0][0]:null);return}
-  const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;const ss=secsOf(route.group,gt.dataset.gtab);location.hash=hrefOf(route.product,route.group,gt.dataset.gtab,ss?ss[0][0]:null);return}
-  const gs=e.target.closest("[data-gsub]");if(gs){if(!navOk())return;showAllTokens=false;location.hash=hrefOf(route.product,route.group,route.tab,gs.dataset.gsub);return}
-  if(e.target.closest("#settingsBtn")){location.hash=hrefOf(route.product,"settings","coverage");return}
+  // a tab or group opens its first pill
+  const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const g=grp.dataset.group;location.hash=navHref(g==="today"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,g,GROUPS[g].tabs[0][0]);return}
+  const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],gt.dataset.gtab);return}
+  const gs=e.target.closest("[data-gsub]");if(gs){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],route.nav[1],gs.dataset.gsub);return}
   const tp=e.target.closest("[data-period]");if(tp){showAllTokens=false;tokPeriod=tp.dataset.period;render();return}
   const pcKind=e.target.closest("[data-pc-kind]");if(pcKind){prCostState.kindFilter=pcKind.dataset.pcKind;render();return}
   const pcPeriod=e.target.closest("[data-pc-period]");if(pcPeriod){prCostState.period=pcPeriod.dataset.pcPeriod;render();return}
@@ -13686,7 +13713,7 @@ document.addEventListener("click",e=>{
     if(!confirm(`Stop ${a.project||"unlinked thread"} (${a.hc||a.id}), task "${a.task||a.id}"? The thread is interrupted. Open PRs stay open.${pauses.length?` Autopilot for ${pauses.join(", ")} is paused too.`:""}${a.stopHolds?` ${a.stopHolds} gets no new agent for 24 hours, unless you press Relaunch.`:""}`))return;
     ctrlPost("api/control",{action:"stop",thread:a.thread},r=>{
       a.state="stopped";a.marked={act:"stopped",by:"owner"};a.stopPauses=[];a.silentForMin=0;
-      a.lastOutput="Stop asked from Agents > Control. Open PRs stay open.";
+      a.lastOutput="Stop asked from Agents > Live > Control. Open PRs stay open.";
       if(Array.isArray(r.autopilotPaused)&&r.autopilotPaused.includes(a.project))a.autopilotPaused=true;
       ctrlRecomputeCounts(c);
       toast(`Stopped ${a.project||a.id}`);
@@ -14272,7 +14299,7 @@ function send(){
   if(b.error==="now_full"){m=`Now is full (${(b.now||[]).length}). Pick Next, or move something out of Now first.`;f='[data-v="next"]'}
   if(b.duplicates){mine.dups=b.duplicates;mine.dupRepo=b.repo;m=""}
   if(dlg.open&&S===mine){keep();bad(m,f)}
-  else{if(!qaDraft[k])qaDraft[k]=mine;tick();ffToast(m||"Not reported: it looks already reported. Open + New, Report a bug to see it.",false,true)}
+  else{if(!qaDraft[k])qaDraft[k]=mine;tick();ffToast(m||"Not reported: it looks already reported. Open + Idea, Report a bug to see it.",false,true)}
  });
 }
 function done(s,b){

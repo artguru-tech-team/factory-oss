@@ -1000,7 +1000,7 @@ LAST_OUTPUT_MAX = 500
 
 
 def control_meta(con, thread_ids, brief=False):
-    """{thread_id: {lastOutput, lastOutputAt[, brief]}} for Agents > Control: the newest assistant message of each thread
+    """{thread_id: {lastOutput, lastOutputAt[, brief]}} for Agents > Live > Control: the newest assistant message of each thread
     (text capped at LAST_OUTPUT_MAX) and, with brief, its first user message. SQL picks both, so no thread's whole
     conversation is read. The instance and start time are on the t3.agents row."""
     tids = [t for t in dict.fromkeys(thread_ids) if isinstance(t, str) and t]

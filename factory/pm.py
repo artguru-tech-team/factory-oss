@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, sources, store, t3, uploads
+from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, screens, sources, store, t3, uploads
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -447,7 +447,7 @@ def _auto_nudge(pid, now, who):
         raise FactoryError(f"{pid}: {_hold_text(until)}")
     thread = (store.autopilot()["projects"].get(pid) or {}).get("thread")
     if (thread_record(st, thread) or {}).get("act") == STOPPED:
-        raise FactoryError(f"{pid}: its agent thread was stopped, only Relaunch on Agents > Control starts it again")
+        raise FactoryError(f"{pid}: its agent thread was stopped, only Relaunch on Agents > Live > Control starts it again")
     before = st["chores"].get(f"nudge:{pid}")
     r = nudge(pid, by=who, now=now)
     if not r["delivered"]:
@@ -938,7 +938,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                                   "text": f"{jid} waits for your approval", "meta": f"{c['name']} · {jid}",
                                   "what": f"The email for the {c['name']} release {_day(_ts(c['at']))} is written and waits for your approval ({jid}).",
                                   "why": "Customers hear nothing about the release until it is sent.",
-                                  "reco": "Open Factory > Release, then send or skip the email (2 min)."})
+                                  "reco": f"Open {screens.name('ship/comms/approval')}, then send or skip the email (2 min)."})
     out += list(jobs.values())
     for product, g in launches.items():
         releases = sorted(g["rows"], key=lambda r: r["at"])  # by date: "10 Dec" sorts before "7 Dec" as text
@@ -948,7 +948,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         when = _day(first.get("Errors since launch") or min(first.values()))
         if list(first) == ["Comms sent"]:  # only a late email: nothing to roll back
             title, why = f"{g['name']}: a release email has not gone out since {when}", "Customers have not heard about the release."
-            reco = "Open Factory > Release to see why the email waits; the release agent may be holding it on purpose (2 min)."
+            reco = f"Open {screens.name('ship/comms/timeline')} to see why the email waits; the release agent may be holding it on purpose (2 min)."
         else:
             title = f"{g['name']}: errors up since the {when} release" if "Errors since launch" in first else \
                 f"{g['name']}: {', '.join(first)} failing since the {when} release"
@@ -1017,7 +1017,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         if x.get("spent") and not ((_ts((st.get("snoozed") or {}).get(x["project"])) or now) > now):
             card("feature", f"unstick:{x['id']}", None, f"{x['title']} is still in {x['stageName']} after an agent", x["spent"],
                  "The PM sends one agent per stage, so it sends no other here.",
-                 "Open Lifecycle to see what blocks it; Send agent there asks for another (2 min).", tab="life")
+                 f"Open {screens.name('projects/lifecycle/stages')} to see what blocks it; Send agent there asks for another (2 min).", tab="life")
     if len(stalled) > STALLED_CARDS:
         head = f"{len(stalled)} chores moved nothing"
         text = ", ".join(c["title"] for c in stalled[:2]) + f" (+{len(stalled) - 2} more)"
@@ -1029,7 +1029,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                     "target": "all~" + hashlib.sha1("\n".join(sorted(c["target"] for c in stalled)).encode()).hexdigest()[:12],
                     "rows": rows, "title": head, "text": text, "meta": head, "what": f"{head}.",
                     "why": "Repeating a step that moved nothing changes nothing.",
-                    "reco": recos.pop() if len(recos) == 1 else "Take them one by one in Projects and Lifecycle (2 min each)."}]
+                    "reco": recos.pop() if len(recos) == 1 else f"Take them one by one in Pipeline > Projects and {screens.name('projects/lifecycle/stages')} (2 min each)."}]
     for c in stalled:
         c.pop("full", None)
     out += stalled
@@ -2250,7 +2250,7 @@ def _validation_ask(r):
     label = store.strip_links(f"{x.get('feature') or x['id']} v{v['v']}")
     base, rel = config.get("site.url"), v.get("file") or f"protos/{x['id']}/v{v['v']}.html"
     link = f"[{label}]({base.rstrip('/')}/{rel}?t={store.proto_token(rel)})" if isinstance(base, str) and base.strip() \
-        else f"{label} in Factory > Prototypes ({x['id']})"
+        else f"{label} in {screens.name('projects/prototypes')} ({x['id']})"
     return ([x["id"], v["v"]], "Validate prototype", f"Validate the prototype of {store.strip_links(r['title'])}",
             f"Open the prototype: {link}\nValidate it or send it back there. The factory reads the verdict from the prototype.",
             [["a", "Validated in Prototypes"], ["b", "Sent back"]])
@@ -2336,7 +2336,7 @@ class BudgetReached(FactoryError):
     """The product has reached 100% of its monthly spend budget."""
 
 
-PAUSED = "all factory agents are paused (resume them on Agents > Control)"
+PAUSED = "all factory agents are paused (resume them on Agents > Live > Control)"
 
 
 class PausedAll(CapReached):
@@ -3579,7 +3579,7 @@ def _thread_refusal(rec, act, who, now, auto=False):
     if rec.get("act") == act and at and now - at < (CLAIM_HOLD if act == STOPPED else RELAUNCH_HOLD):
         return f"was already asked to {'stop' if act == STOPPED else 'relaunch'} {store.iso(at)[:16].replace('T', ' ')} UTC"
     if act == RELAUNCHED and rec.get("act") == STOPPED and (auto or who != "owner"):
-        return "was stopped: only Relaunch on Agents > Control starts it again"
+        return "was stopped: only Relaunch on Agents > Live > Control starts it again"
     return None
 
 
@@ -3757,7 +3757,7 @@ def liveness(now=None, dry=False, spend_result=None, by="pm"):
     now = now or datetime.now(timezone.utc)
     if by != "owner" and paused_all(state()):
         return {"checked": 0, "relaunched": [],
-                "lines": ["paused: all factory agents paused (resume on Agents > Control)"]}
+                "lines": ["paused: all factory agents paused (resume on Agents > Live > Control)"]}
     watched = _watched(state(), now)
     out = {"checked": 0, "relaunched": [], "lines": []}
     if not watched:
@@ -4120,7 +4120,7 @@ def _fill(now, dry, by):
     if st.get("pausedAll"):
         return {"off": False, "paused": True, "busy": pol["busy"], "working": None, "sent": [],
                 "used": _used_today(st, now), "cap": pol["cap"], "watch": 0, "relaunched": [],
-                "lines": ["paused: all factory agents paused (resume on Agents > Control)"]}
+                "lines": ["paused: all factory agents paused (resume on Agents > Live > Control)"]}
     budget_lines = []
     has_budgets = False
     has_acct_budgets = False
@@ -4284,7 +4284,7 @@ def _fill(now, dry, by):
     return out
 
 
-# ---------- Agents > Control: live strip, why-empty, steering, relaunch, pause, fill queue ----------
+# ---------- Agents > Live > Control: live strip, why-empty, steering, relaunch, pause, fill queue ----------
 
 def _fmt_dur(delta):
     if delta is None:
@@ -4584,7 +4584,7 @@ def _ap_flags(ap_entry):
 
 
 def control_view(now=None, prs=None, events=None, session_to_thread=None):
-    """Everything the Agents > Control view needs: counts, why-empty reasons, agent rows, fill queue, accounts."""
+    """Everything the Agents > Live > Control view needs: counts, why-empty reasons, agent rows, fill queue, accounts."""
     now = now or datetime.now(timezone.utc)
     st = state()
     pol = auto_policy(st)
@@ -4989,7 +4989,7 @@ def control_message(thread, text, by="owner", now=None, about=None, enqueue=None
     title = row.get("task") or tid
     product, pid = about or _thread_project_scope(tid, row, title=title)
     if by != "owner" and (thread_record(state(), tid) or {}).get("act") == STOPPED:
-        raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Control does)")
+        raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Live > Control does)")
     private, text = _private_repo(product), text.strip()
     key = f"message:{tid}:{hashlib.sha256((subject + chr(0) + text if subject else text).encode()).hexdigest()[:12]}"
     with levels.gate("send-agent", key, product=product, project=pid, now=now, by=by,
@@ -5026,7 +5026,7 @@ def control_project_autopilot(project, paused, by="owner"):
     if not isinstance(paused, bool):
         raise FactoryError("paused must be true or false")
     if not paused and by != "owner":
-        raise FactoryError("only the owner (on Agents > Control) may resume autopilot")
+        raise FactoryError("only the owner (on Agents > Live > Control) may resume autopilot")
     pid = project.strip()
     autopilot.set_enabled(pid, not paused)
     return {"project": pid, "enabled": not paused, "paused": bool(paused)}
@@ -5039,7 +5039,7 @@ def control_pause_all(paused, now=None, by="owner"):
     if not isinstance(paused, bool):
         raise FactoryError("paused must be true or false")
     if not paused and by != "owner":
-        raise FactoryError("only the owner (on Agents > Control) may resume all factory agents")
+        raise FactoryError("only the owner (on Agents > Live > Control) may resume all factory agents")
     stamp = store.iso(now) if paused else None
     with store.lock():
         st = state()
@@ -5070,7 +5070,7 @@ def control_queue_skip(target, skipped=True, now=None, by="owner"):
     if not isinstance(skipped, bool):
         raise FactoryError("skipped must be true or false")
     if not skipped and by != "owner":
-        raise FactoryError("only the owner (on Agents > Control) may restore a skipped target")
+        raise FactoryError("only the owner (on Agents > Live > Control) may restore a skipped target")
     busy = _queue_busy(now)
     with store.lock():
         st = state()
@@ -5640,10 +5640,10 @@ def _file_memo(now):
                     + [f"being fixed: {t} (agent sent {store.iso(at)[:10]})." for t, at in sorted(fixing.items()) if t in named]) or None
     gates = [_memo_step(d) for d in dec]
     tail = [store.strip_links(warn)] if warn else []
-    steps = ["Open Factory > Product manager > Today (1 min)", *gates, *tail]
+    steps = [f"Open {screens.name('agents/pm/run')} (1 min)", *gates, *tail]
     if len(steps) > 5:  # the item stays 5 steps: first without the open line, then with the rest counted
         keep = 4 - len(tail)
-        steps = steps[1:] if len(steps) == 6 else [*gates[:keep], f"{len(gates) - keep} more: see Factory > Product manager > Today.", *tail]
+        steps = steps[1:] if len(steps) == 6 else [*gates[:keep], f"{len(gates) - keep} more: see {screens.name('agents/pm/run')}.", *tail]
     title = _clip(dec[0]["title"] if len(dec) == 1 else f"{len(dec)} decisions: {dec[0]['title']}", 80) if dec else \
         _clip(f"Fix the product manager's sources: {', '.join(failed)}", 80)
     # the run's own close targets sit between the findings and the open projects: a memo about closing a

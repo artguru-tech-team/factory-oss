@@ -554,7 +554,7 @@ class Memo(Base):
         self.add("acme", idea("a"))
         item = growth.memo(NOW)
         self.assertEqual((item["from"], item["kind"], item["title"]), ("growth", "action", "Pick the next test for acme, I recommend acme-1"[:80].split(":")[0]))
-        self.assertTrue(item["context"].startswith("1. Open Factory > Growth > Today"))
+        self.assertTrue(item["context"].startswith("1. Open Agents > Team > Growth today"))
         self.assertLessEqual(len(item["title"]), 80)
         self.assertEqual(growth.state()["runs"][-1]["filed"], item["id"])
         self.assertIsNone(growth.memo(NOW))  # the first is still open

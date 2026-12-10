@@ -69,13 +69,13 @@ const shot = (page, name) => page.screenshot({ path: path.join(outDir, name), fu
 const apiPm = page => page.evaluate(async url => (await fetch(url)).json(), `${base.origin}/api/pm${base.search}`);
 const FROW = ".pm-row:has(.pm-acts)";  // a sweep finding (Merged, not in prod rows carry no buttons)
 const PM_NAV = {
-  brief: { hash: "#/acme/agents/pm/run", wait: '[data-gsub="run"][aria-current="true"]' },
-  rules: { hash: "#/acme/agents/pm/rules", wait: '[data-gsub="rules"][aria-current="true"]' },
-  life: { hash: "#/acme/projects/lifecycle/stages", wait: '[data-gsub="stages"][aria-current="true"]' },
-  sweep: { hash: "#/acme/projects/lifecycle/sweep", wait: '[data-gsub="sweep"][aria-current="true"]' },
-  sig: { hash: "#/acme/projects/board/signals", wait: '[data-gsub="signals"][aria-current="true"]' },
-  rm: { hash: "#/acme/projects/board/drafts", wait: '[data-gsub="drafts"][aria-current="true"]' },
-  after: { hash: "#/acme/ship/day", wait: '[data-gtab="day"][aria-selected="true"]' },
+  brief: { hash: "#/acme/agents/team/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
+  rules: { hash: "#/acme/settings/policies/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
+  life: { hash: "#/acme/pipeline/flow/stages", wait: '[data-gsub="stages"][aria-current="true"]' },
+  sweep: { hash: "#/acme/pipeline/flow/sweep", wait: '[data-gsub="sweep"][aria-current="true"]' },
+  sig: { hash: "#/acme/pipeline/flow/signals", wait: '[data-gsub="signals"][aria-current="true"]' },
+  rm: { hash: "#/acme/pipeline/flow/drafts", wait: '[data-gsub="drafts"][aria-current="true"]' },
+  after: { hash: "#/acme/pipeline/launch/day", wait: '[data-gsub="day"][aria-current="true"]' },
 };
 const tab = async (page, k) => {
   if (k === "prio") {
@@ -161,7 +161,7 @@ try {
 
   // After launch: newest first, live chips, shop's recorded day-1 check, a verdict then Undo
   await launchDec.locator("button", { hasText: "See launch" }).click();
-  await page.waitForSelector('[data-gtab="day"][aria-selected="true"]');
+  await page.waitForSelector('[data-gsub="day"][aria-current="true"]');
   await page.waitForSelector(".pm-launch");
   const cards = page.locator(".pm-launch");
   expect((await cards.count()) === 2, `launch cards ${await cards.count()} != 2`);
@@ -583,7 +583,7 @@ try {
   // item 13: each tile explains itself and the inbox tile links to the inbox
   const xs = await t6.locator(".pm-stat .x").allInnerTexts();
   expect(xs.length === 5 && xs[0] === "From the first customer ask to 30 days after launch." && xs[2] === "Checked at day 1, 7 and 30 after shipping.", `tile lines: ${xs}`);
-  expect((await t6.locator("a.pm-stat").getAttribute("href")).endsWith("#/acme/inbox/waiting"), "the inbox tile links to the inbox");
+  expect((await t6.locator("a.pm-stat").getAttribute("href")).endsWith("#/acme/today/waiting"), "the inbox tile links to the inbox");
   expect((await t6.locator(".pm-src").first().innerText()).includes("unreleased shop"), "sources list the failing read");
   expect((await t6.locator(".pm-sw:not(:disabled)").count()) === 7 && (await t6.locator(".pm-lock").count()) === 4, "7 rules on or off, 4 that always ask");
 
@@ -696,7 +696,7 @@ try {
   expect((await t6.locator(".pm-gate").nth(0).locator("b").count()) === 0 && (await t6.locator(".pm-gate").nth(1).locator("b").count()) === 0, "a recommendation with no break has nothing bold");
   expect((await gateBtns(0)) === "Done, I topped up,Not now,See signals" && (await gateBtns(1)) === "Open the email,Not now,See launch", `money and email gate buttons: ${await gateBtns(0)} | ${await gateBtns(1)}`);
   await t6.locator(".pm-gate").nth(1).locator("button", { hasText: "Open the email" }).click();
-  await t6.waitForSelector('[data-gtab="comms"][aria-selected="true"]');
+  await t6.waitForSelector('[data-gsub="comms"][aria-current="true"]');
   await t6.unroute("**/api/pm*");
   await t6.goto(pmUrl);
   await t6.waitForSelector(".pm-memo");
@@ -847,11 +847,11 @@ try {
   const chatCopyBtn = richBubble.locator("[data-pm-talk-copy]");
   await chatCopyBtn.click();
   await t6.waitForFunction(() => [...document.querySelectorAll("[data-pm-talk-copy]")].some(b => b.textContent === "copied"));
-  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox a1633 link route");
-  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/inbox/waiting"), "inbox d1 link route");
-  expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/projects/cards/kyc-lock"), "project link route");
-  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/ship/prs/list"), "known PR link route");
-  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/ship/prs/list"), "unknown PR link route");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/today/waiting"), "inbox a1633 link route");
+  expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/today/waiting"), "inbox d1 link route");
+  expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/pipeline/projects/cards/kyc-lock"), "project link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/pipeline/flow/open-prs"), "known PR link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/pipeline/flow/open-prs"), "unknown PR link route");
   // clicking project link opens the project drawer, and back returns to PM
   await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').click();
   await t6.waitForSelector("#drawer[open]");

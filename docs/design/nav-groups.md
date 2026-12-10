@@ -1,4 +1,4 @@
-# Navigation: seven groups, one inbox
+# Navigation: five groups, one inbox
 
 Status: prototype validated by the owner (nav v7). This file records what the
 validation settled, so the build follows the prototype instead of re-deciding.
@@ -12,25 +12,39 @@ unreleased PRs. Sub-tabs were not in the URL, and the phone bar broke at
 
 ## The groups
 
-| Group | Scope | Tabs (sub-tabs) |
-|---|---|---|
-| Inbox | all products | Waiting, History |
-| Projects | one product or all | Cards, Board (Lanes, PM drafts, Signals), Lifecycle (Stages, Sweep, 7 gated stages*), Prototypes, Sprint (Sprint board, Priority, Fit check, Effort dial*), Suggestions† |
-| Ship | one product or all | Intake (Queue, Rules and sweeps), PRs (Pipeline, Open PRs), Release (Per product, Unreleased), Comms (Timeline, Changelog, Email, Video, Approval, Rules), Day 7/30 |
-| Agents | all products | Sessions, Roles (Org chart, Timeline 24 h), Skills, Autopilot, Supervisor, PM (Runs and chat, Rules), Growth (Today, Experiments, Steer, Runs, Sources), Support outputs (Content ideas, Sales FAQ, Battle cards, Help gaps) |
-| Usage | all products | Tokens (By day, By agent, Sources), Quota (Accounts, Dispatcher read), Spend, Cost per PR‡, Metrics* |
-| Health | all products | Jobs, Uptime*, Infra*, Incidents‡ |
-| Settings | all products, behind the gear | General (Access and refresh‡, Office, Open source‡), Team‡, Policies‡ (Action levels‡, Review routing‡), Coverage |
+Four groups in the sidebar, Settings below them, and all five in the phone bar.
+
+| Group | Tabs (pills) |
+|---|---|
+| Today | Waiting on me, Decisions |
+| Pipeline | Flow (Items, PM drafts, Signals, Stages, Features, Prototypes, Sprint board, Suggestions†, Intake queue, PR pipeline, Open PRs, Unreleased, Sweep, Fit check), Projects (Burn-up, Roadmap, Priority), Launch & grow (Changelog, Coming next, Release plans, Comms, Comms changelog, Email, Video, Approval, Day 7/30, Experiments) |
+| Agents | Live (Control, Sessions), Team (Org chart, Timeline 24 h, Supervisor, PM, Growth today, Growth runs, Content ideas, Sales FAQ, Battle cards, Help gaps), Autopilot |
+| Factory | Metrics*, Spend & quota (By day, By agent, By PR & issue, Token sources, Quota, Dispatcher read, Spend, Cost per PR), Health (Jobs, Uptime, Infra*, Incidents‡) |
+| Settings | Policies (Action levels, Review routing, Intake rules, Comms rules, PM rules, Growth steering), People & instances (By person, Matrix, Access and refresh‡), Products & sources, Skills, Where did it go? |
 
 Marks: `*` prototype, `†` in build, `‡` planned. A marked tab still opens. It
 shows what the page will do, its mark, and a link to its project or
 prototype. It never shows mock data as if it were measured.
 
+The pills are the screens of the earlier seven-group layout, one each. A screen
+that several of them become is composed later; until then each keeps its pill
+and its code.
+
+### Where this lives in `template/factory.html`
+
+`GROUPS` is the only place a screen has an address. Each pill names its *view*,
+the screen's path in the earlier layout (`ship/prs/list`). The view still picks
+what renders (`navView`, `navSyncState`, `HOW_TO_READ`), and `hrefOf` takes a
+view and returns today's URL, so moving a screen means moving one line of
+`GROUPS`. `ROUTES` (view to place) is built from it, and `OLD_VIEWS` adds the
+paths that are no view of their own. `tests/test_nav_browser.mjs` lists every
+old path and its new one.
+
 ## Decisions from validation
 
 1. **One "waiting on you" number.** A single function counts the items that
-   wait on the owner. The sidebar, the phone bar, the Inbox tab and every
-   card read that function. Other screens link to the Inbox; they do not
+   wait on the owner. The sidebar, the phone bar, Today and every card read
+   that function. Other screens link to Today; they do not
    print their own count.
 2. **Every place has a URL.** Route format: `#/<product>/<group>/<tab>[/<sub>]`.
    Old links (`#/<product>`, `#/<product>/roadmap`, `#/p/<id>`, ...) redirect
@@ -51,8 +65,8 @@ prototype. It never shows mock data as if it were measured.
 8. **The org chart keeps every role**, including the session roles
    (prototyper, builder, reviewer, simplifier, triage), with who each reports
    to, its jobs, its last 24 h, its sessions, skills and failure rate.
-9. **Settings > Coverage** lists every group, tab and sub-tab with its mark,
-   and answers "where did it go?" for each old section name.
+9. **Settings > Where did it go?** lists every group, tab and pill with its
+   mark, and answers "where did it go?" for each old section name.
 10. **Escape closes** any open drawer or panel, the sprint panel included.
 
 ## Build units

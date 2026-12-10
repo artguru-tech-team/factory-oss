@@ -81,7 +81,7 @@ try {
   // ---- 1. Tooltip behavior on hover, focus, blur, mouseleave, Escape (including drawer) & 390px clamping ----
   {
     const { ctx, page, errors } = await newPage({ width: 1280, height: 900 });
-    await page.goto(url + "#/acme/projects/sprint/board", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/flow/sprint", { waitUntil: "networkidle" });
     await waitStable(page);
 
     // Focus shows #tip with exact data-tip text
@@ -122,7 +122,7 @@ try {
 
     // 390 px clamping: hover / focus an edge element and ensure #tip stays within [0, 390]
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(url + "#/acme/projects/cards", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/projects/cards", { waitUntil: "networkidle" });
     await waitStable(page);
     const tipHandles = await page.locator("#main [data-tip], #bottombar [data-tip]").evaluateAll(els =>
       els.slice(0, 12).map((el, idx) => { el.dataset.tmpTipIdx = String(idx); return idx; })
@@ -153,21 +153,8 @@ try {
     await page.goto(url, { waitUntil: "networkidle" });
     await waitStable(page);
 
-    const routes = await page.evaluate(() => {
-      const list = [];
-      for (const [g, G] of Object.entries(GROUPS)) {
-        const p = G.prod ? "acme" : "all";
-        for (const t of G.tabs) {
-          const secs = t[3];
-          if (secs && secs.length) {
-            for (const s of secs) list.push({ p, g, t: t[0], s: s[0], marked: Boolean(t[2] || s[2]), hash: hrefOf(p, g, t[0], s[0]) });
-          } else {
-            list.push({ p, g, t: t[0], s: null, marked: Boolean(t[2]), hash: hrefOf(p, g, t[0], null) });
-          }
-        }
-      }
-      return list;
-    });
+    const routes = await page.evaluate(() => Object.entries(GROUPS).flatMap(([g, G]) => G.tabs.flatMap(t =>
+      pillsOf(t).map(([s, , view, mark]) => ({ marked: Boolean(mark), hash: navHref(/^(projects|ship)\//.test(view) ? "acme" : "all", g, t[0], s) })))));
 
     for (const r of routes) {
       await page.goto(url + r.hash, { waitUntil: "networkidle" });
@@ -185,7 +172,7 @@ try {
     }
 
     // Got it -> #howRestoreBtn -> reload -> restore
-    await page.goto(url + "#/acme/projects/cards", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/projects/cards", { waitUntil: "networkidle" });
     await waitStable(page);
     await page.click('[data-how-off="projects/cards"]');
     await page.waitForTimeout(50);
@@ -228,7 +215,7 @@ try {
       });
     };
     const { ctx, page, errors } = await newPage({ width: 1280, height: 900 }, throwStorageInit);
-    await page.goto(url + "#/acme/projects/sprint/board", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/flow/sprint", { waitUntil: "networkidle" });
     await waitStable(page);
     check(await page.locator("#main .how-banner").count() === 1, "banner renders even when localStorage throws");
     await page.click('[data-how-off="projects/sprint/board"]');
@@ -245,7 +232,7 @@ try {
   // ---- 3. "Measured" labels with source tooltips on burn-up, velocity bars, and token chart ----
   {
     const { ctx, page, errors } = await newPage({ width: 1280, height: 900 });
-    await page.goto(url + "#/acme/projects/cards", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/projects/cards", { waitUntil: "networkidle" });
     await waitStable(page);
     const cardsMeasured = await page.evaluate(() => ({
       burn: document.querySelector(".prod-graph .measured-lbl")?.getAttribute("data-tip") || "",
@@ -254,7 +241,7 @@ try {
     check(cardsMeasured.burn.includes("Measured from real data:"), `burn-up shows Measured with source tooltip (${cardsMeasured.burn})`);
     check(cardsMeasured.vel.includes("Measured from real data:"), `weekly velocity shows Measured with source tooltip (${cardsMeasured.vel})`);
 
-    await page.goto(url + "#/all/usage/tokens/by-day", { waitUntil: "networkidle" });
+    await page.goto(url + "#/all/factory/spend/by-day", { waitUntil: "networkidle" });
     await waitStable(page);
     const tokMeasured = await page.evaluate(() =>
       document.querySelector(".chart-panel .measured-lbl")?.getAttribute("data-tip") || ""
@@ -263,7 +250,7 @@ try {
     check(cardsMeasured.burn.includes("forecast"), `burn-up label says the dashed line is a forecast (${cardsMeasured.burn})`);
 
     // estimated cost is never labelled Measured
-    await page.goto(url + "#/all/usage/spend", { waitUntil: "networkidle" });
+    await page.goto(url + "#/all/factory/spend/spend", { waitUntil: "networkidle" });
     await waitStable(page);
     const spendLbls = await page.evaluate(() => [...document.querySelectorAll("#main .measured-lbl")].map(e => e.textContent));
     check(spendLbls.length > 0 && spendLbls.every(t => t === "Estimated"), `spend labels are all Estimated (${spendLbls.join(",")})`);
@@ -334,7 +321,7 @@ try {
     }
 
     // lifecycle stage dots: named, not one tab stop each
-    await page.goto(url + "#/all/projects/lifecycle/stages", { waitUntil: "networkidle" });
+    await page.goto(url + "#/all/pipeline/flow/stages", { waitUntil: "networkidle" });
     await waitStable(page);
     const dots = await page.evaluate(() => {
       const d = [...document.querySelectorAll("#main .pm-st")];
@@ -343,7 +330,7 @@ try {
     check(dots.n > 0 && dots.tabbable === 0 && dots.named === dots.n, `lifecycle dots named and not tab stops (${JSON.stringify(dots)})`);
 
     // mkBadge on placeholder card and Coverage carries its own tooltip
-    await page.goto(url + "#/acme/projects/suggestions", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/flow/suggestions", { waitUntil: "networkidle" });
     await waitStable(page);
     const stubMk = await page.evaluate(() => document.querySelector("#main .stub-card .mk")?.getAttribute("data-tip") || "");
     check(stubMk.includes("In build:"), `placeholder card mkBadge has its own tooltip (${stubMk})`);
@@ -357,7 +344,7 @@ try {
     check(covMk.n > 0 && covMk.tipped === covMk.n, `Coverage mkBadge pills all have tooltips (${JSON.stringify(covMk)})`);
 
     // Features flow view is populated with followed features
-    await page.goto(url + "#/acme/projects/lifecycle/flow", { waitUntil: "networkidle" });
+    await page.goto(url + "#/acme/pipeline/flow/features", { waitUntil: "networkidle" });
     await waitStable(page);
     const flowCount = await page.locator("#main .ff-f").count();
     check(flowCount >= 5, `Features flow view renders seeded features (${flowCount})`);
@@ -368,7 +355,7 @@ try {
   // ---- 3b. Keyboard focus that scrolls the page keeps the tooltip ----
   {
     const { ctx, page, errors } = await newPage({ width: 1280, height: 500 });
-    await page.goto(url + "#/all/projects/lifecycle/stages", { waitUntil: "networkidle" });
+    await page.goto(url + "#/all/pipeline/flow/stages", { waitUntil: "networkidle" });
     await waitStable(page);
     const res = await page.evaluate(async () => {
       const els = [...document.querySelectorAll("#main [data-tip][tabindex='0']")];
@@ -449,23 +436,8 @@ try {
       await page.goto(url, { waitUntil: "networkidle" });
       await waitStable(page);
 
-      const routePaths = await page.evaluate(() => {
-        const out = [];
-        for (const [g, G] of Object.entries(GROUPS)) {
-          const prods = G.prod ? ["acme", "all"] : ["all"];
-          for (const p of prods) {
-            for (const t of G.tabs) {
-              const secs = t[3];
-              if (secs && secs.length) {
-                for (const s of secs) out.push(hrefOf(p, g, t[0], s[0]));
-              } else {
-                out.push(hrefOf(p, g, t[0], null));
-              }
-            }
-          }
-        }
-        return out;
-      });
+      const routePaths = await page.evaluate(() => Object.entries(GROUPS).flatMap(([g, G]) => G.tabs.flatMap(t =>
+        pillsOf(t).flatMap(([s, , view]) => (/^(projects|ship)\//.test(view) ? ["acme", "all"] : ["all"]).map(p => navHref(p, g, t[0], s))))));
 
       const unexpected = [];
       const record = hits => {
@@ -481,27 +453,27 @@ try {
       }
 
       // Expanded inline inbox item & growth "Why?"
-      await page.goto(url + "#/all/inbox/waiting", { waitUntil: "networkidle" });
+      await page.goto(url + "#/all/today/waiting", { waitUntil: "networkidle" });
       await waitStable(page);
       await page.locator("#main .ib-row").first().click();
       await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #/all/inbox/waiting[expanded]`, ["#main"]));
+      record(await collectHits(page, `${tag} #/all/today/waiting[expanded]`, ["#main"]));
 
-      await page.goto(url + "#/all/agents/growth/exps", { waitUntil: "networkidle" });
+      await page.goto(url + "#/all/pipeline/launch/experiments", { waitUntil: "networkidle" });
       await waitStable(page);
       await page.locator('#main [data-gr="why"]').first().click();
       await page.waitForTimeout(80);
-      record(await collectHits(page, `${tag} #/all/agents/growth/exps[why]`, ["#main"]));
+      record(await collectHits(page, `${tag} #/all/pipeline/launch/experiments[why]`, ["#main"]));
 
       // Project drawers (build, loop, run, done, proto, rev, sprint) + nested Assign & New Feature dialogs
       for (const routeHash of [
-        "#/acme/projects/cards/acme-build",
-        "#/acme/projects/cards/acme-loop",
-        "#/acme/projects/cards/acme-run",
-        "#/acme/projects/cards/acme-done",
-        "#/acme/projects/cards/acme-proto",
-        "#/acme/projects/cards/acme-rev",
-        "#/acme/projects/sprint/board/acme-build",
+        "#/acme/pipeline/projects/cards/acme-build",
+        "#/acme/pipeline/projects/cards/acme-loop",
+        "#/acme/pipeline/projects/cards/acme-run",
+        "#/acme/pipeline/projects/cards/acme-done",
+        "#/acme/pipeline/projects/cards/acme-proto",
+        "#/acme/pipeline/projects/cards/acme-rev",
+        "#/acme/pipeline/flow/sprint/acme-build",
       ]) {
         await page.goto(url + routeHash, { waitUntil: "networkidle" });
         await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
@@ -517,39 +489,39 @@ try {
         await page.locator(closeSel).first().click();
       }
 
-      await page.goto(url + "#/acme/projects/cards/acme-build", { waitUntil: "networkidle" });
+      await page.goto(url + "#/acme/pipeline/projects/cards/acme-build", { waitUntil: "networkidle" });
       await page.waitForSelector("#drawer[open] .pp-title", { timeout: 5000 });
       await auditDrawer('#drawer [data-assign="acme-build"]', "#assignDrawer[open]", "#assignDrawer", "#assignDrawer", "#asClose");
       await auditDrawer('#drawer [data-ff-new="acme-build"]', "#qaDlg[open]", "#qaDlg", "#qaDlg", "#qaDlg [data-qa-x]");
 
       // Roadmap card drawer
-      await page.goto(url + "#/acme/projects/board/lanes", { waitUntil: "networkidle" });
+      await page.goto(url + "#/acme/pipeline/projects/roadmap", { waitUntil: "networkidle" });
       await waitStable(page);
       await auditDrawer("#main .rc", "#layer .rm-drawer", ".rm-drawer", "#layer .rm-drawer", "#layer .rm-drawer [data-close]");
 
       // Prototype drawer
-      await page.goto(url + "#/acme/projects/prototypes", { waitUntil: "networkidle" });
+      await page.goto(url + "#/acme/pipeline/flow/prototypes", { waitUntil: "networkidle" });
       await waitStable(page);
       await auditDrawer("#main [data-popen] .nm", "#protoDrawer[open]", "#protoDrawer", "#protoDrawer", "#protoDwClose");
 
       // Intake board card drawer
-      await page.goto(url + "#/acme/ship/intake/queue", { waitUntil: "networkidle" });
+      await page.goto(url + "#/acme/pipeline/flow/intake", { waitUntil: "networkidle" });
       await waitStable(page);
       await auditDrawer("#main [data-bcard]", "#boardDrawer[open]", "#boardDrawer", "#boardDrawer", "#boardDwClose");
 
       // Ship PRs pipeline & list drawers (#panel)
-      await page.goto(url + "#/acme/ship/prs/pipeline", { waitUntil: "networkidle" });
+      await page.goto(url + "#/acme/pipeline/flow/prs", { waitUntil: "networkidle" });
       await waitStable(page);
       for (const st of ["dev", "rel", "prod"]) {
         await auditDrawer(`#main .st[data-st="${st}"]`, "body.open #panel", `#panel[pipeline:${st}]`, "#panel", "#panel #x");
       }
 
-      await page.goto(url + "#/acme/ship/prs/list", { waitUntil: "networkidle" });
+      await page.goto(url + "#/acme/pipeline/flow/open-prs", { waitUntil: "networkidle" });
       await waitStable(page);
       await auditDrawer('#main [data-k]:not([data-k="bots"])', "body.open #panel", "#panel[pr]", "#panel", "#panel #x");
 
       // Agents > Roles org drawer (#ogDrawer)
-      await page.goto(url + "#/all/agents/roles/chart", { waitUntil: "networkidle" });
+      await page.goto(url + "#/all/agents/team/chart", { waitUntil: "networkidle" });
       await waitStable(page);
       await auditDrawer('#main [data-og-id="builder"]', "#ogDrawer.on", "#ogDrawer", "#ogDrawer", "#ogClose");
 

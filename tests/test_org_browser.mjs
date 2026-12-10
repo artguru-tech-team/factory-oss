@@ -76,7 +76,7 @@ async function newPage(width) {
 {
   const { ctx, page } = await newPage(1440);
 
-  // the nav opens the tab (the old Org chart section is now Agents > Roles > Org chart)
+  // the nav opens the tab (the old Org chart section is now Agents > Team > Org chart)
   const navBtn = page.locator('.side [data-group="agents"]');
   if (!(await navBtn.count())) problems.push("no Agents group in the sidebar");
   await page.goto(url + "#/bk/agents/roles/chart");
@@ -196,7 +196,7 @@ async function newPage(width) {
   const { ctx, page } = await newPage(390);
   // the sidebar is hidden here: the bottom bar opens the group, the hash opens the old Org chart section
   await page.locator('#bottombar [data-group="agents"]').click();
-  await page.waitForSelector("[data-gtab='roles']");
+  await page.waitForSelector("[data-gtab='team']");
   await page.goto(url + "#/bk/agents/roles/chart");
   await page.waitForSelector(".og-cols");
   const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);

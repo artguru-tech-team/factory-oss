@@ -63,9 +63,9 @@ try {
   await page.waitForSelector("[data-rl-card]", { timeout: 30000 });
   await page.unrouteAll({ behavior: "wait" });
 
-  const relTab = await page.$eval('[data-gtab="release"]', e => e.getAttribute("aria-selected"));
-  const relSub = await page.$eval('[data-gsub="products"]', e => e.getAttribute("aria-current"));
-  check(relTab === "true" && relSub === "true", `Ship > Release > Per product is selected (${relTab}/${relSub})`);
+  const relTab = await page.$eval('[data-gtab="launch"]', e => e.getAttribute("aria-selected"));
+  const relSub = await page.$eval('[data-gsub="releases"]', e => e.getAttribute("aria-current"));
+  check(relTab === "true" && relSub === "true", `Pipeline > Launch & grow > Release plans is selected (${relTab}/${relSub})`);
   check(await page.$$eval("[data-rl-card]", e => e.length) === 3, "one card per product");
   await shot(page, "01-default.png");
 

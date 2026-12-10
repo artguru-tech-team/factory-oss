@@ -1,12 +1,12 @@
-// Playwright browser test for the seven-group navigation shell.
+// Playwright browser test for the navigation shell: Today, Pipeline, Agents, Factory and Settings.
 // Covers:
-// - Every group/tab/sub-tab URL loads at 1280 px and 390 px with no console error
-// - The right group is aria-current, the right tab aria-selected, the right sub aria-current
-// - No horizontal scroll at 390 px (six groups fit the phone bar; sub-tabs scroll inside their row)
+// - Every group/tab/pill URL loads at 1280 px and 390 px with no console error
+// - The right group is aria-current, the right tab aria-selected, the right pill aria-current
+// - No horizontal scroll at 390 px (five groups fit the phone bar; pills scroll inside their row)
 // - Marked tabs (Planned / Prototype / In build) show their mark badge and no mock numbers
-// - Every old hash redirects (location.replace) to its new path
-// - The project hash opens the drawer from Projects > Cards; Escape closes it
-// - The sidebar Inbox badge and the phone bar show the one waiting count
+// - Every hash of the seven-group layout, and the older ones, redirects to a page that renders
+// - The project hash opens the drawer from Pipeline > Projects; Escape closes it
+// - The sidebar Today badge and the phone bar show the one waiting count
 // - Settings > Coverage lists the map and answers "where did it go?"
 //
 // Usage: PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_nav_browser.mjs
@@ -88,107 +88,190 @@ async function newPage(viewport) {
 
 const waitStable = page => page.waitForTimeout(250);
 
-// ---- 1. every group/tab/sub-tab URL, desktop and phone ----
+// ---- 1. every group/tab/pill URL, desktop and phone ----
 const routes = [];
 {
   const { page } = await newPage({ width: 1280, height: 900 });
-  await page.goto(url + "#/all/inbox/waiting", { waitUntil: "domcontentloaded" });
-  const nav = await page.evaluate(() => {
-    const out = [];
-    for (const [g, G] of Object.entries(GROUPS)) {
-      for (const t of G.tabs) {
-        if (t[3]) for (const s of t[3]) out.push({ g, t: t[0], s: s[0], mark: s[2] || "" });
-        else out.push({ g, t: t[0], s: null, mark: t[2] || "" });
-      }
-    }
-    return out;
-  });
+  await page.goto(url + "#/all/today/waiting", { waitUntil: "domcontentloaded" });
+  const nav = await page.evaluate(() => Object.entries(GROUPS).flatMap(([g, G]) => G.tabs.flatMap(t =>
+    pillsOf(t).map(([s, , view, mark]) => ({ g, t: t[0], s, view, mark: mark || "" })))));
   routes.push(...nav);
+  const shape = await page.evaluate(() => ({
+    groups: Object.values(GROUPS).map(G => G.label).join(","),
+    tabs: Object.values(GROUPS).reduce((n, G) => n + G.tabs.length, 0),
+    bar: [...document.querySelectorAll("#bottombar button")].map(b => b.dataset.group).join(","),
+    idea: document.querySelector("#qaBtn")?.textContent || "",
+  }));
+  check(shape.groups === "Today,Pipeline,Agents,Factory,Settings", `five groups (${shape.groups})`);
+  check(shape.tabs === 16, `16 tabs (${shape.tabs})`);
+  check(shape.bar === "today,pipeline,agents,factory,settings", `the phone bar has the five groups (${shape.bar})`);
+  check(shape.idea.startsWith("+ Idea"), `the header button reads + Idea (${shape.idea})`);
+  await page.click("#qaBtn");
+  check(await page.locator('#qaMenu:popover-open [data-qa="feature"]').count() === 1, "+ Idea opens the new feature, bug and project menu");
   await page.close();
 }
 console.log(`${routes.length} routes from the GROUPS tree`);
+// a view that reads one product at a time is tried on one product
+const prodOf = view => /^(projects|ship)\//.test(view) ? "acme" : "all";
+const hashOf = r => `#/${prodOf(r.view)}/${r.g}/${r.t}${r.s ? "/" + r.s : ""}`;
 
 for (const r of routes) {
-  const product = GROUPS_PROD_HAS(r) ? "acme" : "all";
-  const hash = `#/${product}/${r.g}/${r.t}${r.s ? "/" + r.s : ""}`;
+  const hash = hashOf(r);
   for (const [name, width, height] of [["1280", 1280, 900], ["390", 390, 844]]) {
     const { page, errors } = await newPage({ width, height });
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
-    // the route canonicalises: sub-less URLs gain their default sub
     const now = await page.evaluate(() => location.hash);
-    check(now.startsWith(`#/${product}/${r.g}/${r.t}`), `${hash} at ${name}: hash is ${now}`);
-    // the right group is current in the sidebar; in the phone bar for the six main groups
-    const side = await page.evaluate(g => {
-      const b = document.querySelector(`#side [data-group="${g}"]`);
-      return b ? b.getAttribute("aria-current") : "(missing)";
-    }, r.g);
-    check(side === "page", `${hash} at ${name}: sidebar group ${r.g} aria-current is ${side}`);
-    if (r.g !== "settings") { // Settings lives behind the gear, not in the six phone-bar groups
-      const bar = await page.evaluate(g => {
-        const b = document.querySelector(`#bottombar [data-group="${g}"]`);
-        return b ? b.getAttribute("aria-current") : "(missing)";
-      }, r.g);
-      check(bar === "page", `${hash} at ${name}: phone bar group ${r.g} aria-current is ${bar}`);
-    } else {
-      const gear = await page.evaluate(() => Boolean(document.querySelector("#settingsBtn")));
-      check(gear, `${hash} at ${name}: the gear opens Settings`);
+    check(now === hash, `${hash} at ${name}: hash is ${now}`);
+    for (const nav of ["#side", "#bottombar"]) {
+      const cur = await page.evaluate(([n, g]) => document.querySelector(`${n} [data-group="${g}"]`)?.getAttribute("aria-current") ?? "(missing)", [nav, r.g]);
+      check(cur === "page", `${hash} at ${name}: ${nav} group ${r.g} aria-current is ${cur}`);
     }
-    // the right tab is selected, the right sub is current
-    const tabSel = await page.evaluate(t => {
-      const b = document.querySelector(`[data-gtab="${t}"]`);
-      return b ? b.getAttribute("aria-selected") : "(missing)";
-    }, r.t);
+    const tabSel = await page.evaluate(t => document.querySelector(`[data-gtab="${t}"]`)?.getAttribute("aria-selected") ?? "(missing)", r.t);
     check(tabSel === "true", `${hash} at ${name}: tab ${r.t} aria-selected is ${tabSel}`);
     if (r.s) {
-      const subCur = await page.evaluate(s => {
-        const b = document.querySelector(`[data-gsub="${s}"]`);
-        return b ? b.getAttribute("aria-current") : "(missing)";
-      }, r.s);
-      check(subCur === "true", `${hash} at ${name}: sub ${r.s} aria-current is ${subCur}`);
+      const subCur = await page.evaluate(s => document.querySelector(`[data-gsub="${s}"]`)?.getAttribute("aria-current") ?? "(missing)", r.s);
+      check(subCur === "true", `${hash} at ${name}: pill ${r.s} aria-current is ${subCur}`);
     }
     // a marked tab opens and shows its mark, with no mock numbers
     if (r.mark) {
-      const shown = await page.evaluate(() => {
-        const mk = document.querySelector("#main .mk");
-        return mk ? mk.textContent.trim() : "";
-      });
+      const shown = await page.evaluate(() => document.querySelector("#main .mk")?.textContent.trim() || "");
       check(shown.length > 0, `${hash} at ${name}: marked tab shows no mark badge`);
     }
-    // no horizontal scroll at 390 px: the six groups fit, sub-tabs scroll inside their row
+    // no horizontal scroll at 390 px: the five groups fit, tabs and pills scroll inside their row
     if (width === 390) {
       const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
       check(over <= 0, `${hash} at 390: horizontal scroll of ${over}px`);
     }
     check(errors.length === 0, `${hash} at ${name}: ${errors.join("; ")}`);
-    if (r.t === "cards" && !r.s && width === 1280) {
-      await page.screenshot({ path: path.join(outDir, `nav-${r.g}-${r.t}.png`), fullPage: false });
-    }
+    if (r.view === "projects/cards" && width === 1280) await page.screenshot({ path: path.join(outDir, "nav-projects.png") });
     await page.close();
   }
 }
-function GROUPS_PROD_HAS(r) { return r.g === "projects" || r.g === "ship"; }
+
+// ---- 1b. the 69 views of the seven-group layout (and Projects > Flow, added after it) all redirect ----
+// [old path, new path]; written by hand, so a screen that moves has to be moved here too
+const MOVED = `
+inbox/waiting today/waiting
+inbox/history today/decisions
+projects/cards pipeline/projects/cards
+projects/flow pipeline/flow/items
+projects/board/lanes pipeline/projects/roadmap
+projects/board/drafts pipeline/flow/drafts
+projects/board/signals pipeline/flow/signals
+projects/lifecycle/stages pipeline/flow/stages
+projects/lifecycle/sweep pipeline/flow/sweep
+projects/lifecycle/flow pipeline/flow/features
+projects/prototypes pipeline/flow/prototypes
+projects/sprint/board pipeline/flow/sprint
+projects/sprint/priority pipeline/projects/priority
+projects/sprint/fit pipeline/flow/fit
+projects/sprint/effort pipeline/flow/sprint
+projects/suggestions pipeline/flow/suggestions
+ship/changelog/timeline pipeline/launch/changelog
+ship/changelog/coming pipeline/launch/coming
+ship/intake/queue pipeline/flow/intake
+ship/intake/rules settings/policies/intake
+ship/prs/pipeline pipeline/flow/prs
+ship/prs/list pipeline/flow/open-prs
+ship/release/products pipeline/launch/releases
+ship/release/unreleased pipeline/flow/unreleased
+ship/comms/timeline pipeline/launch/comms
+ship/comms/changelog pipeline/launch/notes
+ship/comms/email pipeline/launch/email
+ship/comms/video pipeline/launch/video
+ship/comms/approval pipeline/launch/approval
+ship/comms/rules settings/policies/comms
+ship/day pipeline/launch/day
+agents/control agents/live/control
+agents/sessions agents/live/sessions
+agents/roles/chart agents/team/chart
+agents/roles/timeline agents/team/timeline
+agents/skills settings/skills
+agents/autopilot agents/autopilot
+agents/supervisor agents/team/supervisor
+agents/pm/run agents/team/pm
+agents/pm/rules settings/policies/pm
+agents/growth/today agents/team/growth
+agents/growth/exps pipeline/launch/experiments
+agents/growth/steer settings/policies/growth
+agents/growth/runs agents/team/growth-runs
+agents/growth/src settings/sources
+agents/support/content agents/team/content
+agents/support/faq agents/team/faq
+agents/support/battle agents/team/battle
+agents/support/help agents/team/help
+usage/tokens/by-day factory/spend/by-day
+usage/tokens/by-agent factory/spend/by-agent
+usage/tokens/by-pr factory/spend/by-pr
+usage/tokens/sources factory/spend/sources
+usage/quota/accounts factory/spend/quota
+usage/quota/dispatcher factory/spend/dispatcher
+usage/spend factory/spend/spend
+usage/cost factory/spend/cost
+usage/metrics factory/metrics
+health/jobs factory/health/jobs
+health/uptime factory/health/uptime
+health/infra factory/health/infra
+health/incidents factory/health/incidents
+settings/general/access settings/people/access
+settings/general/office settings/coverage
+settings/general/oss settings/coverage
+settings/team/people settings/people/people
+settings/team/matrix settings/people/matrix
+settings/policies/levels settings/policies/levels
+settings/policies/review settings/policies/review
+settings/coverage settings/coverage
+`.trim().split("\n").map(l => l.split(" "));
+check(MOVED.length === 70, `the table lists every old view (${MOVED.length})`);
+{
+  const { page, errors } = await newPage({ width: 1280, height: 900 });
+  await page.goto(url + "#/all/today/waiting", { waitUntil: "domcontentloaded" });
+  for (const [old, now] of MOVED) {
+    const prod = /^(projects|ship)\//.test(old) ? "acme" : "all";
+    const want = `#/${prod}/${now}`, before = errors.length;
+    await page.evaluate(() => { location.hash = "#/all/today/waiting"; });
+    await page.goto(url + `#/${prod}/${old}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(w => location.hash === w, want, { timeout: 5000 }).catch(() => {});
+    await waitStable(page);
+    const got = await page.evaluate(() => ({ hash: location.hash,
+      body: [...document.querySelectorAll("#main > :not(.tabs-wrap):not(.secrow):not(.how-banner)")].map(e => e.textContent).join("").trim().length }));
+    check(got.hash === want, `old ${old} lands on ${got.hash}, wanted ${want}`);
+    check(got.body > 0, `old ${old}: ${want} renders nothing`);
+    check(errors.length === before, `old ${old}: ${errors.slice(before).join("; ")}`);
+  }
+  await page.close();
+}
 
 // ---- 2. old hashes redirect to their new path ----
 const redirects = [
-  ["#/acme", "#/acme/projects/cards"],
-  ["#/all", "#/all/projects/cards"],
-  ["#/all/home", "#/all/inbox/waiting"],
-  ["#/acme/roadmap", "#/acme/projects/board/lanes"],
-  ["#/acme/pm", "#/acme/agents/pm/run"],
-  ["#/acme/growth", "#/acme/agents/growth/today"],
-  ["#/acme/support-outputs", "#/acme/agents/support/content"],
-  ["#/acme/agents", "#/acme/agents/sessions"],
-  ["#/acme/org", "#/acme/agents/roles/chart"],
-  ["#/acme/skills", "#/acme/agents/skills"],
-  ["#/acme/prototypes", "#/acme/projects/prototypes"],
-  ["#/all/automation", "#/all/ship/release/products"],
-  ["#/acme/automation", "#/acme/ship/release/products"],
-  ["#/acme/tokens", "#/acme/usage/tokens/by-day"],
-  ["#/all/quota", "#/all/usage/quota/accounts"],
-  ["#/acme/log", "#/acme/inbox/history"],
-  ["#/roadmap", "#/all/projects/board/lanes"],
-  ["#/p/fee-engine", "#/acme/projects/cards/fee-engine"],
+  ["#/acme", "#/acme/pipeline/projects/cards"],
+  ["#/all", "#/all/pipeline/projects/cards"],
+  ["#/all/home", "#/all/today/waiting"],
+  ["#/acme/roadmap", "#/acme/pipeline/projects/roadmap"],
+  ["#/acme/pm", "#/acme/agents/team/pm"],
+  ["#/acme/growth", "#/acme/agents/team/growth"],
+  ["#/acme/support-outputs", "#/acme/agents/team/content"],
+  ["#/acme/agents", "#/acme/agents/live/sessions"],
+  ["#/acme/org", "#/acme/agents/team/chart"],
+  ["#/acme/skills", "#/acme/settings/skills"],
+  ["#/acme/prototypes", "#/acme/pipeline/flow/prototypes"],
+  ["#/all/automation", "#/all/pipeline/launch/releases"],
+  ["#/acme/automation", "#/acme/pipeline/launch/releases"],
+  ["#/acme/tokens", "#/acme/factory/spend/by-day"],
+  ["#/all/quota", "#/all/factory/spend/quota"],
+  ["#/acme/log", "#/acme/today/decisions"],
+  ["#/roadmap", "#/all/pipeline/projects/roadmap"],
+  ["#/acme/projects", "#/acme/pipeline/projects/cards"],
+  ["#/acme/projects/board", "#/acme/pipeline/projects/roadmap"],
+  ["#/all/ship/release", "#/all/pipeline/launch/releases"],
+  ["#/all/ship/release/bogus", "#/all/pipeline/launch/releases"],
+  ["#/all/agents/growth", "#/all/agents/team/growth"],
+  ["#/all/settings/team", "#/all/settings/people/people"],
+  ["#/acme/pipeline", "#/acme/pipeline/flow/items"],
+  ["#/all/factory/bogus", "#/all/factory/metrics"],
+  ["#/p/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  ["#/acme/projects/cards/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
 ];
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
@@ -218,35 +301,35 @@ const redirects = [
   await page.keyboard.press("Escape");
   await page.waitForFunction(() => !document.querySelector("#drawer").open, null, { timeout: 5000 });
   const now = await page.evaluate(() => location.hash);
-  check(now === "#/acme/projects/cards", `Escape closed the drawer, hash is ${now}`);
+  check(now === "#/acme/pipeline/projects/cards", `Escape closed the drawer, hash is ${now}`);
   check(errors.length === 0, `drawer: ${errors.join("; ")}`);
   await page.close();
 }
 
-// ---- 4. one waiting count: sidebar badge, phone bar, Inbox ----
+// ---- 4. one waiting count: sidebar badge, phone bar, Today ----
 {
   const { page } = await newPage({ width: 390, height: 844 });
-  await page.goto(url + "#/all/inbox/waiting", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/all/today/waiting", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const counts = await page.evaluate(() => {
     const n = waitingOnYou("all");
-    const side = document.querySelector('#side [data-group="inbox"] .cnt');
-    const bar = document.querySelector('#bottombar [data-group="inbox"] .cnt');
+    const side = document.querySelector('#side [data-group="today"] .cnt');
+    const bar = document.querySelector('#bottombar [data-group="today"] .cnt');
     const rows = document.querySelectorAll("#main .ib").length;
     return { n, side: side ? side.textContent.trim() : "", bar: bar ? bar.textContent.trim() : "", rows };
   });
   check(counts.n > 0, "the seed has at least one item waiting on you");
   check(counts.side === String(counts.n), `sidebar badge ${counts.side} != waitingOnYou ${counts.n}`);
   check(counts.bar === String(counts.n), `phone bar badge ${counts.bar} != waitingOnYou ${counts.n}`);
-  check(counts.rows > 0, "Inbox > Waiting lists the waiting items");
-  // the old per-section count badges are gone: the Inbox badge is the only one in the nav
+  check(counts.rows > 0, "Today > Waiting on me lists the waiting items");
+  // the old per-section count badges are gone: the Today badge is the only one in the nav
   const navCounts = await page.evaluate(() => [...document.querySelectorAll("#side .nav .cnt,#bottombar .cnt")]
-    .filter(el => !el.closest('[data-group="inbox"]')).length);
-  check(navCounts === 0, `the nav shows ${navCounts} count badges outside the Inbox`);
+    .filter(el => !el.closest('[data-group="today"]')).length);
+  check(navCounts === 0, `the nav shows ${navCounts} count badges outside Today`);
   await page.close();
 }
 
-// ---- 5. Settings > Coverage: the map and "where did it go?" ----
+// ---- 5. Settings > Where did it go?: the map and "where did it go?" ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   await page.goto(url + "#/all/settings/coverage", { waitUntil: "domcontentloaded" });
@@ -265,7 +348,7 @@ const redirects = [
   check(cov.tables === 2, `Coverage has ${cov.tables} tables, wanted the map and the where-did-it-go list`);
   for (const old of ["Home", "Roadmap", "Product manager", "Growth", "Support outputs", "Agents",
                      "Org chart", "Skills", "Prototypes", "Automation", "Tokens", "Quota",
-                     "Decision log", "Office"]) {
+                     "Decision log", "Office", "Inbox", "Usage", "Health"]) {
     check(cov.rowText.includes(old), `Coverage answers "where did it go?" for ${old}`);
   }
   check(cov.linkCount > 20, `Coverage links ${cov.linkCount} old names to their new place`);
@@ -281,15 +364,15 @@ const redirects = [
   const apiHits = [];
   page.on("request", r => { if (r.url().includes("/api/")) apiHits.push(r.url().split("/api/")[1].split("?")[0]); });
   for (const [hash, api] of [
-    ["#/acme/projects/board/lanes", "roadmap"],
-    ["#/all/ship/release/products", "release"],
-    ["#/all/ship/prs/pipeline", "queue"],
-    ["#/all/ship/comms/timeline", "comms"],
-    ["#/all/ship/intake/queue", "board"],
-    ["#/acme/agents/pm/run", "pm"],
-    ["#/acme/agents/growth/today", "growth"],
-    ["#/acme/agents/support/content", "support-outputs"],
-    ["#/all/usage/quota/accounts", "quota"],
+    ["#/acme/pipeline/projects/roadmap", "roadmap"],
+    ["#/all/pipeline/launch/releases", "release"],
+    ["#/all/pipeline/flow/prs", "queue"],
+    ["#/all/pipeline/launch/comms", "comms"],
+    ["#/all/pipeline/flow/intake", "board"],
+    ["#/acme/agents/team/pm", "pm"],
+    ["#/acme/agents/team/growth", "growth"],
+    ["#/acme/agents/team/content", "support-outputs"],
+    ["#/all/factory/spend/quota", "quota"],
   ]) {
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(400);
@@ -298,36 +381,36 @@ const redirects = [
   await page.close();
 }
 
-// ---- 7. sub-tabs, global scope, and Escape ----
+// ---- 7. pills, global scope, and Escape ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
-  // Global group keeps product in URL while ignoring product switcher
-  await page.goto(url + "#/acme/agents/sessions", { waitUntil: "domcontentloaded" });
+  // A view with no product filter keeps the product in the URL and hides the switcher
+  await page.goto(url + "#/acme/agents/live/sessions", { waitUntil: "domcontentloaded" });
   await waitStable(page);
-  check(page.url().includes("#/acme/agents/sessions"), `global group kept product in URL (${page.url()})`);
+  check(page.url().includes("#/acme/agents/live/sessions"), `global view kept product in URL (${page.url()})`);
   const ptabsLen = await page.locator("#ptabs a").count();
-  check(ptabsLen === 0, `global group hides #ptabs switcher (found ${ptabsLen})`);
+  check(ptabsLen === 0, `global view hides #ptabs switcher (found ${ptabsLen})`);
 
-  // Ship > Comms sub-tab drives rcScreen via URL
-  await page.goto(url + "#/all/ship/comms/email", { waitUntil: "networkidle" });
+  // the Email pill drives rcScreen via the URL
+  await page.goto(url + "#/all/pipeline/launch/email", { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
   const emailActive = await page.evaluate(() => ({
     sub: document.querySelector('[data-gsub="email"]')?.getAttribute("aria-current"),
     screen: document.querySelector('[data-rc-screen="email"]')?.classList.contains("active"),
   }));
-  check(emailActive.sub === "true" && emailActive.screen, `ship/comms/email drives sub-tab and rcScreen (${JSON.stringify(emailActive)})`);
+  check(emailActive.sub === "true" && emailActive.screen, `launch/email drives pill and rcScreen (${JSON.stringify(emailActive)})`);
 
-  // Ship > Intake > Rules expands boardRules by default
-  await page.goto(url + "#/all/ship/intake/rules", { waitUntil: "networkidle" });
+  // Policies > Intake rules expands boardRules by default
+  await page.goto(url + "#/all/settings/policies/intake", { waitUntil: "networkidle" });
   await page.waitForTimeout(300);
   const rulesVisible = await page.evaluate(() => {
     const ul = document.getElementById("boardRules");
     return Boolean(ul && !ul.hidden);
   });
-  check(rulesVisible, "ship/intake/rules expands #boardRules by default");
+  check(rulesVisible, "policies/intake expands #boardRules by default");
 
   // Escape closes assignDrawer
-  await page.goto(url + "#/acme/projects/cards", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/projects/cards", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const assignBtn = page.locator("[data-assign]").first();
   if (await assignBtn.count()) {
@@ -367,20 +450,20 @@ const redirects = [
     check(!st.assign && st.drawer, `one Escape closes only the assign sheet (assign=${st.assign}, drawer=${st.drawer})`);
   } else check(false, "no Assign button in the project drawer");
   // built-in object names in the hash do not blank the page
-  for (const h of ["#/constructor", "#/__proto__", "#/all/constructor", "#/all/toString/x"]) {
-    await page.goto(url + "#/all/inbox/waiting", { waitUntil: "domcontentloaded" });
+  for (const h of ["#/constructor", "#/__proto__", "#/all/constructor", "#/all/toString/x", "#/all/pipeline/constructor", "#/all/today/__proto__"]) {
+    await page.goto(url + "#/all/today/waiting", { waitUntil: "domcontentloaded" });
     await page.goto(url + h, { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(300);
     const side = await page.evaluate(() => document.querySelectorAll("#side .nav").length);
     check(side > 0, `${h} leaves the page drawn`);
   }
-  // Sprint > Priority is built: no placeholder, the priority table renders
-  await page.goto(url + "#/acme/projects/sprint/priority", { waitUntil: "domcontentloaded" });
+  // Priority is built: no placeholder, the priority table renders
+  await page.goto(url + "#/acme/pipeline/projects/priority", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const prio = await page.evaluate(() => ({ stub: !!document.querySelector("#main .stub-card"), view: route.view }));
-  check(!prio.stub && prio.view === "pm", `sprint/priority renders the priority view (stub=${prio.stub}, view=${prio.view})`);
+  check(!prio.stub && prio.view === "pm", `projects/priority renders the priority view (stub=${prio.stub}, view=${prio.view})`);
   // views that list every product hide the product switcher
-  await page.goto(url + "#/acme/projects/lifecycle/stages", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/flow/stages", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const pills = await page.evaluate(() => document.querySelectorAll("#ptabs .ptab").length);
   check(pills === 0, `lifecycle hides the product switcher (${pills} pills)`);
@@ -388,17 +471,17 @@ const redirects = [
   await page.goto(url + "#/all/settings/coverage", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const cov = await page.evaluate(() => document.querySelector("#main").textContent);
-  check(cov.includes("#/<product>/projects/sprint/priority") && !cov.includes("#//"), "Coverage shows #/<product>/ routes");
-  check(/Roadmap priority[\s\S]{0,80}projects\/sprint\/priority|Roadmap priority[\s\S]{0,80}Sprint/.test(cov), "Coverage maps Roadmap priority to Projects > Sprint");
+  check(cov.includes("#/<product>/pipeline/projects/priority") && !cov.includes("#//"), "Coverage shows #/<product>/ routes");
+  check(/Roadmap priority[\s\S]{0,80}Pipeline > Projects > Priority/.test(cov), "Coverage maps Roadmap priority to Pipeline > Projects > Priority");
   check(errors.length === 0, `no page errors on odd hashes: ${errors.join("; ")}`);
-  // the Inbox product filter is in the URL
-  await page.goto(url + "#/acme/inbox/waiting", { waitUntil: "domcontentloaded" });
+  // the Today product filter is in the URL
+  await page.goto(url + "#/acme/today/waiting", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const pill = await page.evaluate(() => document.querySelector('[data-inbox-prod][aria-current="true"]')?.dataset.inboxProd);
-  check(pill === "acme", `#/acme/inbox/waiting filters the Inbox to that product (pill=${pill})`);
+  check(pill === "acme", `#/acme/today/waiting filters Today to that product (pill=${pill})`);
   await page.click('[data-inbox-prod="all"]');
-  await page.waitForFunction(() => location.hash.startsWith("#/all/inbox/waiting"), null, { timeout: 5000 }).catch(() => {});
-  check((await page.evaluate(() => location.hash)).startsWith("#/all/inbox/waiting"), "the All products pill changes the URL");
+  await page.waitForFunction(() => location.hash.startsWith("#/all/today/waiting"), null, { timeout: 5000 }).catch(() => {});
+  check((await page.evaluate(() => location.hash)).startsWith("#/all/today/waiting"), "the All products pill changes the URL");
   // a nav click with an unsaved answer asks first; dismissing keeps the answer and the page
   await page.evaluate(() => { dirty = true; });
   let asked = 0;
@@ -406,21 +489,21 @@ const redirects = [
   await page.click('[data-inbox-prod="acme"]');
   await page.waitForTimeout(300);
   const kept = await page.evaluate(() => ({ hash: location.hash, dirty }));
-  check(asked === 1 && kept.dirty && kept.hash.startsWith("#/all/inbox/waiting"), `pill click with an unsaved answer asks and keeps it (asked=${asked}, ${JSON.stringify(kept)})`);
+  check(asked === 1 && kept.dirty && kept.hash.startsWith("#/all/today/waiting"), `pill click with an unsaved answer asks and keeps it (asked=${asked}, ${JSON.stringify(kept)})`);
   page.once("dialog", d => { asked++; d.dismiss(); });
-  await page.click('#side [data-group="projects"]');
+  await page.click('#side [data-group="pipeline"]');
   await page.waitForTimeout(300);
-  check(asked === 2 && (await page.evaluate(() => location.hash)).startsWith("#/all/inbox/waiting"), "group click with an unsaved answer asks first");
+  check(asked === 2 && (await page.evaluate(() => location.hash)).startsWith("#/all/today/waiting"), "group click with an unsaved answer asks first");
   await page.evaluate(() => { dirty = false; });
-  // a visit to the Inbox keeps the product picked before it
-  await page.goto(url + "#/acme/projects/cards", { waitUntil: "domcontentloaded" });
+  // a visit to Today keeps the product picked before it
+  await page.goto(url + "#/acme/pipeline/projects/cards", { waitUntil: "domcontentloaded" });
   await waitStable(page);
-  await page.click('#side [data-group="inbox"]');
-  await page.waitForFunction(() => location.hash.startsWith("#/all/inbox/"), null, { timeout: 5000 }).catch(() => {});
-  await page.click('#side [data-group="projects"]');
-  await page.waitForFunction(() => location.hash.includes("/projects/"), null, { timeout: 5000 }).catch(() => {});
+  await page.click('#side [data-group="today"]');
+  await page.waitForFunction(() => location.hash.startsWith("#/all/today/"), null, { timeout: 5000 }).catch(() => {});
+  await page.click('#side [data-group="pipeline"]');
+  await page.waitForFunction(() => location.hash.includes("/pipeline/"), null, { timeout: 5000 }).catch(() => {});
   const back = await page.evaluate(() => location.hash);
-  check(back.startsWith("#/acme/projects/"), `Projects after the Inbox keeps the product (${back})`);
+  check(back.startsWith("#/acme/pipeline/"), `Pipeline after Today keeps the product (${back})`);
   await page.close();
 }
 
@@ -428,7 +511,7 @@ const redirects = [
 {
   const { page } = await newPage({ width: 1280, height: 900 });
   await page.route(/\/api\/pm(\?|$)/, r => r.fulfill({ status: 500, contentType: "application/json", body: '{"error":"boom"}' }));
-  await page.goto(url + "#/all/ship/release/unreleased", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/all/pipeline/flow/unreleased", { waitUntil: "domcontentloaded" });
   await page.waitForTimeout(1500);
   const txt = await page.evaluate(() => document.querySelector("#main").textContent);
   check(!txt.includes("No unreleased PRs") && /Could not load unreleased PRs/.test(txt), `a failed PM load shows an error, not an empty list (${txt.slice(0, 120).replace(/\s+/g, " ")})`);
@@ -436,21 +519,21 @@ const redirects = [
   await page.close();
 }
 
-// ---- 8. #238: Cards has no inbox panel and shows the Inbox link with waitingOnYou ----
+// ---- 8. #238: Burn-up has no inbox panel and shows the Inbox link with waitingOnYou ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
-  for (const [prod, hash] of [["acme", "#/acme/projects/cards"], ["all", "#/all/projects/cards"]]) {
+  for (const [prod, hash] of [["acme", "#/acme/pipeline/projects/cards"], ["all", "#/all/pipeline/projects/cards"]]) {
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     const info = await page.evaluate(p => {
       const n = waitingOnYou(p);
       const inboxPanels = document.querySelectorAll("#main .inbox").length;
-      const link = document.querySelector('#main a.inbox-wait-link[href*="/inbox/waiting"]');
+      const link = document.querySelector('#main a.inbox-wait-link[href*="/today/waiting"]');
       return { n, inboxPanels, linkText: link ? link.textContent.trim() : "", href: link ? link.getAttribute("href") : "" };
     }, prod);
     check(info.inboxPanels === 0, `${hash}: Cards has no inbox panel (found ${info.inboxPanels})`);
     check(Boolean(info.linkText) && info.linkText.includes(String(info.n)), `${hash}: Cards Inbox link "${info.linkText}" includes waitingOnYou=${info.n}`);
-    check(info.href.endsWith("/inbox/waiting"), `${hash}: Cards Inbox link href "${info.href}" targets Inbox > Waiting`);
+    check(info.href.endsWith("/today/waiting"), `${hash}: Cards Inbox link href "${info.href}" targets Today > Waiting on me`);
   }
   check(errors.length === 0, `cards inbox link: ${errors.join("; ")}`);
   await page.close();
@@ -461,14 +544,13 @@ const redirects = [
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   const markedRoutes = routes.filter(r => r.mark);
   for (const r of markedRoutes) {
-    const product = GROUPS_PROD_HAS(r) ? "acme" : "all";
-    const hash = `#/${product}/${r.g}/${r.t}${r.s ? "/" + r.s : ""}`;
+    const hash = hashOf(r);
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     const stub = await page.evaluate(() => {
       const card = document.querySelector("#main .stub-card");
       const kv = card ? card.querySelector(".kv")?.textContent || "" : "";
-      const projLinks = [...document.querySelectorAll('#main .stub-card a[href*="/projects/cards/"]')].map(a => a.getAttribute("href"));
+      const projLinks = [...document.querySelectorAll('#main .stub-card a[href*="/pipeline/projects/cards/"]')].map(a => a.getAttribute("href"));
       const protoLinks = [...document.querySelectorAll('#main .stub-card a[href*="protos/"]')].map(a => a.getAttribute("href"));
       const projIds = new Set((DATA.projects || []).map(p => p.id));
       const protoFiles = new Set((DATA.protos || []).flatMap(pr => (pr.versions || []).map(v => v.file || `protos/${pr.id}/v${v.v}.html`)));
@@ -486,7 +568,7 @@ const redirects = [
     }
   }
   // When a matching project and prototype exist in DATA, Project: <name> opens its drawer and See the prototype links to latest version
-  await page.goto(url + "#/all/health/infra", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/all/factory/health/infra", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const resolved = await page.evaluate(() => {
     const p = { ...DATA.projects[0], id: "fac-infra", name: "Infra checks", product: "acme", feat: "infra" };
@@ -494,7 +576,7 @@ const redirects = [
     DATA.protos.push({ id: "fac-infra-proto", product: "acme", feature: "Infra checks", project: "fac-infra",
       versions: [{ v: 2, status: "waiting", file: "protos/fac-infra-proto/v2.html", date: DATA.builtAt }] });
     render();
-    const pl = document.querySelector('#main .stub-card a[href*="/projects/cards/"]');
+    const pl = document.querySelector('#main .stub-card a[href*="/pipeline/projects/cards/"]');
     const pr = document.querySelector('#main .stub-card a[href*="protos/"]');
     return {
       projText: pl ? pl.textContent.trim() : "",
@@ -503,7 +585,7 @@ const redirects = [
       protoHref: pr ? pr.getAttribute("href") : "",
     };
   });
-  check(resolved.projText === "Project: Infra checks" && resolved.projHref === "#/acme/projects/cards/fac-infra",
+  check(resolved.projText === "Project: Infra checks" && resolved.projHref === "#/acme/pipeline/projects/cards/fac-infra",
     `matched project link rendered (${JSON.stringify(resolved)})`);
   check(resolved.protoText === "See the prototype" && resolved.protoHref.startsWith("protos/fac-infra-proto/v2.html"),
     `matched prototype link rendered (${JSON.stringify(resolved)})`);
@@ -515,14 +597,14 @@ const redirects = [
   await page.close();
 }
 
-// ---- 10. #240: sub-tabs render distinct content (no duplicate sibling views) ----
+// ---- 10. #240: pills render distinct content (no duplicate sibling views) ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   const groups = [
-    ["usage/tokens + spend", ["#/all/usage/tokens/by-day", "#/all/usage/tokens/by-agent", "#/all/usage/tokens/sources", "#/all/usage/spend"]],
-    ["usage/quota", ["#/all/usage/quota/accounts", "#/all/usage/quota/dispatcher"]],
-    ["ship/prs", ["#/all/ship/prs/pipeline", "#/all/ship/prs/list"]],
-    ["ship/release", ["#/all/ship/release/products", "#/all/ship/release/unreleased"]],
+    ["spend: tokens + spend", ["#/all/factory/spend/by-day", "#/all/factory/spend/by-agent", "#/all/factory/spend/sources", "#/all/factory/spend/spend"]],
+    ["spend: quota", ["#/all/factory/spend/quota", "#/all/factory/spend/dispatcher"]],
+    ["prs", ["#/all/pipeline/flow/prs", "#/all/pipeline/flow/open-prs"]],
+    ["release", ["#/all/pipeline/launch/releases", "#/all/pipeline/flow/unreleased"]],
   ];
   for (const [label, urls] of groups) {
     const texts = [];
@@ -544,6 +626,40 @@ const redirects = [
     }
   }
   check(errors.length === 0, `sub-tab distinctness: ${errors.join("; ")}`);
+  await page.close();
+}
+
+// ---- 11. phone: no history entry for the current tab, the selected pill stays in view, the header fits ----
+for (const width of [320, 360, 390]) {
+  const { page, errors } = await newPage({ width, height: 844 });
+  await page.goto(url + "#/acme/pipeline/flow/items", { waitUntil: "domcontentloaded" });
+  await waitStable(page);
+  const length = await page.evaluate(() => history.length);
+  for (const sel of ['#bottombar [data-group="pipeline"]', '#main [data-gtab="flow"]']) {
+    await page.click(sel);
+    await waitStable(page);
+    const now = await page.evaluate(() => history.length);
+    check(now === length, `${width}: ${sel} on its own screen adds ${now - length} history entries`);
+  }
+  const pillSeen = () => page.evaluate(() => {
+    const row = document.querySelector("#main .secrow").getBoundingClientRect();
+    const on = document.querySelector('#main .secrow [aria-current="true"]').getBoundingClientRect();
+    return on.left >= row.left - 1 && on.right <= row.right + 1;
+  });
+  for (const hash of ["#/acme/ship/prs/list", "#/acme/pipeline/flow/fit", "#/acme/pipeline/flow/items"]) {
+    await page.goto(url + hash, { waitUntil: "domcontentloaded" });
+    await waitStable(page);
+    check(await pillSeen(), `${width}: ${hash}: the selected pill is off screen`);
+    await page.evaluate(() => render());
+    check(await pillSeen(), `${width}: ${hash}: the selected pill is off screen after a re-render`);
+  }
+  // with "Got it" pressed the header also holds the restore link
+  await page.click("[data-how-off]");
+  await waitStable(page);
+  check(await page.locator("#howRestoreBtn").isVisible(), `${width}: no restore link after Got it`);
+  const over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+  check(over <= 0, `${width}: the header scrolls sideways by ${over}px after Got it`);
+  check(errors.length === 0, `phone ${width}: ${errors.join("; ")}`);
   await page.close();
 }
 
