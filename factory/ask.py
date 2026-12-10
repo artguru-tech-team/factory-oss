@@ -285,7 +285,10 @@ def _hold(rec, scope, why):
             rec.update(at=item["at"], scope=list(scope), item=item["id"], decision=None)
             store.append_line(ASKS_REL, rec)
     if same and store.snoozed(waiting[same["item"]]):  # asked again: it is wanted now. Outside the lock, which it takes
-        pm.snooze_item(same["item"])
+        try:
+            pm.snooze_item(same["item"])
+        except FactoryError:  # answered, closed or un-snoozed meanwhile: the request is held all the same
+            pass
     return same or rec
 
 
