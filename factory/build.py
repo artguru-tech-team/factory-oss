@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -846,12 +846,7 @@ def collect(now=None):
         if it["project"] not in ids:
             warnings.append(f"inbox {it['id']}: project {it['project']!r} is not on the page")
             continue
-        lv = {k: it.get(k) for k in ("id", "project", "kind", "title", "short", "from", "at", "context", "options", "reco", "why", "thread")}
-        lv["applied"], lv["isAction"] = it["kind"] == "applied", it["kind"] == "action"
-        tid = it.get("thread")
-        lv["target"] = (t3_hcs.get(tid) if tid else None) or "no session"
-        lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
-        levers.append(lv)
+        levers.append(lever(it, t3_hcs))
     open_ids = {lv["id"] for lv in levers}
     answers = {k: v for k, v in store.read("answers.json", {}).items() if k in open_ids}
     pr_keys = sorted({k for p in projects for k in p["prs"]})
@@ -970,6 +965,18 @@ def public_view(data):
     if isinstance(out.get("autopilot"), dict):
         out["autopilot"] = {k: v for k, v in out["autopilot"].items() if k != "pausedAll"}
     return out
+
+
+def lever(it, handles=None):
+    """An open inbox item as the page lists it. handles: {thread id: agent handle}."""
+    if it.get("ask_to"):  # a held "Do it"
+        it = ask.today_row(it)
+    lv = {k: it.get(k) for k in ("id", "project", "kind", "title", "short", "from", "at", "context", "options", "reco", "why", "thread")}
+    lv["applied"], lv["isAction"] = it["kind"] == "applied", it["kind"] == "action"
+    tid = it.get("thread")
+    lv["target"] = ((handles or {}).get(tid) if tid else None) or "no session"
+    lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
+    return lv
 
 
 def render(data):
