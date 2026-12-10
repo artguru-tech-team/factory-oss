@@ -385,7 +385,7 @@ def _file_validate_ask(rec):
     title = f'Validate the prototype of "{idea_short}"'
     context = (
         f"Prototype {rec['proto_id']} (rev {rec['rev']}) is waiting for review.\n"
-        f"Decide on the dashboard, Pipeline > Flow > Prototypes (`factory serve`) or `factory proto`.\n"
+        f"Decide on the dashboard, Pipeline > Flow, Prototype column (`factory serve`) or `factory proto`.\n"
         f"The factory reads the verdict from the prototype, not from this answer."
     )
     return store.add_ask_item(

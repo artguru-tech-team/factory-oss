@@ -246,7 +246,7 @@ def _is_valid_product(prod, name: str = ""):
 def automation_url() -> str | None:
     """The dashboard's Develop queue link (config site.url), or None when it is not set."""
     base = config.get("site.url")
-    return f"{base.rstrip('/')}/#/all/pipeline/flow/prs" if isinstance(base, str) and base.strip() else None
+    return f"{base.rstrip('/')}/#/all/pipeline/flow/items/prs" if isinstance(base, str) and base.strip() else None
 
 
 def close_comment() -> str:

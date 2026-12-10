@@ -680,6 +680,11 @@ def _bare_yes(note):
     return bool(words) and words <= YES_WORDS
 
 
+def _hidden(st, now):
+    """{signal id: "ignore" or "ok"} for the signals the owner hid and that are still hidden."""
+    return {k: v.get("by") for k, v in st["signals"].items() if (_ts(v.get("until")) or now) > now}
+
+
 def signals(now=None):
     """What people asked for in the last 7 days, newest first, each mapped to roadmap rows.
     Support: the digest's posted results. You: inbox answers with a note, and your messages to agents.
@@ -730,11 +735,11 @@ def signals(now=None):
     out += _guarded(errs, "answers.json", answers, []) + _guarded(errs, "relay.json", messages, []) + old_items
     rows = _guarded(errs, "roadmap.json", lambda: [i for i in roadmap.items() if i.get("lane") != "done"], [])
     st = _guarded(errs, "pm.json", state, None) or {"signals": {}, "sent": {}}
-    hidden = {k: v for k, v in st["signals"].items() if (_ts(v.get("until")) or now) > now}
+    hidden = _hidden(st, now)
     for s in out:
         s["maps"] = maps_to(s["title"], rows)
         if s["id"] in hidden:
-            s["hidden"] = hidden[s["id"]].get("by")
+            s["hidden"] = hidden[s["id"]]
         elif s["src"] == "Support":
             s["agent"] = _agent(st, "prototype", s["id"], now)
     out.sort(key=lambda s: _ts(s["at"]), reverse=True)
@@ -1017,7 +1022,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
         if x.get("spent") and not ((_ts((st.get("snoozed") or {}).get(x["project"])) or now) > now):
             card("feature", f"unstick:{x['id']}", None, f"{x['title']} is still in {x['stageName']} after an agent", x["spent"],
                  "The PM sends one agent per stage, so it sends no other here.",
-                 f"Open {screens.name('projects/lifecycle/stages')} to see what blocks it; Send agent there asks for another (2 min).", tab="life")
+                 f"Open its row in {screens.name('projects/flow')} to see what blocks it; Send agent there asks for another (2 min).", tab="life")
     if len(stalled) > STALLED_CARDS:
         head = f"{len(stalled)} chores moved nothing"
         text = ", ".join(c["title"] for c in stalled[:2]) + f" (+{len(stalled) - 2} more)"
@@ -1029,7 +1034,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                     "target": "all~" + hashlib.sha1("\n".join(sorted(c["target"] for c in stalled)).encode()).hexdigest()[:12],
                     "rows": rows, "title": head, "text": text, "meta": head, "what": f"{head}.",
                     "why": "Repeating a step that moved nothing changes nothing.",
-                    "reco": recos.pop() if len(recos) == 1 else f"Take them one by one in Pipeline > Projects and {screens.name('projects/lifecycle/stages')} (2 min each)."}]
+                    "reco": recos.pop() if len(recos) == 1 else f"Take them one by one in Pipeline > Projects and {screens.name('projects/flow')} (2 min each)."}]
     for c in stalled:
         c.pop("full", None)
     out += stalled
@@ -1405,6 +1410,11 @@ def serve_payload(now=None):
         return overview(now)
     snap["answers"] = answers_today(st, now)
     snap["today"] = today_view(st, now)
+    hidden = _hidden(st, now)  # ignored or restored since the run, so a reload shows it
+    for s in snap.get("signals") or []:
+        s.pop("hidden", None)
+        if s["id"] in hidden:
+            s["hidden"] = hidden[s["id"]]
     since = datetime.combine(now.date() - timedelta(days=1), datetime.min.time(), timezone.utc)
     snap["runs"] = _page_runs(st, since)
     snap["auto"] = auto_view(st, now)
@@ -2250,7 +2260,7 @@ def _validation_ask(r):
     label = store.strip_links(f"{x.get('feature') or x['id']} v{v['v']}")
     base, rel = config.get("site.url"), v.get("file") or f"protos/{x['id']}/v{v['v']}.html"
     link = f"[{label}]({base.rstrip('/')}/{rel}?t={store.proto_token(rel)})" if isinstance(base, str) and base.strip() \
-        else f"{label} in {screens.name('projects/prototypes')} ({x['id']})"
+        else f"{label} in {screens.name('projects/flow')}, Prototype column ({x['id']})"
     return ([x["id"], v["v"]], "Validate prototype", f"Validate the prototype of {store.strip_links(r['title'])}",
             f"Open the prototype: {link}\nValidate it or send it back there. The factory reads the verdict from the prototype.",
             [["a", "Validated in Prototypes"], ["b", "Sent back"]])

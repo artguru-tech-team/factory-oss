@@ -695,7 +695,7 @@ class ItemTest(FlowBase):
         flow.record(NOW - timedelta(days=30))
         self.assertIsNone(flow.item("acme/shop#1", NOW)["action"])  # over, but the PM does not follow bugs
         store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
-        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "nudged", "at": ago(days=1)})
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "nudged", "at": ago(days=1), "undo": True})
         store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {},
                                 "nudged": {"widgets": {"at": ago(days=pm.NUDGE_DAYS + 1)}}})
         self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "unstick"})

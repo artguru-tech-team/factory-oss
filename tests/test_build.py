@@ -562,7 +562,6 @@ const out = {{
   projHtml: vm.runInContext('agentsBox(DATA.projects[0])', ctx),
   tokensHtml: ctx.viewTokens("bk", "by-agent"),
   apHtml: ctx.viewAutopilotTab("bk"),
-  sprintHtml: ctx.viewSprint("bk"),
 }};
 process.stdout.write(JSON.stringify(out));
 '''
@@ -587,12 +586,11 @@ process.stdout.write(JSON.stringify(out));
         self.assertIn('href="https://t3.example.com/threads/env-0000/thr-live"', s["tokensHtml"])
         self.assertIn("Open parent in T3", s["tokensHtml"])
         self.assertIn('aria-disabled="true"', s["apHtml"])
-        self.assertIn("chipw", s["sprintHtml"])
 
         u = res_by_mode["unset"]
         for k in ("liveBtn", "closedBtn", "noneBtn", "realIdBtn"):
             self.assertEqual(u[k], "")
-        for k in ("inboxHtml", "agentsHtml", "projHtml", "tokensHtml", "apHtml", "sprintHtml"):
+        for k in ("inboxHtml", "agentsHtml", "projHtml", "tokensHtml", "apHtml"):
             self.assertNotIn("t3b", u[k])
             self.assertNotIn("t3p", u[k])
         self.assertIn("Open in T3 is off", u["agentsHtml"])

@@ -145,6 +145,8 @@ def _bug_rows(rows, cards, seen, rel, now):
         rows[c["id"]] = {
             "id": c["id"], "type": "bug", "title": c.get("title") or c["id"], "product": c.get("product"),
             "project": None, "url": c.get("url"), "stage": stage,
+            # the PR that closes it, so Flow can list it on this row and not under "Other PRs"
+            "pr": f"{pr['repo']}#{pr['number']}" if pr.get("repo") and pr.get("number") else None,
             "since": merged if stage == REVIEW else None,  # the wait for prod starts at the merge, not at the review
             "limitDays": None if stage >= RELEASED else pm.STUCK_DAYS["Develop"] if col == "merged" else LIMITS[stage],
             "stuck": stuck, "next": "Check why it is stuck" if stuck and col != "waiting" else nxt,
@@ -338,7 +340,7 @@ def data(now=None, only=None):
 
 def _action(row, now):
     """The one button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
-    {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at} or
+    {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at, undo?} or
     {kind: asked, item}: an unstick is already out; {kind: snoozed, item}: its question waits under Snoozed;
     None: nothing to press."""
     pid = row["project"]
@@ -371,7 +373,7 @@ def _action(row, now):
     st = pm.state()
     at = pm._ts((st["nudged"].get(row["id"]) or {}).get("at"))
     if at and now - at < timedelta(days=pm.NUDGE_DAYS):
-        return {"kind": "nudged", "at": store.iso(at)}
+        return {"kind": "nudged", "at": store.iso(at), "undo": True}  # the note Undo removes; a sent agent stays
     if sent := pm._agent(st, "unstick", row["id"], now)["sent"]:  # the PM's own send records only `sent`, not `nudged`
         return {"kind": "nudged", "at": sent["at"]}
     return {"kind": "unstick"}
