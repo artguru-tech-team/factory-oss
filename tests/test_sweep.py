@@ -383,6 +383,18 @@ class SentryForeignReasonTest(unittest.TestCase):
     def test_one_script_of_ours_keeps_the_issue(self):
         self.assertIsNone(sweep.sentry_foreign_reason(self.f("<anonymous>", "app:///_next/static/chunks/1.js?v=2")))
         self.assertIsNone(sweep.sentry_foreign_reason(self.f("/var/task/server.py")))
+        self.assertIsNone(sweep.sentry_foreign_reason(self.f("app:///en/page") * 9 + self.f("app:///_next/a.js")))
+
+    def test_anything_not_positively_foreign_is_kept(self):
+        for name in ("./src/components/Card.vue", "app/models/user.rb", "/app/main.go", "com/acme/Foo.java",
+                     "app:///index.android.bundle", "package:myapp/main.dart", "", None,
+                     "app:///_next/static/chunks/1.js#x", "webpack://_N_E/./src/app/page.tsx"):
+            self.assertIsNone(sweep.sentry_foreign_reason(self.f("<anonymous>", name)), name)
+
+    def test_control_characters_in_filenames_are_neutralised(self):
+        reason = sweep.sentry_foreign_reason(self.f("app:///en/x\nsentry o/r W-9: filed #1\x1b[2J"))
+        self.assertNotIn("\n", reason)
+        self.assertNotIn("\x1b", reason)
 
     def test_no_frames_proves_nothing(self):
         self.assertIsNone(sweep.sentry_foreign_reason([]))
