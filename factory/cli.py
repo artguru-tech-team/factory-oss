@@ -2480,15 +2480,14 @@ def autopilot_resume(a):
 
 def autopilot_done(a):
     proj = next((p for p in store.projects() if p["id"] == a.project), None)
-    if proj and not proj.get("closedAt"):
-        kind = proj.get("kind", "build")
-        if kind != "build":
-            raise FactoryError(f"{a.project} is a {kind} project: it never finishes, so autopilot stays on")
-        if not pm.done(proj):
-            raise FactoryError(f"{a.project} still has plan units open: finish them, or close the project with factory project close")
+    if proj and not proj.get("closedAt") and proj.get("kind", "build") == "build" and not pm.done(proj):
+        raise FactoryError(f"{a.project} still has plan units open: finish them, or close the project with factory project close")
     with lock():
         cfg = store.autopilot()
         entry = _ap_entry(cfg, a.project)
+        if autopilot.rolling(entry, a.project):
+            raise FactoryError(f"{a.project} has the automatic goal of a {proj['kind']} project: it moves to the next item "
+                               "and is never met, so autopilot stays on")
         entry["enabled"] = False
         autopilot._record(entry, "done", datetime.now(timezone.utc), a.project)
         store.save_autopilot(cfg)

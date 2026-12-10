@@ -429,6 +429,25 @@ class AutopilotRunTest(Base):
         self.assertEqual(summary["results"], {"ds": "skipped earlier nudge not delivered yet"})
         me.assert_not_called()
 
+    def test_automatic_run_goal_survives_a_page_save_and_its_nudge_omits_done(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["product", "set", "bk", "--name", "Acme", "--workspace", WS])
+            cli.main(["project", "add", "ds", "--product", "bk", "--kind", "run", "--name", "DS"])
+        self.seed("ds", "idle1")
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["goal_source"] = "auto"
+        store.save_autopilot(cfg)
+        same = cfg["projects"]["ds"]["goal"]
+        code, _ = serve.save_autopilot({"action": "save", "project": "ds", "goal": same, "every_hours": 6})
+        self.assertEqual((code, store.autopilot()["projects"]["ds"]["goal_source"]), (200, "auto"))
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            autopilot.run(now=NOW)
+        self.assertNotIn("autopilot done", me.call_args[0][1])
+        serve.save_autopilot({"action": "save", "project": "ds", "goal": "one thing"})
+        self.assertEqual(store.autopilot()["projects"]["ds"]["goal_source"], "page")
+
     def test_nudge_text_uses_goal_source_and_no_owner_name(self):
         self.seed("ds", "idle1")
         cfg = store.autopilot()
@@ -541,11 +560,23 @@ class AutopilotCliTest(Base):
         self.assertIn("still has plan units open: finish them, or close the project with factory project close", err)
         self.assertTrue(store.autopilot()["projects"]["ds"]["enabled"])
 
-        # run and loop projects refuse
-        self.assertIn("ops is a run project: it never finishes, so autopilot stays on",
-                      self.fails("autopilot", "done", "ops"))
-        self.assertIn("lp is a loop project: it never finishes, so autopilot stays on",
-                      self.fails("autopilot", "done", "lp"))
+        # the automatic goal of a run or loop project is never met: refused, and its nudge omits done
+        cfg = store.autopilot()
+        for pid in ("ops", "lp"):
+            cfg["projects"][pid]["goal_source"] = "auto"
+        store.save_autopilot(cfg)
+        for pid, kind in (("ops", "run"), ("lp", "loop")):
+            self.assertIn(f"automatic goal of a {kind} project", self.fails("autopilot", "done", pid))
+            self.assertTrue(store.autopilot()["projects"][pid]["enabled"])
+            self.assertTrue(autopilot.rolling(cfg["projects"][pid], pid))
+        self.assertNotIn("autopilot done", autopilot.nudge_text("g", "ops", can_done=False))
+
+        # a goal written by hand has an end, whatever the kind of project
+        for pid in ("ops", "lp"):
+            self.ok("autopilot", "set", pid, "--goal", "one thing")
+            self.assertFalse(autopilot.rolling(store.autopilot()["projects"][pid], pid))
+            self.ok("autopilot", "done", pid)
+            self.assertFalse(store.autopilot()["projects"][pid]["enabled"])
 
         # build project with pm.done == True succeeds
         p["phases"] = [{"name": "A", "total": 2, "merged": 2}]

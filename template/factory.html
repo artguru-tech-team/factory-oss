@@ -3452,7 +3452,7 @@ function renderContext(s){
 function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.from==="ask"?"ask panel":l.target||"no session";
-  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(p.name)} · ${esc(l.short)}`;
+  const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
   return `<div class="ib ${open?"open":""} ${a?"done":""}" data-id="${l.id}">
    <div class="ib-top">

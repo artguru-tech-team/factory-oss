@@ -735,8 +735,9 @@ def save_autopilot(patch):
                 entry["proposal"] = None
                 entry["goal_source"] = "proposal"
             elif goal is not None:
+                if goal.strip() != (entry.get("goal") or "").strip():  # the page sends the goal with every save
+                    entry["goal_source"] = "page"
                 entry["goal"] = goal.strip()
-                entry["goal_source"] = "page"
                 entry["goal_status"] = "set"
                 entry["proposal"] = None
             if every is not None:
