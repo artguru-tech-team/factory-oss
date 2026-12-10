@@ -429,6 +429,25 @@ class AutopilotRunTest(Base):
         self.assertEqual(summary["results"], {"ds": "skipped earlier nudge not delivered yet"})
         me.assert_not_called()
 
+    def test_automatic_run_goal_survives_a_page_save_and_its_nudge_omits_done(self):
+        with mock.patch("sys.stdout"):
+            cli.main(["product", "set", "bk", "--name", "Acme", "--workspace", WS])
+            cli.main(["project", "add", "ds", "--product", "bk", "--kind", "run", "--name", "DS"])
+        self.seed("ds", "idle1")
+        cfg = store.autopilot()
+        cfg["projects"]["ds"]["goal_source"] = "auto"
+        store.save_autopilot(cfg)
+        same = cfg["projects"]["ds"]["goal"]
+        code, _ = serve.save_autopilot({"action": "save", "project": "ds", "goal": same, "every_hours": 6})
+        self.assertEqual((code, store.autopilot()["projects"]["ds"]["goal_source"]), (200, "auto"))
+        with mock.patch.object(autopilot, "agent_rows", return_value=self.agents(idle1="done")), \
+             mock.patch("factory.relay.enqueue_message") as me, \
+             mock.patch("factory.relay.trigger_delivery_async"):
+            autopilot.run(now=NOW)
+        self.assertNotIn("autopilot done", me.call_args[0][1])
+        serve.save_autopilot({"action": "save", "project": "ds", "goal": "one thing"})
+        self.assertEqual(store.autopilot()["projects"]["ds"]["goal_source"], "page")
+
     def test_nudge_text_uses_goal_source_and_no_owner_name(self):
         self.seed("ds", "idle1")
         cfg = store.autopilot()
