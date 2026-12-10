@@ -282,6 +282,13 @@ class MergeTest(FlowBase):
         feature_record(1, 2, ask_id="d1", since=ago(days=90))
         self.assertEqual(self.row(), (1, "d1"))
 
+    def test_a_snoozed_question_still_keeps_an_old_record_without_waiting_on_you(self):
+        snapshot(life("widgets", "Day 7", 7))
+        questions(("d1", {"snooze": {"until": "2999-01-01T08:00:00Z"}}))
+        feature_record(1, 2, ask_id="d1", since=ago(days=90))
+        row = self.rows()["widgets"]
+        self.assertEqual((row["stage"], row["waitsOnYou"]), (1, False))
+
     def test_words_about_another_stage_or_an_earlier_move_are_dropped(self):
         snapshot(life("widgets", "Roadmap", 30, stuck=True))
         feature_record(1, 3)
@@ -701,6 +708,14 @@ class ItemTest(FlowBase):
         questions(("d7", {}))
         got = flow.item("widgets", NOW)
         self.assertEqual((got["row"]["question"], got["action"]), ("d7", None))
+
+    def test_a_snoozed_unstick_question_is_not_called_answered(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        questions(("d7", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "stage": "Build",
+                          "snooze": {"until": "2999-01-01T08:00:00Z"}}))
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "snoozed", "item": "d7"})
+        store.write("answers.json", {"d7": {"choice": "a", "at": ago(hours=1)}})
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "asked", "item": "d7"})
 
     def test_a_record_that_moved_on_beats_the_stuck_snapshot(self):
         snapshot(life("widgets", "Build", 30, stuck=True))

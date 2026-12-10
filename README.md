@@ -84,7 +84,7 @@ A guard protects against development checkouts writing live state: when running 
 | `events.jsonl`, `events.1.jsonl` | the event log and its previous file (see Events); `events.lock` serializes writers and readers |
 | `events-agents.json` | `{at, agents}`: each agent's state at the last build and when that build collected it, the baseline for `agent.status` events; an older build that finishes after a newer one logs nothing (safe to delete: the next build starts a new one) |
 | `flow.json` | `{item id: {stage, at[, card]}}`: the stage each Flow row was in at the last build, for its time in stage |
-| `inbox.json` | open inbox items and resolved ones (the decision log). A snoozed item carries `snooze: {until, at}`: it is snoozed while `until` is in the future, and back from snooze after that or once it carries `off: true` (un-snoozed by hand) |
+| `inbox.json` | open inbox items and resolved ones (the decision log). A snoozed item carries `snooze: {until, at}`: it is snoozed while `until` is in the future, and back from snooze after that or once it carries `off: true` (un-snoozed by hand). `snoozePrev` is the value before the last change, for Undo |
 | `questions.json` | one row for each model call of the + New questions: `{history: [{at, cost_usd, error?}]}`, the last 200 |
 | `answers.json` | The owner's answers, written by the page through `POST /api/answers` |
 | `merges.json` | the daily merge batch: `{"<inbox item id>": {"at": "<iso>", "prs": [{"repo", "number", "head", "title"}], "answer"?: "a"\|"b", "results"?: [{"repo", "number", "result"}], "appliedAt"?: "<iso>"}}` (each result is `merged`, `skipped by owner` or `not merged: <reason>`), written by `factory merges ask/apply` (see Merge batch) |
@@ -1035,7 +1035,7 @@ The page checks `GET /api/inbox/open` every 30 seconds. An item an agent has clo
 - **Saving an answer to a closed item.** The server answers 409. The page shows "Already handled by the agent (the answer was applied at HH:MM UTC)." when the agent applied an earlier answer, or "(closed at HH:MM UTC)." otherwise, and removes the item 3 seconds later.
 - **Full reload.** The page reloads itself only when nothing is being typed (no answer draft, no message draft, no 409 notice showing).
 
-**Snooze.** The clock button on an item (or `s`) snoozes it until tomorrow, next Monday, the same day next month or a picked date. It moves to a **Snoozed** section, leaves every waiting count, the notification mails and the Office, and comes back to the top at 08:00 UTC on its day. It can still be answered or un-snoozed, and the morning memo names it as "Snoozed, nothing to do". Only an owner snoozes (`POST /api/inbox/snooze {id, until: "YYYY-MM-DD"|null}` or `{id, undo: <the snooze that call returned>}`, refused once the item has changed since). A snoozed question still holds its project's agents.
+**Snooze.** The clock button on an item (or `s`) snoozes it until tomorrow, next Monday, the same day next month or a picked date. It moves to a **Snoozed** section, leaves every waiting count, the notification mails and the Office, and comes back to the top at 08:00 UTC on its day. It can still be answered or un-snoozed, and the morning memo names it as "Snoozed, nothing to do". Only an owner snoozes (`POST /api/inbox/snooze {id, until: "YYYY-MM-DD"|null}` or `{id, undo: <the snooze that call returned>}`, refused once the item has changed since). A snoozed question still holds its project's agents. Sending the same held "Do it" again brings a snoozed one back.
 
 ## The + New menu
 

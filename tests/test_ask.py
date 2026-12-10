@@ -215,6 +215,13 @@ class DoItTest(Base):
         self.assertEqual(ask.send("merge it, then tell me", "inbox", "d1", mode="do")["id"], rec["id"])  # a double press
         self.assertEqual(len(self.inbox()), 1)
 
+    def test_the_same_request_again_brings_a_snoozed_one_back(self):
+        rec, item = self.held()
+        pm.snooze_item(item["id"], "2999-01-01")
+        again, now_item = self.held()
+        self.assertEqual((again["item"], len(self.inbox()), store.snoozed(now_item)), (item["id"], 1, False))
+        self.assertEqual(self.held()[0]["item"], item["id"])  # already back: nothing to un-snooze
+
     def test_approve_sends_the_stored_request_once(self):
         rec, item = self.held()
         self.assertEqual(self.answer(item, "approve", "squash it")[0], 200)

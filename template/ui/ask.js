@@ -68,7 +68,8 @@ function askSend(text,to,mode="ask"){
     .then(r=>{
       if((askDrafts[k]||"").trim()===text){delete askDrafts[k];if(askKey(askUI.ctx)===k)$("#askIn").value=""}
       // a held request is a new Today row: show it and count it now, not at the next build
-      if(r.lever&&proj(r.lever.project)&&!DATA.levers.some(l=>l.id===r.lever.id)){DATA.levers.push(r.lever);renderPreservingDraft()}
+      // one already listed was perhaps snoozed, and asking again brought it back
+      if(r.lever&&proj(r.lever.project)){const had=DATA.levers.find(l=>l.id===r.lever.id);if(had)had.snooze=r.lever.snooze;else DATA.levers.push(r.lever);renderPreservingDraft()}
       askUI.route=null;askLoad();askLevel();
     })
     .catch(e=>{askUI.err="Not sent: "+e.message;askDraw()})

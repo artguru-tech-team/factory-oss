@@ -186,13 +186,14 @@ def _about(it):
 
 
 def _open_asks(now):
-    """({id: question waiting on you}, {item id it is about: the oldest of them})."""
+    """({id: open question}, {item id it is about: the oldest one waiting on you}). A snoozed question is still open,
+    so it keeps its feature record, but it does not wait on you."""
     answers, every, first = store.read("answers.json", {}), {}, {}
     for it in store.inbox()["items"]:
-        if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers or store.snoozed(it, now):
+        if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers:
             continue
         every[it["id"]] = it
-        if key := _about(it):
+        if not store.snoozed(it, now) and (key := _about(it)):
             first.setdefault(key, it)
     return every, first
 
@@ -237,7 +238,10 @@ def items(now=None):
     for row in rows.values():
         if row["type"] == "feature":  # a row with no record shows the snapshot's stage: wrong if a record is unreadable
             row["unsure"] = bool(row.get("unsure")) or "snapshot" in bad or ("features" in bad and "run" not in row)
-        _finish(row, every.get(row.pop("ask", None)) or first.get(row["id"]), seen.get(row["id"]), now)
+        own = every.get(row.pop("ask", None))
+        if own and store.snoozed(own, now):
+            own = None
+        _finish(row, own or first.get(row["id"]), seen.get(row["id"]), now)
 
     def lost(item):
         if "#" in item:  # a bug: <repo>#<number>
@@ -330,7 +334,8 @@ def data(now=None, only=None):
 def _action(row, now):
     """The one button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
     {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at} or
-    {kind: asked, item}: an unstick is already out; None: nothing to press."""
+    {kind: asked, item}: an unstick is already out; {kind: snoozed, item}: its question waits under Snoozed;
+    None: nothing to press."""
     pid = row["project"]
     if row["stage"] == PROTOTYPE and pid:
         protos = store.protos()
@@ -355,7 +360,9 @@ def _action(row, now):
         return None
     item, asked_in = pm._open_questions(now).get(row["id"]) or (None, None)  # the server's own refusal rule
     if item and asked_in in (None, stage):
-        return {"kind": "asked", "item": item}
+        asleep = item not in store.read("answers.json", {}) \
+            and any(x["id"] == item and store.snoozed(x, now) for x in store.inbox()["items"])
+        return {"kind": "snoozed" if asleep else "asked", "item": item}
     st = pm.state()
     at = pm._ts((st["nudged"].get(row["id"]) or {}).get("at"))
     if at and now - at < timedelta(days=pm.NUDGE_DAYS):
