@@ -76,9 +76,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   }, [selector, kind, files]);
 
   // ---------- a held request ----------
-  const held = read("inbox.json").items.find(x => x.title === "Do it: tidy the table").id;
-  await p.click(`#main [data-lever="${held}"]`);
-  ok(await p.locator(`#main form[data-form="${held}"] textarea`).count() === 1 && await p.locator(`#main form[data-form="${held}"] .vb`).count() === 0, "a held request offers a note and no attach box");
+  const doIt = read("inbox.json").items.find(x => x.title === "Do it: tidy the table").id;
+  await p.click(`#main [data-lever="${doIt}"]`);
+  ok(await p.locator(`#main form[data-form="${doIt}"] textarea`).count() === 1 && await p.locator(`#main form[data-form="${doIt}"] .vb`).count() === 0, "a held request offers a note and no attach box");
 
   // ---------- an ask only code reads ----------
   const gate = read("inbox.json").items.find(x => x.from === "levels" && x.title === "Allow the next step?").id;
