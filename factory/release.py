@@ -438,7 +438,8 @@ def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | 
     """Return (newest_green_sha, tip_sha) along product's base branch first-parent line."""
     repo = product["repo"]
     base = product.get("base", "develop")
-    commits = sources.gh_json("api", f"repos/{repo}/commits?sha={base}&per_page={limit}") or []
+    # The dated list mixes in PR-branch commits; the walk below keeps first parents only.
+    commits = sources.gh_json("api", f"repos/{repo}/commits?sha={base}&per_page=100") or []
     if not isinstance(commits, list) or not commits:
         return (None, None)
     first = commits[0]

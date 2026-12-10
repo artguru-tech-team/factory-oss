@@ -528,7 +528,7 @@ class ReleaseTest(unittest.TestCase):
     def test_newest_green_sha_skips_non_green_tip(self, mock_gh):
         product = {"repo": "org/repo", "base": "develop"}
         def fake_gh(cmd, path):
-            if path == "repos/org/repo/commits?sha=develop&per_page=30":
+            if path == "repos/org/repo/commits?sha=develop&per_page=100":
                 return [
                     {"sha": "tip_red", "parents": [{"sha": "mid_green"}]},
                     {"sha": "mid_green", "parents": [{"sha": "older_green"}]},
@@ -550,7 +550,7 @@ class ReleaseTest(unittest.TestCase):
     def test_newest_green_sha_returns_none_when_none_green(self, mock_gh):
         product = {"repo": "org/repo", "base": "develop"}
         def fake_gh(cmd, path):
-            if path == "repos/org/repo/commits?sha=develop&per_page=30":
+            if path == "repos/org/repo/commits?sha=develop&per_page=100":
                 return [
                     {"sha": "c1", "parents": [{"sha": "c2"}]},
                     {"sha": "c2", "parents": []},
@@ -567,7 +567,7 @@ class ReleaseTest(unittest.TestCase):
     def test_newest_green_sha_follows_first_parent_only(self, mock_gh):
         product = {"repo": "org/repo", "base": "develop"}
         def fake_gh(cmd, path):
-            if path == "repos/org/repo/commits?sha=develop&per_page=30":
+            if path == "repos/org/repo/commits?sha=develop&per_page=100":
                 return [
                     {"sha": "tip_merge", "parents": [{"sha": "dev_red"}, {"sha": "branch_green"}]},
                     {"sha": "branch_green", "parents": [{"sha": "dev_green"}]},
@@ -596,7 +596,7 @@ class ReleaseTest(unittest.TestCase):
     def test_newest_green_sha_continues_when_ci_green_raises(self, mock_gh):
         product = {"repo": "org/repo", "base": "develop"}
         def fake_gh(cmd, path):
-            if path == "repos/org/repo/commits?sha=develop&per_page=30":
+            if path == "repos/org/repo/commits?sha=develop&per_page=100":
                 return [
                     {"sha": "tip_err", "parents": [{"sha": "mid_green"}]},
                     {"sha": "mid_green", "parents": []},
