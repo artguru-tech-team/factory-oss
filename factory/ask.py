@@ -295,9 +295,19 @@ def decide(item, choice, note=""):
     if not rec or rec.get("item") != item["id"]:
         raise Unknown(f"no held request behind {item['id']}")
 
+    def refuse():  # what refuses an Approve: run again under the lock that queues, so nothing changes in between
+        if _level(rec["scope"]) == "off":
+            raise FactoryError(OFF)
+        if pm.paused_all():
+            raise FactoryError("All agents are paused, so nothing was sent. Resume them in Agents > Control, then approve.")
+        if (pm.thread_record(pm.state(), rec["thread"]) or {}).get("act") == pm.STOPPED:  # as control_message refuses it
+            raise FactoryError(f"{rec['to']} was stopped: a message would start it again. Relaunch it on Agents > Control, then approve.")
+
     def settle(entry):  # the caller holds store.lock()
         if all(x["id"] != item["id"] for x in store.inbox()["items"]):
             raise AlreadyDecided(f"{item['id']} is already handled")
+        if entry:
+            refuse()
         answers = store.read("answers.json", {})
         answers[item["id"]] = {"choice": choice, "note": note, "at": store.now_iso()}
         store.write("answers.json", answers)
@@ -311,15 +321,12 @@ def decide(item, choice, note=""):
             settle(None)
         return rec, None
     product, project = rec["scope"]
-    if _level(rec["scope"]) == "off":
-        raise FactoryError(OFF)
-    if pm.paused_all():
-        raise FactoryError("All agents are paused, so nothing was sent. Resume them in Agents > Control, then approve.")
+    refuse()
     if relay.is_thread_live(rec["thread"]) is False:
         target, fell = _factory_instead(rec["thread"], rec["to"])
         rec.update(to=target["name"], thread=target["thread"], fellBack=fell)
-    if (pm.thread_record(pm.state(), rec["thread"]) or {}).get("act") == pm.STOPPED:  # as control_message refuses it
-        raise FactoryError(f"{rec['to']} was stopped: a message would start it again. Relaunch it on Agents > Control, then approve.")
+        refuse()
+    pm._resolve_control_thread(rec["thread"])  # the refusals of control_message: T3 unreadable, a closed thread, a subagent
     warning = pm.owner_warning(rec["thread"], product, project)
     extra = f" The owner added: {json.dumps(note.strip(), ensure_ascii=False)}." if note.strip() else ""
     relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle)

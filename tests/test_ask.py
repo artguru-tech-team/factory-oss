@@ -354,6 +354,19 @@ class DoItTest(Base):
         self.assertEqual((relay.load_outbox(), [x["id"] for x in self.inbox()], ask.get(rec["id"])["decision"]),
                          ([], [item["id"]], None))
 
+    def test_approve_is_refused_when_t3_cannot_be_read_or_a_pause_lands_before_the_send(self):
+        rec, item = self.held()
+        with mock.patch.object(pm, "_resolve_control_thread", side_effect=store.FactoryError("T3 cannot be read (boom): nothing was changed")):
+            status, got = self.answer(item, "approve")
+        self.assertEqual((status, "T3 cannot be read" in got["error"]), (400, True))
+        # a pause after the first checks and before the queue: the check under the lock still refuses
+        real = pm._resolve_control_thread
+        with mock.patch.object(pm, "_resolve_control_thread", side_effect=lambda *a, **k: (pm.control_pause_all(True), real(*a, **k))[1]):
+            status, got = self.answer(item, "approve")
+        self.assertEqual((status, "paused" in got["error"]), (400, True))
+        self.assertEqual((relay.load_outbox(), [x["id"] for x in self.inbox()], ask.get(rec["id"])["decision"]),
+                         ([], [item["id"]], None))
+
     def test_a_reached_budget_only_warns_on_approve(self):
         _, item = self.held()
         with mock.patch.object(budget, "check_product",
