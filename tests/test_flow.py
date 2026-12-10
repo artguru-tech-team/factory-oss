@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
-from factory import access_jwt, ask, assign, build, config, flow, pm, relay, runner, serve, sources, store
+from factory import access_jwt, ask, assign, build, config, feature, flow, pm, relay, runner, serve, sources, store
 from tests.test_ask import Base
 
 NOW = datetime(2030, 3, 10, 12, 0, tzinfo=timezone.utc)
@@ -126,7 +126,7 @@ class AgeTest(FlowBase):
         self.assertFalse(self.rows()["acme/shop#1"]["over"])
 
     def test_an_old_snapshot_ages_to_now(self):
-        snapshot(life("acme:a", "Build", 1), life("acme:b", "Build", 20, unread=True), at=ago(days=10))
+        snapshot(life("acme:a", "Build", 1), life("acme:b", "Build", 1, unread=True), at=ago(days=10))
         got = self.rows()
         self.assertEqual((got["acme:a"]["age"], got["acme:a"]["over"], got["acme:a"]["next"]), ("11d", True, "No update"))
         self.assertFalse(got["acme:b"]["over"])  # the PM could not read its stage: no verdict
@@ -135,6 +135,7 @@ class AgeTest(FlowBase):
         board(card(1, "building", stuck=True))
         row = self.rows()["acme/shop#1"]
         self.assertEqual((row["stuck"], row["over"], row["age"]), (True, False, None))
+        self.assertEqual(row["next"], "Check why it is stuck")
 
     def test_days_from_the_snapshot_hours_from_a_timestamp(self):
         snapshot(life("acme:old", "Roadmap", 20, stuck=True), life("acme:new", "Roadmap"))
@@ -243,6 +244,60 @@ class MergeTest(FlowBase):
         feature_record(1, 3, cur="fail", since=ago(days=90), msg="boom")
         self.assertEqual(self.rows()["widgets"]["next"], "Failed: boom")
 
+    def row(self):
+        row = self.rows()["widgets"]
+        return row["stage"], row["next"]
+
+    def test_a_failure_is_dated_by_its_history_not_its_stage_start(self):
+        snapshot(life("widgets", "Review", 3))
+        for failed_at, want in ((ago(days=5), (4, "latest update")), (ago(), (3, "Failed: boom now"))):
+            feature_record(1, 3, since=ago(days=9))
+            feature._fail("f1", "built", "boom now", failed_at)
+            self.assertEqual(self.row(), want, failed_at)
+
+    def test_a_stale_record_never_hides_a_fresh_one(self):
+        feature_record(1, 3)
+        feature_record(2, 4, cur="fail", since=ago(days=90))
+        self.assertEqual(self.row(), (3, "Build in progress"))  # no snapshot: the one that moved last
+        snapshot(life("widgets", "Day 7", 7))
+        self.assertEqual(self.row(), (3, "latest update"))
+
+    def test_an_undated_stage_loses_only_to_a_record_newer_than_the_snapshot(self):
+        snapshot(life("widgets", "Day 7"))
+        for since, stage in ((ago(days=90), 6), (ago(hours=5), 6), (ago(hours=1), 3)):
+            feature_record(1, 3, since=since)
+            self.assertEqual(self.row()[0], stage, since)
+
+    def test_an_open_question_keeps_an_old_record(self):
+        snapshot(life("widgets", "Day 7", 7))
+        questions(("d1", {}))
+        feature_record(1, 2, ask_id="d1", since=ago(days=90))
+        self.assertEqual(self.row(), (1, "d1"))
+
+    def test_words_about_another_stage_or_an_earlier_move_are_dropped(self):
+        snapshot(life("widgets", "Roadmap", 30, stuck=True))
+        feature_record(1, 3)
+        self.assertEqual(self.row(), (3, "Build in progress"))
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        feature_record(1, 3, since=ago(hours=1))  # moved after the snapshot: "No update" is old
+        self.assertEqual(self.row(), (3, "Build in progress"))
+        snapshot(life("widgets", "Build", 1))
+        feature_record(1, 7, cur="done", since=ago(hours=1), doneAt=ago(hours=1))
+        self.assertEqual(self.row(), (5, "Released"))
+
+    def test_one_read_of_t3_and_of_config_per_request(self):
+        snapshot(life("widgets", "Build", 1), life("gadgets", "Build", 1), life("acme:x", "Build", 1))
+        store.save_project({**store.find_project("widgets"), "id": "gadgets"})
+        feature_record(1, 3, run_id=launched("widgets builder"))
+        feature_record(2, 3, project="gadgets", run_id=launched("gadgets builder"))
+        pm.set_thread("t-acme", "acme")
+        with mock.patch.object(flow.t3, "connect", wraps=flow.t3.connect) as connect, \
+                mock.patch.object(flow.t3, "load_projections", wraps=flow.t3.load_projections) as projections, \
+                mock.patch.object(flow.t3, "load_threads", wraps=flow.t3.load_threads) as threads, \
+                mock.patch.object(config, "load", wraps=config.load) as cfg:
+            self.assertEqual(len(flow.data(NOW)["rows"]), 3)
+        self.assertEqual((connect.call_count, projections.call_count, threads.call_count, cfg.call_count), (1, 1, 1, 1))
+
     def test_a_record_keeps_the_snapshots_words(self):
         snapshot(life("widgets", "Build", 30, stuck=True))
         feature_record(1, 3)
@@ -320,6 +375,30 @@ class RecordTest(FlowBase):
             flow.record(NOW + timedelta(days=2))
             self.assertEqual(store.read(flow.REL, {}), {})
         self.assertEqual(self.log(), [("acme/shop#1", None, "Review"), ("acme/shop#1", "Review", "Released")])
+
+    def test_an_unshipped_merge_is_forgotten_after_30_days(self):
+        with self.release():
+            board(card(1, "review"))
+            flow.record(NOW - timedelta(days=9))
+            board(card(1, "merged", pr=self.PR))
+            flow.record(NOW)
+            flow.record(NOW + timedelta(hours=23))  # still on the board: the merge keeps its first date
+            self.assertEqual(store.read(flow.REL, {})["acme/shop#1"]["card"]["mergedAt"], store.iso(NOW))
+            row = self.rows()["acme/shop#1"]
+            self.assertEqual((row["since"], row["over"]), (store.iso(NOW), False))  # the review days do not count
+            board()
+            flow.record(NOW + timedelta(days=29))
+            self.assertIn("acme/shop#1", store.read(flow.REL, {}))
+            flow.record(NOW + timedelta(days=31))
+        self.assertEqual(store.read(flow.REL, {}), {})
+
+    def test_a_snapshot_that_failed_to_read_stages_records_none(self):
+        for error, recorded in (("lifecycle gadgets: boom", True), ("unreleased shop: boom", True), ("boom", False)):
+            store.write(flow.REL, {})
+            store.write(pm.SNAP_REL, {"at": ago(hours=2), "lifecycle": [life("widgets", "Build", 1)],
+                                      "errors": {"life": [error]}})
+            flow.record(NOW)
+            self.assertEqual("widgets" in store.read(flow.REL, {}), recorded, error)
 
     def test_a_failed_source_logs_no_false_change(self):
         snapshot(life("widgets", "Roadmap", 1))

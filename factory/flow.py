@@ -3,11 +3,12 @@ projects and Now rows), the feature records and the bug board's cached cards. No
 
 flow.json keeps {item id: {stage, at[, card]}}, written by the build (`record`). `at` is when a build saw the item change
 stage; it is null for an item that was already there the first time, because when it got there is unknown. `card` is
-kept for a merged bug: the board drops it after a day, and it stays listed until its PR ships."""
+kept for a merged bug: the board drops it after a day, and it stays listed until its PR ships, for at most MERGED_KEEP
+from `card.mergedAt` (the first build that saw it merged)."""
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import autopilot, board, org, pm, release, runner, sources, store, t3
+from . import autopilot, board, config, org, pm, release, runner, sources, store, t3
 
 REL = "flow.json"
 STAGES = ("Idea", "Prototype", "Validated", "Build", "Review", "Released", "Day 7/30")
@@ -21,6 +22,7 @@ FEATURE_NEXT = {IDEA: "Prototype not started", PROTOTYPE: "Prototype in progress
                 BUILD: "Build in progress", REVIEW: "Review in progress", RELEASED: "Released"}
 BUG_STEP = {"intake": (BUILD, "Triage it"), "triage": (BUILD, "Waiting for a builder"),
             "building": (BUILD, "Build in progress"), "review": (REVIEW, "Review and merge its PR")}
+MERGED_KEEP = timedelta(days=30)  # a PR that no release ever logs must not stay listed for good
 NO_SNAPSHOT = "No product manager run yet, so projects are missing: run `factory pm memo`."
 
 
@@ -55,16 +57,33 @@ def _project_rows(snap, projects, now):
     return out
 
 
+def _moved(f):
+    """When a record last did something. A failure only appends to `history`: `since` stays at the stage's start."""
+    h = f.get("history")
+    last = h[-1] if f.get("cur") == "fail" and isinstance(h, list) and h else None
+    return (pm._ts(last.get("at")) if isinstance(last, dict) else None) or pm._ts(f.get("since"))
+
+
 def _add_features(rows, records, projects, snap_at, asks):
     """Feature records are live, the snapshot is not: a project's open record sets its stage, as does one released
-    after the snapshot. A record that last moved before the snapshot's later stage began is stale and sets nothing,
-    unless its question is still open. One row per project: the record waiting on you, else the newest open one."""
-    by_project = {}
-    for f in sorted(records, key=lambda f: (f.get("ask_id") in asks, f["at"] < 7, int(f["id"][1:]))):
-        done = f["at"] >= 7
-        if not done or not snap_at or (pm._ts(f.get("doneAt")) or snap_at) > snap_at or f["project"] not in rows:
-            by_project[f["project"]] = f
-    for pid, f in by_project.items():
+    after the snapshot. A record that last moved before the snapshot's later stage began (before the snapshot itself,
+    when that stage is undated) is stale and sets nothing, unless its question is still open. One row per project: the
+    record waiting on you, else the open one that moved last."""
+    fresh = []
+    for f in records:
+        done, old, moved = f["at"] >= 7, rows.get(f["project"]), _moved(f)
+        if done and old and snap_at and (pm._ts(f.get("doneAt")) or snap_at) <= snap_at:
+            continue
+        # at 2 the prototype exists: it is validated once no question about it is open
+        stage = PROTOTYPE if f["at"] == 2 and f.get("ask_id") else FEATURE_STAGE[max(0, min(f["at"], 7))]
+        asked = f.get("ask_id") in asks
+        reached = old and (pm._ts(old["since"]) or snap_at)
+        if not asked and old and old["stage"] > stage and moved and reached and reached > moved:
+            continue
+        rank = (asked, not done, moved.timestamp() if moved else 0, int(f["id"][1:]))
+        fresh.append((rank, f, stage, moved))
+    by_project = {x[1]["project"]: x[1:] for x in sorted(fresh, key=lambda x: x[0])}  # the last one wins
+    for pid, (f, stage, moved) in by_project.items():
         if _hidden(projects, pid):
             continue
         p = (projects or {}).get(pid)
@@ -72,11 +91,10 @@ def _add_features(rows, records, projects, snap_at, asks):
         # at 2 the prototype exists: it is validated once no question about it is open
         stage = PROTOTYPE if at == 2 and f.get("ask_id") else FEATURE_STAGE[max(0, min(at, 7))]
         old = rows.get(pid) or {}
-        moved, reached = pm._ts(f.get("since")), pm._ts(old.get("since"))
-        if f.get("ask_id") not in asks and old and old["stage"] > stage and moved and reached and reached > moved:
-            continue
-        # the snapshot's text (stuck reason or latest update) holds while it speaks of this stage
-        said = old.get("next") if old and (old["stage"] == stage or not old["over"]) else None
+        # the snapshot's text (stuck reason or latest update) holds while it speaks of this stage, and until the record
+        # moves again
+        news = snap_at and moved and moved > snap_at
+        said = old.get("next") if old and not news and (old["stage"] == stage or not old["over"]) else None
         rows[pid] = {
             "id": pid, "type": "feature", "title": old.get("title") or (p or {}).get("name") or f["idea"] or pid,
             "product": old.get("product") or f["product"], "project": pid, "stage": stage, "since": f.get("since"),
@@ -93,14 +111,18 @@ def _shipped(pr, rel):
 
 
 def _remembered(cards, seen, now):
-    """Merged bugs the board no longer lists: kept until their PR ships, then shown Released as long as the board
-    shows a merge."""
+    """Merged bugs the board no longer lists: kept until their PR ships (MERGED_KEEP at most), then shown Released as
+    long as the board shows a merge."""
     listed = {c["id"] for c in cards}
     for cid, s in seen.items():
         if cid in listed or not s.get("card"):
             continue
-        at = pm._ts(s.get("at"))
-        if s["stage"] != RELEASED or (at and now - at < board.MERGE_WINDOW):
+        at, merged = pm._ts(s.get("at")), pm._ts(s["card"].get("mergedAt"))
+        if s["stage"] == RELEASED:
+            keep = at and now - at < board.MERGE_WINDOW
+        else:
+            keep = not merged or now - merged < MERGED_KEEP
+        if keep:
             yield {**s["card"], "id": cid, "col": "merged"}
 
 
@@ -116,14 +138,18 @@ def _bug_rows(rows, cards, seen, rel, now):
         else:
             stage, nxt = BUG_STEP[col]
         stuck = bool(c.get("stuck"))
+        merged = ((seen.get(c["id"]) or {}).get("card") or {}).get("mergedAt") if col == "merged" else None
+        merged = merged if pm._ts(merged) else None
         rows[c["id"]] = {
             "id": c["id"], "type": "bug", "title": c.get("title") or c["id"], "product": c.get("product"),
-            "project": None, "url": c.get("url"), "stage": stage, "since": None,
+            "project": None, "url": c.get("url"), "stage": stage,
+            "since": merged if stage == REVIEW else None,  # the wait for prod starts at the merge, not at the review
             "limitDays": None if stage >= RELEASED else pm.STUCK_DAYS["Develop"] if col == "merged" else LIMITS[stage],
             "stuck": stuck, "next": "Check why it is stuck" if stuck and col != "waiting" else nxt,
             "waitsOnYou": col == "waiting",
             "unsure": col == "merged" and rel is None,  # in prod or not cannot be told
-            "card": {k: c.get(k) for k in ("title", "product", "url", "pr")} if col == "merged" else None}
+            "card": {**{k: c.get(k) for k in ("title", "product", "url", "pr")}, "mergedAt": merged}
+            if col == "merged" else None}
 
 
 def _seen():
@@ -225,7 +251,7 @@ def _finish(row, question, seen, now):
     row["next"] = pm._clip(" ".join(str(row["next"] or "").split()), 120)
 
 
-def _live_threads(rows, warnings):
+def _live_threads(rows, warnings, cfg):
     """{item id: (thread id, role name)} for the project rows with a live session: its feature run, its autopilot
     session, then its other agents that have not failed. One read of T3 for the whole table."""
     from . import ask  # ask imports this module for its item context
@@ -239,6 +265,7 @@ def _live_threads(rows, warnings):
         warnings.append(f"sessions could not be read, so owners may be wrong ({type(e).__name__})")
         return {}
     threads, by_thread = proj["threads"], {a["thread"]: a for a in agents}
+    dispatcher = config.get("assign.dispatcher", cfg=cfg)
     out = {}
     for row in rows:
         pid = row["project"]
@@ -246,7 +273,7 @@ def _live_threads(rows, warnings):
             continue
         entry = auto.get(pid) or {}
         found = [row.get("run"), entry.get("thread") if entry.get("enabled", True) else None]
-        found = [runner.resolve(x, threads) for x in found] + ask.project_agents(agents, pid)
+        found = [runner.resolve(x, threads) for x in found] + ask.project_agents(agents, pid, dispatcher)
         tid = next((t for t in found if t in threads and autopilot.drivable(t)
                     and not t3.is_child_thread(t, threads[t])), None)
         if tid:
@@ -258,9 +285,10 @@ def _live_threads(rows, warnings):
 def data(now=None):
     """GET /api/flow."""
     rows, warnings, as_of, _ = items(now)
-    live = _live_threads(rows, warnings)
+    cfg = pm._guarded(warnings, "config", config.load, {})
+    live = _live_threads(rows, warnings, cfg)
     names = pm._guarded(warnings, "products", store.products, {})
-    pms = {p: pm._guarded(warnings, "config", lambda: pm.agent_thread(p), None)
+    pms = {p: pm._guarded(warnings, "config", lambda: pm.agent_thread(p, cfg), None)
            for p in {r["product"] for r in rows if r["product"]}}
     for row in rows:
         for internal in ("run", "unsure", "card"):
@@ -292,8 +320,9 @@ def record(now=None):
                     new[row["id"]] = old
                 continue
             same = old and old["stage"] == row["stage"]
+            card = row.get("card")
             new[row["id"]] = {"stage": row["stage"], "at": old.get("at") if same else at if old else None,
-                              **({"card": row["card"]} if row.get("card") else {})}
+                              **({"card": {**card, "mergedAt": card["mergedAt"] or at}} if card else {})}
             if not same:
                 events.append({"item": row["id"], "stage": STAGES[row["stage"]],
                                "from": STAGES[old["stage"]] if old else None, "project": row["project"]})

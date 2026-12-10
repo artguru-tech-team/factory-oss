@@ -90,9 +90,8 @@ def context(kind, ref):
     return {"kind": kind, "id": ref, "label": label, "product": product, "project": project, "thread": thread}
 
 
-def project_agents(rows, pid):
+def project_agents(rows, pid, dispatcher):
     """Thread ids of a project's agents that can answer, best state first."""
-    dispatcher = config.get("assign.dispatcher")
     return [r["thread"] for r in sorted(rows, key=lambda r: _STATE_RANK.get(r["state"], 4))
             if r.get("project") == pid and r["state"] not in ("failed", "unknown") and r.get("thread") != dispatcher]
 
@@ -117,7 +116,7 @@ def _item_threads(ctx):
             found = [runner.resolve(x, threads) for x in found]
             if pid:
                 rows = t3.agents(store.products(), store.projects(), con=con)[0]
-                found += project_agents(rows, pid)
+                found += project_agents(rows, pid, config.get("assign.dispatcher"))
     except Exception:  # T3 unreadable: the PMs still answer
         pass
     return threads, [x for x in dict.fromkeys(found) if autopilot.drivable(x) and not x.startswith("title:")
