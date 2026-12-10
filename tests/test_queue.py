@@ -534,7 +534,7 @@ class QueueTest(unittest.TestCase):
                 "--flow", "release-branch", "--project", "c2e")
         ship = {"verdict": "ship-all", "ship": [5], "held": [], "reasons": ["1 PR"], "score": "green"}
         with mock.patch.object(release, "check", return_value={"ok": False, "checks": checks}) as chk, \
-             mock.patch.object(release, "newest_green_sha", return_value=None), \
+             mock.patch.object(release, "newest_green_sha", return_value=(None, None)), \
              mock.patch.object(release, "unreleased_prs", return_value=([], "c0", [])), \
              mock.patch.object(release, "ci_green", return_value=True), \
              mock.patch.object(release, "decide", return_value=ship):
@@ -560,7 +560,7 @@ class QueueTest(unittest.TestCase):
                 "--flow", "release-branch", "--project", "c2e")
         ship = {"verdict": "ship-all", "ship": [5], "held": [], "reasons": ["1 PR"], "score": "green"}
         with mock.patch.object(release, "check", side_effect=FactoryError("boom")), \
-             mock.patch.object(release, "newest_green_sha", return_value=None), \
+             mock.patch.object(release, "newest_green_sha", return_value=(None, None)), \
              mock.patch.object(release, "unreleased_prs", return_value=([], "c0", [])), \
              mock.patch.object(release, "ci_green", return_value=True), \
              mock.patch.object(release, "decide", return_value=ship):
@@ -572,7 +572,7 @@ class QueueTest(unittest.TestCase):
         self.ok("release", "product", "add", "app", "--repo", "acme/app",
                 "--flow", "release-branch", "--project", "c2e")
         with mock.patch.object(release, "check") as chk, \
-             mock.patch.object(release, "newest_green_sha", return_value=None), \
+             mock.patch.object(release, "newest_green_sha", return_value=(None, None)), \
              mock.patch.object(release, "unreleased_prs", return_value=([], "c0", [])), \
              mock.patch.object(release, "ci_green", return_value=True):
             v = release.plan(only="app", dry=True)["app"]
@@ -2113,7 +2113,7 @@ class DevelopQueueReviewRound2Test(unittest.TestCase):
             },
         }
         release.save_release(data)
-        with mock.patch("factory.release.newest_green_sha", return_value=None), \
+        with mock.patch("factory.release.newest_green_sha", return_value=(None, None)), \
              mock.patch("factory.release.unreleased_prs", return_value=([], "basesha", [])), \
              mock.patch("factory.release.ci_green", return_value=True), \
              mock.patch("factory.queue.queue", return_value=({}, "")), \

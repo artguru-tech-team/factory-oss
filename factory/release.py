@@ -434,18 +434,34 @@ def par(fn, items):
         return list(ex.map(fn, items))
 
 
-def newest_green_sha(product: dict, limit: int = 30) -> str | None:
-    """Return the newest commit SHA on product's base branch with green CI, or None."""
+def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | None]:
+    """Return (newest_green_sha, tip_sha) along product's base branch first-parent line."""
     repo = product["repo"]
     base = product.get("base", "develop")
     commits = sources.gh_json("api", f"repos/{repo}/commits?sha={base}&per_page={limit}") or []
-    if not isinstance(commits, list):
-        return None
-    for c in commits:
-        sha = c.get("sha") if isinstance(c, dict) else None
-        if sha and ci_green(product, sha):
-            return sha
-    return None
+    if not isinstance(commits, list) or not commits:
+        return (None, None)
+    first = commits[0]
+    tip_sha = first.get("sha") if isinstance(first, dict) else None
+    if not tip_sha:
+        return (None, None)
+    by_sha = {c["sha"]: c for c in commits if isinstance(c, dict) and c.get("sha")}
+    cur_sha: str | None = tip_sha
+    seen: set[str] = set()
+    steps = 0
+    while cur_sha and cur_sha in by_sha and cur_sha not in seen and steps < limit:
+        seen.add(cur_sha)
+        steps += 1
+        try:
+            if ci_green(product, cur_sha):
+                return (cur_sha, tip_sha)
+        except Exception:
+            pass
+        parents = by_sha[cur_sha].get("parents") or []
+        if not isinstance(parents, list) or not parents or not isinstance(parents[0], dict):
+            break
+        cur_sha = parents[0].get("sha")
+    return (None, tip_sha)
 
 
 def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = None) -> tuple[list[dict], str | None, list[str]]:
@@ -1439,6 +1455,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                 waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
             continue
 
+        cut_at_green = False
         if name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
             v = {
                 "verdict": "wait",
@@ -1450,11 +1467,24 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             prs = []
         else:
             try:
-                green_sha = newest_green_sha(prod_cfg) if prod_cfg.get("flow") != "factory" else None
-                if green_sha:
-                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green_sha)
+                if prod_cfg.get("flow") != "factory":
+                    green, tip = newest_green_sha(prod_cfg)
+                else:
+                    green, tip = None, None
+                if green and green != tip:
+                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
+                    if not prs:
+                        prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
+                        ci = ci_green(prod_cfg, base_sha)
+                    else:
+                        ci = True
+                        cut_at_green = True
+                elif green is not None:
+                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
+                    ci = True
                 else:
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
+                    ci = ci_green(prod_cfg, base_sha)
                 shipped_set = set(state.get("shipped_prs", {}).get(name, []))
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
@@ -1463,9 +1493,13 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     color, score_reasons = score_pr(pr, red_paths, yellow_paths)
                     pr["color"] = color
                     pr["scoreReasons"] = score_reasons
-                ci = ci_green(prod_cfg, base_sha)
                 v = decide(prs, state, name, ci, now, unmapped=unmapped_commits, base_sha=base_sha)
+                if cut_at_green and isinstance(v, dict) and isinstance(v.get("reasons"), list):
+                    base_name = prod_cfg.get("base", "develop")
+                    tip_short = tip[:7] if tip else ""
+                    v["reasons"].append(f"{base_name} tip {tip_short} not green; cut from {green[:7]}")
             except Exception as err:
+                cut_at_green = False
                 v = {
                     "verdict": "wait",
                     "ship": [],
@@ -1491,9 +1525,12 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         if not dry:
             try:
                 from . import queue as queue_mod
-                queue_mod.queue(product=name, now=now,
-                                dev_by_product={name: [{"number": p["number"], "title": p.get("title", ""),
-                                                        "mergedAt": p.get("mergedAt")} for p in prs]} if read_ok else None)
+                queue_dev = (
+                    {name: [{"number": p["number"], "title": p.get("title", ""),
+                             "mergedAt": p.get("mergedAt")} for p in prs]}
+                    if read_ok and not cut_at_green else None
+                )
+                queue_mod.queue(product=name, now=now, dev_by_product=queue_dev)
             except Exception as err:
                 v["queue_error"] = str(err)
 
