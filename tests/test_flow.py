@@ -680,6 +680,9 @@ class ItemTest(FlowBase):
         store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {},
                                 "nudged": {"widgets": {"at": ago(days=pm.NUDGE_DAYS + 1)}}})
         self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "unstick"})
+        # the PM sent the agent itself: it records `sent`, not `nudged`, and the server refuses another for days
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "sent": {"unstick:widgets": {"at": ago(days=1)}}})
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "nudged", "at": ago(days=1)})
 
     def test_an_open_question_replaces_unstick(self):
         snapshot(life("widgets", "Build", 30, stuck=True))

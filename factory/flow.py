@@ -354,9 +354,12 @@ def _action(row, now):
     item, asked_in = pm._open_questions(now).get(row["id"]) or (None, None)  # the server's own refusal rule
     if item and asked_in in (None, stage):
         return {"kind": "asked", "item": item}
-    at = pm._ts((pm.state()["nudged"].get(row["id"]) or {}).get("at"))
+    st = pm.state()
+    at = pm._ts((st["nudged"].get(row["id"]) or {}).get("at"))
     if at and now - at < timedelta(days=pm.NUDGE_DAYS):
         return {"kind": "nudged", "at": store.iso(at)}
+    if sent := pm._agent(st, "unstick", row["id"], now)["sent"]:  # the PM's own send records only `sent`, not `nudged`
+        return {"kind": "nudged", "at": sent["at"]}
     return {"kind": "unstick"}
 
 
