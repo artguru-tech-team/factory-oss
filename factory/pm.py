@@ -3124,9 +3124,9 @@ class NoAgent(FactoryError):
     """config pm.thread is not set: serve maps it to 409."""
 
 
-def agent_thread(product=None):
+def agent_thread(product=None, cfg=None):
     """The PM agent's T3 thread id (config pm.thread, or pm.threads.<product>), or None when none is set."""
-    t = (config.get("pm.threads") or {}).get(product) if product else config.get("pm.thread")
+    t = (config.get("pm.threads", cfg=cfg) or {}).get(product) if product else config.get("pm.thread", cfg=cfg)
     return t.strip() if isinstance(t, str) and t.strip() else None
 
 

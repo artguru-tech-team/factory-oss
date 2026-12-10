@@ -7,7 +7,7 @@ import re
 import secrets
 from contextlib import closing
 
-from . import autopilot, config, feature, jobs, levels, pm, relay, release, runner, store, supervisor, t3
+from . import autopilot, config, feature, flow, jobs, levels, pm, relay, release, runner, store, supervisor, t3
 from .store import FactoryError
 
 ASKS_REL = "asks.jsonl"
@@ -80,9 +80,20 @@ def context(kind, ref):
         if ref not in names:
             raise Unknown(f"no job {ref!r}")
         label, product = ref, None
+    elif kind == "item":  # a Flow row with no project of its own: a bug card or a Now row
+        row = next((r for r in flow.items()[0] if r["id"] == ref), None)
+        if not row:
+            raise Unknown(f"no flow item {ref!r}")
+        label, product, project = row["title"], row["product"], row["project"]
     else:
-        raise FactoryError("kind must be inbox, project, session, release, job or page")
+        raise FactoryError("kind must be inbox, project, session, release, job, item or page")
     return {"kind": kind, "id": ref, "label": label, "product": product, "project": project, "thread": thread}
+
+
+def project_agents(rows, pid, dispatcher):
+    """Thread ids of a project's agents that can answer, best state first."""
+    return [r["thread"] for r in sorted(rows, key=lambda r: _STATE_RANK.get(r["state"], 4))
+            if r.get("project") == pid and r["state"] not in ("failed", "unknown") and r.get("thread") != dispatcher]
 
 
 def _item_threads(ctx):
@@ -102,12 +113,10 @@ def _item_threads(ctx):
     try:
         with closing(t3.connect()) as con:
             threads = t3.load_threads(con)[1]
-            found = [runner._resolve_title(con, x[6:]) if str(x).startswith("title:") else x for x in found]
+            found = [runner.resolve(x, threads) for x in found]
             if pid:
                 rows = t3.agents(store.products(), store.projects(), con=con)[0]
-                found += [r["thread"] for r in sorted(rows, key=lambda r: _STATE_RANK.get(r["state"], 4))
-                          if r.get("project") == pid and r["state"] not in ("failed", "unknown")
-                          and r.get("thread") != config.get("assign.dispatcher")]
+                found += project_agents(rows, pid, config.get("assign.dispatcher"))
     except Exception:  # T3 unreadable: the PMs still answer
         pass
     return threads, [x for x in dict.fromkeys(found) if autopilot.drivable(x) and not x.startswith("title:")
@@ -244,19 +253,21 @@ def _suffix(rec):
     return about + hint.format(id=rec["id"])
 
 
-def _anchor(project, thread):
+def _anchor(project, thread, kind=None):
     """The project a held request is filed under: its own, else the target thread's. Never an unrelated one."""
     pid = project or pm.thread_scope(thread)[1]
     if any(p["id"] == pid and not store.why_hidden(p) for p in store.projects()):
         return pid
+    fix = "This row has no project: ask from a project's own page." if kind == "item" else \
+        "Ask from a project or one of its rows."
     raise FactoryError("this needs your yes, but neither this item nor the agent's thread has a project to file the "
-                       "approval under: nothing was sent. Ask from a project or one of its rows.")
+                       f"approval under: nothing was sent. {fix}")
 
 
 def _hold(rec, scope, why):
     """File the Today item a held "Do it" waits on. The same request to the same agent is filed once."""
-    anchor = _anchor(scope[1], rec["thread"])
     c = rec["ctx"]
+    anchor = _anchor(scope[1], rec["thread"], c and c["kind"])
     about = f"{c['kind']} {c['id']}: {c['label']}" if c else "nothing in particular"
     context_text = (f"Request: {rec['text']}\nAgent: {rec['to']}\nAbout: {about}\n{why}\n"
                     "Approve sends the request to the agent once. Reject sends nothing. After Approve the agent will "

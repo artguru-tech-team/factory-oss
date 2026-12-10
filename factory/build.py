@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -1083,4 +1083,8 @@ def build(now=None):
     if data["written"]:
         if not data.get("agentsDown"):  # states not read this build: no status change to log
             agent_events(data["agents"], data["builtAt"])
+        try:
+            flow.record(now)
+        except Exception as e:  # the page matters more than the stage log
+            print(f"warning: flow stages: {type(e).__name__}", file=sys.stderr)
     return path, data

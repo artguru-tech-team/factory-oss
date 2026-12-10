@@ -531,14 +531,14 @@ def thread_status(con, tid, now=None):
     return "running" if state in ("stalled", "unknown") else state
 
 
-def agents(products, projects, now=None, con=None):
+def agents(products, projects, now=None, con=None, proj=None):
     """One row per T3 thread that is active, waiting, failed, or was busy in the last 24 h.
 
     Returns (rows, sessions) where sessions maps an agent handle to the Claude session ids of its
     thread, for token attribution."""
     now = now or datetime.now(timezone.utc)
     con = con or connect()
-    proj = load_projections(con, include_gone=False, with_runs=True)
+    proj = proj or load_projections(con, include_gone=False, with_runs=True)  # passed by a caller that has it
     roots, threads = proj["roots"], proj["threads"]
     last_run = {tid: runs[-1] for tid, runs in proj["runs_by_tid"].items()}
     session_model = proj["session_model"]

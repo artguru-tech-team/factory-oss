@@ -8,6 +8,7 @@ POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id
 POST /api/answers      {"<item id>": {"choice": "a", "note": "..."}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
                        a "Do it" until the owner answers its Today item (owner)
+GET  /api/flow         one row per item across the seven stages, from stored data (flow.data; owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
@@ -31,7 +32,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -2656,9 +2657,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
-        if p in ("/api/ask", "/api/ask/route"):
-            if why := team.refusal(self.who, "/api/ask"):  # the questions and answers are the owner's, reads too
+        if p in ("/api/ask", "/api/ask/route", "/api/flow"):
+            # the questions and answers, and every item with who it waits on, are the owner's, reads too
+            if why := team.refusal(self.who, "/api/ask"):
                 return self._json(403, {"error": why, "refused": "role"})
+            if p == "/api/flow":
+                return self._json(200, flow.data())
             return self._json(*ask_data(p, parse_qs(urlparse(self.path).query)))
         if p == "/api/inbox/open":
             return self._json(200, open_inbox())
