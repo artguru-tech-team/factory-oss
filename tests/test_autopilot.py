@@ -541,7 +541,7 @@ class AutopilotCliTest(Base):
         self.assertIn("still has plan units open: finish them, or close the project with factory project close", err)
         self.assertTrue(store.autopilot()["projects"]["ds"]["enabled"])
 
-        # the automatic goal of a run or loop project is never met: refused, and the nudge does not ask for it
+        # the automatic goal of a run or loop project is never met: refused, and its nudge omits done
         cfg = store.autopilot()
         for pid in ("ops", "lp"):
             cfg["projects"][pid]["goal_source"] = "auto"
