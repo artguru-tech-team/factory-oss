@@ -191,7 +191,7 @@ def route(kind, ref):
                        if a["live"] is not False or not a["item"] or a["thread"] == rule]}
 
 
-def send(text, kind="", ref="", to=None, mode="ask"):
+def send(text, kind="", ref="", to=None, mode="ask", files=None):
     """Queue a question, or a "Do it" request (mode "do"), to the routed agent or to `to`. An agent that is not live at
     send time is replaced by the factory PM and the record says so (`fellBack`: the name of the agent that was meant).
     A "Do it" is refused when `send-agent` is off. It is held for the owner when it says a HELD_WORDS word or the level
@@ -199,7 +199,8 @@ def send(text, kind="", ref="", to=None, mode="ask"):
     (pause-all, level, budgets). Returns the record."""
     if mode not in ("ask", "do"):
         raise FactoryError("mode must be ask or do")
-    text = pm.clean_text(text, pm.TALK_MAX)
+    files = uploads.media(files)
+    text = pm.clean_text(uploads.said(text, files), pm.TALK_MAX)
     ctx = context(kind, ref)
     agents, rule, _ = candidates(ctx)
     target = next((a for a in agents if a["thread"] == (to or rule)), None)
@@ -212,13 +213,14 @@ def send(text, kind="", ref="", to=None, mode="ask"):
         target, fell = _factory_instead(target and target["thread"], target and target["name"])
     rec = {"id": "q" + secrets.token_hex(4), "ctx": _public(ctx), "mode": mode, "to": target["name"],
            "thread": target["thread"], "text": text, "at": None, "msg": None, "reply": None, "repliedAt": None,
-           "fellBack": fell}
+           "fellBack": fell, **({"files": files} if files else {})}
 
     def record(entry):  # before the outbox is saved: an agent never gets an id that `factory reply` does not know
         rec["at"], rec["msg"] = entry["at"], entry["id"]
         store.append_line(ASKS_REL, rec)
 
-    queue = lambda tid: relay.enqueue_message(tid, text, kind=KIND, label="Ask", suffix=_suffix(rec), before=record)
+    queue = lambda tid: relay.enqueue_message(tid, text, kind=KIND, label="Ask", suffix=_suffix(rec), before=record,
+                                              files=files)
     if mode == "ask":
         queue(rec["thread"])
         return rec
@@ -232,7 +234,7 @@ def send(text, kind="", ref="", to=None, mode="ask"):
         why = f"It mentions {', '.join(words)}." if words else "Send an agent is set to ask first here."
         return _hold(rec, scope, why)
     pm.control_message(rec["thread"], text, by="pm", enqueue=queue, about=scope,
-                       subject=f"{kind}:{ref}" if ctx else "")
+                       subject=f"{kind}:{ref}" if ctx else "", files=files)
     return rec
 
 
@@ -271,14 +273,17 @@ def _hold(rec, scope, why):
     c = rec["ctx"]
     anchor = _anchor(scope[1], rec["thread"], c and c["kind"])
     about = f"{c['kind']} {c['id']}: {c['label']}" if c else "nothing in particular"
-    context_text = (f"Request: {rec['text']}\nAgent: {rec['to']}\nAbout: {about}\n{why}\n"
+    names = ", ".join(f["name"] for f in rec.get("files") or [])
+    context_text = (f"Request: {rec['text']}\n" + (f"Files: {names}\n" if names else "")
+                    + f"Agent: {rec['to']}\nAbout: {about}\n{why}\n"
                     "Approve sends the request to the agent once. Reject sends nothing. After Approve the agent will "
                     "still run `factory ask` before a merge, deploy, customer email or spend.")
     with store.lock():
         waiting = {x["id"]: x for x in store.inbox()["items"]}
         key = lambda x: x and (x["kind"], x["id"])  # not the label: a screen rename must not file the request twice
         same = next((r for r in store.read_lines(ASKS_REL) if r.get("item") in waiting
-                     and (r["text"], r["thread"], key(r["ctx"])) == (rec["text"], rec["thread"], key(rec["ctx"]))), None)
+                     and (r["text"], r["thread"], key(r["ctx"]), r.get("files"))
+                     == (rec["text"], rec["thread"], key(rec["ctx"]), rec.get("files"))), None)
         item = None if same else store.insert_ask_item(
             anchor, "action", f"Do it: {' '.join(rec['text'].split())}"[:80], f"Do it by {rec['to']}", context_text,
             [["approve", "Approve"], ["reject", "Reject"]], None, "Nothing is sent until you approve.", KIND, None,
@@ -292,6 +297,7 @@ def _hold(rec, scope, why):
             pm.snooze_item(same["item"])
         except FactoryError:  # answered, closed or un-snoozed meanwhile: the request is held all the same
             pass
+    uploads.attach(rec.get("files") or [], "message", rec["thread"])  # kept while it waits for the yes
     return same or rec
 
 
@@ -348,8 +354,8 @@ def decide(item, choice, note="", files=()):
     pm._resolve_control_thread(rec["thread"])  # the refusals of control_message: T3 unreadable, a closed thread, a subagent
     warning = pm.owner_warning(rec["thread"], product, project)
     extra = f" The owner added: {json.dumps(note.strip(), ensure_ascii=False)}." if note.strip() else ""
-    extra += uploads.agent_text(files)
-    relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle)
+    relay.enqueue_message(rec["thread"], rec["text"], kind=KIND, label="Ask", suffix=_suffix(rec) + extra, before=settle,
+                          files=[*(rec.get("files") or []), *files])
     return rec, warning
 
 

@@ -14,6 +14,9 @@ GET  /api/flow/item    one row (?id): its next-action button, stage history and 
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 
+A message box sends {"files": [{"id"}]} along: /api/messages, /api/control (message), /api/ask, /api/pm/talk,
+/api/autopilot (ask) and /api/board (send_back). A chat message may be files with no text.
+
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
 Requests from this machine need ?k=KEY (~/.factory/.key). Requests that came through the Cloudflare
@@ -236,7 +239,7 @@ def is_subagent_thread(thread):
 
 
 def save_message(patch):
-    """Validate thread and text; enqueues message; returns (status, body)."""
+    """Validate thread, text and files; enqueues message; returns (status, body)."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected {thread, text}"}
     if "retry" in patch:
@@ -276,14 +279,14 @@ def save_message(patch):
         return 400, {"error": "subagents cannot receive messages; message the parent"}
     if thread not in live_agent_threads():
         return 400, {"error": "unknown or non-T3 thread"}
-    text = patch.get("text")
-    if not isinstance(text, str) or not text.strip() or len(text) > 2000:
-        return 400, {"error": "text must be 1..2000 characters"}
-    text = text.strip()
     try:
         files = uploads.check(patch.get("files"))
     except store.FactoryError as e:
         return 400, {"error": str(e)}
+    text = uploads.said(patch.get("text"), files)
+    if not isinstance(text, str) or not text.strip() or len(text) > 2000:
+        return 400, {"error": "text must be 1..2000 characters"}
+    text = text.strip()
     item_id = patch.get("item")
     if item_id is not None:
         # a message sent from a Waiting on you row quotes the question it is about
@@ -298,8 +301,7 @@ def save_message(patch):
             return 400, {"error": f"{item_id} belongs to another session; message that one", "itemThread": it["thread"]}
         title = str(it.get("title") or "")
         text = f"About {item_id} ({title[:120]}): {text}"
-    entry = relay.enqueue_message(thread, text + uploads.agent_text(files))
-    uploads.attach(files, "message", thread)
+    entry = relay.enqueue_message(thread, text, files=files)
     if item_id is not None:
         item_thread = it.get("thread")
         if patch.get("link") is True and not item_thread:
@@ -853,6 +855,10 @@ def save_autopilot(patch):
         if not isinstance(pid, str):
             return 400, {"error": "project is required"}
         note = patch.get("note")
+        try:
+            files = uploads.media(patch.get("files"))
+        except uploads.UploadError as e:
+            return 400, {"error": str(e)}
         with store.lock():
             cfg = store.autopilot()
             entry = cfg.get("projects", {}).get(pid)
@@ -867,7 +873,7 @@ def save_autopilot(patch):
             autopilot._record(entry, "asked session for goal" + (f": {note}" if note else ""), datetime.now(timezone.utc), pid)
             store.save_autopilot(cfg)
         msg = autopilot.ask_message(pid, note=note)
-        relay.enqueue_message(thread, msg, kind="autopilot")
+        relay.enqueue_message(thread, msg, kind="autopilot", files=files)
         try:
             relay.trigger_delivery_async()
         except Exception:
@@ -930,8 +936,8 @@ def save_board(patch):
         return 200, data
     repo, number, text = patch.get("repo"), patch.get("number"), patch.get("text")
     try:
-        result = board.act(action, repo, number, text)
-    except board.BoardError as e:  # a validation/state refusal (400/409/502), not a gh failure
+        result = board.act(action, repo, number, text, uploads.media(patch.get("files")))
+    except (board.BoardError, uploads.UploadError) as e:  # a validation/state refusal (400/409/502), not a gh failure
         return e.status, {"error": str(e)}
     return 200, result
 
@@ -2009,11 +2015,11 @@ def pm_talk_data():
 
 
 def save_pm_talk(patch):
-    """POST /api/pm/talk {text}: queue the owner's message to the PM agent. Returns (status, the queued relay entry)."""
+    """POST /api/pm/talk {text, files}: queue the owner's message to the PM agent. Returns (status, the queued relay entry)."""
     if not isinstance(patch, dict) or not isinstance(patch.get("text"), str):
         return 400, {"error": "expected {text}"}
     try:
-        entry = pm.talk(patch["text"])
+        entry = pm.talk(patch["text"], patch.get("files"))
     except pm.NoAgent as e:
         return 409, {"error": str(e)}
     except store.FactoryError as e:
@@ -2036,13 +2042,13 @@ def ask_data(path, q):
 
 
 def save_ask(patch):
-    """POST /api/ask {text[, kind, id, to, mode]}: queue the owner's question, or "Do it" (mode "do"). Returns
+    """POST /api/ask {text[, kind, id, to, mode, files]}: queue the owner's question, or "Do it" (mode "do"). Returns
     (status, the stored record); a held request also carries `lever`, its new Today row."""
     if not isinstance(patch, dict) or not all(isinstance(patch.get(k) or "", str) for k in ("text", "kind", "id", "to", "mode")):
-        return 400, {"error": "expected {text[, kind, id, to, mode]}"}
+        return 400, {"error": "expected {text[, kind, id, to, mode, files]}"}
     try:
         rec = ask.send(patch.get("text"), patch.get("kind") or "", patch.get("id") or "", patch.get("to"),
-                       patch.get("mode") or "ask")
+                       patch.get("mode") or "ask", patch.get("files"))
     except pm.NoAgent as e:
         return 409, {"error": str(e)}
     except ask.Unknown as e:
@@ -2526,12 +2532,14 @@ def save_control(patch):
             relay.trigger_delivery_async()
             return 200, {"ok": True, **r}
         if action == "message":
-            thread, text = patch.get("thread"), patch.get("text")
+            thread = patch.get("thread")
             if not isinstance(thread, str) or not thread.strip():
                 return 400, {"error": "thread is required"}
+            files = uploads.media(patch.get("files"))
+            text = uploads.said(patch.get("text"), files)
             if not isinstance(text, str) or not text.strip():
                 return 400, {"error": "text must be 1..2000 characters"}
-            entry = pm.control_message(thread, text, by="owner")
+            entry = pm.control_message(thread, text, by="owner", files=files)
             relay.trigger_delivery_async()
             return 200, {"ok": True, "entry": entry, **({"warning": entry["warning"]} if entry.get("warning") else {})}
         if action in ("pause-autopilot", "resume-autopilot"):

@@ -1056,9 +1056,15 @@ The **+ Idea** button, or the N key, starts one of six things from any page: a f
 
 ### Videos and images next to a text field
 
-An inbox answer, a roadmap note ("what done means") and a prototype send-back each take up to 10 videos or images of 200 MB each, picked, dropped or pasted. A refused file is named and the others are still added. Saving waits while a file is uploading or failed. Only the owner can attach.
+Wherever the owner writes to an agent, the field takes up to 10 videos or images of 200 MB each, picked, dropped or pasted. A refused file is named and the others are still added. Saving or sending waits while a file is uploading or failed. Only the owner can attach.
+
+- Forms with the full attach row: an inbox answer (also when changing a default choice), a roadmap note ("what done means"), a prototype send-back (on its page and on the feature card), a PR card send-back and autopilot "Ask again".
+- Chat boxes with a paperclip next to Send: a session message, a steering message, the message about an inbox item, the Ask panel and the PM talk. Here files with no text are a message too, and read "1 file, no text.". The files show with the sent message. A send-back still needs words.
 
 - The files are saved as `files: [{id, name, size}]` on the answer and on the roadmap row, and as `sent_back_files` on the prototype version. In a `POST` to `/api/answers`, `/api/roadmap` (`action: set`) or `/api/protos` (`action: sendback`) the page sends `files: [{id}]`; on a roadmap row, no `files` key leaves them as they are and `[]` removes them.
+- A message box sends `files: [{id}]` in its `POST` to `/api/messages`, `/api/control` (`action: message`), `/api/ask`, `/api/pm/talk`, `/api/autopilot` (`action: ask`) or `/api/board` (`action: send_back`). The relay entry keeps `files`, an Ask record too, and a held "Do it" sends them after the owner's yes.
+- A PR card send-back is a comment on the PR, which others may read. It names each file as `factory upload path <id>`, with no path and no file name.
+- A file sent with a message is kept 90 days.
 - On an ask with no thread that only code answers, no agent reads the files; the box says so and the files are saved with the answer.
 - The agent gets the path of each file and nothing derived from it (no transcript): in the answer or send-back message, in `factory answers`, `factory roadmap list`, `factory proto show`, `factory brief` and the prototype briefs.
 - A file stays while its answer's or prototype's project is open (then 30 days), and while an open roadmap row holds it.

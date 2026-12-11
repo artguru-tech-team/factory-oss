@@ -8,7 +8,7 @@ cached time ("Last good data HH:MM") instead of a blank board.
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
-from . import sources, store
+from . import sources, store, uploads
 from .store import FactoryError
 
 BOARD_REL = "board.json"
@@ -444,7 +444,7 @@ def close(repo, number):
     return {"repo": repo, "number": number, "closed": True}
 
 
-def send_back(repo, number, text):
+def send_back(repo, number, text, files=()):
     if not isinstance(text, str) or not text.strip():
         raise BoardError("text is required")
     card = _cached_card(repo, number)
@@ -454,11 +454,15 @@ def send_back(repo, number, text):
     if not pr or not pr.get("number"):
         raise BoardError(f"no linked PR for {repo}#{number}", 409)
     pr_repo = pr.get("repo") or repo
-    sources.run("gh", "pr", "comment", str(pr["number"]), "--repo", pr_repo, "--body", text.strip())
+    body = text.strip()
+    if files:  # others may read the PR: upload ids only, no path and no file name
+        body += "\n\nFiles from the owner. Run each line for the path:\n" + "\n".join(uploads.ref_lines(files))
+    sources.run("gh", "pr", "comment", str(pr["number"]), "--repo", pr_repo, "--body", body)
+    uploads.attach(files, "message", f"{pr_repo}#{pr['number']}")
     return {"repo": repo, "number": number, "pr": pr["number"]}
 
 
-def act(action, repo, number, text=None):
+def act(action, repo, number, text=None, files=()):
     """The shared write path for POST /api/board and `factory board promote|close`. Raises
     BoardError (a FactoryError with an HTTP status) on any refusal."""
     products = store.products()
@@ -468,7 +472,7 @@ def act(action, repo, number, text=None):
     if action == "close":
         return close(repo, number)
     if action == "send_back":
-        return send_back(repo, number, text)
+        return send_back(repo, number, text, files)
     raise BoardError(f"unknown action {action!r}")
 
 

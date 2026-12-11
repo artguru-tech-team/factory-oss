@@ -2184,7 +2184,11 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .vb-files figure{margin:0;min-width:0}.vb-files img,.vb-files video{width:100%;max-height:260px;object-fit:contain;border-radius:6px;background:#000;display:block}
 .vb-files figcaption{font-size:11.5px;color:var(--fog);margin-top:4px;overflow-wrap:anywhere}
 .vb-cmt{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}.vb-cmt>p{flex:1 1 220px}.vb-cmt>.vb-files{flex:1 1 260px}
-@media(max-width:720px){.vb-fl .icon-btn{min-width:44px;min-height:44px}.vb-ar .btn{height:44px}}
+.vb-chat:not(:has(li,.vb-err,.vb-gone,.vb-gets)){display:none}.vb-clip:focus-visible{outline:2px solid var(--paper);outline-offset:1px}
+.ctrl-steer-form .vb-zone{flex:1 1 260px}.ctrl-steer-form .vb-zone textarea{width:100%}.pm-askf .vb-zone{flex:1}.pm-askf .vb-zone textarea{width:100%;display:block}.pm-askf .vb-clip{width:40px;height:40px;border-radius:10px}
+.pm-askf:has(.vb-fl li,.vb-err){flex-wrap:wrap}.pm-askf:has(.vb-fl li,.vb-err) .vb-zone{flex-basis:100%}.pm-askf:has(.vb-fl li,.vb-err) .vb-clip{margin-left:auto}
+.msg-compose .vb{padding:0 12px}.msg-compose .vb-chat:not(:has(li,.vb-err,.vb-gone,.vb-gets)){display:none}
+@media(max-width:720px){.vb-fl .icon-btn,.vb-clip{min-width:44px;min-height:44px}.vb-ar .btn{height:44px}}
 .qa-opts{display:grid;gap:6px}
 .qa-opts button{text-align:left;min-height:40px;padding:8px 12px;border:1px solid var(--graphite);border-radius:8px;background:transparent;color:var(--paper);font:inherit;font-size:14px;cursor:pointer}
 .qa-opts button:hover{background:var(--wash)}.qa-opts button[aria-pressed=true]{border-color:var(--paper);background:var(--wash)}
@@ -2769,9 +2773,9 @@ dialog.ask-p::backdrop{background:transparent}
 <dialog class="ask-p" id="askPanel" aria-label="Ask panel">
   <div class="ask-h"><b>Ask</b><span class="fog">a message to an agent</span><button class="icon-btn" type="button" data-ask-close aria-label="Close">×</button></div>
   <div class="ask-ctx" id="askCtx"></div><div class="ask-who" id="askWho"></div><div class="ask-th" id="askTh" aria-live="polite"></div>
-  <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your message" placeholder="Ask a question, or tell the agent what to do" autofocus></textarea>
+  <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><div class="vb-zone" id="askZone" data-vzone=""><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your message" placeholder="Ask a question, or tell the agent what to do" autofocus></textarea><div id="askFiles"></div></div>
     <div class="ask-lv" id="askLv" aria-live="polite"></div>
-    <div class="ask-foot"><button class="btn" type="submit">Ask</button><button class="btn primary" type="button" id="askDo">Do it</button><span class="fog">Ask: answer only. Do it: the agent acts. Enter asks.</span></div></form>
+    <div class="ask-foot"><span id="askClip"></span><button class="btn" type="submit">Ask</button><button class="btn primary" type="button" id="askDo">Do it</button><span class="fog">Ask: answer only. Do it: the agent acts. Enter asks.</span></div></form>
 </dialog>
 <dialog class="drawer" id="flowDrawer" aria-labelledby="flowDwTitle">
   <div class="dw-bar"><span class="handle" aria-hidden="true"></span><span class="crumb" id="flowDwTitle"></span>
@@ -2900,10 +2904,13 @@ const ATT_CLIP="M13 7.5l-5 5a3 3 0 01-4.3-4.2l5.6-5.6a2 2 0 012.9 2.8L6.7 11a1 1
 const attSize=b=>b>1e6?(b/1e6).toFixed(1)+" MB":Math.max(1,Math.round(b/1e3))+" KB";
 let attId=0,attPaste=0;
 const attName=(x,pasted)=>pasted&&(!x.name||/^image\.\w+$/.test(x.name))?`Pasted image ${++attPaste}.${(x.type.split("/")[1]||"png").split("+")[0]}`:x.name;
-/* ---------- videos and images next to a text field: an inbox answer, a roadmap note, a prototype comment ---------- */
-// A field's key is "ib:<item>", "rm:<row>" or "pr:<prototype>:<version>". vbLists holds a list only once the owner
+/* ---------- videos and images next to a text field the owner writes to an agent in ---------- */
+// A field's key is "ib:<item>", "rm:<row>", "pr:<prototype>:<version>", "bd:<card>" or "ap:<project>", and for a chat
+// box "ms:<agent>", "st:<agent>", "lm:<item>", "ak:<context>" or "pm:talk". vbLists holds a list only once the owner
 // changes the field's files; until then the box shows what is saved
 const vbLists={};
+const VB_CHAT=/^(ms|st|lm|ak|pm):/; // a chat box takes a paperclip next to Send, not the full attach row
+const VB_ACCEPT="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/gif,image/webp,.mp4,.m4v,.mov,.webm";
 const VB_EXT=/\.(mp4|m4v|mov|webm|png|jpe?g|gif|webp)$/i;
 const vbImg=f=>/\.(png|jpe?g|gif|webp)$/i.test(f.name);
 const vbUrl=id=>"api/uploads/"+id+Q;
@@ -2914,7 +2921,9 @@ const vbList=k=>vbLists[k]||(vbLists[k]=vbNew(k));
 // "2 videos and 1 image"
 const vbKinds=fs=>{const i=fs.filter(vbImg).length,v=fs.length-i;return[v&&`${v} video${v>1?"s":""}`,i&&`${i} image${i>1?"s":""}`].filter(Boolean).join(" and ")};
 const vbMedia=(f,url)=>vbImg(f)?`<img src="${esc(url)}" alt="${esc(f.name)}">`:`<video src="${esc(url)}" controls playsinline preload="metadata"></video>`;
-const vbGallery=fs=>`<div class="vb-files">${fs.map(f=>`<figure>${vbMedia(f,vbUrl(f.id))}<figcaption>${esc(f.name)} · ${attSize(f.size)}</figcaption></figure>`).join("")}</div>`;
+const vbGallery=fs=>`<div class="vb-files">${fs.map(f=>`<figure>${vbMedia(f,vbUrl(f.id))}<figcaption>${esc(f.name)}${f.size?" · "+attSize(f.size):""}</figcaption></figure>`).join("")}</div>`;
+// what a sent message carried
+const vbShow=fs=>{const m=(fs||[]).filter(f=>f.id&&VB_EXT.test(f.name));return m.length&&vbOwner()?vbGallery(m):""};
 // why the form cannot be saved yet, or ""
 function vbWhyNot(L){
  const up=L.filter(f=>f.state==="up").length,bad=L.filter(f=>f.state==="bad").length;
@@ -2928,11 +2937,11 @@ function vbRow(f){
 }
 function vbFoot(L){
  const n=L.length,full=n>=ATT_MAX,key=/Mac/.test(navigator.platform)?"⌘V":"Ctrl+V",ok=L.filter(f=>f.state==="ok"),why=L.tried&&vbWhyNot(L);
- const pick=full?"":`<label class="btn" tabindex="0" role="button">${attIco(ATT_CLIP)}${n?"Add more":"Attach videos or images"}<input type="file" multiple hidden accept="video/mp4,video/quicktime,video/webm,image/png,image/jpeg,image/gif,image/webp,.mp4,.m4v,.mov,.webm"></label>`;
+ const pick=full?"":`<label class="btn" tabindex="0" role="button">${attIco(ATT_CLIP)}${n?"Add more":"Attach videos or images"}<input type="file" multiple hidden accept="${VB_ACCEPT}"></label>`;
  const hint=full?`${n} of ${ATT_MAX} attached. Remove one to add another.`:n?`or drop or paste more (${key}). ${n} of ${ATT_MAX} attached, ${ATT_MB} MB each.`:`or drop files here, or paste them (${key}). Up to ${ATT_MAX} files, ${ATT_MB} MB each.`;
- const what={ib:"your answer and note",rm:"the note",pr:"your comment"}[L.key.split(":")[0]];
+ const what={ib:"your answer and note",rm:"the note",pr:"your comment",bd:"your reason",ap:"your note",ak:"your question"}[L.key.split(":")[0]]||"your message";
  const lever=DATA.levers.find(x=>"ib:"+x.id===L.key),alone=lever?.no_agent&&!lever.thread; // a session linked since the build reads it
- return`<div class="vb-ar">${pick}<span class="vb-hint">${hint}</span><b class="vb-now">Drop to attach</b></div>${[...L.msgs,why].filter(Boolean).map(m=>`<div class="vb-err" role="alert">${esc(m)}</div>`).join("")}${L.gone?`<div class="vb-gone" role="status">Removed ${esc(L.gone.item.name)}. <button type="button" class="linkbtn" data-vundo>Undo</button></div>`:""}${ok.length?`<div class="vb-gets">${alone?"No agent reads this ask. The files are saved with your answer.":`What the agent gets: ${what} and <b>${ok.length} ${ok.length>1?"files":"file"}</b> (${vbKinds(ok)}, ${attSize(ok.reduce((a,f)=>a+f.size,0))}): ${ok.map(f=>esc(f.name)).join(", ")}.${ok.some(f=>!vbImg(f))?" Files only, no transcript.":""}`}</div>`:""}`;
+ return`${VB_CHAT.test(L.key)?"":`<div class="vb-ar">${pick}<span class="vb-hint">${hint}</span><b class="vb-now">Drop to attach</b></div>`}${[...L.msgs,why].filter(Boolean).map(m=>`<div class="vb-err" role="alert">${esc(m)}</div>`).join("")}${L.gone?`<div class="vb-gone" role="status">Removed ${esc(L.gone.item.name)}. <button type="button" class="linkbtn" data-vundo>Undo</button></div>`:""}${ok.length?`<div class="vb-gets">${alone?"No agent reads this ask. The files are saved with your answer.":`What the agent gets: ${what} and <b>${ok.length} ${ok.length>1?"files":"file"}</b> (${vbKinds(ok)}, ${attSize(ok.reduce((a,f)=>a+f.size,0))}): ${ok.map(f=>esc(f.name)).join(", ")}.${ok.some(f=>!vbImg(f))?" Files only, no transcript.":""}`}</div>`:""}`;
 }
 function vbBox(k){
  const saved=vbSaved(k);
@@ -2942,9 +2951,29 @@ function vbBox(k){
  }
  if(!vbOwner())return"";
  const L=vbLists[k]||vbNew(k);
- return`<div class="vb" data-vb="${esc(k)}"><ul class="vb-fl">${L.map(vbRow).join("")}</ul><div class="vb-foot">${vbFoot(L)}</div></div>`;
+ return`<div class="vb${VB_CHAT.test(k)?" vb-chat":""}" data-vb="${esc(k)}"><ul class="vb-fl">${L.map(vbRow).join("")}</ul><div class="vb-foot">${vbFoot(L)}</div></div>`;
 }
 const vbZone=(k,field)=>`<div class="vb-zone" data-vzone="${esc(k)}">${field}${vbBox(k)}</div>`;
+const vbClip=k=>vbOwner()?`<label class="icon-btn vb-clip" tabindex="0" role="button" aria-label="Attach videos or images" title="Attach videos or images">${attIco(ATT_CLIP)}<input type="file" multiple hidden accept="${VB_ACCEPT}" data-vclip="${esc(k)}"></label>`:"";
+// a chat box's Send is live once it has words or a file; data-voff keeps it off for another reason
+function vbSendable(k){
+ for(const b of document.querySelectorAll("[data-vsend]")){
+  if(b.dataset.vsend!==k)continue;
+  const t=b.closest("form,.ib-msg,.ctrl-steer-panel")?.querySelector("textarea");
+  b.disabled=b.hasAttribute("data-voff")||!(t?.value.trim()||vbLists[k]?.length);
+ }
+}
+// the files to put in a request body, and the list as it was when the request left
+const vbBody=k=>vbLists[k]?.length?{files:vbSend(k)}:{};
+const vbWent=k=>[...(vbLists[k]||[])];
+// after a send: drop what went, keep what was added while it was on its way
+function vbDone(k,went){
+ const L=vbLists[k];if(!L)return;
+ for(const x of went){const i=L.indexOf(x);if(i>=0)L.splice(i,1)}
+ L.msgs=[];L.gone=null;L.tried=false;
+ if(!L.length)delete vbLists[k];
+ vbDraw(k);vbSendable(k);
+}
 // keeps every row that did not change, so an open player goes on playing and an open file picker stays alive
 function vbDraw(k){
  const L=vbLists[k];
@@ -2960,6 +2989,7 @@ function vbDraw(k){
   const foot=box.querySelector(".vb-foot"),h=vbFoot(L);
   if(foot._h!==h){foot.innerHTML=h;foot._h=h}
  }
+ vbSendable(k);
 }
 // a refused file is named and the good ones in the same pick, drop or paste are still added
 function vbAdd(k,files,pasted){
@@ -3506,8 +3536,9 @@ function leverMsg(l){
   }else if(!all.some(s=>s.thread===l.thread))return h+`<div class="as-note err">Session ${esc(l.target)} is not open in T3 any more, so it cannot get a message.</div></div>`;
   const to=hcOf(l.thread||m.pick),on=Boolean(DATA.relayConfigured);
   if(!on)h+=`<div class="as-note err">The T3 relay is not configured (factory relay set --webhook), so nothing can be delivered.</div>`;
-  h+=`<textarea data-lm-text="${l.id}" maxlength="2000" aria-label="Message ${esc(to)} about ${esc(l.id)}" placeholder="Message ${esc(to)} about ${esc(l.id)}" ${on?"":"disabled"}>${esc(m.text)}</textarea>
-   <div class="row"><span class="fog" style="font-size:11px">Sent as a message that quotes ${esc(l.id)}. Wakes the agent if idle.</span><button class="btn primary" type="button" data-lm-send="${l.id}" style="margin-left:auto" ${on&&m.text.trim()&&!m.busy?"":"disabled"}>${m.busy?"Sending…":"Send to "+esc(to)}</button></div>`;
+  const k="lm:"+l.id;
+  h+=`${vbZone(k,`<textarea data-lm-text="${l.id}" maxlength="2000" aria-label="Message ${esc(to)} about ${esc(l.id)}" placeholder="Message ${esc(to)} about ${esc(l.id)}" ${on?"":"disabled"}>${esc(m.text)}</textarea>`)}
+   <div class="row"><span class="fog" style="font-size:11px">Sent as a message that quotes ${esc(l.id)}. Wakes the agent if idle.</span><span style="margin-left:auto;display:flex;gap:8px;align-items:center">${on?vbClip(k):""}<button class="btn primary" type="button" data-lm-send="${l.id}" data-vsend="${esc(k)}" ${on&&!m.busy?"":"data-voff"} ${on&&!m.busy&&(m.text.trim()||vbLists[k]?.length)?"":"disabled"}>${m.busy?"Sending…":"Send to "+esc(to)}</button></span></div>`;
   if(m.err)h+=`<div class="as-note err">${esc(m.err)}</div>`;
   if(m.sent.length)h+=`<div class="msg-thread-list">${m.sent.map(e=>`<div class="msg-item ${e.state==="failed"||e.state==="stale"||e.state==="undelivered"?"failed":""}"><div class="msg-item-top"><span class="msg-sender">You → ${esc(hcOf(e.thread))}</span>${lmBadge(e)}<span class="msg-time">${hm(e.at)} UTC</span></div><div class="msg-body">${esc(e.raw||e.text)}</div>${e.state==="failed"||e.state==="undelivered"?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(e.lastError||"the T3 relay could not deliver it.")}</span><button class="btn sm" type="button" data-lm-retry="${l.id}" data-lm-id="${esc(e.id)}">Retry</button></div>`:""}</div>`).join("")}</div>`;
   return h+`</div>`;
@@ -3529,14 +3560,16 @@ function lmPoll(entry,n){
 function lmRetarget(l,t){if(t&&t!==l.thread){l.thread=t;l.target=(lmSessions().find(s=>s.thread===t)||{}).hc||t}}
 function lmSend(lid,retryId){
   const l=DATA.levers.find(x=>x.id===lid),m=lmState(lid);if(!l||m.busy)return;
-  const thread=l.thread||m.pick,link=!l.thread&&m.link;
+  const thread=l.thread||m.pick,link=!l.thread&&m.link,k="lm:"+lid;
+  if(!retryId&&!vbReady(k))return;
+  const went=vbWent(k),files=vbBody(k);
   m.err="";m.busy=true;lmRedraw();
-  (retryId?relayRetry(retryId):fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({thread,text:m.text,item:lid,link})})
+  (retryId?relayRetry(retryId):fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({thread,text:m.text,item:lid,link,...files})})
     .then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw Object.assign(new Error(b.error||("HTTP "+r.status)),{itemThread:b.itemThread});return b})))
     .then(b=>{
       let e=b;
       if(retryId){e=m.sent.find(x=>x.id===retryId)||b;Object.assign(e,{state:"queued",lastError:null,failedAt:null})}
-      else{m.sent.unshift(e);m.text="";lmRetarget(l,b.itemThread)}
+      else{m.sent.unshift(e);m.text="";lmRetarget(l,b.itemThread);vbDone(k,went)}
       lmPoll(e,0);
     })
     .catch(err=>{m.err="Not sent: "+err.message+". Your message is kept.";
@@ -3791,9 +3824,9 @@ function loadThreadHistory(a){
 }
 
 function sendMsg(a,text,f){
-  const btn=f.querySelector("button[type=submit]");
+  const btn=f.querySelector("button[type=submit]"),k="ms:"+a.hc,went=vbWent(k);
   if(btn)btn.disabled=true;
-  fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({thread:a.thread,text})})
+  fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({thread:a.thread,text,...vbBody(k)})})
     .then(r=>r.ok?r.json():r.json().catch(()=>({})).then(b=>Promise.reject(new Error(b.error||("HTTP "+r.status)))))
     .then(entry=>{
       (agentMessages[a.hc]=agentMessages[a.hc]||[]).push(entry);
@@ -3801,10 +3834,11 @@ function sendMsg(a,text,f){
       if(inp)inp.value="";
       const cnt=f.querySelector(".char-counter");
       if(cnt){cnt.textContent="0 / 2,000";cnt.className="char-counter"}
+      vbDone(k,went);
       paintTray(a);
       setTimeout(()=>loadThreadHistory(a),800);
     })
-    .catch(err=>{alert("Failed to send message: "+err.message);if(btn&&DATA.relayConfigured)btn.disabled=!f.querySelector("textarea")?.value.trim()})
+    .catch(err=>{alert("Failed to send message: "+err.message);vbSendable(k)})
     .finally(()=>{delete f.dataset.busy});
 }
 
@@ -3845,7 +3879,7 @@ function renderThread(a){
           ${badge}
           <span class="msg-time">${hm(m.at)} UTC (${ago(m.at)} ago)</span>
         </div>
-        <div class="msg-body" ${isAns?'style="font-weight:510;color:var(--paper)"':''}>${esc(m.raw||m.text)}</div>
+        <div class="msg-body" ${isAns?'style="font-weight:510;color:var(--paper)"':''}>${esc(m.raw||m.text)}</div>${vbShow(m.files)}
         ${m.note?`<div class="msg-note">${esc(m.note)}</div>`:''}
         ${isFailed&&m.lastError?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(m.lastError)}</span>${!isStale?`<button class="btn sm" type="button" data-retry-msg="${esc(m.id)}" data-retry-agent="${esc(a.hc)}"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 8a5.5 5.5 0 1 0 1.6-3.9L2 6M2 2v4h4"/></svg>Retry</button>`:''}</div>`:''}
       </div>`;
@@ -3893,7 +3927,7 @@ function renderAgentMessagePanel(a){
         <span>Message agent session</span>
         <span class="char-counter">0 / 2,000</span>
       </div>
-      <textarea class="msg-textarea" data-agent-input="${esc(a.hc)}" maxlength="2000" rows="3" placeholder="Message ${esc(a.hc)} (e.g. prioritize the wallet review first, or resume when d26 is answered)…" ${!isRelayConfigured?'disabled':''}></textarea>
+      ${vbZone("ms:"+a.hc,`<textarea class="msg-textarea" data-agent-input="${esc(a.hc)}" maxlength="2000" rows="3" placeholder="Message ${esc(a.hc)} (e.g. prioritize the wallet review first, or resume when d26 is answered)…" ${!isRelayConfigured?'disabled':''}></textarea>`)}
       <div class="msg-compose-foot">
         <div class="msg-foot-left">
           <span class="msg-hint-send"><span class="kbd">${isMac?'⌘':'Ctrl'}</span><span class="kbd">↵</span> to send</span>
@@ -3902,7 +3936,8 @@ function renderAgentMessagePanel(a){
         </div>
         <div class="msg-foot-right">
           ${['done','failed'].includes(a.state)?`<span class="finished-note">finished: sending starts a new task</span>`:''}
-          <button class="btn primary" type="submit" disabled>Send</button>
+          ${isRelayConfigured?vbClip("ms:"+a.hc):""}
+          <button class="btn primary" type="submit" data-vsend="ms:${esc(a.hc)}" ${isRelayConfigured?"":"data-voff"} ${isRelayConfigured&&vbLists["ms:"+a.hc]?.length?"":"disabled"}>Send</button>
         </div>
       </div>
     </form>
@@ -7287,7 +7322,8 @@ function viewControl(){
         ${["Summarize where you are blocked and next step","Wrap up current changes and open a draft PR","Rebase on main and re-run the test suite"].map(txt=>`<button class="ctrl-steer-chip" type="button" data-ctrl-act="fill-steer" data-id="${esc(a.id)}" data-txt="${esc(txt)}">${esc(txt)}</button>`).join("")}
       </div>
       <div class="ctrl-steer-form">
-        <textarea id="ctrlSteerInput-${esc(a.id)}" data-ctrl-steer-input="${esc(a.id)}" placeholder="Send a steering message to ${esc(a.accountLabel||"agent")} on ${esc(a.project||a.id)}…">${esc(ctrlSteerDrafts[a.id]||"")}</textarea>
+        ${vbZone("st:"+a.id,`<textarea id="ctrlSteerInput-${esc(a.id)}" data-ctrl-steer-input="${esc(a.id)}" placeholder="Send a steering message to ${esc(a.accountLabel||"agent")} on ${esc(a.project||a.id)}…">${esc(ctrlSteerDrafts[a.id]||"")}</textarea>`)}
+        ${vbClip("st:"+a.id)}
         <button class="btn primary" type="button" data-ctrl-act="send-steer" data-id="${esc(a.id)}" ${ctrlBusy?"disabled":""}>Send message</button>
       </div>
     </div></td></tr>`:""}`;
@@ -7461,7 +7497,7 @@ function apGoalZoneHTML(p){
         <button class="btn" type="button" data-ap-toggle-reask>Ask again</button>
       </div>
       <div id="apReaskBox" style="display:none;margin-top:10px">
-        <textarea id="apReaskNote" class="input" style="height:60px;padding:8px 12px;resize:vertical;width:100%" placeholder="Optional note to the session (e.g. too broad — split into two milestones)"></textarea>
+        ${vbZone("ap:"+p.project,`<textarea id="apReaskNote" class="input" style="height:60px;padding:8px 12px;resize:vertical;width:100%" placeholder="Optional note to the session (e.g. too broad — split into two milestones)"></textarea>`)}
         <div style="display:flex;gap:6px;margin-top:8px">
           <button class="btn primary" type="button" data-ap-send-reask="${esc(p.project)}">Send to session</button>
           <button class="btn" type="button" data-ap-toggle-reask>Cancel</button>
@@ -7638,6 +7674,7 @@ function openApAdd(){apMode="add";apEditing=null;syncApDrawer();}
 function openApEdit(pid){apMode="edit";apEditing=pid;apPreview=null;syncApDrawer();}
 function openApHist(pid){apMode="hist";apEditing=pid;syncApDrawer();}
 function closeApDrawer(){
+  if(apEditing)vbForget("ap:"+apEditing);
   apMode=null;apEditing=null;
   const dw=$("#apDrawer");if(dw&&dw.open)dw.close();
   const slide=$("#apDwSlide");if(slide)slide.innerHTML="";  // reset so reopening starts empty
@@ -7714,10 +7751,11 @@ function apAskEdit(pid){
 
 function apSendReask(pid){
   const note=$("#apReaskNote")?$("#apReaskNote").value.trim():"";
-  apPost("ask",{project:pid,note:note},b=>{
+  const k="ap:"+pid,files=vbBody(k);if(!vbReady(k))return;
+  apPost("ask",{project:pid,note:note,...files},b=>{
     const p=apProject(pid);
     if(p){p.goal_status="asked";p.proposal=null;p.asked_at=b.asked_at;}
-    closeApDrawer();openApEdit(pid);toast(note?"Asked again with a note":"Asked again");
+    closeApDrawer();openApEdit(pid);toast(note?"Asked again with a note":files.files?"Asked again with your files":"Asked again");
   });
 }
 
@@ -9417,7 +9455,7 @@ function viewBoardCard(c){
 }
 
 function openBoardDrawer(id){openBoardCard=id;syncBoardDrawer();}
-function closeBoardDrawer(){openBoardCard=null;const t=$("#boardSbReason");if(t)t.value="";const dw=$("#boardDrawer");if(dw&&dw.open)dw.close();}
+function closeBoardDrawer(){if(openBoardCard)vbForget("bd:"+openBoardCard);openBoardCard=null;const t=$("#boardSbReason");if(t)t.value="";const dw=$("#boardDrawer");if(dw&&dw.open)dw.close();}
 function syncBoardDrawer(){
   const dw=$("#boardDrawer");if(!dw)return;
   if(!openBoardCard){if(dw.open)dw.close();return}
@@ -9458,7 +9496,7 @@ function renderBoardDrawer(card){
     ${actions.length?`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:20px;padding-top:16px;border-top:.5px solid var(--graphite)">${actions.join("")}</div>`:''}
     <div class="box" id="boardSbArea" style="display:none;margin-top:16px">
       <h2>Send back instructions</h2>
-      <textarea id="boardSbReason" class="input" style="height:72px;padding:8px 12px;resize:vertical" placeholder="What the agent should change (required)"></textarea>
+      ${vbZone("bd:"+card.id,`<textarea id="boardSbReason" class="input" style="height:72px;padding:8px 12px;resize:vertical" placeholder="What the agent should change (required)"></textarea>`)}
       <div id="boardSbErr" class="err" style="display:none">Describe what to change before sending back.</div>
       <div style="display:flex;gap:8px;margin-top:10px">
         <button class="btn primary" type="button" data-bsendback="${esc(card.id)}">Send</button>
@@ -9500,7 +9538,8 @@ function boardSendBack(id){
   const card=(DATA.board.cards||[]).find(c=>c.id===id);if(!card)return;
   const ta=$("#boardSbReason");const text=ta?ta.value.trim():"";
   if(!text){const err=$("#boardSbErr");if(err)err.style.display="block";if(ta){ta.style.borderColor="var(--red)";ta.focus()}return}
-  boardPost("send_back",{repo:card.repo,number:card.num,text},()=>{closeBoardDrawer();render();toast("Sent back to agent");});
+  const k="bd:"+id;if(!vbReady(k))return;
+  boardPost("send_back",{repo:card.repo,number:card.num,text,...vbBody(k)},()=>{closeBoardDrawer();render();toast("Sent back to agent");});
 }
 function boardToggleSb(){
   const a=$("#boardSbArea");if(!a)return;
@@ -10675,7 +10714,9 @@ function pmTalkRender(){
   const el=document.activeElement,pos=el&&el.id==="pm-askq"?[el.selectionStart,el.selectionEnd]:null;
   pmTalkKeep();
   const h=pmTalkBox(DATA.pm||{});
+  const playing=[...box.querySelectorAll(".pm-msgs video")];  // put back in the same turn, a video goes on playing
   if(h)box.outerHTML=h;else box.remove();
+  for(const v of document.querySelectorAll(".pm-msgs video")){const old=playing.find(x=>x.src===v.src);if(old)v.replaceWith(old)}
   const veil=$("#pmTalkVeil");if(veil)veil.classList.toggle("on",pmTalkBig&&route.view==="pm"&&pmTab==="brief");
   pmTalkSyncModal();
   pmTalkScrolled();
@@ -10694,19 +10735,22 @@ function pmTalkLoad(){
     if(route.view==="pm")pmTalkRender();
   }).catch(()=>{}).finally(()=>{if(n!==pmTalkSeq)return;clearTimeout(pmTalkTimer);if(route.view!=="pm")return;if(pmTalkWait())pmTalkTimer=setTimeout(pmTalkLoad,PM_TALK_POLL);else if(pmTalkWaiting())pmTalkRender()});  // past 10 min: one last draw shows the late state
 }
-function pmTalkSend(text){
-  text=(text||"").trim();if(!text||pmTalk.sending)return;
+// the typed message and its files. A suggested question goes without them
+function pmTalkSubmit(){if(vbReady("pm:talk"))pmTalkSend(pmTalkDraft,vbBody("pm:talk").files,vbWent("pm:talk"))}
+function pmTalkSend(text,files,went=[]){
+  text=(text||"").trim();if(!text&&!files||pmTalk.sending)return;
   const mine=text===pmTalkDraft.trim();  // a chip must not wipe what the owner is typing
   ++pmTalkSeq;
   pmTalkFail=null;
-  pmTalkPending={id:"pending-"+Date.now(),kind:"pm-talk",text,state:"queued",at:new Date().toISOString(),error:null};
+  const shown=text||vbKinds(went);
+  pmTalkPending={id:"pending-"+Date.now(),kind:"pm-talk",text:shown,state:"queued",at:new Date().toISOString(),error:null};
   pmTalk.sending=true;if(mine)pmTalkDraft="";pmTalkRender();
-  pmPostTo("api/pm/talk",{text}).then(()=>{pmTalkLoad()})
-    .catch(e=>{pmTalkPending=null;pmTalkFail={id:"fail-"+Date.now(),kind:"pm-talk",text,state:"fail-post",at:new Date().toISOString(),error:e.message||"send failed"};toast(e.message,false,true)})
+  pmPostTo("api/pm/talk",{text,...(files?{files}:{})}).then(()=>{vbDone("pm:talk",went);pmTalkLoad()})
+    .catch(e=>{pmTalkPending=null;pmTalkFail={id:"fail-"+Date.now(),kind:"pm-talk",text:shown,say:text,sent:files,went,state:"fail-post",at:new Date().toISOString(),error:e.message||"send failed"};toast(e.message,false,true)})
     .finally(()=>{pmTalk.sending=false;pmTalkRender()});
 }
 function pmTalkRetry(id){
-  if(pmTalkFail&&pmTalkFail.id===id){const txt=pmTalkFail.text;pmTalkFail=null;pmTalkSend(txt);return}
+  if(pmTalkFail&&pmTalkFail.id===id){const x=pmTalkFail;pmTalkFail=null;pmTalkSend(x.say,x.sent,x.went);return}
   const key="retry:"+id;if(pmBusy.has(key))return;
   pmBusy.add(key);pmTalkRender();
   relayRetry(id).then(()=>{
@@ -10782,7 +10826,7 @@ function pmTalkBox(d){
     const tStr=pmTalkTime(m.at),metaLine=isMe?`${tStr?`<span title="${esc(m.at||"")}">${esc(tStr)}</span>`:""}<span>${meta}</span><button class="pm-copy" type="button" data-pm-talk-copy="${esc(mk)}">copy</button>`
       :`<span title="${esc(m.at||"")}">PM${tStr?" · "+esc(tStr):""}</span><button class="pm-copy" type="button" data-pm-talk-copy="${esc(mk)}">copy</button>`;
     const tipAttr=/\d/.test(m.text||"")?T("PM chat message."):"";
-    msgsHtml+=`<div class="pm-msg ${isMe?"me":"pm"}"${cont?' data-cont="1"':""}>${isMe?"":'<div class="pm-av">PM</div>'}<div><div class="pm-b" ${tipAttr}>${pmTalkFmt(m.text,ctx)}${m.details?pmTalkDetails(mk,m.details,ctx):""}${actsHtml}${confirmHtml}</div><div class="meta" ${Tf("Message sender, local time, and delivery state.")}>${metaLine}</div></div></div>`;
+    msgsHtml+=`<div class="pm-msg ${isMe?"me":"pm"}"${cont?' data-cont="1"':""}>${isMe?"":'<div class="pm-av">PM</div>'}<div><div class="pm-b" ${tipAttr}>${pmTalkFmt(m.text,ctx)}${vbShow(m.files)}${m.details?pmTalkDetails(mk,m.details,ctx):""}${actsHtml}${confirmHtml}</div><div class="meta" ${Tf("Message sender, local time, and delivery state.")}>${metaLine}</div></div></div>`;
     prev=m;
   }
   const prod=((d.roadmaps||[])[0]||{}).name,stuck=(d.lifecycle||[]).find(x=>x.stuck);
@@ -10800,7 +10844,7 @@ function pmTalkBox(d){
   const footer=off?(restarting?`<div class="pm-hint" style="padding-top:8px">Restart asked: waiting for the dispatcher.</div>`:"")
     :`<button class="pm-jump${pmTalkJump>0?" on":""}" type="button" data-pm-jump>↓ ${pmTalkJump} new message${pmTalkJump===1?"":"s"}</button>
       <div class="pm-chips2">${qs.map(q=>`<button class="pm-chip" type="button" data-pm-talk-q="${esc(q)}" ${t.sending?"disabled":""}>${esc(q)}</button>`).join("")}</div>
-      <form class="pm-askf" data-pm-askf><textarea id="pm-askq" rows="1" maxlength="2000" placeholder="Ask about a product, or nudge: unstick ${esc(exProj)}">${esc(pmTalkDraft)}</textarea><button class="pm-send" ${t.sending||!pmTalkDraft.trim()?"disabled":""}>Send</button></form>
+      <form class="pm-askf" data-pm-askf>${vbZone("pm:talk",`<textarea id="pm-askq" rows="1" maxlength="2000" placeholder="Ask about a product, or nudge: unstick ${esc(exProj)}">${esc(pmTalkDraft)}</textarea>`)}${vbClip("pm:talk")}<button class="pm-send" data-vsend="pm:talk" ${t.sending?"data-voff":""} ${t.sending||!pmTalkDraft.trim()&&!vbLists["pm:talk"]?.length?"disabled":""}>Send</button></form>
       <div class="pm-hint">Enter sends · Shift+Enter new line · times in your time zone</div>`;
   return `<div class="pm-talk${pmTalkBig?" big":""}" data-pm-talk${dlgAttr}>${head}<div class="pm-msgs">${msgsHtml}</div>${footer}</div>`;
 }
@@ -10980,9 +11024,9 @@ function viewPm(){
   return (pmTab==="brief"?pmTalkBox(d)+`<div id="pmTalkVeil" class="pm-veil${pmTalkBig?" on":""}" data-pm-big-close></div>`:"")+tabs+se+be+(pmTab==="life"?viewPmLife(d):pmTab==="prio"?viewPmPrio(d):pmTab==="sig"?viewPmSig(d):pmTab==="after"?viewPmAfter(d):pmTab==="rm"?viewPmRm(d):pmTab==="sweep"?viewPmSweep(d):viewPmToday(d));
 }
 document.addEventListener("input",e=>{const t=e.target.closest("[data-pm-draft]");if(t)pmDraft[t.dataset.pmDraft]=t.value});
-document.addEventListener("input",e=>{if(e.target.id==="pm-askq"){pmTalkDraft=e.target.value;pmTalkGrow(e.target);const b=e.target.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=pmTalk.sending||!pmTalkDraft.trim()}});
+document.addEventListener("input",e=>{if(e.target.id==="pm-askq"){pmTalkDraft=e.target.value;pmTalkGrow(e.target);vbSendable("pm:talk")}});
 document.addEventListener("keydown",e=>{
-  if(e.target&&e.target.id==="pm-askq"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();pmTalkSend(pmTalkDraft);return}
+  if(e.target&&e.target.id==="pm-askq"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();pmTalkSubmit();return}
   if(e.key==="Escape"&&pmTalkBig&&!tipTargetEl){e.preventDefault();pmTalkToggleBig(false);return}
   if(e.key==="Tab"&&pmTalkBig){
     const box=document.querySelector("[data-pm-talk].big");
@@ -10998,7 +11042,7 @@ document.addEventListener("keydown",e=>{
   }
 });
 document.addEventListener("scroll",e=>{const m=e.target;if(m&&m.classList&&m.classList.contains("pm-msgs")&&m.scrollHeight-m.clientHeight-m.scrollTop<8&&pmTalkJump>0){pmTalkJump=0;$(".pm-jump")?.classList.remove("on")}},true);
-document.addEventListener("submit",e=>{if(e.target.closest("[data-pm-askf]")){e.preventDefault();pmTalkSend(pmTalkDraft)}});
+document.addEventListener("submit",e=>{if(e.target.closest("[data-pm-askf]")){e.preventDefault();pmTalkSubmit()}});
 document.addEventListener("change",e=>{
   const r=e.target.closest("[data-pm-rule]");
   if(r){const k=r.dataset.pmRule,t=(PM_RULES.find(x=>x[0]===k)||[])[1];pmRule({[r.checked?"on":"off"]:[k]},k,(r.checked?"The PM may now do this alone: ":"The PM now asks you first: ")+t);return}
@@ -11616,7 +11660,7 @@ function lvDefaults(sc){
       <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
       ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("The note sent to the agent.")}>${pmName?`${pmName}'s`:"Your"} note: ${esc(a.note)}</div>`:""}
       ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
-        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
+        ${vbZone("ib:"+l.id,`<textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea>`)}<div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
   return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>
     <div class="lvl-log-panel">${rows.length?rows.map(li).join(""):lvEmpty("No default choices recorded","When an agent picks a reversible default instead of asking, it shows here with Change.")}</div></section>`;
 }
@@ -13130,8 +13174,7 @@ document.addEventListener("input",e=>{
     const f=inp.form,l=inp.value.length;
     const cnt=f?.querySelector(".char-counter");
     if(cnt){cnt.textContent=l.toLocaleString()+" / 2,000";cnt.className="char-counter"+(l>=2000?" limit":l>=1800?" warn":"")}
-    const btn=f?.querySelector("button[type=submit]");
-    if(btn)btn.disabled=!inp.value.trim();
+    vbSendable("ms:"+inp.dataset.agentInput);
     tick();
   }
 });
@@ -13162,8 +13205,8 @@ document.addEventListener("submit",e=>{
     const a=DATA.agents.find(x=>x.hc===hc);
     if(!a||!a.thread)return;
     const inp=mf.querySelector("textarea");
-    const text=inp?.value?.trim();
-    if(!text||text.length>2000)return;
+    const text=inp?.value?.trim()||"",k="ms:"+hc;
+    if(!text&&!vbLists[k]?.length||text.length>2000||!vbReady(k))return;
     mf.dataset.busy="1";
     sendMsg(a,text,mf);
     return;
@@ -13428,12 +13471,13 @@ function gateTexts(f){
   reco:`Merge it. The release manager ships it (~2 h) and publishes the release note.`};
 }
 const ffSbOpen=new Set(),ffSbDraft={},ffBusy=new Set();
+const ffVk=f=>{const p=ffProtoOf(f);return p?`pr:${p.id}:${protoLatest(p).v}`:""};
 function gateActs(f){
  const id=`data-id="${esc(f.id)}"`,prod=ffPprod(f)||"all";
  if(f.at===2){
-  const open=ffSbOpen.has(f.id),draft=ffSbDraft[f.id]||"";
+  const open=ffSbOpen.has(f.id),draft=ffSbDraft[f.id]||"",vk=ffVk(f);
   return`<div class="pm-acts"><button class="btn primary" type="button" data-ff-act="validate" ${id}>Validate</button><button class="btn" type="button" data-ff-act="sbtoggle" ${id}>Send back with a note</button><a class="btn" href="${hrefOf(prod,"projects","prototypes")}">Open prototype</a></div>
-   <div class="ff-sb" ${open?"":"hidden"}><textarea class="ff-in" data-ff-note data-id="${esc(f.id)}" maxlength="500" aria-label="What should change" placeholder="What should change? The prototyper reads this.">${esc(draft)}</textarea><div class="pm-acts" style="margin-top:8px"><button class="btn primary" type="button" data-ff-act="sendback" ${id}>Send back</button><button class="btn" type="button" data-ff-act="sbtoggle" ${id}>Cancel</button></div></div>`;
+   <div class="ff-sb" ${open?"":"hidden"}>${(field=>vk?vbZone(vk,field):field)(`<textarea class="ff-in" data-ff-note data-id="${esc(f.id)}" maxlength="500" aria-label="What should change" placeholder="What should change? The prototyper reads this.">${esc(draft)}</textarea>`)}<div class="pm-acts" style="margin-top:8px"><button class="btn primary" type="button" data-ff-act="sendback" ${id}>Send back</button><button class="btn" type="button" data-ff-act="sbtoggle" ${id}>Cancel</button></div></div>`;
  }
  const noAsk=!f.ask_id;
  return`<div class="pm-acts"><button class="btn primary" type="button" data-ff-act="merge" ${id}${noAsk?' disabled data-tip="No open merge ask"':""}>Merge</button><button class="btn" type="button" data-ff-act="notnow" ${id}${f.snooze||noAsk?" disabled":""}${noAsk?' data-tip="No open merge ask"':""}>Not now</button>${f.snooze?`<span class="fog" style="font-size:12px">Not now: it shows again tomorrow.</span>`:""}</div>`;
@@ -13527,15 +13571,16 @@ function ffPostJson(url,body,keepalive=false){
    return b;
   }));
 }
-function ffDecideProto(raw,action,reason,msg){
+function ffDecideProto(raw,action,reason,msg,vk){
  const proto=ffProtoOf(raw),pv=proto?protoLatest(proto):null;
  if(!proto||!pv||pv.status!=="waiting"){ffToast("Cannot save: no waiting prototype found for this feature.",false,true);return}
  const snap=JSON.parse(JSON.stringify(pv));
  const rollback=()=>{Object.keys(pv).forEach(k=>delete pv[k]);Object.assign(pv,snap)};
  if(action==="validate"){pv.status="validated";pv.validatedAt=new Date().toISOString()}
  else{pv.status="sent-back";pv.sent_back_reason=reason;ffSbOpen.delete(raw.id);delete ffSbDraft[raw.id]}
- const commit=keepalive=>ffPostJson("api/protos",{id:proto.id,v:snap.v,action,reason:reason||""},keepalive)
-  .then(b=>{if(b&&b.version&&proto.versions&&proto.versions[0])proto.versions[0]={...b.version,token:proto.versions[0].token};if(keepalive)return;render();
+ const files=vk?vbBody(vk):{};  // read now: the commit waits out the Undo time
+ const commit=keepalive=>ffPostJson("api/protos",{id:proto.id,v:snap.v,action,reason:reason||"",...files},keepalive)
+  .then(b=>{if(vk)vbForget(vk);if(b&&b.version&&proto.versions&&proto.versions[0])proto.versions[0]={...b.version,token:proto.versions[0].token};if(keepalive)return;render();
    if(b&&b.feature){if(b.waits)ffToast(`Saved: ${b.why}.`,false,true)}
    else if(action==="sendback"&&b&&b.to!=="the agent")ffToast(b.delivered?`Its prototyper cannot be reached: your note went to ${b.to}.`:`Saved, but nobody got your note (${b.why||"no message sent"}).`,false,true)})
   .catch(err=>{
@@ -13607,7 +13652,9 @@ document.addEventListener("click",e=>{
  if(a==="sendback"){
   const note=(x.closest(".ff-gate,.pm-gate")?.querySelector("[data-ff-note]")?.value||"").trim();
   if(!note){ffToast("Add a short note so the prototyper knows what to change.",false,true);return}
-  return ffDecideProto(raw,"sendback",note,"Sent back with your note.");
+  const vk=ffVk(raw);
+  if(vk&&!vbReady(vk))return;
+  return ffDecideProto(raw,"sendback",note,"Sent back with your note.",vk);
  }
  if(a==="merge")return ffDecideMerge(raw,"merge","Merged. The release manager ships it (~2 h) and publishes the release note.");
  if(a==="notnow")return ffDecideMerge(raw,"notnow","Not now. It comes back tomorrow.");
@@ -13758,9 +13805,12 @@ document.addEventListener("click",e=>{
     const a=(c.agents||[]).find(x=>x.id===id);
     const ta=document.getElementById("ctrlSteerInput-"+id);
     const txt=(ta?ta.value:(ctrlSteerDrafts[id]||"")).trim();
-    if(!a||!a.thread||!txt){toast("Write a steering message first",false,true);return;}
-    ctrlPost("api/control",{action:"message",thread:a.thread,text:txt},()=>{
-      a.lastOutput=`Owner steer queued: "${txt}"`;
+    const k="st:"+id,went=vbWent(k);
+    if(!a||!a.thread||!txt&&!went.length){toast("Write a steering message or attach a file first",false,true);return;}
+    if(!vbReady(k))return;
+    ctrlPost("api/control",{action:"message",thread:a.thread,text:txt,...vbBody(k)},()=>{
+      vbDone(k,went);
+      a.lastOutput=`Owner steer queued: "${txt||vbKinds(went)}"`;
       ctrlSteerDrafts[id]="";
       ctrlOpenSteerId=null;
       toast(`Sent message to ${a.project||a.id}`);
@@ -13960,8 +14010,10 @@ function attReady(form){
 const attSend=L=>L.length?{files:L.map(f=>({...(f.link?{url:f.url}:{id:f.uid}),...(f.at?{about:f.at}:{})}))}:{};
 const attDrop=L=>{L.forEach(f=>{f.gone=true;if(!f.link)URL.revokeObjectURL(f.url)});L.length=0;L.txt=""};
 // closing the file picker without a choice fires a cancel event that bubbles, and the dialogs close on cancel
-document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input,.vb input"))e.stopPropagation()},true);
+document.addEventListener("cancel",e=>{if(e.target.matches?.(".qa-att input,.vb input,[data-vclip]"))e.stopPropagation()},true);
 document.addEventListener("change",e=>{
+ const clip=e.target.dataset?.vclip;
+ if(clip!==undefined){const f=[...e.target.files];e.target.value="";vbAdd(clip,f);return}
  const b=e.target.closest?.(".qa-att,.vb");if(!b||e.target.type!=="file")return;
  const f=[...e.target.files];e.target.value="";
  if(b.dataset.vb)vbAdd(b.dataset.vb,f);else attAdd(b,f);
@@ -13978,16 +14030,18 @@ document.addEventListener("keydown",e=>{
   if(e.key!=="Escape")e.stopPropagation(); // the page's one-key shortcuts
   if(e.key==="Enter"&&!e.isComposing){e.preventDefault();attTyped(e.target.closest(".qa-att"))}
  }
- if(e.target.matches?.(".qa-ar label,.vb-ar label")&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();e.target.querySelector("input").click()}
+ if(e.target.matches?.(".qa-ar label,.vb-ar label,.vb-clip")&&(e.key==="Enter"||e.key===" ")){e.preventDefault();e.stopPropagation();e.target.querySelector("input").click()}
 },true);
 // on the document, not the form: after a click on empty space a paste goes to the page body, and a file
 // dropped beside the form would open in place of the page
 const attOpen=()=>document.querySelector("dialog[open] .qa-att");
-// after a click on empty space: the one video-and-image field on screen, in the drawer if one is open
+// after a click on empty space: the one video-and-image field on screen, in the drawer if one is open. A form
+// field wins over a chat box beside it
 function vbOnly(){
  const root=document.querySelector("dialog[open]:not(#askPanel)")||document.querySelector(".rm-drawer")||document;
- const z=[...root.querySelectorAll("[data-vzone]")].filter(z=>z.getClientRects().length&&z.querySelector(".vb"));
- return z.length===1?z[0]:null;
+ const z=[...root.querySelectorAll("[data-vzone]")].filter(z=>z.getClientRects().length&&z.querySelector(".vb")&&!z.closest("#askPanel"));
+ const forms=z.filter(z=>!VB_CHAT.test(z.dataset.vzone)),L=forms.length?forms:z;
+ return L.length===1?L[0]:null;
 }
 document.addEventListener("paste",e=>{
  const b=attOpen(),c=e.clipboardData;if(!c)return;

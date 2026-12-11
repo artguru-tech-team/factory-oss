@@ -190,11 +190,18 @@ def media(files):
     return out
 
 
+def said(text, files):
+    """The words of a message box: files with no text are a message too."""
+    if files and not (isinstance(text, str) and text.strip()):
+        return f"{len(files)} {'files' if len(files) > 1 else 'file'}, no text."
+    return text
+
+
 def attach(items, kind, ref):
     """Say what the files belong to, so they are kept as long as it needs them."""
     with store.lock("uploads.lock"):
         for x in items:
-            if "id" in x:
+            if "id" in x and os.path.isdir(_dir(x["id"])):  # a held request may outlive its file
                 store.write(f"uploads/{x['id']}/meta.json",
                             {**meta(x["id"]), "used": {"kind": kind, "id": ref, "at": store.now_iso()}})
 

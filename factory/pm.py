@@ -3153,13 +3153,14 @@ def clean_text(text, limit, what="text"):
     return text
 
 
-def talk(text):
+def talk(text, files=None):
     """Queue the owner's message to the PM agent. Returns the relay entry. NoAgent when pm.thread is not set."""
     thread = agent_thread()
     if not thread:
         raise NoAgent(NO_AGENT)
-    text = clean_text(text, TALK_MAX)
-    return relay.enqueue_message(thread, text, kind=TALK_KIND, label="PM")
+    files = uploads.media(files)
+    text = clean_text(uploads.said(text, files), TALK_MAX)
+    return relay.enqueue_message(thread, text, kind=TALK_KIND, label="PM", files=files)
 
 
 def reply(text, now=None):
@@ -3205,6 +3206,8 @@ def talk_view():
         if parts := [{"text": x["text"], **({"cmd": x["cmd"]} if isinstance(x.get("cmd"), str) else {})}
                      for x in (raw if isinstance(raw, list) else []) if isinstance(x, dict) and isinstance(x.get("text"), str)]:
             row["parts"] = parts
+        if it.get("files"):
+            row["files"] = it["files"]
         rows.append(row)
     talk = state().get("talk")
     for x in (talk if isinstance(talk, list) else []):
@@ -4972,14 +4975,15 @@ def control_relaunch(thread, account, family=None, private=False, by="owner", no
 MESSAGE_HOLD = timedelta(minutes=1)  # the same text to the same thread inside this window is a double POST
 
 
-def control_message(thread, text, by="owner", now=None, about=None, enqueue=None, subject=""):
+def control_message(thread, text, by="owner", now=None, about=None, enqueue=None, subject="", files=()):
     """Send a steering message to a live non-subagent thread via the relay.
     by="owner" (the page) runs without a gate and passes a budget cap with a `warning` in the result; by="pm" (the CLI)
     checks pause-all, then the `send-agent` level, then the budgets of the product and of the thread's account. An ask
     shows the whole text and approves that text only; the same text goes to the same thread once per MESSAGE_HOLD.
     about: (product, project) the message concerns, which the checks use instead of the thread's own.
     enqueue(tid): queues it instead of a plain message (the Ask panel's "Do it").
-    subject: the item the text is about, so the same words about two items are two messages."""
+    subject: the item the text is about, so the same words about two items are two messages.
+    files: the owner's checked files. The same words with other files are another message."""
     now = now or datetime.now(timezone.utc)
     if not isinstance(text, str) or not text.strip() or len(text.strip()) > 2000:
         raise FactoryError("text must be 1..2000 characters")
@@ -4991,6 +4995,7 @@ def control_message(thread, text, by="owner", now=None, about=None, enqueue=None
     if by != "owner" and (thread_record(state(), tid) or {}).get("act") == STOPPED:
         raise FactoryError(f"thread {tid} was stopped: a message would start it again (only Relaunch on Agents > Live > Control does)")
     private, text = _private_repo(product), text.strip()
+    subject += "".join(f["id"] for f in files)
     key = f"message:{tid}:{hashlib.sha256((subject + chr(0) + text if subject else text).encode()).hexdigest()[:12]}"
     with levels.gate("send-agent", key, product=product, project=pid, now=now, by=by,
                      title=f"Message agent: {title}",
@@ -5009,7 +5014,7 @@ def control_message(thread, text, by="owner", now=None, about=None, enqueue=None
             st["claims"][key] = {"at": store.iso(now)}
             store.write(PM_REL, st)
         try:
-            entry = enqueue(tid) if enqueue else relay.enqueue_message(tid, text)
+            entry = enqueue(tid) if enqueue else relay.enqueue_message(tid, text, files=files)
         except BaseException:
             with store.lock():
                 st = state()
