@@ -49,6 +49,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   p.on("dialog", d => d.accept());
 
   const sent = [];
+  let gate = null; // holds the next POST to one url until released, and fails it when asked
+  const hold = (url, fail) => { let release; gate = { url, fail, wait: new Promise(r => { release = r; }) }; return release; };
   await p.route(/\/api\/(messages|control|ask|pm\/talk|board|autopilot|protos)(\?|$)/, async route => {
     const r = route.request(), url = new URL(r.url()).pathname;
     if (r.method() !== "POST") {
@@ -61,6 +63,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
     }
     const body = r.postDataJSON();
     sent.push({ url, body });
+    if (gate?.url === url) {
+      const g = gate; gate = null; await g.wait;
+      if (g.fail) return route.fulfill({ status: 500, json: { error: "not saved" } });
+    }
     const entry = { id: "m-" + sent.length, thread: body.thread || "t-agent", state: "queued", at: new Date().toISOString(),
       raw: body.text || "1 file, no text.", text: body.text || "", files: (body.files || []).map(f => ({ id: f.id, name: "shot.png", size: 70 })) };
     return route.fulfill({ json: url === "/api/protos" ? { to: "the agent" } : url === "/api/control" ? { ok: true, entry } : { ...entry, msg: entry.id } });
@@ -123,7 +129,10 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   }, PNG);
   ok(await p.locator(`#main ${box("ib:" + lever)} .vb-fl li`).count() === 1, "a paste beside the fields goes to the answer");
   await look("inbox-item-message");
-  await p.click(`[data-lm-send="${lever}"]`);
+  await p.fill(`[data-lm-text="${lever}"]`, "a");
+  await p.fill(`[data-lm-text="${lever}"]`, "");
+  ok(await p.locator(`[data-lm-send="${lever}"]`).isEnabled(), "inbox item message: clearing the words keeps the file sendable");
+  await p.press(`[data-lm-text="${lever}"]`, "Control+Enter");
   let body = await check("inbox item message", "/api/messages");
   ok(body.item === lever && body.text === "", "inbox item message: it quotes the item and needs no words");
   await emptied("inbox item message", lm);
@@ -161,6 +170,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.click('#askForm button[type=submit]');
   await check("Ask panel", "/api/ask");
   await emptied("Ask panel", ak);
+  // the owner removes the context chip while the question is on its way: its file must not stay behind
+  await p.evaluate(id => askContext({ kind: "inbox", id }, false), lever);
+  await attach(await p.getAttribute("#askZone", "data-vzone"), true);
+  await p.fill("#askIn", "and this one?");
+  let release = hold("/api/ask");
+  await p.click('#askForm button[type=submit]');
+  await check("Ask panel, second question", "/api/ask");
+  await p.evaluate(() => askContext(null, true));
+  release();
+  ok(await p.waitForFunction(() => !vbLists[askVk(null)]?.length).then(() => true, () => false), "Ask panel: a sent file stays behind after the chip is removed");
 
   // ---------- PM talk ----------
   await open("#/all/agents/pm");
@@ -170,6 +189,17 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.click("[data-pm-askf] .pm-send");
   await check("PM talk", "/api/pm/talk");
   await emptied("PM talk", "pm:talk");
+  // a file taken out after a failed send is not sent by Retry
+  await p.setInputFiles('[data-vclip="pm:talk"]', [png("one.png"), png("two.png")]);
+  await p.waitForFunction(() => vbLists["pm:talk"]?.length === 2 && vbLists["pm:talk"].every(f => f.state === "ok"));
+  release = hold("/api/pm/talk", true);
+  await p.click("[data-pm-askf] .pm-send");
+  release();
+  await p.waitForSelector("[data-pm-retry]");
+  sent.length = 0;
+  await p.locator(`${box("pm:talk")} [data-vdel]`).nth(1).click();
+  await p.click("[data-pm-retry]");
+  await check("PM talk retry", "/api/pm/talk");
 
   // ---------- feature card send-back ----------
   await open("#/acme/projects/cards/disputes");
@@ -185,7 +215,8 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   // ---------- PR card send-back ----------
   await open("#/all/inbox");
   await p.evaluate(() => {
-    DATA.board = { ...(DATA.board || {}), cards: [{ id: "b1", repo: "acme/app", num: 3, col: "review", title: "Export button", pr: { number: 7 }, labels: [] }] };
+    const card = (id, num) => ({ id, repo: "acme/app", num, col: "review", title: "Export button", pr: { number: num + 4 }, labels: [] });
+    DATA.board = { ...(DATA.board || {}), cards: [card("b1", 3), card("b2", 4)] };
     openBoardDrawer("b1");
   });
   await p.click("#boardDrawer [data-bsbtoggle]");
@@ -194,8 +225,17 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   ok(await p.locator("#boardSbErr").isVisible() && !sent.length, "PR card: a send-back still needs words");
   await p.fill("#boardSbReason", "the accents break");
   await look("pr-card-send-back");
+  release = hold("/api/board");
   await p.click("#boardDrawer [data-bsendback]");
   await check("PR card", "/api/board");
+  // the answer for one card lands while the owner is writing on another
+  await p.keyboard.press("Escape");
+  await p.evaluate(() => openBoardDrawer("b2"));
+  await p.click("#boardDrawer [data-bsbtoggle]");
+  await attach("bd:b2", false);
+  release();
+  await p.waitForTimeout(500);
+  ok(await p.evaluate(() => document.getElementById("boardDrawer").open && vbLists["bd:b2"]?.length === 1), "PR card: another card's drawer and file survive a late answer");
 
   // ---------- autopilot ask again ----------
   await open("#/all/inbox");
@@ -206,9 +246,14 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.click("[data-ap-toggle-reask]");
   await attach("ap:healthy", false);
   await look("autopilot-ask-again");
+  release = hold("/api/autopilot");
   await p.click('[data-ap-send-reask="healthy"]');
   body = await check("autopilot ask again", "/api/autopilot");
   ok(body.action === "ask", "autopilot: it asks again");
+  await p.keyboard.press("Escape");
+  release();
+  await p.waitForTimeout(500);
+  ok(await p.evaluate(() => !document.getElementById("apDrawer").open), "autopilot: a late answer does not reopen a closed drawer");
 
   // ---------- changing a default choice ----------
   await open("#/all/settings/policies/levels");

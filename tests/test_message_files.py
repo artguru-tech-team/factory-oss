@@ -67,10 +67,20 @@ class MessageFilesTest(unittest.TestCase):
         self.assertEqual(relay.load_outbox(), [])
         self.assertIsNotNone(uploads.meta(a)["used"])  # kept while it waits
         [item] = store.inbox()["items"]
-        self.assertIn("demo.mp4", item["context"])
+        self.assertIn("Files attached: 1", item["context"])
+        self.assertNotIn("demo.mp4", item["context"])  # team members read the item
         with mock.patch.object(pm, "owner_warning", return_value=None):
             ask.decide(item, "approve")
         self.one(a, "merge this one")
+
+    def test_a_team_member_reads_the_words_without_the_files(self):
+        self.live()
+        a = self.upload()
+        serve.save_control({"action": "message", "thread": "t-1", "text": "see this", "files": [{"id": a}]})
+        seen = str([relay.without_files(x) for x in relay.thread_history("t-1")])
+        self.assertIn("see this", seen)
+        for private in (a, "demo.mp4", uploads.file_path(a)):
+            self.assertNotIn(private, seen)
 
     def test_pm_talk_sends_files_and_shows_them(self):
         self.live()

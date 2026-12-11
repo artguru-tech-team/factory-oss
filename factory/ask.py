@@ -273,8 +273,8 @@ def _hold(rec, scope, why):
     c = rec["ctx"]
     anchor = _anchor(scope[1], rec["thread"], c and c["kind"])
     about = f"{c['kind']} {c['id']}: {c['label']}" if c else "nothing in particular"
-    names = ", ".join(f["name"] for f in rec.get("files") or [])
-    context_text = (f"Request: {rec['text']}\n" + (f"Files: {names}\n" if names else "")
+    count = len(rec.get("files") or [])  # a count only: team members read this item, and a file name is the owner's
+    context_text = (f"Request: {rec['text']}\n" + (f"Files attached: {count}\n" if count else "")
                     + f"Agent: {rec['to']}\nAbout: {about}\n{why}\n"
                     "Approve sends the request to the agent once. Reject sends nothing. After Approve the agent will "
                     "still run `factory ask` before a merge, deploy, customer email or spend.")

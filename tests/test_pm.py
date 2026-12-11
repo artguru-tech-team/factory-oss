@@ -5629,7 +5629,7 @@ class TodayTalk(Base):
             self.mocks[target.rsplit(".", 1)[1]] = p.start()
             self.addCleanup(p.stop)
 
-    def enqueue(self, thread, text, kind="message", label=None, parts=None):
+    def enqueue(self, thread, text, kind="message", label=None, parts=None, files=()):
         self.sent.append((thread, text, kind, label))
         self.parts = parts
         return {"id": f"m-{len(self.sent)}", "thread": thread, "raw": text, "kind": kind, "state": "queued"}

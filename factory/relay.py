@@ -394,7 +394,8 @@ def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix
     parts: optional [{text, cmd}] stored on the entry for the page (plain words, with the raw command behind a fold).
     suffix: text for the agent only, after the message: `raw` stays the sender's words.
     before: called with the entry, under the same lock, before the outbox is saved. If it raises, nothing is queued.
-    files: the owner's checked files and links. The agent gets their paths; `raw` stays the sender's words."""
+    files: the owner's checked files and links. The agent gets their paths, after everything else in `text`; `raw`
+    stays the sender's words."""
     with store.lock():
         items = load_outbox()
         entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label, parts=parts, suffix=suffix,
@@ -417,6 +418,13 @@ def drop(entry_id, why):
             _mark_stale(it, now_iso(), why)
             _save_outbox(items)
     return bool(it)
+
+
+def without_files(entry):
+    """An entry as a team member reads it: the owner's words, with no file name and no path."""
+    if not entry.get("files"):
+        return entry
+    return {**{k: v for k, v in entry.items() if k != "files"}, "text": entry.get("raw") or ""}
 
 
 def thread_history(thread):

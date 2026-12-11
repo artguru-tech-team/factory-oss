@@ -2970,11 +2970,14 @@ const vbBody=k=>vbLists[k]?.length?{files:vbSend(k)}:{};
 const vbWent=k=>[...(vbLists[k]||[])];
 // after a send: drop what went, keep what was added while it was on its way
 function vbDone(k,went){
- const L=vbLists[k];if(!L)return;
- for(const x of went){const i=L.indexOf(x);if(i>=0)L.splice(i,1)}
- L.msgs=[];L.gone=null;L.tried=false;
- if(!L.length)delete vbLists[k];
- vbDraw(k);
+ for(const [key,L] of Object.entries(vbLists)){  // not only k: the Ask panel can move a list while its send is out
+  const n=L.length;
+  for(const x of went){const i=L.indexOf(x);if(i>=0)L.splice(i,1)}
+  if(key!==k&&L.length===n)continue;
+  L.msgs=[];L.gone=null;L.tried=false;
+  if(!L.length)delete vbLists[key];
+  vbDraw(key);
+ }
 }
 // keeps every row that did not change, so an open player goes on playing and an open file picker stays alive
 function vbDraw(k){
@@ -7757,7 +7760,8 @@ function apSendReask(pid){
   apPost("ask",{project:pid,note:note,...files},b=>{
     const p=apProject(pid);
     if(p){p.goal_status="asked";p.proposal=null;p.asked_at=b.asked_at;}
-    closeApDrawer();openApEdit(pid);toast(note?"Asked again with a note":files.files?"Asked again with your files":"Asked again");
+    if(apEditing===pid){closeApDrawer();openApEdit(pid)}
+    toast(note?"Asked again with a note":files.files?"Asked again with your files":"Asked again");
   });
 }
 
@@ -9541,7 +9545,7 @@ function boardSendBack(id){
   const ta=$("#boardSbReason");const text=ta?ta.value.trim():"";
   if(!text){const err=$("#boardSbErr");if(err)err.style.display="block";if(ta){ta.style.borderColor="var(--red)";ta.focus()}return}
   const k="bd:"+id;if(!vbReady(k))return;
-  boardPost("send_back",{repo:card.repo,number:card.num,text,...vbBody(k)},()=>{closeBoardDrawer();render();toast("Sent back to agent");});
+  boardPost("send_back",{repo:card.repo,number:card.num,text,...vbBody(k)},()=>{if(openBoardCard===id)closeBoardDrawer();render();toast("Sent back to agent");});
 }
 function boardToggleSb(){
   const a=$("#boardSbArea");if(!a)return;
@@ -10748,11 +10752,15 @@ function pmTalkSend(text,files,went=[]){
   pmTalkPending={id:"pending-"+Date.now(),kind:"pm-talk",text:shown,state:"queued",at:new Date().toISOString(),error:null};
   pmTalk.sending=true;if(mine)pmTalkDraft="";pmTalkRender();
   pmPostTo("api/pm/talk",{text,files}).then(()=>{vbDone("pm:talk",went);pmTalkLoad()})
-    .catch(e=>{pmTalkPending=null;pmTalkFail={id:"fail-"+Date.now(),kind:"pm-talk",text:shown,say:text,sent:files,went,state:"fail-post",at:new Date().toISOString(),error:e.message||"send failed"};toast(e.message,false,true)})
+    .catch(e=>{pmTalkPending=null;pmTalkFail={id:"fail-"+Date.now(),kind:"pm-talk",text:shown,say:text,went,state:"fail-post",at:new Date().toISOString(),error:e.message||"send failed"};toast(e.message,false,true)})
     .finally(()=>{pmTalk.sending=false;pmTalkRender()});
 }
 function pmTalkRetry(id){
-  if(pmTalkFail&&pmTalkFail.id===id){const x=pmTalkFail;pmTalkFail=null;pmTalkSend(x.say,x.sent,x.went);return}
+  if(pmTalkFail&&pmTalkFail.id===id){
+    const x=pmTalkFail;pmTalkFail=null;
+    const went=x.went.filter(f=>vbLists["pm:talk"]?.includes(f));  // removed since, or gone with a later message: leave it
+    pmTalkSend(x.say,went.length?went.map(f=>({id:f.uid})):undefined,went);pmTalkRender();return;
+  }
   const key="retry:"+id;if(pmBusy.has(key))return;
   pmBusy.add(key);pmTalkRender();
   relayRetry(id).then(()=>{
@@ -12820,7 +12828,7 @@ document.addEventListener("click",e=>{
 document.addEventListener("input",e=>{
   const t=e.target;
   if(t.matches("[data-lmq]")){lmState(t.dataset.lmq).q=t.value;lmRefocus(`[data-lmq="${t.dataset.lmq}"]`,t)}
-  else if(t.matches("[data-lm-text]")){const m=lmState(t.dataset.lmText);m.text=t.value;const b=t.closest("[data-lm]").querySelector("[data-lm-send]");if(b)b.disabled=!DATA.relayConfigured||!t.value.trim()||m.busy;tick()}
+  else if(t.matches("[data-lm-text]")){const m=lmState(t.dataset.lmText);m.text=t.value;vbSendable("lm:"+t.dataset.lmText);tick()}
   else if(t.matches("[data-lm-link]"))lmState(t.dataset.lmLink).link=t.checked;
 });
 document.addEventListener("keydown",e=>{
@@ -12963,7 +12971,7 @@ document.addEventListener("keydown",e=>{
   const typing=/TEXTAREA|INPUT/.test(document.activeElement.tagName);
   if(snzKey(e,typing))return;
   const lmt=e.target.closest?.("[data-lm-text]");
-  if(lmt&&(e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();if(lmt.value.trim())lmSend(lmt.dataset.lmText);return}
+  if(lmt&&(e.metaKey||e.ctrlKey)&&e.key==="Enter"){e.preventDefault();if(lmt.value.trim()||vbLists["lm:"+lmt.dataset.lmText]?.length)lmSend(lmt.dataset.lmText);return}
   if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){const f=document.querySelector("[data-form]");if(f){e.preventDefault();f.requestSubmit()}return}
   if(typing||route.view==="project"||e.metaKey||e.ctrlKey||e.altKey)return;
   const rows=[...document.querySelectorAll("#main .ib")];if(!rows.length)return;

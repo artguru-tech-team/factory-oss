@@ -281,9 +281,11 @@ def save_message(patch):
         return 400, {"error": "unknown or non-T3 thread"}
     try:
         files = uploads.check(patch.get("files"))
+        # links and other files (the quick-action form) stay in the words, which is where the history prints them
+        playable = uploads.playable(files)
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    text = uploads.said(patch.get("text"), files)
+    text = uploads.said(patch.get("text"), files) if playable else patch.get("text")
     if not isinstance(text, str) or not text.strip() or len(text) > 2000:
         return 400, {"error": "text must be 1..2000 characters"}
     text = text.strip()
@@ -301,7 +303,11 @@ def save_message(patch):
             return 400, {"error": f"{item_id} belongs to another session; message that one", "itemThread": it["thread"]}
         title = str(it.get("title") or "")
         text = f"About {item_id} ({title[:120]}): {text}"
-    entry = relay.enqueue_message(thread, text, files=files)
+    if playable:
+        entry = relay.enqueue_message(thread, text, files=files)
+    else:
+        entry = relay.enqueue_message(thread, text + uploads.agent_text(files))
+        uploads.attach(files, "message", thread)
     if item_id is not None:
         item_thread = it.get("thread")
         if patch.get("link") is True and not item_thread:
@@ -2718,7 +2724,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(400, {"error": "thread parameter required"})
             history = relay.thread_history(thread)
             if team.refusal(self.who, "/api/ask"):  # what the owner asked, in the Ask panel or the talk box, is private
-                history = [x for x in history if x.get("kind") not in (ask.KIND, pm.TALK_KIND)]
+                history = [relay.without_files(x) for x in history if x.get("kind") not in (ask.KIND, pm.TALK_KIND)]
             return self._json(200, history)
         if p == "/api/events":
             self._json(*events_data(parse_qs(urlparse(self.path).query)))

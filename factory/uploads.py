@@ -190,6 +190,11 @@ def media(files):
     return out
 
 
+def playable(items):
+    """Whether every one of check()'s entries is a video or an image, which a message history shows by itself."""
+    return all("id" in x and meta(x["id"])["ext"] in MEDIA for x in items)
+
+
 def said(text, files):
     """The words of a message box: files with no text are a message too."""
     if files and not (isinstance(text, str) and text.strip()):
