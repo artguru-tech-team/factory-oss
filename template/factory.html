@@ -2187,7 +2187,7 @@ dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
 .vb-chat:not(:has(li,.vb-err,.vb-gone,.vb-gets)){display:none}.vb-clip:focus-visible{outline:2px solid var(--paper);outline-offset:1px}
 .ctrl-steer-form .vb-zone{flex:1 1 260px}.ctrl-steer-form .vb-zone textarea{width:100%}.pm-askf .vb-zone{flex:1}.pm-askf .vb-zone textarea{width:100%;display:block}.pm-askf .vb-clip{width:40px;height:40px;border-radius:10px}
 .pm-askf:has(.vb-fl li,.vb-err){flex-wrap:wrap}.pm-askf:has(.vb-fl li,.vb-err) .vb-zone{flex-basis:100%}.pm-askf:has(.vb-fl li,.vb-err) .vb-clip{margin-left:auto}
-.msg-compose .vb{padding:0 12px}.msg-compose .vb-chat:not(:has(li,.vb-err,.vb-gone,.vb-gets)){display:none}
+.msg-compose .vb{padding:0 12px}
 @media(max-width:720px){.vb-fl .icon-btn,.vb-clip{min-width:44px;min-height:44px}.vb-ar .btn{height:44px}}
 .qa-opts{display:grid;gap:6px}
 .qa-opts button{text-align:left;min-height:40px;padding:8px 12px;border:1px solid var(--graphite);border-radius:8px;background:transparent;color:var(--paper);font:inherit;font-size:14px;cursor:pointer}
@@ -2959,10 +2959,12 @@ const vbClip=k=>vbOwner()?`<label class="icon-btn vb-clip" tabindex="0" role="bu
 function vbSendable(k){
  for(const b of document.querySelectorAll("[data-vsend]")){
   if(b.dataset.vsend!==k)continue;
-  const t=b.closest("form,.ib-msg,.ctrl-steer-panel")?.querySelector("textarea");
+  const t=b.closest("form,.ib-msg")?.querySelector("textarea");
   b.disabled=b.hasAttribute("data-voff")||!(t?.value.trim()||vbLists[k]?.length);
  }
 }
+// the same rule, for a Send button as it is first drawn
+const vbSendAttrs=(k,off,text="")=>`data-vsend="${esc(k)}"${off?" data-voff":""}${off||!(text.trim()||vbLists[k]?.length)?" disabled":""}`;
 // the files to put in a request body, and the list as it was when the request left
 const vbBody=k=>vbLists[k]?.length?{files:vbSend(k)}:{};
 const vbWent=k=>[...(vbLists[k]||[])];
@@ -2972,7 +2974,7 @@ function vbDone(k,went){
  for(const x of went){const i=L.indexOf(x);if(i>=0)L.splice(i,1)}
  L.msgs=[];L.gone=null;L.tried=false;
  if(!L.length)delete vbLists[k];
- vbDraw(k);vbSendable(k);
+ vbDraw(k);
 }
 // keeps every row that did not change, so an open player goes on playing and an open file picker stays alive
 function vbDraw(k){
@@ -3538,7 +3540,7 @@ function leverMsg(l){
   if(!on)h+=`<div class="as-note err">The T3 relay is not configured (factory relay set --webhook), so nothing can be delivered.</div>`;
   const k="lm:"+l.id;
   h+=`${vbZone(k,`<textarea data-lm-text="${l.id}" maxlength="2000" aria-label="Message ${esc(to)} about ${esc(l.id)}" placeholder="Message ${esc(to)} about ${esc(l.id)}" ${on?"":"disabled"}>${esc(m.text)}</textarea>`)}
-   <div class="row"><span class="fog" style="font-size:11px">Sent as a message that quotes ${esc(l.id)}. Wakes the agent if idle.</span><span style="margin-left:auto;display:flex;gap:8px;align-items:center">${on?vbClip(k):""}<button class="btn primary" type="button" data-lm-send="${l.id}" data-vsend="${esc(k)}" ${on&&!m.busy?"":"data-voff"} ${on&&!m.busy&&(m.text.trim()||vbLists[k]?.length)?"":"disabled"}>${m.busy?"Sending…":"Send to "+esc(to)}</button></span></div>`;
+   <div class="row"><span class="fog" style="font-size:11px">Sent as a message that quotes ${esc(l.id)}. Wakes the agent if idle.</span><span style="margin-left:auto;display:flex;gap:8px;align-items:center">${on?vbClip(k):""}<button class="btn primary" type="button" data-lm-send="${l.id}" ${vbSendAttrs(k,!on||m.busy,m.text)}>${m.busy?"Sending…":"Send to "+esc(to)}</button></span></div>`;
   if(m.err)h+=`<div class="as-note err">${esc(m.err)}</div>`;
   if(m.sent.length)h+=`<div class="msg-thread-list">${m.sent.map(e=>`<div class="msg-item ${e.state==="failed"||e.state==="stale"||e.state==="undelivered"?"failed":""}"><div class="msg-item-top"><span class="msg-sender">You → ${esc(hcOf(e.thread))}</span>${lmBadge(e)}<span class="msg-time">${hm(e.at)} UTC</span></div><div class="msg-body">${esc(e.raw||e.text)}</div>${e.state==="failed"||e.state==="undelivered"?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(e.lastError||"the T3 relay could not deliver it.")}</span><button class="btn sm" type="button" data-lm-retry="${l.id}" data-lm-id="${esc(e.id)}">Retry</button></div>`:""}</div>`).join("")}</div>`;
   return h+`</div>`;
@@ -3937,7 +3939,7 @@ function renderAgentMessagePanel(a){
         <div class="msg-foot-right">
           ${['done','failed'].includes(a.state)?`<span class="finished-note">finished: sending starts a new task</span>`:''}
           ${isRelayConfigured?vbClip("ms:"+a.hc):""}
-          <button class="btn primary" type="submit" data-vsend="ms:${esc(a.hc)}" ${isRelayConfigured?"":"data-voff"} ${isRelayConfigured&&vbLists["ms:"+a.hc]?.length?"":"disabled"}>Send</button>
+          <button class="btn primary" type="submit" ${vbSendAttrs("ms:"+a.hc,!isRelayConfigured)}>Send</button>
         </div>
       </div>
     </form>
@@ -10745,7 +10747,7 @@ function pmTalkSend(text,files,went=[]){
   const shown=text||vbKinds(went);
   pmTalkPending={id:"pending-"+Date.now(),kind:"pm-talk",text:shown,state:"queued",at:new Date().toISOString(),error:null};
   pmTalk.sending=true;if(mine)pmTalkDraft="";pmTalkRender();
-  pmPostTo("api/pm/talk",{text,...(files?{files}:{})}).then(()=>{vbDone("pm:talk",went);pmTalkLoad()})
+  pmPostTo("api/pm/talk",{text,files}).then(()=>{vbDone("pm:talk",went);pmTalkLoad()})
     .catch(e=>{pmTalkPending=null;pmTalkFail={id:"fail-"+Date.now(),kind:"pm-talk",text:shown,say:text,sent:files,went,state:"fail-post",at:new Date().toISOString(),error:e.message||"send failed"};toast(e.message,false,true)})
     .finally(()=>{pmTalk.sending=false;pmTalkRender()});
 }
@@ -10844,7 +10846,7 @@ function pmTalkBox(d){
   const footer=off?(restarting?`<div class="pm-hint" style="padding-top:8px">Restart asked: waiting for the dispatcher.</div>`:"")
     :`<button class="pm-jump${pmTalkJump>0?" on":""}" type="button" data-pm-jump>↓ ${pmTalkJump} new message${pmTalkJump===1?"":"s"}</button>
       <div class="pm-chips2">${qs.map(q=>`<button class="pm-chip" type="button" data-pm-talk-q="${esc(q)}" ${t.sending?"disabled":""}>${esc(q)}</button>`).join("")}</div>
-      <form class="pm-askf" data-pm-askf>${vbZone("pm:talk",`<textarea id="pm-askq" rows="1" maxlength="2000" placeholder="Ask about a product, or nudge: unstick ${esc(exProj)}">${esc(pmTalkDraft)}</textarea>`)}${vbClip("pm:talk")}<button class="pm-send" data-vsend="pm:talk" ${t.sending?"data-voff":""} ${t.sending||!pmTalkDraft.trim()&&!vbLists["pm:talk"]?.length?"disabled":""}>Send</button></form>
+      <form class="pm-askf" data-pm-askf>${vbZone("pm:talk",`<textarea id="pm-askq" rows="1" maxlength="2000" placeholder="Ask about a product, or nudge: unstick ${esc(exProj)}">${esc(pmTalkDraft)}</textarea>`)}${vbClip("pm:talk")}<button class="pm-send" ${vbSendAttrs("pm:talk",t.sending,pmTalkDraft)}>Send</button></form>
       <div class="pm-hint">Enter sends · Shift+Enter new line · times in your time zone</div>`;
   return `<div class="pm-talk${pmTalkBig?" big":""}" data-pm-talk${dlgAttr}>${head}<div class="pm-msgs">${msgsHtml}</div>${footer}</div>`;
 }
