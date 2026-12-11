@@ -6075,6 +6075,13 @@ class StageGrid(Base):
         self.assertIn("stageGrid", payload)
         self.assertEqual(payload["stageGrid"]["stages"], o["stageGrid"]["stages"])
 
+    def test_serve_payload_survives_a_snapshot_signal_without_an_id(self):
+        self.project("p1")
+        o = pm.overview(NOW)
+        o["signals"] = [{"title": "an old snapshot's signal", "src": "Support"}]
+        pm.save_snapshot(o)
+        self.assertEqual(pm.serve_payload(NOW)["signals"][0]["title"], "an old snapshot's signal")
+
 
 @contextlib.contextmanager
 def relay_clock(at):

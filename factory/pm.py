@@ -689,9 +689,9 @@ def _mark(s, st, hidden, now):
     """Set a signal's live parts: `hidden` while the owner hid it, else a Support signal's `agent` block."""
     s.pop("hidden", None)
     s.pop("agent", None)
-    if s["id"] in hidden:
+    if s.get("id") in hidden:
         s["hidden"] = hidden[s["id"]]
-    elif s["src"] == "Support":
+    elif s.get("src") == "Support" and s.get("id"):
         s["agent"] = _agent(st, "prototype", s["id"], now)
 
 

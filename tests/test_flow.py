@@ -731,6 +731,13 @@ class ItemTest(FlowBase):
         store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
         self.assertTrue(flow.item("widgets", NOW)["action"]["undo"])
 
+    def test_an_unstick_note_keeps_its_undo_on_a_row_no_longer_over(self):
+        # the note is there to remove whatever the row's state now: Undo stays until it expires
+        snapshot(life("widgets", "Build", 1))
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
+        got = flow.item("widgets", NOW)
+        self.assertEqual((got["row"]["over"], got["action"]), (False, {"kind": "nudged", "at": ago(days=1), "undo": True}))
+
     def test_a_snoozed_unstick_question_is_not_called_answered(self):
         snapshot(life("widgets", "Build", 30, stuck=True))
         questions(("d7", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "stage": "Build",
