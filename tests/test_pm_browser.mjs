@@ -586,7 +586,7 @@ try {
   expect((await gateBtns(1)) === "Approve the new order,Keep the order,Not now,See priority", `reorder gate buttons: ${await gateBtns(1)}`);
   // v7 bolds the action phrase of the recommendation: the text before the first " (", ", " or " — "
   expect((await t6.locator(".pm-gate .pm-reco b").first().innerText()) === "Find which release started it", "only the action phrase of the recommendation is bold");
-  expect((await t6.locator(".pm-gate .pm-reco b").nth(1).innerText()) === "Approve the new order on the Priority tab", "the reorder recommendation's action phrase");
+  expect((await t6.locator(".pm-gate .pm-reco b").nth(1).innerText()) === "Approve the new order in Pipeline > Projects > Roadmap", "the reorder recommendation's action phrase");
   // item 13: each tile explains itself and the inbox tile links to the inbox
   const xs = await t6.locator(".pm-stat .x").allInnerTexts();
   expect(xs.length === 5 && xs[0] === "From the first customer ask to 30 days after launch." && xs[2] === "Checked at day 1, 7 and 30 after shipping.", `tile lines: ${xs}`);

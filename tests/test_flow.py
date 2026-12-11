@@ -652,6 +652,13 @@ class ItemTest(FlowBase):
         self.proto(feature.expected_proto_id(store.read("features/f1.json", None)), v=1)
         self.assertEqual(flow.item("widgets", NOW)["action"]["v"], 1)
 
+    def test_an_unstick_note_keeps_its_undo_next_to_validate(self):
+        snapshot(life("widgets", "Prototype", 9, stuck=True))
+        self.proto()
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
+        action = flow.item("widgets", NOW)["action"]
+        self.assertEqual((action["kind"], action["undo"]), ("validate", True))
+
     def test_without_a_record_the_open_validation_question_names_the_prototype(self):
         snapshot(life("widgets", "Prototype", 9, stuck=True))
         self.proto("newer")  # first in the file: the project's own pick would take it
@@ -703,11 +710,24 @@ class ItemTest(FlowBase):
         store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "sent": {"unstick:widgets": {"at": ago(days=1)}}})
         self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "nudged", "at": ago(days=1)})
 
-    def test_an_open_question_replaces_unstick(self):
+    def test_an_ordinary_question_does_not_hide_unstick_or_its_undo(self):
         snapshot(life("widgets", "Build", 30, stuck=True))
         questions(("d7", {}))
         got = flow.item("widgets", NOW)
-        self.assertEqual((got["row"]["question"], got["action"]), ("d7", None))
+        self.assertEqual((got["row"]["question"], got["action"]), ("d7", {"kind": "unstick"}))
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
+        self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "nudged", "at": ago(days=1), "undo": True})
+
+    def test_an_unanswered_unstick_question_leaves_nothing_to_press(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        questions(("d7", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "stage": "Build"}))
+        self.assertIsNone(flow.item("widgets", NOW)["action"])
+
+    def test_undo_stays_when_the_record_left_the_stage_that_was_unstuck(self):
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        feature_record(1, 4)
+        store.write(pm.PM_REL, {"snoozed": {}, "lastSweep": {}, "nudged": {"widgets": {"at": ago(days=1)}}})
+        self.assertTrue(flow.item("widgets", NOW)["action"]["undo"])
 
     def test_a_snoozed_unstick_question_is_not_called_answered(self):
         snapshot(life("widgets", "Build", 30, stuck=True))

@@ -266,6 +266,14 @@ class Close(Base):
         row = build.project_data(store.find_project("a"), store.products()["acme"], NOW.date(), [])
         self.assertEqual((row["closedAt"], row["closeNote"]), ("2026-11-12T08:00:00Z", "done"))
 
+    def test_the_build_sends_the_prs_linked_to_a_phase(self):
+        from factory import build
+        self.project("a")
+        p = store.find_project("a")
+        p["phases"][0]["prs"] = [["acme/app#7", 1]]
+        row = build.project_data(p, store.products()["acme"], NOW.date(), [])
+        self.assertEqual((row["prs"], row["phasePrs"]), ([], ["acme/app#7"]))
+
     def roadmap_row(self, pid, lane="now"):
         store.write("roadmap.json", {"items": [{"id": "r1", "product": "acme", "title": "Row", "lane": lane, "rank": 1,
                                                 "source": "factory", "project": pid}], "sources": {}})
@@ -784,6 +792,8 @@ class Phase2(Base):
         pm.save_snapshot(pm.overview(self.T))  # the next run stores it hidden
         pm.hide_signal(sid, None, self.T)
         self.assertIsNone(seen())
+        restored = next(s for s in pm.serve_payload(self.T)["signals"] if s["id"] == sid)
+        self.assertEqual(restored["agent"], {"kind": "prototype", "target": sid, "sent": None})  # Queue prototype is back
 
     def test_unreleased_read_failure_on_one_product(self):
         from factory import release
@@ -3827,6 +3837,7 @@ class Auto(Base):
         self.assertEqual(d["sweep"]["reco"], "Nudge each agent or snooze the project (2 min).")
         self.assertEqual(d["reorder"]["text"], "9 tickets this week, your P3. 3 rows move.")
         self.assertIn("goes from #3 to #1", d["reorder"]["what"])
+        self.assertIn("Pipeline > Projects > Roadmap", d["reorder"]["reco"])  # not the removed Priority tab
         self.assertEqual([(r["title"], r["goes"]) for r in d["reorder"]["rows"]],
                          [("Lock withdrawals until identity is verified", "#3 → #1"), ("Faster checkout page", "#1 → #2"),
                           ("Saved filters", "#2 → #3")])

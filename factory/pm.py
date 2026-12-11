@@ -685,6 +685,16 @@ def _hidden(st, now):
     return {k: v.get("by") for k, v in st["signals"].items() if (_ts(v.get("until")) or now) > now}
 
 
+def _mark(s, st, hidden, now):
+    """Set a signal's live parts: `hidden` while the owner hid it, else a Support signal's `agent` block."""
+    s.pop("hidden", None)
+    s.pop("agent", None)
+    if s["id"] in hidden:
+        s["hidden"] = hidden[s["id"]]
+    elif s["src"] == "Support":
+        s["agent"] = _agent(st, "prototype", s["id"], now)
+
+
 def signals(now=None):
     """What people asked for in the last 7 days, newest first, each mapped to roadmap rows.
     Support: the digest's posted results. You: inbox answers with a note, and your messages to agents.
@@ -738,10 +748,7 @@ def signals(now=None):
     hidden = _hidden(st, now)
     for s in out:
         s["maps"] = maps_to(s["title"], rows)
-        if s["id"] in hidden:
-            s["hidden"] = hidden[s["id"]]
-        elif s["src"] == "Support":
-            s["agent"] = _agent(st, "prototype", s["id"], now)
+        _mark(s, st, hidden, now)
     out.sort(key=lambda s: _ts(s["at"]), reverse=True)
     return {"signals": out, "supportError": support_error, "errors": errs}
 
@@ -972,7 +979,7 @@ def decisions(sw, sig, prio, cards=(), errors=None, handled=(), rms=(), will=(),
                     "title": f"Reorder Now for {p['name']}: move {_clip(top['title'], 30)} to #{top['rank']}",
                     "text": f"{why} {_n(p['moves'], 'row moves', 'rows move')}.", "meta": f"{p['name']} · {_n(p['moves'], 'row moves', 'rows move')}",
                     "what": f"The proposed Now order for {p['name']} moves {_n(p['moves'], 'row', 'rows')}; {_clip(top['title'], 50)} goes from #{top['was']} to #{top['rank']}.",
-                    "why": why, "reco": "Approve the new order on the Priority tab, or keep yours (2 min)."})
+                    "why": why, "reco": f"Approve the new order in {screens.name('projects/board/lanes')}, or keep yours (2 min)."})
     unr = [u for u in sw["unreleased"] if u["prs"]]
     if n_prs := sum(len(u["prs"]) for u in unr):
         top = max(unr, key=lambda u: len(u["prs"]))
@@ -1412,9 +1419,7 @@ def serve_payload(now=None):
     snap["today"] = today_view(st, now)
     hidden = _hidden(st, now)  # ignored or restored since the run, so a reload shows it
     for s in snap.get("signals") or []:
-        s.pop("hidden", None)
-        if s["id"] in hidden:
-            s["hidden"] = hidden[s["id"]]
+        _mark(s, st, hidden, now)
     since = datetime.combine(now.date() - timedelta(days=1), datetime.min.time(), timezone.utc)
     snap["runs"] = _page_runs(st, since)
     snap["auto"] = auto_view(st, now)

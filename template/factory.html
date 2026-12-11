@@ -11575,7 +11575,7 @@ const DL_OWNER_VIEWS=new Set(["inbox/delegated","inbox/queue"]);
 const navHref=(p,g,t,s=pillsOf(tabDef(g,t))[0][0])=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
 const hrefOf=(p,...v)=>{const at=routeOfView(...v),open=openOf(v.filter(Boolean).join("/"));return navHref(p,at.g,at.t,at.s)+(open?"/"+open:"")};
 const cardHref=(p,id)=>`${hrefOf(p,"projects","cards")}/${id}`;
-const flowDrawerOK=id=>["idea","protos","sweep","prs"].includes(id);
+const flowDrawerOK=id=>["idea","fit","protos","sweep","prs"].includes(id);
 /* every internal state a sub-path drives; called only when the route changed */
 function navSyncState(r){
   const key=r.group+"/"+r.tab;
@@ -11678,7 +11678,7 @@ let lastProd=null;
 const waitingOnYou=prod=>openLevers(prod).length;
 function viewWaiting(){
   const {p,filt,banners}=inboxTop();
-  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>${todayBroke()}${todayShipped(p)}`;
+  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>${todayBroke(p)}${todayShipped(p)}`;
 }
 /* --- Settings > Policies > Action levels --- */
 const LV_LBL={allowed:"Allowed",ask:"Ask first",off:"Off"};

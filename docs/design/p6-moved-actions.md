@@ -20,7 +20,7 @@ These views are removed. Every button and control they had is listed here with i
 
 | Action | New place |
 |---|---|
-| Unstick | Flow row drawer, "Unstick" |
+| Unstick | Flow row drawer, "Unstick". Not offered at the Prototype stage, where the drawer offers "Validate" for the waiting version, or when a feature record puts the row in another stage than the last PM run |
 | Undo an unstick | Flow row drawer, "Undo unstick" |
 | Send agent (preview, Send, Cancel) | Flow row drawer, same panel |
 | "asked you" link | Flow row drawer, "Answer in Today" |
@@ -62,7 +62,7 @@ These views are removed. Every button and control they had is listed here with i
 
 | Action | New place |
 |---|---|
-| Open the check for one idea | "Fit check" button on each Flow row in the Idea column |
+| Open the check | "Fit check" button on each Flow row in the Idea column opens the Fit check drawer (every pair of the selected product) |
 | Ask agent to reconcile | Flow, Idea drawer |
 | Not a conflict, Restore dismissed | Flow, Idea drawer |
 | Inbox link, feature links | Flow, Idea drawer |

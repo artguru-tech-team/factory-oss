@@ -124,6 +124,19 @@ const closePanel = async page => {
   await act(page, ".today-broke .askb", "Ask on a broken thing opens the Ask panel", has("#askPanel[open]"));
   await page.keyboard.press("Escape");
   await act(page, '.today-broke a[href*="/health/jobs"]', "Open on a failed job goes to Jobs", at("/factory/health/jobs"));
+  await open(page, "#/acme/today/waiting");
+  check(!/rolled back/i.test(await text(page, ".today-broke")), "the product filter leaves out another product's rollback");
+  // a source that cannot be read is not an all-clear
+  await open(page, "#/all/today/waiting");
+  await page.evaluate(() => {
+    DATA.supervisor = { status: "dead", findings: [], error: "supervisor.json: not JSON" };
+    DATA.uptime = { configured: true, error: "timed out", groups: [], alerts: [] };
+    clData.releases = [];
+    render();
+  });
+  const blind = await text(page, ".today-broke");
+  check(!blind.includes("Nothing new broke") && blind.includes("No current reading from the supervisor and Uptime Kuma"), `unreadable sources are named (${blind})`);
+  await shot(page, "today-blind-1280");
   check(errors.length === 0, `today: ${errors.join("; ")}`);
   await page.close();
 }
@@ -231,9 +244,53 @@ const closePanel = async page => {
   await page.waitForFunction(() => !document.querySelector("#flowSide").open, null, { timeout: 5000 });
   check((await hash(page)) === "#/all/pipeline/flow/items", "Escape closes the drawer and its address");
   await act(page, ".flow-fit", "Fit check on an Idea row opens the fit check", has(`${side} [data-fit-pair]`));
+  check((await text(page, "#flowSideBody h2")) === "Fit check", "the check is at the top, not under the signals");
+  await shot(page, "flow-fit-1280");
   await act(page, `${side} [data-fit-asked]`, "the filed decision opens in Today", at("/today/"));
   check(!(await page.evaluate(() => document.querySelector("#flowSide").open)), "leaving Flow closes the drawer");
   check(errors.length === 0, `idea drawer: ${errors.join("; ")}`);
+  await page.close();
+}
+
+// ---- Flow: phase PRs, a failed read, no PM run ----
+{
+  const { page, errors } = await newPage({ width: 1280, height: 900 });
+  await open(page, "#/all/pipeline/flow/items");
+  await page.waitForSelector("tr[data-flow-id]", { timeout: 8000 });
+  await page.evaluate(() => { proj("usdc").phasePrs = ["acme/app#1600"]; render(); });
+  check((await text(page, ".flow-prs > summary")) === "Other PRs · 0", "a PR linked to a phase is on its row, not under Other PRs");
+
+  const flowApi = /\/api\/flow(\?|$)/;
+  await page.route(flowApi, r => r.fulfill({ status: 500, json: { error: "boom" } }));
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector("#main .banner.stop", { timeout: 8000 }).catch(() => {});
+  check(await page.evaluate(() => {
+    const banner = document.querySelector("#main .banner.stop");
+    return !!banner && ["[data-flow-side=idea]", "[data-flow-side=protos]", "[data-flow-side=sweep]", ".flow-prs"].every(s => {
+      const el = document.querySelector("#main " + s);
+      return el && el.compareDocumentPosition(banner) & Node.DOCUMENT_POSITION_FOLLOWING;
+    });
+  }), "a failed flow read keeps the entry points above the error");
+  await shot(page, "flow-error-1280");
+  await act(page, '#main [data-flow-side="protos"]', "the registry still opens", has("#flowSide[open] [data-popen]"));
+  await act(page, "[data-flow-side-close]", "and closes", gone("#flowSide[open]"));
+
+  await page.unroute(flowApi);
+  await page.route(flowApi, async r => {
+    const d = await (await r.fetch()).json();
+    await r.fulfill({ json: { ...d, rows: [], asOf: { ...d.asOf, pm: null }, warnings: ["No product manager run yet"] } });
+  });
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForSelector(".flow-bare", { timeout: 8000 }).catch(() => {});
+  const bare = await text(page, ".flow-bare");
+  check(bare.includes("Projects with no stage yet") && (await text(page, ".flow-warn")).includes("No product manager run"), `with no PM run the projects are listed (${bare.slice(0, 80)})`);
+  await shot(page, "flow-no-run-1280");
+  await page.setViewportSize({ width: 320, height: 700 });
+  check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), "320: the project list fits");
+  await page.locator(".flow-bare").scrollIntoViewIfNeeded();
+  await shot(page, "flow-no-run-320");
+  await act(page, ".flow-bare a", "a listed project opens its drawer", has("#drawer[open]"));
+  check(errors.length === 0, `flow states: ${errors.join("; ")}`);
   await page.close();
 }
 

@@ -338,12 +338,15 @@ def data(now=None, only=None):
     return {"stages": STAGES, "rows": rows, "warnings": list(dict.fromkeys(warnings)), "asOf": as_of}
 
 
-def _action(row, now):
-    """The one button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
+def _action(row, now, warnings):
+    """The button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
     {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at, undo?} or
     {kind: asked, item}: an unstick is already out; {kind: snoozed, item}: its question waits under Snoozed;
-    None: nothing to press."""
+    None: nothing to press. undo: an unstick note is there to remove, whatever else the row offers."""
     pid = row["project"]
+    st = pm._guarded(warnings, "pm.json", pm.state, {"nudged": {}, "sent": {}})
+    at = pm._ts((st["nudged"].get(row["id"]) or {}).get("at"))
+    note = at if at and now - at < timedelta(days=pm.NUDGE_DAYS) else None
     if row["stage"] == PROTOTYPE and pid:
         protos = store.protos()
         if "proto" in row:  # the row's record or its question names one: approving another would start the wrong build
@@ -355,9 +358,10 @@ def _action(row, now):
             v = x["versions"][0]
             rel = str(v.get("file") or f"protos/{x['id']}/v{v['v']}.html")
             return {"kind": "validate", "proto": x["id"], "v": v["v"], "name": x.get("feature") or x["id"],
-                    "url": f"{rel}?t={store.proto_token(rel)}" if rel.startswith("protos/") else None}
-    if not row["over"] or row["waitsOnYou"]:
-        return None
+                    "url": f"{rel}?t={store.proto_token(rel)}" if rel.startswith("protos/") else None,
+                    **({"undo": True} if note else {})}
+    if note:
+        return {"kind": "nudged", "at": store.iso(note), "undo": True}  # the note Undo removes; a sent agent stays
     # unstick works on the product manager's own rows, never a bug; at its Prototype stage it only asks for a validation
     snap = store.read(pm.SNAP_REL, {})
     stage = next((r.get("stageName") for r in snap.get("lifecycle") or [] if r.get("id") == row["id"]), "Prototype")
@@ -367,13 +371,10 @@ def _action(row, now):
         return None
     item, asked_in = pm._open_questions(now).get(row["id"]) or (None, None)  # the server's own refusal rule
     if item and asked_in in (None, stage):
-        asleep = item not in store.read("answers.json", {}) \
-            and any(x["id"] == item and store.snoozed(x, now) for x in store.inbox()["items"])
-        return {"kind": "snoozed" if asleep else "asked", "item": item}
-    st = pm.state()
-    at = pm._ts((st["nudged"].get(row["id"]) or {}).get("at"))
-    if at and now - at < timedelta(days=pm.NUDGE_DAYS):
-        return {"kind": "nudged", "at": store.iso(at), "undo": True}  # the note Undo removes; a sent agent stays
+        if item in store.read("answers.json", {}):
+            return {"kind": "asked", "item": item}
+        asleep = any(x["id"] == item and store.snoozed(x, now) for x in store.inbox()["items"])
+        return {"kind": "snoozed", "item": item} if asleep else None  # unanswered: the drawer links to it
     if sent := pm._agent(st, "unstick", row["id"], now)["sent"]:  # the PM's own send records only `sent`, not `nudged`
         return {"kind": "nudged", "at": sent["at"]}
     return {"kind": "unstick"}
@@ -417,7 +418,7 @@ def item(ref, now=None):
     row, warnings = got["rows"][0], got["warnings"]
     pid = row["project"]
     return {"row": row, "stages": STAGES,
-            "action": pm._guarded(warnings, "next action", lambda: _action(row, now), None),
+            "action": pm._guarded(warnings, "next action", lambda: _action(row, now, warnings), None),
             "history": pm._guarded(warnings, "history", lambda: _history(ref, pid), None),
             "asks": pm._guarded(warnings, "conversations", lambda: _asked(ref, pid), None),
             "warnings": warnings}

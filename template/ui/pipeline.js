@@ -2,9 +2,10 @@
 // Functions only, down to the listeners: the first render() calls them before this file has run.
 
 /* Today: what broke since yesterday (supervisor, uptime, rollbacks) and what shipped this week */
-function todayBroke(){
+function todayBroke(prod){
   const since=Date.UTC(NOW.getUTCFullYear(),NOW.getUTCMonth(),NOW.getUTCDate()-1);
-  const found=((DATA.supervisor||{}).findings||[]).filter(f=>f.status==="open"||f.status==="escalated");
+  const sv=DATA.supervisor||{};
+  const found=(sv.findings||[]).filter(f=>f.status==="open"||f.status==="escalated");
   const rows=found.filter(f=>Date.parse(f.first_seen)>=since).map(f=>{
     const job=f.signature.startsWith("jobrun:")?f.signature.split(":")[1]:"";
     return {bad:f.severity==="crit",title:f.title,detail:f.evidence,
@@ -16,12 +17,18 @@ function todayBroke(){
   const named=new Set(down.map(m=>m.name));
   rows.push(...(up.alerts||[]).filter(a=>a.status===0&&Date.parse(a.at)>=since&&!named.has(a.monitor||a.name))
     .map(a=>({bad:true,title:(a.monitor||a.name)+" went down",detail:a.msg||"",...page})));
-  rows.push(...((clData&&clData.releases)||[]).filter(r=>clIsRb(r)&&Date.parse(r.at)>=since)
+  rows.push(...((clData&&clData.releases)||[]).filter(r=>clIsRb(r)&&Date.parse(r.at)>=since&&(prod==="all"||r.product===prod))
     .map(r=>({bad:true,title:clProdMeta(r.product).name+" release "+clRbWord(r),detail:r.note||"",ask:["release",r.product],href:hrefOf("all","ship","changelog","timeline")})));
   const older=found.filter(f=>!(Date.parse(f.first_seen)>=since)).length;
   const list=rows.map(x=>`<div class="pm-row"><div class="main"><div class="t"><span class="pm-dot" style="background:var(--${x.bad?"red":"orange"})"></span> ${esc(x.title)}</div><div class="e">${esc(x.detail)}</div></div>
     <div class="pm-acts">${askButton(x.ask[0],x.ask[1],x.title)}<a class="btn sm" href="${esc(x.href)}" aria-label="Open: ${esc(x.title)}">Open</a></div></div>`).join("");
-  return `<section class="today-broke"><h2>Broke since yesterday · ${rows.length}</h2>${list||`<p class="meta-line">Nothing new broke.</p>`}
+  // a source that cannot be read is not an all-clear
+  const blind=[[sv.error||sv.status==="dead",["all","agents","supervisor"],"the supervisor"],
+    [up.error,["all","health","uptime"],"Uptime Kuma"],[clError,["all","ship","changelog","timeline"],"the changelog"]]
+    .filter(([bad])=>bad).map(([,view,name])=>`<a href="${hrefOf(...view)}">${name}</a>`);
+  const quiet=blind.length?`<p class="meta-line">No current reading from ${blind.join(" and ")}, so a problem may not show here.</p>`
+    :list?"":`<p class="meta-line">Nothing new broke.</p>`;
+  return `<section class="today-broke"><h2>Broke since yesterday · ${rows.length}</h2>${list}${quiet}
     ${older?`<p class="meta-line">${older} older problem${older===1?" is":"s are"} still open. <a href="${hrefOf("all","agents","supervisor")}">See them</a></p>`:""}</section>`;
 }
 function todayShipped(prod){
@@ -52,11 +59,12 @@ function roadmapPrio(prod){
 }
 
 /* Pipeline > Flow: the drawers behind the Idea and Prototype columns and the Slipped button */
-function flowSideTitle(id){return {idea:"Idea: signals and fit check",protos:"Prototypes",sweep:"Slipped"}[id]||""}
+function flowSideTitle(id){return {idea:"Idea: signals and fit check",fit:"Fit check",protos:"Prototypes",sweep:"Slipped"}[id]||""}
 function flowSideBody(id){
   if(id==="protos")return viewProtos(route.product);
   if(id==="sweep")return pmPart("sweep",viewPmSweep);
-  return `<h2>Signals</h2>`+pmPart("sig",d=>viewPmSig(d)+flowRestore(d))+`<h2>Fit check</h2>`+viewFit(route.product);
+  const fit=`<h2>Fit check</h2>`+viewFit(route.product);
+  return id==="fit"?fit:`<h2>Signals</h2>`+pmPart("sig",d=>viewPmSig(d)+flowRestore(d))+fit;
 }
 function flowRestore(d){
   const rows=d.signals.filter(s=>s.hidden&&!pmHandled["sig:"+s.id]);
@@ -81,7 +89,10 @@ function flowTags(r){
   return r.project?pmOpen().filter(f=>f.project===r.project&&tag[f.group])
     .map(f=>`<button type="button" class="badge warn flow-tag" data-flow-side="sweep" ${T(f.title+": "+f.evidence)}>${tag[f.group]}</button>`).join(""):"";
 }
-function flowPrKeys(r){return [...((r.project&&proj(r.project)||{}).prs||[]),...(r.pr?[r.pr]:[])].map(k=>k.toLowerCase())}
+function flowPrKeys(r){
+  const p=r.project&&proj(r.project)||{};
+  return [...p.prs||[],...p.phasePrs||[],...(r.pr?[r.pr]:[])].map(k=>k.toLowerCase());
+}
 function flowPrs(r){
   const keys=flowPrKeys(r);
   return DATA.queue&&DATA.queue.products?dqBuildAllPrs(DATA.queue).filter(p=>keys.includes((p.repo+"#"+p.n).toLowerCase())):[];
