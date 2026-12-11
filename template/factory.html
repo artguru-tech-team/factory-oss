@@ -13128,7 +13128,7 @@ document.addEventListener("click",e=>{
   const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
   const tt=e.target.closest("[data-tok-toggle]");if(tt){showAllTokens=!showAllTokens;render();return}
   if(snzClick(e))return;
-  const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever&&!confirm("Discard your unsaved answer?"))return;if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
+  const lv=e.target.closest("[data-lever]");if(lv){if(dirty&&openLever!==lv.dataset.lever){if(!confirm("Discard your unsaved answer?"))return;delete lvDrafts[openLever]}if(openLever)vbForget("ib:"+openLever);openLever=openLever===lv.dataset.lever?null:lv.dataset.lever;dirty=false;render();return}
   const lp=e.target.closest("[data-loop]");if(lp){e.stopPropagation();const id=lp.dataset.loop;expandedLoops.has(id)?expandedLoops.delete(id):expandedLoops.add(id);render();return}
   const c=e.target.closest(".card[data-open]");if(c&&!e.target.closest("a,button")){location.hash=cardHref(route.product,c.dataset.open);return}
   const msgBtn=e.target.closest("[data-agent-msg]");
