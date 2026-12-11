@@ -1058,7 +1058,7 @@ The **+ Idea** button, or the N key, starts one of six things from any page: a f
 
 ### Videos and images next to a text field
 
-Wherever the owner writes to an agent, the field takes up to 10 videos or images of 200 MB each, picked, dropped or pasted. A refused file is named and the others are still added. Saving or sending waits while a file is uploading or failed. Only the owner can attach.
+The fields below take up to 10 videos or images of 200 MB each, picked, dropped or pasted. The instructions typed when an inbox item is sent to a worker take no files yet. A refused file is named and the others are still added. Saving or sending waits while a file is uploading or failed. Only the owner can attach.
 
 - Forms with the full attach row: an inbox answer (also when changing a default choice), a roadmap note ("what done means"), a prototype send-back (on its page and on the feature card), a PR card send-back and autopilot "Ask again".
 - Chat boxes with a paperclip next to Send: a session message, a steering message, the message about an inbox item, the Ask panel and the PM talk. Here files with no text are a message too, and read "1 file, no text.". The files show with the sent message. A send-back still needs words.
