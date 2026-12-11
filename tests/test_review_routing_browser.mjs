@@ -42,7 +42,7 @@ const chips = (page, n) => page.locator(`[data-rr-pr$="#${n}"] .rr-chip`).allInn
 const pressed = (page, sel) => page.locator(sel).getAttribute("aria-pressed");
 // every text node holding a digit sits under an element with a tooltip, as the help audit demands
 const untipped = page => page.evaluate(() => {
-  const out = [], w = document.createTreeWalker(document.querySelector("#main"), NodeFilter.SHOW_TEXT);
+  const out = [], w = document.createTreeWalker(document.querySelector("#sec-review"), NodeFilter.SHOW_TEXT);
   for (let n; (n = w.nextNode());) {
     const t = (n.nodeValue || "").trim(), el = n.parentElement;
     if (!t || !/\d/.test(t) || el.closest("script,style,[hidden],#tip,#refresh")) continue;

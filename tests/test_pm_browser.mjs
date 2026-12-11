@@ -69,8 +69,7 @@ const shot = (page, name) => page.screenshot({ path: path.join(outDir, name), fu
 const apiPm = page => page.evaluate(async url => (await fetch(url)).json(), `${base.origin}/api/pm${base.search}`);
 const FROW = ".pm-row:has(.pm-acts)";  // a sweep finding (Merged, not in prod rows carry no buttons)
 const PM_NAV = {
-  brief: { hash: "#/acme/agents/team/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
-  rules: { hash: "#/acme/settings/policies/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
+  brief: { hash: "#/acme/agents/team/pm", wait: '#flowSide[open] [data-ask-kind="pm"]' },
   flow: { hash: "#/acme/pipeline/flow/items", wait: "#main .flow-bar" },
   sweep: { hash: "#/acme/pipeline/flow/items/sweep", wait: "#flowSide[open] [data-pm-run]" },  // Run now shows once the list is read
   sig: { hash: "#/acme/pipeline/flow/items/idea", wait: "#flowSide[open] [data-pm-run]" },
@@ -92,6 +91,15 @@ const tab = async (page, k) => {
   const nav = PM_NAV[k];
   await page.evaluate(h => { if (location.hash !== h) location.hash = h; }, nav.hash);
   await page.waitForFunction(([h, s]) => location.hash === h && Boolean(document.querySelector(s)), [nav.hash, nav.wait]);
+};
+// the talk box is the Ask panel with the factory PM context, opened from the PM drawer
+const talk = async pg => {
+  await pg.click('#flowSideBody [data-ask-kind="pm"]');
+  await pg.waitForSelector("#askPm [data-pm-talk]");
+};
+const closeTalk = async pg => {
+  await pg.click("#askPanel [data-ask-close]");
+  await pg.waitForFunction(() => !document.querySelector("#askPanel").open);
 };
 // Flow lists projects from the morning run's snapshot, which this seed does not write: store the live answer, then drop it
 const snapFile = path.join(info.factoryHome, "pm-snapshot.json");
@@ -562,10 +570,13 @@ try {
   const t6 = await open({ width: 1280, height: 900 });
   await t6.goto(pmUrl);
   await t6.waitForSelector(".pm-memo");
+  expect((await t6.locator("#main [data-pm-talk], #flowSide [data-pm-talk]").count()) === 0, "the talk box still draws in the page");
+  await talk(t6);
   const nothread = await t6.locator("[data-pm-talk]").innerText();
   expect(nothread.includes("No PM agent yet: run factory pm thread <id>"), `no thread: ${nothread}`);
   expect((await t6.locator("[data-pm-talk] input").count()) === 0, "the talk input shows with no PM thread");
   await shot(t6, "today-1280-nothread.png");
+  await closeTalk(t6);
   const heads = await t6.locator(".pm-h2 h2").allInnerTexts();
   expect(heads.join("|") === "Needs you|What I did this morning|Held back|Can wait|Product stages|The numbers|Sources the PM reads|What the PM may do alone", `Today sections: ${heads}`);
   const LABELS = ["Why it matters", "I recommend", "What happened"], dts = await t6.locator(".pm-gate dt").allInnerTexts();  // each gate card carries all three, in the order of v7
@@ -710,6 +721,8 @@ try {
   // the talk box: a PM thread is set, a chip posts at once (no confirmation), the box says it is waiting for the PM
   cli("pm", "thread", "t-pm-1");
   await t6.reload();
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.waitForSelector("[data-pm-talk] .pm-chip");
   expect((await t6.locator("[data-pm-talk] .pm-chip").count()) === 3, "three example questions");
   const hdH = await t6.locator("[data-pm-talk] .hd").evaluate(e => e.getBoundingClientRect().height);
@@ -747,7 +760,7 @@ try {
   await t6.fill("#pm-askq", "");
 
   // item 5: the message list follows the newest message, and keeps its place when the owner scrolled up
-  for (let i = 0; i < 5; i++) cli("pm", "reply", `Answer ${i}\nline two\nline three\nline four`);
+  for (let i = 0; i < 5; i++) cli("pm", "reply", `Answer ${i}\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight`);
   await t6.evaluate(() => pmTalkLoad());
   await t6.waitForSelector(".pm-msg.pm:has-text('Answer 4')");
   const atEnd = () => t6.evaluate(() => { const m = document.querySelector(".pm-msgs"); return m.scrollHeight > m.clientHeight && Math.abs(m.scrollHeight - m.clientHeight - m.scrollTop) < 4; });
@@ -794,31 +807,25 @@ try {
   await t6.evaluate(() => pmTalkLoad());
   await t6.waitForSelector(".pm-msg.pm:has-text('Another one')");
 
-  // point 4a & fix 5: 520 px height + fullscreen role=dialog aria-modal=true, focus management, Tab trap, Escape exit, and reset on leaving brief tab
+  // point 4a & fix 5: the box fills the panel; full screen is a modal dialog, Escape leaves full screen first, closing resets it
   const chatH = await t6.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
-  expect(Math.abs(chatH - 520) <= 1, `talk box height: ${chatH}px (expected 520)`);
+  expect(chatH > 600, `talk box height: ${chatH}px (expected it to fill the panel)`);
   await t6.locator("[data-pm-big]").click();
-  await t6.waitForSelector("[data-pm-talk].big");
-  expect(await t6.locator("#pmTalkVeil.on").isVisible(), "fullscreen veil visible");
-  expect(await t6.locator("[data-pm-talk].big").getAttribute("role") === "dialog" && await t6.locator("[data-pm-talk].big").getAttribute("aria-modal") === "true", "fullscreen dialog role/aria-modal");
+  await t6.waitForSelector("#askPanel.big:modal");
   expect((await t6.evaluate(() => document.activeElement && document.activeElement.id)) === "pm-askq", "focus moves to composer on fullscreen open");
-  expect(await t6.evaluate(() => document.getElementById("side")?.hasAttribute("inert") && document.querySelector(".topbar")?.hasAttribute("inert")), "background is inert in fullscreen");
-  // Tab stays trapped inside the fullscreen dialog
   for (let i = 0; i < 10; i++) await t6.keyboard.press("Tab");
-  expect(await t6.evaluate(() => !!document.activeElement?.closest("[data-pm-talk].big")), "Tab escaped fullscreen dialog");
-  const bigH = await t6.locator("[data-pm-talk].big").evaluate(e => e.getBoundingClientRect().height);
-  expect(bigH > 600, `fullscreen height: ${bigH}`);
-  if (await t6.evaluate(() => !document.getElementById("tip").hidden)) await t6.keyboard.press("Escape");
+  expect(await t6.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest("#askPanel")), "Tab escaped fullscreen dialog");
+  const bigW = await t6.locator("#askPanel").evaluate(e => e.getBoundingClientRect().width);
+  expect(bigW >= 890, `fullscreen width: ${bigW}`);
   await t6.keyboard.press("Escape");
-  await t6.waitForFunction(() => !document.querySelector("[data-pm-talk].big"));
-  expect(await t6.evaluate(() => document.activeElement?.hasAttribute("data-pm-big") && !document.getElementById("side")?.hasAttribute("inert")), "focus returns to expand button and inert clears on close");
-  // leaving PM brief tab resets pmTalkBig
+  await t6.waitForFunction(() => !document.querySelector("#askPanel.big"));
+  expect(await t6.evaluate(() => document.querySelector("#askPanel").open && document.activeElement?.hasAttribute("data-pm-big")), "Escape leaves full screen only, focus on the expand button");
   await t6.locator("[data-pm-big]").click();
-  await t6.waitForSelector("[data-pm-talk].big");
-  await tab(t6, "flow");
-  expect(await t6.evaluate(() => !pmTalkBig && !document.getElementById("side")?.hasAttribute("inert")), "leaving brief tab resets pmTalkBig and clears inert");
-  await tab(t6, "brief");
-  await t6.waitForSelector("[data-pm-talk]");
+  await t6.waitForSelector("#askPanel.big");
+  await closeTalk(t6);
+  expect(await t6.evaluate(() => !pmTalkBig && !document.querySelector("#askPm").innerHTML), "closing the panel resets full screen and drops the box");
+  await talk(t6);
+  expect((await t6.locator("#askPanel.big").count()) === 0, "the panel reopens full screen");
 
   // point 1 & 2 & fix 6 & 7: thin morning ping row, safe formatting (bold, lists, code spans, fenced code, XSS escaped), cardHref escaped, data-pm-talk-copy, and clickable links
   const nowIso = new Date().toISOString().replace(/\.\d+Z/, "Z");
@@ -864,6 +871,8 @@ try {
   await t6.waitForSelector("#drawer[open]");
   expect((await t6.locator("#drawer").innerText()).includes("Lock SSO"), "project link opens project drawer");
   await t6.goto(pmUrl);
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.waitForSelector("[data-pm-talk] .pm-ev");
 
   // point 3 & fix 2 & fix 4: reply action buttons only for exact named targets (no fallback, regex-escaped, negated suppressed), confirm before POST, per-target batch retry, open inbox max 3
@@ -951,8 +960,10 @@ try {
   expect((await openRmBtn.count()) === 1 && (await t6.locator(".pm-talk .pm-act", { hasText: "Open d1" }).count()) === 1, "Open roadmap and Open inbox buttons rendered");
   await openRmBtn.click();
   await t6.waitForSelector('[data-gsub="drafts"][aria-current="true"]');
+  expect(!(await t6.evaluate(() => document.querySelector("#askPanel").open)), "Open roadmap leaves the panel open");
   await t6.goto(pmUrl);
-  await t6.waitForSelector("[data-pm-talk]");
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
 
   // point 4b & fix 3: failed send shows Retry; pmTalkPending stays across failed reload until fresh items; relayRetry updates local state before reload
   let failGet = true;
@@ -1000,6 +1011,7 @@ try {
   expect((await talkApi(t6)).items.slice(-1)[0].state === "queued", "relay Retry reset message to queued");
 
   // item 2: with a PM thread, an answer is sent to it and the card then says the PM takes it from here
+  await closeTalk(t6);
   await t6.locator(".pm-gate").nth(1).locator("button", { hasText: "Keep the order" }).click();
   await t6.waitForSelector(".pm-gate.answered");
   expect((await t6.locator(".pm-gate.answered").innerText()).includes("You answered: Keep the order. The PM takes it from here."), "answered card with a PM thread");
@@ -1011,6 +1023,8 @@ try {
   // the PM agent is offline: the box says so and offers Restart, which asks the dispatcher to relaunch it
   fs.writeFileSync(path.join(home, "pm-agent-off"), "");
   await t6.reload();
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.waitForSelector("[data-pm-restart]");
   const offText = await t6.locator("[data-pm-talk]").innerText();
   expect(offText.includes("offline: its thread stopped") && (await t6.locator("#pm-askq").count()) === 0 && (await t6.locator(".pm-chip").count()) === 0, `offline state: ${offText}`);
@@ -1022,6 +1036,8 @@ try {
   expect(relaunch && relaunch.raw === "Relaunch the PM agent thread with the brief in docs/pm-agent.md, then run `factory pm thread <new id>`. The old thread was t-pm-1.", `restart message: ${relaunch && relaunch.raw}`);
   fs.writeFileSync(path.join(home, "dispatcher-off"), "");
   await t6.reload();
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.locator("[data-pm-restart]").click();
   await t6.waitForSelector(".toast-err");
   expect((await t6.locator(".toast-err").innerText()).includes("dispatcher session is offline"), "Restart with the dispatcher offline gives no error");
@@ -1029,14 +1045,18 @@ try {
   await t6.close();
   const t6p = await open({ width: 390, height: 800 });
   await t6p.goto(pmUrl);
+  await t6p.waitForSelector(".pm-memo");
+  await talk(t6p);
   await t6p.waitForSelector("[data-pm-restart]");
   expect((await t6p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the PM agent offline");
   await shot(t6p, "today-390-offline.png");
   fs.unlinkSync(path.join(home, "pm-agent-off"));
   await t6p.reload();
+  await t6p.waitForSelector(".pm-memo");
+  await talk(t6p);
   await t6p.waitForSelector("[data-pm-talk] .pm-chip");
   const mobH = await t6p.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
-  expect(Math.abs(mobH - 560) <= 1, `mobile talk box height: ${mobH}px (expected 560)`);
+  expect(mobH > 600 && mobH <= 800, `mobile talk box height: ${mobH}px (expected the panel's)`);
   expect((await t6p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the talk box");
   await shot(t6p, "today-390.png");
   await t6p.close();

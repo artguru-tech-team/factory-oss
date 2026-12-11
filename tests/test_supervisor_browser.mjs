@@ -105,7 +105,7 @@ try {
     check(srow.includes("silenced") && srow.includes("moving to trigger.dev, not yet armed") && !srow.includes("failing") && !srow.includes("late"), `${w}: silenced job row shows status and reason: ${srow}`);
     const sTip = await page.locator("tr", { hasText: "suggest-digest" }).locator("td", { hasText: "silenced" }).getAttribute("data-tip");
     check(sTip && /^silenced since .+ UTC: moving to trigger\.dev, not yet armed$/.test(sTip), `${w}: silenced row tooltip shows date and reason: ${sTip}`);
-    const silBadges = await page.locator("#main .badge", { hasText: "1 silenced" }).evaluateAll(els => els.map(e => ({ text: e.textContent, tip: e.getAttribute("data-tip") })));
+    const silBadges = await page.locator("#flowSideBody .badge", { hasText: "1 silenced" }).evaluateAll(els => els.map(e => ({ text: e.textContent, tip: e.getAttribute("data-tip") })));
     check(silBadges.length === 2 && silBadges.every(b => b.tip && b.tip.includes("silenced")), `${w}: 1 silenced badge in Supervisor header and Job runs header: ${JSON.stringify(silBadges)}`);
     await page.evaluate(() => {
       DATA.supervisor.snapshot.jobs[1].silenced = true;
@@ -113,7 +113,7 @@ try {
       DATA.supervisor.snapshot.jobs.push({ name: "suggest-digest.log", max_min: 60, last: null, stale: true, silenced: true, silenced_why: "moving" });
       render();
     });
-    const headSil = await page.locator("#main .box .badge", { hasText: /silenced/ }).first().innerText();
+    const headSil = await page.locator("#flowSideBody .box .badge", { hasText: /silenced/ }).first().innerText();
     check(headSil === "2 silenced", `${w}: header deduplicates suggest-digest.log + suggest-digest and counts 2 silenced: ${headSil}`);
     await page.evaluate(() => {
       DATA.supervisor.snapshot.jobs[1].silenced = false;
@@ -128,8 +128,8 @@ try {
     check(t.includes("Project health") && t.includes("disagree") && t.includes("at risk"), `${w}: health table with disagree`);
     check(await page.locator("tr", { hasText: "web" }).innerText().then(x => !x.includes("disagree")), `${w}: agreeing row not flagged`);
     check(t.includes("92.1%") && t.includes("55%") && t.includes("arrive with the infra agent"), `${w}: VPS block`);
-    const wide = await page.evaluate(() => [...document.querySelectorAll("#main *")].filter(e => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 3).map(e => e.tagName + "." + e.className + " " + Math.round(e.getBoundingClientRect().right) + " " + e.textContent.slice(0, 40)));
-    check(!(await page.evaluate(() => document.scrollingElement.scrollWidth > document.scrollingElement.clientWidth + 1)), `${w}: horizontal scroll ${JSON.stringify(wide)}`);
+    const wide = await page.evaluate(() => [...document.querySelectorAll("#flowSideBody *")].filter(e => e.getBoundingClientRect().right > document.documentElement.clientWidth + 1).slice(0, 3).map(e => e.tagName + "." + e.className + " " + Math.round(e.getBoundingClientRect().right) + " " + e.textContent.slice(0, 40)));
+    check(!(await page.evaluate(() => document.scrollingElement.scrollWidth > document.scrollingElement.clientWidth + 1 || (b => b.scrollWidth > b.clientWidth + 1)(document.querySelector("#flowSide .dw-body")))), `${w}: horizontal scroll ${JSON.stringify(wide)}`);
 
     // Dry-run / Live toggle: confirm before switching to live, persist across reload, toggle back cleanly
     page.once("dialog", d => d.dismiss());
@@ -174,8 +174,8 @@ try {
       await route.continue();
     });
     await page.evaluate(() => { DATA.supervisor = null; loadSupervisorFromServer(); });
-    await page.waitForSelector("#main [role=status][aria-label='Loading supervisor']");
-    check(await page.locator("#main [role=status][aria-label='Loading supervisor']").isVisible(), `${w}: loading skeleton shown while first GET is in flight`);
+    await page.waitForSelector("#flowSideBody [role=status][aria-label='Loading supervisor']");
+    check(await page.locator("#flowSideBody [role=status][aria-label='Loading supervisor']").isVisible(), `${w}: loading skeleton shown while first GET is in flight`);
     releaseGet();
     await page.waitForSelector("[data-sv-live]");
 
