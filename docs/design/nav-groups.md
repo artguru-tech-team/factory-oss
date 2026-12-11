@@ -16,7 +16,7 @@ Four groups in the sidebar, Settings below them, and all five in the phone bar.
 
 | Group | Tabs (pills) |
 |---|---|
-| Today | Waiting on me, Decisions |
+| Today | Waiting on me, Delegated and Worker queue (owner only), Decisions |
 | Pipeline | Flow (Items, PM drafts, Signals, Stages, Features, Prototypes, Sprint board, Suggestions†, Intake queue, PR pipeline, Open PRs, Unreleased, Sweep, Fit check), Projects (Burn-up, Roadmap, Priority), Launch & grow (Changelog, Coming next, Release plans, Comms, Comms changelog, Email, Video, Approval, Day 7/30, Experiments) |
 | Agents | Live (Control, Sessions), Team (Org chart, Timeline 24 h, Supervisor, PM, Growth today, Growth runs, Content ideas, Sales FAQ, Battle cards, Help gaps), Autopilot |
 | Factory | Metrics*, Spend & quota (By day, By agent, By PR & issue, Token sources, Quota, Dispatcher read, Spend, Cost per PR), Health (Jobs, Uptime, Infra*, Incidents‡) |

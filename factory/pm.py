@@ -19,7 +19,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, screens, sources, store, t3, uploads
+from . import assign, autopilot, budget, comms, config, digest, feature, levels, questions, quota, relay, release, roadmap, screens, sources, store, t3, team, uploads
 from .store import FactoryError
 
 PM_REL = "pm.json"
@@ -2913,7 +2913,7 @@ def project_brief(pid, unit=None):
     if open_items:
         for it in open_items:
             a = it.get("answer")
-            by = f", by {_data(a['by']['name'])} (project PM, not the owner)" if a and a.get("by") else ""
+            by = f", by {_data(a['by']['name'])} ({team.by_label(a['by'])})" if a and a.get("by") else ""
             ans_str = f" (answered: {_data(a['label'])}{by})" if a else ""
             lines.append(f"  - {it['id']} [{it['kind']}] {_data(it['title'])}{ans_str}")
     else:
@@ -5525,7 +5525,7 @@ NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo repla
 def snooze_item(item_id, day=None, undo=None, now=None):
     """Snooze an open inbox item until `day` (YYYY-MM-DD, after today in UTC). day None un-snoozes it: it is back at
     once. undo is the snooze one of those two returned: it takes that change back, only while it is still the last one.
-    An item in NEVER_SNOOZED is refused.
+    An item in NEVER_SNOOZED, or one sent to someone, is refused.
     Returns the item's snooze afterwards, or None."""
     now = now or datetime.now(timezone.utc)
     with store.lock():
@@ -5535,6 +5535,8 @@ def snooze_item(item_id, day=None, undo=None, now=None):
             raise FactoryError(f"no open inbox item {item_id!r}")
         if it.get("from") in NEVER_SNOOZED:
             raise FactoryError(NEVER_SNOOZED[it["from"]])
+        if team.active_delegation(it):
+            raise FactoryError(f"{item_id} was sent to someone: take it back first")
         if item_id in store.read("answers.json", {}):
             raise FactoryError(f"{item_id} is already answered: it waits on its agent, not on you")
         old = it.get("snooze")
