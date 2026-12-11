@@ -71,16 +71,26 @@ function flowRestore(d){
   return rows.length?`<div class="pm-grp"><h2>Ignored or accepted <span class="ct">${rows.length}</span></h2>${rows.map(s=>`<div class="pm-row"><div class="main"><div class="t"><span class="pm-tag">${esc(s.src)}</span>${esc(s.title)}</div></div>
     <div class="pm-acts"><button class="btn" type="button" data-flow-restore="${esc(s.id)}" ${pmBusy.has("sig:"+s.id)?"disabled":""}>Restore</button></div></div>`).join("")}</div>`:"";
 }
-// called on every render: the open drawers repaint with the page behind them
+// called on every render: the open drawers repaint with the page behind them. #flowSide also holds the role drawers
 function flowSync(){
   const dlg=$("#flowSide");
   if(!dlg||!dlg.showModal)return;
   if(typeof flowItem!=="undefined"&&flowItem&&$("#flowDrawer").open)flowDraw();
-  const id=route.view==="flow"?route.id:"",title=flowSideTitle(id);
-  if(!title){if(dlg.open)dlg.close();return}
+  const role=teamRole(),id=role||(route.view==="flow"?route.id:""),title=role?roleTitle(role):flowSideTitle(id);
+  if(!title){
+    if(dlg.open){
+      if(dlg.contains($("#toast")))document.body.appendChild($("#toast"));  // a message outlives the drawer
+      dlg.close();$("#flowSideBody").innerHTML="";dlg.dataset.id="";
+    }
+    return;
+  }
+  const body=$("#flowSideBody"),same=dlg.dataset.id===id,at=same?body.parentElement.scrollTop:0,about=same&&body.querySelector(".role-about")?.open;
   $("#flowSideTitle").textContent=title;
-  $("#flowSideBody").innerHTML=flowSideBody(id);
+  dlg.dataset.id=id;
+  body.innerHTML=role?roleBody(role):flowSideBody(id);
+  if(about)body.querySelector(".role-about")?.setAttribute("open","");  // a redraw must not fold it shut
   if(!dlg.open)dlg.showModal();
+  body.parentElement.scrollTop=at;
 }
 
 /* row tags, row PRs, and the PRs no row carries or that wait on the owner */
@@ -117,6 +127,6 @@ document.addEventListener("toggle",e=>{
 },true);
 addEventListener("hashchange",()=>{if(route.id==="prs")flowPrsOpen=undefined});
 const flowSideDlg=$("#flowSide");
-const flowSideShut=()=>{location.hash=hrefOf(route.product,"projects","flow")};
+const flowSideShut=()=>{location.hash=navHref(route.product,route.nav[0],route.nav[1])};  // the tab under the drawer
 flowSideDlg.addEventListener("cancel",e=>{e.preventDefault();flowSideShut()});
 flowSideDlg.addEventListener("click",e=>{if(e.target===flowSideDlg||e.target.closest("[data-flow-side-close]"))flowSideShut()});

@@ -1114,7 +1114,6 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-ldot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block;flex:none}.pm-ldot.off{background:var(--ash)}
 .pm-talk{background:var(--carbon);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;height:520px;position:relative;margin:14px 0 4px}
 .pm-talk.no-thread{height:auto;padding:12px 14px}.pm-talk.no-thread .hd{padding:0;border-bottom:0;margin-bottom:8px}
-.pm-talk.big{position:fixed;inset:16px;height:auto;z-index:45;max-width:900px;margin:0 auto}
 .pm-talk .hd{display:flex;gap:10px;align-items:center;padding:12px 14px;border-bottom:1px solid var(--line)}
 .pm-av{width:28px;height:28px;border-radius:8px;background:var(--graphite);display:grid;place-items:center;font:600 11px var(--mono);color:var(--lime);position:relative;flex:none}
 .pm-av i{position:absolute;right:-2px;bottom:-2px;width:9px;height:9px;border-radius:50%;background:var(--green);border:2px solid var(--carbon)}.pm-av i.off{background:#555}
@@ -1161,7 +1160,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-askf textarea{flex:1;min-width:0;resize:none;min-height:40px;max-height:140px;background:var(--obsidian);border:1px solid var(--line);color:var(--paper);border-radius:10px;padding:9px 12px;font:13.5px/1.4 var(--sans);outline:none}.pm-askf textarea:focus{border-color:#4a4e20}
 .pm-askf .pm-send{background:var(--lime);color:#111;border:0;border-radius:10px;height:40px;padding:0 16px;font:600 13px var(--sans);cursor:pointer;flex:none}.pm-askf .pm-send:disabled{opacity:.4;cursor:default}
 .pm-hint{font:11px var(--mono);color:var(--fog);padding:0 14px 10px;margin-top:-4px}
-@media(max-width:600px){.pm-talk{height:560px}.pm-talk.no-thread,.pm-talk.big{height:auto}.pm-msg,.pm-typing-row{max-width:94%}.pm-talk.big{inset:0;border-radius:0}.pm-talk .hd .st{font-size:11px}.pm-askf textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+@media(max-width:600px){.pm-talk{height:560px}.pm-talk.no-thread{height:auto}.pm-msg,.pm-typing-row{max-width:94%}.pm-talk .hd .st{font-size:11px}.pm-askf textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 @media(max-width:560px){.pm-dl{grid-template-columns:1fr}.pm-dl dt{margin-top:4px}}
 .pm-lc{overflow-x:auto;background:var(--carbon);border:1px solid var(--line);border-radius:10px;padding:4px 10px;margin-bottom:8px}
 .pm-prio{border-collapse:collapse;width:100%;min-width:720px;font-size:12px}
@@ -2026,7 +2025,7 @@ body.open aside.dq-panel#panel{transform:none}
 .og-center h3{color:var(--paper);font-size:15px;margin:0 0 6px}
 .og-center.err h3{color:var(--red)}
 /* drawer */
-.og-veil,.pm-veil{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:19}.og-veil.on,.pm-veil.on{display:block}.pm-veil{background:rgba(0,0,0,.6);z-index:44}
+.og-veil{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:19}.og-veil.on{display:block}
 .og-drawer{position:fixed;top:0;right:0;bottom:0;width:min(440px,100%);background:var(--carbon);border-left:1px solid var(--line);z-index:20;transform:translateX(100%);transition:transform .2s;overflow-y:auto;padding:16px}
 .og-drawer.on{transform:none}
 .og-drawer h2{font-size:16px;margin:0}.og-drawer .x{margin-left:auto}
@@ -2759,6 +2758,18 @@ dialog.ask-p::backdrop{background:transparent}
 .ask-c textarea{padding:8px 10px;resize:vertical} .ask-c textarea:focus{outline:1px solid var(--teal)}
 .ask-foot{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px} .ask-foot .btn{flex:none}
 .ask-lv{margin-top:6px;font-size:12px;color:var(--fog)} .ask-lv .badge{margin-right:4px}
+/* the factory PM talk inside the panel: its own thread and composer replace the Ask ones */
+#askPm{display:none}
+.ask-p.pm #askPm{display:flex;flex-direction:column;flex:1;min-height:0} .ask-p.pm :is(#askWho,#askTh,#askForm){display:none}
+.ask-p .pm-talk{flex:1;min-height:0;height:auto;margin:0;border:0;border-radius:0}
+dialog.ask-p.big{width:min(900px,100vw)}
+/* one-page tabs */
+.pg-sec{scroll-margin-top:64px;min-width:0;margin-top:28px} .pg-sec:first-child{margin-top:0}
+.role-row{display:flex;gap:10px;align-items:center;padding:10px 14px;border-top:.5px solid var(--graphite)} .role-row:first-child{border-top:0}
+.role-row .main{flex:1;min-width:0} .role-row b{color:var(--paper);font-weight:510} .role-row .fog{font-size:12px} .role-row .dot{flex:none}
+.role-row .main{flex:0 0 200px} .role-row .og-track{flex:1}
+@media(max-width:700px){.role-row .main{flex:1} .role-row .og-track{display:none}}
+.role-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px} .role-about{margin-top:20px} .role-about summary{cursor:pointer;color:var(--paper)}
 @media(max-width:480px){#askBtn kbd{display:none}}
 /* --- End Ask panel --- */
 /* --- Flow (ui/flow.js) --- */
@@ -2815,7 +2826,7 @@ dialog.ask-p::backdrop{background:transparent}
 </dialog>
 <dialog class="ask-p" id="askPanel" aria-label="Ask panel">
   <div class="ask-h"><b>Ask</b><span class="fog">a message to an agent</span><button class="icon-btn" type="button" data-ask-close aria-label="Close">×</button></div>
-  <div class="ask-ctx" id="askCtx"></div><div class="ask-who" id="askWho"></div><div class="ask-th" id="askTh" aria-live="polite"></div>
+  <div class="ask-ctx" id="askCtx"></div><div class="ask-who" id="askWho"></div><div class="ask-th" id="askTh" aria-live="polite"></div><div id="askPm"></div>
   <form class="ask-c" id="askForm"><div class="ask-qs" id="askQs"></div><textarea id="askIn" rows="3" maxlength="2000" aria-label="Your message" placeholder="Ask a question, or tell the agent what to do" autofocus></textarea>
     <div class="ask-lv" id="askLv" aria-live="polite"></div>
     <div class="ask-foot"><button class="btn" type="submit">Ask</button><button class="btn primary" type="button" id="askDo">Do it</button><span class="fog">Ask: answer only. Do it: the agent acts. Enter asks.</span></div></form>
@@ -3057,7 +3068,7 @@ const snzAsleep=l=>Boolean(!answers[l.id]&&l.snooze&&!l.snooze.off&&new Date(l.s
 const snzBack=l=>Boolean(!answers[l.id]&&l.snooze&&!snzAsleep(l));
 const openLevers=prod=>DATA.levers.filter(l=>!answers[l.id]&&!snzAsleep(l)&&!l.applied&&tmMine(l)&&(prod==="all"||proj(l.project).product===prod));
 const ageMin=Math.round((NOW-new Date(DATA.builtAt))/6e4);let signedOut=false;
-let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="";
+let route={product:Object.keys(DATA.products)[0],view:"home",id:null},openLever=null,openAgent=null,dirty=false,refreshIn=300,expandedLoops=null,lastRouteKey="",pageJump=null;
 const agentMessages={},threadStates={},isMac=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent);
 
 /* ---------- computed state ---------- */
@@ -4040,6 +4051,8 @@ function renderThread(a){
 
 function renderAgentMessagePanel(a){
   const isRelayConfigured=Boolean(DATA.relayConfigured);
+  // read the box being replaced: Control redraws this page while a message is half typed
+  const draft=document.querySelector(`[data-agent-input="${a.hc}"]`)?.value||"";
   const pObj=a.project?proj(a.project):null;
   const projHtml=pObj?`<span class="ash">·</span><a href="#/p/${a.project}" style="text-decoration:underline;text-underline-offset:2px">${esc(pObj.name)}</a>`:"";
 
@@ -4072,9 +4085,9 @@ function renderAgentMessagePanel(a){
     <form class="msg-compose" data-agent-form="${esc(a.hc)}">
       <div class="msg-compose-head">
         <span>Message agent session</span>
-        <span class="char-counter">0 / 2,000</span>
+        <span class="char-counter">${draft.length.toLocaleString()} / 2,000</span>
       </div>
-      <textarea class="msg-textarea" data-agent-input="${esc(a.hc)}" maxlength="2000" rows="3" placeholder="Message ${esc(a.hc)} (e.g. prioritize the wallet review first, or resume when d26 is answered)…" ${!isRelayConfigured?'disabled':''}></textarea>
+      <textarea class="msg-textarea" data-agent-input="${esc(a.hc)}" maxlength="2000" rows="3" placeholder="Message ${esc(a.hc)} (e.g. prioritize the wallet review first, or resume when d26 is answered)…" ${!isRelayConfigured?'disabled':''}>${esc(draft)}</textarea>
       <div class="msg-compose-foot">
         <div class="msg-foot-left">
           <span class="msg-hint-send"><span class="kbd">${isMac?'⌘':'Ctrl'}</span><span class="kbd">↵</span> to send</span>
@@ -4083,7 +4096,7 @@ function renderAgentMessagePanel(a){
         </div>
         <div class="msg-foot-right">
           ${['done','failed'].includes(a.state)?`<span class="finished-note">finished: sending starts a new task</span>`:''}
-          <button class="btn primary" type="submit" disabled>Send</button>
+          <button class="btn primary" type="submit" ${draft.trim()?"":"disabled"}>Send</button>
         </div>
       </div>
     </form>
@@ -4256,7 +4269,8 @@ function viewLog(prod){
 }
 
 /* ---------- Org chart View ---------- */
-let ogView="org",ogSel=null,ogFilter="all",ogTk="all",ogExplain=false;
+let ogSel=null,ogFilter="all",ogTk="all",ogExplain=false;
+const ROLE_DRAWER={supervisor:"supervisor",pm:"pm",growth:"growth",support:"content"};  // org role -> its drawer's address
 try{ogExplain=localStorage.getItem("org-explain")==="1"}catch(_){}
 const OG=()=>DATA.org||{agents:[],actions:[],error:null};
 const OG_ST={ok:"Working",late:"Late",failing:"Failing"};
@@ -4334,18 +4348,20 @@ function ogOrg(){
   return `${owner}<div class="og-cols">${kids("owner").map(col).join("")}</div>
    <div class="og-legend"><span><i style="background:var(--green)"></i>Working</span><span><i style="background:var(--orange)"></i>Late: no action in its window</span><span><i style="background:var(--red)"></i>Failing</span><span>Lines = who reports to whom. Click any agent for what it does and its last actions.</span></div>`;
 }
+function ogDots(a,kind="all"){
+  return ogActs(a.id).filter(x=>kind==="all"||OG_KIND[x.kind]?.[0]===kind)
+    .map(x=>{const[k,l]=OG_KIND[x.kind]||["",x.kind];return `<button type="button" class="og-dot ${k}" style="left:${100-(NOW-new Date(x.at))/864e3}%" data-ogi="${OG().actions.indexOf(x)}" aria-label="${esc(l)}" ${T(`${hm(x.at)} UTC (${ago(x.at)} ago) · ${a.name} · ${l}${x.project?" · "+x.project:""}: ${x.text}`)}></button>`}).join("");
+}
 function ogTimeline(){
   const A=OG().agents;
   const lanes=A.filter(a=>!a.group&&a.id!=="owner"&&!a.quiet).filter(a=>ogFilter==="all"||ogMatch(a));
-  const pos=iso=>100-(NOW-new Date(iso))/864e3;
   let ticks="";
   for(let h=0;h<=24;h+=4){const t=new Date(NOW-h*36e5);ticks+=`<span style="left:${100-h/24*100}%" ${Tf("Timeline 4-hour UTC axis marker.")}>${h?hm(t.toISOString()):"now"}</span>`}
   const kinds=[["all","All"],["ask","Asked you"],["finding","Findings"],["fail","Failures"]];
   let h=`<div class="og-tlbar"><div class="og-chips">${kinds.map(([k,l])=>`<button type="button" class="og-chip${ogTk===k?" on":""}" data-ogtk="${k}">${l}</button>`).join("")}</div><span class="og-sp"></span><span class="og-when" ${Tf("All timeline dots are plotted over the trailing 24 UTC hours.")}>Last 24 h, times in UTC. Grey ticks = scheduled runs.</span></div>
    <div class="og-tl"><div class="og-tlh"><span>Agent</span><div class="og-ticks">${ticks}</div></div>`;
   for(const a of lanes){
-    const dots=ogActs(a.id).filter(x=>ogTk==="all"||OG_KIND[x.kind]?.[0]===ogTk)
-      .map(x=>{const[k,l]=OG_KIND[x.kind]||["",x.kind];return `<button type="button" class="og-dot ${k}" style="left:${pos(x.at)}%" data-ogi="${OG().actions.indexOf(x)}" aria-label="${esc(l)}" ${T(`${hm(x.at)} UTC (${ago(x.at)} ago) · ${a.name} · ${l}${x.project?" · "+x.project:""}: ${x.text}`)}></button>`}).join("");
+    const dots=ogDots(a,ogTk);
     h+=`<div class="og-lane${ogSel===a.id?" sel":""}" data-og-id="${esc(a.id)}"><div class="ln"><span class="og-av">${esc(a.ini)}<i class="${ogDotCls(a.status)}"></i></span><span class="full">${esc(a.name)}</span></div><div class="og-track">${dots}<div class="og-now" style="left:100%"></div></div></div>`;
   }
   return h+"</div>";
@@ -4359,7 +4375,7 @@ function viewOrg(){
   if(O.error){
     body=`<div class="og-center err"><h3>Could not read the event log</h3>The org chart below shows roles only. Activity comes back when <span class="mono">factory events</span> works again.<br><br><button type="button" class="btn" data-og-retry>Retry</button></div>${ogOrg()}`;
   }else{
-    body=ogView==="org"?ogOrg():ogTimeline();
+    body=ogOrg()+`<section class="pg-sec" id="sec-timeline"><h2>Timeline</h2>${ogTimeline()}</section>`;
     if(!O.actions.length)body=`<div class="og-center"><h3>No agent acted in the last 24 h</h3>Scheduled jobs may be off. Check the crontab, or the supervisor.</div>`+body;
   }
   return `<div id="ogWrap" class="${ogExplain?"explain":""}">${head}${body}</div>`;
@@ -4372,20 +4388,14 @@ function ogAfterRender(){
   if(b){b.classList.toggle("primary",ogExplain);b.setAttribute("aria-pressed",String(ogExplain))}
   ogSummary();
 }
-function ogDrawer(id){
-  const a=ogById()[id];
-  if(!a)return;
-  ogSel=id;
-  const A=OG().agents,by=ogById();
+function ogAbout(a){
+  const id=a.id,A=OG().agents,by=ogById();
   const mine=ogActs(id);
   const parent=by[a.reports];
   const kidsOf=A.filter(k=>k.reports===id);
-  const d=$("#ogDrawer");
-  const nmTip=a.id==="builder"?Tf("Fallback session role: sessions whose name names no other role count here, and so do all asks and updates, since those carry no session."):"";
   const sessRow=a.sessions?`<dt>Sessions</dt><dd>${num(a.sessions.live,ogSessTip(a,"live"))} live / ${num(a.sessions.last24h,ogSessTip(a,"24h"))} in <span ${Tf("Rolling 24-hour window for session counts.")}>24 h</span> ${measuredLbl("T3 sessions; the role is read from the session title and branch")}</dd>`:"";
   const failRow=a.sessions?`<dt>Failure rate</dt><dd>${a.failRate==null?`<span class="fog" ${Tf("No finished sessions attributed to this role in the last 24 h.")}>— (no finished in 24 h)</span>`:num(Math.round(a.failRate*100)+"%","Failed / finished sessions attributed to this role in the last 24 h.")} ${measuredLbl("T3 run outcomes")}</dd>`:"";
-  d.innerHTML=`<div class="og-nh"><span class="og-av">${esc(a.ini)}<i class="${ogDotCls(a.status)}"></i></span><div><h2 ${nmTip}>${esc(a.name)}</h2><div class="og-when" ${Tf("Status and run cadence for this role.")}>${OG_ST[a.status]||""} · ${esc(a.when)}</div></div><button type="button" class="btn sm x" id="ogClose">Close</button></div>
-   ${a.problem?`<div class="og-alert ${a.status==="failing"?"":"w"}">${esc(a.problem)}</div>`:""}
+  return `${a.problem?`<div class="og-alert ${a.status==="failing"?"":"w"}">${esc(a.problem)}</div>`:""}
    <h4>What it does</h4><p>${esc(a.job)}</p>
    <h4>How it fits</h4><dl class="og-kv">
     ${parent?`<dt>Reports to</dt><dd><a href="#" class="og-go" data-og-id="${esc(parent.id)}" style="color:var(--lime)">${esc(parent.name)}</a></dd>`:""}
@@ -4402,6 +4412,18 @@ function ogDrawer(id){
    <div class="og-chips" style="margin-bottom:6px"><button type="button" class="btn sm" id="ogTlBtn">Show on timeline</button></div>
    <div class="og-list">${mine.length?mine.slice(0,15).map(x=>{const[k,l]=OG_KIND[x.kind]||["update",x.kind];return `<div class="og-it"><span class="t" ${Tf("Event time (UTC) and elapsed age.")}>${hm(x.at)}<br>${ago(x.at)} ago</span><div><span class="k ${k}">${esc(l)}</span>${x.project?`<span class="p">${esc(x.project)}</span>`:""}${x.handle&&a.multi?`<span class="k">${esc(x.handle)}</span>`:""}<div class="tx">${esc(x.text)}</div></div></div>`}).join(""):'<p style="color:var(--fog)" data-tip="Rolling 24-hour action log window." tabindex="0">Nothing in the last 24 h.</p>'}</div>
    ${mine.length>15?`<p class="og-when" style="margin-top:8px" ${Tf("Older events beyond the latest 15 appear on the Timeline view.")}>+${mine.length-15} more on the timeline</p>`:""}`;
+}
+function ogDrawer(id){
+  const a=ogById()[id];
+  if(!a)return;
+  // a role with outputs has one drawer, which also says what the role does
+  if(ROLE_DRAWER[id]){ogClose();location.hash=navHref(route.product,"agents","team",ROLE_DRAWER[id]);return}
+  if(teamRole()){history.pushState(null,"",navHref(route.product,"agents","team"));render()}  // else the drawer opens behind the role's
+  ogSel=id;
+  const d=$("#ogDrawer");
+  const nmTip=a.id==="builder"?Tf("Fallback session role: sessions whose name names no other role count here, and so do all asks and updates, since those carry no session."):"";
+  d.innerHTML=`<div class="og-nh"><span class="og-av">${esc(a.ini)}<i class="${ogDotCls(a.status)}"></i></span><div><h2 ${nmTip}>${esc(a.name)}</h2><div class="og-when" ${Tf("Status and run cadence for this role.")}>${OG_ST[a.status]||""} · ${esc(a.when)}</div></div><button type="button" class="btn sm x" id="ogClose">Close</button></div>
+   ${ogAbout(a)}`;
   d.classList.add("on");
   $("#ogVeil").classList.add("on");
   render();
@@ -4430,28 +4452,31 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape"&&$("#ogDrawer")?.cla
 
 /* ---------- Tokens View ---------- */
 let tokPeriod="7d",showAllTokens=false;
-function viewTokens(prod,sec="by-day"){
-  if(sec==="by-pr")return viewPrCosts();
-  const tokWarnings = DATA.tokenWarnings || [];
-  const sourcesLoaded = DATA.tokenSourcesLoaded ?? (DATA.tokenHistory?.sourcesLoaded ?? ((DATA.tokenHistory?.["24h"]?.bars || []).some(b => b.total > 0) || (DATA.tokenHistory?.["30d"]?.tot || 0) > 0));
-  const h=DATA.tokenHistory?.[tokPeriod]||DATA.tokenHistory?.["7d"]||DATA.tokenHistory?.["24h"]||{tot:0,input:0,output:0,cache:0,cache_write:0,cost:null,byProvider:{},bars:[]};
-  const eurRate=DATA.eurUsdRate||0.92;
-  const periodPills=`<div class="time-pills" id="tokTimePills">
+function tokSourcesLoaded(){return DATA.tokenSourcesLoaded ?? (DATA.tokenHistory?.sourcesLoaded ?? ((DATA.tokenHistory?.["24h"]?.bars || []).some(b => b.total > 0) || (DATA.tokenHistory?.["30d"]?.tot || 0) > 0))}
+function tokPeriodPills(){return `<div class="time-pills" id="tokTimePills">
     <button type="button" class="time-pill" data-period="24h" ${tokPeriod==="24h"?'aria-current="true"':""} ${T("Show telemetry from the last 24 hours.")}>24 h</button>
     <button type="button" class="time-pill" data-period="7d" ${tokPeriod==="7d"?'aria-current="true"':""} ${T("Show telemetry from the last 7 days.")}>7 d</button>
     <button type="button" class="time-pill" data-period="30d" ${tokPeriod==="30d"?'aria-current="true"':""} ${T("Show telemetry from the last 30 days.")}>30 d</button>
+  </div>`}
+// every token section reads the same sources, so the page says what is wrong with them once
+function tokWarnBanner(){
+  const w=DATA.tokenWarnings||[];
+  if(!w.length)return "";
+  if(!tokSourcesLoaded())return `<div class="err-box" style="margin-top:16px"><div class="err-title">${ic("info")} Token telemetry error</div>${w.map(x=>`<p class="err-desc">${esc(x)}</p>`).join("")}</div>`;
+  return `<div class="unmetered-banner" style="border-left-color:var(--orange);margin-top:16px">
+    <div class="unmetered-title">${ic("info")} Telemetry source warning${w.length > 1 ? "s" : ""}</div>
+    ${w.map(x=>`<p class="unmetered-desc">${esc(x)}</p>`).join("")}
   </div>`;
-
-  const warnBanner = tokWarnings.length ? `<div class="unmetered-banner" style="border-left-color:var(--orange);margin-top:16px">
-    <div class="unmetered-title">${ic("info")} Telemetry source warning${tokWarnings.length > 1 ? "s" : ""}</div>
-    ${tokWarnings.map(w=>`<p class="unmetered-desc">${esc(w)}</p>`).join("")}
-  </div>` : "";
+}
+function viewTokens(prod,sec="by-day"){
+  if(sec==="by-pr")return viewPrCosts();
+  const h=DATA.tokenHistory?.[tokPeriod]||DATA.tokenHistory?.["7d"]||DATA.tokenHistory?.["24h"]||{tot:0,input:0,output:0,cache:0,cache_write:0,cost:null,byProvider:{},bars:[]};
+  const eurRate=DATA.eurUsdRate||0.92;
 
   if(sec==="sources"){
     const provEntries=Object.entries(h.byProvider||{});
-    const statusBox=!sourcesLoaded&&tokWarnings.length
-      ?`<div class="err-box" style="margin-top:16px"><div class="err-title">${ic("info")} Token telemetry error</div>${tokWarnings.map(w=>`<p class="err-desc">${esc(w)}</p>`).join("")}</div>`
-      :(warnBanner||`<div class="box" style="margin-top:16px"><h2>Telemetry sources</h2><p class="fog" style="font-size:13px;margin:0" ${Tf("Selected lookback window for token source telemetry.")}>All configured token telemetry sources answered cleanly for the ${esc(tokPeriod)} window.</p></div>`);
+    const statusBox=(DATA.tokenWarnings||[]).length?""
+      :`<div class="box" style="margin-top:16px"><h2>Telemetry sources</h2><p class="fog" style="font-size:13px;margin:0" ${Tf("Selected lookback window for token source telemetry.")}>All configured token telemetry sources answered cleanly for the ${esc(tokPeriod)} window.</p></div>`;
     return `${statusBox}
     <div class="unmetered-banner">
       <div class="unmetered-title">${ic("info")} Token telemetry &amp; agents outside T3</div>
@@ -4461,14 +4486,6 @@ function viewTokens(prod,sec="by-day"){
     </div>
     <div class="box" style="margin-top:16px"><h2 ${Tf("Selected token telemetry period window.")}>Recorded tokens by provider (${esc(tokPeriod)}) ${measuredLbl("Claude scan cache, Antigravity protobufs & OpenCode SQLite")}</h2>
       ${provEntries.length?provEntries.map(([p,n])=>`<div class="mrow"><span style="color:var(--paper);font-weight:510">${esc(p)}</span><span class="mono fog" style="margin-left:auto" ${Tf("Total tokens recorded for this provider in the selected window.")}>${fmtTok(n||0)}</span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">No provider telemetry recorded in this window.</p>`}
-    </div>`;
-  }
-
-  if (!sourcesLoaded && tokWarnings.length) {
-    const label=sec==="by-agent"?"Tokens by agent":sec==="spend"?"Spend":"Tokens per day";
-    return `<div class="err-box" style="margin-top:16px">
-      <div class="err-title">${ic("info")} ${label}: token telemetry error</div>
-      ${tokWarnings.map(w=>`<p class="err-desc">${esc(w)}</p>`).join("")}
     </div>`;
   }
 
@@ -4543,7 +4560,8 @@ function viewTokens(prod,sec="by-day"){
       :sec==="spend"
       ?`<h2>Spend ${estimatedLbl("recorded tokens × documented model price table")}</h2><p class="fog" style="font-size:13px;margin:0">No cost telemetry recorded in the selected period (${tokPeriod}).</p>`
       :`<h2>Tokens per day</h2><p class="fog" style="font-size:13px;margin:0">No token telemetry recorded in the selected period (${tokPeriod}). Active agent sessions stream token events into telemetry stores.</p>`;
-    return `${warnBanner}<div class="box" style="margin-top:16px">${emptyMsg}</div>${budgetsHtml}`;
+    const broken=(DATA.tokenWarnings||[]).length&&!tokSourcesLoaded();  // the page's head says so: zero would be a lie
+    return `${broken?"":`<div class="box" style="margin-top:16px">${emptyMsg}</div>`}${budgetsHtml}`;
   }
 
   const rawAgList=h.agents||(DATA.agentTokens?.[tokPeriod])||DATA.agentTokens||[];
@@ -4570,7 +4588,7 @@ function viewTokens(prod,sec="by-day"){
     const projCosts=(DATA.projectCosts&&Array.isArray(DATA.projectCosts.projects))?DATA.projectCosts.projects.filter(pc=>prod==="all"||pc.product===prod).slice().sort((a,b)=>((b.costUsd??b.cost_usd)||0)-((a.costUsd??a.cost_usd)||0)):[];
     const pricedAgents=agList.filter(a=>{const w=(a.windows&&a.windows[tokPeriod])?a.windows[tokPeriod]:a;return !w.unmetered&&w.cost!=null;}).sort((a,b)=>{const wa=(a.windows&&a.windows[tokPeriod])?a.windows[tokPeriod]:a;const wb=(b.windows&&b.windows[tokPeriod])?b.windows[tokPeriod]:b;return (wb.cost||0)-(wa.cost||0);});
     const pricedTok=Math.max(0,(h.tot||0)-(h.unpriced||0));
-    return `${warnBanner}<div class="chart-top" style="margin-top:16px"><h2 ${Tf("Selected spend window.")}>Spend (${esc(tokPeriod)}) <span class="ct" ${Tf("Total estimated USD cost for priced tokens in this period.")}>${costStr}</span>${estimatedLbl("recorded tokens × documented model price table")}</h2>${periodPills}</div>
+    return `<div class="chart-top" style="margin-top:16px"><h2 ${Tf("Selected spend window.")}>Spend (${esc(tokPeriod)}) <span class="ct" ${Tf("Total estimated USD cost for priced tokens in this period.")}>${costStr}</span>${estimatedLbl("recorded tokens × documented model price table")}</h2></div>
     <div class="tok-kpis">
       <div class="tok-kpi" ${Tf(`Estimated USD cost across priced tokens in ${tokPeriod}, plus approximate EUR at fixed ${eurRate} rate.`)}><div class="lbl">Estimated cost (${tokPeriod})</div><div class="val">${costStr}</div><div class="sub">${costEurStr}</div></div>
       <div class="tok-kpi" ${Tf("Recorded tokens belonging to models with known per-token pricing.")}><div class="lbl">Priced tokens</div><div class="val">${fmtTok(pricedTok)}</div><div class="sub">${h.unpriced?`${fmtTok(h.unpriced)} unpriced tokens`:"All recorded tokens priced"}</div></div>
@@ -4582,7 +4600,7 @@ function viewTokens(prod,sec="by-day"){
   if(sec==="by-agent"){
     const TOP_N=10;
     const displayedList=showAllTokens?agList:agList.slice(0,TOP_N);
-    return `${warnBanner}<div class="chart-top" style="margin-top:16px"><h2>Tokens by agent <span class="ct" ${Tf("Agent sessions shown for this product scope.")}>${agList.length}</span>${measuredLbl("native Claude, Antigravity & OpenCode stores")}</h2>${periodPills}</div>
+    return `<div class="chart-top" style="margin-top:16px"><h2>Tokens by agent <span class="ct" ${Tf("Agent sessions shown for this product scope.")}>${agList.length}</span>${measuredLbl("native Claude, Antigravity & OpenCode stores")}</h2></div>
     <div class="box" style="padding:6px 6px">
       <table class="tbl stack">
         <thead>
@@ -4679,7 +4697,7 @@ function viewTokens(prod,sec="by-day"){
   const promptDenom=(h.input||0)+(h.cache||0)+(h.cache_write||0);
   const cachePct=promptDenom>0?Math.round(100*(h.cache||0)/promptDenom):0;
 
-  return `${warnBanner}<div class="tok-kpis">
+  return `<div class="tok-kpis">
     <div class="tok-kpi" ${Tf(`Total recorded tokens across all providers in ${tokPeriod}.`)}>
       <div class="lbl">Recorded tokens (${tokPeriod})</div>
       <div class="val">${fmtTok(h.tot||0)}</div>
@@ -4705,7 +4723,6 @@ function viewTokens(prod,sec="by-day"){
   <div class="chart-panel">
     <div class="chart-top">
       <h2>${tokPeriod==="24h"?"Tokens (last 24 h, UTC)":"Tokens per day (UTC)"} <span class="ct" ${Tf("Total tokens in this chart window.")}>${fmtTok(h.tot||0)}</span>${measuredLbl("Claude scan cache, Antigravity protobufs & OpenCode SQLite")}</h2>
-      ${periodPills}
     </div>
     <div class="chart-svg-wrap">
       <svg viewBox="0 0 ${chartW} ${chartH}" class="chart-svg" aria-label="Stacked tokens bar chart">${svgGrid}${svgBars}</svg>
@@ -5157,7 +5174,7 @@ function viewPrCosts() {
       </div>
     </div>`;
   }
-  const allWarns = [...new Set([...tokWarnings, ...prWarnings])];
+  const allWarns = [...new Set(prWarnings)].filter(w => !tokWarnings.includes(w));  // the Spend page says the token ones once
   const warnBanner = allWarns.length ? `<div class="unmetered-banner" style="border-left-color:var(--orange);margin-top:16px">
     <div class="unmetered-title">${ic("info")} PR &amp; issue cost warning${allWarns.length > 1 ? "s" : ""}</div>
     ${allWarns.map(w => `<p class="unmetered-desc" ${Tf("Non-fatal source warning recorded during snapshot build.")}>${esc(w)}</p>`).join("")}
@@ -5352,7 +5369,7 @@ function syncCostDrawer() {
     return;
   }
   dlg.classList.remove("cl-dw");
-  const inCostView = route.view === "tokens" && (route.tab === "cost" || route.sec === "by-pr");
+  const inCostView = shows("tokens");
   if (!inCostView || !prCostState.selectedId) {
     if (dlg.open) dlg.close();
     prCostState.selectedId = null;
@@ -5402,7 +5419,7 @@ function budgetPost(body,kind,id){
   });
 }
 document.addEventListener("click",e=>{
-  if(route.view!=="tokens")return;
+  if(!shows("tokens"))return;
   const t=e.target.closest("[data-budget-edit],[data-budget-clear],[data-budget-cancel]");
   if(!t||BGT.busy)return;
   if(t.dataset.budgetCancel!==undefined){
@@ -5438,7 +5455,7 @@ document.addEventListener("submit",e=>{
   budgetPost({action:"set",[kind]:id,monthly:num},kind,id);
 });
 document.addEventListener("keydown",e=>{
-  if(route.view==="tokens"&&e.key==="Escape"&&BGT.editing&&!BGT.busy){
+  if(shows("tokens")&&e.key==="Escape"&&BGT.editing&&!BGT.busy){
     e.preventDefault();
     const cur=BGT.editing;BGT.editing=null;BGT.err=null;BGT.pending=cur;render();
   }
@@ -5561,7 +5578,7 @@ function loadQuotaFromServer(){
   const q=[QB.needClaude&&"needs_claude=1",QB.priv&&"private=1"].filter(Boolean).join("&");
   const n=++qbSeq;
   fetch("api/quota"+Q+(q?(Q?"&":"?")+q:"")).then(r=>r.ok?r.json():r.json().catch(()=>({})).then(b=>{throw Object.assign(new Error(b.error||("HTTP "+r.status)),{body:b})})).then(b=>{if(n===qbSeq){QB.data=b;QB.err=null;}},e=>{if(n===qbSeq)QB.err=e.body?e.message:"The quota source did not answer.";})
-    .finally(()=>{if(n===qbSeq&&route.view==="quota")render();});
+    .finally(()=>{if(n===qbSeq&&shows("quota"))render();});
 }
 function qbWhen(iso){
   if(!iso)return"";
@@ -5600,15 +5617,15 @@ function viewQuota(sec="accounts"){
     ?`<div class="box qb-state"><h2 style="justify-content:center">Dispatcher read</h2><p>No worker accounts configured yet, so no routes can be evaluated.</p></div>`
     :`<div class="box qb-state"><h2 style="justify-content:center">No worker accounts yet</h2><p>The board lists the accounts the host app measures. None has a reading in this instance.</p></div>`;
   let h="";
-  if(QB.err)h+=`<div class="qb-note" role="alert"><span class="qb-dot low"></span><p><b>Could not refresh.</b> ${esc(QB.err)} Showing the last reading.</p></div>`;
-  if(accts.every(a=>a.stale))h+=`<div class="qb-note"><span class="qb-dot"></span><p><b>Every reading is older than 6 hours.</b> Cells show Unknown. The dispatcher treats unknown as closed and never shows a stale number as fine.</p></div>`;
+  if(QB.err&&!isDisp)h+=`<div class="qb-note" role="alert"><span class="qb-dot low"></span><p><b>Could not refresh.</b> ${esc(QB.err)} Showing the last reading.</p></div>`;
+  if(!isDisp&&accts.every(a=>a.stale))h+=`<div class="qb-note"><span class="qb-dot"></span><p><b>Every reading is older than 6 hours.</b> Cells show Unknown. The dispatcher treats unknown as closed and never shows a stale number as fine.</p></div>`;
   const ag=accts.filter(a=>a.driver==="antigravity");
   let worst=null;
   ["gemini","claude-gpt"].forEach(f=>{
     const have=ag.filter(a=>a.families[f]),outs=have.filter(a=>a.families[f].status==="out");
     if(have.length&&outs.length*2>have.length&&(!worst||outs.length/have.length>worst.n/worst.of))worst={f,n:outs.length,of:have.length,open:have.filter(a=>a.families[f].status==="ok").map(a=>a.name)};
   });
-  if(worst){
+  if(worst&&!isDisp){
     const other=worst.f==="gemini"?"claude-gpt":"gemini",oh=ag.filter(a=>a.families[other]&&a.families[other].status==="ok").length;
     h+=`<div class="qb-note"><span class="qb-dot low"></span><p><b>${esc(QB_FAM[worst.f])} quota is out on ${worst.n} of ${worst.of} Antigravity accounts.</b> Still open: ${esc(worst.open.join(", ")||"none")}. ${esc(QB_FAM[other])} is open on ${oh} of them${oh?`, so route there first`:""}.</p></div>`;
   }
@@ -5644,7 +5661,7 @@ function qbPost(body){
   return pmPostTo("api/quota",body).then(()=>true,e=>{QB.saveErr=e.body?e.message:"Could not reach the server.";render();return false;});
 }
 document.addEventListener("click",e=>{
-  if(route.view!=="quota")return;
+  if(!shows("quota"))return;
   const t=e.target.closest("[data-qb-edit],[data-qb-f],#qbRefresh,[data-qb-cancel],[data-qb-clear]");
   if(!t)return;
   if(t.dataset.qbEdit!==undefined){const k=t.dataset.qbEdit;if(QB.editing===k)qbEdit(null,qbSel(k));else qbEdit(k,"#qb-st");return;}
@@ -5655,7 +5672,7 @@ document.addEventListener("click",e=>{
     qbPost({action:"clear",account,family}).then(ok=>{if(ok){QB.editing=null;QB.pending=qbSel(k);loadQuotaFromServer();}});}
 });
 document.addEventListener("change",e=>{
-  if(route.view!=="quota")return;
+  if(!shows("quota"))return;
   if(e.target.id==="qbNeedClaude"||e.target.id==="qbPriv"){
     if(e.target.id==="qbNeedClaude")QB.needClaude=e.target.checked;else QB.priv=e.target.checked;
     QB.pending="#"+e.target.id;loadQuotaFromServer();
@@ -5663,7 +5680,7 @@ document.addEventListener("change",e=>{
 });
 document.addEventListener("toggle",e=>{if(e.target.id==="qbAcc")QB.accOpen=e.target.open;},true);
 document.addEventListener("keydown",e=>{
-  if(route.view==="quota"&&e.key==="Escape"&&QB.editing){e.preventDefault();const k=QB.editing;qbEdit(null,qbSel(k));}
+  if(shows("quota")&&e.key==="Escape"&&QB.editing){e.preventDefault();const k=QB.editing;qbEdit(null,qbSel(k));}
 });
 document.addEventListener("keydown",e=>{
   const row=e.target.matches?.("[data-ap-row]")&&e.target;
@@ -5689,6 +5706,8 @@ const protoLatest=p=>p.versions&&p.versions[0]?p.versions[0]:{};
 let toastTimer=null;
 function toast(msg, html=false, err=false){
   const el=$("#toast");if(!el)return;
+  const host=document.querySelector("#askPanel:modal")||(teamRole()&&document.querySelector("#flowSide[open]"))||document.body;
+  if(host&&el.parentElement&&el.parentElement!==host)host.appendChild(el);
   el.className = "toast" + (err === "warn" ? " toast-warn" : err ? " toast-err" : "");
   if(html === true) {
     el.innerHTML = msg;
@@ -6792,7 +6811,7 @@ const svOpen=new Set();
 let svLoaded=false, svLoading=false, svBusy=false, svSeq=0;
 const svBar=(pct,warn,crit,lbl="")=>{pct=Number(pct);const c=pct>=crit?"var(--red)":pct>=warn?"var(--orange)":"var(--green)";return `${cellBar(pct,"",Tf(`${lbl||"Usage"}: ${pct}% (warn >=${warn}%, crit >=${crit}%).`),`min-width:90px;flex:0 0 120px;--bar-on:${c}`)}<span style="color:${c}" class="mono" ${Tf(`Current usage vs thresholds (${warn}% warn / ${crit}% crit).`)}>${pct}%</span>`};
 const svWhen=t=>typeof t==="string"&&t?(t.slice(0,10)===new Date().toISOString().slice(0,10)?hm(t):t.slice(5,10)+" "+hm(t))+" UTC":"-";
-const svOnView=()=>(route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs";
+const svOnView=()=>(route.view==="automation"&&autoTab==="supervisor")||shows("jobs");
 const svRender=()=>{if(svOnView())render();};
 const svSkeleton=()=>`<div role="status" aria-label="Loading supervisor">${skelBox()}</div>`;
 const svSilencedCount=sv=>{const sn=sv&&sv.snapshot;if(!sn)return 0;const s=new Set();for(const j of sn.jobs||[])if(j.silenced)s.add(String(j.name||"").replace(/\.log$/,""));for(const r of sn.runs||[])if(r.silenced)s.add(String(r.name||""));return s.size;};
@@ -6883,8 +6902,9 @@ function viewSupervisorTab(){
 let ctrlLoaded=false, ctrlLoading=false, ctrlBusy=false, ctrlSeq=0, ctrlErr=null;
 let ctrlFilter="all", ctrlOpenSteerId=null, ctrlSteerDrafts={}, ctrlExpandedOut=new Set();
 let ctrlRelaunchId=null, ctrlRelaunchAcctId=null, ctrlRelaunchTrigger=null, ctrlRelaunchErr="";
-const ctrlOnView=()=>route.view==="control";
-const ctrlRender=()=>{if(ctrlOnView())render();};
+const ctrlOnView=()=>shows("control");
+// with a session message box open below, keep its focus; quiet() is not ready on the first paint, so not always
+const ctrlRender=()=>{if(ctrlOnView())(document.querySelector("[data-agent-input]")?renderPreservingDraft:render)();};
 const ctrlSkeleton=()=>`<div class="skel-box" role="status" aria-label="Loading agent control"><div class="skel-bar" style="height:18px;width:45%"></div><div class="skel-bar" style="height:64px;margin-top:14px"></div></div>`;
 
 function ctrlStateMeta(s,a){
@@ -8551,7 +8571,7 @@ function getRcTextWithFallback(textObj, lang, firstLang){
 function loadCommsFromServer(onDone){
   commsLoading = !DATA.comms;
   commsError = null;
-  if(route.view === "automation" && autoTab === "release-comms") render();
+  if(commsShown()) render();
   fetch("api/comms" + Q)
     .then(r => {
       if(!r.ok){
@@ -8565,13 +8585,13 @@ function loadCommsFromServer(onDone){
       commsLoading = false;
       commsError = null;
       DATA.comms = data;
-      if(route.view === "automation" && autoTab === "release-comms") render();
+      if(commsShown()) render();
       if(onDone) onDone();
     })
     .catch(err => {
       commsLoading = false;
       commsError = err.message || "Failed to load release comms";
-      if(route.view === "automation" && autoTab === "release-comms") render();
+      if(commsShown()) render();
     });
 }
 
@@ -8721,6 +8741,74 @@ function renderRcJobTopBar(activeJob, allJobs){
   </div>`;
 }
 
+function rcProductTabs(keys){
+  return `<div class="rc-product-selector" id="rcProductSelector">
+    ${keys.map(pk => {
+      const pm = rcMeta(pk);
+      return `<button type="button" class="rc-product-tab ${rcProduct === pk ? 'active' : ''}" data-rc-product="${esc(pk)}">
+        <span class="rc-p-dot" style="background:${pm.color}"></span> ${esc(pm.name)}
+      </button>`;
+    }).join("")}
+  </div>`;
+}
+function rcRulesHtml(pRules){
+    const internalList = (pRules.internal_list || []).join(", ") || "chore, ci, build, docs, test, refactor, admin, agent, bots";
+    const bigDef = pRules.big_definition || "A PR linked to a roadmap FEAT row, or labelled 'big'. Everything else is small.";
+    const fridayTiming = pRules.friday_timing || "Friday 10:00 Tunis";
+    const langOrder = (pRules.language_order || []).join(" → ") || "FR → EN";
+
+  return `<section class="rc-screen" id="rc-screen-rules">
+      <div class="rc-card">
+        <div class="rc-card-header">
+          <div class="rc-card-title">Communications Engine — Operating Rules &amp; Guardrails</div>
+          <span class="rc-sub-tag rc-mono">Truth Policy v2</span>
+        </div>
+        <div class="rc-rules-grid">
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#02b8cc">●</span> 1. Production-Only Verification</div>
+            <div class="rc-rule-item"><strong>Rule:</strong> Only PRs in production count. Merged to <code>develop</code> is not shipped.</div>
+            <div class="rc-rule-item"><strong>Application:</strong> If a release has not completed deployment to production, creator comms are held.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#eb5757">●</span> 2. Strict Internal PR Exclusion</div>
+            <div class="rc-rule-item"><strong>Rule:</strong> Internal PRs never reach users.</div>
+            <div class="rc-rule-item"><strong>Internal criteria:</strong> ${esc(internalList)}.</div>
+            <div class="rc-rule-item"><strong>Placement:</strong> Appear exclusively in the changelog's "Internal" group.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#6366f1">●</span> 3. PR-Backed Truth</div>
+            <div class="rc-rule-item"><strong>Rule:</strong> Every user-facing sentence must be backed by the PR body.</div>
+            <div class="rc-rule-item"><strong>Attribution:</strong> Drafts explicitly cite PR numbers. Zero invented claims, no emojis.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#f2994a">●</span> 4. Scheduled Announcements</div>
+            <div class="rc-rule-item"><strong>Rule:</strong> Changes deferred to a future date are announced on or after that date.</div>
+            <div class="rc-rule-item"><strong>Application:</strong> Deferred PRs are held and automatically join the first digest on or after their date.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#27a644">●</span> 5. Big Feature Approval</div>
+            <div class="rc-rule-item"><strong>Definition:</strong> ${esc(bigDef)}</div>
+            <div class="rc-rule-item"><strong>Guardrail:</strong> Big features pause in the owner's inbox. Small updates auto-send on Friday.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#02b8cc">●</span> 6. Friday Tunis Schedule</div>
+            <div class="rc-rule-item"><strong>Schedule:</strong> ${esc(fridayTiming)}.</div>
+            <div class="rc-rule-item"><strong>Recap:</strong> Big features that already had their own email appear as a one-line recap.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#f2994a">●</span> 7. Video Fallback</div>
+            <div class="rc-rule-item"><strong>Rule:</strong> If brag video render fails, the send waits up to 2 hours and alerts.</div>
+            <div class="rc-rule-item"><strong>Fallback:</strong> After 2 hours, the email goes out with a static card instead of video.</div>
+          </div>
+          <div class="rc-rule-box">
+            <div class="rc-rule-box-title"><span style="color:#6366f1">●</span> 8. Language Order</div>
+            <div class="rc-rule-item"><strong>Languages:</strong> ${esc(langOrder)}.</div>
+            <div class="rc-rule-item"><strong>Policy:</strong> Primary language text is required; secondary text falls back cleanly.</div>
+          </div>
+        </div>
+      </div>
+    </section>`;
+}
 function viewReleaseComms(prod){
   if(commsLoading){
     return `<div class="rc-card rc-skeleton-shimmer">${cellLoader("","Loading release comms")}</div>`;
@@ -8798,14 +8886,7 @@ function viewReleaseComms(prod){
   const pendingCount = waitingJobs.length;
 
   // Header: Product Selector
-  const prodSelectorHtml = `<div class="rc-product-selector" id="rcProductSelector">
-    ${prodKeys.map(pk => {
-      const pm = rcMeta(pk);
-      return `<button type="button" class="rc-product-tab ${rcProduct === pk ? 'active' : ''}" data-rc-product="${esc(pk)}">
-        <span class="rc-p-dot" style="background:${pm.color}"></span> ${esc(pm.name)}
-      </button>`;
-    }).join("")}
-  </div>`;
+  const prodSelectorHtml = rcProductTabs(prodKeys);
 
   // Secondary Nav: Screen Tabs
   const screenTabsHtml = `<nav class="rc-screen-tabs" id="rcScreenTabs">
@@ -9358,63 +9439,6 @@ function viewReleaseComms(prod){
         ${approvalHtml}
       </div>
     </section>`;
-  } else if(rcScreen === "rules"){
-    const internalList = (pRules.internal_list || []).join(", ") || "chore, ci, build, docs, test, refactor, admin, agent, bots";
-    const bigDef = pRules.big_definition || "A PR linked to a roadmap FEAT row, or labelled 'big'. Everything else is small.";
-    const fridayTiming = pRules.friday_timing || "Friday 10:00 Tunis";
-    const langOrder = (pRules.language_order || []).join(" → ") || "FR → EN";
-
-    screenContent = `<section class="rc-screen" id="rc-screen-rules">
-      <div class="rc-card">
-        <div class="rc-card-header">
-          <div class="rc-card-title">Communications Engine — Operating Rules &amp; Guardrails</div>
-          <span class="rc-sub-tag rc-mono">Truth Policy v2</span>
-        </div>
-        <div class="rc-rules-grid">
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#02b8cc">●</span> 1. Production-Only Verification</div>
-            <div class="rc-rule-item"><strong>Rule:</strong> Only PRs in production count. Merged to <code>develop</code> is not shipped.</div>
-            <div class="rc-rule-item"><strong>Application:</strong> If a release has not completed deployment to production, creator comms are held.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#eb5757">●</span> 2. Strict Internal PR Exclusion</div>
-            <div class="rc-rule-item"><strong>Rule:</strong> Internal PRs never reach users.</div>
-            <div class="rc-rule-item"><strong>Internal criteria:</strong> ${esc(internalList)}.</div>
-            <div class="rc-rule-item"><strong>Placement:</strong> Appear exclusively in the changelog's "Internal" group.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#6366f1">●</span> 3. PR-Backed Truth</div>
-            <div class="rc-rule-item"><strong>Rule:</strong> Every user-facing sentence must be backed by the PR body.</div>
-            <div class="rc-rule-item"><strong>Attribution:</strong> Drafts explicitly cite PR numbers. Zero invented claims, no emojis.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#f2994a">●</span> 4. Scheduled Announcements</div>
-            <div class="rc-rule-item"><strong>Rule:</strong> Changes deferred to a future date are announced on or after that date.</div>
-            <div class="rc-rule-item"><strong>Application:</strong> Deferred PRs are held and automatically join the first digest on or after their date.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#27a644">●</span> 5. Big Feature Approval</div>
-            <div class="rc-rule-item"><strong>Definition:</strong> ${esc(bigDef)}</div>
-            <div class="rc-rule-item"><strong>Guardrail:</strong> Big features pause in the owner's inbox. Small updates auto-send on Friday.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#02b8cc">●</span> 6. Friday Tunis Schedule</div>
-            <div class="rc-rule-item"><strong>Schedule:</strong> ${esc(fridayTiming)}.</div>
-            <div class="rc-rule-item"><strong>Recap:</strong> Big features that already had their own email appear as a one-line recap.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#f2994a">●</span> 7. Video Fallback</div>
-            <div class="rc-rule-item"><strong>Rule:</strong> If brag video render fails, the send waits up to 2 hours and alerts.</div>
-            <div class="rc-rule-item"><strong>Fallback:</strong> After 2 hours, the email goes out with a static card instead of video.</div>
-          </div>
-          <div class="rc-rule-box">
-            <div class="rc-rule-box-title"><span style="color:#6366f1">●</span> 8. Language Order</div>
-            <div class="rc-rule-item"><strong>Languages:</strong> ${esc(langOrder)}.</div>
-            <div class="rc-rule-item"><strong>Policy:</strong> Primary language text is required; secondary text falls back cleanly.</div>
-          </div>
-        </div>
-      </div>
-    </section>`;
   }
 
   return `${prodSelectorHtml}
@@ -9510,11 +9534,28 @@ function loadBoardFromServer(){
     .then(({ok,b})=>{
       if(!ok||!b||!Array.isArray(b.cards))return;  // fall back to DATA.board
       DATA.board={...(DATA.board||{}),cards:b.cards,fetchedAt:b.fetchedAt,error:b.error,repoErrors:b.repoErrors,auto_promote:b.auto_promote,max_per_day:b.max_per_day};
-      if(route.view==="automation"&&autoTab==="board")render();
+      if(boardShown())render();
     })
     .catch(()=>{});
 }
 
+function boardRulesStrip(b,rulesOpen){
+  return `<div class="box" style="margin:10px 0 14px;padding:10px 12px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <input type="checkbox" class="toggle" ${b.auto_promote?"checked":""} aria-label="Auto-promote" data-bautopromote>
+      <span style="font-size:13px;color:var(--paper);font-weight:510">Auto-promote</span>
+      <span class="fog" style="font-size:12px">${b.auto_promote?"On: every intake bug is triaged and promoted, money and support included. You get only outliers.":"Off: every intake issue waits for you."}</span>
+      <button class="linkbtn" type="button" style="margin-left:auto" aria-expanded="${rulesOpen}" data-brules ${T("Expand or collapse auto-promotion rules.")}>Rules</button>
+    </div>
+    <ul id="boardRules" ${rulesOpen?"":"hidden"} class="fog" style="font-size:12px;line-height:1.6;margin:8px 0 0 18px;padding:0">
+      <li>All sources: Sentry, SigNoz, PlanetScale slow queries, bug reports, support tickets.</li>
+      <li>Promoted when triage finds the cause (stack trace, repro, or code it can point to).</li>
+      <li>Payments, payouts, wallet, billing, auth, schema, infra: promoted too, with a money-path review on the PR.</li>
+      <li>Asks you only when: no cause found, a product decision is needed, it would delete user data or rotate secrets, or it needs CI, Docker, env or lock-file changes.</li>
+      <li>Up to ${esc(String(b.max_per_day??3))} per day (the lane's build capacity); the rest wait in order. You still merge every PR.</li>
+    </ul>
+  </div>`;
+}
 function viewBoard(prod){
   const b=DATA.board||{cards:[],fetchedAt:null,error:null,auto_promote:true};
   // the top product pill sets the default once; the board's own filter then wins until the pill changes
@@ -9539,22 +9580,7 @@ function viewBoard(prod){
     <button class="btn" type="button" aria-pressed="${f.stuck}" data-bstuck ${f.stuck?'style="background:var(--paper);color:var(--void);font-weight:510"':''} ${T("Filter to cards stalled in a stage.")}>Only stuck</button>
     ${measuredLbl("GitHub issues with factory labels")}
   </div>`;
-  const rulesOpen=Boolean(route&&route.group==="ship"&&route.tab==="intake"&&route.sec==="rules");
-  const strip=`<div class="box" style="margin:10px 0 14px;padding:10px 12px">
-    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-      <input type="checkbox" class="toggle" ${b.auto_promote?"checked":""} aria-label="Auto-promote" data-bautopromote>
-      <span style="font-size:13px;color:var(--paper);font-weight:510">Auto-promote</span>
-      <span class="fog" style="font-size:12px">${b.auto_promote?"On: every intake bug is triaged and promoted, money and support included. You get only outliers.":"Off: every intake issue waits for you."}</span>
-      <button class="linkbtn" type="button" style="margin-left:auto" aria-expanded="${rulesOpen}" data-brules ${T("Expand or collapse auto-promotion rules.")}>Rules</button>
-    </div>
-    <ul id="boardRules" ${rulesOpen?"":"hidden"} class="fog" style="font-size:12px;line-height:1.6;margin:8px 0 0 18px;padding:0">
-      <li>All sources: Sentry, SigNoz, PlanetScale slow queries, bug reports, support tickets.</li>
-      <li>Promoted when triage finds the cause (stack trace, repro, or code it can point to).</li>
-      <li>Payments, payouts, wallet, billing, auth, schema, infra: promoted too, with a money-path review on the PR.</li>
-      <li>Asks you only when: no cause found, a product decision is needed, it would delete user data or rotate secrets, or it needs CI, Docker, env or lock-file changes.</li>
-      <li>Up to ${esc(String(b.max_per_day??3))} per day (the lane's build capacity); the rest wait in order. You still merge every PR.</li>
-    </ul>
-  </div>`;
+  const strip=boardRulesStrip(b,false);
   const colsHTML=b.cards.length?`<div class="board-wrap"><div class="board-grid">${BOARD_COLS.map(([id,name])=>{
     const cards=filtered.filter(c=>c.col===id);
     return `<div class="panel">
@@ -10188,7 +10214,6 @@ function loadPmFromServer(){
   const paint=()=>{if(!shown())return;if(route.view==="pm"||route.view==="automation")render();else renderPreservingDraft()};
   if(shown())render();
   const n=++pmSeq;
-  if(route.view==="pm")pmTalkLoad();
   pmFetch("api/pm").then(b=>{if(n!==pmSeq)return;DATA.pm=b;pmLoading=false;paint()})
     .catch(e=>{pmLoading=false;pmError=e.message;paint()});
 }
@@ -10583,7 +10608,7 @@ function pmAgentNow(kind,target,why){
 function pmDidUndo(kind,target){
   const key="did:"+kind+":"+target;if(pmBusy.has(key))return;
   pmBusy.add(key);render();
-  pmPost({action:"undo",kind,target}).then(r=>{pmPatchLocal({action:"undo",kind,target},r);if(route.view==="levels")loadLevelsFromServer();toast(kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):kind==="nudge"?(r.dropped?"Undone: the nudge was dropped before it left":"The nudge had already left the queue. No new one for 14 days"):kind==="redate"?(r.restored?"Undone: the old date is back":"The date was changed since: it stays"):kind==="close"?"Undone: the project is open again":kind==="built"?"Undone: the prototype is back to validated":"Undone: the dispatcher is asked to stop the agent")})
+  pmPost({action:"undo",kind,target}).then(r=>{pmPatchLocal({action:"undo",kind,target},r);if(shows("levels"))loadLevelsFromServer();toast(kind==="keep"?(r.removed?"Undone: the verdict was removed":"Undone. Your own verdict stays"):kind==="nudge"?(r.dropped?"Undone: the nudge was dropped before it left":"The nudge had already left the queue. No new one for 14 days"):kind==="redate"?(r.restored?"Undone: the old date is back":"The date was changed since: it stays"):kind==="close"?"Undone: the project is open again":kind==="built"?"Undone: the prototype is back to validated":"Undone: the dispatcher is asked to stop the agent")})
     .catch(pmFail).finally(()=>{pmBusy.delete(key);render()});
 }
 function pmRule(body,key,msg){
@@ -10592,6 +10617,7 @@ function pmRule(body,key,msg){
   pmPost({action:"auto",...body}).then(r=>{pmPatchLocal({action:"auto",...body},r);toast(msg)}).catch(e=>toast(e.message,false,true)).finally(()=>{pmBusy.delete("rule:"+key);render()});
 }
 /* the talk box: messages go to the PM agent's own thread (config pm.thread). The relay keeps what was sent and how it was delivered. */
+let pmTalkErr=null,pmTalkFocus=false;
 let pmTalk={set:null,live:null,thread:null,items:[],sending:false,restarted:false},pmTalkDraft="",pmTalkTimer=null,pmTalkSeq=0,pmTalkScroll=null,pmTalkBig=false,pmTalkJump=0,pmTalkPending=null,pmTalkFail=null,pmTalkConfirm=null;
 const pmTalkActDone={},pmTalkActSnap={},pmTalkActDoneTargets={};
 const PM_TALK_POLL=20e3,PM_TALK_GIVE_UP=600e3,PM_TALK_RETRY_MAX=24*36e5;  // refetch every 20 s while waiting, for at most 10 min; no Retry on a message older than 24 h
@@ -10751,8 +10777,8 @@ function pmTalkActionRun(msgKey,idx){
   const acts=pmTalkActSnap[msgKey]||pmTalkActs(m,DATA.pm||{}),act=acts[idx];if(!act)return;
   const key=`talkact:${msgKey}:${idx}`;
   if(pmTalkActDone[key]||pmBusy.has(key))return;
-  if(act.type==="open-inbox"){pmTalkBig=false;pendingOpenLever=act.id;location.hash=hrefOf("all","inbox","waiting");return}
-  if(act.type==="open-roadmap"){pmTalkBig=false;location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
+  if(act.type==="open-inbox"){askClose();pendingOpenLever=act.id;location.hash=hrefOf("all","inbox","waiting");return}
+  if(act.type==="open-roadmap"){askClose();location.hash=hrefOf(act.product||"all","projects","board","drafts");return}
   pmTalkActSnap[msgKey]=acts;
   if(pmTalkConfirm&&pmTalkConfirm.key===key){pmTalkConfirm=null;pmTalkRender();return}
   if(act.type==="undo"){
@@ -10830,41 +10856,25 @@ function pmTalkConfirmPanel(mk){
     c.loading?`<div class="e">Loading the message…</div>`:prevText?`<pre>${esc(prevText)}</pre><div class="e">${esc(note)}</div>`:""
   }<div class="pm-acts">${prevText||(!c.loading&&!c.error)?`<button class="btn primary" type="button" data-pm-talk-confirm ${busy||c.loading?"disabled":""}>Send</button>`:""}<button class="btn" type="button" data-pm-talk-cancel ${busy?"disabled":""}>Cancel</button></div></div>`;
 }
-let pmTalkModalOn=false;
-function pmTalkSyncModal(){
-  const on=pmTalkBig&&route.view==="pm"&&pmTab==="brief"&&!!document.querySelector("[data-pm-talk]");
-  if(!on&&pmTalkBig)pmTalkBig=false;
-  if(on===pmTalkModalOn&&!on)return;  // nothing to undo: leave the DOM alone
-  pmTalkModalOn=on;
-  for(const s of ["#side",".topbar","#bottombar"]){
-    const el=$(s);if(el){if(on)el.setAttribute("inert","");else el.removeAttribute("inert")}
-  }
-  const main=$("#main");
-  if(main)for(const el of main.children){
-    if(el.matches("[data-pm-talk],#pmTalkVeil")){el.removeAttribute("inert");continue}
-    if(on)el.setAttribute("inert","");else el.removeAttribute("inert");
-  }
-}
+function pmTalkShown(){return askDlg.open&&askUI.ctx?.kind==="pm"}
 function pmTalkToggleBig(open){
   pmTalkBig=!!open;
   if(typeof hideTip==="function")hideTip();
+  askDlg.classList.toggle("big",pmTalkBig);askShow();  // full screen is modal: the dialog keeps the focus inside
   pmTalkRender();
   if(pmTalkBig)($("#pm-askq")||document.querySelector("[data-pm-talk] [data-pm-big]"))?.focus();
   else document.querySelector("[data-pm-talk] [data-pm-big]")?.focus();
 }
-// only the talk box is redrawn: a poll or a send never rebuilds the page under a draft or a focus elsewhere
+// only the panel is redrawn: a poll or a send never rebuilds the page under a draft or a focus elsewhere
 function pmTalkRender(){
-  const box=document.querySelector("[data-pm-talk]");
-  if(!box||route.view!=="pm")return render();
+  if(!pmTalkShown())return;
   const el=document.activeElement,pos=el&&el.id==="pm-askq"?[el.selectionStart,el.selectionEnd]:null;
   pmTalkKeep();
-  const h=pmTalkBox(DATA.pm||{});
-  if(h)box.outerHTML=h;else box.remove();
-  const veil=$("#pmTalkVeil");if(veil)veil.classList.toggle("on",pmTalkBig&&route.view==="pm"&&pmTab==="brief");
-  pmTalkSyncModal();
-  pmTalkScrolled();
+  $("#askPm").innerHTML=pmTalkBox(DATA.pm||{})||`<div class="ask-empty">${pmTalkErr?esc(pmTalkErr):"Loading…"}</div>`;
   const ta=$("#pm-askq");if(ta)pmTalkGrow(ta);
-  if(pos&&ta){ta.focus();ta.setSelectionRange(pos[0],pos[1])}
+  pmTalkScrolled();  // last: a grown box shrinks the list
+  if(ta&&pos){ta.focus();ta.setSelectionRange(pos[0],pos[1])}
+  else if(ta&&pmTalkFocus){pmTalkFocus=false;ta.focus()}
 }
 function pmTalkLoad(){
   clearTimeout(pmTalkTimer);const n=++pmTalkSeq;  // a slow answer must not overwrite a newer one
@@ -10872,11 +10882,11 @@ function pmTalkLoad(){
     if(n!==pmTalkSeq)return;
     const had=pmTalk.set!==null,prev=new Set((pmTalk.items||[]).map(pmTalkKey));
     const added=had?(b.items||[]).filter(x=>!prev.has(pmTalkKey(x))&&x.kind==="pm-reply").length:0;
-    pmTalkPending=null;
+    pmTalkPending=null;pmTalkErr=null;
     pmTalk={...pmTalk,...b,restarted:pmTalk.restarted&&b.live===false};
     if(added>0){const m=document.querySelector(".pm-msgs");if(m&&m.scrollHeight-m.clientHeight-m.scrollTop>=8)pmTalkJump+=added;else pmTalkJump=0;}
-    if(route.view==="pm")pmTalkRender();
-  }).catch(()=>{}).finally(()=>{if(n!==pmTalkSeq)return;clearTimeout(pmTalkTimer);if(route.view!=="pm")return;if(pmTalkWait())pmTalkTimer=setTimeout(pmTalkLoad,PM_TALK_POLL);else if(pmTalkWaiting())pmTalkRender()});  // past 10 min: one last draw shows the late state
+    pmTalkRender();
+  }).catch(e=>{if(n===pmTalkSeq){pmTalkErr=e.message;pmTalkRender()}}).finally(()=>{if(n!==pmTalkSeq)return;clearTimeout(pmTalkTimer);if(!pmTalkShown())return;if(pmTalkWait())pmTalkTimer=setTimeout(pmTalkLoad,PM_TALK_POLL);else if(pmTalkWaiting())pmTalkRender()});  // past 10 min: one last draw shows the late state
 }
 function pmTalkSend(text){
   text=(text||"").trim();if(!text||pmTalk.sending)return;
@@ -10906,8 +10916,8 @@ function pmTalkCopy(key,btn){
 }
 function pmTalkRestart(){
   if(pmBusy.has("restart"))return;
-  pmBusy.add("restart");render();
-  pmPost({action:"restart-agent"}).then(()=>{pmTalk.restarted=true;pmTalk.restartedAt=Date.now();toast("Asked the dispatcher to relaunch the PM agent");pmTalkLoad()}).catch(pmFail).finally(()=>{pmBusy.delete("restart");render()});
+  pmBusy.add("restart");pmTalkRender();
+  pmPost({action:"restart-agent"}).then(()=>{pmTalk.restarted=true;pmTalk.restartedAt=Date.now();toast("Asked the dispatcher to relaunch the PM agent");pmTalkLoad()}).catch(pmFail).finally(()=>{pmBusy.delete("restart");pmTalkRender()});
 }
 function pmTalkRunRow(m,ctx){
   const txt=String(m.text||""),mm=txt.match(/^Morning run done:\s*(.+?)(?:\.\s*Report what you did\.?(\s+Chore:.*)?)?$/i),parts=Array.isArray(m.parts)?m.parts.filter(x=>x&&typeof x.text==="string"):[];
@@ -10937,8 +10947,7 @@ function pmTalkBox(d){
   const tUrl=t3ThreadUrl(t.thread);
   const rightBtns=!t.set?"":`${off?`<button class="pm-ib warn" type="button" data-pm-restart ${pmBusy.has("restart")||restarting?"disabled":""}>Restart</button>`:""}${tUrl?`<a class="pm-ib pm-thread-link" href="${esc(tUrl)}" target="_blank" rel="noopener noreferrer" title="Open the agent's T3 thread">Thread ↗</a>`:""}<button class="pm-ib" type="button" data-pm-big title="${pmTalkBig?"Exit full screen":"Expand"}" aria-label="${pmTalkBig?"Exit full screen":"Expand"}" aria-pressed="${pmTalkBig}">${pmTalkBig?"✕":"⤢"}</button>`;
   const head=`<div class="hd"><div class="pm-av">PM<i class="${!t.set||off?"off":""}"></i></div><div style="flex:1;min-width:0"><div class="nm">Product manager agent</div><div class="st" ${Tf("PM agent status, typical reply time, and daily autonomous agent launches used.")}>${esc(stText)}</div></div>${rightBtns}</div>`;
-  const dlgAttr=pmTalkBig?' role="dialog" aria-modal="true" aria-label="Product manager agent"':"";
-  if(!t.set)return `<div class="pm-talk no-thread${pmTalkBig?" big":""}" data-pm-talk${dlgAttr}>${head}<div class="pm-lead" style="margin:0">No PM agent yet: run <span class="mono">factory pm thread &lt;id&gt;</span></div></div>`;
+  if(!t.set)return `<div class="pm-talk no-thread" data-pm-talk>${head}<div class="pm-lead" style="margin:0">No PM agent yet: run <span class="mono">factory pm thread &lt;id&gt;</span></div></div>`;
   const items=pmTalkItems(),last=pmTalkLast(),ctx=pmTalkContext();
   let day="",prev=null,msgsHtml="";
   for(const m of items){
@@ -10986,7 +10995,7 @@ function pmTalkBox(d){
       <div class="pm-chips2">${qs.map(q=>`<button class="pm-chip" type="button" data-pm-talk-q="${esc(q)}" ${t.sending?"disabled":""}>${esc(q)}</button>`).join("")}</div>
       <form class="pm-askf" data-pm-askf><textarea id="pm-askq" rows="1" maxlength="2000" placeholder="Ask about a product, or nudge: unstick ${esc(exProj)}">${esc(pmTalkDraft)}</textarea><button class="pm-send" ${t.sending||!pmTalkDraft.trim()?"disabled":""}>Send</button></form>
       <div class="pm-hint">Enter sends · Shift+Enter new line · times in your time zone</div>`;
-  return `<div class="pm-talk${pmTalkBig?" big":""}" data-pm-talk${dlgAttr}>${head}<div class="pm-msgs">${msgsHtml}</div>${footer}</div>`;
+  return `<div class="pm-talk" data-pm-talk>${head}<div class="pm-msgs">${msgsHtml}</div>${footer}</div>`;
 }
 const PM_TICKETS_TIP="Support tickets this week mapped to this row. Zero means no ticket, not that nobody worked on it.";
 function pmPrioRow(p,r){
@@ -11137,39 +11146,13 @@ function pmPart(tab,view,top=()=>""){
   return top(d)+tabs+se+be+view(d);
 }
 function viewPm(){
-  if(pmTab==="rules"){
-    const lvHref=hrefOf(route.product,"settings","policies","levels");
-    return `<div class="box" style="margin-top:16px"><h2>What the PM may do alone</h2>
-      <p class="fog" style="font-size:13px;margin:6px 0 0">It is set in one place, Settings &gt; Policies &gt; Action levels: a level per action, product and project overrides, the locked actions and the PM caps.</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-        <a class="btn primary sm" href="${lvHref}">Open Action levels</a>
-        <a class="btn sm" href="${hrefOf(route.product,"agents","pm","run")}">Back to PM</a>
-      </div></div>`;
-  }
   if(pmTab==="after")return pmPart("after",d=>`<h2>Releases</h2>`+viewPmAfter(d)+launchLoops());
   if(pmTab==="rm")return pmPart("rm",viewPmRm);
-  return pmPart("brief",viewPmToday,d=>pmTalkBox(d)+`<div id="pmTalkVeil" class="pm-veil${pmTalkBig?" on":""}" data-pm-big-close></div>`);
+  return pmPart("brief",viewPmToday);
 }
 document.addEventListener("input",e=>{const t=e.target.closest("[data-pm-draft]");if(t)pmDraft[t.dataset.pmDraft]=t.value});
 document.addEventListener("input",e=>{if(e.target.id==="pm-askq"){pmTalkDraft=e.target.value;pmTalkGrow(e.target);const b=e.target.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=pmTalk.sending||!pmTalkDraft.trim()}});
-document.addEventListener("keydown",e=>{
-  if(e.target&&e.target.id==="pm-askq"&&e.key==="Enter"&&!e.shiftKey&&!e.isComposing){e.preventDefault();pmTalkSend(pmTalkDraft);return}
-  if(e.key==="Escape"&&pmTalkBig&&!tipTargetEl){e.preventDefault();pmTalkToggleBig(false);return}
-  if(e.key==="Tab"&&pmTalkBig){
-    const box=document.querySelector("[data-pm-talk].big");
-    if(box){
-      const f=[...box.querySelectorAll('a[href],button:not([disabled]),textarea:not([disabled]),input:not([disabled]),select:not([disabled]),[tabindex]:not([tabindex="-1"])')].filter(el=>el.offsetParent!==null);
-      if(f.length){
-        const first=f[0],last=f[f.length-1];
-        if(e.shiftKey?(document.activeElement===first||!box.contains(document.activeElement)):(document.activeElement===last||!box.contains(document.activeElement))){
-          e.preventDefault();(e.shiftKey?last:first).focus();
-        }
-      }else e.preventDefault();
-    }
-  }
-});
 document.addEventListener("scroll",e=>{const m=e.target;if(m&&m.classList&&m.classList.contains("pm-msgs")&&m.scrollHeight-m.clientHeight-m.scrollTop<8&&pmTalkJump>0){pmTalkJump=0;$(".pm-jump")?.classList.remove("on")}},true);
-document.addEventListener("submit",e=>{if(e.target.closest("[data-pm-askf]")){e.preventDefault();pmTalkSend(pmTalkDraft)}});
 document.addEventListener("change",e=>{
   const r=e.target.closest("[data-pm-rule]");
   if(r){const k=r.dataset.pmRule,t=(PM_RULES.find(x=>x[0]===k)||[])[1];pmRule({[r.checked?"on":"off"]:[k]},k,(r.checked?"The PM may now do this alone: ":"The PM now asks you first: ")+t);return}
@@ -11178,7 +11161,7 @@ document.addEventListener("change",e=>{
 document.addEventListener("click",e=>{
   let x;
   if(x=e.target.closest("[data-pm-cell]")){const k=x.dataset.pmCell;pmGridCell=pmGridCell===k?null:k;render();return}
-  if(x=e.target.closest("[data-pm-tab]")){const k=x.dataset.pmTab,r=PM_ROUTE[k];if(r)location.hash=hrefOf(route.product,...r);else{pmTab=k;if(pmTab!=="brief")pmTalkBig=false;render()}return}
+  if(x=e.target.closest("[data-pm-tab]")){const k=x.dataset.pmTab,r=PM_ROUTE[k];if(r)location.hash=hrefOf(route.product,...r);else{pmTab=k;render()}return}
   if(x=e.target.closest("[data-pm-answer]")){const c=x.dataset.c;pmClick("ans:"+x.dataset.pmAnswer,{action:"answer",key:x.dataset.pmAnswer,choice:c},r=>c==="Not now"?"Hidden until tomorrow":r.told?"Sent to the PM":"Noted for today");return}
   if(x=e.target.closest("[data-pm-unanswer]")){pmClick("ans:"+x.dataset.pmUnanswer,{action:"answer",key:x.dataset.pmUnanswer,undo:true},"Answer removed");return}
   if(e.target.closest("[data-pm-redate]")){pmClick("redate",{action:"redate"},r=>`Re-dated ${r.dated.length} late phase${r.dated.length===1?"":"s"}`);return}
@@ -11186,7 +11169,7 @@ document.addEventListener("click",e=>{
   if(x=e.target.closest("[data-pm-now]")){pmAgentNow(x.dataset.pmNow,x.dataset.t,x.dataset.why);return}
   if(x=e.target.closest("[data-pm-did-undo]")){pmDidUndo(x.dataset.pmDidUndo,x.dataset.t);return}
   if(x=e.target.closest("[data-pm-talk-q]")){const q=x.dataset.pmTalkQ;if(/^(Unstick|Start)\b/.test(q)){pmTalkDraft=q;const ta=$("#pm-askq");if(ta){ta.value=q;pmTalkGrow(ta);ta.focus();const b=ta.closest(".pm-askf")?.querySelector(".pm-send");if(b)b.disabled=false;}else pmTalkRender();}else pmTalkSend(q);return}
-  if(e.target.closest("[data-pm-big],[data-pm-big-close]")){pmTalkToggleBig(!pmTalkBig);return}
+  if(e.target.closest("[data-pm-big]")){pmTalkToggleBig(!pmTalkBig);return}
   if(e.target.closest("[data-pm-jump]")){const m=document.querySelector(".pm-msgs");if(m)m.scrollTop=m.scrollHeight;pmTalkJump=0;$(".pm-jump")?.classList.remove("on");return}
   if(x=e.target.closest("[data-pm-talk-copy]")){pmTalkCopy(x.dataset.pmTalkCopy,x);return}
   if(x=e.target.closest("[data-pm-retry]")){pmTalkRetry(x.dataset.pmRetry);return}
@@ -11194,7 +11177,8 @@ document.addEventListener("click",e=>{
   if(x=e.target.closest("[data-pm-talk-act]")){pmTalkActionRun(x.dataset.pmTalkAct,+x.dataset.idx);return}
   if(e.target.closest("[data-pm-talk-confirm]")){pmTalkConfirmRun();return}
   if(e.target.closest("[data-pm-talk-cancel]")){pmTalkConfirm=null;pmTalkRender();return}
-  if(e.target.closest("[data-pm-see-today]")){e.preventDefault();if(pmTalkBig)pmTalkToggleBig(false);document.querySelector(".pm-memo,.pm-h2")?.scrollIntoView({behavior:"smooth"});return}
+  // "see Today": already on the PM drawer, scroll to the memo; elsewhere the link goes there. The panel steps aside
+  if(e.target.closest("[data-pm-see-today]")){if(teamRole()==="pm"){e.preventDefault();askClose();document.querySelector("#flowSideBody .pm-memo,#flowSideBody .pm-h2")?.scrollIntoView({behavior:"smooth"})}else setTimeout(askClose);return}
   if(e.target.closest("[data-pm-restart]")){pmTalkRestart();return}
   if(e.target.closest("[data-pm-rules]")){e.preventDefault();const el=$("#pm-rules");if(el)el.scrollIntoView({behavior:"smooth"});return}
   if(x=e.target.closest("[data-pm-prio]")){const p=x.dataset.p,r=x.dataset.r;
@@ -11244,10 +11228,10 @@ const grBad=d=>{const l=d.runs[d.runs.length-1];return l&&l.errors||[]};
 function grCount(){const d=grD();return d?d.decisions.length+(grBad(d).length?1:0):0}
 function loadGrowthFromServer(){
   grLoading=true;grError=null;
-  if(route.view==="growth")render();
+  if(shows("growth"))render();
   const n=++grSeq;
-  pmFetch("api/growth").then(b=>{if(n!==grSeq)return;DATA.growth=b;grLoading=false;if(route.view==="growth")render()})
-    .catch(e=>{if(n!==grSeq)return;grLoading=false;grError=e.message;if(route.view==="growth")render()});
+  pmFetch("api/growth").then(b=>{if(n!==grSeq)return;DATA.growth=b;grLoading=false;if(shows("growth"))render()})
+    .catch(e=>{if(n!==grSeq)return;grLoading=false;grError=e.message;if(shows("growth"))render()});
 }
 // one write at a time per key; a reply older than the latest read is dropped. The page shows what the server returns.
 function grDo(key,body,msg){
@@ -11394,18 +11378,18 @@ function soPickDefaultTab(items){
 }
 function loadSupportOutputsFromServer(){
   soLoading=true;soError=null;
-  if(route.view==="support-outputs")render();
+  if(shows("support-outputs"))render();
   const n=++soSeq;
   pmFetch("api/support-outputs").then(b=>{
     if(n!==soSeq)return;
     DATA.supportOutputs=b;
     if(!soTabPicked)soTab=soPickDefaultTab(b.items||[]);
     soLoading=false;
-    if(route.view==="support-outputs")render();
+    if(shows("support-outputs"))render();
   }).catch(e=>{
     if(n!==soSeq)return;
     soLoading=false;soError=e.message;
-    if(route.view==="support-outputs")render();
+    if(shows("support-outputs"))render();
   });
 }
 function soDo(id,body,msg){
@@ -11532,7 +11516,7 @@ const GROUPS={
   ["autopilot","Autopilot","agents/autopilot"]]},
  factory:{label:"Factory",icon:"health",tabs:[
   ["metrics","Metrics","usage/metrics","prototype"],
-  ["spend","Spend & quota",[["by-day","By day","usage/tokens/by-day"],["by-agent","By agent","usage/tokens/by-agent"],["by-pr","By PR & issue","usage/tokens/by-pr"],["sources","Token sources","usage/tokens/sources"],["quota","Quota","usage/quota/accounts"],["dispatcher","Dispatcher read","usage/quota/dispatcher"],["spend","Spend","usage/spend"],["cost","Cost per PR","usage/cost"]]],
+  ["spend","Spend & quota",[["spend","Spend","usage/spend"],["quota","Quota","usage/quota/accounts"],["dispatcher","Dispatcher read","usage/quota/dispatcher"],["by-day","By day","usage/tokens/by-day"],["by-agent","By agent","usage/tokens/by-agent"],["by-pr","By PR & issue","usage/tokens/by-pr"],["sources","Token sources","usage/tokens/sources"],["cost","Cost per PR","usage/cost"]]],
   ["health","Health",[["jobs","Jobs","health/jobs"],["uptime","Uptime","health/uptime"],["infra","Infra","health/infra","prototype"],["incidents","Incidents","health/incidents","planned"]]]]},
  settings:{label:"Settings",icon:"sliders",tabs:[
   ["policies","Policies",[["levels","Action levels","settings/policies/levels"],["review","Review routing","settings/policies/review"],["intake","Intake rules","ship/intake/rules"],["comms","Comms rules","ship/comms/rules"],["pm","PM rules","agents/pm/rules"],["growth","Growth steering","agents/growth/steer"]]],
@@ -11541,6 +11525,16 @@ const GROUPS={
   ["skills","Skills","agents/skills"],
   ["coverage","Where did it go?","settings/coverage"]]}
 };
+/* these tabs are one page. Their pills are its sections (or, on Team, its role drawers), so each keeps its address.
+   The value names the screens the page draws: their data loads */
+const ONE_PAGE={"agents/live":["control","agents"],"agents/team":["org"],"factory/spend":["tokens","quota"],
+ "factory/health":["jobs","uptime"],"settings/policies":["levels","routing","board","comms","growth"]};
+const SEC_ALIAS={cost:"by-pr",pm:"levels"};  // two old screens whose section has another name
+const TEAM_SECTIONS=["chart","timeline"];  // every other Team pill is a role drawer
+function teamRole(){const n=route.nav;return n&&n[0]==="agents"&&n[1]==="team"&&!TEAM_SECTIONS.includes(n[2])?n[2]:""}
+function shows(view){return Boolean(route.views&&route.views.has(view))}
+function boardShown(){return shows("board")||route.view==="automation"&&autoTab==="board"}
+function commsShown(){return shows("comms")||route.view==="automation"&&autoTab==="release-comms"}
 const own=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
 const tabDef=(g,t)=>GROUPS[g].tabs.find(x=>x[0]===t);
 const pillsOf=t=>Array.isArray(t[2])?t[2]:[[null,t[1],t[2],t[3]]];
@@ -11588,17 +11582,17 @@ function navSyncState(r){
   const key=r.group+"/"+r.tab;
   if(key==="projects/board")pmTab="rm";
   else if(key==="ship/day")pmTab="after";
-  else if(key==="agents/pm")pmTab=r.sec==="rules"?"rules":"brief";
+  else if(key==="agents/pm")pmTab="brief";
   else if(key==="agents/growth"){grTab=r.sec||"today";grOpen={};}
   else if(key==="agents/support"){soTab=r.sec||"content";soTabPicked=true;soTouched.clear();}
-  else if(key==="agents/roles")ogView=r.sec==="timeline"?"tl":"org";
   else if(key==="ship/changelog")autoTab="changelog";
   else if(key==="ship/intake")autoTab="board";
   else if(key==="ship/release")autoTab="releases";
   else if(key==="ship/comms"){autoTab="release-comms";rcScreen=(!r.sec||r.sec==="timeline")?"home":r.sec;}
   else if(key==="agents/autopilot")autoTab="autopilot";
   else if(key==="agents/supervisor")autoTab="supervisor";
-  if(navView(r)!=="pm"||pmTab!=="brief")pmTalkBig=false;
+  const [g,t,s]=r.nav;
+  pageJump=ONE_PAGE[g+"/"+t]&&s!==pillsOf(tabDef(g,t))[0][0]?{id:SEC_ALIAS[s]||s,until:Date.now()+3000}:null;
   return r;
 }
 /* the renderer of a view; "" = none (marked or new page) */
@@ -11636,9 +11630,10 @@ function parse(){
   const h=location.hash.replace(/^#\/?/,"").split("/").filter(x=>x!=="");
   const home=p=>({redirect:hrefOf(p,"inbox","waiting")});
   const at=(product,view,id)=>{
-    const a=ROUTES[view],[group,tab,sec=null]=view.split("/");
-    const r={product,nav:[a.g,a.t,a.s],group,tab,sec,id,marked:Boolean(a.mark)};
+    const a=ROUTES[view],[group,tab,sec=null]=view.split("/"),page=ONE_PAGE[a.g+"/"+a.t];
+    const r={product,nav:[a.g,a.t,a.s],group,tab,sec,id,marked:Boolean(a.mark)&&!page};  // a one-page tab draws its marked sections itself
     r.view=r.marked?"":navView(r);
+    r.views=new Set(page?[...page,...(a.t==="team"?[r.view]:[])]:[r.view]);
     return r;
   };
   // a project id opens its drawer over the cards; Flow has its own drawers
@@ -11721,7 +11716,7 @@ function lvParent(lv,sc,aid){
 function loadLevelsFromServer(){
   const seq=++lvSeq;lvLoading=true;
   pmFetch("api/levels").then(b=>{if(seq!==lvSeq)return;DATA.levels=b;lvLoadErr=""},e=>{if(seq===lvSeq)lvLoadErr=e.message})
-    .finally(()=>{if(seq!==lvSeq)return;lvLoading=false;if(route.view==="levels")renderPreservingDraft()});
+    .finally(()=>{if(seq!==lvSeq)return;lvLoading=false;if(shows("levels"))renderPreservingDraft()});
 }
 // one write at a time, so an older answer never lands over a newer one; a load still in flight is dropped
 function lvWrite(body,msg){
@@ -11846,7 +11841,7 @@ function viewLevels(){
     ${lvCaps(lv,ro)}<div class="lvl-logs-grid">${lvDid(lv,sc,ro)}${lvDefaults(sc)}</div></div>`;
 }
 document.addEventListener("click",e=>{
-  if(route.view!=="levels")return;
+  if(!shows("levels"))return;
   let x;
   if(x=e.target.closest("[data-lv-set]")){
     const id=x.dataset.lvSet,lvl=x.dataset.lvl,lv=DATA.levels,sc=lvCur(),a=[...lv.actions,...(lv.internal||[])].find(a=>a.id===id);
@@ -12362,7 +12357,7 @@ function loadRoutingFromServer(){
     const rr=DATA.reviewRouting;
     if(n!==rrSeq||!b||!b.table||!rr||!rr.table)return;
     rr.table=b.table;RR.stored=b.overrides||{};rrPlans(b.plans);
-    if(route.view==="routing")render();
+    if(shows("routing"))render();
   }).catch(()=>{});
 }
 function rrToggle(tier,lens){
@@ -12446,7 +12441,7 @@ function rrDrawer(p){
   return `<div class="rr-drawer">${left}${right}</div>`;
 }
 document.addEventListener("click",e=>{
-  if(route.view!=="routing")return;
+  if(!shows("routing"))return;
   const tg=e.target.closest("[data-rr-tog]");if(tg){const [t,l]=tg.dataset.rrTog.split(":");rrToggle(t,l);return}
   const f=e.target.closest("[data-rr-filter]");if(f){RR.filter=f.dataset.rrFilter;render();return}
   const o=e.target.closest("[data-rr-open]");if(o){RR.open=RR.open===o.dataset.rrOpen?null:o.dataset.rrOpen;render();return}
@@ -12460,7 +12455,7 @@ document.addEventListener("click",e=>{
   }
 });
 document.addEventListener("change",e=>{
-  if(route.view!=="routing")return;
+  if(!shows("routing"))return;
   const m=e.target.closest("[data-rr-model]");
   if(m){const [t,l]=m.dataset.rrModel.split(":");rrPost({action:"set",tier:t,models:{[l]:m.value}},`${RR_TIER[t][0]}: ${RR_LENS[l][0]} runs on ${m.value}`);return}
   const r=e.target.closest("[data-rr-rounds]");
@@ -12589,8 +12584,12 @@ const ICON_NAV={inbox:'<path d="M2.5 9.5V12a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 
  sliders:'<path d="M2.5 4.5h11M2.5 11.5h11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="5.5" cy="4.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="10.5" cy="11.5" r="1.7" fill="none" stroke="currentColor" stroke-width="1.3"/>'};
 Object.assign(ICON,ICON_NAV);
 const HOW_TO_READ={
+ "agents/live":"Control, then every session. Control shows the pool against your busy target and daily cap, why a free slot is empty, and Stop, Relaunch, Steer and Autopilot on each thread, then the Fill queue. Sessions lists live and recent runs with 7-day model success rates: click a rate or failure chip to filter.",
+ "agents/team":"Open on Supervisor, Product manager, Growth or Support sweep shows what that role produced, and what it does. Below, every role and who it reports to, then the last 24 hours of actions in UTC. Green is working, amber late, red failing. Click any other role for its jobs, skills and failure rate.",
+ "factory/spend":"Estimated spend and monthly budgets (orange at 80%, red at 100%, where dispatch stops), the quota left per account and the route the dispatcher would pick, then recorded tokens by day, by agent, by PR and by source. One time window applies to the token sections. A PR without a linked session shows cost unknown.",
+ "factory/health":"Scheduled jobs and their last run (amber late, red failing), then uptime monitors per product and the alerts they filed. Infra and Incidents are marked: they show no number until it is real.",
+ "settings/policies":"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
- "settings/policies/levels":"One level per agent action: Allowed runs alone, Ask first files an Inbox question, Off skips it. A product or project can override the global default; Reset removes the override. Locked rows cannot change. Below: the PM caps, what agents did alone (Undo) and the choices applied by default (Change).",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",
  "inbox/queue":"Items you sent to an autopilot worker: waiting for pickup, picked up, done or returned. A worker reads its queue on its next wake.",
@@ -12602,7 +12601,6 @@ const HOW_TO_READ={
  "ship/changelog/timeline":"What each product actually shipped to production, newest first. Filter by product, search, open any change, or copy a date range for users.",
  "ship/changelog/coming":"Merged pull requests waiting for production and why each product is waiting.",
  "ship/intake/queue":"Issues flowing from intake through triage, build, review, and merge. Filter by product or source, or toggle Only stuck; click any card for its full timeline and actions.",
- "ship/intake/rules":"The intake board with auto-promote rules expanded. Auto-promote lets triage send clear bugs straight to builders up to the daily cap while leaving you outliers and merges.",
  "ship/release/products":"Per-product release mode (live or dry run), today's ship verdict, rollback holds, and recent events. Green pills ship all, amber cherry-pick or hold, and red block; Pause all stops cuts without stopping verdicts. Below: each product from open PRs to production, and this week's release train.",
  "ship/release/unreleased":"Pull requests merged to the base branch that have not shipped to production yet, grouped by product. Click any PR number to open it on GitHub.",
  "ship/comms/timeline":"Chronological log of shipped releases, feature and digest email drafts, approvals, and Friday's upcoming digest window. Blue badges wait on your approval, green are sent, and red failed.",
@@ -12610,34 +12608,11 @@ const HOW_TO_READ={
  "ship/comms/email":"Preview of the selected release or weekly digest email before it goes out. Switch language (EN/FR) and viewport (Desktop or 360 px Phone) to check copy and layout.",
  "ship/comms/video":"Vertical brag-video storyboard and social caption generated from PR facts. Click any frame card on the right to preview it in the phone frame.",
  "ship/comms/approval":"Big-feature announcements that pause for your approval before dispatch. Review the audience, media, and cited PRs here, then answer in the Inbox.",
- "ship/comms/rules":"The operating rules that govern release communications: production-only truth, internal PR exclusion, PR-backed claims, schedules, and language fallbacks.",
  "ship/day":"After the merge. Checks, comms and growth per release, then the loops that keep a metric moving. Releases from the last 35 days show their launch kit and day 1, 7, and 30 checks: green passed, amber needs attention, red means errors rose. Record a Keep, Iterate, or Roll back verdict.",
- "agents/control":"Live office pool against your busy target and daily cap, why any free slot is empty, active or stalled agent threads with Stop, Relaunch, Steer, and Autopilot controls, plus the Fill queue order.",
- "agents/sessions":"Live and recent agent sessions across providers, with 7-day model success rates at the top. Green is running, blue is waiting on you, orange is quota-blocked or silent, and red failed. Click any rate chip or failure chip to filter.",
- "agents/roles/chart":"Every role in the factory and who it reports to, including the five session roles under the dispatcher (prototyper, builder, reviewer, simplifier, triage session), with live/24 h sessions, 24-hour action counts, and sparklines. Green dots are working, amber are late, and red are failing; click any role card for skills, failure rate, and full details.",
- "agents/roles/timeline":"Last 24 hours of agent actions in UTC, one row per role. Coloured dots mark questions asked (lime), findings (orange), nudges (purple), and failures (red); grey ticks are scheduled runs.",
  "agents/skills":"Skills available to agents from local and shared registries, grouped by kind. Search by name, trigger, or session handle to see what each skill does and which agents used it.",
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
- "agents/supervisor":"Supervisor heartbeat, findings raised when plans disagree with facts, job health, and host disk and memory usage. Live mode sends nudges and relaunches; Dry run only records what it would do.",
- "agents/pm/run":"Chat directly with the PM agent and review today's morning memo: gates needing you, undoable actions taken alone, items held back by the daily cap, and product stage counts.",
- "agents/pm/rules":"What the PM agent may do alone is set on Settings > Policies > Action levels; this page links there.",
- "agents/growth/today":"The growth agent's morning memo: decisions waiting on you, source warnings, and any reversible test it started within limits.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
- "agents/growth/steer":"Weights for the growth scoring formula (impact^a × confidence^b / effort^c), the 1.5× focus product, standing exclusion rules, and money tags that always require your approval.",
- "agents/growth/runs":"Trace of recent growth agent runs and a chronological log of metric reads, experiments started, and verdicts.",
  "agents/growth/src":"Metric source configured per product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
- "agents/support":"Weekly drafts from support chats: content ideas, sales FAQs, battle cards, and help gaps. Filter by status and approve, edit, or discard before anything leaves the factory.",
- "usage/tokens/by-day":"Token totals, input/output/cache split, estimated cost (priced models only), and daily stacked bars by provider. Switch between 24 h, 7 d, and 30 d windows at the top right of the chart.",
- "usage/tokens/by-agent":"Per-session token breakdown (input, output, cache write, cache read with hit %, and estimated cost) for the selected window, sorted by total tokens.",
- "usage/tokens/by-pr":"Merged PRs and closed issues joined with linked T3 builder and reviewer sessions. Click any row to inspect session telemetry and model pricing. PRs without a linked T3 session show cost unknown.",
- "usage/tokens/sources":"Where token counts are read from (Claude cache, Antigravity protobufs, OpenCode SQLite) and any telemetry warnings or unattributed sessions.",
- "usage/quota/accounts":"Remaining quota per account and model family, plus recent quota errors caught from runs. Green has quota, amber is low, red is out, and grey is unknown; click any cell to override by hand.",
- "usage/quota/dispatcher":"Live simulation of which account and model family the dispatcher would pick next, and why other routes are skipped. Toggle the checkboxes to test Claude-only or private-code constraints.",
- "usage/spend":"Estimated USD and EUR spend for the selected window across projects or agents, plus month-to-date spend against per-product and per-account monthly budgets (orange warning at 80%, red dispatch cap at 100%).",
- "usage/cost":"Merged PRs and closed issues joined with linked T3 builder and reviewer sessions. Click any row to inspect session telemetry and model pricing. PRs without a linked T3 session show cost unknown.",
- "health/jobs":"Scheduled cron jobs, their max age or expected window, last run time, and support digest daily spend vs cap. Amber means late and red means failing.",
- "health/uptime":"Uptime monitors per product from Uptime Kuma, plus recent down and recovery alerts filed to the Inbox. Green is up, red is down, amber is pending, and grey is maintenance.",
- "settings/policies/review":"Each risk tier lists the review lenses that run, the model for each and the most rounds. A PR takes the tier of its triage risk: no triage means High, and a money path always means Money, which stays locked. Each change saves at once. Override sends one PR to another tier with a reason; Reset drops it.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -12645,7 +12620,7 @@ let howOffCache=null;
 function getHowOffMap(){try{const raw=localStorage.getItem(HOW_STORE_KEY);if(!raw)return{};const p=JSON.parse(raw);return p&&typeof p==="object"&&!Array.isArray(p)?p:{}}catch(_){return{}}}
 function isHowOff(k){if(!k)return true;if(!howOffCache)howOffCache=getHowOffMap();return Boolean(howOffCache[k])}
 function setHowOff(k,off){if(!k)return;if(!howOffCache)howOffCache=getHowOffMap();if(off)howOffCache[k]=1;else delete howOffCache[k];try{localStorage.setItem(HOW_STORE_KEY,JSON.stringify(howOffCache))}catch(_){}}
-function howKey(r){if(!r||r.marked)return"";const full=r.group+"/"+r.tab+(r.sec?"/"+r.sec:"");if(own(HOW_TO_READ,full))return full;const base=r.group+"/"+r.tab;return own(HOW_TO_READ,base)?base:""}
+function howKey(r){if(!r||r.marked)return"";const page=(r.nav||[]).slice(0,2).join("/");if(own(ONE_PAGE,page))return page;const full=r.group+"/"+r.tab+(r.sec?"/"+r.sec:"");if(own(HOW_TO_READ,full))return full;const base=r.group+"/"+r.tab;return own(HOW_TO_READ,base)?base:""}
 
 /* ===== tooltips: single floating #tip on hover, focus, tap ===== */
 let tipTargetEl=null,tipTimer=null,tipSuppressAt=0,tipSuppressPt=null;
@@ -12699,13 +12674,13 @@ document.addEventListener("keydown",e=>{if(e.key==="Escape")onEscTip()});
 document.addEventListener("cancel",onEscTip,true);
 
 function render(){
-  pmTalkKeep();
   route=parse();
   if(route.redirect){try{location.replace(route.redirect)}catch(_){/* a redirect replaces the hash; hashchange re-renders */}return}
   const [ng,nt,ns]=route.nav;
   if(!route.id){const canon=navHref(route.product,ng,nt,ns);if(location.hash!==canon){try{history.replaceState(null,"",canon)}catch(_){}}}
   if(routeKey(route)!==lastRouteKey){navSyncState(route);lastRouteKey=routeKey(route)}
-  if(route.view!=="org"&&ogSel!==null){ // leaving the view with its drawer open: close it
+  const onePage=Object.prototype.hasOwnProperty.call(ONE_PAGE,ng+"/"+nt),onTeam=ng+"/"+nt==="agents/team";
+  if((!onTeam||teamRole())&&ogSel!==null){ // leaving the page (or opening a role) with the org drawer open: close it
     ogSel=null;$("#ogDrawer").classList.remove("on");$("#ogVeil").classList.remove("on");
   }
   const G=GROUPS[ng],keys=[...Object.keys(DATA.products),"all"];
@@ -12720,16 +12695,16 @@ function render(){
    <div class="sp"></div>
    ${sideBtn("settings")}
    <div class="foot" ${Tf("UTC date and time when factory build generated this dashboard.")}>Built ${DATA.builtAt.slice(5,10)} ${hm(DATA.builtAt)} UTC</div>`;
-  const scoped=PRODUCT_VIEWS.has(route.group)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab+"/"+route.sec);
+  const scoped=!onePage&&PRODUCT_VIEWS.has(route.group)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab)&&!ALL_PRODUCT_VIEWS.has(route.group+"/"+route.tab+"/"+route.sec);
   $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${navHref(k,ng,nt,ns)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
   $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:""}</button>`).join("");
   const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
   $("#title").textContent=G.label;
-  $("#subtitle").textContent=td[1]+(here.label?` · ${here.label}`:"");
+  $("#subtitle").textContent=td[1]+(here.label&&!onePage?` · ${here.label}`:"");
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:""}</button>`).join("")}</div></div>`;
   const pillCt=view=>view==="usage/tokens/by-pr"?prCostCount()
     :clData&&view==="ship/changelog/timeline"?(clData.releases||[]).length:clData&&view==="ship/changelog/coming"?clComingTotal():null;
-  const secRow=Array.isArray(td[2])?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
+  const secRow=Array.isArray(td[2])&&!onePage?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
   const hKey=howKey(route),hOff=hKey?isHowOff(hKey):true;
   const howBanner=(hKey&&!hOff)?`<div class="banner how-banner" data-how-key="${esc(hKey)}"><span><b style="color:var(--paper)">How to read this page.</b> ${esc(HOW_TO_READ[hKey])}</span><button class="btn sm" type="button" data-how-off="${esc(hKey)}" style="margin-left:auto" ${T("Hide this help. You can bring it back from the header link.")}>Got it</button></div>`:"";
   const hBtn=$("#howRestoreBtn");
@@ -12742,25 +12717,16 @@ function render(){
   const v=marked?viewPlaceholder(route)
     :route.view==="waiting"?viewWaiting()
     :route.view==="delegated"||route.view==="queue"?viewDelegated(route.view)
+    :onePage?viewPage(ng+"/"+nt)
     :route.view==="coverage"?viewCoverage()
-    :route.view==="jobs"?viewJobs()
-    :route.view==="uptime"?viewUptime()
-    :route.view==="levels"?viewLevels()
     :route.view==="team"?viewTeam(route.sec||"people")
-    :route.view==="routing"?viewReviewRouting()
-    :route.view==="tokens"?viewTokens(effProd,route.tab==="spend"?"spend":route.tab==="cost"?"by-pr":(route.sec||"by-day"))
-    :route.view==="quota"?viewQuota(route.sec||"accounts")
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="flow"?viewFlow(effProd)
     :route.view==="automation"?viewAutomation(effProd)
-    :route.view==="control"?viewControl()
-    :route.view==="agents"?viewAgents(effProd)
-    :route.view==="org"?viewOrg()
     :route.view==="log"?viewLog(effProd)
     :route.view==="roadmap"?viewRoadmap(effProd)+roadmapPrio(effProd)
     :route.view==="pm"?viewPm()
     :route.view==="growth"?viewGrowth()
-    :route.view==="support-outputs"?viewSupportOutputs()
     :effProd==="all"?viewAll():viewHome(effProd);
   const tmBack=route.view==="team"?tmPlace($("#main")):null;
   $("#main").innerHTML=tabsRow+secRow+howBanner+v;
@@ -12771,7 +12737,7 @@ function render(){
   }
   tmBack?.();
   if(tipTargetEl&&(!document.contains(tipTargetEl)||tipTargetEl.closest("dialog:not([open])")))hideTip();
-  if(route.view==="org")ogAfterRender();
+  if(onTeam)ogAfterRender();
   const ob=$("#officeBtn");
   if(ob && typeof ob.removeAttribute === "function"){
     if(DATA.officeInstalled){
@@ -12791,28 +12757,28 @@ function render(){
     }
   }
   tick();flowSync();syncDrawer();syncProtoDrawer();syncApDrawer();syncBoardDrawer();syncCostDrawer();syncCtrlRelaunchDlg();
-  if(route.view==="control"&&!ctrlLoaded){ctrlLoaded=true;loadControlFromServer();}
-  if(route.view==="automation"&&autoTab==="board"&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
-  if(route.view==="quota"){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
-  if(route.view==="tokens")budgetAfterRender();
+  if(shows("control")&&!ctrlLoaded){ctrlLoaded=true;loadControlFromServer();}
+  if(boardShown()&&!boardLoaded){boardLoaded=true;loadBoardFromServer();}
+  if(shows("quota")){if(!quotaLoaded){quotaLoaded=true;loadQuotaFromServer();}quotaAfterRender();}
+  if(shows("tokens"))budgetAfterRender();
   if(route.view==="flow")flowLoad();
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(["pm","flow","roadmap"].includes(route.view)&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
-  if(route.view!=="pm"||pmTab!=="brief")pmTalkBig=false;
-  if(route.view==="pm")pmTalkScrolled();
-  pmTalkSyncModal();
-  if(route.view==="growth"&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
-  if(route.view==="levels"&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
+  if(shows("growth")&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
+  if(shows("levels")&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
   if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();
-  if(route.view==="support-outputs"&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
+  if(shows("support-outputs")&&!soLoaded){soLoaded=true;loadSupportOutputsFromServer();}
   if(route.view==="automation"&&autoTab==="releases"){if(!releaseLoaded){loadReleaseFromServer();releaseTick();}if(route.sec==="unreleased"&&!pmLoaded){pmLoaded=true;loadPmFromServer();}}
   if(queueShown()&&!queueLoaded){queueLoaded=true;loadQueueFromServer();}
   if(!clLoaded&&!clLoading&&location.protocol!=="file:"){loadChangelogFromServer();}
-  if(route.view==="automation"&&autoTab==="release-comms"&&!commsLoaded){commsLoaded=true;loadCommsFromServer();}
-  if(((route.view==="automation"&&autoTab==="supervisor")||route.view==="jobs")&&!svLoaded){svLoaded=true;loadSupervisorFromServer();}
-  if(route.view==="routing"&&!RR.loaded)loadRoutingFromServer();
+  if(commsShown()&&!commsLoaded){commsLoaded=true;loadCommsFromServer();}
+  if(svOnView()&&!svLoaded){svLoaded=true;loadSupervisorFromServer();}
+  if(shows("routing")&&!RR.loaded)loadRoutingFromServer();
+  // an old address of a section: hold it in view while the page's data arrives
+  if(pageJump&&Date.now()<pageJump.until)$("#sec-"+pageJump.id)?.scrollIntoView?.();
 }
+for(const ev of ["wheel","touchstart","keydown","pointerdown"])addEventListener(ev,()=>{pageJump=null},{passive:true});
 const apGoalDirty=()=>{
   const dw=$("#apDrawer");if(!dw||!dw.open)return false;
   for(const sel of ["#apAddGoal","#apEditGoal"]){
@@ -13108,7 +13074,7 @@ $("#dwBar").addEventListener("pointerup",e=>{if(!t0)return;const dy=e.clientY-t0
 let sx=null;
 $("#dwBody").addEventListener("touchstart",e=>{sx=[e.touches[0].clientX,e.touches[0].clientY]},{passive:true});
 $("#dwBody").addEventListener("touchend",e=>{if(!sx)return;const dx=e.changedTouches[0].clientX-sx[0],dy=e.changedTouches[0].clientY-sx[1];sx=null;if(Math.abs(dx)>70&&Math.abs(dx)>2*Math.abs(dy)&&!e.target.closest("svg,table"))step(dx<0?1:-1)});
-addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse();if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm"){pmLoaded=false;pmTalkBig=false;}if(nr.view!=="levels")lvLoaded=false;if(nr.view!=="routing")RR.loaded=false;if(nr.view!=="growth")grLoaded=false;if(nr.view!=="support-outputs")soLoaded=false;if(nr.view!=="quota")quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id))scrollTo(0,0)});
+addEventListener("hashchange",()=>{layer("");showAllTokens=false;agentModelFilter=null;agentReasonFilter=null;agentFailedOnly=false;prCostState.selectedId=null;clState.drawerKey=null;closeCostDrawer();const prevView=route.view,prevTab=route.tab,prevProd=route.product,prevRole=teamRole(),prevTeam=route.nav?.[1]==="team",was=prevView==="project"||(prevView==="flow"&&!!route.id),nr=parse(),has=v=>Boolean(nr.views?.has(v));if(nr.view!==prevView||nr.product!==prevProd){if(nr.view!=="automation"||nr.tab!==prevTab||nr.product!==prevProd)boardLoaded=false;if(nr.view!=="roadmap"||nr.product!==prevProd)roadLoaded=false;if(nr.view!=="pm")pmLoaded=false;if(!has("levels"))lvLoaded=false;if(!has("routing"))RR.loaded=false;if(!has("growth"))grLoaded=false;if(!has("support-outputs"))soLoaded=false;if(!has("quota"))quotaLoaded=false;}if(openLever)vbForget("ib:"+openLever);openLever=null;SNZ.menu=null;openProto=null;openProtoVer=null;apMode=null;apEditing=null;apPendingSend=null;openBoardCard=null;QB.editing=null;QB.saveErr=null;dirty=false;document.body.classList.remove("open");dqSel=null;if(pendingOpenLever){openLever=pendingOpenLever;pendingOpenLever=null}const pan=document.getElementById("panel");if(pan)pan.setAttribute("inert","");render();if(route.view!=="project"&&!was&&!(route.view==="flow"&&route.id)&&!(prevTeam&&(prevRole||teamRole()))&&!pageJump)scrollTo(0,0)});
 document.addEventListener("click",e=>{
   const howOff=e.target.closest("[data-how-off]");
   if(howOff){setHowOff(howOff.dataset.howOff,true);render();return}
@@ -13658,7 +13624,7 @@ function ffToast(msg,html=false,err=false){
  toast(msg,html,err);
  ffClearDlgToast();
  const dlg=document.querySelector("dialog[open]:not(#askPanel)");
- if(dlg){
+ if(dlg&&!dlg.contains($("#toast"))){
   const t=document.createElement("div");
   t.className="toast ff-toast"+(err?" toast-err":"");
   if(html===true)t.innerHTML=msg;else t.textContent=msg;
