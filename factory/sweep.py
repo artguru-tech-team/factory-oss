@@ -376,8 +376,8 @@ def keep_sentry(issue, cfg, now):
     return issue.get("substatus") == "regressed"
 
 
-def sentry_frames(event):
-    """Up to 8 in-app stack frames (filename, function, lineNo) from the exception entry,
+def sentry_frames(event, limit=8):
+    """Up to `limit` (None: all) in-app stack frames (filename, function, lineNo) from the exception entry,
     using the LAST exception value that has in-app frames (chained exceptions)."""
     last_frames = []
     for entry in event.get("entries") or []:
@@ -392,7 +392,7 @@ def sentry_frames(event):
             ]
             if in_app:
                 last_frames = in_app
-    return last_frames[:8]
+    return last_frames[:limit]
 
 
 def collect_sentry(cfg, now):
@@ -533,6 +533,30 @@ def foreign_reason(trace_json, span_id):
     if src.lower().startswith(EXTENSION_PREFIXES) or name.lower() in EXTENSION_SCRIPTS:
         return f"extension script {name or src}"
     return None
+
+
+# Scripts the browser itself injects (Chrome on iOS, in-app browsers), not ours
+INJECTED_PREFIXES = EXTENSION_PREFIXES + ("app:///executors/",)
+
+
+def _foreign_frame(filename):
+    """True only for a frame we can positively place outside our code: `<anonymous>`, an
+    extension or browser-injected script, or a page route as the file (`app:///en/explore`,
+    a script the browser or a third party ran inline). Anything else, a blank name included,
+    may be ours."""
+    name = re.split(r"[?#]", filename or "", maxsplit=1)[0].lower()
+    if name == "<anonymous>" or name.startswith(INJECTED_PREFIXES):
+        return True
+    return name.startswith("app:///") and "." not in name.rsplit("/", 1)[-1]
+
+
+def sentry_foreign_reason(frames):
+    """Return a reason when every in-app frame of a Sentry event is foreign (see
+    `_foreign_frame`), or None. An event with no frames proves nothing."""
+    if not frames or not all(_foreign_frame(f.get("filename")) for f in frames):
+        return None
+    names = ", ".join(sorted({f.get("filename") or "?" for f in frames}))[:200]
+    return "no stack frame in our scripts (" + re.sub(r"[\x00-\x1f\x7f]", "?", names) + ")"
 
 
 def signoz_frames(stacktrace):
@@ -807,9 +831,11 @@ def candidate_body(c, cfg):
     if c["source"] == "sentry":
         try:
             base, org = _sentry_conf(cfg)
-            frames = sentry_frames(_sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token")))
+            all_frames = sentry_frames(_sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token")), None)
         except Exception:
-            frames = []
+            all_frames = []
+        c["frames"] = all_frames  # the foreign filter judges every frame, the body shows 8
+        frames = all_frames[:8]
         return sentry_body(c["raw"], frames)
     if c["source"] == "planetscale":
         return planetscale_body(c["raw"])
@@ -972,6 +998,14 @@ def run(source="all", dry=False, now=None):
 
         body = candidate_body(c, cfg)  # detail fetch only for issues that will be filed
         title = _format_title(src, c["title"])
+
+        if src == "sentry" and cfg.get("foreign_filter", True):
+            reason = sentry_foreign_reason(c.get("frames"))
+            if reason:
+                seen_markers.add(m)
+                skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
+                lines[i] = f"{src} {repo} {key}: skipped (foreign source: {reason}): {title}"
+                return "foreign"
 
         if src == "signoz" and cfg.get("foreign_filter", True):
             detail = c.get("detail") or {}

@@ -371,6 +371,36 @@ def _trace_payload(span_id="sp-1", name="client.error", tags=None):
     }]
 
 
+class SentryForeignReasonTest(unittest.TestCase):
+    def f(self, *names):
+        return [{"filename": n, "function": "x", "lineNo": 1} for n in names]
+
+    def test_page_url_anonymous_and_injected_frames_are_foreign(self):
+        self.assertIsNotNone(sweep.sentry_foreign_reason(self.f("app:///en/explore", "app:///en/campaigns/create")))
+        self.assertIsNotNone(sweep.sentry_foreign_reason(self.f("<anonymous>")))
+        self.assertIsNotNone(sweep.sentry_foreign_reason(self.f("app:///executors/a.js", "chrome-extension://x/b.js")))
+
+    def test_one_script_of_ours_keeps_the_issue(self):
+        self.assertIsNone(sweep.sentry_foreign_reason(self.f("<anonymous>", "app:///_next/static/chunks/1.js?v=2")))
+        self.assertIsNone(sweep.sentry_foreign_reason(self.f("/var/task/server.py")))
+        self.assertIsNone(sweep.sentry_foreign_reason(self.f("app:///en/page") * 9 + self.f("app:///_next/a.js")))
+
+    def test_anything_not_positively_foreign_is_kept(self):
+        for name in ("./src/components/Card.vue", "app/models/user.rb", "/app/main.go", "com/acme/Foo.java",
+                     "app:///index.android.bundle", "package:myapp/main.dart", "", None,
+                     "app:///_next/static/chunks/1.js#x", "webpack://_N_E/./src/app/page.tsx"):
+            self.assertIsNone(sweep.sentry_foreign_reason(self.f("<anonymous>", name)), name)
+
+    def test_control_characters_in_filenames_are_neutralised(self):
+        reason = sweep.sentry_foreign_reason(self.f("app:///en/x\nsentry o/r W-9: filed #1\x1b[2J"))
+        self.assertNotIn("\n", reason)
+        self.assertNotIn("\x1b", reason)
+
+    def test_no_frames_proves_nothing(self):
+        self.assertIsNone(sweep.sentry_foreign_reason([]))
+        self.assertIsNone(sweep.sentry_foreign_reason(None))
+
+
 class ForeignReasonTest(unittest.TestCase):
     def test_missing_or_blank_client_source_returns_reason(self):
         trace = _trace_payload(tags={"client.app": "web", "client.kind": "error"})
@@ -498,6 +528,25 @@ class ForeignFilterRunTest(Base):
         self.assertTrue(ua_line.endswith("``"), ua_line)
         self.assertNotIn("\nfactory-sweep: signoz:forged", body)
         self.assertNotRegex(body.strip().splitlines()[-1], "forged")
+
+    def test_sentry_issue_with_only_page_url_frames_is_not_filed(self):
+        self.set_secret("sentry-token", "SENTRY_TEST")
+        cfg = sweep.sweep()
+        cfg["sentry"]["org"] = "acme"
+        sweep.save_sweep(cfg)
+        cand = {"source": "sentry", "repo": "o/r", "key": "WEB-1", "marker": sweep.marker("sentry", "WEB-1"),
+                "count": 9, "raw": {"id": "1", "title": "RangeError"}, "lastSeen": None, "title": "[Sentry] RangeError"}
+        event = {"entries": [{"type": "exception", "data": {"values": [{"stacktrace": {"frames": [
+            {"filename": "app:///en/explore", "function": "vk", "lineNo": 230, "inApp": True}]}}]}}]}
+        with mock.patch.object(sweep, "collect_sentry", return_value=([cand], [])), \
+             mock.patch.object(sweep, "_sentry_event", return_value=event), \
+             mock.patch.object(sweep, "list_sweep_issues", return_value={}), \
+             mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", return_value=99) as ci:
+            summary, text = sweep.run(source="sentry", now=NOW)
+        ci.assert_not_called()
+        self.assertEqual(summary["skipped_foreign"], 1)
+        self.assertIn("skipped (foreign source: no stack frame in our scripts (app:///en/explore))", text)
 
     def test_foreign_filter_false_files_issue(self):
         self.ok("sweep", "config", "set", "foreign_filter", "false")
