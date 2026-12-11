@@ -653,7 +653,6 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .badge.reviewer{color:#67e8f9;background:rgba(2,184,204,.14)}
 .badge.triage{color:var(--fog);background:var(--wash)}
 .controls-row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:16px 0 12px}
-.controls-row .time-pills{margin-left:auto}
 .srch-wrap{position:relative;flex:1 1 200px;max-width:300px;min-width:160px}
 .srch-wrap svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);color:var(--fog);pointer-events:none}
 .srch-wrap input{width:100%;height:30px;padding:0 28px 0 30px;border-radius:6px;border:1px solid var(--graphite);background:var(--wash2);color:var(--paper);font-size:12.5px;outline:none;font-family:var(--sans)}
@@ -715,7 +714,6 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 .sess-toks{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px;padding-top:8px;border-top:.5px solid var(--graphite);font:11.5px var(--mono)}
 .sess-toks .k{color:var(--ash);font-size:10.5px;display:block;font-family:var(--sans)}
 @media (max-width:720px){
-  .controls-row .time-pills{margin-left:0}
   .srch-wrap{max-width:none;flex:1 1 100%}
   .tbl-sort-m{display:flex}
   .tbl.stack.pc-tbl tbody tr{display:grid;grid-template-columns:1fr auto;gap:6px 10px;padding:12px 14px;border-bottom:.5px solid var(--graphite)}
@@ -3982,22 +3980,28 @@ function loadThreadHistory(a){
     .finally(()=>{if(openAgent===a.hc)paintTray(a)});
 }
 
-function sendMsg(a,text,f){
-  const btn=f.querySelector("button[type=submit]");
-  if(btn)btn.disabled=true;
+// by session handle: the half-typed message and the sends on their way. The page redraws under both.
+const agentDrafts={},agentSending=new Set();
+function paintCompose(hc){
+  const f=document.querySelector(`[data-agent-form="${hc}"]`);
+  if(!f)return;
+  const inp=f.querySelector("textarea"),cnt=f.querySelector(".char-counter"),btn=f.querySelector("button[type=submit]"),v=agentDrafts[hc]||"",l=v.length;
+  if(inp.value!==v)inp.value=v;
+  if(cnt){cnt.textContent=l.toLocaleString()+" / 2,000";cnt.className="char-counter"+(l>=2000?" limit":l>=1800?" warn":"")}
+  if(btn)btn.disabled=agentSending.has(hc)||!v.trim();
+}
+function sendMsg(a,text){
+  agentSending.add(a.hc);paintCompose(a.hc);
   fetch("api/messages"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({thread:a.thread,text})})
     .then(r=>r.ok?r.json():r.json().catch(()=>({})).then(b=>Promise.reject(new Error(b.error||("HTTP "+r.status)))))
     .then(entry=>{
       (agentMessages[a.hc]=agentMessages[a.hc]||[]).push(entry);
-      const inp=f.querySelector("textarea");
-      if(inp)inp.value="";
-      const cnt=f.querySelector(".char-counter");
-      if(cnt){cnt.textContent="0 / 2,000";cnt.className="char-counter"}
+      if((agentDrafts[a.hc]||"").trim()===text)delete agentDrafts[a.hc]; // typed on since the send: keep it
       paintTray(a);
       setTimeout(()=>loadThreadHistory(a),800);
     })
-    .catch(err=>{alert("Failed to send message: "+err.message);if(btn&&DATA.relayConfigured)btn.disabled=!f.querySelector("textarea")?.value.trim()})
-    .finally(()=>{delete f.dataset.busy});
+    .catch(err=>alert("Failed to send message: "+err.message))
+    .finally(()=>{agentSending.delete(a.hc);paintCompose(a.hc)});
 }
 
 function renderThread(a){
@@ -4051,8 +4055,7 @@ function renderThread(a){
 
 function renderAgentMessagePanel(a){
   const isRelayConfigured=Boolean(DATA.relayConfigured);
-  // read the box being replaced: Control redraws this page while a message is half typed
-  const draft=document.querySelector(`[data-agent-input="${a.hc}"]`)?.value||"";
+  const draft=agentDrafts[a.hc]||"";
   const pObj=a.project?proj(a.project):null;
   const projHtml=pObj?`<span class="ash">·</span><a href="#/p/${a.project}" style="text-decoration:underline;text-underline-offset:2px">${esc(pObj.name)}</a>`:"";
 
@@ -4096,7 +4099,7 @@ function renderAgentMessagePanel(a){
         </div>
         <div class="msg-foot-right">
           ${['done','failed'].includes(a.state)?`<span class="finished-note">finished: sending starts a new task</span>`:''}
-          <button class="btn primary" type="submit" ${draft.trim()?"":"disabled"}>Send</button>
+          <button class="btn primary" type="submit" ${draft.trim()&&!agentSending.has(a.hc)?"":"disabled"}>Send</button>
         </div>
       </div>
     </form>
@@ -4439,7 +4442,7 @@ document.addEventListener("click",e=>{
   if(!t)return;
   if(t.id==="ogClose"||t.id==="ogVeil")return ogClose();
   if(t.id==="ogExplain"){ogExplain=!ogExplain;try{localStorage.setItem("org-explain",ogExplain?"1":"0")}catch(_){}return render()}
-  if(t.id==="ogTlBtn"){location.hash=hrefOf(route.product,"agents","roles","timeline");ogClose();return}
+  if(t.id==="ogTlBtn"){location.hash=hrefOf(route.product,"agents","roles","timeline");ogClose();$("#sec-timeline")?.scrollIntoView();return}  // already at that address: no hashchange
   if(t.hasAttribute("data-og-retry")){location.reload();return}
   if(t.dataset.ogf){ogFilter=ogFilter===t.dataset.ogf?"all":t.dataset.ogf;return render()}
   if(t.dataset.ogtk){ogTk=t.dataset.ogtk;return render()}
@@ -4738,8 +4741,7 @@ function viewTokens(prod,sec="by-day"){
 }
 
 /* ---------- Cost per PR & issue View ---------- */
-const prCostState = {
-  period: "7d",
+const prCostState = {  // its time window is tokPeriod, the page's one switch
   kindFilter: "all",
   projectFilter: "all",
   search: "",
@@ -4775,7 +4777,7 @@ const prAgeLabel = iso => {
   return m < 60 ? m + "m ago" : m < 1440 ? Math.floor(m / 60) + "h ago" : Math.floor(m / 1440) + "d ago";
 };
 const prProjKey = r => r.project || "unassigned";
-function prWindowItems(period = prCostState.period) {
+function prWindowItems(period = tokPeriod) {
   const rows = DATA.prCosts?.rows;
   if (!Array.isArray(rows)) return [];
   const refMs = (DATA.builtAt ? new Date(DATA.builtAt) : NOW).getTime();
@@ -4785,7 +4787,7 @@ function prWindowItems(period = prCostState.period) {
 }
 function prCostCount() {
   if (prCostState.loading || prCostState.error || DATA.prCosts?.error || !Array.isArray(DATA.prCosts?.rows)) return 0;
-  return prWindowItems(prCostState.period).length;
+  return prWindowItems().length;
 }
 function prFilteredItems(windowItems) {
   const q = prCostState.search.trim().toLowerCase();
@@ -4831,7 +4833,7 @@ function prHasActiveFilter() {
 }
 function prUseBackendTotals() {
   const pc = DATA.prCosts;
-  return prCostState.period === "30d" && prCostState.dedupeClosedByPr && !prHasActiveFilter() && Boolean(pc?.summary?.truncated);
+  return tokPeriod === "30d" && prCostState.dedupeClosedByPr && !prHasActiveFilter() && Boolean(pc?.summary?.truncated);
 }
 function prTotalsFromBackend(s) {
   const tk = s?.tokens || {};
@@ -4932,9 +4934,6 @@ function renderPrControls(windowItems) {
       <input type="checkbox" id="prCostDedupe" ${prCostState.dedupeClosedByPr ? "checked" : ""}>
       <span>Avoid PR/issue double-count</span>
     </label>
-    <div class="time-pills" role="group" aria-label="Time window">
-      ${["24h", "7d", "30d"].map(p => `<button type="button" class="time-pill" data-pc-period="${p}" aria-current="${prCostState.period === p}" ${T(`Show PRs merged and issues closed in the last ${p.replace("h", " hours").replace("d", " days")}.`)}>${p.replace("h", " h").replace("d", " d")}</button>`).join("")}
-    </div>
   </div>`;
 }
 function renderPrKpis(items) {
@@ -4949,7 +4948,7 @@ function renderPrKpis(items) {
   const linkedPrs = t.costedPrs + t.partialPrs;
   return `<div class="tok-kpis">
     <div class="tok-kpi">
-      <div class="lbl"><span ${Tf(`Window filter: PRs merged and issues closed in the last ${prCostState.period}.`)}>Shipped work cost (${esc(prCostState.period)})</span> ${estimatedLbl("linked session tokens × documented model price table")}</div>
+      <div class="lbl"><span ${Tf(`Window filter: PRs merged and issues closed in the last ${tokPeriod}.`)}>Shipped work cost (${esc(tokPeriod)})</span> ${estimatedLbl("linked session tokens × documented model price table")}</div>
       <div class="val" ${Tf("Total estimated USD spend across linked sessions for shipped items in this view.")}>${fmtCost(t.cost)}</div>
       <div class="sub"><span ${Tf(`Approximate EUR conversion at fixed ${rate} EUR/USD rate.`)}>~ ${fmtEur(t.cost)} at ${rate} FX</span> · <span ${Tf("Merged PRs and closed issues matching the active filter.")}>${t.prs} PRs · ${t.issues} issues${t.dedupedIssues ? ` (${t.dedupedIssues} rolled up)` : ""}</span></div>
     </div>
@@ -4964,7 +4963,7 @@ function renderPrKpis(items) {
       <div class="sub"><span ${Tf("Fully costed PRs included in the average out of all merged PRs.")}>${t.costedPrs} of ${t.prs} merged PRs costed</span>${t.partialPrs ? ` · <span ${Tf("PRs with some unpriced or stale-cache sessions (excluded from average).")}>${t.partialPrs} partial</span>` : ""}${t.unknownPrs ? ` · <span ${Tf("PRs with no priced session telemetry.")}>${t.unknownPrs} cost unknown</span>` : (linkedPrs === t.prs && t.prs > 0 && !t.partialPrs ? " · all linked" : "")}</div>
     </div>
     <div class="tok-kpi">
-      <div class="lbl" ${Tf("Recorded input, cache write, and output tokens for linked sessions (cache reads excluded from total).")}>Recorded tokens (${esc(prCostState.period)})</div>
+      <div class="lbl" ${Tf("Recorded input, cache write, and output tokens for linked sessions (cache reads excluded from total).")}>Recorded tokens (${esc(tokPeriod)})</div>
       <div class="val" ${Tf("Total input + cache write + output tokens across linked sessions.")}>${fmtTok(t.tokens)}</div>
       <div class="sub"><span ${Tf("Uncached input tokens.")}>${fmtTok(t.input)} in</span> · <span ${Tf("Prompt cache write tokens.")}>${fmtTok(t.cacheWrite)} cw</span> · <span ${Tf("Generated output tokens.")}>${fmtTok(t.output)} out</span> · <span ${Tf("Cache read share of prompt tokens.")}>${t.cachePct}% cache hit</span></div>
     </div>
@@ -4980,7 +4979,7 @@ function renderPrProjectTotals(windowItems) {
     const tw = (100 * t.triageCost) / denom;
     const active = prCostState.projectFilter === t.id;
     const linkedCount = t.costedPrs + t.partialPrs;
-    const cardTip = `${t.name}: ${fmtCost(t.cost)} across ${t.prs} PR(s) and ${t.issues} issue(s) in ${prCostState.period}. Click to ${active ? "clear filter" : "filter table to this project"}.`;
+    const cardTip = `${t.name}: ${fmtCost(t.cost)} across ${t.prs} PR(s) and ${t.issues} issue(s) in ${tokPeriod}. Click to ${active ? "clear filter" : "filter table to this project"}.`;
     return `<button type="button" class="proj-card" data-pc-proj="${esc(t.id)}" aria-pressed="${active}" ${T(cardTip)}>
       <div class="proj-hd">
         <span class="proj-nm">${esc(t.name)}</span>
@@ -5004,7 +5003,7 @@ function renderPrProjectTotals(windowItems) {
     </button>`;
   }).join("");
   return `<div style="display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;margin-bottom:8px">
-    <h2 style="margin:0"><span ${Tf(`Per-project totals over the last ${prCostState.period}.`)}>Per-project totals (${esc(prCostState.period)})</span> <span class="ct">click to filter</span></h2>
+    <h2 style="margin:0"><span ${Tf(`Per-project totals over the last ${tokPeriod}.`)}>Per-project totals (${esc(tokPeriod)})</span> <span class="ct">click to filter</span></h2>
     ${prCostState.projectFilter !== "all" ? `<button type="button" class="linkbtn" data-pc-proj-clear style="margin-left:auto" ${T("Show items from all projects.")}>Clear project filter (${esc(prCostState.projectFilter)})</button>` : ""}
   </div>
   <div class="proj-strip">${cards}</div>`;
@@ -5046,7 +5045,7 @@ function renderPrTable(list) {
   const visiblePrKeys = new Set(sorted.filter(x => x.kind === "pr").map(x => `${String(x.repo || "").toLowerCase()}#${x.number}`));
   const useBackend = prUseBackendTotals();
   const t = useBackend ? prTotalsFromBackend(DATA.prCosts?.summary || {}) : prComputeTotals(sorted);
-  const trunc = Boolean(DATA.prCosts?.summary?.truncated && prCostState.period === "30d");
+  const trunc = Boolean(DATA.prCosts?.summary?.truncated && tokPeriod === "30d");
   if (!sorted.length) {
     return `<div class="box"><p class="fog" style="margin:0;font-size:13px">No items match the current filter. <button type="button" class="linkbtn" id="prCostResetFilters">Reset filters</button></p></div>`;
   }
@@ -5132,10 +5131,10 @@ function renderPrTable(list) {
 }
 function renderPrEmptyState() {
   return `<div class="empty-box">
-    <h3 ${Tf("Active time window has no merged PRs or closed issues.")}>No merged PRs or closed issues in ${esc(prCostState.period)}</h3>
-    <p ${Tf("Selected window and project filter returned zero items.")}>No pull requests were merged and no issues were closed in the selected <span class="mono">${esc(prCostState.period)}</span> window${prCostState.projectFilter !== "all" ? ` for <span class="mono">${esc(prCostState.projectFilter)}</span>` : ""}.</p>
+    <h3 ${Tf("Active time window has no merged PRs or closed issues.")}>No merged PRs or closed issues in ${esc(tokPeriod)}</h3>
+    <p ${Tf("Selected window and project filter returned zero items.")}>No pull requests were merged and no issues were closed in the selected <span class="mono">${esc(tokPeriod)}</span> window${prCostState.projectFilter !== "all" ? ` for <span class="mono">${esc(prCostState.projectFilter)}</span>` : ""}.</p>
     <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
-      ${prCostState.period !== "30d" ? `<button type="button" class="btn primary" id="prCostExpand30d" ${T("Expand the window to 30 days.")}>Switch to 30 d window</button>` : ""}
+      ${tokPeriod !== "30d" ? `<button type="button" class="btn primary" id="prCostExpand30d" ${T("Expand the window to 30 days.")}>Switch to 30 d window</button>` : ""}
       ${prCostState.projectFilter !== "all" ? `<button type="button" class="btn" data-pc-proj-clear ${T("Clear the project filter.")}>Show all projects</button>` : ""}
     </div>
   </div>`;
@@ -5180,7 +5179,7 @@ function viewPrCosts() {
     ${allWarns.map(w => `<p class="unmetered-desc" ${Tf("Non-fatal source warning recorded during snapshot build.")}>${esc(w)}</p>`).join("")}
   </div>` : "";
   const windowItems = prWindowItems();
-  const trunc = Boolean(pc?.summary?.truncated && prCostState.period === "30d");
+  const trunc = Boolean(pc?.summary?.truncated && tokPeriod === "30d");
   const useBackend = prUseBackendTotals();
   const projectEmpty = prCostState.projectFilter !== "all" && !windowItems.some(it => prProjKey(it) === prCostState.projectFilter);
   const selectedBackendProj = prCostState.projectFilter !== "all"
@@ -5456,7 +5455,7 @@ document.addEventListener("submit",e=>{
   budgetPost({action:"set",[kind]:id,monthly:num},kind,id);
 });
 document.addEventListener("keydown",e=>{
-  if(shows("tokens")&&e.key==="Escape"&&BGT.editing&&!BGT.busy){
+  if(shows("tokens")&&e.key==="Escape"&&BGT.editing&&!BGT.busy&&!e.target.closest(".qb-edit")){
     e.preventDefault();
     const cur=BGT.editing;BGT.editing=null;BGT.err=null;BGT.pending=cur;render();
   }
@@ -5572,7 +5571,9 @@ const QB_STATUS={ok:"Has quota",low:"Low",out:"Out",unknown:"Unknown",free:"No m
 const QB_ORDER=["gemini","claude-gpt","claude","fable","all"];
 const qbFams=a=>Object.keys(a.families).sort((x,y)=>QB_ORDER.indexOf(x)-QB_ORDER.indexOf(y));
 const QB_PROV=[["all","All"],["antigravity","Antigravity"],["opencode","OpenCode"],["claudeAgent","Claude"]];
-let QB={data:null,err:null,needClaude:false,priv:false,filter:"all",editing:null,pending:null,accOpen:null,saveErr:null};
+let QB={data:null,err:null,needClaude:false,priv:false,filter:"all",editing:null,draft:{},pending:null,accOpen:null,saveErr:null};
+// what is typed in the open hand-entry form: Spend redraws it from its other sections
+document.addEventListener("input",e=>{const k={"qb-st":"st","qb-left":"left","qb-until":"until"}[e.target.id];if(k)QB.draft[k]=e.target.value});
 let quotaLoaded=false,qbSeq=0;
 const qbAgo=iso=>{const m=Math.max(0,Math.round((Date.now()-new Date(iso))/6e4));return m<60?m+"m":m<1440?Math.floor(m/60)+"h":Math.floor(m/1440)+"d"};
 function loadQuotaFromServer(){
@@ -5600,12 +5601,12 @@ function qbCell(a,f,c){
     ${meter}<span class="qb-meta"><span class="mono">${esc(win)}${esc(back)}</span>${src?"<br>"+esc(src):""}</span></button>`;
 }
 function qbEditor(a,f){
-  const c=a.families[f],st=c.out?"out":"ok";
+  const c=a.families[f],{st=c.out?"out":"ok",left=c.left===null||c.out?"":Math.round(c.left),until=""}=QB.draft;
   return `<form class="qb-edit" data-qb-form="${esc(a.id+"|"+f)}">
     <h3>Set ${esc(a.name)}, ${esc(QB_FAM[f]||f)} by hand</h3>
     <div class="field"><label for="qb-st">State</label><select class="select" id="qb-st"><option value="ok"${st==="ok"?" selected":""}>Has quota</option><option value="out"${st==="out"?" selected":""}>Out</option></select></div>
-    <div class="field"><label for="qb-left">Percent left (when it has quota)</label><input class="input" type="number" id="qb-left" min="0" max="100" step="1" value="${c.left===null||c.out?"":Math.round(c.left)}" inputmode="numeric"></div>
-    <div class="field"><label for="qb-until">Back on (optional)</label><input class="input" type="date" id="qb-until" min="${new Date(Date.now()+864e5).toISOString().slice(0,10)}"></div>
+    <div class="field"><label for="qb-left">Percent left (when it has quota)</label><input class="input" type="number" id="qb-left" min="0" max="100" step="1" value="${esc(left)}" inputmode="numeric"></div>
+    <div class="field"><label for="qb-until">Back on (optional)</label><input class="input" type="date" id="qb-until" value="${esc(until)}" min="${new Date(Date.now()+864e5).toISOString().slice(0,10)}"></div>
     ${QB.saveErr?`<p class="err" role="alert" style="grid-column:1/-1;margin:0">${esc(QB.saveErr)}</p>`:""}
     <div class="qb-acts">${c.source!=="t3"&&c.source!=="none"?`<button type="button" class="btn" data-qb-clear="${esc(a.id+"|"+f)}">Use the reading</button>`:""}<button type="button" class="btn" data-qb-cancel>Cancel</button><button type="submit" class="btn primary">Save</button></div></form>`;
 }
@@ -5657,7 +5658,7 @@ function quotaAfterRender(){
   const el=document.querySelector(QB.pending);QB.pending=null;if(el)el.focus();
 }
 const qbSel=k=>`[data-qb-edit="${CSS.escape(k)}"]`;
-function qbEdit(key,focus){QB.editing=key;QB.saveErr=null;QB.pending=focus;render();}
+function qbEdit(key,focus){QB.editing=key;QB.draft={};QB.saveErr=null;QB.pending=focus;render();}
 function qbPost(body){
   return pmPostTo("api/quota",body).then(()=>true,e=>{QB.saveErr=e.body?e.message:"Could not reach the server.";render();return false;});
 }
@@ -5670,7 +5671,7 @@ document.addEventListener("click",e=>{
   if(t.id==="qbRefresh"){QB.pending="#qbRefresh";loadQuotaFromServer();return;}
   if(t.dataset.qbCancel!==undefined){const k=QB.editing;qbEdit(null,qbSel(k));return;}
   if(t.dataset.qbClear!==undefined){const k=t.dataset.qbClear,[account,family]=k.split("|");
-    qbPost({action:"clear",account,family}).then(ok=>{if(ok){QB.editing=null;QB.pending=qbSel(k);loadQuotaFromServer();}});}
+    qbPost({action:"clear",account,family}).then(ok=>{if(ok){QB.editing=null;QB.draft={};QB.pending=qbSel(k);loadQuotaFromServer();}});}
 });
 document.addEventListener("change",e=>{
   if(!shows("quota"))return;
@@ -5681,7 +5682,7 @@ document.addEventListener("change",e=>{
 });
 document.addEventListener("toggle",e=>{if(e.target.id==="qbAcc")QB.accOpen=e.target.open;},true);
 document.addEventListener("keydown",e=>{
-  if(shows("quota")&&e.key==="Escape"&&QB.editing){e.preventDefault();const k=QB.editing;qbEdit(null,qbSel(k));}
+  if(shows("quota")&&e.key==="Escape"&&QB.editing&&!e.defaultPrevented){e.preventDefault();const k=QB.editing;qbEdit(null,qbSel(k));}
 });
 document.addEventListener("keydown",e=>{
   const row=e.target.matches?.("[data-ap-row]")&&e.target;
@@ -5693,7 +5694,7 @@ document.addEventListener("submit",e=>{
     leftRaw=document.getElementById("qb-left").value,left=leftRaw===""?NaN:Number(leftRaw),until=document.getElementById("qb-until").value;
   if(!out&&!(left>=0&&left<=100)){QB.saveErr="Percent left is a number from 0 to 100.";render();return;}
   qbPost({action:"set",account,family,out,left:out?null:left,until:until?until+"T00:00:00Z":null}).then(ok=>{
-    if(ok){QB.editing=null;QB.pending=qbSel(k);loadQuotaFromServer();}});
+    if(ok){QB.editing=null;QB.draft={};QB.pending=qbSel(k);loadQuotaFromServer();}});
 });
 /* --- End Quota View --- */
 
@@ -11297,12 +11298,12 @@ function grExps(d){
       ${run}${P.ranked.length?P.ranked.map((i,k)=>grIdeaCard(i,k+1,d)).join(""):`<div class="fog" style="font-size:12px;margin:8px 0">No idea waiting.</div>`}${held}`;
   }).join("");
 }
-// the half-typed new rule: Policies redraws from its other sections too
-let grNew={};
-document.addEventListener("input",e=>{const k=e.target.dataset?.grNew;if(k)grNew[k]=e.target.value});
+// the half-typed new rule and weights: Policies redraws from its other sections too
+let grNew={},grW={};
+document.addEventListener("input",e=>{const d=e.target.dataset;if(d?.grNew)grNew[d.grNew]=e.target.value;if(d?.grW)grW[d.grW]=e.target.value});
 function grSteer(d){
   const names=Object.keys(d.products),w=d.weights;
-  const wi=(k,l)=>`<div class="gr-row" style="margin:6px 0;font-size:13px"><span class="gr-lbl">${l}</span><input class="gr-in" type="number" min="0.5" max="3" step="0.5" value="${esc(w[k])}" data-gr-w="${k}"></div>`;
+  const wi=(k,l)=>`<div class="gr-row" style="margin:6px 0;font-size:13px"><span class="gr-lbl">${l}</span><input class="gr-in" type="number" min="0.5" max="3" step="0.5" value="${esc(grW[k]??w[k])}" data-gr-w="${k}"></div>`;
   return `<div class="gr-card n"><h3>What it optimises</h3><div class="fog" style="font-size:12px">Score = impact^a x confidence^b / effort^c. A weight is a number above 0 and up to 3.</div>${wi("impact","Impact weight")}${wi("confidence","Confidence weight")}${wi("effort","Effort penalty")}
     <button class="btn" type="button" data-gr="weights" ${grBusy.has("weights")?"disabled":""}>Save weights</button>
     <div class="gr-row" style="margin-top:12px;font-size:13px"><span class="gr-lbl">Focus product</span>${names.length?names.map(p=>`<label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" class="pm-sw" data-gr="focus" data-p="${esc(p)}" ${d.products[p].focus?"checked":""} ${grBusy.has("f:"+p)?"disabled":""}>${esc(p)}</label>`).join(" "):`<span class="fog">no product yet</span>`}<span class="ash" style="font-size:12px" ${Tf("Checking a focus product multiplies its experiment scores by 1.5.")}>focus multiplies its scores by 1.5</span></div></div>
@@ -11353,7 +11354,7 @@ document.addEventListener("click",e=>{
   else if(a==="seen")grDo(id,{action:"seen",id});
   else if(a==="autonomy")grDo("a:"+x.dataset.p,{action:"autonomy",product:x.dataset.p,level:x.dataset.level},"Autonomy set");
   else if(a==="focus"){e.preventDefault();grDo("f:"+x.dataset.p,{action:"focus",product:x.dataset.p,on:!grD().products[x.dataset.p].focus})}
-  else if(a==="weights"){const b={action:"weights"};document.querySelectorAll("[data-gr-w]").forEach(i=>b[i.dataset.grW]=+i.value);grDo("weights",b,"Weights saved")}
+  else if(a==="weights"){const b={action:"weights"};document.querySelectorAll("[data-gr-w]").forEach(i=>b[i.dataset.grW]=+i.value);grDo("weights",b,"Weights saved").then(ok=>{if(ok){grW={};render()}})}
   else if(a==="rule_set")grDo("r:"+id,{action:"rule_set",id,on:!!x.dataset.on});
   else if(a==="rule_remove")grDo("r:"+id,{action:"rule_remove",id},"Rule removed");
   else if(a==="rule_add"){const b={action:"rule_add"};document.querySelectorAll("[data-gr-new]").forEach(i=>b[i.dataset.grNew]=i.value.trim());grDo("rule_add",b,"Rule added").then(ok=>{if(ok){grNew={};render()}})}
@@ -11596,6 +11597,7 @@ function navSyncState(r){
   else if(key==="agents/autopilot")autoTab="autopilot";
   else if(key==="agents/supervisor")autoTab="supervisor";
   const [g,t,s]=r.nav;
+  if(g+"/"+t==="settings/policies"&&r.product!=="all")rcProduct=r.product;  // the address picks the comms rules
   pageJump=ONE_PAGE[g+"/"+t]&&s!==pillsOf(tabDef(g,t))[0][0]?{id:SEC_ALIAS[s]||s,until:Date.now()+3000}:null;
   return r;
 }
@@ -11787,15 +11789,21 @@ function lvDid(lv,sc,ro){
     <div class="lvl-log-panel">${lv.pmError?lvEmpty("The log cannot be read",esc(lv.pmError)):rows.length?rows.map(li).join(""):lvEmpty("Nothing done alone yet","What the PM does on its own in this scope shows here with an Undo button.")}</div></section>`;
 }
 /* choices agents applied instead of waiting: open Inbox items, changed through the Inbox's own form */
+const lvDrafts={};  // by item: the pick and note not saved yet, kept through the page's redraws
+document.addEventListener("input",e=>{
+  const f=e.target.closest(".lvl-chg-box");
+  if(f)lvDrafts[f.dataset.form]={c:f.querySelector("input[name=c]:checked")?.value,note:f.note.value};
+});
+document.addEventListener("click",e=>{const b=e.target.closest('[data-lv-default] [data-lever][aria-expanded="true"]');if(b)delete lvDrafts[b.dataset.lever]},true);  // Close drops them
 function lvDefaults(sc){
   const rows=DATA.levers.filter(l=>l.applied&&(sc.type==="global"||(sc.type==="project"?l.project:proj(l.project)?.product)===sc.id));
-  const li=l=>{const a=answers[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name),whyNot=open?tmWhyNot(l):"";
+  const li=l=>{const a=answers[l.id],d=lvDrafts[l.id],chosen=a?.choice??l.reco,label=(l.options.find(o=>o[0]===chosen)||[,chosen])[1],open=openLever===l.id,changed=a&&a.choice!==l.reco,pmName=a?.by&&esc(a.by.name),whyNot=open?tmWhyNot(l):"";
     return `<div class="lvl-log-li${changed?" changed":""}" data-lv-default="${esc(l.id)}"><div class="lvl-log-top"><div class="lvl-log-left"><div class="lvl-log-ic def">D</div><div style="min-width:0">
       <div class="lvl-log-title" ${T("The choice in force.")}>${esc(label)}</div><div class="lvl-log-meta" ${T("The question, its project and its age.")}><span>${esc(l.title)}</span><span>·</span><span class="mono">${esc(lvName("project",l.project))}</span><span>·</span><span>${ago(l.at)} ago</span><span class="lvl-tag${changed?" up":""}">${a?`${changed?"Changed":"Kept"} by ${pmName?`${pmName} (PM)`:"owner"}`:"Default kept"}</span></div></div></div>
       <button class="btn sm" type="button" data-lever="${esc(l.id)}" aria-expanded="${open}">${open?"Close":"Change"}</button></div>
       ${l.why?`<div class="lvl-log-why" ${T("Why the agent picked it.")}>Why: ${esc(l.why)}</div>`:""}${a?.note?`<div class="lvl-log-foot" ${T("The note sent to the agent.")}>${pmName?`${pmName}'s`:"Your"} note: ${esc(a.note)}</div>`:""}
-      ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${chosen===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
-        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(a?.note||"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
+      ${open?`<form class="lvl-chg-box" data-form="${esc(l.id)}"><div class="lvl-chg-opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="lvl-chg-opt" ${T(v===l.reco?"The option the agent applied.":"Pick this instead.")}><input type="radio" name="c" value="${esc(v)}" ${(d?.c??chosen)===v?"checked":""}><span>${esc(t)}</span></label>`).join("")}</div>
+        <textarea class="lvl-chg-note" name="note" placeholder="Optional note for the agent">${esc(d?.note??a?.note??"")}</textarea><div class="form-foot"><button class="btn primary sm" type="submit" ${whyNot?"disabled":""}>Save answer</button><span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>`:""}</div>`};
   return `<section aria-label="Applied by default"><div class="lvl-sec-h"><h2>Applied by default <span class="ct" ${Tf("Open choices agents applied in this scope.")}>${rows.length}</span></h2><span class="fog" style="font-size:12px">Reversible choices made without waiting</span></div>
     <div class="lvl-log-panel">${rows.length?rows.map(li).join(""):lvEmpty("No default choices recorded","When an agent picks a reversible default instead of asking, it shows here with Change.")}</div></section>`;
 }
@@ -12796,7 +12804,7 @@ const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
 let qaFeature=()=>{}; // open New feature on one project; set by the + New block
-const hasMsgDraft=()=>askHasDraft()||lmDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||Object.values(ctrlSteerDrafts).some(v=>String(v||"").trim());  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>askHasDraft()||lmDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -13109,13 +13117,12 @@ document.addEventListener("click",e=>{
   const gs=e.target.closest("[data-gsub]");if(gs){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],route.nav[1],gs.dataset.gsub);return}
   const tp=e.target.closest("[data-period]");if(tp){showAllTokens=false;tokPeriod=tp.dataset.period;render();return}
   const pcKind=e.target.closest("[data-pc-kind]");if(pcKind){prCostState.kindFilter=pcKind.dataset.pcKind;render();return}
-  const pcPeriod=e.target.closest("[data-pc-period]");if(pcPeriod){prCostState.period=pcPeriod.dataset.pcPeriod;render();return}
   const pcProj=e.target.closest("[data-pc-proj]");if(pcProj){const pid=pcProj.dataset.pcProj;prCostState.projectFilter=prCostState.projectFilter===pid?"all":pid;render();return}
   if(e.target.closest("[data-pc-proj-clear]")){prCostState.projectFilter="all";render();return}
   const pcSort=e.target.closest("[data-pc-sort]");if(pcSort){const k=pcSort.dataset.pcSort;if(prCostState.sortKey===k)prCostState.sortDir=prCostState.sortDir==="desc"?"asc":"desc";else{prCostState.sortKey=k;prCostState.sortDir=k==="item"?"asc":"desc";}render();return}
   if(e.target.closest("#prCostSearchClr")){prCostState.search="";render();$("#prCostSearch")?.focus();return}
   if(e.target.closest("#prCostResetFilters")){prCostState.kindFilter="all";prCostState.projectFilter="all";prCostState.search="";render();return}
-  if(e.target.closest("#prCostExpand30d")){prCostState.period="30d";render();return}
+  if(e.target.closest("#prCostExpand30d")){tokPeriod="30d";render();return}
   if(e.target.closest("#prCostRetry")){prCostState.error=null;prCostState.ignoreTelemetryErr=false;if(DATA.prCosts&&!DATA.prCosts.error&&DATA.prCosts.summary?.window)render();else location.reload();return}
   if(e.target.closest("#prCostViewCached")){prCostState.ignoreTelemetryErr=true;render();return}
   const pcRow=e.target.closest("tr[data-pc-id]");if(pcRow&&!e.target.closest("a,button")){openCostDrawer(pcRow.dataset.pcId);return}
@@ -13272,14 +13279,7 @@ document.addEventListener("input",e=>{
   }
   if(e.target.closest("[data-form]")){dirty=true;tick()}
   const inp=e.target.closest("[data-agent-input]");
-  if(inp){
-    const f=inp.form,l=inp.value.length;
-    const cnt=f?.querySelector(".char-counter");
-    if(cnt){cnt.textContent=l.toLocaleString()+" / 2,000";cnt.className="char-counter"+(l>=2000?" limit":l>=1800?" warn":"")}
-    const btn=f?.querySelector("button[type=submit]");
-    if(btn)btn.disabled=!inp.value.trim();
-    tick();
-  }
+  if(inp){agentDrafts[inp.dataset.agentInput]=inp.value;paintCompose(inp.dataset.agentInput);tick()}
 });
 document.addEventListener("input",e=>{
   if(e.target.id==="protoSearch"){
@@ -13303,15 +13303,14 @@ document.addEventListener("submit",e=>{
   const mf=e.target.closest("[data-agent-form]");
   if(mf){
     e.preventDefault();
-    if(mf.dataset.busy)return;
     const hc=mf.dataset.agentForm;
+    if(agentSending.has(hc))return;
     const a=DATA.agents.find(x=>x.hc===hc);
     if(!a||!a.thread)return;
     const inp=mf.querySelector("textarea");
     const text=inp?.value?.trim();
     if(!text||text.length>2000)return;
-    mf.dataset.busy="1";
-    sendMsg(a,text,mf);
+    sendMsg(a,text);
     return;
   }
   const f=e.target.closest("[data-form]");if(!f)return;e.preventDefault();
@@ -13344,7 +13343,7 @@ document.addEventListener("submit",e=>{
      }
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
      const {held,...saved}=b;
-     for(const k in answers)delete answers[k];Object.assign(answers,saved);vbForget(vk);openLever=null;dirty=false;
+     for(const k in answers)delete answers[k];Object.assign(answers,saved);delete lvDrafts[id];vbForget(vk);openLever=null;dirty=false;
      askDecided(id,choice,held);render()
    }),()=>fail("the server did not answer"));
 });

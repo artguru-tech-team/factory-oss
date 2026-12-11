@@ -5,7 +5,8 @@ Factory > Health and Settings > Policies. Their pills are gone. Every old addres
 opens the page at that section, or opens that role's drawer.
 
 Every button and control the removed screens had is listed here with its new place.
-`tests/test_agents_browser.mjs` clicks the moved ones.
+`tests/test_agents_browser.mjs` clicks many of them. Control, PR cost, review routing and the
+supervisor toggle are clicked in their own `tests/test_*_browser.mjs`.
 
 ## Control and Sessions (were two pills under Agents > Live)
 
@@ -63,11 +64,15 @@ Every button and control the removed screens had is listed here with its new pla
 
 | Action | New place |
 |---|---|
-| 24 h, 7 d, 30 d (was repeated on three pills) | One switch at the top of the page |
+| 24 h, 7 d, 30 d (was repeated on three pills) | One switch at the top of the page, "By PR and issue" included |
+| By PR & issue's own 24 h, 7 d, 30 d switch | Removed. The switch at the top drives it |
+| "Switch to 30 d window" on an empty PR list | Same button; it moves the top switch |
 | Token source warning or error (was repeated per pill) | Once, under the switch |
 | Budgets: Change, Save, Clear, Cancel | Section "Spend", first |
 | Quota: Refresh now, Try again, provider filter, account rows | Section "Quota" |
+| Quota hand entry: state, percent left, back on, Save, Cancel, "Use the reading" | Section "Quota", under the account's row |
 | Dispatcher read | Section under Quota. Warnings that apply to both print once, in Quota |
+| Dispatcher read: "Needs a Claude model", "Has private code", "Why not the others" | Same section |
 | By day, By agent (show unpriced rows), Token sources | Their own sections |
 | By PR & issue and Cost per PR: filters, sort, open a PR's cost drawer, retry the scan | Section "By PR and issue" |
 

@@ -15,14 +15,21 @@ const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the
 const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);
 const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.ctx?.kind==="pm"&&pmTalk.sending||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
 // a page id is <product>/<view>: the view stays when a screen moves in the menu, so its conversation follows it
-const askPageLabel=id=>routeOfView(...id.split("/").slice(1))?.name||id;
+// a tab that is one page is named as the tab: the section in its address is not where you are scrolled to
+const askPageLabel=id=>{
+  const at=routeOfView(...id.split("/").slice(1));
+  if(!at)return id;
+  const onePage=ONE_PAGE[at.g+"/"+at.t]&&!(at.g+"/"+at.t==="agents/team"&&!TEAM_SECTIONS.includes(at.s));  // a role drawer is its own screen
+  return onePage?GROUPS[at.g].label+" > "+tabDef(at.g,at.t)[1]:at.name;
+};
 function askPageCtx(){
   const open=flowAskCtx();  // the Flow row drawer is what you look at
   if(open)return open;
   if(teamRole()==="pm")return ASK_PM;
   if(route.id&&proj(route.id))return {kind:"project",id:route.id};
   if(openLever&&document.querySelector(`#main [data-form="${CSS.escape(openLever)}"]`))return {kind:"inbox",id:openLever};
-  return {kind:"page",id:[route.product||"all",route.group,route.tab,route.sec].filter(Boolean).join("/")};
+  const [g,t]=route.nav,view=ONE_PAGE[g+"/"+t]&&!teamRole()?[pillsOf(tabDef(g,t))[0][2]]:[route.group,route.tab,route.sec];  // one page, one conversation
+  return {kind:"page",id:[route.product||"all",...view].filter(Boolean).join("/")};
 }
 // above an open drawer the panel has to be modal (the drawer is), else it sits beside a usable page
 function askShow(){

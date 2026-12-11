@@ -168,10 +168,12 @@ async function newPage(width) {
 
   // a dot opens the drawer of its agent
   if (dotsAll > 0) {
+    const name = await page.locator(".og-tl .og-dot").first().evaluate(d => ogById()[OG().actions[+d.dataset.ogi].agent].name);
     await page.locator(".og-tl .og-dot").first().hover();
     await page.locator(".og-tl .og-dot").first().click();
     await page.waitForTimeout(300);
-    if (!(await page.locator(".og-drawer.on, #flowSide[open]").count())) problems.push("a timeline dot did not open the drawer");
+    const shown = await page.locator(".og-drawer.on, #flowSide[open]").first().innerText().catch(() => "");
+    if (!shown.toLowerCase().includes(name.toLowerCase())) problems.push(`a timeline dot of ${name} opened: "${shown.slice(0, 60)}"`);
     await page.click((await page.locator("#flowSide[open]").count()) ? "[data-flow-side-close]" : "#ogClose");
   }
 

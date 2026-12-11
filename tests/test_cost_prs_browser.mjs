@@ -99,18 +99,18 @@ async function run() {
     }
 
     // 3. Window pills: 24h vs 30d
-    await page.click('[data-pc-period="24h"]');
+    await page.click('#tokTimePills [data-period="24h"]');
     const rows24h = await page.locator("tr[data-pc-id]").count();
     ok(rows24h === 2, `24h window shows 2 rows (#142 and #88, got ${rows24h})`);
 
-    await page.click('[data-pc-period="30d"]');
+    await page.click('#tokTimePills [data-period="30d"]');
     const rows30d = await page.locator("tr[data-pc-id]").count();
     ok(rows30d === 8, `30d window shows 8 rows (includes #118 and #119, got ${rows30d})`);
     const sharedText = await page.locator("#sec-by-pr").innerText();
     ok(/\bshared\b/i.test(sharedText), "30d window shows shared badge on split-session PRs");
 
     // Back to 7d
-    await page.click('[data-pc-period="7d"]');
+    await page.click('#tokTimePills [data-period="7d"]');
     ok((await page.locator("tr[data-pc-id]").count()) === 6, "Returned cleanly to 7d window");
 
     // 4. Kind filter, search input + clear, project card toggle, dedupe toggle
@@ -185,12 +185,12 @@ async function run() {
 
     // Empty window / project state renders .empty-box with action buttons
     await page.click('[data-pc-proj="beta-cli"]');
-    await page.click('[data-pc-period="24h"]');
+    await page.click('#tokTimePills [data-period="24h"]');
     ok((await page.locator("#sec-by-pr .empty-box").count()) === 1, "Empty 24h project window renders .empty-box");
     await page.click("#prCostExpand30d");
     ok((await page.locator("tr[data-pc-id]").count()) === 1, "Switch to 30 d window restores Beta CLI PR");
     await page.click("[data-pc-proj-clear]");
-    await page.click('[data-pc-period="7d"]');
+    await page.click('#tokTimePills [data-period="7d"]');
 
     await page.evaluate(() => { prCostState.loading = true; render(); });
     ok((await page.locator('[role="status"] .skel-box').count()) >= 1, "Loading state renders skeleton boxes");
@@ -316,7 +316,7 @@ async function run() {
       DATA.prCosts.rows = DATA.prCosts.rows.filter(r => r.project !== "beta-cli");
       render();
     });
-    await page.click('[data-pc-period="30d"]');
+    await page.click('#tokTimePills [data-period="30d"]');
     const kpiTruncUnfiltered = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     const footTruncUnfiltered = await page.locator("table.pc-tbl tfoot td").last().innerText();
     const footTruncUnknown = await page.locator("table.pc-tbl tfoot").innerText();
@@ -352,7 +352,7 @@ async function run() {
       delete window.__origPrCosts;
       render();
     });
-    await page.click('[data-pc-period="7d"]');
+    await page.click('#tokTimePills [data-period="7d"]');
 
     // 8f. Finding 5: drawer safe URL check, .dw-title overflow-wrap:anywhere, and Split by model token column
     await page.evaluate(() => {

@@ -76,35 +76,85 @@ const fakeSupport = page => page.route("**/api/support-outputs*", r => {
   return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: soItems }) });
 });
 
+// the seed has no quota account: serve one and record the writes
+const fakeQuota = (page, posts = []) => page.route("**/api/quota*", r => {
+  if (r.request().method() === "POST") { posts.push(r.request().postDataJSON()); return r.fulfill({ status: 200, contentType: "application/json", body: '{"ok":true}' }); }
+  return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ errors: [], route: { pick: null, open: 0, total: 1, later: [], skipped: [] },
+    accounts: [{ id: "a1", name: "Worker one", driver: "antigravity", stale: false, checkedAt: new Date().toISOString(),
+      families: { gemini: { status: "ok", left: 50, out: false, source: "t3", window: "", at: null, resetsAt: null } } }] }) });
+});
+// nor any session that can receive a message
+const addSession = page => page.evaluate(() => {
+  DATA.relayConfigured = true;
+  DATA.agents.push({ hc: "zz9", who: "Builder", via: "t3", provider: "test", model: "", state: "run", thread: "t-disputes", canReceive: true, at: DATA.builtAt });
+  render();
+});
+
 try {
   // ---- Live: Control and Sessions on one page ----
   const page = await open(1280, "#/all/agents/live", fakeSupport);
   check(await secs(page) === "control,sessions", `Live sections: ${await secs(page)}`);
   check(await page.locator("#sec-control [data-ctrl-act='cap-inc']").count() === 1, "Live: no daily cap stepper");
   check(await page.locator("#sec-sessions .agents-tbl").count() === 1, "Live: no sessions table");
-  const capPost = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/api/"), { timeout: 5000 }).catch(() => null);
+  const capVal = () => page.locator("#sec-control .ctrl-stepper:has([data-ctrl-act='cap-inc']) .val").innerText();
+  const capWas = Number(await capVal());
   await page.click("#sec-control [data-ctrl-act='cap-inc']");
-  check(Boolean(await capPost), "Live: the cap stepper posts nothing");
+  await page.waitForFunction(n => [...document.querySelectorAll("#sec-control .ctrl-stepper")].some(s => s.querySelector("[data-ctrl-act='cap-inc']") && Number(s.querySelector(".val").textContent) === n), capWas + 1, { timeout: 5000 }).catch(() => {});
+  check(Number(await capVal()) === capWas + 1, `Live: the daily cap stepper shows ${await capVal()}, wanted ${capWas + 1}`);
+  await page.reload({ waitUntil: "networkidle" });
+  await page.waitForTimeout(800);
+  check(Number(await capVal()) === capWas + 1, `Live: the daily cap is not saved (${await capVal()} after reload)`);
   await page.screenshot({ path: path.join(outDir, "live-1280.png"), fullPage: true });
   // Control redraws the page: a half-typed session message under it must stay
-  // the seed has no sessions: add one that can receive a message
-  await page.evaluate(() => {
-    DATA.relayConfigured = true;
-    DATA.agents.push({ hc: "zz9", who: "Builder", via: "t3", provider: "test", model: "", state: "run", thread: "t-disputes", canReceive: true, at: DATA.builtAt });
-    render();
-  });
+  await addSession(page);
   await page.click("#sec-sessions [data-agent-msg]:not([disabled])");
   const box = "#sec-sessions textarea[data-agent-input]";
   await page.fill(box, "half typed message");
   await page.click('#sec-control .ctrl-fchip[aria-pressed="false"] >> nth=0');
   check(await page.inputValue(box) === "half typed message", `Live: a Control redraw loses the session message: "${await page.inputValue(box)}"`);
   check(await page.locator("#sec-sessions [data-agent-form] button[type=submit]").isEnabled(), "Live: Send is disabled after the redraw");
+  // a redraw while the message is on its way: it must not stay in the box for a second click
+  const sent = [];
+  await page.route("**/api/messages*", async r => {
+    if (r.request().method() !== "POST") return r.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+    sent.push(r.request().postDataJSON().text);
+    await new Promise(res => setTimeout(res, 1500));
+    return r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ id: "m9", at: new Date().toISOString(), text: sent.at(-1), state: "sent" }) });
+  });
+  const send = "#sec-sessions [data-agent-form] button[type=submit]";
+  await page.fill(box, "ship it");
+  await page.click(send);
+  await page.click('#sec-control .ctrl-fchip[aria-pressed="false"] >> nth=0');
+  check(await page.locator(send).isDisabled(), "Live: Send is enabled while the message is still on its way");
+  await page.waitForTimeout(2200);
+  check(await page.inputValue(box) === "", `Live: the sent message stays in the box: "${await page.inputValue(box)}"`);
+  check(await page.locator(send).isDisabled(), "Live: Send is enabled on an empty box after a send");
+  await page.click(send, { force: true });
+  await page.waitForTimeout(300);
+  check(sent.join("|") === "ship it", `Live: posted ${JSON.stringify(sent)}`);
+  // closing the panel keeps what was typed, as the Ask panel does
+  await page.fill(box, "kept for later");
+  await page.click("#sec-sessions .panel-close-btn");
+  await page.click("#sec-sessions [data-agent-msg]:not([disabled])");
+  check(await page.inputValue(box) === "kept for later", "Live: reopening the session loses the draft");
+  await page.fill(box, "");
+  await page.unroute("**/api/messages*");
   await page.click("#sec-sessions .panel-close-btn");
 
   // ---- Team: role rows, org chart, timeline ----
   await go(page, "#/all/agents/team");
   const rows = await page.locator(".role-row b").allInnerTexts();
   check(rows.join() === "Supervisor,Product manager,Growth,Support sweep", `Team role rows: ${rows}`);
+  const dots = await page.evaluate(() => {
+    const by = ogById(), ids = ["supervisor", "pm", "growth", "support"], was = ids.map(i => by[i]?.status);
+    ["ok", "late", "failing", "ok"].forEach((s, i) => { if (by[ids[i]]) by[ids[i]].status = s; });
+    render();
+    const out = [...document.querySelectorAll(".role-row .dot")].map((d, i) => by[ids[i]] ? d.className.replace("dot ", "") : "none");
+    ids.forEach((id, i) => { if (by[id]) by[id].status = was[i]; });
+    render();
+    return out;
+  });
+  check(dots.join() === "d-running,d-quota,d-failed,d-running", `Team: role dots for ok, late, failing, ok are ${dots}`);
   check(await page.locator("#sec-chart .og-cols").count() === 1 && await page.locator("#sec-timeline .og-tl").count() === 1, "Team: org chart and timeline");
   await page.click("#ogExplain");
   check(await page.locator("#ogWrap.explain").count() === 1, "Team: Explain");
@@ -141,6 +191,12 @@ try {
   await page.click("#ogTlBtn");
   await page.waitForTimeout(600);
   check(await hashIs(page) === "#/all/agents/team/timeline" && await page.evaluate(() => document.querySelector("#sec-timeline").getBoundingClientRect().top < innerHeight / 2), "Show on timeline scrolls to it");
+  await page.evaluate(() => scrollTo(0, 0));
+  await page.click('#sec-chart [data-og-id="builder"]');
+  await page.waitForSelector("#ogDrawer.on", { timeout: 5000 });
+  await page.click("#ogTlBtn");
+  await page.waitForTimeout(600);
+  check(await page.evaluate(() => document.querySelector("#sec-timeline").getBoundingClientRect().top < innerHeight / 2), "Show on timeline does nothing the second time");
 
   // from "About this role", another role's card opens over the page, not behind the drawer
   await go(page, "#/all/agents/team/pm");
@@ -161,10 +217,6 @@ try {
   await page.click('#flowSideBody .role-acts a:has-text("Runs")');
   await page.waitForTimeout(500);
   check(await hashIs(page) === "#/all/agents/team/growth-runs" && (await page.locator("#flowSideBody").innerText()).includes("Log"), "Growth: Runs");
-
-  // ---- Supervisor drawer keeps its live toggle when there is a run ----
-  await go(page, "#/all/agents/team/supervisor");
-  if (await page.locator("#flowSideBody [data-sv-live]").count()) await page.click("#flowSideBody [data-sv-live]");
 
   // ---- Support drawer ----
   await go(page, "#/all/agents/team/content");
@@ -244,6 +296,8 @@ try {
   await page.click("[data-ask-close]");
 
   // ---- Spend & quota ----
+  const qbPosts = [];
+  await fakeQuota(page, qbPosts);
   await go(page, "#/all/factory/spend");
   check(await secs(page) === "spend,quota,dispatcher,by-day,by-agent,by-pr,sources", `Spend sections: ${await secs(page)}`);
   await page.click('#tokTimePills [data-period="30d"]');
@@ -255,6 +309,48 @@ try {
   check(await page.inputValue("#bgt-amt") === "125", "Spend: the time window loses the typed budget");
   await page.click("#sec-spend [data-budget-cancel]");
   check(await page.locator("#sec-spend [data-budget-form]").count() === 0, "Spend: Cancel closes it");
+  // one time window for the whole page, "By PR and issue" included
+  // this seed has no readable token source: an empty but healthy one shows each section's window
+  await page.evaluate(() => { window.__tk0 = [DATA.tokenWarnings, DATA.prCosts]; DATA.tokenWarnings = []; DATA.prCosts = { rows: [], projects: [], summary: { totalUsd: 0 } }; render(); });
+  await page.click('#tokTimePills [data-period="30d"]');
+  const prText = await page.locator("#sec-by-pr").innerText();
+  check(await page.locator("#main .time-pills").count() === 1, `Spend: ${await page.locator("#main .time-pills").count()} time switches on the page`);
+  check(/30d/.test(prText) && !/7d/.test(prText), `Spend: By PR and issue keeps its own window: ${prText.slice(0, 160)}`);
+  await page.click('#tokTimePills [data-period="7d"]');
+  await page.evaluate(() => { [DATA.tokenWarnings, DATA.prCosts] = window.__tk0; render(); });
+  // a hand quota entry survives the other controls of the page
+  await page.waitForSelector('#sec-quota [data-qb-edit="a1|gemini"]', { timeout: 5000 });
+  await page.click('#sec-quota [data-qb-edit="a1|gemini"]');
+  const until = new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10);
+  await page.selectOption("#qb-st", "out");
+  await page.fill("#qb-left", "7");
+  await page.fill("#qb-until", until);
+  const typed = async () => [await page.inputValue("#qb-st"), await page.inputValue("#qb-left"), await page.inputValue("#qb-until")].join();
+  await page.click('#tokTimePills [data-period="30d"]');
+  check(await typed() === `out,7,${until}`, `Spend: the time window loses the quota entry: ${await typed()}`);
+  await page.click("#sec-spend [data-budget-edit]");
+  check(await typed() === `out,7,${until}`, `Spend: the budget editor loses the quota entry: ${await typed()}`);
+  // Escape closes the editor you are in, not both
+  await page.focus("#qb-left");
+  await page.keyboard.press("Escape");
+  check(await page.locator("[data-qb-form]").count() === 0 && await page.locator("[data-budget-form]").count() === 1, "Spend: Escape in the quota editor closes the budget editor");
+  await page.click('#sec-quota [data-qb-edit="a1|gemini"]');
+  check(await typed() === "ok,50,", `Spend: a cancelled quota entry comes back: ${await typed()}`);
+  if (!(await page.locator("#bgt-amt").count())) await page.click("#sec-spend [data-budget-edit]");
+  await page.focus("#bgt-amt");
+  await page.keyboard.press("Escape");
+  check(await page.locator("[data-qb-form]").count() === 1 && await page.locator("[data-budget-form]").count() === 0, "Spend: Escape in the budget editor closes the quota editor");
+  if (!(await page.locator("#qb-st").count())) await page.click('#sec-quota [data-qb-edit="a1|gemini"]');
+  await page.selectOption("#qb-st", "out");
+  await page.fill("#qb-until", until);
+  await page.click('#tokTimePills [data-period="7d"]');
+  await page.click('[data-qb-form] button[type="submit"]');
+  await page.waitForSelector("[data-qb-form]", { state: "detached", timeout: 5000 }).catch(() => {});
+  check(qbPosts.length === 1 && qbPosts[0].out === true && qbPosts[0].until === `${until}T00:00:00Z`, `Spend: Save posted ${JSON.stringify(qbPosts)}`);
+  // a broken token source hides only what it feeds, not the page about the sources
+  await page.evaluate(() => { window.__tk = [DATA.tokenWarnings, DATA.tokenSourcesLoaded]; DATA.tokenWarnings = ["source unreadable"]; DATA.tokenSourcesLoaded = false; render(); });
+  check((await page.locator("#sec-sources").innerText()).includes("agents outside T3") && (await page.locator("#sec-by-day").innerText()).trim() === "", "Spend: a broken source hides Token sources");
+  await page.evaluate(() => { [DATA.tokenWarnings, DATA.tokenSourcesLoaded] = window.__tk; render(); });
   await page.screenshot({ path: path.join(outDir, "spend-1280.png"), fullPage: true });
 
   // ---- Health ----
@@ -268,20 +364,61 @@ try {
   await page.waitForSelector("#sec-comms .rc", { timeout: 8000 }).catch(() => {});
   check(await secs(page) === "levels,review,intake,comms,growth", `Policies sections: ${await secs(page)}`);
   check((await page.locator("#sec-review h2").first().innerText()) === "Review routing", "Review routing is the second section");
-  const lv = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/api/levels"), { timeout: 5000 }).catch(() => null);
-  await page.click('#sec-levels [data-lv-set][data-lvl="off"]:not([disabled]):not(.locked-on) >> nth=0');
-  check(Boolean(await lv), "Policies: an action level saves");
-  const bp = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/api/board"), { timeout: 5000 }).catch(() => null);
+  const off = page.locator('#sec-levels [data-lv-set][data-lvl="off"]:not([disabled]):not(.locked-on)').first();
+  const offKey = await off.getAttribute("data-lvk");
+  const lv = page.waitForResponse(r => r.request().method() === "POST" && r.url().includes("/api/levels"), { timeout: 5000 }).catch(() => null);
+  await off.click();
+  check((await lv)?.ok(), "Policies: an action level is not saved");
+  await page.waitForTimeout(500);
+  check(await page.locator(`#sec-levels [data-lvk="${offKey}"]`).getAttribute("aria-checked") === "true", "Policies: the saved action level does not show");
+  const apWas = await page.locator("#sec-intake [data-bautopromote]").isChecked();
+  const bp = page.waitForResponse(r => r.request().method() === "POST" && r.url().includes("/api/board"), { timeout: 5000 }).catch(() => null);
   await page.click("#sec-intake [data-bautopromote]");
-  check(Boolean(await bp), "Policies: Auto-promote saves");
+  check((await bp)?.ok(), "Policies: Auto-promote is not saved");
+  await page.waitForTimeout(500);
+  check(await page.locator("#sec-intake [data-bautopromote]").isChecked() === !apWas, "Policies: Auto-promote does not keep its new state");
   check(await page.locator("#sec-intake #boardRules").isVisible(), "Policies: intake rules list is open");
   check(await page.locator("#sec-comms [data-rc-product]").count() > 0 && await page.locator("#sec-comms .rc-rules-grid").count() === 1, "Policies: comms rules and product selector");
+  const impact = '#sec-growth [data-gr-w="impact"]';
+  await page.fill(impact, "2.5");
+  // the seed has no open PR, so no Review routing filter: an Action levels filter redraws the same page
+  await page.click('#sec-levels [data-lv-filter="ask"]');
+  await page.click('#sec-levels [data-lv-filter="all"]');
+  check(await page.inputValue(impact) === "2.5", `Policies: another section's filter loses the typed weight: ${await page.inputValue(impact)}`);
+  await page.fill(impact, "2.5");
   const gw = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/api/growth"), { timeout: 5000 }).catch(() => null);
   await page.click('#sec-growth [data-gr="weights"]');
-  check(Boolean(await gw), "Policies: growth weights save");
+  check((await gw)?.postDataJSON().impact === 2.5, "Policies: the typed growth weight is not the one saved");
   // the reply redraws the section: type only after it
   await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("Weights saved"));
   await page.waitForFunction(() => !document.querySelector('#sec-growth [data-gr="weights"]').disabled);
+  check(await page.inputValue(impact) === "2.5", `Policies: the saved weight does not show: ${await page.inputValue(impact)}`);
+  // a default-applied choice being changed: the note and the pick survive another section's redraw
+  const answers = [];
+  await page.route("**/api/answers*", r => { answers.push(r.request().postDataJSON()); return r.fulfill({ status: 200, contentType: "application/json", body: "{}" }); });
+  await page.evaluate(() => {
+    DATA.levers.push({ id: "zzd", project: "healthy", title: "Which store", applied: true, reco: "a", options: [["a", "A"], ["b", "B"]], at: DATA.builtAt, why: "reversible" });
+    render();
+  });
+  const chg = '[data-lv-default="zzd"]';
+  await page.click(`${chg} [data-lever]`);
+  await page.check(`${chg} input[value="b"]`);
+  await page.fill(`${chg} textarea`, "take B, it is cheaper");
+  await page.click("#sec-intake [data-bautopromote]");
+  await page.waitForTimeout(800);
+  check(await page.inputValue(`${chg} textarea`) === "take B, it is cheaper", `Policies: Auto-promote loses the Change note: "${await page.inputValue(`${chg} textarea`)}"`);
+  check(await page.isChecked(`${chg} input[value="b"]`), "Policies: Auto-promote loses the picked option");
+  await page.click(`${chg} button[type="submit"]`);
+  await page.waitForTimeout(500);
+  check(answers[0]?.zzd?.choice === "b" && answers[0]?.zzd?.note === "take B, it is cheaper", `Policies: Save answer posted ${JSON.stringify(answers)}`);
+  await page.click(`${chg} [data-lever]`);
+  check(await page.inputValue(`${chg} textarea`) === "", "Policies: a saved note comes back as a draft");
+  await page.fill(`${chg} textarea`, "never mind");
+  await page.click(`${chg} [data-lever]`);
+  await page.click(`${chg} [data-lever]`);
+  check(await page.inputValue(`${chg} textarea`) === "", "Policies: a closed note comes back");
+  await page.click(`${chg} [data-lever]`);
+  await page.unroute("**/api/answers*");
   await page.fill('#sec-growth [data-gr-new="label"]', "No popups");
   await page.fill('#sec-growth [data-gr-new="tag"]', "popup");
   // another section of the same page redraws it: the half-typed rule must stay
@@ -296,16 +433,38 @@ try {
   await page.click('#sec-growth [data-gr="rule_remove"]');
   await page.waitForSelector('#sec-growth [data-gr="rule_remove"]', { state: "detached", timeout: 5000 });
   await page.screenshot({ path: path.join(outDir, "policies-1280.png"), fullPage: true });
+  // the Ask chip names the tab, not the section in the address
+  await page.locator("#sec-growth").scrollIntoViewIfNeeded();
+  await page.keyboard.press("/");
+  await page.waitForSelector("#askCtx .ask-chip", { timeout: 5000 });
+  const chip = await page.locator("#askCtx").innerText();
+  check(chip.includes("Settings > Policies") && !chip.includes("Action levels"), `Policies: the Ask chip says "${chip}"`);
+  await page.click("[data-ask-close]");
+  // the product in the address picks the comms rules (the seed has comms for one product: add a second)
+  await page.evaluate(() => { DATA.comms.products.store = { ...DATA.comms.products.acme }; render(); });
+  const keys = await page.locator("#sec-comms [data-rc-product]").evaluateAll(els => els.map(e => e.dataset.rcProduct));
+  check(keys.length > 1, `Policies: one comms product only (${keys})`);
+  await go(page, `#/${keys.at(-1)}/ship/comms/rules`);
+  await page.waitForSelector("#sec-comms .rc", { timeout: 8000 }).catch(() => {});
+  check(await page.locator(`#sec-comms [data-rc-product="${keys.at(-1)}"].active`).count() === 1, `Policies: ${keys.at(-1)} in the address, ${await page.locator("#sec-comms [data-rc-product].active").getAttribute("data-rc-product")} selected`);
   await page.close();
 
   // ---- 320 px ----
-  const phone = await open(320, "#/all/agents/live", fakeSupport);
+  const phone = await open(320, "#/all/agents/live", async p => { await fakeSupport(p); await fakeQuota(p); });
   for (const h of ["agents/live", "agents/team", "agents/team/supervisor", "agents/team/pm", "agents/team/growth", "agents/team/content", "factory/spend", "factory/health", "settings/policies"]) {
     await go(phone, `#/all/${h}`);
     const over = await sideways(phone);
     check(over <= 0, `320: ${h} scrolls sideways by ${over}px`);
     await phone.screenshot({ path: path.join(outDir, `${h.replace(/\//g, "_")}-320.png`) });
   }
+  // the same pages with something in them: an open session panel and an open quota entry
+  await go(phone, "#/all/agents/live");
+  await addSession(phone);
+  await phone.click("#sec-sessions [data-agent-msg]:not([disabled])");
+  check(await sideways(phone) <= 0, "320: an open session message panel scrolls sideways");
+  await go(phone, "#/all/factory/spend");
+  await phone.click('#sec-quota [data-qb-edit="a1|gemini"]');
+  check(await sideways(phone) <= 0, "320: an open quota entry scrolls sideways");
   await go(phone, "#/all/agents/team/pm");
   await phone.click('#flowSideBody [data-ask-kind="pm"]');
   await phone.waitForSelector("#askPm [data-pm-talk]");

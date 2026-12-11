@@ -13,14 +13,14 @@ function teamRoles(){
   const by=ogById();
   const rows=[["supervisor","Supervisor"],["pm","Product manager"],["growth","Growth"],["support","Support sweep"]].map(([id,name])=>{
     const a=by[id];
-    return `<div class="role-row"><i class="dot ${a?{failing:"d-failed",late:"d-quota",working:"d-running"}[a.status]||"d-unknown":"d-unknown"}"></i><div class="main"><b>${name}</b><div class="fog">${a?esc(a.when):"No record yet"}</div></div><div class="og-track">${a?ogDots(a):""}</div>
+    return `<div class="role-row"><i class="dot ${a?{ok:"d-running",late:"d-quota",failing:"d-failed"}[a.status]||"d-unknown":"d-unknown"}"></i><div class="main"><b>${name}</b><div class="fog">${a?esc(a.when):"No record yet"}</div></div><div class="og-track">${a?ogDots(a):""}</div>
       <a class="btn sm" data-role-open="${id}" href="${esc(navHref(route.product,"agents","team",ROLE_DRAWER[id]))}">Open</a></div>`;
   });
   return `<div class="box" style="padding:0;margin-top:16px">${rows.join("")}</div>`;
 }
 function spendPage(){
   const warn=tokWarnBanner(),broken=warn&&!tokSourcesLoaded();
-  const tok=id=>pageSec(id,"",broken?"":viewTokens("all",id));
+  const tok=id=>pageSec(id,"",broken&&id!=="sources"?"":viewTokens("all",id));  // Token sources explains the broken one
   // one time window and one source warning for the whole page; most sections bring their own heading
   return `<div class="role-acts" style="justify-content:flex-end">${tokPeriodPills()}</div>${warn}`
     +pageSec("spend","",viewTokens("all","spend"))
