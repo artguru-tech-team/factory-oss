@@ -103,7 +103,7 @@ const routes = [];
     idea: document.querySelector("#qaBtn")?.textContent || "",
   }));
   check(shape.groups === "Today,Pipeline,Agents,Factory,Settings", `five groups (${shape.groups})`);
-  check(shape.tabs === 16, `16 tabs (${shape.tabs})`);
+  check(shape.tabs === 18, `18 tabs (${shape.tabs})`);
   check(shape.bar === "today,pipeline,agents,factory,settings", `the phone bar has the five groups (${shape.bar})`);
   check(shape.idea.startsWith("+ Idea"), `the header button reads + Idea (${shape.idea})`);
   await page.click("#qaBtn");

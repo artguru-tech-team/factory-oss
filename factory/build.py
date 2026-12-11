@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, config, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -124,7 +124,7 @@ def log_rows(box, projects, ids):
         label = next((t for k, t in it["options"] if k == choice), choice or (a or {}).get("note") or "resolved")
         pm_by = (a or {}).get("by")  # set only when a project PM answered instead of the owner
         rows.append({"at": (a or {}).get("at") or it["resolvedAt"], "project": it["project"], "text": it["title"],
-                     "choice": label, "by": "pm" if pm_by else "you" if choice and a else "closed" if a else "default",
+                     "choice": label, "by": ("worker" if pm_by.get("worker") else "sent" if pm_by.get("sent") else "pm") if pm_by else "you" if choice and a else "closed" if a else "default",
                      **({"who": pm_by["name"]} if pm_by else {})})
     for it in box.get("items", []):
         if it["kind"] == "applied" and it["project"] in ids:
@@ -978,6 +978,9 @@ def lever(it, handles=None):
     # a held "Do it" is code-routed, yet Approve sends its agent the request, the note and the files
     lv["no_agent"] = not tid and relay.code_read(it) and it.get("from") != ask.KIND  # the attach box then promises no agent
     lv["for_pm"] = it.get("for_pm") is True  # the page shows it as waiting on the project's PM
+    if why := delegate.not_sendable(it):
+        lv["noSend"] = why  # the page shows a lock instead of Send to...
+    lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
     lv["snooze"] = it.get("snooze")
     return lv
 

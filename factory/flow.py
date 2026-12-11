@@ -9,7 +9,7 @@ import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import autopilot, board, config, feature, growth, levels, org, pm, release, runner, sources, store, t3
+from . import autopilot, board, config, feature, growth, levels, org, pm, release, runner, sources, store, t3, team
 
 REL = "flow.json"
 STAGES = ("Idea", "Prototype", "Validated", "Build", "Review", "Released", "Day 7/30")
@@ -185,15 +185,20 @@ def _about(it):
     return it.get("project")
 
 
+def _elsewhere(it, now):
+    """True while an open question does not wait on you: it is snoozed, or sent to someone."""
+    return store.snoozed(it, now) or bool(team.active_delegation(it))
+
+
 def _open_asks(now):
-    """({id: open question}, {item id it is about: the oldest one waiting on you}). A snoozed question is still open,
-    so it keeps its feature record, but it does not wait on you."""
+    """({id: open question}, {item id it is about: the oldest one waiting on you}). A snoozed or sent question is still
+    open, so it keeps its feature record, but it does not wait on you."""
     answers, every, first = store.read("answers.json", {}), {}, {}
     for it in store.inbox()["items"]:
         if it.get("kind") == "applied" or it.get("for_pm") or it["id"] in answers:
             continue
         every[it["id"]] = it
-        if not store.snoozed(it, now) and (key := _about(it)):
+        if not _elsewhere(it, now) and (key := _about(it)):
             first.setdefault(key, it)
     return every, first
 
@@ -239,7 +244,7 @@ def items(now=None):
         if row["type"] == "feature":  # a row with no record shows the snapshot's stage: wrong if a record is unreadable
             row["unsure"] = bool(row.get("unsure")) or "snapshot" in bad or ("features" in bad and "run" not in row)
         own = every.get(row.pop("ask", None))
-        if own and store.snoozed(own, now):
+        if own and _elsewhere(own, now):
             own = None
         _finish(row, own or first.get(row["id"]), seen.get(row["id"]), now)
 

@@ -16,7 +16,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-from . import config, store, t3, uploads
+from . import config, store, t3, team, uploads
 from .store import FactoryError, now_iso
 
 WEBHOOK_REL = ".webhook"
@@ -238,7 +238,12 @@ def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
     }
     context_json = json.dumps(context_obj, ensure_ascii=False)
     owner = _owner_title()
-    answerer = f"{by['name']}, the PM of project {item.get('project')}," if by else owner
+    if by and by.get("worker"):
+        answerer = f"{by['name']}, an autopilot worker {owner} sent it to,"
+    elif by and by.get("sent"):
+        answerer = f"{by['name']}, a teammate {owner} sent it to,"
+    else:
+        answerer = f"{by['name']}, the PM of project {item.get('project')}," if by else owner
     whose = "Their" if by else f"{owner}'s"
     # A scan item answers a question the session asked in chat; it never saw the item, so it cannot
     # know what "a" means unless the label is in the owner's sentence. Only scan labels go there:
@@ -256,7 +261,8 @@ def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
         f"unless the item itself asked for it.) "
         if route_reason else ""
     )
-    limit = (f"This is the project PM's answer, not {config.owner()}'s: it settles this question only and "
+    whose_answer = "a delegated" if by and (by.get("worker") or by.get("sent")) else "the project PM's"
+    limit = (f"This is {whose_answer} answer, not {config.owner()}'s: it settles this question only and "
              f"approves nothing about money, production, a merge, secrets or a customer message. " if by else "")
     return (f'{answerer} answered {item["id"]}: option {json.dumps(choice, ensure_ascii=False)}{picked}. '
             f'{whose} note: {json.dumps(note_text, ensure_ascii=False)}. '
@@ -492,8 +498,8 @@ def _is_current_answer(it, inbox_items, answers):
 def _reroute_text(entry, item, ans):
     """Build the dispatcher reroute message for an undelivered answer."""
     by = ans.get("by")
-    owner = f"{by['name']} (project PM, not the owner)" if by else _owner_title()
-    whose = "the PM's" if by else "the owner's"
+    owner = f"{by['name']} ({team.by_label(by)})" if by else _owner_title()
+    whose = "their" if by and (by.get("worker") or by.get("sent")) else "the PM's" if by else "the owner's"
     choice = entry["choice"] if "choice" in entry else (ans.get("choice") or "")
     choice_label = next((opt[1] for opt in item.get("options", []) if opt[0] == choice), choice)
     choice_label_str = choice_label if isinstance(choice_label, str) else str(choice_label)

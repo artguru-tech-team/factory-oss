@@ -71,6 +71,12 @@ def _line(it):
     return f"- {it['id']}: {' '.join(str(it.get('title', '')).split())} ({it['project']})"
 
 
+def _key(it):
+    """What was mailed about an item: its id, and for one sent to a person also when it was sent and last nudged."""
+    d = it.get("delegation")
+    return f"{it['id']}@{d.get('sentAt')}/{d.get('nudgedAt', '')}" if isinstance(d, dict) and it.get("kind") != "urgent" else it["id"]
+
+
 def _state():
     st = store.read(STATE, {})
     st = st if isinstance(st, dict) else {}
@@ -87,12 +93,14 @@ def _due(people, waiting, st, now):
         mine = waiting[p["id"]]
         if p["notify"] == "instant":
             sent = st["gates"].get(p["id"], [])
-            new = [it for it in mine if it.get("kind") == "urgent" and it["id"] not in sent]
+            # an urgent gate, or an item the owner sent them (again after a nudge): one mail each
+            keys = {it["id"]: _key(it) for it in mine if it.get("kind") == "urgent" or it.get("delegation")}
+            new = [it for it in mine if it["id"] in keys and keys[it["id"]] not in sent]
             if new:
                 more = f" (and {len(new) - 1} more)" if len(new) > 1 else ""
                 out.append((p, f"[Factory] Waiting on you: {' '.join(str(new[0].get('title', '')).split())}{more}",
                             "These need you:\n" + "\n".join(_line(it) for it in new) + "\n\nOpen Today to answer.",
-                            ("gates", p["id"], sent + [it["id"] for it in new])))
+                            ("gates", p["id"], sent + [keys[it["id"]] for it in new])))
         if p["notify"] in ("digest", "instant") and weekday and clock >= p["digest_time"] and st["digest"].get(p["id"]) != day:
             if mine:
                 out.append((p, f"[Factory] Daily digest: {len(mine)} waiting on you",

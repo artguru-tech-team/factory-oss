@@ -2123,6 +2123,56 @@ textarea.ff-in{min-height:64px;resize:vertical;display:block}
 .ff-empty .btn{margin-top:12px}
 dialog.ff-dlg{border:0;border-radius:12px;background:var(--carbon);color:var(--mist);box-shadow:0 0 0 1px var(--smoke),0 16px 48px rgba(0,0,0,.6);width:min(460px,calc(100vw - 32px));padding:18px;max-height:calc(100dvh - 32px)}
 dialog.ff-dlg::backdrop{background:rgba(8,9,10,.55)}
+
+/* Inbox: send an item to a teammate or a worker */
+.badge.ret{color:#f6bd8a;background:rgba(242,153,74,.16)}
+.badge.del{color:#a5b4fc;background:rgba(99,102,241,.16)}
+.sd-lede{font-size:13px;color:var(--fog);max-width:74ch;margin:14px 0 12px;line-height:1.5}
+.sd-lede b{color:var(--paper);font-weight:510}
+.sd-big{color:var(--paper);font-weight:510;margin-bottom:2px}
+.sd-n{font:400 11px var(--mono);color:var(--fog);margin-left:4px}
+.sd-note{margin:0 0 12px;padding:10px 12px;border-radius:8px;font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+.sd-note.sent{background:rgba(99,102,241,.08);box-shadow:inset 0 0 0 1px rgba(99,102,241,.35)}
+.sd-note.ret{background:rgba(242,153,74,.08);box-shadow:inset 0 0 0 1px rgba(242,153,74,.4)}
+.sd-note.done{background:rgba(39,166,68,.08);box-shadow:inset 0 0 0 1px rgba(39,166,68,.4)}
+.sd-note b,.sd-note q{color:var(--paper);font-weight:510}
+.sd-note q{font-weight:400}
+.sd-h{font-size:12px;font-weight:510;color:var(--mist);margin:14px 0 6px}
+.sd-hist{list-style:none;margin:0 0 4px 4px;padding:0;border-left:1px solid var(--graphite)}
+.sd-hist li{position:relative;padding:3px 0 3px 14px;font-size:12px;color:var(--fog);overflow-wrap:anywhere}
+.sd-hist li::before{content:"";position:absolute;left:-4px;top:9px;width:7px;height:7px;border-radius:50%;background:var(--smoke)}
+.sd-hist li.hi::before{background:var(--iris)} .sd-hist li.warn::before{background:var(--orange)} .sd-hist li.good::before{background:var(--green)}
+.sd-hist .tm{font-family:var(--mono);color:var(--ash);margin-right:6px}
+.sd-hist b{color:var(--mist);font-weight:510}
+.sd-notes{display:grid;gap:6px;margin:0 0 4px}
+.sd-notes .n{font-size:12px;color:var(--mist);background:var(--wash2);border-radius:6px;padding:6px 10px;box-shadow:inset 0 0 0 1px var(--line);overflow-wrap:anywhere}
+.sd-notes .by{color:var(--fog);font-size:11px}
+.sd-side{display:flex;gap:6px;align-items:center;padding-top:10px}
+.sd-timebar{display:block;height:4px;width:120px;border-radius:2px;background:var(--graphite);overflow:hidden}
+.sd-timebar i{display:block;height:100%;background:var(--iris)}
+.sd-timebar.late i{background:var(--orange)}
+.sd-lock{font-size:12px;color:var(--fog);display:inline-flex;gap:6px;align-items:center}
+.sd-role{font-size:10px;font-weight:510;padding:1px 5px;border-radius:4px;background:var(--wash);color:var(--fog);margin-left:2px}
+.sd-state{font-size:11px;font-weight:510}
+.sd-field{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;margin:0}
+.sd-sel{width:auto;min-width:120px;height:30px}
+.sd-hb{margin-top:8px}
+dialog.sd-dlg{width:min(560px,calc(100vw - 32px));overflow:auto}
+.sd-dlg .sd-item{font-size:12px;color:var(--fog);margin:0 0 12px;overflow-wrap:anywhere}
+.sd-seg{display:inline-flex;background:var(--wash);border-radius:8px;padding:2px;gap:2px;margin-bottom:10px}
+.sd-seg button{height:28px;padding:0 12px;border:0;border-radius:6px;background:none;color:var(--fog);font-size:13px;cursor:pointer}
+.sd-seg button[aria-pressed=true]{background:var(--obsidian);color:var(--paper);box-shadow:inset 0 0 0 1px var(--graphite)}
+.sd-who{display:grid;gap:4px;margin:0 0 12px;max-height:40vh;overflow:auto}
+.sd-who .opt{align-items:center}
+.sd-meta{margin-left:auto;font-size:11px;color:var(--fog);text-align:right}
+.sd-dis{opacity:.45;cursor:not-allowed}
+.sd-warn{font-size:12px;color:var(--orange);margin:-4px 0 10px}
+.sd-carry{font-size:12px;color:var(--fog);background:var(--wash2);border-radius:8px;padding:8px 10px;margin:10px 0 0;box-shadow:inset 0 0 0 1px var(--line);overflow-wrap:anywhere}
+.sd-carry b{color:var(--mist);font-weight:510}
+.sd-err{margin-top:10px;padding:8px 10px;border-radius:6px;background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.45);font-size:12px;color:#f7a1a1}
+.sd-spin{width:12px;height:12px;border-radius:50%;border:2px solid rgba(8,9,10,.3);border-top-color:var(--void);animation:sdsp .7s linear infinite;display:inline-block}
+@keyframes sdsp{to{transform:rotate(360deg)}}
+@media (max-width:560px){.sd-timebar{width:72px}.sd-side{padding-top:0;padding-left:40px;flex-basis:100%}.ib-top:has(.sd-side){flex-wrap:wrap}}
 .ff-dlg h2{font-size:15px;margin-bottom:4px}.ff-dlg p{font-size:13px;color:var(--fog);margin:0 0 12px}
 .ff-dlg .as-lbl{display:block;margin:0 0 6px}.ff-dlg .ff-err{color:#f3a3a3;font-size:12px;margin-top:6px}
 .ff-dlg .foot{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
@@ -2840,6 +2890,7 @@ dialog.ask-p::backdrop{background:transparent}
   <div class="dw-body" tabindex="-1"><div class="dw-slide" id="tmDwBody"></div></div>
 </dialog>
 <dialog class="ff-dlg" id="tmDlg" aria-labelledby="tmDlgT"></dialog>
+<dialog class="ff-dlg sd-dlg" id="sendDlg" aria-labelledby="sdT"></dialog>
 <div class="qa-menu" id="qaMenu" popover role="menu" aria-label="New"></div>
 <dialog class="ff-dlg qa-dlg" id="qaDlg" aria-labelledby="qaT"></dialog>
 <dialog class="ff-dlg ctrl-dlg" id="ctrlRelaunchDlg" aria-labelledby="ctrlRelaunchTitle"></dialog>
@@ -3089,6 +3140,7 @@ function leverIcon(k){
   if(k==="snoozed")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Snoozed"><circle cx="8" cy="8.5" r="5.8" fill="none" stroke="#c9b4fb" stroke-width="1.5"/><path d="M8 5.6v3l2 1.3" fill="none" stroke="#c9b4fb" stroke-width="1.5" stroke-linecap="round"/></svg>`;
   if(k==="urgent")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Needs you"><rect x="1" y="1" width="14" height="14" rx="3.5" fill="var(--red)"/><path d="M8 4.5v4.3" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="11.2" r="1" fill="#fff"/></svg>`;
   if(k==="action")return `<svg class="prio" viewBox="0 0 16 16" aria-label="Action for you"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--mist)" stroke-width="1.5"/><circle cx="8" cy="8" r="2.2" fill="var(--mist)"/></svg>`;
+  if(k==="sent")return dlIcon();
   return `<svg class="prio" viewBox="0 0 16 16" aria-label="Applied by default"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-dasharray="2.4 2"/><path d="M5.4 8.2l1.7 1.7 3.5-3.6" fill="none" stroke="var(--fog)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 const ICON_EXT='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5h4.5V7M13.5 2.5 7 9M12 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3"/></svg>';
@@ -3610,6 +3662,238 @@ function renderContext(s){
   }
   return out+esc(t.slice(last));
 }
+/* ---------- Inbox: send an item to a teammate or an autopilot worker (factory/delegate.py) ----------
+   The server holds all of it: a lever carries delegation, returned, notes and history only when it was sent on, and the
+   server's sweep is the only thing that returns an item on a timeout. The page draws it and never decides a return. */
+const DL_KEYS=["delegation","returned","history","notes"],DL_TIMEOUTS=[24,48,72,168];
+const DL_MON=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const dlOwner=()=>!tmOn()||Boolean(TM.data.me.owner);
+const dlTmo=h=>h===168?"1 week":h+" h";
+const dlHrs=h=>h<1?Math.max(1,Math.round(h*60))+" min":h<48?Math.round(h)+" h":Math.round(h/24)+" days";
+const dlStamp=iso=>{const d=new Date(iso);return `${DL_MON[d.getUTCMonth()]} ${d.getUTCDate()} ${hm(iso)}`};
+const dlLeftH=d=>(Date.parse(d.sentAt)+d.timeoutH*36e5-Date.now())/36e5;
+const dlFirst=to=>dlName(to).split(" ")[0];
+const dlIsOwnerBy=by=>by==="owner"||dlPerson(by)?.role==="owner";
+function dlActor(by){
+  if(!by)return "";
+  if(dlIsOwnerBy(by))return dlOwner()&&(by==="owner"||!tmOn()||by===TM.data.me.id)?"You":"The owner";
+  return tmOn()&&by===TM.data.me.id?"You":dlName({type:"person",id:by});
+}
+const dlOpts=l=>l.options.map(o=>o[0]);
+let dlOpen=null,dlHb=null,dlBusy=false;
+/* a lever's four fields follow the server (a send, a nudge, a return): true when something changed */
+function dlApply(l,state){
+  let changed=false;
+  for(const k of DL_KEYS){
+    const next=state?.[k];
+    if(JSON.stringify(l[k]??null)===JSON.stringify(next??null))continue;
+    if(next===undefined)delete l[k];else l[k]=next;
+    changed=true;
+  }
+  return changed;
+}
+const dlSync=state=>DATA.levers.reduce((n,l)=>dlApply(l,state?.[l.id])||n,false);
+function dlIcon(){return `<svg class="prio" viewBox="0 0 16 16" aria-label="Sent to someone"><circle cx="8" cy="8" r="6.2" fill="none" stroke="var(--iris)" stroke-width="1.5"/><path d="M5.5 8h5M8.5 5.8 10.7 8l-2.2 2.2" fill="none" stroke="var(--iris)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`}
+const dlSendSvg=`<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2 7 9M14 2l-4.5 12L7 9 2 6.5z"/></svg>`;
+const dlLockSvg=`<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></svg>`;
+/* notes and history of an item that was sent on; nothing for one that never was */
+function dlDetail(l){
+  if(!l.history?.length&&!l.notes?.length)return "";
+  const notes=l.notes?.length?`<div class="sd-h">Notes</div><div class="sd-notes">${l.notes.map(n=>`<div class="n">${esc(n.text)}<div class="by">${esc(dlActor(n.by)==="You"&&dlIsOwnerBy(n.by)?"You (owner)":dlActor(n.by))} · ${dlStamp(n.at)}</div></div>`).join("")}</div>`:"";
+  const lines=[{at:l.at,by:"",text:`Asked by ${l.from||"an agent"}`},...(l.history||[])];
+  const line=h=>{
+    const who=dlActor(h.by),text=h.by?h.text:(dlOwner()?h.text.replace(/^returned to the owner/i,"Returned to you"):h.text.replace(/^returned to the owner/i,"Returned to the owner")).replace(/^./,c=>c.toUpperCase());
+    return `<li class="${esc(h.tone||"")}"><span class="tm">${dlStamp(h.at)}</span>${who?`<b>${esc(who)}</b> `:""}${esc(text)}</li>`;
+  };
+  return `${notes}<div class="sd-h">History</div><ul class="sd-hist">${lines.map(line).join("")}</ul>`;
+}
+/* the box above an open item: why it came back, or who sent it to you */
+function dlBanner(l){
+  const r=l.returned,d=dlActive(l);
+  if(r&&dlOwner()&&!d){
+    const sentNote=l.notes?.find(n=>n.at===r.sentAt)?.text;
+    const who=r.who?dlName(r.who):"";
+    if(r.why==="noanswer")return `<div class="sd-note ret"><b>Returned to you.</b> ${esc(r.note)}. You sent it ${dlStamp(r.sentAt)} UTC${sentNote?` with the note <q>${esc(sentNote)}</q>`:"."} Answer it, or send it to someone else.</div>`;
+    if(r.why==="handback")return `<div class="sd-note ret"><b>${esc(who)} handed it back.</b> <q>${esc(r.note)}</q></div>`;
+    return `<div class="sd-note ret"><b>Worker ${esc(who)} returned it.</b> ${esc(r.note)}</div>`;
+  }
+  if(d&&dlHolds(l)){
+    const left=dlLeftH(d);
+    return `<div class="sd-note sent"><b>${esc(dlActor(d.by))} sent you this</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` <q>${esc(d.note)}</q>`:""}<br><span class="fog">If you do not answer by ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC (${dlHrs(Math.max(0,left))} left), it goes back to the owner with a note. Your answer goes straight to ${l.target&&l.target!=="no session"?`<span class="mono">${esc(l.target)}</span>`:"the agent"}.</span></div>`;
+  }
+  return "";
+}
+/* the tag on a row: Returned (owner) or Sent by the owner (the holder) */
+function dlTag(l){
+  const d=dlActive(l);
+  if(l.returned&&dlOwner()&&!d)return `<span class="badge ret">Returned</span>`;
+  if(d&&dlHolds(l))return `<span class="badge del">Sent by ${esc(dlActor(d.by).toLowerCase())} · back in ${dlHrs(Math.max(0,dlLeftH(d)))}</span>`;
+  return "";
+}
+function dlButtons(l){
+  const d=dlActive(l);
+  if(dlOwner()&&!d&&!answers[l.id]){
+    if(l.noSend)return `<span class="sd-lock">${dlLockSvg} ${l.kind==="urgent"?"Gates stay with you: money, production, merges and customer emails.":esc(l.noSend)}</span>`;
+    return `<button class="btn" type="button" data-dl-send="${esc(l.id)}" ${signedOut?"disabled":""}>${dlSendSvg} Send to…</button>`;
+  }
+  if(dlHolds(l)&&!answers[l.id])return dlHb===l.id?"":`<button class="btn" type="button" data-dl-hb="${esc(l.id)}">Hand back…</button>`;
+  return "";
+}
+function dlHandBack(l){
+  if(dlHb!==l.id||!dlHolds(l))return "";
+  return `<div class="sd-hb"><textarea id="dlHbNote" placeholder="Why you are handing it back (the owner sees this)"></textarea><div class="form-foot"><button class="btn" type="button" data-dl-hb-go="${esc(l.id)}">Hand back to the owner</button><button class="linkbtn" type="button" data-dl-hb-cancel>Cancel</button><span class="msg" id="dlHbMsg"></span></div></div>`;
+}
+/* ---- the lists ---- */
+const dlIn=(l,prod)=>prod==="all"||proj(l.project)?.product===prod;
+const dlDelegated=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&!answers[l.id]&&dlActive(l)?.to.type==="person");
+const dlQueue=prod=>DATA.levers.filter(l=>dlIn(l,prod)&&(l.delegation?.to.type==="worker"||(l.returned?.who?.type==="worker"&&!dlActive(l)&&!answers[l.id])));
+const dlCount=(tab,prod="all")=>tab==="waiting"?openLevers(prod).length:tab==="delegated"?dlDelegated(prod).length:tab==="queue"?dlQueue(prod).length:0;
+function dlRowHead(l,sub,side,when){
+  const open=dlOpen===l.id;
+  return `<div class="ib-top"><button class="ib-row" type="button" aria-expanded="${open}" data-dl-open="${esc(l.id)}">${dlIcon()}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(l.target||"no session")}</span></span><br><span class="s">${sub}</span></span><span class="when">${when}</span></button>${side?`<div class="sd-side">${side}</div>`:""}</div>`;
+}
+function dlDelRow(l){
+  const d=l.delegation,p=proj(l.project),open=dlOpen===l.id,left=dlLeftH(d),pct=Math.max(0,Math.min(100,left/d.timeoutH*100)),m=dlPerson(d.to.id);
+  const role=m?.projects?.[l.project]?TM_ROLE[m.projects[l.project]]:"";
+  const side=`<span class="sd-timebar ${left<6?"late":""}" role="img" aria-label="${esc(dlHrs(Math.max(0,left)))} left" ${T(dlHrs(Math.max(0,left))+" left before it comes back to you.")}><i style="width:${pct}%"></i></span>`;
+  const sub=`${esc(p.name)} · with <b style="color:var(--mist);font-weight:510">${esc(dlName(d.to))}</b>${role?` <span class="sd-role">${esc(role)}</span>`:""} · back to you in ${dlHrs(Math.max(0,left))}`;
+  const when="sent "+ago(d.sentAt);
+  let h=`<div class="ib ${open?"open":""}" data-id="${esc(l.id)}">${dlRowHead(l,sub,side,when)}`;
+  if(!open)return h+"</div>";
+  return h+`<div class="ib-body"><div class="sd-note sent">Sent to <b>${esc(dlName(d.to))}</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` Your note: <q>${esc(d.note)}</q>`:""}<br><span class="fog">Comes back to your Waiting on me list on ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC if ${esc(dlFirst(d.to))} has not answered.</span></div>
+   <p class="ctx">${renderContext(l.context)}</p>${dlDetail(l)}
+   <div class="form-foot"><button class="btn" type="button" data-dl-nudge="${esc(l.id)}" ${signedOut?"disabled":""}>Nudge ${esc(dlFirst(d.to))}</button>
+   <label class="sd-field">Return after <select class="select sd-sel" data-dl-retime="${esc(l.id)}" ${signedOut?"disabled":""}>${DL_TIMEOUTS.map(x=>`<option value="${x}" ${x===d.timeoutH?"selected":""}>${dlTmo(x)}</option>`).join("")}</select></label>
+   <button class="btn" type="button" data-dl-takeback="${esc(l.id)}" ${signedOut?"disabled":""}>Take it back</button><span class="msg" id="dlMsg-${esc(l.id)}"></span></div></div></div>`;
+}
+const DL_WQ={queued:["Queued","var(--iris)"],picked:["Picked up","var(--teal)"],done:["Done","var(--green)"],answered:["Done","var(--green)"],returned:["Returned to you","var(--orange)"]};
+function dlWorkerRow(l){
+  const d=l.delegation,r=l.returned,w=(d||r).to?.id||r.who.id,open=dlOpen===l.id,st=d?d.status:"returned",[lab,col]=DL_WQ[st]||DL_WQ.queued;
+  const ap=(DATA.autopilot?.projects||[]).find(x=>x.project===w),paused=dlWorkerPaused(ap);
+  const next=st==="queued"?(paused?"worker paused":"waits for its next wake"):st==="picked"?"working on it":"";
+  const sub=`${esc(proj(l.project).name)} · <span class="dot ${paused?"d-quota":"d-running"}"></span> <span class="mono">${esc(w)}</span> · <span class="sd-state" style="color:${col}">${lab}</span>${next?` · ${next}`:""}`;
+  const sent=d?d.sentAt:r.sentAt;
+  let h=`<div class="ib ${open?"open":""} ${st==="done"||st==="answered"?"done":""}" data-id="${esc(l.id)}">${dlRowHead(l,sub,"","sent "+ago(sent))}`;
+  if(!open)return h+"</div>";
+  const box=st==="done"||st==="answered"?`<div class="sd-note done"><b>Done by ${esc(w)}.</b> ${esc(d.result||"")}${d.resultUrl?` <a href="${esc(parseSafeUrl(d.resultUrl)?.href||"#")}" target="_blank" rel="noopener noreferrer">${esc(d.resultUrl)}</a>`:""}</div>`
+    :st==="returned"?`<div class="sd-note ret"><b>Returned to you</b> and back in your Waiting on me list. ${esc(r.note||"")}</div>`
+    :st==="queued"?`<div class="sd-note sent">Waiting for <span class="mono">${esc(w)}</span>. If it does not pick it up by ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC, it comes back to you.</div>`
+    :`<div class="sd-note sent"><span class="mono">${esc(w)}</span> is working on it.</div>`;
+  return h+`<div class="ib-body">${box}<p class="ctx">${renderContext(l.context)}</p>${dlDetail(l)}${st==="queued"?`<div class="form-foot"><button class="btn" type="button" data-dl-takeback="${esc(l.id)}" ${signedOut?"disabled":""}>Take it back</button><span class="msg" id="dlMsg-${esc(l.id)}"></span></div>`:""}</div></div>`;
+}
+const dlWorkerPaused=ap=>Boolean(!ap||DATA.autopilot?.paused||DATA.autopilot?.pausedAll||!ap.enabled||!ap.every_hours||ap.state==="quota");
+const DL_EMPTY={
+  waiting:[`Nothing waits on you.`,`Agents add questions with <span class="mono">factory ask</span>. Items you sent are under Delegated and Worker queue.`],
+  delegated:[`Nothing is out with a teammate.`,`Open an item in Waiting on me and use Send to… to hand it to someone on the team.`],
+  queue:[`The worker queue is empty.`,`Send an item to an autopilot worker from Waiting on me. It picks it up on its next wake.`]
+};
+const DL_LEDE={
+  waiting:()=>dlOwner()?`<b>Waiting on you.</b> Open an item to answer it, or <b>Send to…</b> a teammate or an autopilot worker. Returned items come first.`:`<b>Waiting on you.</b> Items the owner sent you show who sent them, their note and when they go back.`,
+  delegated:()=>`<b>Sent to teammates.</b> Each one comes back to your Waiting on me list if it is not answered in time. Answers go straight to the agent that asked.`,
+  queue:()=>`<b>Autopilot workers.</b> A worker reads its queue on its next wake and either does the work or returns it to you. This queue is separate from what waits on people.`
+};
+function inboxTop(list="waiting"){
+  const keys=["all",...Object.keys(DATA.products)],p=prodOK(route.product)?route.product:"all"; // the product filter lives in the URL
+  const filt=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px">${keys.map(k=>`<button type="button" class="pill" aria-current="${p===k}" data-inbox-prod="${k}" ${T(`Filter Inbox items to ${k==="all"?"all products":DATA.products[k].name}.`)}>${k==="all"?"All products":esc(DATA.products[k].name)} <span class="mono" style="opacity:.75">${dlCount(list,k)}</span></button>`).join("")}</div>`;
+  const banners=`${ageMin>15?`<div class="banner warn">Data is ${ageMin} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}`;
+  return {p,filt,banners};
+}
+/* Delegated and Worker queue: the owner's two lists of what is out */
+function viewDelegated(tab){
+  const {p,filt,banners}=inboxTop(tab);
+  if(!dlOwner())return `${banners}<p class="sd-lede">Only the owner sees what was sent.</p>`;
+  const rows=(tab==="queue"?dlQueue(p):dlDelegated(p)).sort((a,b)=>String((b.delegation||b.returned).sentAt).localeCompare(String((a.delegation||a.returned).sentAt)));
+  const empty=DL_EMPTY[tab];
+  return `${banners}${filt}<p class="sd-lede">${DL_LEDE[tab]()}</p><div class="panel">${rows.length?rows.map(tab==="queue"?dlWorkerRow:dlDelRow).join(""):`<div class="empty"><div class="sd-big">${empty[0]}</div>${empty[1]}</div>`}</div>`;
+}
+/* ---- the Send to… dialog ---- */
+const SD={id:null,mode:"person",to:null,note:"",timeoutH:24,busy:false,err:""};
+const sdLever=()=>DATA.levers.find(x=>x.id===SD.id);
+const sdViewer=(m,project)=>{const roles=Object.values(m.projects||{});return m.projects?.[project]==="viewer"||(roles.length>0&&roles.every(r=>r==="viewer"))};
+function sdOpenDlg(id){
+  Object.assign(SD,{id,mode:"person",to:null,note:"",timeoutH:24,busy:false,err:""});
+  sdRender();
+}
+function sdKeep(){
+  const n=$("#sdNote"),t=$("#sdTmo");
+  if(n)SD.note=n.value;
+  if(t)SD.timeoutH=+t.value;
+}
+function sdRender(){
+  const d=$("#sendDlg"),l=sdLever();
+  if(!l){if(d.open)d.close();return}
+  const isW=SD.mode==="worker";
+  let list;
+  if(isW){
+    const rows=DATA.autopilot?.projects||[];
+    list=rows.length?rows.map(ap=>{const paused=dlWorkerPaused(ap),why=!ap.enabled?"autopilot is off for it":DATA.autopilot.paused||DATA.autopilot.pausedAll?"autopilot is paused":!ap.every_hours?"its timer is off":ap.state==="quota"?"out of quota":"";
+      return `<label class="opt"><input type="radio" name="sdTo" value="${esc(ap.project)}" ${SD.to===ap.project?"checked":""}><span><span class="mono" style="color:var(--paper)">${esc(ap.project)}</span><br><span class="fog" style="font-size:12px">${esc(ap.goal||"No goal set")}</span></span><span class="sd-meta"><span class="dot ${paused?"d-quota":"d-running"}"></span> ${paused?esc(why||"paused"):`wakes every ${ap.every_hours} h`}</span></label>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">No autopilot workers yet. Add one in Agents > Autopilot.</p>`;
+  }else{
+    const people=tmOn()?tmPeople().filter(m=>m.id!==TM.data.me.id&&m.role!=="owner"):[];
+    list=people.length?people.map(m=>{
+      const off=sdViewer(m,l.project),r=m.projects?.[l.project],n=Object.keys(m.projects||{}).length;
+      const desc=off?"Viewers cannot answer Inbox items":r?`${TM_ROLE[r]} on ${tmProjName(l.project)}`:n?`On ${n} project${n>1?"s":""}`:"Team member";
+      return `<label class="opt ${off?"sd-dis":""}"><input type="radio" name="sdTo" value="${esc(m.id)}" ${SD.to===m.id?"checked":""} ${off?"disabled":""}><span><span style="color:var(--paper)">${esc(m.name)}</span>${r?` <span class="sd-role">${esc(TM_ROLE[r])}</span>`:""}<br><span class="fog" style="font-size:12px">${esc(desc)}</span></span><span class="sd-meta">${off?"":`Notified: ${esc(TM_NOTIFY[m.notify||"inbox"][0])}`}</span></label>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">${tmOn()?"No one else is on the team.":"No team yet."} Add people in ${esc(navLabel("settings","team","people"))}.</p>`;
+  }
+  const w=isW&&SD.to?(DATA.autopilot?.projects||[]).find(x=>x.project===SD.to):null;
+  const pausedLine=w&&dlWorkerPaused(w)?`<p class="sd-warn">${esc(w.project)} is paused. The item waits in its queue until it wakes.</p>`:"";
+  const urls=(String(l.context||"").match(/https?:\/\/[^\s<>"')\]]+/g)||[]).length,nn=l.notes?.length||0,nh=(l.history?.length||0)+1;
+  const label=SD.busy?`<span class="sd-spin"></span> Sending…`:SD.err?"Try again":SD.to?`Send to ${esc(isW?SD.to:dlFirst({type:"person",id:SD.to}))}`:"Pick someone";
+  d.innerHTML=`<h2 id="sdT">Send to…</h2><p class="sd-item"><span class="mono">${esc(l.id)}</span> · ${esc(l.title)}</p>
+   <div class="sd-seg" role="group" aria-label="Send to a teammate or a worker"><button type="button" data-sd-mode="person" aria-pressed="${!isW}" ${SD.busy?"disabled":""}>Teammate</button><button type="button" data-sd-mode="worker" aria-pressed="${isW}" ${SD.busy?"disabled":""}>Autopilot worker</button></div>
+   <div class="sd-who" role="radiogroup" aria-label="${isW?"Worker":"Teammate"}">${list}</div>${pausedLine}
+   <textarea id="sdNote" placeholder="${isW?"Instructions for the worker (optional)":"Note for your teammate (optional)"}" ${SD.busy?"disabled":""}>${esc(SD.note)}</textarea>
+   <div class="sd-field" style="margin-top:10px"><label for="sdTmo">${isW?"Return to me if not picked up in":"Return to me if not answered in"}</label><select class="select sd-sel" id="sdTmo" ${SD.busy?"disabled":""}>${DL_TIMEOUTS.map(x=>`<option value="${x}" ${x===SD.timeoutH?"selected":""}>${dlTmo(x)}${x===24?" (default)":""}</option>`).join("")}</select></div>
+   <div class="sd-carry"><b>Travels with it:</b> the context, ${urls} link${urls===1?"":"s"}, ${nn} note${nn===1?"":"s"}, the full history (${nh} event${nh===1?"":"s"}) and the agent's options. Answers go to <span class="mono">${esc(l.target||"the agent")}</span>.</div>
+   ${SD.err?`<div class="sd-err" role="alert">Could not send: ${esc(SD.err)}. Nothing was sent and the item is still in your Waiting on me list. Try again.</div>`:""}
+   <div class="foot"><button class="btn" type="button" data-sd-cancel ${SD.busy?"disabled":""}>Cancel</button><button class="btn primary" type="button" data-sd-go ${SD.to&&!SD.busy?"":"disabled"}>${label}</button></div>`;
+  if(!d.open)d.showModal();
+}
+function sdSend(){
+  const l=sdLever();if(!l||SD.busy||!SD.to)return;
+  sdKeep();SD.busy=true;SD.err="";sdRender();
+  const isW=SD.mode==="worker",to=SD.to,note=SD.note.trim();
+  ffPostJson("api/inbox/send",{item:l.id,to:{type:isW?"worker":"person",id:to},note,timeoutH:SD.timeoutH})
+    .then(b=>{
+      SD.busy=false;dlApply(l,b.state);l.snooze=null;SNZ.seq++;$("#sendDlg").close();openLever=null;dlOpen=null;dirty=false;
+      const name=isW?to:dlName({type:"person",id:to});
+      render();
+      ffToast((isW?`Queued for ${name}. It is in Worker queue.`:`Sent to ${name}. It is in Delegated until they answer.`)+(b.warning?` ${b.warning}.`:""),false,Boolean(b.warning)?"warn":false);
+    })
+    .catch(e=>{SD.busy=false;SD.err=e.message||"the server did not answer";sdRender()});
+}
+/* ---- owner and holder actions ---- */
+function dlPost(route,body,done,msgId){
+  if(dlBusy)return;
+  dlBusy=true;
+  ffPostJson("api/inbox/"+route,body)
+    .then(b=>{dlBusy=false;const l=DATA.levers.find(x=>x.id===body.item);if(l)dlApply(l,b.state);done(l,b)})
+    .catch(e=>{dlBusy=false;const m=document.getElementById(msgId||"");if(m)m.innerHTML=`<span class="err">Not saved: ${esc(e.message||"the server did not answer")}.</span>`;else ffToast("Not saved: "+(e.message||"the server did not answer"),false,true)});
+}
+document.addEventListener("click",e=>{
+  const x=e.target.closest("[data-dl-open],[data-dl-send],[data-dl-nudge],[data-dl-takeback],[data-dl-hb],[data-dl-hb-go],[data-dl-hb-cancel],[data-sd-mode],[data-sd-go],[data-sd-cancel]");
+  if(!x)return;const ds=x.dataset;
+  if(ds.dlOpen){dlOpen=dlOpen===ds.dlOpen?null:ds.dlOpen;render();return}
+  if(ds.dlSend){sdOpenDlg(ds.dlSend);return}
+  if(ds.sdMode){sdKeep();SD.mode=ds.sdMode;SD.to=null;SD.err="";sdRender();return}
+  if("sdGo" in ds){sdSend();return}
+  if("sdCancel" in ds){if(!SD.busy)$("#sendDlg").close();return}
+  if(ds.dlNudge){const l=DATA.levers.find(y=>y.id===ds.dlNudge),name=dlFirst(l.delegation.to);dlPost("nudge",{item:l.id},()=>{render();ffToast(`Nudged ${name}: they hear about it the way they chose, and it stays in their list.`)},"dlMsg-"+l.id);return}
+  if(ds.dlTakeback){const l=DATA.levers.find(y=>y.id===ds.dlTakeback),name=dlName(l.delegation.to);dlPost("takeback",{item:l.id},()=>{dlOpen=null;render();ffToast(`Took it back from ${name}. It is in Waiting on me.`)},"dlMsg-"+l.id);return}
+  if(ds.dlHb){dlHb=ds.dlHb;render();$("#dlHbNote")?.focus();return}
+  if("dlHbCancel" in ds){dlHb=null;render();return}
+  if(ds.dlHbGo){
+    const note=$("#dlHbNote").value.trim();
+    if(!note){$("#dlHbMsg").innerHTML='<span class="err">Say why, so the owner knows what to do next.</span>';return}
+    dlPost("handback",{item:ds.dlHbGo,note},()=>{dlHb=null;openLever=null;dirty=false;render();ffToast("Handed back to the owner with your note.")},"dlHbMsg");
+  }
+});
+document.addEventListener("change",e=>{
+  const t=e.target;
+  if(t.name==="sdTo"&&$("#sendDlg")?.open){sdKeep();SD.to=t.value;SD.err="";sdRender();return}
+  if(t.dataset?.dlRetime){const id=t.dataset.dlRetime,h=+t.value;dlPost("timeout",{item:id,timeoutH:h},()=>{render();ffToast(`It now comes back after ${dlTmo(h)} if not answered.`)},"dlMsg-"+id)}
+});
+$("#sendDlg").addEventListener("close",()=>{if(!SD.busy)render()});
 const SNZ={menu:null,open:true,rows:{},last:{},seq:0,flash:null};  // rows: id -> {busy} or {err, retry}; last: id -> the snooze this tab saved, for Undo
 const SNZ_CLOCK='<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5.8"/><path d="M8 5.6v3l2 1.3M3 2.5 1.5 4M13 2.5 14.5 4"/></svg>';
 const SNZ_MEMO="Snoozed, nothing to do:";  // the line pm.py puts under the memo's steps; the page draws it live
@@ -3630,7 +3914,7 @@ function snzMenu(l){
 }
 // why this login cannot snooze l, or "": an open item from these senders stops the next one (pm.NEVER_SNOOZED), and only an owner snoozes
 const SNZ_NEVER=new Map([["pm","The memo cannot be snoozed: tomorrow's memo replaces it."],["growth","The growth memo cannot be snoozed: no newer one is filed while it is open."],["merges","The merge batch cannot be snoozed: no newer one is filed while it is open."],["retro","The retro cannot be snoozed: no newer one is filed while it is open."]]);
-const snzWhyNot=l=>SNZ_NEVER.get(l.from)||(tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":"");
+const snzWhyNot=l=>SNZ_NEVER.get(l.from)||(tmOn()&&!TM.data.me.owner?"Only the owner can snooze.":dlActive(l)?"It was sent to someone: take it back first.":"");
 function snzButton(l){
   if(answers[l.id])return "";
   const why=snzWhyNot(l);
@@ -3651,30 +3935,31 @@ function leverRow(l){
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err;
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at 08:00 UTC on this day.")}>back ${snzDay(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at 08:00 UTC on this day.")}>back ${snzDay(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
     ${askButton("inbox",l.id)}${t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
    ${asleep&&!open?`<div class="snz-acts">${snzWhyNot(l)?"":`<button type="button" class="linkbtn" data-snz-off="${l.id}" ${SNZ.rows[l.id]?.busy?"disabled":""}>Un-snooze</button>`}<span>snoozed ${snzDay(l.snooze.at)}</span></div>`:""}
    ${err?`<div class="snz-err" role="alert"><b style="color:var(--red);font-weight:510">${esc(err)}</b><span>Nothing changed.</span><button type="button" class="btn sm" data-snz-retry="${l.id}">Retry</button><button type="button" class="linkbtn" data-snz-dismiss="${l.id}">Dismiss</button></div>`:""}
-   ${open?`<form class="ib-body" data-form="${l.id}">${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
+   ${open?`<form class="ib-body" data-form="${l.id}">${dlBanner(l)}${l.applied?`<p class="applied">The agent applied <b style="color:var(--mist);font-weight:510">${esc((l.options.find(o=>o[0]===l.reco)||[,l.reco])[1])}</b> and kept going. Pick another option to override it.</p>`:""}
     ${asleep?`<p class="why"><span class="badge snz">${SNZ_CLOCK} Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
     ${snzContext(l)}
+    ${dlDetail(l)}
     <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
     ${vbZone("ib:"+l.id,`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`)}
-    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${t3Btn(l.thread,"btn","Open in T3",l.target)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div></form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
+    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${t3Btn(l.thread,"btn","Open in T3",l.target)}${dlButtons(l)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div>${dlHandBack(l)}</form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
-  let list=DATA.levers.filter(l=>prod==="all"||proj(l.project).product===prod);
-  const order={urgent:0,action:1,applied:2};
-  const back=l=>snzBack(l)?l.snooze.until:"";  // back from snooze: above everything, newest return first
-  list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||back(b).localeCompare(back(a))||order[a.kind]-order[b.kind]);
+  let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&(!dlActive(l)||dlHolds(l))); // what was sent on is in Delegated or Worker queue
+  const order={urgent:0,action:1,applied:2},returned=l=>l.returned&&!dlActive(l)?1:0; // an item that came back goes first
+  const woke=l=>snzBack(l)?l.snooze.until:"";  // back from snooze: above everything, newest return first
+  list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||woke(b).localeCompare(woke(a))||returned(b)-returned(a)||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
   const {rows:scoped,pills}=tmScope(list),rows=scoped.filter(l=>!snzAsleep(l)),z=scoped.filter(snzAsleep).sort(snzSoonest);
   const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzDay(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(leverRow).join("")}</div>`:""}`:"";
   return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${pills}${rows.length?rows.map(leverRow).join(""):`<p class="empty">${pills?"Nothing here waits on you. All items shows the rest.":z.length?`Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzDay(z[0].snooze.until)}.`:`Nothing waits on you. Agents add questions with <span class="mono">factory ask</span>.`}</p>`}${snoozed}
+   ${pills}${rows.length?rows.map(leverRow).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzDay(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`}${snoozed}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -3769,7 +4054,7 @@ function viewProject(id){
     <div class="box side-list"><h2>Activity</h2>${logRows(DATA.log.filter(r=>r.project===id))}</div>
    </aside></div><p class="dw-hint">← → or swipe to move between projects · Esc to close</p>`;
 }
-const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
+const logRows=rows=>rows.length?rows.sort((a,b)=>b.at.localeCompare(a.at)).map(r=>`<div class="it"><span class="mono ash" style="white-space:nowrap;font-size:12px;padding-top:1px" ${Tf("Activity timestamp (UTC).")}>${r.at.slice(5,10)} ${hm(r.at)}</span><span style="min-width:0">${esc(r.text)}<div class="fog" style="font-size:12px">${esc(r.choice)} · ${r.by==="you"?"you":r.by==="pm"?`${esc(r.who)} (PM)`:r.by==="sent"?`${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="worker"?`worker ${esc(r.who)} <span class="badge del">delegated</span>`:r.by==="default"?`<span style="color:var(--orange)">agent default</span>`:r.by==="closed"?"closed by the factory":"loop rule"}</div></span></div>`).join(""):`<p class="fog" style="font-size:13px;margin:0">Nothing yet.</p>`;
 const ICON_MSG='<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H5.5l-3 2.5V4.5a1 1 0 0 1 1-1z"/></svg>';
 const paintTray=a=>{
   const th=document.querySelector(`#agent-tray-${a.hc} .msg-thread`);
@@ -4070,7 +4355,7 @@ function viewAgents(prod){
   </section></div>`;
 }
 function viewLog(prod){
-  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?"pm":"you",who:a.by?.name}}).filter(Boolean);
+  const saved=Object.entries(answers).map(([id,a])=>{const l=DATA.levers.find(x=>x.id===id);return l&&{at:a.at,project:l.project,text:l.title,choice:(l.options.find(o=>o[0]===a.choice)||[,a.choice])[1],by:a.by?(a.by.worker?"worker":a.by.sent?"sent":"pm"):"you",who:a.by?.name}}).filter(Boolean);
   return `<div class="box side-list" style="margin-top:16px"><h2>Decision log <span class="ct">your answers, agent defaults, loop keep/discard</span></h2>${logRows([...saved,...DATA.log].filter(r=>prod==="all"||proj(r.project).product===prod))}</div>`;
 }
 
@@ -11352,7 +11637,7 @@ const mkBadge=(k,inBtn=false)=>k?`<span class="mk mk-${k}"${inBtn?"":" "+Tf(MK_T
    The view is the screen's name from the seven-group layout. It is still what picks the content (navView, navSyncState,
    HOW_TO_READ, the stubs), so moving a screen means moving its line here and nothing else. */
 const GROUPS={
- today:{label:"Today",icon:"inbox",tabs:[["waiting","Waiting on me","inbox/waiting"],["decisions","Decisions","inbox/history"]]},
+ today:{label:"Today",icon:"inbox",tabs:[["waiting","Waiting on me","inbox/waiting"],["delegated","Delegated","inbox/delegated"],["queue","Worker queue","inbox/queue"],["decisions","Decisions","inbox/history"]]},
  pipeline:{label:"Pipeline",icon:"projects",tabs:[
   ["flow","Flow",[["items","Items","projects/flow"],["drafts","PM drafts","projects/board/drafts"],["signals","Signals","projects/board/signals"],["stages","Stages","projects/lifecycle/stages"],["features","Features","projects/lifecycle/flow"],["prototypes","Prototypes","projects/prototypes"],["sprint","Sprint board","projects/sprint/board"],["suggestions","Suggestions","projects/suggestions","build"],["intake","Intake queue","ship/intake/queue"],["prs","PR pipeline","ship/prs/pipeline"],["open-prs","Open PRs","ship/prs/list"],["unreleased","Unreleased","ship/release/unreleased"],["sweep","Sweep","projects/lifecycle/sweep"],["fit","Fit check","projects/sprint/fit"]]],
   ["projects","Projects",[["cards","Burn-up","projects/cards"],["roadmap","Roadmap","projects/board/lanes"],["priority","Priority","projects/sprint/priority"]]],
@@ -11396,6 +11681,8 @@ const viewOf=path=>own(ROUTES,path)?path:own(OLD_VIEWS,path)?OLD_VIEWS[path]:"";
 const routeOfView=(...v)=>ROUTES[viewOf(v.filter(Boolean).join("/"))];
 const navLabel=(...v)=>routeOfView(...v).name;
 const prodOK=p=>p==="all"||Object.prototype.hasOwnProperty.call(DATA.products,p);
+/* the tabs only the owner sees: what they sent out */
+const DL_OWNER_VIEWS=new Set(["inbox/delegated","inbox/queue"]);
 /* a place in the menu, and the link to a screen named by its view: call sites say what they open, not where it sits */
 const navHref=(p,g,t,s=pillsOf(tabDef(g,t))[0][0])=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
 const hrefOf=(p,...v)=>{const at=routeOfView(...v);return navHref(p,at.g,at.t,at.s)};
@@ -11426,6 +11713,8 @@ function navSyncState(r){
 function navView(r){
   switch(r.group+"/"+r.tab){
     case "inbox/waiting":return "waiting";
+    case "inbox/delegated":return "delegated";
+    case "inbox/queue":return "queue";
     case "inbox/history":return "log";
     case "projects/cards":return r.id?"project":"home";
     case "projects/flow":return "flow";
@@ -11501,11 +11790,8 @@ let lastProd=null;
 /* one waiting count, used by the sidebar badge, the phone bar and the Inbox */
 const waitingOnYou=prod=>openLevers(prod).length;
 function viewWaiting(){
-  const keys=["all",...Object.keys(DATA.products)];
-  const p=prodOK(route.product)?route.product:"all"; // the product filter lives in the URL
-  const filt=`<div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 4px">${keys.map(k=>`<button type="button" class="pill" aria-current="${p===k}" data-inbox-prod="${k}" ${T(`Filter Inbox items to ${k==="all"?"all products":DATA.products[k].name}.`)}>${k==="all"?"All products":esc(DATA.products[k].name)} <span class="mono" style="opacity:.75">${waitingOnYou(k)}</span></button>`).join("")}</div>`;
-  const banners=`${ageMin>15?`<div class="banner warn">Data is ${ageMin} min old. The build has not run since ${hm(DATA.builtAt)} UTC; run <span class="mono">factory build</span>, or <span class="mono">factory doctor</span> to see which source fails.</div>`:""}${signedOut?`<div class="banner stop">Signed out: your Cloudflare login expired, so answers cannot be saved. Reload the page to sign in again.</div>`:""}`;
-  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<div style="margin-top:8px">${inbox(p,false)}</div>`;
+  const {p,filt,banners}=inboxTop();
+  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>`;
 }
 /* --- Settings > Policies > Action levels --- */
 const LV_LBL={allowed:"Allowed",ask:"Ask first",off:"Off"};
@@ -11755,16 +12041,25 @@ function tmChips(m){
 /* the PM of a project, under its matrix row head and on its All products row */
 function tmPmNote(id){const pm=tmPm(id);return pm?`<span class="fog" style="font-size:11px">PM: ${esc(pm.name)}</span>`:TM_NO_PM}
 const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects show no roles before this
+/* who an Inbox item was sent on to (factory/delegate.py); the Inbox rows below and the Send to... code read these */
+const DL_ACTIVE=["waiting","queued","picked"];
+const dlActive=l=>l.delegation&&DL_ACTIVE.includes(l.delegation.status)?l.delegation:null;
+const dlHolds=l=>{const d=dlActive(l);return Boolean(d&&d.to.type==="person"&&tmOn()&&TM.data.me.id&&TM.data.me.id===d.to.id&&!sdViewer(tmGet(TM.data.me.id)||{},l.project))};
+const dlPerson=id=>tmOn()?tmGet(id):null;
+const dlName=to=>to.type==="worker"?to.id:dlPerson(to.id)?.name||to.id;
 function tmRowPm(id){return tmOn()?tmPmNote(id):""}
 /* --- who an Inbox item waits on --- */
 /* the PM it goes to: only an item filed for the PM, never a gate (team.answer_refusal). Without one, the owner. */
 const tmRoute=l=>tmOn()&&l.for_pm&&l.kind!=="urgent"?tmPm(l.project):undefined;
 function tmMine(l){
+  if(dlActive(l))return dlHolds(l); // sent on: it waits on that person alone, and a worker's queue waits on nobody
   if(!tmOn())return true;
   const pm=tmRoute(l);
   return pm?pm.id===TM.data.me.id:TM.data.me.owner;
 }
 function tmRouteTag(l){
+  const d=dlActive(l);
+  if(d)return dlHolds(l)?"":`<span class="badge del">Sent to ${esc(dlName(d.to))}</span>`; // the holder's row already carries the Sent by tag
   if(!tmOn()||!l.for_pm||l.kind==="urgent")return "";
   const pm=tmRoute(l);
   return !pm?TM_NO_PM:pm.id===TM.data.me.id?"":`<span class="badge">Routed to ${esc(pm.name)} (PM)</span>`;
@@ -11772,6 +12067,8 @@ function tmRouteTag(l){
 /* why the server would refuse this login's answer, or "" */
 function tmWhyNot(l){
   if(!tmOn()||TM.data.me.owner)return "";
+  const sent=dlActive(l);
+  if(sent)return dlHolds(l)?(answers[l.id]?"This is already answered.":""):`This was sent to ${dlName(sent.to)}: only they or the owner can answer it.`;
   const pm=tmRoute(l);
   if(!pm||pm.id!==TM.data.me.id)return pm?`${pm.name} (PM) or the owner answers this.`:"Only the owner can answer this.";
   return answers[l.id]&&!answers[l.id].by?"The owner already answered this.":"";
@@ -11781,7 +12078,7 @@ function tmRefusal(id){const l=DATA.levers.find(x=>x.id===id);return l?tmWhyNot(
 /* the Inbox rows to show, with a "My items / All items" switch when some wait on someone else. A login that
    can answer nothing sees every item and no switch. */
 function tmScope(list){
-  const mine=list.filter(tmMine),can=tmOn()&&(TM.data.me.owner||Boolean(TM.data.me.pm?.length));
+  const mine=list.filter(tmMine),can=tmOn()&&(TM.data.me.owner||Boolean(TM.data.me.pm?.length)||list.some(dlHolds));
   if(!can||mine.length===list.length)return {rows:list,pills:""};
   const all=TM.scope==="all";
   const pill=(k,label,n,tip)=>`<button type="button" class="pill" aria-current="${all===(k==="all")}" data-inbox-scope="${k}" ${T(tip)}>${label} <span class="mono" style="opacity:.75">${n}</span></button>`;
@@ -11803,7 +12100,7 @@ function tmVisit(){
   return at;
 }
 /* how a person hears about asks that wait on them: factory/notify.py sends it. An owner sets anyone's, a person their own. */
-const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in Today."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them. Gates wait on owners, so for anyone else this is the digest."]};
+const TM_NOTIFY={inbox:["Inbox only","Nothing is mailed. Asks wait in Today."],digest:["Daily digest","One mail each weekday listing what waits on them."],instant:["Instant for gates","The digest, plus a mail as soon as an urgent gate waits on them, or the owner sends them an item. Gates wait on owners, so for anyone else it is the digest and the items sent to them."]};
 const TM_DIGEST_AT=["08:00","09:00","17:00"];
 function tmNotifyCan(m){return TM.data.me.owner||Boolean(TM.data.me.id)&&m.id===TM.data.me.id}
 function tmNotifyHtml(m){
@@ -12398,6 +12695,8 @@ const HOW_TO_READ={
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
  "settings/policies/levels":"One level per agent action: Allowed runs alone, Ask first files an Inbox question, Off skips it. A product or project can override the global default; Reset removes the override. Locked rows cannot change. Below: the PM caps, what agents did alone (Undo) and the choices applied by default (Change).",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
+ "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",
+ "inbox/queue":"Items you sent to an autopilot worker: waiting for pickup, picked up, done or returned. A worker reads its queue on its next wake.",
  "inbox/history":"Every decision you already answered, plus agent defaults and kept or discarded loop experiments. Times are UTC; each row shows who made the call.",
  "projects/cards":"All projects for the selected product, sorted with items waiting on you and off-track projects first. The burn-up at the top sums scope (grey) and merged units (purple) across build projects, with weekly merged bars underneath. Click any card to open its drawer.",
  "projects/flow":"One row per item, one column per stage. Features and bugs share the rows; a bug skips Idea, Prototype and Validated. A red age means the item sat longer than the product manager's limit for that stage, and \"unknown\" means no one recorded when it got there. Open a row for its next action, past conversations and history. Ask on a row talks to the agent responsible for it.",
@@ -12540,7 +12839,7 @@ function render(){
   const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
   $("#title").textContent=G.label;
   $("#subtitle").textContent=td[1]+(here.label?` · ${here.label}`:"");
-  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}</button>`).join("")}</div></div>`;
+  const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:""}</button>`).join("")}</div></div>`;
   const pillCt=view=>view==="projects/lifecycle/flow"?feats("all").length:view==="usage/tokens/by-pr"?prCostCount()
     :clData&&view==="ship/changelog/timeline"?(clData.releases||[]).length:clData&&view==="ship/changelog/coming"?clComingTotal():null;
   const secRow=Array.isArray(td[2])?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
@@ -12555,6 +12854,7 @@ function render(){
   if(route.group!=="inbox")lastProd=route.product;
   const v=marked?viewPlaceholder(route)
     :route.view==="waiting"?viewWaiting()
+    :route.view==="delegated"||route.view==="queue"?viewDelegated(route.view)
     :route.view==="coverage"?viewCoverage()
     :route.view==="jobs"?viewJobs()
     :route.view==="uptime"?viewUptime()
@@ -12857,7 +13157,7 @@ function snzRender(){  // a redraw that keeps the typed answer (with caret and f
   SNZ.flash=null;
 }
 // snooze state changed by itself (a poll, or its time came): other drafts keep their own form
-function snzRedraw(){if(hasMsgDraft()||pending409.size)renderPreservingDraft();else snzRender()}
+function snzRedraw(){if(hasMsgDraft()||pending409.size||dlHb)renderPreservingDraft();else snzRender()}
 let snzSeen=Date.now();
 function snzWake(){const was=snzSeen;snzSeen=Date.now();if(DATA.levers.some(l=>{const t=Date.parse(l.snooze?.until);return t>was&&t<=snzSeen}))snzRedraw()}
 function snzSave(id,body,done){
@@ -12956,7 +13256,7 @@ document.addEventListener("click",e=>{
   if(e.target.id === "resetSkillFilter"){ skillQuery = ""; skillGroup = "all"; render(); return; }
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
   const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
-  const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
+  const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox",route.tab);return}
   // a tab or group opens its first pill
   const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const g=grp.dataset.group;location.hash=navHref(g==="today"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,g,GROUPS[g].tabs[0][0]);return}
   const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],gt.dataset.gtab);return}
@@ -13178,7 +13478,7 @@ document.addEventListener("submit",e=>{
   const files=vbSend(vk);
   btn.disabled=true;btn.textContent="Saving…";
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
-  fetch("api/answers"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note:f.note.value,...(files.length?{files}:{})}})})
+  fetch((dlHolds(DATA.levers.find(x=>x.id===id)||{})?"api/inbox/answer":"api/answers")+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note:f.note.value,...(files.length?{files}:{})}})})
    .then(r=>r.json().catch(()=>({})).then(b=>{
      if(r.status===403&&!b.refused&&!b.error?.includes("key")){btn.disabled=false;btn.textContent="Save answer";signedOut=true;renderPreservingDraft();return}
      if(r.status===409){
@@ -13278,6 +13578,7 @@ function pollInbox(){
       const openSet=new Set(b.open);
       const prev=DATA.levers.length;
       DATA.levers=DATA.levers.filter(l=>openSet.has(l.id)||pending409.has(l.id)||(dirty&&l.id===openLever));
+      const synced=!dlBusy&&!SD.busy&&dlSync(b.state||{}); // no state: nothing is sent on any more
       if(dirty&&openLever&&!openSet.has(openLever)&&!pending409.has(openLever)){
         const info=closedInfo[openLever]||b.closed?.[openLever];
         for(const f of document.querySelectorAll(`form[data-form="${openLever}"]`)){
@@ -13291,7 +13592,7 @@ function pollInbox(){
         if(JSON.stringify(s)!==JSON.stringify(l.snooze||null)){l.snooze=s;moved=true}
       }
       if(moved)snzRedraw();
-      else if(DATA.levers.length!==prev){
+      else if(DATA.levers.length!==prev||synced){
         if(quiet())render();
         else renderPreservingDraft();
       }

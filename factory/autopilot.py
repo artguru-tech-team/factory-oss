@@ -11,7 +11,7 @@ import unicodedata
 from contextlib import closing, nullcontext
 from datetime import datetime, timedelta, timezone
 
-from . import feature, levels, relay, runner, sources, store, t3
+from . import delegate, feature, levels, relay, runner, sources, store, t3, team
 
 EVERY_CHOICES = (1, 3, 6, 12, 24)
 DEFAULT_EVERY = 3
@@ -257,6 +257,14 @@ def deliverable(thread, forced=False):
     return forced and state in ("done", "waiting") and not row.get("workers_running")
 
 
+def _session_of(worker):
+    """The session of an autopilot worker, or None when it is not one or the settings cannot be read."""
+    try:
+        return (store.autopilot()["projects"].get(worker) or {}).get("thread")
+    except store.FactoryError:  # the page and the Control view still list who waits
+        return None
+
+
 def open_inbox_threads(threads=None):
     """{thread id: [unanswered inbox item ids]}: the questions a session is waiting on you for.
     An answered item waits on the agent (it applies the answer, then resolves it), not on you.
@@ -272,11 +280,11 @@ def open_inbox_threads(threads=None):
         if isinstance(it, dict) and it.get("thread") and it.get("id") not in answered:
             tid = it["thread"]
             it_id = str(it.get("id") or "?")
-            out.setdefault(tid, []).append(it_id)
-            if threads:
-                for anc in t3.thread_ancestors(tid, threads):
-                    if it_id not in out.setdefault(anc, []):
-                        out[anc].append(it_id)
+            d = team.active_delegation(it)  # sent to a worker: that worker's session is the one to answer, not one that waits
+            holder = _session_of(d["to"].get("id")) if d and d["to"]["type"] == "worker" else None
+            for t in [tid, *(t3.thread_ancestors(tid, threads) if threads else [])]:
+                if t != holder and it_id not in out.setdefault(t, []):
+                    out[t].append(it_id)
     return out
 
 
@@ -292,12 +300,13 @@ def _other_work(pid):
 
 
 def _held_by_asks(pid, ids):
-    """True when the open inbox items `ids` of project pid's session stop its nudge: the plan has nothing else to do, or
+    """True when the open inbox items `ids` of project pid's session stop its nudge: it has nothing else to do (no free
+    plan unit, no item the owner sent it that it has not picked up), or
     one is a question chatscan found in the chat (it closes that item, unanswered, once the session gets a new message)."""
     if not ids:
         return False
     scans = {it.get("id") for it in store.inbox()["items"] if it.get("from") == "scan"}
-    return bool(scans & set(ids)) or not _other_work(pid)
+    return bool(scans & set(ids)) or not (_other_work(pid) or delegate.unpicked(pid))
 
 
 def _asks_line(ids, pid):
@@ -760,7 +769,7 @@ def _queue(action, entry, pid, nudges, forced=False, asks=None):
         rev_name = effort.reviewer_name(pid)
         held = pending(entry)
         text = event_nudge_text(held, entry.get("goal", ""), workers, reviewer=rev_name) if held else nudge_text(entry.get("goal", ""), pid, _source(entry), workers, reviewer=rev_name, can_done=not rolling(entry, pid))
-        text = hold + text + _asks_line(asks, pid)
+        text = hold + text + _asks_line(asks, pid) + delegate.queue_line(pid)
         for h in held:
             h["nudge"] = text  # kept until settle() sees how the nudge ended
         nudges.append((entry["thread"], text, forced, pid))
