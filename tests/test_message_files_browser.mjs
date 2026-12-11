@@ -1,4 +1,4 @@
-/* Browser test for videos and images on the nine boxes that send an agent a message: session message, steer, the
+/* Browser test for attached media in the nine boxes that send an agent a message: session message, steer, the
    message about an inbox item, Ask panel, PM talk, feature and PR card send-backs, autopilot ask-again and a changed
    default. Files upload to the real server; each send is caught on its way out (tests/test_message_files.py covers
    what the server does with it). Desktop 1440x900 and mobile 390x844.

@@ -135,7 +135,7 @@ class MessageFilesTest(unittest.TestCase):
         self.assertIn("the export button is cut off", seen)
         self.assertNotIn("no text.", seen)
 
-    def test_an_upload_path_is_absolute_under_a_relative_home(self):
+    def test_a_relative_home_still_gives_full_upload_paths(self):
         a = self.upload()
         with mock.patch.dict(os.environ, {"FACTORY_HOME": os.path.relpath(os.environ["FACTORY_HOME"])}):
             self.assertTrue(os.path.isabs(uploads.file_path(a)))
