@@ -108,9 +108,9 @@ try {
   await shot(page, "pm-needs-you.png");
 
   await page.goto(pmFeatUrl);
-  await page.waitForSelector('[data-gsub="flow"][aria-current="true"]');
+  await page.waitForSelector('[data-gsub="features"][aria-current="true"]');
   await page.waitForSelector(".ff-f[data-ff]");
-  const flowTabText = (await page.locator('[data-gsub="flow"]').innerText()).replace(/\s+/g, " ").trim();
+  const flowTabText = (await page.locator('[data-gsub="features"]').innerText()).replace(/\s+/g, " ").trim();
   expect(flowTabText.includes("Features") && flowTabText.includes("9") && !flowTabText.includes("7 gated stages"),
     `Features tab label/count mismatch: ${flowTabText}`);
   const pmTiles = await page.locator("#main .pm-stat .n").allInnerTexts();

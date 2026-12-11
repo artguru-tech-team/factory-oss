@@ -231,19 +231,19 @@ const waitStable = page => page.waitForTimeout(250);
     `all: a product with no build project still gets a tile that says so`);
   const acmeMini = all.find(m => m.title === "Acme");
   const betaMini = all.find(m => m.title === "Beta");
-  check(acmeMini && acmeMini.href === "#/acme/projects/cards", `all: Acme mini links to #/acme/projects/cards (${acmeMini?.href})`);
+  check(acmeMini && acmeMini.href === "#/acme/pipeline/projects/cards", `all: Acme mini links to #/acme/pipeline/projects/cards (${acmeMini?.href})`);
   check(acmeMini && acmeMini.charts === 2 && acmeMini.velBars === 8, `all: Acme mini has burn-up + 8 velocity bars`);
   check(acmeMini && acmeMini.text.includes("2 projects have no forecast (nothing merged in 7 days)"),
     `all: Acme mini shows no-forecast count line`);
-  check(betaMini && betaMini.href === "#/beta/projects/cards", `all: Beta mini links to #/beta/projects/cards (${betaMini?.href})`);
+  check(betaMini && betaMini.href === "#/beta/pipeline/projects/cards", `all: Beta mini links to #/beta/pipeline/projects/cards (${betaMini?.href})`);
   check(betaMini && betaMini.text.includes("Everything shipped: all 15 units merged.") && betaMini.charts === 0,
     `all: Beta mini shows "Everything shipped: all 15 units merged." instead of a chart`);
 
   // Clicking a small multiple navigates to that product's cards route
-  await page.click('#main .prod-grid a.prod-mini[href="#/beta/projects/cards"]');
-  await page.waitForFunction(() => location.hash === "#/beta/projects/cards", null, { timeout: 5000 });
-  check((await page.evaluate(() => location.hash)) === "#/beta/projects/cards",
-    "clicking Beta small multiple navigates to #/beta/projects/cards");
+  await page.click('#main .prod-grid a.prod-mini[href="#/beta/pipeline/projects/cards"]');
+  await page.waitForFunction(() => location.hash === "#/beta/pipeline/projects/cards", null, { timeout: 5000 });
+  check((await page.evaluate(() => location.hash)) === "#/beta/pipeline/projects/cards",
+    "clicking Beta small multiple navigates to #/beta/pipeline/projects/cards");
 
   check(errors.length === 0, `all desktop: ${errors.join("; ")}`);
   await page.close();

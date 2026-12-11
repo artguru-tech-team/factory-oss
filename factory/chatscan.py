@@ -161,7 +161,8 @@ def _skip_reason(con, tid, th, now, open_threads, slept, open_ids, filed_keys, i
     tail = text[-600:]
     rest = ACK.sub("", tail)
     asks = ASKS.search(tail) and (rest == tail or ASKS.search(rest) or OWN_ASK.search(rest))
-    if not asks or NOT_WAITING.search(tail):
+    # searched in the whole message: the cut can drop the "nothing" before "is waiting on you"
+    if not asks or any(m.end() > len(text) - 600 for m in NOT_WAITING.finditer(text)):
         return "does not end on a question", None, None
     if OTHER_SESSION.search(tail) and not OWN_ASK.search(tail):
         return "reports on other sessions, asks nothing", None, None

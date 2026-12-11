@@ -70,6 +70,13 @@ class RoutingTest(Base):
         self.assertEqual(ask.route("page", "all/inbox/waiting")["rule"], "t-factory")
         self.assertEqual(ask.route("", "")["rule"], "t-factory")
 
+    def test_a_page_keeps_its_view_as_id_and_reads_as_the_screen_it_is_now(self):
+        self.assertEqual(ask.route("page", "all/inbox/waiting")["ctx"]["label"], "Today > Waiting on me")
+        rec = ask.send("what needs me?", "page", "all/inbox/waiting")
+        self.assertIn("It is about page all/inbox/waiting, the screen Today > Waiting on me. ",
+                      relay.load_outbox()[0]["text"])
+        self.assertEqual([x["id"] for x in ask.conversation("page", "all/inbox/waiting")["items"]], [rec["id"]])
+
     def test_an_autopilot_session_is_the_projects_thread(self):
         store.save_autopilot({"paused": False, "projects": {"widgets": {
             "thread": "t-item", "goal": "g", "every_hours": 3, "max_per_day": 3, "enabled": True}}})
@@ -393,6 +400,14 @@ class DoItTest(Base):
         self.assertEqual(status, 200)
         self.assertIn("acme reached its budget", got["held"]["warning"])
         self.assertEqual(len(relay.load_outbox()), 1)
+
+    def test_a_held_request_filed_under_an_old_screen_name_is_not_filed_again(self):
+        rec, item = self.held()
+        with store.lock():  # as if the request was filed before a rename changed the context's label
+            ask._update(rec["id"], ctx={**rec["ctx"], "label": "an old > screen name"})
+        again = ask.send("merge it", "inbox", "d1", mode="do")
+        self.assertEqual((again["id"], again["item"]), (rec["id"], item["id"]))
+        self.assertEqual(sum(1 for x in self.inbox() if x.get("ask_id")), 1)
 
     def test_the_same_words_about_two_rows_are_two_requests(self):
         for ctx in (("inbox", "d2"), ("project", "widgets")):

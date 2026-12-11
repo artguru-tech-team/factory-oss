@@ -9,7 +9,7 @@ import time
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -315,7 +315,7 @@ def pm_propose_roadmap(a):
     except ValueError as e:
         raise FactoryError(f"{a.file} is not valid JSON: {e}")
     r = pm.propose_roadmap(a.product, rows, a.sources or "")
-    return r, f"ok: {a.product} draft of {len(r['rows'])} rows, see Product manager > Roadmaps"
+    return r, f"ok: {a.product} draft of {len(r['rows'])} rows, see {screens.name('projects/board/drafts')}"
 
 
 def pm_roadmaps(a):
@@ -481,13 +481,13 @@ def control_pause_autopilot(a):
 def control_pause_all(a):
     r = pm.control_pause_all(paused=True, by="pm")
     return r, ("ok: paused every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; "
-               "running threads keep running. Resume from the Agents > Control page.")
+               "running threads keep running. Resume from the Agents > Live > Control page.")
 
 
 def control_queue(a):
     if a.queue_sub == "skip":
-        r = pm.control_queue_skip(a.target, skipped=True, by="pm")  # restoring is the owner's: Agents > Control page
-        return r, f"ok: skipped {r['key']} (restore it on the Agents > Control page)"
+        r = pm.control_queue_skip(a.target, skipped=True, by="pm")  # restoring is the owner's: Agents > Live > Control page
+        return r, f"ok: skipped {r['key']} (restore it on the Agents > Live > Control page)"
     r = pm.control_queue_move(a.target, a.to, by="pm")
     return r, f"ok: moved {r['key']} to #{r['position']}"
 
@@ -3852,7 +3852,7 @@ def parser():
     p = cmd(g, "fit-ask", pm_fit_ask, "file one inbox Decision to reconcile a fit check pair (idempotent)", write=True)
     p.add_argument("pair", help="pair id (e.g. proj-a:proj-b)")
 
-    g = group("control", "Agents > Control: see and steer running agents, fill queue, and pauses")
+    g = group("control", "Agents > Live > Control: see and steer running agents, fill queue, and pauses")
     cmd(g, "status", control_status, "show live counts, empty-slot reasons, agent rows, and fill queue")
     p = cmd(g, "stop", control_stop, "ask the dispatcher to interrupt a thread and pause the autopilot that drives it", write=True)
     p.add_argument("thread", help="T3 thread id (or handle)")
@@ -3866,10 +3866,10 @@ def parser():
     p.add_argument("text", help="message text (1..2000 chars)")
     p = cmd(g, "pause-autopilot", control_pause_autopilot, "pause autopilot for one project", write=True)
     p.add_argument("project", help="project id")
-    cmd(g, "pause-all", control_pause_all, "pause every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; running agents keep running (resume on the Control page)", write=True)
+    cmd(g, "pause-all", control_pause_all, "pause every PM send (fill, the PM's own sends, relaunches) and autopilot nudges; running agents keep running (resume on Agents > Live > Control)", write=True)
     cq = g.add_parser("queue", parents=[common], help="manage the fill queue").add_subparsers(
         dest="queue_sub", required=True, parser_class=Parser)
-    p = cq.add_parser("skip", parents=[common], help="skip a target in the fill queue (restore it on the Agents > Control page)")
+    p = cq.add_parser("skip", parents=[common], help="skip a target in the fill queue (restore it on the Agents > Live > Control page)")
     p.set_defaults(fn=control_queue, write=True, cmdname="control queue skip")
     p.add_argument("target", help="target project id or kind:project")
     p = cq.add_parser("move", parents=[common], help="move a target to 1-based position N in the fill queue")
@@ -4350,7 +4350,7 @@ def parser():
     p.add_argument("product_at", help="product@at (e.g. app@2026-11-10T08:00:00Z)")
     p.add_argument("--file", required=True, help="path to copies JSON file")
 
-    gp = g.add_parser("plain", parents=[common], help="one plain sentence per change on Ship > Changelog (display only)").add_subparsers(
+    gp = g.add_parser("plain", parents=[common], help="one plain sentence per change on Pipeline > Launch & grow > Changelog (display only)").add_subparsers(
         dest="sub2", required=True, parser_class=Parser)
     p = cmd(gp, "todo", comms_plain_todo, "list changes with no plain sentence, newest first, then coming next")
     p.add_argument("--product", help="filter by product")
@@ -4618,7 +4618,7 @@ def parser():
     p = cmd(g, "set", budget_set, "set a first product or worker account monthly spend budget in USD, or lower one", write=True)
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")
-    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (only the owner raises or clears one, on Usage > Spend)")
+    p.add_argument("--monthly", type=number, required=True, help="monthly budget in USD (only the owner raises or clears one, on Factory > Spend & quota > Spend)")
     p = cmd(g, "show", budget_show, "show monthly spend budget and month-to-date spend for a product or --account")
     p.add_argument("product", nargs="?", help="product key")
     p.add_argument("--account", help="worker account id (provider instance id from `factory quota`)")

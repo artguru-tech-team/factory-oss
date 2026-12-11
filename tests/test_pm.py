@@ -3770,7 +3770,7 @@ class Auto(Base):
         self.assertEqual([d["kind"] for d in r["decisions"]], ["comms"])  # two launches, one job
         d = r["decisions"][0]
         self.assertEqual((d["title"], d["tab"], d["job"]), (f"Approve the release email for Acme {pm._day(self.T - timedelta(days=3))}", "after", "f-acme-41"))
-        self.assertEqual(d["reco"], "Open Factory > Release, then send or skip the email (2 min).")
+        self.assertEqual(d["reco"], "Open Pipeline > Launch & grow > Approval, then send or skip the email (2 min).")
         self.assertTrue(d["what"] and d["why"])
         self.assertEqual([c for c in pm.plan(r, self.T) if c["rule"] == "keep"], [])
 
@@ -3887,7 +3887,7 @@ class Auto(Base):
             item = pm.memo(self.T)
         lines = item["context"].splitlines()
         self.assertEqual(len(lines), 5)
-        self.assertEqual(lines[4], "5. 2 more: see Factory > Product manager > Today.")
+        self.assertEqual(lines[4], "5. 2 more: see Agents > Team > PM.")
         self.assertTrue(item["title"].startswith("6 decisions: "), item["title"])
 
     def test_five_gates_drop_the_open_factory_line(self):

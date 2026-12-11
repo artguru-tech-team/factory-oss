@@ -178,6 +178,23 @@ class ChatscanTest(ChatscanBase):
                          created_at="2026-10-27T13:49:30Z")
         self.assertIn("filed a1", run_cli("chatscan")[1])
 
+    def test_nothing_waits_cut_by_the_600_char_window_not_filed(self):
+        self.add_thread("sess-1", title="acme-ds/migration")
+        self.add_run("sess-1", status="completed")
+        first = "The change is merged, and nothing from this thread is waiting on you."
+        rest = "\n\n" + "x" * 575  # the last 600 characters start in the middle of the first line
+        self.assertIn("waiting on you", (first + rest)[-600:])
+        self.assertNotIn("nothing", (first + rest)[-600:])
+        self.add_message("sess-1", role="assistant", text=first + rest)
+        self.assertEqual(run_cli("chatscan")[1].strip(), "")
+
+    def test_text_before_the_window_does_not_hide_a_question(self):
+        self.add_thread("sess-1", title="acme-ds/migration")
+        self.add_run("sess-1", status="completed")
+        first = "Round 3 runs in [review](t3-thread://v2/abc). Nothing is waiting on you for the docs. " + "x" * 100
+        self.add_message("sess-1", role="assistant", text=first + "\n\nStill waiting on you:\n- merge it.\n" + "y" * 520)
+        self.assertIn("filed a1", run_cli("chatscan")[1])
+
     def test_nothing_then_waiting_on_your_review_still_filed(self):
         self.add_thread("sess-1", title="acme-ds/migration")
         self.add_run("sess-1", status="completed")

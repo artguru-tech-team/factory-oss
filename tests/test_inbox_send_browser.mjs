@@ -77,13 +77,15 @@ const tab = async (page, name) => { await page.click(`[data-gtab="${name}"]`); a
 const rowOf = (page, id) => page.locator(`[data-id="${id}"]`);
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const tabNames = page => page.$$eval(".tabs [data-gtab]", els => els.map(e => e.dataset.gtab));
+const pillAll = page => page.$eval(`#main [data-inbox-prod="all"] .mono`, e => e.textContent);
+const tabCount = (page, name) => page.$eval(`.tabs [data-gtab="${name}"] .sd-n`, e => e.textContent);
 const order = page => page.$$eval("#main .ib", els => els.map(e => e.dataset.id));
 
 try {
   // ---------------- the owner ----------------
   const o = await login("olive");
   await go(o.page, "waiting");
-  check("owner sees Waiting, Delegated, Worker queue, History", (await tabNames(o.page)).join() === "waiting,delegated,queue,history", (await tabNames(o.page)).join());
+  check("owner sees Waiting on me, Delegated, Worker queue, Decisions", (await tabNames(o.page)).join() === "waiting,delegated,queue,decisions", (await tabNames(o.page)).join());
   const waitOrder = await order(o.page);
   check("returned items come first in Waiting", waitOrder[0] === ids.late && waitOrder.includes(ids.open), waitOrder.join());
   check("what was sent is not in the owner's Waiting list", !waitOrder.includes(ids.toSam) && !waitOrder.includes(ids.queued), waitOrder.join());
@@ -175,6 +177,7 @@ try {
   await o.page.waitForFunction(id => /changed the return time to 72 h/.test(document.querySelector(`[data-id="${id}"] .sd-hist`)?.innerText || ""), ids.toSam);
   check("changing Return after saves the new timeout", item(ids.toSam).delegation.timeoutH === 72);
   await shot(o.page, "05-owner-delegated-1280.png");
+  check("the product filter counts the delegated list", await pillAll(o.page) === await tabCount(o.page, "delegated"), `${await pillAll(o.page)} vs ${await tabCount(o.page, "delegated")}`);
   await o.page.click(`[data-dl-takeback="${ids.toSam}"]`);
   await o.page.waitForFunction(id => !document.querySelector(`[data-id="${id}"]`), ids.toSam);
   check("Take it back clears the delegation", !item(ids.toSam).delegation);
@@ -193,6 +196,7 @@ try {
   await rowOf(o.page, ids.workerReturn).locator("[data-dl-open]").click();
   check("a returned row shows why", /money path/.test(await rowOf(o.page, ids.workerReturn).locator(".sd-note.ret").innerText()));
   await shot(o.page, "06-owner-worker-queue-1280.png");
+  check("the product filter counts the queue list", await pillAll(o.page) === await tabCount(o.page, "queue"), `${await pillAll(o.page)} vs ${await tabCount(o.page, "queue")}`);
   await rowOf(o.page, ids.second).locator("[data-dl-open]").click();
   await o.page.click(`[data-dl-takeback="${ids.second}"]`);
   await o.page.waitForFunction(id => !document.querySelector(`[data-id="${id}"]`), ids.second);
@@ -233,7 +237,7 @@ json.dump(d,open(p,"w"))`;
   // ---------------- a teammate: Sam, the PM ----------------
   const s = await login("sam");
   await go(s.page, "waiting");
-  check("a teammate sees Waiting and History only", (await tabNames(s.page)).join() === "waiting,history", (await tabNames(s.page)).join());
+  check("a teammate sees Waiting on me and Decisions only", (await tabNames(s.page)).join() === "waiting,decisions", (await tabNames(s.page)).join());
   const sOrder = await order(s.page);
   check("Sam's Waiting list holds what was sent to Sam", sOrder.includes(ids.handback) && sOrder.includes(ids.open), sOrder.join());
   check("an item sent to someone else is not in Sam's list", !sOrder.includes(ids.toLina));
@@ -261,7 +265,7 @@ json.dump(d,open(p,"w"))`;
   await s.page.waitForFunction(id => !document.querySelector(`[data-id="${id}"]`), ids.handback);
   const back = item(ids.handback);
   check("handing back returns it to the owner with the note", !back.delegation && back.returned.why === "handback" && back.returned.note === "I do not know this one: Jo set it up.", JSON.stringify(back.returned));
-  await tab(s.page, "history");
+  await tab(s.page, "decisions");
   check("Sam's History tab opens", (await s.page.locator("#main").innerText()).includes("Decision log"));
   check("teammate page: console stays clean", s.errors.length === 0, s.errors.join(" | "));
   await s.ctx.close();

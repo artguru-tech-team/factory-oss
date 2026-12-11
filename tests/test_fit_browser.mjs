@@ -173,7 +173,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
 
   // Verify Inbox item actually exists in Inbox
   await page.click("[data-fit-asked]");
-  await page.waitForFunction(() => location.hash === "#/acme/inbox/waiting", null, { timeout: 5000 });
+  await page.waitForFunction(() => location.hash === "#/acme/today/waiting", null, { timeout: 5000 });
   await waitStable(page);
   const inboxText = await page.locator("#main").textContent();
   check(inboxText.includes("Reconcile Checkout flow and Coupon rules: both change src/billing.py"),

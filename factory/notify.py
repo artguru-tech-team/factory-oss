@@ -99,12 +99,12 @@ def _due(people, waiting, st, now):
             if new:
                 more = f" (and {len(new) - 1} more)" if len(new) > 1 else ""
                 out.append((p, f"[Factory] Waiting on you: {' '.join(str(new[0].get('title', '')).split())}{more}",
-                            "These need you:\n" + "\n".join(_line(it) for it in new) + "\n\nOpen the Inbox to answer.",
+                            "These need you:\n" + "\n".join(_line(it) for it in new) + "\n\nOpen Today to answer.",
                             ("gates", p["id"], sent + [keys[it["id"]] for it in new])))
         if p["notify"] in ("digest", "instant") and weekday and clock >= p["digest_time"] and st["digest"].get(p["id"]) != day:
             if mine:
                 out.append((p, f"[Factory] Daily digest: {len(mine)} waiting on you",
-                            "Waiting on you:\n" + "\n".join(_line(it) for it in mine) + "\n\nOpen the Inbox to answer.",
+                            "Waiting on you:\n" + "\n".join(_line(it) for it in mine) + "\n\nOpen Today to answer.",
                             ("digest", p["id"], day)))
             else:  # nothing to say today: no mail, and no second look until tomorrow
                 out.append((p, None, None, ("digest", p["id"], day)))
