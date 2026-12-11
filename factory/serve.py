@@ -2813,6 +2813,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, doc)
         m = THREAD_MSGS_PATH.fullmatch(p)
         if m:
+            if why := team.refusal(self.who, "/api/messages"):  # a chat holds all the owner told the agent: theirs alone
+                return self._json(403, {"error": why, "refused": "role"})
             raw_tid = unquote(m.group(1))
             if not re.fullmatch(r"[A-Za-z0-9_.:/%-]{1,1024}", raw_tid):  # delegate ids carry a literal %
                 return self._json(404, {"error": "thread not found"})
