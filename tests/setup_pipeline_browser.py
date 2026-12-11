@@ -57,7 +57,8 @@ def seed_release():
                 "mergeable": "MERGEABLE", "createdAt": base.ago(2), "updatedAt": base.ago(1), "author": "dev",
                 "is_bot": False, "labels": [], "failing_contexts": 0, "has_pending": False, "review_state": "SUCCESS"}
 
-    prs = {"acme/app": [pr(1510, "feat: audit log evidence"), pr(1600, "fix: typo on the pricing page")]}
+    # #1600 is still in review, so it takes no train day and #1510 gets one on any weekday
+    prs = {"acme/app": [pr(1510, "feat: audit log evidence"), {**pr(1600, "fix: typo on the pricing page"), "review_state": None}]}
     with mock.patch.object(queue, "open_prs", side_effect=lambda cfg, *a, **k: prs.get(cfg["repo"], [])), \
          mock.patch.object(queue, "base_ci", side_effect=lambda repo, br: {"state": "green", "branch": br, "failing": [], "reason": ""}):
         queue.queue(now=datetime.now(base.timezone.utc))

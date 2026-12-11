@@ -198,9 +198,10 @@ const closePanel = async page => {
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press("j");
   check(await page.locator(".flow-prs .row.sel").count() === 1, "J selects a PR");
+  const selN = ((await page.locator(".flow-prs .row.sel").getAttribute("data-k")) || "").split("#")[1];
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.body.classList.contains("open"), null, { timeout: 5000 }).catch(() => {});
-  check(await page.evaluate(() => document.body.classList.contains("open")), "Enter opens the selected PR");
+  check(!!selN && (await text(page, "#panel")).includes(selN), `Enter opens the selected PR (#${selN})`);
   for (const a of ["Hold", "Send agent", "Close", "Open on GitHub"]) check((await text(page, "#panel")).includes(a), `the PR panel offers ${a}`);
   await shot(page, "flow-pr-panel-1280");
   await closePanel(page);
