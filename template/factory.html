@@ -8021,8 +8021,10 @@ const DQ_GROUPS = [
 ];
 // the group a PR is listed under
 const dqGroup = p => ["hold", "closed"].includes(p.c.status) ? "held" : p.c.status === "stale" ? "you" : p.c.group;
-// a PR on a Flow row is not "other", unless it waits on the owner
-const dqOnRow = (p, tied) => tied.has((p.repo + "#" + p.n).toLowerCase()) && dqGroup(p) !== "you";
+// a PR waits on the owner: listed under "Waiting on you", or a feature PR on a train day that needs the owner's OK
+const dqWaits = p => p.c.group === "you" || p.c.status === "stale" || (p.c.status === "feat" && !!p.day);
+// a PR on a Flow row is not "other", unless it waits on the owner or the owner held or closed it
+const dqOnRow = (p, tied) => tied.has((p.repo + "#" + p.n).toLowerCase()) && !dqWaits(p) && dqGroup(p) !== "held";
 // Product order, short ids and flow labels come from the release config (product_configs in /api/queue).
 function dqMeta(prod){ return ((DATA.queue || {}).product_configs || {})[prod] || {}; }
 function sortProducts(prods){
@@ -8223,7 +8225,7 @@ function viewDevelopQueue(prod, sec="pipeline", tied=null){  // tied: PR keys a 
 
   const failedProds = prods.filter(p => q.products[p] && q.products[p].error);
   const mon = prods.filter(p => (!dqFilters.product || p === dqFilters.product) && todayIdx !== null && q.products[p] && q.products[p].train && !q.products[p].train.blocked && q.products[p].train.days && q.products[p].train.days[todayIdx] && q.products[p].train.days[todayIdx].length);
-  const nYou = vis.filter(p => p.c.group === "you" || p.c.status === "stale" || (p.c.status === "feat" && p.day)).length;
+  const nYou = vis.filter(dqWaits).length;
   const nAgents = vis.filter(p => p.agent_today).length;
   const ageTxt = dqSnapshotAge(q.at);
 
@@ -13637,7 +13639,7 @@ function homeBanner(prod){
  const L=feats(prod);if(!L.length)return"";
  const g=L.filter(gateOn),b=L.filter(f=>f.cur==="fail"),r=L.filter(f=>f.at<7&&f.cur!=="fail"&&!gateOn(f));
  const chip=(f,c,t)=>`<a class="ff-chip ${c}" href="${esc(cardHref(ffPprod(f),f.project))}" ${T(c?"Failed feature: click to open project.":"Waiting on you: click to open project.")}><b>${t}</b><span>${esc(f.title)}</span><span class="fog">${esc(ffPname(f.project))}${c?"":" · "+ffFmt(ffElapsed(f))}</span></a>`;
- return`<div class="ff-sum"><div class="hd"><b>Features</b> ${num(L.length+" followed","Features the factory follows for this scope.")} · <span style="color:${g.length?"var(--lime)":"var(--fog)"}">${num(g.length+" wait on you","Features stopped at a step you own: validate the prototype or merge.")}</span> · ${num(r.length+" moving","Features with an agent step in progress, not waiting on you and not failed.")}${b.length?` · <span style="color:var(--red)">${num(b.length+" failed","Features whose current step failed.")}</span>`:""}<a href="${hrefOf(prod,"projects","lifecycle","flow")}" data-ff-tab>All features</a></div>
+ return`<div class="ff-sum"><div class="hd"><b>Features</b> ${num(L.length+" followed","Features the factory follows for this scope.")} · <span style="color:${g.length?"var(--lime)":"var(--fog)"}">${num(g.length+" wait on you","Features stopped at a step you own: validate the prototype or merge.")}</span> · ${num(r.length+" moving","Features with an agent step in progress, not waiting on you and not failed.")}${b.length?` · <span style="color:var(--red)">${num(b.length+" failed","Features whose current step failed.")}</span>`:""}<a href="${hrefOf(prod,"projects","lifecycle","flow")}" data-ff-tab>Open Flow</a></div>
   ${g.length||b.length?`<div class="ff-chips">${g.map(f=>chip(f,"",f.at===2?"Validate":"Merge")).join("")}${b.map(f=>chip(f,"bad","Retry")).join("")}</div>`:""}</div>`;
 }
 function cardBlock(pid){

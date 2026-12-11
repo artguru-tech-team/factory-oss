@@ -86,7 +86,7 @@ function flowSync(){
 /* row tags, row PRs, and the PRs no row carries or that wait on the owner */
 function flowTags(r){
   const tag={finished:"finished, still open",quiet:"quiet",late:"late",proto:"prototype not built"};
-  const yours=flowPrs(r).some(p=>dqGroup(p)==="you")?'<span class="badge warn flow-tag flow-pr-you">PR waits on you</span>':"";
+  const yours=flowPrs(r).some(dqWaits)?'<span class="badge warn flow-tag flow-pr-you">PR waits on you</span>':"";
   return yours+(r.project?pmOpen().filter(f=>f.project===r.project&&tag[f.group])
     .map(f=>`<button type="button" class="badge warn flow-tag" data-flow-side="sweep" ${T(f.title+": "+f.evidence)}>${tag[f.group]}</button>`).join(""):"");
 }

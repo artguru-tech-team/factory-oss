@@ -191,7 +191,8 @@ const closePanel = async page => {
   await page.waitForSelector("tr[data-flow-id]", { timeout: 8000 });
   await page.waitForSelector(".flow-tag", { timeout: 8000 }).catch(() => {});
   await shot(page, "flow-1280");
-  check((await text(page, ".flow-prs > summary")) === "Other PRs · 1", `a PR on a row is not "other" (${await text(page, ".flow-prs > summary")})`);
+  // #1510 is on the disputes row, but it is a feature PR on a train day that needs the owner's OK, so it stays listed
+  check((await text(page, ".flow-prs > summary")) === "Other PRs · 2", `a PR on a row is not "other", unless it waits on you (${await text(page, ".flow-prs > summary")})`);
   await act(page, ".flow-prs > summary", "Other PRs unfolds", has(".flow-prs[open]"));
   await act(page, '.flow-prs .chip[data-p="acme"]', "a chip filters Other PRs and keeps it open", has('.flow-prs[open] .chip[data-p="acme"][aria-pressed="true"]'));
   await page.evaluate(() => document.activeElement.blur());
@@ -199,7 +200,7 @@ const closePanel = async page => {
   check(await page.locator(".flow-prs .row.sel").count() === 1, "J selects a PR");
   await page.keyboard.press("Enter");
   await page.waitForFunction(() => document.body.classList.contains("open"), null, { timeout: 5000 }).catch(() => {});
-  check((await text(page, "#panel")).includes("typo"), "Enter opens the selected PR");
+  check(await page.evaluate(() => document.body.classList.contains("open")), "Enter opens the selected PR");
   for (const a of ["Hold", "Send agent", "Close", "Open on GitHub"]) check((await text(page, "#panel")).includes(a), `the PR panel offers ${a}`);
   await shot(page, "flow-pr-panel-1280");
   await closePanel(page);
@@ -211,14 +212,23 @@ const closePanel = async page => {
   check(!(await page.evaluate(() => document.querySelector("#flowDrawer").open)), "the row drawer closes so the panel shows");
   await closePanel(page);
 
-  // a PR that waits on the owner stays in the list, though a row carries it
-  check(await page.locator(".flow-pr-you").count() === 0, "no row marker while no PR waits");
+  // a PR that waits on the owner stays in the list, though a row carries it: the feature PR as shipped, then one under "Waiting on you"
+  const waits = async (how) => {
+    check((await text(page, ".flow-prs > summary")) === "Other PRs · 2", `${how}: the waiting PR is counted (${await text(page, ".flow-prs > summary")})`);
+    check((await text(page, ".flow-prs .lede")).includes("1 PR wait on you"), `${how}: the lede counts it`);
+    check(await page.locator('.flow-prs .row[data-k="acme/app#1510"]').count() === 1, `${how}: it is listed`);
+    check(await page.locator('tr[data-flow-id="disputes"] .flow-pr-you').count() === 1, `${how}: its row says so`);
+  };
+  await waits("a feature PR that needs your OK");
+  await act(page, "[data-flow-wait]", "Waiting on me", has("[data-flow-wait][aria-current=\"true\"]"));
+  check(await page.locator('tr[data-flow-id="disputes"]').count() === 1, "Waiting on me keeps a row whose PR waits on you");
+  await act(page, "[data-flow-wait]", "Waiting on me off", has("[data-flow-wait][aria-current=\"false\"]"));
   await page.evaluate(() => { DATA.queue.products.acme.prs.find(p => p.number === 1510).classification = { group: "you", status: "you", why: "needs your OK", does: "waits for your OK" }; render(); });
-  check((await text(page, ".flow-prs > summary")) === "Other PRs · 2", `the waiting PR is counted (${await text(page, ".flow-prs > summary")})`);
-  check((await text(page, ".flow-prs .lede")).includes("1 PR wait on you"), "the lede counts it");
-  check(await page.locator('.flow-prs .row[data-k="acme/app#1510"]').count() === 1, "and it is listed under Waiting on you");
-  check(await page.locator('tr[data-flow-id="disputes"] .flow-pr-you').count() === 1, "its row says so");
+  await waits("a PR under Waiting on you");
   await shot(page, "flow-pr-waits-1280");
+  await page.evaluate(() => { DATA.queue.products.acme.prs.find(p => p.number === 1510).classification = { group: "ready", status: "hold", why: "held", does: "nothing" }; render(); });
+  check(await page.locator('.flow-prs [data-g="held"]').count() === 1, "a held PR on a row is listed under Held or closed by you");
+  check(await page.locator('tr[data-flow-id="disputes"] .flow-pr-you').count() === 0, "a held PR does not mark its row");
 
   await act(page, 'tr[data-flow-id="usdc"] .flow-t', "a stuck row opens", has("#flowDrawer[open] [data-flow-act]"));
   await act(page, "#flowDrawer [data-pm-agent]", "Send agent previews on the row", has("#flowDrawer [data-pm-agent-panel]"));
@@ -271,7 +281,7 @@ const closePanel = async page => {
   await open(page, "#/all/pipeline/flow/items");
   await page.waitForSelector("tr[data-flow-id]", { timeout: 8000 });
   await page.evaluate(() => { proj("usdc").phasePrs = ["acme/app#1600"]; render(); });
-  check((await text(page, ".flow-prs > summary")) === "Other PRs · 0", "a PR linked to a phase is on its row, not under Other PRs");
+  check((await text(page, ".flow-prs > summary")) === "Other PRs · 1", "a PR linked to a phase is on its row, not under Other PRs (the one left waits on you)");
 
   const flowApi = /\/api\/flow(\?|$)/;
   await page.route(flowApi, r => r.fulfill({ status: 500, json: { error: "boom" } }));

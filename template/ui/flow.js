@@ -20,6 +20,8 @@ const flowProd=k=>k?(DATA.products[k]||{}).name||k:"no product";
 const flowWhen=at=>at?(at.slice(0,10)===new Date().toISOString().slice(0,10)?"":at.slice(5,10)+" ")+hm(at):"never";
 const flowAge=r=>r.stuck?"stuck":r.age||"unknown";
 const flowType=r=>`<span class="badge${r.type==="bug"?" rb":""}">${r.type}</span>`;
+// a row waits on the owner: an open question on it, or a PR on it that waits on the owner
+const flowWaitsAny=r=>r.waitsOnYou||flowPrs(r).some(dqWaits);
 const flowWaits=r=>r.waitsOnYou?'<span class="badge warn">waits on you</span> ':"";
 function flowRow(r,stages){
   const cells=stages.map((name,i)=>{
@@ -47,10 +49,10 @@ function viewFlow(prod){
   if(!d)return `<p class="meta-line" role="status">Loading the flow…</p>`;
   const scoped=d.rows.filter(r=>prod==="all"||r.product===prod);
   const typed=scoped.filter(r=>f.kind==="all"||r.type===f.kind);
-  const rows=typed.filter(r=>!f.wait||r.waitsOnYou);
+  const rows=typed.filter(r=>!f.wait||flowWaitsAny(r));
   const pill=(on,attr,label)=>`<button type="button" class="pill" aria-current="${on}" ${attr}>${label}</button>`;
   const bar=[["all","All"],["feature","Features"],["bug","Bugs"]].map(([k,l])=>pill(f.kind===k,`data-flow-kind="${k}"`,l)).join("")
-    +pill(f.wait,`data-flow-wait ${T("Show only the items that wait on your answer.")}`,`Waiting on me · ${typed.filter(r=>r.waitsOnYou).length}`)
+    +pill(f.wait,`data-flow-wait ${T("Show only the items that wait on you: an open question, or a PR that needs your OK.")}`,`Waiting on me · ${typed.filter(flowWaitsAny).length}`)
     +slipped;
   const side={Idea:["idea","Open the signals and the fit check."],Prototype:["protos","Open every prototype and its versions."]};
   const head=s=>side[s]?`<th scope="col" class="flow-st"><button type="button" class="flow-hd" data-flow-side="${side[s][0]}" ${T(side[s][1])}>${esc(s)}</button></th>`
