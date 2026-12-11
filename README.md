@@ -220,7 +220,7 @@ Every command prints JSON with `--json` and exits non-zero with a one-line error
 
 **Projects**
 - `factory project add <id> --product P --kind build|loop|run --name N [--feat FEAT-12] [--prio 1]`
-- `factory project set <id> [--name] [--feat] [--prio] [--next TEXT]... [--pr N|owner/repo#N]... [--match TEXT]... [--source ds-kit|manual] [--park REASON] [--unpark]`. `--next`, `--pr` and `--match` replace the list; `--add-pr N` (repeat) adds PRs and keeps the others. `--match` claims T3 threads whose title, or whose root thread's title, contains the text. `--park REASON` sets a project aside on purpose (left out of the Sprint board, counts, forecast, autopilot, and PM fill) until `--unpark`.
+- `factory project set <id> [--name] [--feat] [--prio] [--next TEXT]... [--pr N|owner/repo#N]... [--match TEXT]... [--source ds-kit|manual] [--park REASON] [--unpark]`. `--next`, `--pr` and `--match` replace the list; `--add-pr N` (repeat) adds PRs and keeps the others. `--match` claims T3 threads whose title, or whose root thread's title, contains the text. `--park REASON` sets a project aside on purpose (left out of the counts, forecast, autopilot, and PM fill) until `--unpark`.
 - `factory project list [--all]` hides closed projects unless `--all`
 - `factory project close <id> [--note TEXT]` / `factory project reopen <id>` record `closedAt` (and `closeNote`) on the project. Closed projects leave the page's Projects lists (a "Show closed (N)" toggle brings them back) and the sweep; nothing else changes.
 - `factory brief <project> [--unit N] [--json]` prints the goal chain an agent needs: product, roadmap row (lane and rank), project name and next list, current phase and unit counts, open PRs, open owner items, and recorded decisions.

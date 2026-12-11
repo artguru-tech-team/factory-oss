@@ -17,7 +17,7 @@ Four groups in the sidebar, Settings below them, and all five in the phone bar.
 | Group | Tabs (pills) |
 |---|---|
 | Today | Waiting on me, Delegated and Worker queue (owner only), Decisions |
-| Pipeline | Flow (Items, PM drafts, Signals, Stages, Features, Prototypes, Sprint board, Suggestions†, Intake queue, PR pipeline, Open PRs, Unreleased, Sweep, Fit check), Projects (Burn-up, Roadmap, Priority), Launch & grow (Changelog, Coming next, Release plans, Comms, Comms changelog, Email, Video, Approval, Day 7/30, Experiments) |
+| Pipeline | Flow (Items, PM drafts, Suggestions†, Intake queue, Unreleased), Projects (Burn-up, Roadmap), Launch & grow (Releases, Changelog, Coming next, Release plans, Comms, Comms changelog, Email, Video, Approval, Experiments) |
 | Agents | Live (Control, Sessions), Team (Org chart, Timeline 24 h, Supervisor, PM, Growth today, Growth runs, Content ideas, Sales FAQ, Battle cards, Help gaps), Autopilot |
 | Factory | Metrics*, Spend & quota (By day, By agent, By PR & issue, Token sources, Quota, Dispatcher read, Spend, Cost per PR), Health (Jobs, Uptime, Infra*, Incidents‡) |
 | Settings | Policies (Action levels, Review routing, Intake rules, Comms rules, PM rules, Growth steering), People & instances (By person, Matrix, Access and refresh‡), Products & sources, Skills, Where did it go? |
@@ -26,9 +26,11 @@ Marks: `*` prototype, `†` in build, `‡` planned. A marked tab still opens. I
 shows what the page will do, its mark, and a link to its project or
 prototype. It never shows mock data as if it were measured.
 
-The pills are the screens of the earlier seven-group layout, one each. A screen
-that several of them become is composed later; until then each keeps its pill
-and its code.
+Most pills are the screens of the earlier seven-group layout, one each. Today
+and Pipeline are composed: Today adds "Broke since yesterday" and "Shipped this
+week", Flow holds the lifecycle, sprint, signal, prototype, fit and open-PR
+screens in its drawers, and Releases adds the growth loops.
+[p6-moved-actions.md](p6-moved-actions.md) lists where each of their buttons went.
 
 ### Where this lives in `template/factory.html`
 
@@ -36,8 +38,9 @@ and its code.
 the screen's path in the earlier layout (`ship/prs/list`). The view still picks
 what renders (`navView`, `navSyncState`, `HOW_TO_READ`), and `hrefOf` takes a
 view and returns today's URL, so moving a screen means moving one line of
-`GROUPS`. `ROUTES` (view to place) is built from it, and `OLD_VIEWS` adds the
-paths that are no view of their own. `tests/test_nav_browser.mjs` lists every
+`GROUPS`. `ROUTES` (view to place) is built from it, `OLD_VIEWS` adds the
+paths that are no view of their own, and `MOVED` names the screens that are now
+part of another one, with the drawer to open there. `tests/test_nav_browser.mjs` lists every
 old path and its new one.
 
 ## Decisions from validation
@@ -67,7 +70,7 @@ old path and its new one.
    to, its jobs, its last 24 h, its sessions, skills and failure rate.
 9. **Settings > Where did it go?** lists every group, tab and pill with its
    mark, and answers "where did it go?" for each old section name.
-10. **Escape closes** any open drawer or panel, the sprint panel included.
+10. **Escape closes** any open drawer or panel.
 
 ## Build units
 
@@ -76,7 +79,7 @@ old path and its new one.
 2. Graphs: card sparkline, product burn-up with weekly velocity, the forecast
    rule above.
 3. Sprint: Projects > Sprint with the board and the priority table; fit check
-   and effort dial as marked placeholders.
+   and effort dial as marked placeholders. (Replaced by Flow in the next pass.)
 4. Help: "How to read this page" and tooltips on every page, mock and
    measured labels.
 5. Org: the session roles in the org chart.

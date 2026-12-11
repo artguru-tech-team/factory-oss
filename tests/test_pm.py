@@ -266,6 +266,14 @@ class Close(Base):
         row = build.project_data(store.find_project("a"), store.products()["acme"], NOW.date(), [])
         self.assertEqual((row["closedAt"], row["closeNote"]), ("2026-11-12T08:00:00Z", "done"))
 
+    def test_the_build_sends_the_prs_linked_to_a_phase(self):
+        from factory import build
+        self.project("a")
+        p = store.find_project("a")
+        p["phases"][0]["prs"] = [["acme/app#7", 1]]
+        row = build.project_data(p, store.products()["acme"], NOW.date(), [])
+        self.assertEqual((row["prs"], row["phasePrs"]), ([], ["acme/app#7"]))
+
     def roadmap_row(self, pid, lane="now"):
         store.write("roadmap.json", {"items": [{"id": "r1", "product": "acme", "title": "Row", "lane": lane, "rank": 1,
                                                 "source": "factory", "project": pid}], "sources": {}})
@@ -773,6 +781,19 @@ class Phase2(Base):
         self.assertEqual(pm.priority(sig)[0]["moves"], 0)  # ignored tickets no longer move R3
         pm.hide_signal(sid, "ignore", self.T)
         self.assertEqual(store.read("pm.json", None)["signals"][sid], {"by": "ignore", "until": store.iso(self.T + timedelta(days=14))})
+
+    def test_the_precomputed_page_shows_what_was_ignored_or_restored_since_the_run(self):
+        self.digest(self.run_entry(1, "Withdrawals locked until identity verified (9 tickets)"))
+        pm.save_snapshot(pm.overview(self.T))
+        sid = pm.signals(self.T)["signals"][0]["id"]
+        seen = lambda: next(s for s in pm.serve_payload(self.T)["signals"] if s["id"] == sid).get("hidden")
+        pm.hide_signal(sid, "ignore", self.T)
+        self.assertEqual(seen(), "ignore")
+        pm.save_snapshot(pm.overview(self.T))  # the next run stores it hidden
+        pm.hide_signal(sid, None, self.T)
+        self.assertIsNone(seen())
+        restored = next(s for s in pm.serve_payload(self.T)["signals"] if s["id"] == sid)
+        self.assertEqual(restored["agent"], {"kind": "prototype", "target": sid, "sent": None})  # Queue prototype is back
 
     def test_unreleased_read_failure_on_one_product(self):
         from factory import release
@@ -3816,6 +3837,7 @@ class Auto(Base):
         self.assertEqual(d["sweep"]["reco"], "Nudge each agent or snooze the project (2 min).")
         self.assertEqual(d["reorder"]["text"], "9 tickets this week, your P3. 3 rows move.")
         self.assertIn("goes from #3 to #1", d["reorder"]["what"])
+        self.assertIn("Pipeline > Projects > Roadmap", d["reorder"]["reco"])  # not the removed Priority tab
         self.assertEqual([(r["title"], r["goes"]) for r in d["reorder"]["rows"]],
                          [("Lock withdrawals until identity is verified", "#3 → #1"), ("Faster checkout page", "#1 → #2"),
                           ("Saved filters", "#2 → #3")])
@@ -4171,7 +4193,7 @@ class Auto(Base):
     def test_the_page_labels_the_fix_button_and_every_tab_a_gate_can_name(self):  # item 12
         html = open(os.path.join(os.path.dirname(pm.__file__), "..", "template", "factory.html")).read()
         self.assertIn('fix:"Fix the source"', html)
-        self.assertIn('life:"lifecycle",rm:"roadmaps"', html)
+        self.assertIn('life:"flow",rm:"roadmaps"', html)
         self.assertIn('x.tab==="brief"?""', html)
 
     # ---- review round 2 on phase 6a ----
@@ -4466,7 +4488,7 @@ class Auto(Base):
         html = open(os.path.join(os.path.dirname(pm.__file__), "..", "template", "factory.html")).read()
         self.assertIn('const isAns=!m.kind||m.kind==="answer";', html)  # a pm-talk or pm-ping message is not "Decision answered"
         self.assertNotIn('const isAns=m.kind!=="message";', html)
-        for text in ("The nudge was queued for the project's agent session.", 'x.noAgent?"Your note"', '>See lifecycle</button>', '"Done, I topped up"', 'Open the email</button>', '"Approve the new order"', '"Keep the order"', 'A("Not now")', "You answered: ", "Change my answer",
+        for text in ("The nudge was queued for the project's agent session.", 'x.noAgent?"Your note"', '>See flow</button>', '"Done, I topped up"', 'Open the email</button>', '"Approve the new order"', '"Keep the order"', 'A("Not now")', "You answered: ", "Change my answer",
                      'PM_NEEDS=["source","launch","comms","reorder","stalled"]', "<h2>Can wait</h2>", "data-pm-now",
                      "From the first customer ask to 30 days after launch.", "Checked at day 1, 7 and 30 after shipping.", "pmFirst("):
             self.assertIn(text, html, text)
@@ -6052,6 +6074,13 @@ class StageGrid(Base):
         payload = pm.serve_payload(NOW)
         self.assertIn("stageGrid", payload)
         self.assertEqual(payload["stageGrid"]["stages"], o["stageGrid"]["stages"])
+
+    def test_serve_payload_survives_a_snapshot_signal_without_an_id(self):
+        self.project("p1")
+        o = pm.overview(NOW)
+        o["signals"] = [{"title": "an old snapshot's signal", "src": "Support"}]
+        pm.save_snapshot(o)
+        self.assertEqual(pm.serve_payload(NOW)["signals"][0]["title"], "an old snapshot's signal")
 
 
 @contextlib.contextmanager

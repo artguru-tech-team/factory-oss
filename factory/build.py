@@ -104,7 +104,9 @@ def project_data(p, product, today, warnings):
                    # the page reads scopes[0] as the whole project, as in the prototype ("Whole programme")
                    scopes=[["Whole project", list(range(len(names)))]]
                    + [[n, [names.index(x) for x in idx]] for n, idx in p.get("scopes", [])],
-                   added=p.get("added", 0), series=manual_series(p, today), undatedMerged=0)
+                   added=p.get("added", 0), series=manual_series(p, today), undatedMerged=0,
+                   # Flow lists a PR linked to a phase on the project's row
+                   phasePrs=[k for ph in p["phases"] for k, _ in ph.get("prs", [])])
     elif p["kind"] == "loop":
         out.update({k: p.get(k) for k in ("metric", "unit", "baseline", "target", "running", "lastActive", "createdAt")})
         out["exps"] = [e[:3] for e in p["exps"]]

@@ -1,4 +1,4 @@
-// Playwright browser test for Projects > Sprint > Fit check:
+// Playwright browser test for the fit check (Pipeline > Flow, Idea drawer):
 // - Never-run state before `factory pm fit` runs (does NOT say "No conflicts found")
 // - After `factory pm fit` + `factory build`: rows render with `<A> ✕ <B>`, why line, lede count,
 //   last checked UTC, Measured label, and HOW_TO_READ banner
@@ -89,14 +89,13 @@ const waitStable = page => page.waitForTimeout(250);
   await page.goto(url + "#/acme/projects/sprint/fit", { waitUntil: "domcontentloaded" });
   await waitStable(page);
 
+  check((await page.evaluate(() => location.hash)) === "#/acme/pipeline/flow/items/idea", "the old fit check address opens the Idea drawer");
   const neverRun = await page.evaluate(() => ({
-    text: document.querySelector("#main")?.textContent.replace(/\s+/g, " ").trim() || "",
-    subMark: document.querySelector('[data-gsub="fit"] .mk')?.textContent.trim() || "",
+    text: document.querySelector("#flowSideBody")?.textContent.replace(/\s+/g, " ").trim() || "",
     hasBanner: Boolean(document.querySelector("#main .how-banner")),
     hasStub: Boolean(document.querySelector("#main .stub-card")),
   }));
-  check(neverRun.subMark === "", `fit sub-tab has no prototype mark (${neverRun.subMark})`);
-  check(neverRun.hasBanner && !neverRun.hasStub, "fit route shows How-to-read banner and no stub card");
+  check(neverRun.hasBanner && !neverRun.hasStub, "the page under the drawer keeps its How-to-read banner");
   check(neverRun.text.includes("The weekly fit check has not run yet"), `never-run empty state shown: "${neverRun.text}"`);
   check(!neverRun.text.includes("No conflicts found"), "never-run state must not say No conflicts found");
   check(errors.length === 0, `never-run runtime errors: ${errors.join("; ")}`);
@@ -110,12 +109,12 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
 // ---- 2. Populated rows, Ask agent to reconcile, Not a conflict, Empty state, Restore, Product scoping, Escape ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
-  await page.goto(url + "#/acme/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/flow/items/idea", { waitUntil: "domcontentloaded" });
   await waitStable(page);
 
   const initial = await page.evaluate(() => ({
-    lede: document.querySelector("#main .sprint-lede")?.textContent.replace(/\s+/g, " ").trim() || "",
-    measured: document.querySelector("#main .measured-lbl")?.getAttribute("data-tip") || "",
+    lede: document.querySelector("#flowSideBody .sprint-lede")?.textContent.replace(/\s+/g, " ").trim() || "",
+    measured: document.querySelector("#flowSideBody .measured-lbl")?.getAttribute("data-tip") || "",
     rows: [...document.querySelectorAll("[data-fit-pair]")].map(r => ({
       id: r.dataset.fitPair,
       text: r.textContent.replace(/\s+/g, " ").trim(),
@@ -135,10 +134,10 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   check(initial.rows[0].hasAsk && initial.rows[0].hasDismiss, "row shows both Ask agent to reconcile and Not a conflict buttons");
 
   // Beta product scope -> empty state with no Restore button (0 dismissed so far)
-  await page.goto(url + "#/beta/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/beta/pipeline/flow/items/idea", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const betaEmpty = await page.evaluate(() => ({
-    text: document.querySelector("#main")?.textContent.replace(/\s+/g, " ").trim() || "",
+    text: document.querySelector("#flowSideBody")?.textContent.replace(/\s+/g, " ").trim() || "",
     hasRestore: Boolean(document.querySelector("[data-fit-restore]")),
   }));
   check(betaEmpty.text.includes("No conflicts found. Open features here fit together."),
@@ -146,7 +145,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   check(!betaEmpty.hasRestore, "Restore dismissed hidden when nothing dismissed");
 
   // All products scope -> shows Acme badge on pair
-  await page.goto(url + "#/all/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/all/pipeline/flow/items/idea", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const allProdBadge = await page.evaluate(() =>
     [...document.querySelectorAll('[data-fit-pair="acme-checkout:acme-coupons"] .badge')].some(b => b.textContent.trim() === "Acme")
@@ -154,7 +153,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   check(allProdBadge, "all products view shows product badge on pair");
 
   // Click "Ask agent to reconcile" end-to-end
-  await page.goto(url + "#/acme/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/flow/items/idea", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const askResp = page.waitForResponse(r => r.url().includes("/api/pm") && r.request().method() === "POST");
   await page.click('[data-fit-ask="acme-checkout:acme-coupons"]');
@@ -162,7 +161,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   await waitStable(page);
 
   const afterAsk = await page.evaluate(() => ({
-    lede: document.querySelector("#main .sprint-lede")?.textContent.replace(/\s+/g, " ").trim() || "",
+    lede: document.querySelector("#flowSideBody .sprint-lede")?.textContent.replace(/\s+/g, " ").trim() || "",
     pill: document.querySelector("[data-fit-asked]")?.textContent.trim() || "",
     askId: document.querySelector("[data-fit-asked]")?.dataset.fitAsked || "",
     askBtnCount: document.querySelectorAll("[data-fit-ask]").length,
@@ -180,7 +179,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
     `Inbox contains filed reconciliation decision: "${inboxText.slice(0, 200)}"`);
 
   // Go back and click "Not a conflict" -> empty state + Restore dismissed
-  await page.goto(url + "#/acme/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/flow/items/idea", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const dismissResp = page.waitForResponse(r => r.url().includes("/api/pm") && r.request().method() === "POST");
   await page.click('[data-fit-dismiss="acme-checkout:acme-coupons"]');
@@ -188,7 +187,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   await waitStable(page);
 
   const afterDismiss = await page.evaluate(() => ({
-    text: document.querySelector("#main")?.textContent.replace(/\s+/g, " ").trim() || "",
+    text: document.querySelector("#flowSideBody")?.textContent.replace(/\s+/g, " ").trim() || "",
     pairCount: document.querySelectorAll("[data-fit-pair]").length,
     hasRestore: Boolean(document.querySelector("[data-fit-restore]")),
   }));
@@ -216,7 +215,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
   check(!(await page.evaluate(() => document.querySelector("#drawer").open)), "Escape closes drawer opened from fit check");
 
   // Gamma product scope -> plan-reading pair preserved across fit run, shows reason and "from plan reading"
-  await page.goto(url + "#/gamma/projects/sprint/fit", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/gamma/pipeline/flow/items/idea", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const gammaPair = await page.evaluate(() => {
     const r = document.querySelector('[data-fit-pair="gamma-auth:gamma-roles"]');
@@ -234,7 +233,7 @@ execFileSync(serverInfo.bin, ["build"], { env: serverInfo.env, stdio: "pipe" });
 // ---- 3. 390 px mobile: no horizontal overflow ----
 {
   const { page, errors } = await newPage({ width: 390, height: 844 });
-  for (const h of ["#/acme/projects/sprint/fit", "#/all/projects/sprint/fit", "#/beta/projects/sprint/fit", "#/gamma/projects/sprint/fit"]) {
+  for (const h of ["acme", "all", "beta", "gamma"].map(p => `#/${p}/pipeline/flow/items/idea`)) {
     await page.goto(url + h, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);

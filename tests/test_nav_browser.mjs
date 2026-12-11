@@ -158,22 +158,22 @@ projects/cards pipeline/projects/cards
 projects/flow pipeline/flow/items
 projects/board/lanes pipeline/projects/roadmap
 projects/board/drafts pipeline/flow/drafts
-projects/board/signals pipeline/flow/signals
-projects/lifecycle/stages pipeline/flow/stages
-projects/lifecycle/sweep pipeline/flow/sweep
-projects/lifecycle/flow pipeline/flow/features
-projects/prototypes pipeline/flow/prototypes
-projects/sprint/board pipeline/flow/sprint
-projects/sprint/priority pipeline/projects/priority
-projects/sprint/fit pipeline/flow/fit
-projects/sprint/effort pipeline/flow/sprint
+projects/board/signals pipeline/flow/items/idea
+projects/lifecycle/stages pipeline/flow/items
+projects/lifecycle/sweep pipeline/flow/items/sweep
+projects/lifecycle/flow pipeline/flow/items
+projects/prototypes pipeline/flow/items/protos
+projects/sprint/board pipeline/flow/items
+projects/sprint/priority pipeline/projects/roadmap
+projects/sprint/fit pipeline/flow/items/idea
+projects/sprint/effort pipeline/flow/items
 projects/suggestions pipeline/flow/suggestions
 ship/changelog/timeline pipeline/launch/changelog
 ship/changelog/coming pipeline/launch/coming
 ship/intake/queue pipeline/flow/intake
 ship/intake/rules settings/policies/intake
-ship/prs/pipeline pipeline/flow/prs
-ship/prs/list pipeline/flow/open-prs
+ship/prs/pipeline pipeline/launch/releases
+ship/prs/list pipeline/flow/items/prs
 ship/release/products pipeline/launch/releases
 ship/release/unreleased pipeline/flow/unreleased
 ship/comms/timeline pipeline/launch/comms
@@ -255,7 +255,7 @@ const redirects = [
   ["#/acme/agents", "#/acme/agents/live/sessions"],
   ["#/acme/org", "#/acme/agents/team/chart"],
   ["#/acme/skills", "#/acme/settings/skills"],
-  ["#/acme/prototypes", "#/acme/pipeline/flow/prototypes"],
+  ["#/acme/prototypes", "#/acme/pipeline/flow/items/protos"],
   ["#/all/automation", "#/all/pipeline/launch/releases"],
   ["#/acme/automation", "#/acme/pipeline/launch/releases"],
   ["#/acme/tokens", "#/acme/factory/spend/by-day"],
@@ -272,6 +272,19 @@ const redirects = [
   ["#/all/factory/bogus", "#/all/factory/metrics"],
   ["#/p/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
   ["#/acme/projects/cards/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  // the five-group addresses of the screens Flow and Releases took over
+  ["#/acme/pipeline/flow/signals", "#/acme/pipeline/flow/items/idea"],
+  ["#/acme/pipeline/flow/fit", "#/acme/pipeline/flow/items/idea"],
+  ["#/acme/pipeline/flow/prototypes", "#/acme/pipeline/flow/items/protos"],
+  ["#/all/pipeline/flow/sweep", "#/all/pipeline/flow/items/sweep"],
+  ["#/all/pipeline/flow/stages", "#/all/pipeline/flow/items"],
+  ["#/all/pipeline/flow/features", "#/all/pipeline/flow/items"],
+  ["#/acme/pipeline/flow/sprint", "#/acme/pipeline/flow/items"],
+  ["#/acme/pipeline/flow/sprint/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  ["#/acme/projects/sprint/board/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  ["#/all/pipeline/flow/prs", "#/all/pipeline/launch/releases"],
+  ["#/all/pipeline/flow/open-prs", "#/all/pipeline/flow/items/prs"],
+  ["#/acme/pipeline/projects/priority", "#/acme/pipeline/projects/roadmap"],
 ];
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
@@ -366,7 +379,8 @@ const redirects = [
   for (const [hash, api] of [
     ["#/acme/pipeline/projects/roadmap", "roadmap"],
     ["#/all/pipeline/launch/releases", "release"],
-    ["#/all/pipeline/flow/prs", "queue"],
+    ["#/all/pipeline/flow/items", "queue"],
+    ["#/all/pipeline/flow/items", "pm"],
     ["#/all/pipeline/launch/comms", "comms"],
     ["#/all/pipeline/flow/intake", "board"],
     ["#/acme/agents/team/pm", "pm"],
@@ -457,22 +471,22 @@ const redirects = [
     const side = await page.evaluate(() => document.querySelectorAll("#side .nav").length);
     check(side > 0, `${h} leaves the page drawn`);
   }
-  // Priority is built: no placeholder, the priority table renders
-  await page.goto(url + "#/acme/pipeline/projects/priority", { waitUntil: "domcontentloaded" });
+  // the priority table sits under the roadmap lanes
+  await page.goto(url + "#/acme/pipeline/projects/priority", { waitUntil: "networkidle" });
   await waitStable(page);
-  const prio = await page.evaluate(() => ({ stub: !!document.querySelector("#main .stub-card"), view: route.view }));
-  check(!prio.stub && prio.view === "pm", `projects/priority renders the priority view (stub=${prio.stub}, view=${prio.view})`);
+  const prio = await page.evaluate(() => ({ head: [...document.querySelectorAll("#main h2")].some(h => h.textContent.includes("Proposed Now order")), view: route.view }));
+  check(prio.head && prio.view === "roadmap", `old Priority lands on the roadmap with the proposed order (${JSON.stringify(prio)})`);
   // views that list every product hide the product switcher
-  await page.goto(url + "#/acme/pipeline/flow/stages", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/launch/day", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const pills = await page.evaluate(() => document.querySelectorAll("#ptabs .ptab").length);
-  check(pills === 0, `lifecycle hides the product switcher (${pills} pills)`);
+  check(pills === 0, `Releases hides the product switcher (${pills} pills)`);
   // Coverage prints product routes with their placeholder, and priority at its new place
   await page.goto(url + "#/all/settings/coverage", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const cov = await page.evaluate(() => document.querySelector("#main").textContent);
-  check(cov.includes("#/<product>/pipeline/projects/priority") && !cov.includes("#//"), "Coverage shows #/<product>/ routes");
-  check(/Roadmap priority[\s\S]{0,80}Pipeline > Projects > Priority/.test(cov), "Coverage maps Roadmap priority to Pipeline > Projects > Priority");
+  check(cov.includes("#/<product>/pipeline/projects/roadmap") && !cov.includes("#//"), "Coverage shows #/<product>/ routes");
+  check(/Roadmap priority[\s\S]{0,80}Pipeline > Projects > Roadmap/.test(cov), "Coverage maps Roadmap priority to Pipeline > Projects > Roadmap");
   check(errors.length === 0, `no page errors on odd hashes: ${errors.join("; ")}`);
   // the Today product filter is in the URL
   await page.goto(url + "#/acme/today/waiting", { waitUntil: "domcontentloaded" });
@@ -603,7 +617,6 @@ const redirects = [
   const groups = [
     ["spend: tokens + spend", ["#/all/factory/spend/by-day", "#/all/factory/spend/by-agent", "#/all/factory/spend/sources", "#/all/factory/spend/spend"]],
     ["spend: quota", ["#/all/factory/spend/quota", "#/all/factory/spend/dispatcher"]],
-    ["prs", ["#/all/pipeline/flow/prs", "#/all/pipeline/flow/open-prs"]],
     ["release", ["#/all/pipeline/launch/releases", "#/all/pipeline/flow/unreleased"]],
   ];
   for (const [label, urls] of groups) {
@@ -646,7 +659,7 @@ for (const width of [320, 360, 390]) {
     const on = document.querySelector('#main .secrow [aria-current="true"]').getBoundingClientRect();
     return on.left >= row.left - 1 && on.right <= row.right + 1;
   });
-  for (const hash of ["#/acme/ship/prs/list", "#/acme/pipeline/flow/fit", "#/acme/pipeline/flow/items"]) {
+  for (const hash of ["#/acme/pipeline/flow/unreleased", "#/acme/pipeline/launch/video", "#/acme/pipeline/flow/items"]) {
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     check(await pillSeen(), `${width}: ${hash}: the selected pill is off screen`);

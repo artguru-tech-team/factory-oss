@@ -3674,7 +3674,7 @@ def parser():
     p.add_argument("--add-pr", action="append", help="PR number or owner/repo#N added to the list (repeat; keeps the others)")
     p.add_argument("--match", action="append", help="T3 thread title text that belongs to this project (repeat)")
     p.add_argument("--source", choices=["ds-kit", "manual"], help="where the build reads the plan")
-    p.add_argument("--park", help="set the project aside on purpose with a reason (leaves Sprint board, counts and agents)")
+    p.add_argument("--park", help="set the project aside on purpose with a reason (leaves the counts, the forecast and the agents)")
     p.add_argument("--unpark", action="store_true", help="clear the parked mark")
     p = cmd(g, "list", project_list, "list projects (closed ones only with --all)")
     p.add_argument("--all", action="store_true", help="include closed projects")
