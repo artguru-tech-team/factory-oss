@@ -421,10 +421,12 @@ def drop(entry_id, why):
 
 
 def without_files(entry):
-    """An entry as a team member reads it: the owner's words, with no file name and no path."""
-    if not entry.get("files"):
-        return entry
-    return {**{k: v for k, v in entry.items() if k != "files"}, "text": entry.get("raw") or ""}
+    """An entry as a team member reads it: no file list, and not the block that gives an agent their paths."""
+    seen = {k: v for k, v in entry.items() if k != "files"}
+    for k in ("text", "raw"):
+        if isinstance(seen.get(k), str):
+            seen[k] = seen[k].split(uploads.FILES_HEAD)[0].rstrip()  # the block is always last
+    return seen
 
 
 def thread_history(thread):

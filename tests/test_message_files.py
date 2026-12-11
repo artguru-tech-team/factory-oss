@@ -77,9 +77,17 @@ class MessageFilesTest(unittest.TestCase):
         self.live()
         a = self.upload()
         serve.save_control({"action": "message", "thread": "t-1", "text": "see this", "files": [{"id": a}]})
-        seen = str([relay.without_files(x) for x in relay.thread_history("t-1")])
-        self.assertIn("see this", seen)
-        for private in (a, "demo.mp4", uploads.file_path(a)):
+        serve.save_message({"thread": "t-1", "text": "and this", "files": [{"id": a}, {"url": "https://example.com/x"}]})
+        with store.lock():  # an answered decision has no `raw`
+            relay.enqueue({"id": "d1", "thread": "t-1"}, "a", "my note", store.now_iso(),
+                          files=[{"id": a, "name": "demo.mp4", "size": 10}])
+            store.write(relay.RELAY_REL, [{**x, "state": "sent"} for x in relay.load_outbox()])  # an answer lists once sent
+        history = [relay.without_files(x) for x in relay.thread_history("t-1")]
+        self.assertEqual(len(history), 3)
+        seen = str(history)
+        for kept in ("see this", "and this", "answered d1", "my note"):
+            self.assertIn(kept, seen)
+        for private in (a, "demo.mp4", uploads.file_path(a), "example.com/x"):
             self.assertNotIn(private, seen)
 
     def test_pm_talk_sends_files_and_shows_them(self):
