@@ -7,7 +7,7 @@ function todayBroke(prod){
   const sv=DATA.supervisor||{};
   const found=(sv.findings||[]).filter(f=>f.status==="open"||f.status==="escalated");
   const rows=found.filter(f=>Date.parse(f.first_seen)>=since).map(f=>{
-    const job=f.signature.startsWith("jobrun:")?f.signature.split(":")[1]:"";
+    const job=String(f.signature||"").startsWith("jobrun:")?f.signature.split(":")[1]:"";
     return {bad:f.severity==="crit",title:f.title,detail:f.evidence,
       ask:job?["job",job]:["page","all/agents/supervisor"],href:job?hrefOf("all","health","jobs"):hrefOf("all","agents","supervisor")};
   });

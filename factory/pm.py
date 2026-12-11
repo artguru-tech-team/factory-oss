@@ -682,7 +682,7 @@ def _bare_yes(note):
 
 def _hidden(st, now):
     """{signal id: "ignore" or "ok"} for the signals the owner hid and that are still hidden."""
-    return {k: v.get("by") for k, v in st["signals"].items() if (_ts(v.get("until")) or now) > now}
+    return {k: v.get("by") or "ignore" for k, v in st["signals"].items() if (_ts(v.get("until")) or now) > now}
 
 
 def _mark(s, st, hidden, now):

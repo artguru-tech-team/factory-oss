@@ -126,8 +126,14 @@ const closePanel = async page => {
   await act(page, '.today-broke a[href*="/health/jobs"]', "Open on a failed job goes to Jobs", at("/factory/health/jobs"));
   await open(page, "#/acme/today/waiting");
   check(!/rolled back/i.test(await text(page, ".today-broke")), "the product filter leaves out another product's rollback");
-  // a source that cannot be read is not an all-clear
+  // a finding without a signature is listed, not a crash of the whole page
   await open(page, "#/all/today/waiting");
+  await page.evaluate(() => {
+    DATA.supervisor.findings.push({ severity: "warn", title: "Unsigned finding", evidence: "x", status: "open", first_seen: new Date().toISOString() });
+    render();
+  });
+  check((await text(page, ".today-broke")).includes("Unsigned finding"), "a finding without a signature is listed");
+  // a source that cannot be read is not an all-clear
   await page.evaluate(() => {
     DATA.supervisor = { status: "dead", findings: [], error: "supervisor.json: not JSON" };
     DATA.uptime = { configured: true, error: "timed out", groups: [], alerts: [] };
