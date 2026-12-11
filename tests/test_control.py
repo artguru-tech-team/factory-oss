@@ -86,7 +86,7 @@ class ControlTestBase(unittest.TestCase):
         config.set_value("assign.dispatcher", "disp-thread")
         self.sent = []
 
-        def fake_enqueue(thread, text, kind="message", label=None):
+        def fake_enqueue(thread, text, kind="message", label=None, files=()):
             entry = {"id": f"m-{len(self.sent) + 1}", "thread": thread, "text": text,
                      "raw": text, "kind": kind, "state": "queued", "label": label}
             self.sent.append(entry)

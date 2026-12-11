@@ -1,7 +1,8 @@
 /* ---------- Ask panel: a question or "Do it" to an agent about what you look at (factory/ask.py) ---------- */
 var askDrafts={};  // {context key: unsent text}. var: hasMsgDraft can run before this line does
-function askHasDraft(){return Object.values(askDrafts||{}).some(v=>v.trim())}  // holds the 5-minute reload, like the talk box draft
+function askHasDraft(){return Object.values(askDrafts||{}).some(v=>v.trim())||Object.keys(vbLists).some(k=>k.startsWith("ak:")&&vbLists[k].length)}  // holds the 5-minute reload, like the talk box draft
 const askKey=c=>c&&c.kind!=="page"?c.kind+":"+c.id:"";  // an item keeps its own draft; the pages share one, which follows you
+const askVk=c=>"ak:"+askKey(c);  // the files follow the draft: one list per context
 const askUI={ctx:null,route:null,who:null,items:[],err:"",busy:false,timer:null,seq:0};
 const ASK_POLL=4e3,ASK_POLL_LATE=20e3;
 const askDlg=$("#askPanel");
@@ -44,6 +45,8 @@ function askClose(){
 function askContext(ctx,carry){  // carry: the owner edited the chip, so the text in the box moves with them
   const text=$("#askIn").value;
   if(carry&&text){delete askDrafts[askKey(askUI.ctx)];askDrafts[askKey(ctx)]=text}
+  const was=askVk(askUI.ctx),now=askVk(ctx),files=vbLists[was];
+  if(carry&&files&&was!==now&&!vbLists[now]){files.key=now;vbLists[now]=files;delete vbLists[was]}
   Object.assign(askUI,{ctx,route:null,who:null,items:[],err:""});
   $("#askIn").value=askDrafts[askKey(ctx)]||"";askDraw();askLoad();
 }
@@ -62,12 +65,17 @@ function askLoad(){
       if(n===askUI.seq&&askDlg.open&&w.length)askUI.timer=setTimeout(askLoad,w.every(m=>askUnsent(m)||pmTalkLate(m))?ASK_POLL_LATE:ASK_POLL);
     });
 }
-function askSend(text,to,mode="ask"){
-  text=(text||"").trim();if(!text||askUI.busy)return;
-  const c=askUI.ctx,k=askKey(c);askUI.busy=true;askUI.err="";
-  pmPostTo("api/ask",{text,mode,...(c?{kind:c.kind,id:c.id}:{}),to:to||askUI.who||askUI.route?.rule||undefined})
+// again: the files of an earlier question sent once more, which leaves the box as it is
+function askSend(text,to,mode="ask",again){
+  const c=askUI.ctx,k=askKey(c),vk=askVk(c),went=again?[]:vbWent(vk);
+  text=(text||"").trim();if(!text&&!went.length&&!again?.length||askUI.busy)return;
+  if(!again&&!vbReady(vk))return;
+  const files=again?again.length?{files:again.map(f=>({id:f.id}))}:{}:vbBody(vk);
+  askUI.busy=true;askUI.err="";
+  pmPostTo("api/ask",{text,mode,...files,...(c?{kind:c.kind,id:c.id}:{}),to:to||askUI.who||askUI.route?.rule||undefined})
     .then(r=>{
       if((askDrafts[k]||"").trim()===text){delete askDrafts[k];if(askKey(askUI.ctx)===k)$("#askIn").value=""}
+      vbDone(vk,went);
       // a held request is a new Today row: show it and count it now, not at the next build
       // one already listed was perhaps snoozed, and asking again brought it back
       if(r.lever&&proj(r.lever.project)){const had=DATA.levers.find(l=>l.id===r.lever.id);if(had)had.snooze=r.lever.snooze;else DATA.levers.push(r.lever);renderPreservingDraft()}
@@ -95,7 +103,7 @@ function askDecided(id,choice,held){
   if(askDlg.open)askLoad();
 }
 function askMsg(m,fmt,readOnly){  // readOnly: the Flow drawer shows the exchange, the panel acts on it
-  const mine=`<div class="ask-m me"><div class="who">You · ${m.mode==="do"?"Do it · ":""}${esc(pmTalkTime(m.at))}</div><div class="tx">${esc(m.text)}</div></div>`;
+  const mine=`<div class="ask-m me"><div class="who">You · ${m.mode==="do"?"Do it · ":""}${esc(pmTalkTime(m.at))}</div><div class="tx">${esc(m.text)}</div>${vbShow(m.files)}</div>`;
   const fell=m.fellBack?`<div class="ask-m err"><b>${esc(m.fellBack)} was unreachable.</b> Sent to the ${esc(m.to)} instead.</div>`:"";
   if(m.reply)return mine+fell+`<div class="ask-m"><div class="who">${esc(m.to)} · ${esc(pmTalkTime(m.repliedAt))}</div>${pmTalkFmt(m.reply,fmt)}${m.details?`<details><summary>Details</summary>${pmTalkFmt(m.details,fmt)}</details>`:""}</div>`;
   if(askUnsent(m))return mine+fell+(m.decision?`<div class="ask-m sys"><b>${m.decision==="reject"?"Rejected":"Closed without your yes"}.</b> Nothing was sent.</div>`
@@ -128,6 +136,10 @@ function askDraw(){
     +(askUI.err?`<div class="ask-m err" role="alert">${esc(askUI.err)}</div>`:"");
   if(askSet("#askTh",body)&&(end||askUI.err))th.scrollTop=th.scrollHeight;
   askSet("#askQs",(c&&!page?["What is blocking this?","Re-run the checks"]:["What needs me today?","Summarize this week"]).map(q=>`<button class="btn sm" type="button" data-ask-q="${esc(q)}">${esc(q)}</button>`).join(""));
+  const vk=askVk(c),zone=$("#askZone");
+  if(zone.dataset.vzone!==vk||!$("#askFiles").firstChild){  // only on a change: a poll must not stop an open player
+    zone.dataset.vzone=vk;$("#askFiles").innerHTML=vbBox(vk);$("#askClip").innerHTML=vbClip(vk);
+  }
   askLevel();
 }
 
@@ -141,7 +153,7 @@ askDlg.addEventListener("click",e=>{
   // the link goes to Today; already there, nothing would redraw. An unsaved answer on another row is left alone
   if(x=t.closest("[data-ask-today]")){askClose();if(!dirty){openLever=x.dataset.askToday;render()}return}
   if(x=t.closest("[data-ask-retry]"))return void relayRetry(x.dataset.askRetry).then(askLoad).catch(e=>{askUI.err=e.message;askDraw()});
-  if(x=t.closest("[data-ask-pm]")){const m=askUI.items.find(i=>i.id===x.dataset.askPm);if(m)askSend(m.text,x.dataset.askTo,m.mode)}
+  if(x=t.closest("[data-ask-pm]")){const m=askUI.items.find(i=>i.id===x.dataset.askPm);if(m)askSend(m.text,x.dataset.askTo,m.mode,m.files||[])}
 });
 askDlg.addEventListener("change",e=>{if(e.target.id==="askAgent"){askUI.who=e.target.value;askDraw()}});
 askDlg.addEventListener("input",e=>{if(e.target.id==="askIn"){askDrafts[askKey(askUI.ctx)]=e.target.value;askLevel()}});

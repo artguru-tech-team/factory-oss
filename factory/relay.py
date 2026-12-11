@@ -350,7 +350,7 @@ def launches(now=None):
     return out
 
 
-def _append_message_entry(items, thread, text, kind="message", label=None, at=None, parts=None, suffix=None):
+def _append_message_entry(items, thread, text, kind="message", label=None, at=None, parts=None, suffix=None, files=None):
     """Build and append a relay message entry to items; returns (entry, launch_titles)."""
     at = at or now_iso()
     base_id = f"m-{at}"
@@ -363,6 +363,8 @@ def _append_message_entry(items, thread, text, kind="message", label=None, at=No
         msg += f" {PM_REPLY_HINT}"
     if suffix:
         msg += f" {suffix}"
+    if files:
+        msg += uploads.agent_text(files)  # last: a hint after it would read as part of a path
     ids = {x.get("id") for x in items}
     relay_id, i = base_id, 1
     while relay_id in ids:
@@ -374,6 +376,8 @@ def _append_message_entry(items, thread, text, kind="message", label=None, at=No
         entry["label"] = label
     if parts:
         entry["parts"] = parts
+    if files:
+        entry["files"] = list(files)  # the page shows them next to the message
     items.append(entry)
     titles = requested_launches(text) if thread and thread == config.get("assign.dispatcher") else []
     return entry, titles
@@ -387,7 +391,7 @@ def _record_launches(titles, at):
     store.write(LAUNCHES_REL, kept + [{"title": t, "at": at} for t in titles])
 
 
-def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix=None, before=None):
+def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix=None, before=None, files=None):
     """Append a relay outbox entry for a message to an agent (under store.lock()).
 
     kind="message" (the default) and "pm-talk" wrap the text as a message from the dashboard. kind in ("autopilot",
@@ -395,14 +399,19 @@ def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix
     "pm-talk" and "pm-ping" also end with PM_REPLY_HINT in `text`; `raw` keeps the words the page shows.
     parts: optional [{text, cmd}] stored on the entry for the page (plain words, with the raw command behind a fold).
     suffix: text for the agent only, after the message: `raw` stays the sender's words.
-    before: called with the entry, under the same lock, before the outbox is saved. If it raises, nothing is queued."""
+    before: called with the entry, under the same lock, before the outbox is saved. If it raises, nothing is queued.
+    files: the owner's checked files and links. The agent gets their paths, after everything else in `text`; `raw`
+    stays the sender's words."""
     with store.lock():
         items = load_outbox()
-        entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label, parts=parts, suffix=suffix)
+        entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label, parts=parts, suffix=suffix,
+                                              files=files)
         if before:
             before(entry)
         _save_outbox(items)
         _record_launches(titles, entry["at"])
+    if files:
+        uploads.attach(files, "message", thread)
     return entry
 
 
@@ -415,6 +424,20 @@ def drop(entry_id, why):
             _mark_stale(it, now_iso(), why)
             _save_outbox(items)
     return bool(it)
+
+
+def without_files(entry):
+    """An entry as a team member reads it: no file list, and none of the lines that give an agent their paths."""
+    words = entry.get("raw", entry.get("text")) or ""
+    if "files" not in entry and uploads.FILES_HEAD not in words:
+        return entry
+    words = uploads.drop_lists(words)
+    # `text` wraps the words and can hold a list escaped, so a member gets the words alone
+    seen = {**entry, "text": words}
+    seen.pop("files", None)
+    if "raw" in seen:
+        seen["raw"] = words
+    return seen
 
 
 def thread_history(thread):
