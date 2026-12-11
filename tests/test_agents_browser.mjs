@@ -250,6 +250,9 @@ try {
   check(await page.locator('#tokTimePills [data-period="30d"][aria-current="true"]').count() === 1, "Spend: the time window switches");
   await page.click("#sec-spend [data-budget-edit]");
   check(await page.locator("#sec-spend [data-budget-form]").count() === 1, "Spend: Change opens the budget form");
+  await page.fill("#bgt-amt", "125");
+  await page.click('#tokTimePills [data-period="7d"]');
+  check(await page.inputValue("#bgt-amt") === "125", "Spend: the time window loses the typed budget");
   await page.click("#sec-spend [data-budget-cancel]");
   check(await page.locator("#sec-spend [data-budget-form]").count() === 0, "Spend: Cancel closes it");
   await page.screenshot({ path: path.join(outDir, "spend-1280.png"), fullPage: true });
@@ -281,8 +284,15 @@ try {
   await page.waitForFunction(() => !document.querySelector('#sec-growth [data-gr="weights"]').disabled);
   await page.fill('#sec-growth [data-gr-new="label"]', "No popups");
   await page.fill('#sec-growth [data-gr-new="tag"]', "popup");
+  // another section of the same page redraws it: the half-typed rule must stay
+  const redraw = page.waitForRequest(r => r.method() === "POST" && r.url().includes("/api/levels"), { timeout: 5000 }).catch(() => null);
+  await page.click('#sec-levels [data-lv-set][data-lvl="allowed"]:not([disabled]):not(.locked-on) >> nth=0');
+  check(Boolean(await redraw), "Policies: the second level change did not save");
+  await page.waitForTimeout(800);
+  check(await page.inputValue('#sec-growth [data-gr-new="label"]') === "No popups", "Policies: an action level change loses the typed growth rule");
   await page.click('#sec-growth [data-gr="rule_add"]');
   await page.waitForSelector('#sec-growth [data-gr="rule_remove"]', { timeout: 5000 });
+  check(await page.inputValue('#sec-growth [data-gr-new="label"]') === "", "Policies: the rule fields keep the added rule");
   await page.click('#sec-growth [data-gr="rule_remove"]');
   await page.waitForSelector('#sec-growth [data-gr="rule_remove"]', { state: "detached", timeout: 5000 });
   await page.screenshot({ path: path.join(outDir, "policies-1280.png"), fullPage: true });

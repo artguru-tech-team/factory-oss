@@ -5393,6 +5393,7 @@ function stepCostDrawer(delta) {
 }
 
 const BGT={editing:null,val:"",busy:false,err:null,pending:null};
+document.addEventListener("input",e=>{if(e.target.id==="bgt-amt")BGT.val=e.target.value}); // keep a half-typed amount through redraws
 function budgetAfterRender(){
   if(!BGT.pending)return;
   const p=BGT.pending;BGT.pending=null;
@@ -11296,6 +11297,9 @@ function grExps(d){
       ${run}${P.ranked.length?P.ranked.map((i,k)=>grIdeaCard(i,k+1,d)).join(""):`<div class="fog" style="font-size:12px;margin:8px 0">No idea waiting.</div>`}${held}`;
   }).join("");
 }
+// the half-typed new rule: Policies redraws from its other sections too
+let grNew={};
+document.addEventListener("input",e=>{const k=e.target.dataset?.grNew;if(k)grNew[k]=e.target.value});
 function grSteer(d){
   const names=Object.keys(d.products),w=d.weights;
   const wi=(k,l)=>`<div class="gr-row" style="margin:6px 0;font-size:13px"><span class="gr-lbl">${l}</span><input class="gr-in" type="number" min="0.5" max="3" step="0.5" value="${esc(w[k])}" data-gr-w="${k}"></div>`;
@@ -11304,7 +11308,7 @@ function grSteer(d){
     <div class="gr-row" style="margin-top:12px;font-size:13px"><span class="gr-lbl">Focus product</span>${names.length?names.map(p=>`<label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" class="pm-sw" data-gr="focus" data-p="${esc(p)}" ${d.products[p].focus?"checked":""} ${grBusy.has("f:"+p)?"disabled":""}>${esc(p)}</label>`).join(" "):`<span class="fog">no product yet</span>`}<span class="ash" style="font-size:12px" ${Tf("Checking a focus product multiplies its experiment scores by 1.5.")}>focus multiplies its scores by 1.5</span></div></div>
     <div class="gr-card n"><h3>Standing rules</h3><div class="fog" style="font-size:12px">An idea that breaks an active rule is held back, not deleted. Turn a rule off to bring it back.</div>
     ${d.rules.length?d.rules.map(r=>`<div class="gr-row sp" style="margin-top:8px"><span>${esc(r.label)} <span class="gr-chip">${esc(r.product||"all products")}, tag ${esc(r.tag)}</span></span><span class="gr-row"><button class="btn${r.on?" primary":""}" type="button" data-gr="rule_set" data-id="${esc(r.id)}" data-on="${r.on?"":"1"}" ${grBusy.has("r:"+r.id)?"disabled":""}>${r.on?"On":"Off"}</button><button class="btn" type="button" data-gr="rule_remove" data-id="${esc(r.id)}" ${grBusy.has("r:"+r.id)?"disabled":""}>Remove</button></span></div>`).join(""):`<div class="fog" style="margin-top:8px;font-size:13px">No rule yet.</div>`}
-    <div class="gr-row" style="margin-top:12px"><input class="gr-in w" type="text" placeholder="Label" data-gr-new="label"><input class="gr-in" type="text" placeholder="tag" data-gr-new="tag"><select class="gr-in w" data-gr-new="product"><option value="">all products</option>${names.map(p=>`<option>${esc(p)}</option>`).join("")}</select><button class="btn" type="button" data-gr="rule_add" ${grBusy.has("rule_add")?"disabled":""}>Add rule</button></div></div>
+    <div class="gr-row" style="margin-top:12px"><input class="gr-in w" type="text" placeholder="Label" data-gr-new="label" value="${esc(grNew.label||"")}"><input class="gr-in" type="text" placeholder="tag" data-gr-new="tag" value="${esc(grNew.tag||"")}"><select class="gr-in w" data-gr-new="product"><option value="">all products</option>${names.map(p=>`<option ${grNew.product===p?"selected":""}>${esc(p)}</option>`).join("")}</select><button class="btn" type="button" data-gr="rule_add" ${grBusy.has("rule_add")?"disabled":""}>Add rule</button></div></div>
     <div class="gr-card n"><h3>Money tags</h3><div class="fog" style="font-size:12px">An idea with one of these tags is a money test. The agent never starts it without the owner's yes. Set with <span class="mono">factory config set growth.money_tags</span>.</div><div class="gr-row" style="margin-top:8px">${d.money_tags.map(t=>`<span class="gr-chip o">${esc(t)}</span>`).join("")}</div></div>`;
 }
 function grRuns(d){
@@ -11352,7 +11356,7 @@ document.addEventListener("click",e=>{
   else if(a==="weights"){const b={action:"weights"};document.querySelectorAll("[data-gr-w]").forEach(i=>b[i.dataset.grW]=+i.value);grDo("weights",b,"Weights saved")}
   else if(a==="rule_set")grDo("r:"+id,{action:"rule_set",id,on:!!x.dataset.on});
   else if(a==="rule_remove")grDo("r:"+id,{action:"rule_remove",id},"Rule removed");
-  else if(a==="rule_add"){const b={action:"rule_add"};document.querySelectorAll("[data-gr-new]").forEach(i=>b[i.dataset.grNew]=i.value.trim());grDo("rule_add",b,"Rule added")}
+  else if(a==="rule_add"){const b={action:"rule_add"};document.querySelectorAll("[data-gr-new]").forEach(i=>b[i.dataset.grNew]=i.value.trim());grDo("rule_add",b,"Rule added").then(ok=>{if(ok){grNew={};render()}})}
 });
 function grAll(id){const d=grD();for(const p of Object.values(d.products))for(const i of [p.running,...p.ranked,...p.held.map(h=>h.idea)])if(i&&i.id===id)return i;const x=d.decisions.find(y=>y.idea.id===id);return x&&x.idea}
 /* --- End Growth View --- */
