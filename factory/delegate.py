@@ -361,7 +361,7 @@ def pick(item_id, worker=None, now=None):
 
 
 def worker_return(item_id, note, worker=None, now=None):
-    """The worker needs a human: the item goes back to the owner's Waiting list with the reason."""
+    """The worker needs a human: the item goes back to the owner's Waiting on me list with the reason."""
     now = _now(now)
     note = _text(note, "the note", required=True)
     with store.lock():

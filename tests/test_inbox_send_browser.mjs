@@ -178,6 +178,10 @@ try {
   check("changing Return after saves the new timeout", item(ids.toSam).delegation.timeoutH === 72);
   await shot(o.page, "05-owner-delegated-1280.png");
   check("the product filter counts the delegated list", await pillAll(o.page) === await tabCount(o.page, "delegated"), `${await pillAll(o.page)} vs ${await tabCount(o.page, "delegated")}`);
+  await o.page.locator(`#main [data-inbox-prod]:not([data-inbox-prod="all"])`).first().click();
+  check("a product filter stays on the delegated list", o.page.url().endsWith("/today/delegated") && !o.page.url().includes("#/all/"), o.page.url());
+  await o.page.click(`#main [data-inbox-prod="all"]`);
+  check("All products stays on the delegated list", o.page.url().endsWith("#/all/today/delegated"), o.page.url());
   await o.page.click(`[data-dl-takeback="${ids.toSam}"]`);
   await o.page.waitForFunction(id => !document.querySelector(`[data-id="${id}"]`), ids.toSam);
   check("Take it back clears the delegation", !item(ids.toSam).delegation);
@@ -197,6 +201,10 @@ try {
   check("a returned row shows why", /money path/.test(await rowOf(o.page, ids.workerReturn).locator(".sd-note.ret").innerText()));
   await shot(o.page, "06-owner-worker-queue-1280.png");
   check("the product filter counts the queue list", await pillAll(o.page) === await tabCount(o.page, "queue"), `${await pillAll(o.page)} vs ${await tabCount(o.page, "queue")}`);
+  await o.page.locator(`#main [data-inbox-prod]:not([data-inbox-prod="all"])`).first().click();
+  check("a product filter stays on the queue list", o.page.url().endsWith("/today/queue") && !o.page.url().includes("#/all/"), o.page.url());
+  await o.page.click(`#main [data-inbox-prod="all"]`);
+  check("All products stays on the queue list", o.page.url().endsWith("#/all/today/queue"), o.page.url());
   await rowOf(o.page, ids.second).locator("[data-dl-open]").click();
   await o.page.click(`[data-dl-takeback="${ids.second}"]`);
   await o.page.waitForFunction(id => !document.querySelector(`[data-id="${id}"]`), ids.second);

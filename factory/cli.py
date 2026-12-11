@@ -4315,7 +4315,7 @@ def parser():
     p = cmd(g, "timeout", inbox_timeout, "change when a sent item returns to you", write=True)
     p.add_argument("item")
     p.add_argument("--hours", type=int, required=True, choices=delegate.TIMEOUTS)
-    p = cmd(g, "takeback", inbox_takeback, "take a sent item back to your Waiting list", write=True)
+    p = cmd(g, "takeback", inbox_takeback, "take a sent item back to your Waiting on me list", write=True)
     p.add_argument("item")
     cmd(g, "sweep", inbox_sweep, "return the sent items nobody answered or picked up in time (the inbox-sweep cron job)", write=True)
     p = cmd(g, "queue", inbox_queue, "list a worker's queued and picked items")

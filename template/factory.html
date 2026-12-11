@@ -3760,7 +3760,7 @@ function dlDelRow(l){
   const when="sent "+ago(d.sentAt);
   let h=`<div class="ib ${open?"open":""}" data-id="${esc(l.id)}">${dlRowHead(l,sub,side,when)}`;
   if(!open)return h+"</div>";
-  return h+`<div class="ib-body"><div class="sd-note sent">Sent to <b>${esc(dlName(d.to))}</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` Your note: <q>${esc(d.note)}</q>`:""}<br><span class="fog">Comes back to your Waiting list on ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC if ${esc(dlFirst(d.to))} has not answered.</span></div>
+  return h+`<div class="ib-body"><div class="sd-note sent">Sent to <b>${esc(dlName(d.to))}</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` Your note: <q>${esc(d.note)}</q>`:""}<br><span class="fog">Comes back to your Waiting on me list on ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC if ${esc(dlFirst(d.to))} has not answered.</span></div>
    <p class="ctx">${renderContext(l.context)}</p>${dlDetail(l)}
    <div class="form-foot"><button class="btn" type="button" data-dl-nudge="${esc(l.id)}" ${signedOut?"disabled":""}>Nudge ${esc(dlFirst(d.to))}</button>
    <label class="sd-field">Return after <select class="select sd-sel" data-dl-retime="${esc(l.id)}" ${signedOut?"disabled":""}>${DL_TIMEOUTS.map(x=>`<option value="${x}" ${x===d.timeoutH?"selected":""}>${dlTmo(x)}</option>`).join("")}</select></label>
@@ -3776,7 +3776,7 @@ function dlWorkerRow(l){
   let h=`<div class="ib ${open?"open":""} ${st==="done"||st==="answered"?"done":""}" data-id="${esc(l.id)}">${dlRowHead(l,sub,"","sent "+ago(sent))}`;
   if(!open)return h+"</div>";
   const box=st==="done"||st==="answered"?`<div class="sd-note done"><b>Done by ${esc(w)}.</b> ${esc(d.result||"")}${d.resultUrl?` <a href="${esc(parseSafeUrl(d.resultUrl)?.href||"#")}" target="_blank" rel="noopener noreferrer">${esc(d.resultUrl)}</a>`:""}</div>`
-    :st==="returned"?`<div class="sd-note ret"><b>Returned to you</b> and back in your Waiting list. ${esc(r.note||"")}</div>`
+    :st==="returned"?`<div class="sd-note ret"><b>Returned to you</b> and back in your Waiting on me list. ${esc(r.note||"")}</div>`
     :st==="queued"?`<div class="sd-note sent">Waiting for <span class="mono">${esc(w)}</span>. If it does not pick it up by ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC, it comes back to you.</div>`
     :`<div class="sd-note sent"><span class="mono">${esc(w)}</span> is working on it.</div>`;
   return h+`<div class="ib-body">${box}<p class="ctx">${renderContext(l.context)}</p>${dlDetail(l)}${st==="queued"?`<div class="form-foot"><button class="btn" type="button" data-dl-takeback="${esc(l.id)}" ${signedOut?"disabled":""}>Take it back</button><span class="msg" id="dlMsg-${esc(l.id)}"></span></div>`:""}</div></div>`;
@@ -3789,7 +3789,7 @@ const DL_EMPTY={
 };
 const DL_LEDE={
   waiting:()=>dlOwner()?`<b>Waiting on you.</b> Open an item to answer it, or <b>Send to…</b> a teammate or an autopilot worker. Returned items come first.`:`<b>Waiting on you.</b> Items the owner sent you show who sent them, their note and when they go back.`,
-  delegated:()=>`<b>Sent to teammates.</b> Each one comes back to your Waiting list if it is not answered in time. Answers go straight to the agent that asked.`,
+  delegated:()=>`<b>Sent to teammates.</b> Each one comes back to your Waiting on me list if it is not answered in time. Answers go straight to the agent that asked.`,
   queue:()=>`<b>Autopilot workers.</b> A worker reads its queue on its next wake and either does the work or returns it to you. This queue is separate from what waits on people.`
 };
 function inboxTop(list="waiting"){
@@ -3833,7 +3833,7 @@ function sdRender(){
     list=people.length?people.map(m=>{
       const off=sdViewer(m,l.project),r=m.projects?.[l.project],n=Object.keys(m.projects||{}).length;
       const desc=off?"Viewers cannot answer Inbox items":r?`${TM_ROLE[r]} on ${tmProjName(l.project)}`:n?`On ${n} project${n>1?"s":""}`:"Team member";
-      return `<label class="opt ${off?"sd-dis":""}"><input type="radio" name="sdTo" value="${esc(m.id)}" ${SD.to===m.id?"checked":""} ${off?"disabled":""}><span><span style="color:var(--paper)">${esc(m.name)}</span>${r?` <span class="sd-role">${esc(TM_ROLE[r])}</span>`:""}<br><span class="fog" style="font-size:12px">${esc(desc)}</span></span><span class="sd-meta">${off?"":`Notified: ${esc(TM_NOTIFY[m.notify||"inbox"][0])}`}</span></label>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">${tmOn()?"No one else is on the team.":"No team yet."} Add people in Settings > Team.</p>`;
+      return `<label class="opt ${off?"sd-dis":""}"><input type="radio" name="sdTo" value="${esc(m.id)}" ${SD.to===m.id?"checked":""} ${off?"disabled":""}><span><span style="color:var(--paper)">${esc(m.name)}</span>${r?` <span class="sd-role">${esc(TM_ROLE[r])}</span>`:""}<br><span class="fog" style="font-size:12px">${esc(desc)}</span></span><span class="sd-meta">${off?"":`Notified: ${esc(TM_NOTIFY[m.notify||"inbox"][0])}`}</span></label>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">${tmOn()?"No one else is on the team.":"No team yet."} Add people in ${esc(navLabel("settings","team","people"))}.</p>`;
   }
   const w=isW&&SD.to?(DATA.autopilot?.projects||[]).find(x=>x.project===SD.to):null;
   const pausedLine=w&&dlWorkerPaused(w)?`<p class="sd-warn">${esc(w.project)} is paused. The item waits in its queue until it wakes.</p>`:"";
@@ -3845,7 +3845,7 @@ function sdRender(){
    <textarea id="sdNote" placeholder="${isW?"Instructions for the worker (optional)":"Note for your teammate (optional)"}" ${SD.busy?"disabled":""}>${esc(SD.note)}</textarea>
    <div class="sd-field" style="margin-top:10px"><label for="sdTmo">${isW?"Return to me if not picked up in":"Return to me if not answered in"}</label><select class="select sd-sel" id="sdTmo" ${SD.busy?"disabled":""}>${DL_TIMEOUTS.map(x=>`<option value="${x}" ${x===SD.timeoutH?"selected":""}>${dlTmo(x)}${x===24?" (default)":""}</option>`).join("")}</select></div>
    <div class="sd-carry"><b>Travels with it:</b> the context, ${urls} link${urls===1?"":"s"}, ${nn} note${nn===1?"":"s"}, the full history (${nh} event${nh===1?"":"s"}) and the agent's options. Answers go to <span class="mono">${esc(l.target||"the agent")}</span>.</div>
-   ${SD.err?`<div class="sd-err" role="alert">Could not send: ${esc(SD.err)}. Nothing was sent and the item is still in your Waiting list. Try again.</div>`:""}
+   ${SD.err?`<div class="sd-err" role="alert">Could not send: ${esc(SD.err)}. Nothing was sent and the item is still in your Waiting on me list. Try again.</div>`:""}
    <div class="foot"><button class="btn" type="button" data-sd-cancel ${SD.busy?"disabled":""}>Cancel</button><button class="btn primary" type="button" data-sd-go ${SD.to&&!SD.busy?"":"disabled"}>${label}</button></div>`;
   if(!d.open)d.showModal();
 }
@@ -3879,7 +3879,7 @@ document.addEventListener("click",e=>{
   if("sdGo" in ds){sdSend();return}
   if("sdCancel" in ds){if(!SD.busy)$("#sendDlg").close();return}
   if(ds.dlNudge){const l=DATA.levers.find(y=>y.id===ds.dlNudge),name=dlFirst(l.delegation.to);dlPost("nudge",{item:l.id},()=>{render();ffToast(`Nudged ${name}: they hear about it the way they chose, and it stays in their list.`)},"dlMsg-"+l.id);return}
-  if(ds.dlTakeback){const l=DATA.levers.find(y=>y.id===ds.dlTakeback),name=dlName(l.delegation.to);dlPost("takeback",{item:l.id},()=>{dlOpen=null;render();ffToast(`Took it back from ${name}. It is in Waiting.`)},"dlMsg-"+l.id);return}
+  if(ds.dlTakeback){const l=DATA.levers.find(y=>y.id===ds.dlTakeback),name=dlName(l.delegation.to);dlPost("takeback",{item:l.id},()=>{dlOpen=null;render();ffToast(`Took it back from ${name}. It is in Waiting on me.`)},"dlMsg-"+l.id);return}
   if(ds.dlHb){dlHb=ds.dlHb;render();$("#dlHbNote")?.focus();return}
   if("dlHbCancel" in ds){dlHb=null;render();return}
   if(ds.dlHbGo){
@@ -13256,7 +13256,7 @@ document.addEventListener("click",e=>{
   if(e.target.id === "resetSkillFilter"){ skillQuery = ""; skillGroup = "all"; render(); return; }
   if(e.target.closest("[data-unrel-retry]")){pmLoaded=false;pmError=null;render();return}
   const is=e.target.closest("[data-inbox-scope]");if(is){TM.scope=is.dataset.inboxScope;renderPreservingDraft();$("#main").querySelector(`[data-inbox-scope="${TM.scope}"]`)?.focus();return}
-  const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox","waiting");return}
+  const ip=e.target.closest("[data-inbox-prod]");if(ip){if(!navOk())return;location.hash=hrefOf(ip.dataset.inboxProd||"all","inbox",route.tab);return}
   // a tab or group opens its first pill
   const grp=e.target.closest("[data-group]");if(grp){if(!navOk())return;showAllTokens=false;const g=grp.dataset.group;location.hash=navHref(g==="today"?"all":route.group==="inbox"&&lastProd?lastProd:route.product,g,GROUPS[g].tabs[0][0]);return}
   const gt=e.target.closest("[data-gtab]");if(gt){if(!navOk())return;showAllTokens=false;location.hash=navHref(route.product,route.nav[0],gt.dataset.gtab);return}
