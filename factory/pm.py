@@ -722,7 +722,7 @@ def signals(now=None):
                  "evidence": f"your message to an agent, {_day(at)}"}
                 for m in relay.load_outbox() if isinstance(m, dict) and m.get("kind") == "message" and m.get("label") != AGENT_LABEL and isinstance(m.get("raw"), str)
                 and m["raw"].strip() and (at := _ts(m.get("at"))) and at >= since
-                and not (m.get("files") and m["raw"] == uploads.said("", m["files"]))]  # files only: no words to rank
+                and not (m.get("files") and m["raw"].endswith(uploads.said("", m["files"])))]  # files only: no words to rank
 
     old_items = [{"id": f"inbox:{it['id']}", "src": "Inbox", "title": str(it.get("title") or ""), "tickets": 0, "at": it["at"],
                   "evidence": f"open {_ago(now, at)}, waiting on you"}

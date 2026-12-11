@@ -131,6 +131,10 @@ class MessageFilesTest(unittest.TestCase):
         self.live()
         for text in ("", "the export button is cut off"):
             self.assertEqual(serve.save_message({"thread": "t-1", "text": text, "files": [{"id": self.upload()}]})[0], 200)
+        # about an inbox item, the words get a prefix that names it: still no words of the owner's
+        with mock.patch.object(store, "inbox", return_value={"items": [{"id": "d1", "title": "Ship the export?"}]}):
+            code, body = serve.save_message({"thread": "t-1", "text": "", "item": "d1", "files": [{"id": self.upload()}]})
+        self.assertEqual(code, 200, body)
         seen = json.dumps(pm.signals())
         self.assertIn("the export button is cut off", seen)
         self.assertNotIn("no text.", seen)
