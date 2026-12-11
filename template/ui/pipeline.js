@@ -83,11 +83,12 @@ function flowSync(){
   if(!dlg.open)dlg.showModal();
 }
 
-/* row tags, row PRs, and the PRs no row carries */
+/* row tags, row PRs, and the PRs no row carries or that wait on the owner */
 function flowTags(r){
   const tag={finished:"finished, still open",quiet:"quiet",late:"late",proto:"prototype not built"};
-  return r.project?pmOpen().filter(f=>f.project===r.project&&tag[f.group])
-    .map(f=>`<button type="button" class="badge warn flow-tag" data-flow-side="sweep" ${T(f.title+": "+f.evidence)}>${tag[f.group]}</button>`).join(""):"";
+  const yours=flowPrs(r).some(p=>dqGroup(p)==="you")?'<span class="badge warn flow-tag flow-pr-you">PR waits on you</span>':"";
+  return yours+(r.project?pmOpen().filter(f=>f.project===r.project&&tag[f.group])
+    .map(f=>`<button type="button" class="badge warn flow-tag" data-flow-side="sweep" ${T(f.title+": "+f.evidence)}>${tag[f.group]}</button>`).join(""):"");
 }
 function flowPrKeys(r){
   const p=r.project&&proj(r.project)||{};
@@ -99,7 +100,7 @@ function flowPrs(r){
 }
 function flowOtherPrs(rows,prod){
   const q=DATA.queue,tied=new Set(rows.flatMap(flowPrKeys));
-  const n=q&&q.products?dqBuildAllPrs(q).filter(p=>(prod==="all"||p.p===prod)&&!tied.has((p.repo+"#"+p.n).toLowerCase())).length:null;
+  const n=q&&q.products?dqBuildAllPrs(q).filter(p=>(prod==="all"||p.p===prod)&&!dqOnRow(p,tied)).length:null;
   return `<details class="flow-prs" ${flowPrsOpen??route.id==="prs"?"open":""}><summary>Other PRs${n===null?"":` · ${n}`}</summary><div class="dq">${viewDevelopQueue(prod,"list",tied)}</div></details>`;
 }
 

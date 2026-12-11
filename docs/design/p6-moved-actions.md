@@ -20,7 +20,7 @@ These views are removed. Every button and control they had is listed here with i
 
 | Action | New place |
 |---|---|
-| Unstick | Flow row drawer, "Unstick". Not offered at the Prototype stage, where the drawer offers "Validate" for the waiting version, or when a feature record puts the row in another stage than the last PM run |
+| Unstick | Flow row drawer, "Unstick". Not offered at the Prototype stage, where the drawer offers "Validate" for the waiting version (a row with no project offers neither: validate it in the Prototypes drawer), or when a feature record puts the row in another stage than the last PM run |
 | Undo an unstick | Flow row drawer, "Undo unstick" |
 | Send agent (preview, Send, Cancel) | Flow row drawer, same panel |
 | "asked you" link | Flow row drawer, "Answer in Today" |

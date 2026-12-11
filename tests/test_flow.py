@@ -695,7 +695,9 @@ class ItemTest(FlowBase):
         snapshot(stuck, life("acme:fresh", "Build", 1), life("acme:proto", "Prototype", 30, stuck=True))
         self.assertEqual(flow.item("widgets", NOW)["action"], {"kind": "unstick"})
         self.assertIsNone(flow.item("acme:fresh", NOW)["action"])
-        self.assertIsNone(flow.item("acme:proto", NOW)["action"])  # unstick there needs a waiting version
+        # no project: no Validate either, the Prototypes drawer has it (docs/design/p6-moved-actions.md)
+        proto = flow.item("acme:proto", NOW)
+        self.assertEqual((proto["row"]["project"], proto["action"]), (None, None))
         board(card(1, "building"))
         flow.record(NOW - timedelta(days=40))
         board(card(1, "review"))

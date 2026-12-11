@@ -8019,6 +8019,10 @@ const DQ_GROUPS = [
   ["held", "Held or closed by you", ""],
   ["release", "Releases in flight", "Release manager ships it"]
 ];
+// the group a PR is listed under
+const dqGroup = p => ["hold", "closed"].includes(p.c.status) ? "held" : p.c.status === "stale" ? "you" : p.c.group;
+// a PR on a Flow row is not "other", unless it waits on the owner
+const dqOnRow = (p, tied) => tied.has((p.repo + "#" + p.n).toLowerCase()) && dqGroup(p) !== "you";
 // Product order, short ids and flow labels come from the release config (product_configs in /api/queue).
 function dqMeta(prod){ return ((DATA.queue || {}).product_configs || {})[prod] || {}; }
 function sortProducts(prods){
@@ -8193,7 +8197,7 @@ function dqUnkDetail(b, t, ci){
   return String((ci && ci.detail) || (t && t.detail) || (t && t.reason) || (ci && ci.reason) || "no finished push checks").trim();
 }
 
-function viewDevelopQueue(prod, sec="pipeline", skip=null){  // skip: PR keys already shown on a Flow row
+function viewDevelopQueue(prod, sec="pipeline", tied=null){  // tied: PR keys a Flow row carries
   const pill = prod || "all";
   const isList = sec === "list";
   if (dqFilters.pill !== pill) {
@@ -8210,7 +8214,7 @@ function viewDevelopQueue(prod, sec="pipeline", skip=null){  // skip: PR keys al
   if (!q || !q.at || !q.products || !Object.keys(q.products).length) {
     return `<div class="state">${DQ_ICON.ready.replace('width="14" height="14"', 'width="28" height="28"')}<h3>${isList ? "No open PRs read yet" : "No queue read yet"}</h3><p>It is read by the morning plan, or run <code>factory release queue</code>.</p></div>`;
   }
-  const all = dqBuildAllPrs(q).filter(p => !skip || !skip.has((p.repo + "#" + p.n).toLowerCase()));
+  const all = dqBuildAllPrs(q).filter(p => !tied || !dqOnRow(p, tied));
   const prods = sortProducts(Object.keys(q.products));
   const vis = all.filter(p => !dqFilters.product || p.p === dqFilters.product);
   const dateInfo = getTrainDaysAndToday(q);
@@ -8283,7 +8287,7 @@ function viewDevelopQueue(prod, sec="pipeline", skip=null){  // skip: PR keys al
   </section>`;
 
   const groupsHtml = DQ_GROUPS.map(([g, label, desc]) => {
-    const rs = vis.filter(p => (g === "held" ? ["hold", "closed"].includes(p.c.status) : (p.c.status === "stale" ? "you" : p.c.group) === g && !["hold", "closed"].includes(p.c.status)))
+    const rs = vis.filter(p => dqGroup(p) === g)
       .sort((a, b) => prods.indexOf(a.p) - prods.indexOf(b.p) || dqAge(a.upd) - dqAge(b.upd));
     if (!rs.length) return "";
     const col = Boolean(dqFilters.collapsed[g]);
@@ -10409,7 +10413,8 @@ function pmUndoAct(key,body){
   body=body||(pmHandled[key]&&pmHandled[key].undo);
   if(!body||pmBusy.has(lock))return;
   pmBusy.add(lock);render();
-  pmPost(body).then(r=>{delete pmHandled[key];pmPatchLocal(body,r);ffToast("Undone")})
+  // a hidden signal is served without its agent button: only a new read brings it back
+  pmPost(body).then(r=>{delete pmHandled[key];pmPatchLocal(body,r);ffToast("Undone");if(body.action==="unhide")pmRefresh()})
     .catch(e=>ffToast(e.message,false,true)).finally(()=>{pmBusy.delete(lock);if(lock.startsWith("lane:")&&route.view==="roadmap")loadRoadmapFromServer();render()});
 }
 // the page sends the orders it shows: the server refuses the move when the lane or the proposal changed since

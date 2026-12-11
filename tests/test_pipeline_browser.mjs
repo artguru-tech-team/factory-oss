@@ -211,6 +211,15 @@ const closePanel = async page => {
   check(!(await page.evaluate(() => document.querySelector("#flowDrawer").open)), "the row drawer closes so the panel shows");
   await closePanel(page);
 
+  // a PR that waits on the owner stays in the list, though a row carries it
+  check(await page.locator(".flow-pr-you").count() === 0, "no row marker while no PR waits");
+  await page.evaluate(() => { DATA.queue.products.acme.prs.find(p => p.number === 1510).classification = { group: "you", status: "you", why: "needs your OK", does: "waits for your OK" }; render(); });
+  check((await text(page, ".flow-prs > summary")) === "Other PRs · 2", `the waiting PR is counted (${await text(page, ".flow-prs > summary")})`);
+  check((await text(page, ".flow-prs .lede")).includes("1 PR wait on you"), "the lede counts it");
+  check(await page.locator('.flow-prs .row[data-k="acme/app#1510"]').count() === 1, "and it is listed under Waiting on you");
+  check(await page.locator('tr[data-flow-id="disputes"] .flow-pr-you').count() === 1, "its row says so");
+  await shot(page, "flow-pr-waits-1280");
+
   await act(page, 'tr[data-flow-id="usdc"] .flow-t', "a stuck row opens", has("#flowDrawer[open] [data-flow-act]"));
   await act(page, "#flowDrawer [data-pm-agent]", "Send agent previews on the row", has("#flowDrawer [data-pm-agent-panel]"));
   await act(page, "#flowDrawer [data-pm-agent-cancel]", "Cancel the preview", gone("#flowDrawer [data-pm-agent-panel]"));
@@ -234,9 +243,13 @@ const closePanel = async page => {
   await act(page, `${side} [data-pm-undo2]`, "Undo the OK", gone("#flowSide [data-pm-undo2]"));
   await act(page, `${side} [data-pm-agent="prototype"]`, "Queue prototype previews", has(`${side} [data-pm-agent-panel]`));
   await act(page, `${side} [data-pm-agent-cancel]`, "Cancel the preview", gone("#flowSide [data-pm-agent-panel]"));
-  await act(page, `${side} [data-pm-sig="ignore"]`, "Ignore a signal", has(`${side} [data-pm-undo2]`));
+  const queueButtons = () => page.locator(`${side} [data-pm-agent="prototype"]`).count();
+  const before = await queueButtons();
+  await act(page, `${side} .pm-sig:has([data-pm-agent="prototype"]) [data-pm-sig="ignore"]`, "Ignore a signal", has(`${side} [data-pm-undo2]`));
   await act(page, `${side} [data-pm-run]`, "Run now", has("#flowSide [data-flow-restore]"));
   await act(page, `${side} [data-flow-restore]`, "Restore the ignored signal", gone("#flowSide [data-flow-restore]"));
+  await page.waitForFunction(n => document.querySelectorAll('#flowSide [data-pm-agent="prototype"]').length === n, before, { timeout: 5000 }).catch(() => {});
+  check(await queueButtons() === before, `Restore brings "Queue prototype" back without a reload (${await queueButtons()} of ${before})`);
   await act(page, `${side} [data-fit-dismiss]`, "Not a conflict", has(`${side} [data-fit-restore]`));
   await act(page, `${side} [data-fit-restore]`, "Restore dismissed", has(`${side} [data-fit-ask]`));
   await act(page, `${side} [data-fit-ask]`, "Ask agent to reconcile", has(`${side} [data-fit-asked]`));

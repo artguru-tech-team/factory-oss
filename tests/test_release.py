@@ -1854,7 +1854,8 @@ class ReleasePlanTest(unittest.TestCase):
             text = args[1] if len(args) > 1 else kwargs.get("text")
             self.assertIn("Waiting on you:", text)
             self.assertIn("#50 stale PR", text)
-            self.assertIn("https://factory.example.com/#/all/pipeline/flow/items/prs", text)
+            self.assertIn("(decide in Pipeline > Flow > Items > Other PRs: "
+                          "https://factory.example.com/#/all/pipeline/flow/items/prs)", text)
 
         state = release.release()
         self.assertIn("org/c2e#50", state.get("queue_asked", {}).get("c2e", []))

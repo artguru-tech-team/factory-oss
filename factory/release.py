@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, relay, sources, store
+from . import config, relay, screens, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -1081,10 +1081,11 @@ def _format_queue_lines(q: dict) -> list[str]:
             num = ask.get("number")
             prefix = f"{repo}#{num}" if repo else f"#{num}"
             lines.append(f"  - {prefix} {ask.get('title', '')}{why_str}")
+        place = f"{screens.name('projects/flow')} > Other PRs"
         if auto_url:
-            lines.append(f"  (decide in Develop queue: {auto_url})")
+            lines.append(f"  (decide in {place}: {auto_url})")
         else:
-            lines.append("  (decide in Develop queue)")
+            lines.append(f"  (decide in {place})")
     else:
         lines.append("  (none)")
 
