@@ -421,11 +421,16 @@ def drop(entry_id, why):
 
 
 def without_files(entry):
-    """An entry as a team member reads it: no file list, and not the block that gives an agent their paths."""
-    seen = {k: v for k, v in entry.items() if k != "files"}
-    for k in ("text", "raw"):
-        if isinstance(seen.get(k), str):
-            seen[k] = seen[k].split(uploads.FILES_HEAD)[0].rstrip()  # the block is always last
+    """An entry as a team member reads it: no file list, and none of the lines that give an agent their paths."""
+    words = entry.get("raw", entry.get("text")) or ""
+    if "files" not in entry and uploads.FILES_HEAD not in words:
+        return entry
+    words = uploads.drop_lists(words)
+    # `text` wraps the words and can hold a list escaped, so a member gets the words alone
+    seen = {**entry, "text": words}
+    seen.pop("files", None)
+    if "raw" in seen:
+        seen["raw"] = words
     return seen
 
 

@@ -237,6 +237,11 @@ def agent_text(items):
     return f"\n\n{FILES_HEAD}\n" + "\n".join(lines) if lines else ""
 
 
+def drop_lists(text):
+    """text without the lists agent_text() wrote into it. What stands before and after each one stays."""
+    return re.sub(rf"(?:\n\n)?{re.escape(FILES_HEAD)}(?:\n- (?:/|https?://).*)+", "", text)
+
+
 def ref_lines(items):
     """For a place other people may read, like a GitHub issue: links and upload ids, no path and no file name."""
     return [x["url"] if "url" in x else f"factory upload path {x['id']}" for x in items]
