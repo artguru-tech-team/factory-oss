@@ -136,6 +136,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   let body = await check("inbox item message", "/api/messages");
   ok(body.item === lever && body.text === "", "inbox item message: it quotes the item and needs no words");
   await emptied("inbox item message", lm);
+  ok(await p.locator(".msg-thread-list .vb-files img").count() >= 1, "inbox item message: the sent file shows with the message");
+  await look("inbox-item-sent");
+  await p.locator(".msg-thread-list").screenshot({ path: path.join(outDir, `inbox-item-sent-list-${w}.png`) });
 
   // ---------- session message ----------
   await open("#/all/agents");
@@ -200,6 +203,16 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.locator(`${box("pm:talk")} [data-vdel]`).nth(1).click();
   await p.click("[data-pm-retry]");
   await check("PM talk retry", "/api/pm/talk");
+  await emptied("PM talk retry", "pm:talk");
+  // removed and put back while its send is out: still the same file, so it leaves the box with the send
+  await attach("pm:talk", true);
+  release = hold("/api/pm/talk");
+  await p.click("[data-pm-askf] .pm-send");
+  await check("PM talk, undo during the send", "/api/pm/talk");
+  await p.locator(`${box("pm:talk")} [data-vdel]`).click();
+  await p.locator(`${box("pm:talk")} [data-vundo]`).click();
+  release();
+  await emptied("PM talk, undo during the send", "pm:talk");
 
   // ---------- feature card send-back ----------
   await open("#/acme/projects/cards/disputes");

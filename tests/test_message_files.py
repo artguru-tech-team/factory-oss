@@ -1,4 +1,6 @@
 """Owner attachments on the message boxes: session, steer, Ask, PM talk, autopilot ask-again and PR send-back."""
+import json
+import os
 import unittest
 from unittest import mock
 
@@ -124,6 +126,19 @@ class MessageFilesTest(unittest.TestCase):
         self.assertNotIn("customer name", comment)
         self.assertNotIn(uploads.file_path(a), comment)
         self.assertIsNotNone(uploads.meta(a)["used"])
+
+    def test_a_files_only_message_is_no_signal_for_the_pm(self):
+        self.live()
+        for text in ("", "the export button is cut off"):
+            self.assertEqual(serve.save_message({"thread": "t-1", "text": text, "files": [{"id": self.upload()}]})[0], 200)
+        seen = json.dumps(pm.signals())
+        self.assertIn("the export button is cut off", seen)
+        self.assertNotIn("no text.", seen)
+
+    def test_an_upload_path_is_absolute_under_a_relative_home(self):
+        a = self.upload()
+        with mock.patch.dict(os.environ, {"FACTORY_HOME": os.path.relpath(os.environ["FACTORY_HOME"])}):
+            self.assertTrue(os.path.isabs(uploads.file_path(a)))
 
     def test_only_videos_and_images_are_taken(self):
         self.live()

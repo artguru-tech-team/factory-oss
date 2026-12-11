@@ -3029,7 +3029,7 @@ document.addEventListener("click",e=>{
   const i=L.findIndex(f=>f.id===x.closest("[data-f]").dataset.f),f=L[i];if(!f)return;
   if(x.matches("[data-vplay]")){if(f.state!=="ok")return;f.open=!f.open}
   else if(x.matches("[data-vretry]"))attUp(L,f);
-  else{L.splice(i,1);L.msgs=[];if(f.state==="ok")L.gone={item:{...f,open:false},idx:i};else{f.gone=true;L.gone=null}}
+  else{L.splice(i,1);L.msgs=[];if(f.state==="ok"){f.open=false;L.gone={item:f,idx:i}}else{f.gone=true;L.gone=null}}
  }
  if(x.matches("[data-vdel],[data-vundo]")&&x.closest("[data-form]"))dirty=true;
  vbDraw(k);tick();
@@ -3545,7 +3545,7 @@ function leverMsg(l){
   h+=`${vbZone(k,`<textarea data-lm-text="${l.id}" maxlength="2000" aria-label="Message ${esc(to)} about ${esc(l.id)}" placeholder="Message ${esc(to)} about ${esc(l.id)}" ${on?"":"disabled"}>${esc(m.text)}</textarea>`)}
    <div class="row"><span class="fog" style="font-size:11px">Sent as a message that quotes ${esc(l.id)}. Wakes the agent if idle.</span><span style="margin-left:auto;display:flex;gap:8px;align-items:center">${on?vbClip(k):""}<button class="btn primary" type="button" data-lm-send="${l.id}" ${vbSendAttrs(k,!on||m.busy,m.text)}>${m.busy?"Sending…":"Send to "+esc(to)}</button></span></div>`;
   if(m.err)h+=`<div class="as-note err">${esc(m.err)}</div>`;
-  if(m.sent.length)h+=`<div class="msg-thread-list">${m.sent.map(e=>`<div class="msg-item ${e.state==="failed"||e.state==="stale"||e.state==="undelivered"?"failed":""}"><div class="msg-item-top"><span class="msg-sender">You → ${esc(hcOf(e.thread))}</span>${lmBadge(e)}<span class="msg-time">${hm(e.at)} UTC</span></div><div class="msg-body">${esc(e.raw||e.text)}</div>${e.state==="failed"||e.state==="undelivered"?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(e.lastError||"the T3 relay could not deliver it.")}</span><button class="btn sm" type="button" data-lm-retry="${l.id}" data-lm-id="${esc(e.id)}">Retry</button></div>`:""}</div>`).join("")}</div>`;
+  if(m.sent.length)h+=`<div class="msg-thread-list">${m.sent.map(e=>`<div class="msg-item ${e.state==="failed"||e.state==="stale"||e.state==="undelivered"?"failed":""}"><div class="msg-item-top"><span class="msg-sender">You → ${esc(hcOf(e.thread))}</span>${lmBadge(e)}<span class="msg-time">${hm(e.at)} UTC</span></div><div class="msg-body">${esc(e.raw||e.text)}</div>${vbShow(e.files)}${e.state==="failed"||e.state==="undelivered"?`<div class="msg-fail-box"><span><b>Reason:</b> ${esc(e.lastError||"the T3 relay could not deliver it.")}</span><button class="btn sm" type="button" data-lm-retry="${l.id}" data-lm-id="${esc(e.id)}">Retry</button></div>`:""}</div>`).join("")}</div>`;
   return h+`</div>`;
 }
 // redraw for a status change; when the owner is typing in a message block, focus stays there
@@ -10722,7 +10722,7 @@ function pmTalkRender(){
   const h=pmTalkBox(DATA.pm||{});
   const playing=[...box.querySelectorAll(".pm-msgs video")];  // put back in the same turn, a video goes on playing
   if(h)box.outerHTML=h;else box.remove();
-  for(const v of document.querySelectorAll(".pm-msgs video")){const old=playing.find(x=>x.src===v.src);if(old)v.replaceWith(old)}
+  for(const v of document.querySelectorAll(".pm-msgs video")){const i=playing.findIndex(x=>x.src===v.src);if(i>=0)v.replaceWith(...playing.splice(i,1))}  // each one goes back once
   const veil=$("#pmTalkVeil");if(veil)veil.classList.toggle("on",pmTalkBig&&route.view==="pm"&&pmTab==="brief");
   pmTalkSyncModal();
   pmTalkScrolled();

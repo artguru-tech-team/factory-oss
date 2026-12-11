@@ -47,7 +47,7 @@ def meta(uid):
 
 def file_path(uid):
     """Where an agent on this machine reads the file. The given name is only a label: it is never a path."""
-    return os.path.join(_dir(uid), "file" + meta(uid)["ext"])
+    return os.path.abspath(os.path.join(_dir(uid), "file" + meta(uid)["ext"]))
 
 
 def _all():
