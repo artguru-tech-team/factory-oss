@@ -12254,7 +12254,9 @@ function viewPlaceholder(r){
    </div>
    <p class="cov-note">No numbers on this page until they are real.</p></div>`;
 }
-/* the old section names, mapped by hand to the view that holds them now ("" = not a screen any more) */
+/* The old section names, mapped by hand to the view that holds them now. A row is [name, what it held, old view, note]:
+   with no view, the note says what became of it. Settings > Where did it go? is built from this list, and
+   tests/test_empty_browser.mjs fails when a view of the seven-group layout has no row or a row does not resolve. */
 const OLD_WAY=[
  ["Inbox","Waiting and History, now under Today","inbox/waiting"],
  ["Projects > Cards, Board, Sprint","Burn-up, Roadmap, and the sprint columns now rows of Flow","projects/cards"],
@@ -12296,7 +12298,44 @@ const OLD_WAY=[
  ["Tokens","Token telemetry","usage/tokens/by-day"],
  ["Quota","The quota board","usage/quota/accounts"],
  ["Decision log","Everything you answered","inbox/history"],
- ["Office","The public office: the Office button at the top of every page",""]];
+ ["Office","The public office: the Office button at the top of every page","","Office button"],
+ // the seven-group layout, one row for each screen the sections above do not already name
+ ["Projects > Lifecycle > Features","The idea-to-release records, now one row each in Flow","projects/lifecycle/flow"],
+ ["Projects > Sprint > Effort dial","A placeholder with nothing to show","projects/sprint/effort","Removed"],
+ ["Projects > Suggestions","What users asked for in the public office","projects/suggestions"],
+ ["Ship > Changelog > Coming next","Merged work waiting for production","ship/changelog/coming"],
+ ["Ship > Release > Unreleased","Merged pull requests that no release carries yet","ship/release/unreleased"],
+ ["Ship > Comms > Changelog","Release notes grouped as New, Improved and Fixed","ship/comms/changelog"],
+ ["Ship > Comms > Email","The release and digest email preview","ship/comms/email"],
+ ["Ship > Comms > Video","The storyboard and caption of a release video","ship/comms/video"],
+ ["Ship > Comms > Approval","Big announcements that wait for your approval","ship/comms/approval"],
+ ["Ship > Comms > Rules","Release comms rules per product","ship/comms/rules"],
+ ["Agents > Control","The pool, the caps and the fill queue","agents/control"],
+ ["Agents > PM > Rules","What the PM may do alone","agents/pm/rules"],
+ ["Agents > Growth > Experiments","Metric, autonomy and the ranked test ideas","agents/growth/exps"],
+ ["Agents > Growth > Steer","Score weights, focus product and standing rules","agents/growth/steer"],
+ ["Agents > Growth > Runs","Each growth run and its log","agents/growth/runs"],
+ ["Agents > Growth > Sources","The metric source of each product","agents/growth/src"],
+ ["Agents > Support outputs > Sales FAQ","Answers drafted from support threads","agents/support/faq"],
+ ["Agents > Support outputs > Battle cards","Competitor cards drafted from support threads","agents/support/battle"],
+ ["Agents > Support outputs > Help gaps","Questions the help pages do not answer","agents/support/help"],
+ ["Usage > Tokens > By agent","Tokens per agent","usage/tokens/by-agent"],
+ ["Usage > Tokens > By PR & issue","Tokens and cost of each pull request or issue","usage/tokens/by-pr"],
+ ["Usage > Tokens > Sources","Where the token counts are read from","usage/tokens/sources"],
+ ["Usage > Quota > Dispatcher read","The route the dispatcher would pick","usage/quota/dispatcher"],
+ ["Usage > Spend","Monthly spend and budgets","usage/spend"],
+ ["Usage > Cost per PR","The cost of each pull request","usage/cost"],
+ ["Usage > Metrics","Factory metrics over time","usage/metrics"],
+ ["Health > Uptime","Uptime monitors and the alerts they filed","health/uptime"],
+ ["Health > Infra","Infrastructure state","health/infra"],
+ ["Health > Incidents","The incident log","health/incidents"],
+ ["Settings > General > Access and refresh","Who may sign in and how the page refreshes","settings/general/access"],
+ ["Settings > General > Office","The public office","settings/general/office","Office button"],
+ ["Settings > General > Open source","A placeholder with nothing to show","settings/general/oss","Removed"],
+ ["Settings > Team > Matrix","Who holds which role on which project","settings/team/matrix"],
+ ["Settings > Policies > Action levels","Allowed, Ask first or Off for each action","settings/policies/levels"],
+ ["Settings > Policies > Review routing","Review lenses, models and rounds per risk tier","settings/policies/review"],
+ ["Settings > Coverage","The route map, now Where did it go?","settings/coverage"]];
 function viewCoverage(){
   let rows="";
   const path=(view,g,t,s)=>`#/${PRODUCT_VIEWS.has(view.split("/")[0])?"&lt;product&gt;":"all"}/${g}/${t}${s?"/"+s:""}`;
@@ -12307,7 +12346,7 @@ function viewCoverage(){
       for(const [s,label,view,mark] of pillsOf(t))rows+=`<tr><td class="mono fog"${s?' style="padding-left:24px"':""}>${path(view,g,t[0],s)}</td><td class="cov-page"${s?' style="padding-left:24px"':""}>${esc(label)}</td><td>${mkBadge(mark||"")||"built"}</td></tr>`;
     }
   }
-  const old=OLD_WAY.map(([n,w,view])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">Office button</span>`}</td></tr>`).join("");
+  const old=OLD_WAY.map(([n,w,view,gone])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view&&!gone?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">${esc(gone)}</span>`}</td></tr>`).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
    <div style="padding:0 14px 10px;overflow:auto"><table class="tbl"><thead><tr><th>Route</th><th>Page</th><th>Mark</th></tr></thead><tbody>${rows}</tbody></table></div></div>

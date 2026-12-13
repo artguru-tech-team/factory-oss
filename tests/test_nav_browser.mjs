@@ -8,7 +8,8 @@
 // - Every hash of the seven-group layout, and the older ones, redirects to a page that renders
 // - The project hash opens the drawer from Pipeline > Projects; Escape closes it
 // - The sidebar Today badge and the phone bar show the one waiting count
-// - Settings > Coverage lists the map and answers "where did it go?"
+// - Settings > Where did it go? lists the map and answers "where did it go?"
+// - Settings > Products & sources lists the products and the metric sources
 //
 // Usage: PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_nav_browser.mjs
 
@@ -355,6 +356,26 @@ const redirects = [
   await page.close();
 }
 
+// ---- 4b. Settings > Products & sources on a factory with products: the checklist, the products, the metric sources ----
+{
+  const { page, errors } = await newPage({ width: 1280, height: 900 });
+  await page.goto(url + "#/all/settings/sources", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#sec-sources [data-gr-reload]", { timeout: 15000 });
+  const got = await page.evaluate(() => ({
+    sections: [...document.querySelectorAll("#main .pg-sec")].map(x => x.id),
+    products: [...document.querySelectorAll("#sec-products .chk-row b")].map(b => b.textContent),
+    refresh: Boolean(document.querySelector("#sec-sources [data-gr-reload]")),
+    empty: document.querySelector("#sec-products")?.textContent.includes("No product yet") || false,
+    tables: [...document.querySelectorAll("#sec-sources table")].map(t => t.querySelectorAll("tr").length),
+  }));
+  check(got.sections.join() === "sec-checks,sec-products,sec-sources", `Products & sources has three sections (${got.sections})`);
+  check(got.products.includes("Acme") && !got.empty, `Products lists the products (${got.products})`);
+  check(got.refresh, "Metric sources keeps its Refresh button");
+  check(got.tables.every(n => n > 1), `Metric sources is a table with rows or a sentence, never a bare header (${got.tables})`);
+  check(errors.length === 0, `products & sources: ${errors.join("; ")}`);
+  await page.close();
+}
+
 // ---- 5. Settings > Where did it go?: the map and "where did it go?" ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
@@ -377,7 +398,9 @@ const redirects = [
                      "Decision log", "Office", "Inbox", "Usage", "Health"]) {
     check(cov.rowText.includes(old), `Coverage answers "where did it go?" for ${old}`);
   }
-  check(cov.linkCount > 20, `Coverage links ${cov.linkCount} old names to their new place`);
+  check(cov.linkCount > 60, `Coverage links ${cov.linkCount} old names to their new place`);
+  for (const old of ["Ship > Comms > Email", "Usage > Spend", "Health > Uptime", "Settings > Policies > Review routing"])
+    check(cov.rowText.includes(old), `Coverage has a row for the old screen ${old}`);
   check(cov.firstLink.startsWith("#/"), `Coverage links stay in the app (${cov.firstLink})`);
   await page.screenshot({ path: path.join(outDir, "nav-coverage.png"), fullPage: true });
   check(errors.length === 0, `coverage: ${errors.join("; ")}`);
