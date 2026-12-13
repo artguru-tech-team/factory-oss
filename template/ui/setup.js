@@ -43,7 +43,7 @@ function setupChecklist(){
   const sum=s.err?`Could not run the checks: ${esc(s.err)}`
     :busy?"Checking…"
     :!d?"Loading…"
-    :`${rows.length-bad-off} of ${rows.length} checks pass${bad?`, ${bad} to fix`:""}${off?`, ${off} not set up (optional)`:""} · last run ${setupWhen(d.at)}`;
+    :`${rows.length-bad-off} of ${rows.length} checks pass${bad?`, ${bad} to fix`:""}${off?`, ${off} not set up (optional)`:""} · last run ${d.at?setupWhen(d.at):"not saved"}`;
   const list=rows.length?`<div class="box" style="padding:0">${rows.slice().sort((a,b)=>rank[a.state]-rank[b.state]).map(setupRow).join("")}</div>`:busy||s.err||!d?"":skelBox("Checking");
   return `<div class="chk-head"><span class="fog" ${Tf("The checks that factory doctor runs. They can read the network, so this is the last run: Refresh runs them again.")}>${sum}</span><button class="btn" type="button" data-setup-run ${busy?"disabled":""}>Refresh</button></div>${list}`;
 }
