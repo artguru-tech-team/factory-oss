@@ -51,7 +51,7 @@ def run():
     try:
         try:
             rows = [row(*c) for c in checks()]
-        except Exception as e:  # one check that raises more than a FactoryError must not hide the others for good
+        except Exception as e:  # a check that raises more than a FactoryError ends the list: one 'doctor' row says why, and the next Refresh runs them all again
             rows = [row("doctor", False, f"{type(e).__name__}: {e}")]
         store.write(REL, {"at": store.now_iso(), "checks": rows})
     finally:

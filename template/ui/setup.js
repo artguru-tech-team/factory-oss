@@ -10,8 +10,19 @@ function setupRun(){
   if(route.view==="setup")render();
   pmPostTo("api/doctor",{}).then(d=>{s.data=d},e=>{s.err=e.message}).finally(()=>{s.busy=false;if(route.view==="setup")render()});
 }
+// a run another tab or an earlier load started: ask again every 2 s while this page is open, so the result shows and Refresh comes back
+function setupPoll(){
+  const s=setupState();
+  if(s.poll||!(s.data&&s.data.running))return;
+  s.poll=setTimeout(()=>{
+    s.poll=null;
+    if(route.view!=="setup"||s.busy)return;
+    pmFetch("api/doctor").then(d=>{s.data=d},()=>{}).finally(()=>{if(route.view==="setup")render()});
+  },2000);
+}
 function setupLoad(){
   const s=setupState();
+  setupPoll();
   if(s.data||s.err||s.busy)return;
   s.busy=true;
   pmFetch("api/doctor").then(d=>{s.data=d},e=>{s.err=e.message}).finally(()=>{

@@ -121,6 +121,23 @@ const settled = page => page.waitForFunction(
   await page.close();
 }
 
+// ---- 1b. a run already under way (another tab, or a reload during the first run): the page asks again and ends on the result ----
+{
+  const { page, errors } = await newPage({ width: 1280, height: 900 });
+  let gets = 0;
+  await page.route(/\/api\/doctor/, async r => {
+    if (r.request().method() !== "GET") return r.continue();
+    gets++;
+    const res = await r.fetch(), body = await res.json();
+    await r.fulfill({ response: res, json: gets === 1 ? { ...body, running: true } : body });
+  });
+  await page.goto(url + "#/all/settings/sources", { waitUntil: "domcontentloaded" });
+  const done = await page.waitForFunction(() => /last run/.test(document.querySelector(".chk-head")?.textContent || "") && !document.querySelector("[data-setup-run]")?.disabled, null, { timeout: 10000 }).then(() => true, () => false);
+  check(done, `a run under way ends on the result with Refresh enabled (${gets} GET, head: ${await page.evaluate(() => document.querySelector(".chk-head")?.textContent)})`);
+  check(errors.length === 0, `run under way: ${errors.join("; ")}`);
+  await page.close();
+}
+
 // ---- 2. every screen, desktop and phone ----
 const routes = [];
 {
