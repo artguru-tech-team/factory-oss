@@ -1323,11 +1323,8 @@ def build(a):
 
 
 def doctor(a):
-    from .sources import doctor_checks
-    from . import digest as digest_mod, support as support_mod
-    checks = doctor_checks()
-    checks.extend(digest_mod.doctor_checks())
-    checks.extend(support_mod.doctor_checks())
+    from . import doctor as doctor_mod
+    checks = doctor_mod.checks()
     text = "\n".join(f"{'ok  ' if ok else 'FAIL'} {name}: {msg}" for name, ok, msg in checks)
     res = [{"check": n, "ok": ok, "detail": m} for n, ok, m in checks]
     if not all(ok for _, ok, _ in checks):

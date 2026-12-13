@@ -11,6 +11,7 @@ GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answe
                        a "Do it" until the owner answers its Today item (owner)
 GET  /api/flow         one row per item across the seven stages, from stored data (flow.data; owner)
 GET  /api/flow/item    one row (?id): its next-action button, stage history and questions asked about it (owner)
+GET  /api/doctor       the last `factory doctor` run, from the cache; POST re-runs the checks (doctor.py; owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner sends an item on, or manages one sent (delegate.py)
@@ -36,7 +37,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, delegate, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1883,6 +1884,11 @@ def pm_data():
         return 500, {"error": str(e)}
 
 
+def save_doctor(_body):
+    """POST /api/doctor: run every check again (they can be slow: GET /api/doctor only returns the last run)."""
+    return 200, doctor.run()
+
+
 def growth_data():
     """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
     try:
@@ -2603,6 +2609,7 @@ POST_ROUTES = {
     "/api/budget": lambda h, b: save_budget(b),
     "/api/bugs": lambda h, b: report_bug(b),
     "/api/control": lambda h, b: save_control(b),
+    "/api/doctor": lambda h, b: save_doctor(b),
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
     "/api/growth": lambda h, b: save_growth(b),
@@ -2709,6 +2716,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if p == "/api/answers":
             return self._json(200, open_answers())
+        if p == "/api/doctor":  # paths and repo names: the owner's, reads too
+            if why := team.refusal(self.who, "/api/doctor"):
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(200, doctor.data())
         if p in ("/api/ask", "/api/ask/route", "/api/flow", "/api/flow/item"):
             # the questions and answers, and every item with who it waits on, are the owner's, reads too
             if why := team.refusal(self.who, "/api/ask"):

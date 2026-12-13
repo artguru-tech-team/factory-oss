@@ -1,0 +1,59 @@
+"""The `factory doctor` checks, kept for the dashboard.
+
+Some checks call the network (gh) or scan disk, so the page never runs them per load: GET /api/doctor returns the
+last run, and the Refresh button (POST /api/doctor) runs them again. The last run is saved, so a restart keeps it.
+"""
+import threading
+
+from . import store
+
+REL = "doctor.json"
+_busy = threading.Lock()
+
+# A check with nothing set up is fine, not broken: it says so in these words.
+OFF = ("not configured", "not installed", "disabled", "no people configured")
+
+# How to fix a check, by name or name prefix. Where the check's own message already says it, there is no entry.
+FIX = (
+    ("state", "Restrict the key file: chmod 600 on the .key file in the factory home."),
+    ("relay", "Point it at a webhook: factory relay set --webhook <url>."),
+    ("t3 database", "Open the T3 app once so it creates its database, or set FACTORY_T3_DB to its path."),
+    ("token scan", "Set FACTORY_USAGE_CACHE to the usage cache file the token scan writes."),
+    ("gh", "Sign in to GitHub: gh auth login."),
+    ("repo ", "Check the owner/repo name given to factory product set, and that gh can read it."),
+    ("access", "factory config set access.team https://<team>.cloudflareaccess.com and access.aud <tag>."),
+)
+
+
+def checks():
+    """(name, ok, detail) for every check, as `factory doctor` prints them."""
+    from . import digest, sources, support
+    return [*sources.doctor_checks(), *digest.doctor_checks(), *support.doctor_checks()]
+
+
+def row(name, ok, detail):
+    detail = str(detail)
+    state = "fail" if not ok else "off" if detail.startswith(OFF) else "ok"
+    fix = next((hint for prefix, hint in FIX if name.startswith(prefix)), "") if state != "ok" else ""
+    return {"check": name, "ok": ok, "state": state, "detail": detail, "fix": fix}
+
+
+def data():
+    """The last run: {at, checks, running}. `at` is None until the first run."""
+    last = store.read(REL, None) or {"at": None, "checks": []}
+    return {**last, "running": _busy.locked()}
+
+
+def run():
+    """Run every check, save the result and return it. A run already under way is not started twice."""
+    if not _busy.acquire(blocking=False):
+        return data()
+    try:
+        try:
+            rows = [row(*c) for c in checks()]
+        except Exception as e:  # one check that raises more than a FactoryError must not hide the others for good
+            rows = [row("doctor", False, f"{type(e).__name__}: {e}")]
+        store.write(REL, {"at": store.now_iso(), "checks": rows})
+    finally:
+        _busy.release()
+    return data()

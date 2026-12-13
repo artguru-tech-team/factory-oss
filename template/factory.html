@@ -2747,6 +2747,10 @@ dialog.ask-p.big{width:min(900px,100vw)}
 .role-row{display:flex;gap:10px;align-items:center;padding:10px 14px;border-top:.5px solid var(--graphite)} .role-row:first-child{border-top:0}
 .role-row .main{flex:1;min-width:0} .role-row b{color:var(--paper);font-weight:510} .role-row .fog{font-size:12px} .role-row .dot{flex:none}
 .role-row .main{flex:0 0 200px} .role-row .og-track{flex:1}
+.chk-row{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-top:.5px solid var(--graphite)} .chk-row:first-child{border-top:0}
+.chk-row .dot{margin-top:6px} .chk-row .main{flex:1;min-width:0} .chk-row b{color:var(--paper);font-weight:510} .chk-row .fog{font-size:12px;overflow-wrap:anywhere}
+.chk-fix{font-size:12px;color:var(--mist);margin-top:2px;overflow-wrap:anywhere}
+.chk-head{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 10px}
 @media(max-width:700px){.role-row .main{flex:1} .role-row .og-track{display:none}}
 .role-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px} .role-about{margin-top:20px} .role-about summary{cursor:pointer;color:var(--paper)}
 @media(max-width:480px){#askBtn kbd{display:none}}
@@ -11593,7 +11597,7 @@ function navView(r){
     case "agents/skills":return "skills";
     case "agents/autopilot":case "agents/supervisor":return "automation";
     case "agents/pm":return "pm";
-    case "agents/growth":return "growth";
+    case "agents/growth":return r.sec==="src"?"setup":"growth";
     case "agents/support":return "support-outputs";
     case "usage/tokens":case "usage/spend":case "usage/cost":return "tokens";
     case "usage/quota":return "quota";
@@ -11608,12 +11612,13 @@ function navView(r){
 /* nav = where the screen sits in the menu (what the URL says); group/tab/sec = the view that renders there */
 function parse(){
   const h=location.hash.replace(/^#\/?/,"").split("/").filter(x=>x!=="");
-  const home=p=>({redirect:hrefOf(p,"inbox","waiting")});
+  // a new instance, with no product yet, opens on its setup checklist
+  const home=p=>({redirect:Object.keys(DATA.products).length?hrefOf(p,"inbox","waiting"):hrefOf("all","agents","growth","src")});
   const at=(product,view,id)=>{
     const a=ROUTES[view],[group,tab,sec=null]=view.split("/"),page=ONE_PAGE[a.g+"/"+a.t];
     const r={product,nav:[a.g,a.t,a.s],group,tab,sec,id,marked:Boolean(a.mark)&&!page};  // a one-page tab draws its marked sections itself
     r.view=r.marked?"":navView(r);
-    r.views=new Set(page?[...page,...(a.t==="team"?[r.view]:[])]:[r.view]);
+    r.views=new Set(page?[...page,...(a.t==="team"?[r.view]:[])]:r.view==="setup"?[r.view,"growth"]:[r.view]);  // Products & sources also draws the growth sources
     return r;
   };
   // a project id opens its drawer over the cards; Flow has its own drawers
@@ -11626,7 +11631,7 @@ function parse(){
     const p=h[1]&&proj(h[1]);
     return p?{redirect:cardHref(p.product,h[1])}:home("all");
   }
-  if(!h.length)return at(Object.keys(DATA.products)[0]||"all","inbox/waiting",null);
+  if(!h.length)return Object.keys(DATA.products).length?at(Object.keys(DATA.products)[0],"inbox/waiting",null):home("all");
   if(h.length===1&&prodOK(h[0]))return {redirect:hrefOf(h[0],"projects","cards")};
   const prod=prodOK(h[0])?h[0]:"all";
   const [g,t,s,x]=h.length===1?h:h.slice(1); // one segment: a bare old section name
@@ -11660,7 +11665,7 @@ let lastProd=null;
 const waitingOnYou=prod=>openLevers(prod).length;
 function viewWaiting(){
   const {p,filt,banners}=inboxTop();
-  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>${todayBroke(p)}${todayShipped(p)}`;
+  return `${banners}${setupBanner()}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>${todayBroke(p)}${todayShipped(p)}`;
 }
 /* --- Settings > Policies > Action levels --- */
 const LV_LBL={allowed:"Allowed",ask:"Ask first",off:"Off"};
@@ -12598,7 +12603,7 @@ const HOW_TO_READ={
  "agents/skills":"Skills available to agents from local and shared registries, grouped by kind. Search by name, trigger, or session handle to see what each skill does and which agents used it.",
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
- "agents/growth/src":"Metric source configured per product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
+ "agents/growth/src":"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -12705,6 +12710,7 @@ function render(){
     :route.view==="delegated"||route.view==="queue"?viewDelegated(route.view)
     :onePage?viewPage(ng+"/"+nt)
     :route.view==="coverage"?viewCoverage()
+    :route.view==="setup"?viewSetup()
     :route.view==="team"?viewTeam(route.sec||"people")
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="flow"?viewFlow(effProd)
@@ -12751,6 +12757,7 @@ function render(){
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(["pm","flow","roadmap"].includes(route.view)&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(shows("growth")&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
+  if(route.view==="setup")setupLoad();
   if(shows("levels")&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
   if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();
