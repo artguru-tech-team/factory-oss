@@ -725,6 +725,19 @@ class ItemTest(FlowBase):
         questions(("d7", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "stage": "Build"}))
         self.assertIsNone(flow.item("widgets", NOW)["action"])
 
+    def test_an_unstick_question_sent_to_someone_else_says_so(self):
+        # nothing to press and no link to follow: the drawer has to say who has the question (#163)
+        snapshot(life("widgets", "Build", 30, stuck=True))
+        for to in ({"type": "person", "id": "pat"}, {"type": "worker", "id": "w1"}):
+            questions(("d7", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "stage": "Build",
+                              "delegation": {"to": to, "status": "waiting"}}))
+            got = flow.item("widgets", NOW)
+            self.assertEqual((got["action"], got["row"]["waitsOnYou"]), ({"kind": "sent", "item": "d7"}, False), to)
+        # taken back or answered: it waits on you again, and the drawer links to it as before
+        questions(("d7", {"from": pm.UNSTICK_SENDER, "feature": "widgets", "stage": "Build",
+                          "delegation": {"to": {"type": "person", "id": "pat"}, "status": "returned"}}))
+        self.assertIsNone(flow.item("widgets", NOW)["action"])
+
     def test_undo_stays_when_the_record_left_the_stage_that_was_unstuck(self):
         snapshot(life("widgets", "Build", 30, stuck=True))
         feature_record(1, 4)
