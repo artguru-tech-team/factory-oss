@@ -1075,6 +1075,7 @@ PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_inbox_draft_poll.mjs [/
 PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_pm_browser.mjs
 PLAYWRIGHT=/path/to/playwright/index.mjs SCREENSHOT_DIR=/tmp/shots node tests/test_release_browser.mjs
 PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_supervisor_browser.mjs
+PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_empty_browser.mjs
 PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_quick_actions_browser.mjs
 bin/public-scan
 ```
