@@ -357,9 +357,10 @@ class MessagesApiTest(unittest.TestCase):
         with open(template_path, "r", encoding="utf-8") as f:
             tmpl = f.read()
         self.assertIn("if(e.repeat)return;", tmpl)
-        self.assertIn("if(mf.dataset.busy)return;", tmpl)
-        self.assertIn('mf.dataset.busy="1";', tmpl)
-        self.assertIn("delete f.dataset.busy", tmpl)
+        # keyed by session, not by the form node, so a redraw during the send keeps the guard
+        self.assertIn("if(agentSending.has(hc))return;", tmpl)
+        self.assertIn("agentSending.add(a.hc)", tmpl)
+        self.assertIn("agentSending.delete(a.hc)", tmpl)
 
     def test_finding2_unsent_draft_pauses_autoreload_and_preserves_textarea(self):
         """Review 2: Unsent message draft pauses auto-reload; paintTray updates only .msg-thread."""

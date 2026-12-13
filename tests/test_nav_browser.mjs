@@ -2,6 +2,7 @@
 // Covers:
 // - Every group/tab/pill URL loads at 1280 px and 390 px with no console error
 // - The right group is aria-current, the right tab aria-selected, the right pill aria-current
+// - A one-page tab has no pills: its old address shows that section, or opens that role drawer
 // - No horizontal scroll at 390 px (five groups fit the phone bar; pills scroll inside their row)
 // - Marked tabs (Planned / Prototype / In build) show their mark badge and no mock numbers
 // - Every hash of the seven-group layout, and the older ones, redirects to a page that renders
@@ -94,7 +95,8 @@ const routes = [];
   const { page } = await newPage({ width: 1280, height: 900 });
   await page.goto(url + "#/all/today/waiting", { waitUntil: "domcontentloaded" });
   const nav = await page.evaluate(() => Object.entries(GROUPS).flatMap(([g, G]) => G.tabs.flatMap(t =>
-    pillsOf(t).map(([s, , view, mark]) => ({ g, t: t[0], s, view, mark: mark || "" })))));
+    pillsOf(t).map(([s, , view, mark]) => ({ g, t: t[0], s, view, mark: mark || "", page: Boolean(ONE_PAGE[g + "/" + t[0]]),
+      sec: SEC_ALIAS[s] || s, role: g === "agents" && t[0] === "team" && !TEAM_SECTIONS.includes(s) })))));
   routes.push(...nav);
   const shape = await page.evaluate(() => ({
     groups: Object.values(GROUPS).map(G => G.label).join(","),
@@ -129,7 +131,18 @@ for (const r of routes) {
     }
     const tabSel = await page.evaluate(t => document.querySelector(`[data-gtab="${t}"]`)?.getAttribute("aria-selected") ?? "(missing)", r.t);
     check(tabSel === "true", `${hash} at ${name}: tab ${r.t} aria-selected is ${tabSel}`);
-    if (r.s) {
+    if (r.page) {
+      check(await page.locator("[data-gsub]").count() === 0, `${hash} at ${name}: a one-page tab still draws pills`);
+      if (r.role) check(await page.locator("#flowSide[open] #flowSideBody > *").count() > 0, `${hash} at ${name}: no role drawer`);
+      else {
+        const seen = await page.waitForFunction(id => {
+          const el = document.getElementById("sec-" + id), box = el?.getBoundingClientRect();
+          return box && box.top >= 0 && box.top < innerHeight;
+        }, r.sec, { timeout: 4000 }).then(() => true, () => false);
+        check(seen, `${hash} at ${name}: section ${r.sec} is not on screen`);
+        check(await page.locator("#flowSide[open]").count() === 0, `${hash} at ${name}: a drawer is open`);
+      }
+    } else if (r.s) {
       const subCur = await page.evaluate(s => document.querySelector(`[data-gsub="${s}"]`)?.getAttribute("aria-current") ?? "(missing)", r.s);
       check(subCur === "true", `${hash} at ${name}: pill ${r.s} aria-current is ${subCur}`);
     }
@@ -561,15 +574,15 @@ const redirects = [
     const hash = hashOf(r);
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
-    const stub = await page.evaluate(() => {
-      const card = document.querySelector("#main .stub-card");
+    const stub = await page.evaluate(sec => {
+      const card = document.querySelector(`#sec-${sec} .stub-card`) || document.querySelector("#main .stub-card");
       const kv = card ? card.querySelector(".kv")?.textContent || "" : "";
       const projLinks = [...document.querySelectorAll('#main .stub-card a[href*="/pipeline/projects/cards/"]')].map(a => a.getAttribute("href"));
       const protoLinks = [...document.querySelectorAll('#main .stub-card a[href*="protos/"]')].map(a => a.getAttribute("href"));
       const projIds = new Set((DATA.projects || []).map(p => p.id));
       const protoFiles = new Set((DATA.protos || []).flatMap(pr => (pr.versions || []).map(v => v.file || `protos/${pr.id}/v${v.v}.html`)));
       return { hasCard: Boolean(card), kv, projLinks, protoLinks, projIds: [...projIds], protoFiles: [...protoFiles] };
-    });
+    }, r.sec);
     check(stub.hasCard && stub.kv.includes("Project") && stub.kv.includes("Will live at") && stub.kv.includes("Why it is marked"),
       `${hash}: placeholder shows stub fields`);
     for (const href of stub.projLinks) {
@@ -615,8 +628,6 @@ const redirects = [
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   const groups = [
-    ["spend: tokens + spend", ["#/all/factory/spend/by-day", "#/all/factory/spend/by-agent", "#/all/factory/spend/sources", "#/all/factory/spend/spend"]],
-    ["spend: quota", ["#/all/factory/spend/quota", "#/all/factory/spend/dispatcher"]],
     ["release", ["#/all/pipeline/launch/releases", "#/all/pipeline/flow/unreleased"]],
   ];
   for (const [label, urls] of groups) {
@@ -638,6 +649,13 @@ const redirects = [
       }
     }
   }
+  // Spend & quota is one page: each section once, one time window, and the quota warnings print once
+  await page.goto(url + "#/all/factory/spend", { waitUntil: "networkidle" });
+  await waitStable(page);
+  const spend = await page.evaluate(() => ({ secs: [...document.querySelectorAll("#main .pg-sec")].map(e => e.id).join(),
+    windows: document.querySelectorAll("#tokTimePills").length }));
+  check(spend.secs === "sec-spend,sec-quota,sec-dispatcher,sec-by-day,sec-by-agent,sec-by-pr,sec-sources" && spend.windows === 1,
+    `Spend & quota sections (${JSON.stringify(spend)})`);
   check(errors.length === 0, `sub-tab distinctness: ${errors.join("; ")}`);
   await page.close();
 }

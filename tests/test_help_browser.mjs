@@ -154,11 +154,15 @@ try {
     await waitStable(page);
 
     const routes = await page.evaluate(() => Object.entries(GROUPS).flatMap(([g, G]) => G.tabs.flatMap(t =>
-      pillsOf(t).map(([s, , view, mark]) => ({ marked: Boolean(mark), hash: navHref(/^(projects|ship)\//.test(view) ? "acme" : "all", g, t[0], s) })))));
+      pillsOf(t).map(([s, , view, mark]) => ({ marked: Boolean(mark), section: Boolean(ONE_PAGE[g + "/" + t[0]]) && s, hash: navHref(/^(projects|ship)\//.test(view) ? "acme" : "all", g, t[0], s) })))));
 
     for (const r of routes) {
       await page.goto(url + r.hash, { waitUntil: "networkidle" });
       await waitStable(page);
+      if (r.marked && r.section) {
+        check(await page.evaluate(id => Boolean(document.querySelector(`#sec-${id} .stub-card`)), r.section), `marked section ${r.hash} shows its stub`);
+        continue;
+      }
       const st = await page.evaluate(() => ({
         hasBanner: Boolean(document.querySelector("#main .how-banner")),
         bannerText: document.querySelector("#main .how-banner")?.textContent?.trim() || "",
@@ -252,7 +256,7 @@ try {
     // estimated cost is never labelled Measured
     await page.goto(url + "#/all/factory/spend/spend", { waitUntil: "networkidle" });
     await waitStable(page);
-    const spendLbls = await page.evaluate(() => [...document.querySelectorAll("#main .measured-lbl")].map(e => e.textContent));
+    const spendLbls = await page.evaluate(() => [...document.querySelectorAll("#sec-spend .measured-lbl")].map(e => e.textContent));
     check(spendLbls.length > 0 && spendLbls.every(t => t === "Estimated"), `spend labels are all Estimated (${spendLbls.join(",")})`);
     const spendBudgets = await page.evaluate(() => {
       const text = document.querySelector("#main")?.textContent || "";

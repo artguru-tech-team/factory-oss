@@ -106,15 +106,16 @@ async function newPage(width) {
   if (await jobVisible()) problems.push("Explain toggle does not turn off");
   await page.click("#ogExplain"); // leave it on: the screenshot shows it
 
-  // a card opens the drawer
+  // a card of a role with outputs opens its role drawer, where the card text is "About this role"
   await page.locator('.og-node[data-og-id="supervisor"]').first().click();
-  await page.waitForSelector(".og-drawer.on");
-  const drawerText = (await page.locator(".og-drawer").innerText()).toLowerCase();
+  await page.waitForSelector("#flowSide[open] .role-about");
+  await page.click("#flowSide .role-about summary");
+  const drawerText = (await page.locator("#flowSide .role-about").innerText()).toLowerCase();
   for (const needle of ["what it does", "how it fits", "command", "factory supervise"]) {
     if (!drawerText.includes(needle)) problems.push(`drawer missing: ${needle}`);
   }
-  await page.click("#ogClose");
-  if (await page.locator(".og-drawer.on").count()) problems.push("drawer did not close");
+  await page.click("[data-flow-side-close]");
+  await page.waitForFunction(() => !document.querySelector("#flowSide").open);
 
   // the owner's answer shows as an answered action
   await page.locator('.og-node[data-og-id="owner"]').first().click();
@@ -154,23 +155,26 @@ async function newPage(width) {
   await page.waitForSelector(".og-tl");
   const lanes = await page.locator(".og-lane").count();
   if (lanes < 15) problems.push(`expected one lane per agent (>=15), got ${lanes}`);
-  const dotsAll = await page.locator(".og-dot").count();
+  const dotsAll = await page.locator(".og-tl .og-dot").count();
   await page.click('[data-ogtk="ask"]');
-  const dotsAsk = await page.locator(".og-dot").count();
+  const dotsAsk = await page.locator(".og-tl .og-dot").count();
   await page.click('[data-ogtk="finding"]');
-  const dotsFinding = await page.locator(".og-dot").count();
+  const dotsFinding = await page.locator(".og-tl .og-dot").count();
   await page.click('[data-ogtk="fail"]');
-  const dotsFail = await page.locator(".og-dot").count();
+  const dotsFail = await page.locator(".og-tl .og-dot").count();
   if (!(dotsAll > dotsAsk && dotsAll > dotsFinding)) problems.push(`timeline filters did not shrink the dots (all=${dotsAll} ask=${dotsAsk} finding=${dotsFinding} fail=${dotsFail})`);
   await page.click('[data-ogtk="all"]');
-  if ((await page.locator(".og-dot").count()) !== dotsAll) problems.push("All filter does not restore the dots");
+  if ((await page.locator(".og-tl .og-dot").count()) !== dotsAll) problems.push("All filter does not restore the dots");
 
   // a dot opens the drawer of its agent
   if (dotsAll > 0) {
-    await page.locator(".og-dot").first().hover();
-    await page.locator(".og-dot").first().click();
-    if (!(await page.locator(".og-drawer.on").count())) problems.push("a timeline dot did not open the drawer");
-    await page.click("#ogClose");
+    const name = await page.locator(".og-tl .og-dot").first().evaluate(d => ogById()[OG().actions[+d.dataset.ogi].agent].name);
+    await page.locator(".og-tl .og-dot").first().hover();
+    await page.locator(".og-tl .og-dot").first().click();
+    await page.waitForTimeout(300);
+    const shown = await page.locator(".og-drawer.on, #flowSide[open]").first().innerText().catch(() => "");
+    if (!shown.toLowerCase().includes(name.toLowerCase())) problems.push(`a timeline dot of ${name} opened: "${shown.slice(0, 60)}"`);
+    await page.click((await page.locator("#flowSide[open]").count()) ? "[data-flow-side-close]" : "#ogClose");
   }
 
   // the KPI filters dim cards (back on the org view: the timeline has no cards)

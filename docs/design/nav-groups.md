@@ -14,12 +14,12 @@ unreleased PRs. Sub-tabs were not in the URL, and the phone bar broke at
 
 Four groups in the sidebar, Settings below them, and all five in the phone bar.
 
-| Group | Tabs (pills) |
+| Group | Tabs (pills, or sections of a one-page tab) |
 |---|---|
 | Today | Waiting on me, Delegated and Worker queue (owner only), Decisions |
 | Pipeline | Flow (Items, PM drafts, Suggestions†, Intake queue, Unreleased), Projects (Burn-up, Roadmap), Launch & grow (Releases, Changelog, Coming next, Release plans, Comms, Comms changelog, Email, Video, Approval, Experiments) |
 | Agents | Live (Control, Sessions), Team (Org chart, Timeline 24 h, Supervisor, PM, Growth today, Growth runs, Content ideas, Sales FAQ, Battle cards, Help gaps), Autopilot |
-| Factory | Metrics*, Spend & quota (By day, By agent, By PR & issue, Token sources, Quota, Dispatcher read, Spend, Cost per PR), Health (Jobs, Uptime, Infra*, Incidents‡) |
+| Factory | Metrics*, Spend & quota (Spend, Quota, Dispatcher read, By day, By agent, By PR & issue, Token sources, Cost per PR), Health (Jobs, Uptime, Infra*, Incidents‡) |
 | Settings | Policies (Action levels, Review routing, Intake rules, Comms rules, PM rules, Growth steering), People & instances (By person, Matrix, Access and refresh‡), Products & sources, Skills, Where did it go? |
 
 Marks: `*` prototype, `†` in build, `‡` planned. A marked tab still opens. It
@@ -32,6 +32,15 @@ week", Flow holds the lifecycle, sprint, signal, prototype, fit and open-PR
 screens in its drawers, and Releases adds the growth loops.
 [p6-moved-actions.md](p6-moved-actions.md) lists where each of their buttons went.
 
+Five tabs are one page: Agents > Live, Agents > Team, Factory > Spend & quota,
+Factory > Health and Settings > Policies. Their entries in the table are not
+pills. Each is a section of the page with the same address, and an old link
+scrolls to it. On Team, "Org chart" and "Timeline 24 h" are sections and the
+other eight open a role drawer (Supervisor, Product manager, Growth, Support
+sweep). The factory PM's talk box is the Ask panel with the "Factory PM"
+context. "PM rules" lands on Action levels.
+[p7-moved-actions.md](p7-moved-actions.md) lists where each button went.
+
 ### Where this lives in `template/factory.html`
 
 `GROUPS` is the only place a screen has an address. Each pill names its *view*,
@@ -40,8 +49,9 @@ what renders (`navView`, `navSyncState`, `HOW_TO_READ`), and `hrefOf` takes a
 view and returns today's URL, so moving a screen means moving one line of
 `GROUPS`. `ROUTES` (view to place) is built from it, `OLD_VIEWS` adds the
 paths that are no view of their own, and `MOVED` names the screens that are now
-part of another one, with the drawer to open there. `tests/test_nav_browser.mjs` lists every
-old path and its new one.
+part of another one, with the drawer to open there. `ONE_PAGE` names the tabs
+that draw all their screens at once (`template/ui/agents.js`).
+`tests/test_nav_browser.mjs` lists every old path and its new one.
 
 ## Decisions from validation
 

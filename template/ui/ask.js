@@ -1,10 +1,11 @@
 /* ---------- Ask panel: a question or "Do it" to an agent about what you look at (factory/ask.py) ---------- */
 var askDrafts={};  // {context key: unsent text}. var: hasMsgDraft can run before this line does
-function askHasDraft(){return Object.values(askDrafts||{}).some(v=>v.trim())}  // holds the 5-minute reload, like the talk box draft
+function askHasDraft(){return Object.values(askDrafts||{}).some(v=>v.trim())||Boolean((pmTalkDraft||"").trim())}  // holds the 5-minute reload
 const askKey=c=>c&&c.kind!=="page"?c.kind+":"+c.id:"";  // an item keeps its own draft; the pages share one, which follows you
 const askUI={ctx:null,route:null,who:null,items:[],err:"",busy:false,timer:null,seq:0};
 const ASK_POLL=4e3,ASK_POLL_LATE=20e3;
 const askDlg=$("#askPanel");
+const ASK_PM={kind:"pm",id:"factory"};  // the factory PM's own talk: pmTalk* in the page script draws and runs it
 
 const askSet=(sel,html)=>{const el=$(sel);if(el._h!==html){el._h=html;el.innerHTML=html;return true}};  // a poll must not close an open select or Details
 const askUrl=(path,c)=>c?`${path}?kind=${c.kind}&id=${encodeURIComponent(c.id)}`:path;
@@ -12,19 +13,27 @@ const askKinds={session:"Session",release:"Release",job:"Job",item:"Item"};  // 
 const askUnsent=m=>m.item&&!m.msg;  // a held "Do it": waits on the owner, or was dropped
 const askGone=m=>!m.reply&&!m.state&&Date.now()-Date.parse(m.at)>=864e5;  // the relay forgot it: nothing more is coming
 const askWaiting=m=>askUnsent(m)?!m.decision:!m.reply&&!pmTalkFailed(m)&&!askGone(m);
-const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
+const askHolds=()=>askDlg.open&&(askDlg.contains(document.activeElement)||askUI.ctx?.kind==="pm"&&pmTalk.sending||askUI.items.some(m=>!askUnsent(m)&&askWaiting(m)&&!pmTalkLate(m)));  // the reload would close the panel mid-conversation
 // a page id is <product>/<view>: the view stays when a screen moves in the menu, so its conversation follows it
-const askPageLabel=id=>routeOfView(...id.split("/").slice(1))?.name||id;
+// a tab that is one page is named as the tab: the section in its address is not where you are scrolled to
+const askPageLabel=id=>{
+  const at=routeOfView(...id.split("/").slice(1));
+  if(!at)return id;
+  const onePage=ONE_PAGE[at.g+"/"+at.t]&&!(at.g+"/"+at.t==="agents/team"&&!TEAM_SECTIONS.includes(at.s));  // a role drawer is its own screen
+  return onePage?GROUPS[at.g].label+" > "+tabDef(at.g,at.t)[1]:at.name;
+};
 function askPageCtx(){
   const open=flowAskCtx();  // the Flow row drawer is what you look at
   if(open)return open;
+  if(teamRole()==="pm")return ASK_PM;
   if(route.id&&proj(route.id))return {kind:"project",id:route.id};
   if(openLever&&document.querySelector(`#main [data-form="${CSS.escape(openLever)}"]`))return {kind:"inbox",id:openLever};
-  return {kind:"page",id:[route.product||"all",route.group,route.tab,route.sec].filter(Boolean).join("/")};
+  const [g,t]=route.nav,view=ONE_PAGE[g+"/"+t]&&!teamRole()?[pillsOf(tabDef(g,t))[0][2]]:[route.group,route.tab,route.sec];  // one page, one conversation
+  return {kind:"page",id:[route.product||"all",...view].filter(Boolean).join("/")};
 }
 // above an open drawer the panel has to be modal (the drawer is), else it sits beside a usable page
 function askShow(){
-  const need=!!document.querySelector("dialog:modal:not(#askPanel)");
+  const need=askDlg.classList.contains("big")||!!document.querySelector("dialog:modal:not(#askPanel)");
   if(askDlg.open&&need===askDlg.matches(":modal"))return;
   if(askDlg.open)askDlg.close();
   need?askDlg.showModal():askDlg.show();
@@ -34,18 +43,34 @@ function askOpen(ctx){
   const fresh=!askDlg.open||ctx!==undefined||(row&&askKey(row)!==askKey(askUI.ctx));
   askShow();
   if(fresh)askContext(ctx===undefined?askPageCtx():ctx);
+  else if(askUI.ctx?.kind==="pm")$("#pm-askq")?.focus();
   $("#askIn").focus();
 }
 function askClose(){
-  clearTimeout(askUI.timer);askUI.seq++;askDlg.close();
+  clearTimeout(askUI.timer);askUI.seq++;askDlg.close();askPmLeave();
   // with nothing focused before it, the hidden textarea keeps focus until the next frame and would eat a quick Ctrl-K
   if(askDlg.contains(document.activeElement))document.activeElement.blur();
+}
+// the talk box stays out of the page once you leave it: a hidden confirm panel must not hold the reload
+function askPmLeave(){
+  pmTalkBig=false;clearTimeout(pmTalkTimer);
+  askDlg.classList.remove("pm","big");$("#askPm").innerHTML="";$("#askCtx")._h=null;
+}
+function askPm(){
+  askDlg.classList.add("pm");
+  askSet("#askCtx",`<span class="ask-chip"><span><b>Factory PM</b></span><button type="button" data-ask-rm aria-label="Remove context" title="Remove context">×</button></span>`);
+  pmTalkFocus=true;pmTalkErr=null;pmTalkRender();pmTalkLoad();
+  // the suggested actions read the sweep: what the agent did today and each product's lifecycle
+  pmFetch("api/pm").then(b=>{DATA.pm=DATA.pm?.decisions?{...b,decisions:DATA.pm.decisions}:b;pmTalkRender()}).catch(()=>{});
 }
 function askContext(ctx,carry){  // carry: the owner edited the chip, so the text in the box moves with them
   const text=$("#askIn").value;
   if(carry&&text){delete askDrafts[askKey(askUI.ctx)];askDrafts[askKey(ctx)]=text}
   Object.assign(askUI,{ctx,route:null,who:null,items:[],err:""});
-  $("#askIn").value=askDrafts[askKey(ctx)]||"";askDraw();askLoad();
+  $("#askIn").value=askDrafts[askKey(ctx)]||"";
+  if(ctx?.kind==="pm"){clearTimeout(askUI.timer);askUI.seq++;return askPm()}
+  if(askDlg.classList.contains("pm")){askPmLeave();askShow()}
+  askDraw();askLoad();
 }
 function askLoad(){
   clearTimeout(askUI.timer);
@@ -134,7 +159,8 @@ function askDraw(){
 askDlg.addEventListener("click",e=>{
   const t=e.target;let x;
   if(t.closest("[data-ask-close]"))return askClose();
-  if(t.closest("[data-ask-rm]"))return askContext(null,true);
+  if(t.closest("[data-ask-rm]"))return askContext(null,askUI.ctx?.kind!=="pm");
+  if(t.closest("#askPm a[href^='#']:not([data-pm-see-today])"))return void setTimeout(askClose);  // a link leaves for its page
   if(t.closest("[data-ask-page]"))return askContext(askPageCtx(),true);
   if(x=t.closest("[data-ask-q]")){askDrafts[askKey(askUI.ctx)]=$("#askIn").value=x.dataset.askQ;askLevel();return $("#askIn").focus()}
   if(t.closest("#askDo"))return askSend($("#askIn").value,null,"do");
@@ -145,13 +171,14 @@ askDlg.addEventListener("click",e=>{
 });
 askDlg.addEventListener("change",e=>{if(e.target.id==="askAgent"){askUI.who=e.target.value;askDraw()}});
 askDlg.addEventListener("input",e=>{if(e.target.id==="askIn"){askDrafts[askKey(askUI.ctx)]=e.target.value;askLevel()}});
-askDlg.addEventListener("submit",e=>{e.preventDefault();askSend($("#askIn").value)});
-askDlg.addEventListener("cancel",e=>{e.preventDefault();askClose()});
+askDlg.addEventListener("submit",e=>{e.preventDefault();if(e.target.matches("[data-pm-askf]"))return pmTalkSend(pmTalkDraft);askSend($("#askIn").value)});
+askDlg.addEventListener("cancel",e=>{e.preventDefault();pmTalkBig?pmTalkToggleBig(false):askClose()});
 const askCtrlK=e=>(e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k";
 askDlg.addEventListener("keydown",e=>{
   e.stopPropagation();  // the page's shortcuts (j/k, 1-4, Ctrl+Enter saves an inbox answer) must not act under the panel
-  if(askCtrlK(e)){e.preventDefault();$("#askIn").focus()}
-  else if(e.key==="Escape"){e.preventDefault();askClose()}
+  if(askCtrlK(e)){e.preventDefault();$(askUI.ctx?.kind==="pm"?"#pm-askq":"#askIn")?.focus()}
+  else if(e.key==="Escape"){e.preventDefault();pmTalkBig?pmTalkToggleBig(false):askClose()}
+  else if(e.key==="Enter"&&e.target.id==="pm-askq"&&!e.shiftKey&&!e.isComposing){e.preventDefault();pmTalkSend(pmTalkDraft)}
   else if(e.key==="Enter"&&e.target.id==="askIn"&&!e.shiftKey&&!e.isComposing){e.preventDefault();askSend($("#askIn").value)}
 });
 document.addEventListener("keydown",e=>{
