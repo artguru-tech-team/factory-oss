@@ -51,7 +51,7 @@ A guard protects against development checkouts writing live state: when running 
 | Path | What |
 |---|---|
 | `config.json` | configuration settings, JSON file in the state dir |
-| `doctor.json` | the last run of the `factory doctor` checks, for Settings > Products & sources: `{at, checks: [{check, ok, state, detail, fix}]}`. `state` is `ok`, `off` (nothing set up) or `fail`. Written by `POST /api/doctor`, never by a page load |
+| `doctor.json` | the last run of the `factory doctor` checks, for Settings > Products & sources: `{at, checks: [{check, ok, state, detail, fix}]}`. `state` is `ok`, `off` (nothing set up) or `fail`. Written by `POST /api/doctor`: the Refresh button, or the first visit to an instance with no saved run |
 | `config-history.json` | bounded history (last 200) of `config.set_value` and `config undo` writes: `[{key, old, oldSet, new, newSet, at, by}]` |
 | `secrets/<name>` | one secret value per file, mode 600 in a 0700 dir, set from stdin with `factory secret set <name>` (printed by name only, never by value) |
 | `sweep.json` | the error sweep config (Sentry/SigNoz/PlanetScale base urls, project/service/database→repo maps, slow query thresholds, min_events, max_per_repo, include_performance, run history) |

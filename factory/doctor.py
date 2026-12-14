@@ -40,8 +40,10 @@ def row(name, ok, detail):
 
 def data():
     """The last run: {at, checks, running}. `at` is None until the first run."""
-    last = store.read(REL, None) or {"at": None, "checks": []}
-    return {**last, "running": _busy.locked()}
+    last = store.read(REL, None)
+    if not isinstance(last, dict) or not isinstance(last.get("checks"), list):  # none yet, or a broken file: as if never run
+        last = {"at": None, "checks": []}
+    return {"at": last.get("at"), "checks": [c for c in last["checks"] if isinstance(c, dict)], "running": _busy.locked()}
 
 
 def run():
@@ -51,7 +53,7 @@ def run():
     try:
         try:
             rows = [row(*c) for c in checks()]
-        except Exception as e:  # a check that raises more than a FactoryError ends the list: one 'doctor' row says why, and the next Refresh runs them all again
+        except Exception as e:  # each check in sources catches its own errors; this guards the rest (digest, support): one 'doctor' row says why
             rows = [row("doctor", False, f"{type(e).__name__}: {e}")]
         store.write(REL, {"at": store.now_iso(), "checks": rows})
     finally:

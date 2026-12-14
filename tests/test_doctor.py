@@ -48,6 +48,21 @@ class CacheTest(Base):
         self.assertEqual([(c["check"], c["state"], c["detail"]) for c in got["checks"]],
                          [("doctor", "fail", "RuntimeError: disk")])
 
+    def test_one_check_that_raises_fails_alone(self):
+        from factory import sources
+        with mock.patch.object(store, "key", side_effect=OSError("disk")):
+            got = dict((n, (ok, d)) for n, ok, d in sources.doctor_checks())
+        self.assertEqual(got["state"], (False, "OSError: disk"))
+        self.assertIn("relay", got)
+        self.assertIn("products", got)
+
+    def test_a_broken_saved_run_reads_as_never_run(self):
+        for bad in ([1, 2], {"at": "x"}, {"at": "x", "checks": "no"}, "text"):
+            store.write(doctor.REL, bad)
+            self.assertEqual(doctor.data(), {"at": None, "checks": [], "running": False}, bad)
+        store.write(doctor.REL, {"at": "2026-12-14T00:00:00Z", "checks": [{"check": "gh"}, 3], "extra": 1})
+        self.assertEqual(doctor.data(), {"at": "2026-12-14T00:00:00Z", "checks": [{"check": "gh"}], "running": False})
+
     def test_a_run_under_way_is_not_started_twice(self):
         started, release, results = threading.Event(), threading.Event(), []
 
