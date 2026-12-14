@@ -720,5 +720,139 @@ class ThreadLinkTest(unittest.TestCase):
         self.assertEqual({r["thread"]: r["project"] for r in rows}["orch"], "ds")
 
 
+class BatchedQueriesTest(unittest.TestCase):
+    """Verify batched/indexed T3 queries match the exact results on a fixture DB."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.db = os.path.join(self.tmp.name, "statev2.sqlite")
+        fixture(self.db)
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name, "FACTORY_T3_DB": self.db})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_last_failures_and_last_failure(self):
+        with sqlite3.connect(self.db) as raw:
+            item = "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)"
+            raw.execute(item, ("t1", "r1", 10, "error", "failed", json.dumps({"failure": {"code": "old"}})))
+            raw.execute(item, ("t1", "r1", 30, "error", "failed", json.dumps({"failure": {"code": "new"}})))
+            raw.execute(item, ("t1", "r1", 40, "error", "completed", json.dumps({"failure": {"code": "ignored"}})))
+            raw.execute(item, ("t1", "r2", 5, "error", "failed", "{bad json"))
+            raw.execute(item, ("t2", "r3", 20, "error", "failed", json.dumps({"failure": {"class": "usage_limit"}})))
+
+        con = t3.connect(self.db)
+        self.addCleanup(con.close)
+        got = t3.last_failures(con, [("t1", "r1"), ("t1", "r2"), ("t2", "r3"), ("missing", "r0"), ("t1", None)])
+        self.assertEqual(got, {
+            ("t1", "r1"): {"code": "new"},
+            ("t1", "r2"): None,
+            ("t2", "r3"): {"class": "usage_limit"},
+        })
+        self.assertEqual(t3.last_failure(con, "t1", "r1"), {"code": "new"})
+        self.assertEqual(t3.last_failure(con, "t1"), {"code": "new"})
+        self.assertIsNone(t3.last_failure(con, "missing", "r0"))
+
+    def test_agents_proj_out_and_batched_failures_identical(self):
+        with sqlite3.connect(self.db) as raw:
+            rid_f = "run-thread:delegated-task:f-2026-10-27T11:00:00Z"
+            rid_r = "run-thread:delegated-task:r-2026-10-27T13:00:00Z"
+            item = "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)"
+            raw.execute(item, ("thread:delegated-task:f", rid_f, 10, "error", "failed",
+                             json.dumps({"failure": {"class": "usage_limit", "code": "RESOURCE_EXHAUSTED", "message": "quota"}})))
+            raw.execute(item, ("thread:delegated-task:r", rid_r, 20, "error", "failed",
+                             json.dumps({"failure": {"class": "provider_error", "code": "UNAVAILABLE", "message": "No capacity"}})))
+
+        con = t3.connect(self.db)
+        self.addCleanup(con.close)
+        base_rows, base_sessions = t3.agents(PRODUCTS, PROJECTS, NOW, con)
+        proj_out = {}
+        opt_rows, opt_sessions = t3.agents(PRODUCTS, PROJECTS, NOW, con, proj_out=proj_out, include_gone_proj=True)
+        self.assertEqual(opt_rows, base_rows)
+        self.assertEqual(opt_sessions, base_sessions)
+        self.assertIn("arch", proj_out["threads"])
+        self.assertNotIn("arch", {r["thread"] for r in opt_rows})
+
+    def test_thread_attribution_map_with_proj_and_account_windows(self):
+        with sqlite3.connect(self.db) as raw:
+            raw.execute("alter table orchestration_v2_projection_provider_threads add column provider_instance_id text")
+            # orch has no provider_instance_id -> falls back to run accountWindows; asks has direct account -> skips windows
+            raw.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?,?)",
+                        ("asks", "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": "sess-asks"}}), "acct-direct"))
+        con = t3.connect(self.db)
+        self.addCleanup(con.close)
+        base_map, base_hcs = t3.thread_attribution_map(con, PRODUCTS, PROJECTS)
+        proj_out = {}
+        t3.agents(PRODUCTS, PROJECTS, NOW, con, proj_out=proj_out, include_gone_proj=True)
+        opt_map, opt_hcs = t3.thread_attribution_map(con, PRODUCTS, PROJECTS, proj=proj_out)
+        self.assertEqual(opt_map, base_map)
+        self.assertEqual(opt_hcs, base_hcs)
+        self.assertIn("accountWindows", opt_map["sess-1"])
+        self.assertEqual(opt_map["sess-asks"]["account"], "acct-direct")
+        self.assertNotIn("accountWindows", opt_map["sess-asks"])
+
+    def test_control_meta_matches_expected_with_ties_and_brief(self):
+        with sqlite3.connect(self.db) as raw:
+            raw.executemany("insert into orchestration_v2_projection_messages values (?,?,?,?)", [
+                ("orch", "user", "2026-10-27T13:00:00Z", json.dumps({"text": "First user brief"})),
+                ("orch", "user", "2026-10-27T13:05:00Z", json.dumps({"text": "Second user msg"})),
+                ("orch", "assistant", "2026-10-27T13:10:00Z", json.dumps({"text": "Older reply"})),
+                # Tie on created_at: higher rowid wins as newest assistant message
+                ("orch", "assistant", "2026-10-27T13:10:00Z", json.dumps({"text": "Newest reply"})),
+                ("asks", "user", "2026-10-27T13:00:00Z", json.dumps({"text": "   "})),
+            ])
+        con = t3.connect(self.db)
+        self.addCleanup(con.close)
+        self.assertEqual(
+            t3.control_meta(con, ["orch", "asks", "missing"], brief=False),
+            {
+                "orch": {"lastOutput": "Newest reply", "lastOutputAt": "2026-10-27T13:10:00Z"},
+                "asks": {"lastOutput": None, "lastOutputAt": None},
+                "missing": {"lastOutput": None, "lastOutputAt": None},
+            },
+        )
+        self.assertEqual(
+            t3.control_meta(con, ["orch", "asks", "missing"], brief=True),
+            {
+                "orch": {"lastOutput": "Newest reply", "lastOutputAt": "2026-10-27T13:10:00Z", "brief": "First user brief"},
+                "asks": {"lastOutput": None, "lastOutputAt": None, "brief": None},
+                "missing": {"lastOutput": None, "lastOutputAt": None, "brief": None},
+            },
+        )
+
+    def test_thread_handles_closed_threads_and_load_threads(self):
+        con = t3.connect(self.db)
+        self.addCleanup(con.close)
+        roots, live = t3.load_threads(con, include_gone=False)
+        _, all_threads = t3.load_threads(con, include_gone=True)
+        self.assertNotIn("arch", live)
+        self.assertIn("arch", all_threads)
+        self.assertEqual(t3.thread_handles(con), t3.handles_for(live))
+        self.assertEqual(t3.closed_threads([]), [])
+        self.assertEqual(t3.closed_threads(["orch", "arch", "nope"]), ["arch", "nope"])
+
+    def test_success_rates_ignores_non_counted_statuses_and_bad_json(self):
+        with sqlite3.connect(self.db) as raw:
+            raw.execute("delete from orchestration_v2_projection_runs")
+            raw.executemany("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)", [
+                ("t1", "r1", "completed", "2026-10-26T10:00:00Z", "2026-10-26T11:00:00Z", "{bad", "claudeAgent"),
+                ("t2", "r2", "cancelled", "2026-10-26T10:00:00Z", "2026-10-26T11:00:00Z", "{bad", "claudeAgent"),
+                ("t3", "r3", "idle", "2026-10-26T10:00:00Z", "2026-10-26T11:00:00Z", "{bad", "claudeAgent"),
+            ])
+        con = t3.connect(self.db)
+        self.addCleanup(con.close)
+        self.assertEqual(t3.success_rates(con, NOW), [{"provider": "Claude", "model": "", "runs": 1, "ok": 100}])
+
+    def test_autopilot_agent_rows_reuses_proj_out(self):
+        with mock.patch.object(t3, "load_threads", wraps=t3.load_threads) as spy_lt:
+            rows = autopilot.agent_rows(PRODUCTS, PROJECTS, NOW)
+        # Called once inside load_projections (via t3.agents), NOT a second time by agent_rows
+        self.assertEqual(spy_lt.call_count, 1)
+        self.assertIn("old", rows)
+        self.assertIn("orch", rows)
+        self.assertEqual(rows["old"]["state"], "done")
+        self.assertEqual(rows["orch"]["workers_running"], 3)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -4616,16 +4616,41 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
     spend = _view_spend(now, events, session_to_thread)  # events: build's, so the page loads them once
     accounts, acct_by_id, hint = _control_accounts(now, spend)
 
-    try:  # one T3 read: the rows (instance and start time included), then the last message of each thread
+    ap_thread_map = {e.get("thread"): pid for pid, e in ap_projects.items() if e.get("thread")}
+    inbox_threads = autopilot.open_inbox_threads()
+
+    try:  # one T3 read: the rows (instance and start time included), then the last message of kept threads
         with closing(t3.connect()) as con:
             rows = autopilot.agent_rows(products, projects, now, con=con)
+            prepared = []
+            for tid, r in rows.items():
+                raw_state = r.get("state") or "unknown"
+                if raw_state == "failed" and r.get("reason") == "quota":
+                    eff_state = "quota"
+                elif raw_state == "done" and tid in inbox_threads:
+                    eff_state = "waiting"
+                else:
+                    eff_state = raw_state
+
+                mark = thread_record(st, tid)
+                if mark and mark.get("act") == STOPPED and raw_state != "running":
+                    ran, stopped_at = _ts(r.get("startedAt")), _ts(mark.get("at"))
+                    if not (ran and stopped_at and ran > stopped_at):  # a run started since: somebody resumed it
+                        eff_state = "stopped"
+
+                # Drop old fallback done/failed/stalled rows older than DONE_WINDOW unless on autopilot
+                since_dt = _ts(r.get("since"))
+                if eff_state in ("done", "failed", "stalled", "stopped", "unknown") and since_dt and now - since_dt > t3.DONE_WINDOW:
+                    if tid not in ap_thread_map:
+                        continue
+                prepared.append((tid, r, eff_state, mark))
             try:
-                t3_meta = t3.control_meta(con, list(rows))
+                t3_meta = t3.control_meta(con, [tid for tid, _, _, _ in prepared])
             except Exception:
                 t3_meta = {}
         t3_error = None
     except Exception as e:
-        rows, t3_meta = {}, {}
+        rows, prepared, t3_meta = {}, [], {}
         t3_error = str(e).splitlines()[0] if str(e) else type(e).__name__
 
     head = {"builtAt": store.iso(now), "busyTarget": pol["busy"], "dailyCap": pol["cap"], "usedToday": used_today,
@@ -4639,32 +4664,11 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
             "agents": [], "queue": [], "accounts": accounts,
         }
 
-    inbox_threads = autopilot.open_inbox_threads()
-    ap_thread_map = {e.get("thread"): pid for pid, e in ap_projects.items() if e.get("thread")}
     snap = _fill_snapshot(now, st, rows)
 
     agents = []
-    for tid, r in rows.items():
+    for tid, r, eff_state, mark in prepared:
         workers_running = r.get("workers_running", 0) or 0
-        raw_state = r.get("state") or "unknown"
-        if raw_state == "failed" and r.get("reason") == "quota":
-            eff_state = "quota"
-        elif raw_state == "done" and tid in inbox_threads:
-            eff_state = "waiting"
-        else:
-            eff_state = raw_state
-
-        mark = thread_record(st, tid)
-        if mark and mark.get("act") == STOPPED and raw_state != "running":
-            ran, stopped_at = _ts(r.get("startedAt")), _ts(mark.get("at"))
-            if not (ran and stopped_at and ran > stopped_at):  # a run started since: somebody resumed it
-                eff_state = "stopped"
-
-        # Drop old fallback done/failed/stalled rows older than DONE_WINDOW unless on autopilot
-        since_dt = _ts(r.get("since"))
-        if eff_state in ("done", "failed", "stalled", "stopped", "unknown") and since_dt and now - since_dt > t3.DONE_WINDOW:
-            if tid not in ap_thread_map:
-                continue
 
         pid = r.get("project") or ap_thread_map.get(tid)
         if not pid and (cand := _title_project(r.get("task"))) in projects_by_id:

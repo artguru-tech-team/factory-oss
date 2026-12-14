@@ -145,8 +145,9 @@ def log_rows(box, projects, ids):
 def agents_data(products, projects, now, warnings, cost_ctx=None):
     try:
         with closing(t3.connect()) as con:
-            rows, sessions = t3.agents(products, projects, now, con)
-            thread_map, hcs = t3.thread_attribution_map(con, products, projects)
+            proj_out = {}
+            rows, sessions = t3.agents(products, projects, now, con, proj_out=proj_out, include_gone_proj=True)
+            thread_map, hcs = t3.thread_attribution_map(con, products, projects, proj=proj_out or None)
             rates = t3.success_rates(con, now)
         agents_down = None
     except (sqlite3.Error, t3.T3SchemaError, OSError, store.FactoryError) as e:
