@@ -134,29 +134,14 @@ def agent_rows(products, projects, now=None, con=None):
         # fallback children it dropped (no product) whose active run spoke within t3.SILENT. A hung
         # delegate never blocks its session forever.
         live = [tid for tid, r in rows.items() if r.get("state") == "running"]
-        if "threads" in proj_out:
-            roots, threads = proj_out["roots"], proj_out["threads"]
-            last = {tid: runs[-1]["status"] for tid, runs in proj_out["runs_by_tid"].items()}
-            instance = {tid: runs[-1]["instance"] for tid, runs in proj_out["runs_by_tid"].items()}
-            started = {tid: runs[-1]["requested_raw"] for tid, runs in proj_out["runs_by_tid"].items()}
-            for tid, sub in proj_out["subagents"].items():
-                if tid not in last:
-                    last[tid], instance[tid], started[tid] = sub["status"], sub["instance"], sub["requested_raw"]
-            waiting = proj_out["waiting"]
-        else:
-            roots, threads = t3.load_threads(con)
-            last, instance, started = {}, {}, {}
-            for tid, st, inst, req in con.execute(
-                    "select thread_id, status, provider_instance_id, requested_at "
-                    "from orchestration_v2_projection_runs order by requested_at"):
-                last[tid], instance[tid], started[tid] = st, inst, req
-            for tid, st, inst, req in con.execute(
-                    "select child_thread_id, status, provider_instance_id, started_at "
-                    "from orchestration_v2_projection_subagents order by started_at"):
-                if tid and tid not in last:
-                    last[tid], instance[tid], started[tid] = st, inst, req
-            waiting = {tid for tid, st in con.execute(
-                "select thread_id, status from orchestration_v2_projection_runtime_requests") if st not in t3.CLOSED_REQUESTS}
+        roots, threads = proj_out["roots"], proj_out["threads"]
+        last = {tid: runs[-1]["status"] for tid, runs in proj_out["runs_by_tid"].items()}
+        instance = {tid: runs[-1]["instance"] for tid, runs in proj_out["runs_by_tid"].items()}
+        started = {tid: runs[-1]["requested_raw"] for tid, runs in proj_out["runs_by_tid"].items()}
+        for tid, sub in proj_out["subagents"].items():
+            if tid not in last:
+                last[tid], instance[tid], started[tid] = sub["status"], sub["instance"], sub["requested_raw"]
+        waiting = proj_out["waiting"]
         now = now or datetime.now(timezone.utc)
         hcs = t3.handles_for(threads)
         links, own = store.thread_links(), store.autopilot_links()

@@ -1642,9 +1642,11 @@ class AgentRowsTest(unittest.TestCase):
     def test_agent_rows_closes_connection(self):
         con = mock.Mock()
         con.execute.return_value = []
-        with mock.patch.object(t3, "connect", return_value=con), \
-             mock.patch.object(t3, "agents", return_value=([], {})), \
-             mock.patch.object(t3, "load_threads", return_value=({}, {})):
+
+        def agents(*a, proj_out=None, **kw):
+            proj_out.update({"roots": {}, "threads": {}, "runs_by_tid": {}, "subagents": {}, "waiting": set()})
+            return [], {}
+        with mock.patch.object(t3, "connect", return_value=con), mock.patch.object(t3, "agents", side_effect=agents):
             autopilot.agent_rows({}, {}, NOW)
         con.close.assert_called_once()
 

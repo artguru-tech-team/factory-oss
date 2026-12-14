@@ -4640,9 +4640,9 @@ def control_view(now=None, prs=None, events=None, session_to_thread=None):
 
                 # Drop old fallback done/failed/stalled rows older than DONE_WINDOW unless on autopilot
                 since_dt = _ts(r.get("since"))
-                if eff_state in ("done", "failed", "stalled", "stopped", "unknown") and since_dt and now - since_dt > t3.DONE_WINDOW:
-                    if tid not in ap_thread_map:
-                        continue
+                if (eff_state in ("done", "failed", "stalled", "stopped", "unknown") and since_dt
+                        and now - since_dt > t3.DONE_WINDOW and tid not in ap_thread_map):
+                    continue
                 prepared.append((tid, r, eff_state, mark))
             try:
                 t3_meta = t3.control_meta(con, [tid for tid, _, _, _ in prepared])

@@ -597,8 +597,7 @@ def agents(products, projects, now=None, con=None, proj=None, proj_out=None, inc
     if isinstance(proj_out, dict):
         proj_out.update(proj)
     roots = proj["roots"]
-    threads = {tid: t for tid, t in proj["threads"].items() if not t["gone"]} if any(
-        t["gone"] for t in proj["threads"].values()) else proj["threads"]
+    threads = {tid: t for tid, t in proj["threads"].items() if not t["gone"]}
     last_run = {tid: runs[-1] for tid, runs in proj["runs_by_tid"].items()}
     session_model = proj["session_model"]
     driver_of = {**proj["pt_driver"], **proj["ps_driver"]}
@@ -652,8 +651,7 @@ def agents(products, projects, now=None, con=None, proj=None, proj_out=None, inc
     if failed_items:
         failures = last_failures(con, [(tid, run.get("run_id")) for _, tid, run in failed_items])
         for row, tid, run in failed_items:
-            run_id = run.get("run_id")
-            failure = failures.get((tid, run_id)) if run_id is not None else None
+            failure = failures.get((tid, run.get("run_id")))
             reason_key, reset_at = failure_reason(failure)
             if failure is None and run["status"] == "interrupted":  # stopped by hand, no error recorded
                 reason_key = "stopped"
