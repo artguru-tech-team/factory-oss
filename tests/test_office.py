@@ -15,7 +15,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
 
-from factory import build, cli, config, office, serve, sources, store, t3
+from factory import access_jwt, build, cli, config, office, serve, sources, store, t3
 
 
 def make_t3_fixture(db_path):
@@ -377,6 +377,21 @@ class OfficeServerAndCspTest(unittest.TestCase):
         # Oldest first of the last 2
         self.assertEqual(msgs_limit[0]["text"], "Second user message")
         self.assertEqual(len(msgs_limit[1]["text"]), 4000)
+
+    def test_a_session_chat_is_the_owners_alone(self):
+        config.set_value("team.people", json.dumps({
+            "olive": {"email": "olive@example.com", "role": "owner"},
+            "pat": {"email": "pat@example.com", "projects": {"widgets": "pm"}}}), as_json=True)
+        path = "/api/threads/orch-1/messages"
+        with mock.patch.object(access_jwt, "allowed", return_value=True), \
+                mock.patch.object(access_jwt, "is_person", return_value=True):
+            for email, want in (("olive@example.com", 200), ("pat@example.com", 403), ("sam@example.com", 403)):
+                with mock.patch.object(access_jwt, "person_email", return_value=email):
+                    status, body, _ = self.req(path, {"Cf-Ray": "x"})
+                    self.assertEqual(status, want, email)
+                    if want == 403:
+                        self.assertEqual(json.loads(body)["refused"], "role")
+                        self.assertNotIn(b"First user message", body)
 
 
 class MachineCliAndRegistryTest(unittest.TestCase):
