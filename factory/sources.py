@@ -371,6 +371,8 @@ def doctor_checks():
             checks.append((name, True, fn() or "ok"))
         except FactoryError as e:
             checks.append((name, False, str(e)))
+        except Exception as e:  # an unexpected error fails this check only, so the others still report
+            checks.append((name, False, f"{type(e).__name__}: {e}"))
 
     def key_mode():
         store.key()

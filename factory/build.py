@@ -772,9 +772,7 @@ def collect(now=None):
     now = now or datetime.now(timezone.utc)
     today = now.date()
     warnings = []
-    products = store.products()
-    if not products:
-        raise FactoryError("no products yet: factory product set <key> --name ... --workspace ... --repo ...")
+    products = store.products()  # none on a new instance: the page opens on Settings > Products & sources
     raw = [p for p in store.projects() if p["product"] in products]
     asked = sources.phase_prs_keys(raw)
     rows = sources.prs_for(asked, warnings)

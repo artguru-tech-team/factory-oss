@@ -341,7 +341,7 @@ def data(now=None, only=None):
 def _action(row, now, warnings):
     """The button the drawer offers for the row's next action, from stored data; the POST behind it checks again.
     {kind: validate, proto, v, name, url} -> POST /api/protos; {kind: unstick} -> POST /api/pm; {kind: nudged, at, undo?} or
-    {kind: asked, item}: an unstick is already out; {kind: snoozed, item}: its question waits under Snoozed;
+    {kind: asked, item}: an unstick is already out; {kind: snoozed, item}: its question waits under Snoozed; {kind: sent, item}: its question is with someone else;
     None: nothing to press. undo: an unstick note is there to remove, whatever else the row offers."""
     pid = row["project"]
     st = pm._guarded(warnings, "pm.json", pm.state, {"nudged": {}, "sent": {}})
@@ -373,8 +373,11 @@ def _action(row, now, warnings):
     if item and asked_in in (None, stage):
         if item in store.read("answers.json", {}):
             return {"kind": "asked", "item": item}
-        asleep = any(x["id"] == item and store.snoozed(x, now) for x in store.inbox()["items"])
-        return {"kind": "snoozed", "item": item} if asleep else None  # unanswered: the drawer links to it
+        it = next((x for x in store.inbox()["items"] if x["id"] == item), {})
+        if store.snoozed(it, now):
+            return {"kind": "snoozed", "item": item}
+        # sent on: the question has no link in the drawer (_open_asks), so say who has it
+        return {"kind": "sent", "item": item} if team.active_delegation(it) else None  # else it waits on you: the drawer links to it
     if sent := pm._agent(st, "unstick", row["id"], now)["sent"]:  # the PM's own send records only `sent`, not `nudged`
         return {"kind": "nudged", "at": sent["at"]}
     return {"kind": "unstick"}

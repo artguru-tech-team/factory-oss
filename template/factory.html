@@ -352,7 +352,6 @@ a.prod-mini:hover{box-shadow:inset 0 0 0 1px var(--smoke);color:inherit}
   .tbl.stack td{border:0;padding:0}
   .tbl.stack td.full{grid-column:1/-1}
 }
-.tok-bar{display:flex;height:6px;border-radius:3px;overflow:hidden;margin:10px 0 8px;background:var(--graphite)} .tok-bar span{height:100%}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--fog)} .legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
 
 /* autopilot wakeups: chips, held, history, event picker */
@@ -1166,7 +1165,7 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .pm-prio td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:middle}.pm-prio tr:last-child td{border-bottom:0}
 .pm-prio tr.gone td{opacity:.5}.pm-prio .mono{font:12px var(--mono)}.pm-prio .e{color:var(--fog)}
 .pm-mv{font:11px var(--mono)}.pm-mv.up{color:var(--green)}.pm-mv.dn{color:var(--red)}
-.pm-agent-asked{color:var(--fog);font-size:12px}.pm-agent{flex:1 1 100%}.pm-agent-row .pm-agent{position:sticky;left:0;box-sizing:border-box;width:min(calc(100vw - 64px),100%)}.pm-agent pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit;font-size:12px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--wash2);color:var(--mist)}
+.pm-agent-asked{color:var(--fog);font-size:12px}.pm-agent{flex:1 1 100%}.pm-agent pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto;font:inherit;font-size:12px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--wash2);color:var(--mist)}
 .pm-row a{color:var(--mist)}.pm-why{color:var(--fog);font-size:12px;margin-bottom:8px}
 .pm-chips{margin-top:6px;display:flex;flex-wrap:wrap;gap:4px 12px}.pm-chk{display:inline-flex;flex-wrap:wrap;gap:0 4px;align-items:baseline;font-size:12px;min-width:0;overflow-wrap:anywhere}
 .pm-chk .e{color:var(--fog)}.pm-y{color:var(--green)}.pm-n{color:var(--red)}.pm-w{color:var(--orange)}
@@ -1849,20 +1848,6 @@ body.open aside.dq-panel#panel{transform:none}
 .rc .rc-rule-item { font-size: 12px; color: var(--mist); margin-bottom: 6px; line-height: 1.45; padding-left: 10px; position: relative; }
 .rc .rc-rule-item::before { content: "•"; position: absolute; left: 0; color: var(--ash); }
 
-/* Warning cards */
-.rc .rc-warning-flag-card {
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  border-radius: 6px;
-  padding: 12px 14px;
-  margin-bottom: 14px;
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-.rc .rc-warning-flag-icon { color: #f2994a; font-size: 16px; line-height: 1.2; }
-.rc .rc-warning-flag-text { font-size: 12px; color: #fde68a; line-height: 1.45; }
-
 /* Loading Card */
 .rc .rc-skeleton-shimmer {
   background: var(--carbon);
@@ -2055,8 +2040,6 @@ body.open aside.dq-panel#panel{transform:none}
 .og-dot:hover{transform:scale(1.6);z-index:2}
 .og-now{position:absolute;top:0;bottom:0;width:1px;background:var(--lime);opacity:.6}
 .og-tlbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.og-tip{position:fixed;z-index:40;background:#1d1e22;border:1px solid var(--smoke);border-radius:8px;padding:7px 9px;font-size:12px;max-width:320px;pointer-events:none;display:none;color:var(--bone)}
-.og-tip b{color:var(--paper)}.og-tip .t{font:11px var(--mono);color:var(--fog);display:block}
 @media (max-width:900px){.og-cols{grid-template-columns:1fr 1fr}.og-cols:before,.og-col:before{display:none}}
 @media (max-width:600px){.og-cols{grid-template-columns:1fr}.og-tlh,.og-lane{grid-template-columns:96px 1fr}.og-lane .ln span.full{display:none}}
 /* --- End Org chart View --- */
@@ -2399,7 +2382,6 @@ dialog.sd-dlg{width:min(560px,calc(100vw - 32px));overflow:auto}
 .lvl-chg-note{width:100%;min-height:52px;resize:vertical;padding:7px 9px;border-radius:6px;border:1px solid var(--graphite);background:var(--void);color:var(--paper);font-size:12.5px}
 .lvl-chg-note:focus{outline:none;border-color:var(--mist)}
 .lvl-empty-box{padding:28px 18px;text-align:center;display:grid;gap:6px;justify-items:center}
-.lvl-empty-ico{width:34px;height:34px;border-radius:9999px;background:var(--wash);display:grid;place-items:center;color:var(--fog)}
 .lvl-empty-box h3{font-size:13.5px;color:var(--paper)}
 .lvl-empty-box p{margin:0;max-width:42ch;font-size:12.5px;color:var(--fog);line-height:1.45}
 .lvl-act-row.is-sub{padding-left:32px;border-left:2px solid var(--smoke)}
@@ -2605,7 +2587,6 @@ dialog.sd-dlg{width:min(560px,calc(100vw - 32px));overflow:auto}
 .badge.ctrl-fix{color:#8fdca2;background:rgba(39,166,68,.12);border:1px solid rgba(39,166,68,.3)}
 .badge.ctrl-stalled{color:var(--orange);background:rgba(242,153,74,.14);border:1px solid rgba(242,153,74,.35)}
 .badge.ctrl-paused{color:var(--orange);background:rgba(242,153,74,.1);border:1px solid rgba(242,153,74,.28)}
-.badge.ctrl-quota{color:#f3a3a3;background:rgba(235,87,87,.14);border:1px solid rgba(235,87,87,.35)}
 .badge.ctrl-pr{font-family:var(--mono);color:var(--mist);background:var(--wash2);border:1px solid var(--graphite)}
 .badge.ctrl-pr.fail{color:#f3a3a3;border-color:rgba(235,87,87,.35)}
 .badge.ctrl-pr.ok{color:#8fdca2;border-color:rgba(39,166,68,.3)}
@@ -2766,6 +2747,10 @@ dialog.ask-p.big{width:min(900px,100vw)}
 .role-row{display:flex;gap:10px;align-items:center;padding:10px 14px;border-top:.5px solid var(--graphite)} .role-row:first-child{border-top:0}
 .role-row .main{flex:1;min-width:0} .role-row b{color:var(--paper);font-weight:510} .role-row .fog{font-size:12px} .role-row .dot{flex:none}
 .role-row .main{flex:0 0 200px} .role-row .og-track{flex:1}
+.chk-row{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border-top:.5px solid var(--graphite)} .chk-row:first-child{border-top:0}
+.chk-row .dot{margin-top:6px} .chk-row .main{flex:1;min-width:0} .chk-row b{color:var(--paper);font-weight:510} .chk-row .fog{font-size:12px;overflow-wrap:anywhere}
+.chk-fix{font-size:12px;color:var(--mist);margin-top:2px;overflow-wrap:anywhere}
+.chk-head{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:0 0 10px}
 @media(max-width:700px){.role-row .main{flex:1} .role-row .og-track{display:none}}
 .role-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px} .role-about{margin-top:20px} .role-about summary{cursor:pointer;color:var(--paper)}
 @media(max-width:480px){#askBtn kbd{display:none}}
@@ -3584,7 +3569,6 @@ function dlActor(by){
   if(dlIsOwnerBy(by))return dlOwner()&&(by==="owner"||!tmOn()||by===TM.data.me.id)?"You":"The owner";
   return tmOn()&&by===TM.data.me.id?"You":dlName({type:"person",id:by});
 }
-const dlOpts=l=>l.options.map(o=>o[0]);
 let dlOpen=null,dlHb=null,dlBusy=false;
 /* a lever's four fields follow the server (a send, a nudge, a return): true when something changed */
 function dlApply(l,state){
@@ -5898,7 +5882,6 @@ function doProtoAction(id,action){
 /* --- Autopilot (Automation) View --- */
 const AP_DOT={running:"d-running",waiting:"d-waiting",stalled:"d-stalled",done:"d-done",failed:"d-failed",quota:"d-quota",unknown:"d-unknown",gone:"d-done"};
 const AP_STATE_LABEL={running:"Working",waiting:"Waiting on you",stalled:"Working",done:"Idle",failed:"Failed: check the session",quota:"Quota blocked",unknown:"Unknown",gone:"Thread gone"};
-const AP_NUDGE={warm:["Same session (warm)",""],gate:["Same session, asks you at the gate: touches production","color:var(--orange)"],off:["Off","color:var(--ash)"],gone:["Thread gone","color:var(--ash)"],skip:["Stopped: done criteria met","color:var(--ash)"],waiting_goal:["Waiting for goal","color:var(--ash)"]};
 const AP_EVERY=[1,3,6,12,24];
 const AP_EVENTS={ci:["CI finished","Green or red on the linked PR. Names the failing checks."],merged:["PR merged","The linked PR merged. Continue with the next step."],review:["Changes requested","A review asked for changes. Names the comment count."]};
 const AP_PV={timer:"Timer",ci:"CI finished",merged:"PR merged",review:"Changes"};
@@ -8597,10 +8580,6 @@ function loadCommsFromServer(onDone){
     });
 }
 
-function getRcTunisNow(){
-  return (typeof window !== "undefined" && window.__NOW__) ? new Date(window.__NOW__) : new Date();
-}
-
 function formatRcTunisWindow(isoStr){
   if(!isoStr) return { label: "", dayMonth: "", date: new Date(), isoDate: "" };
   const d = new Date(isoStr);
@@ -11222,7 +11201,6 @@ let grSeq=0,grLoaded=false,grLoading=false,grError=null,grTab="today",grOpen={},
 const grBusy=new Set();
 let grUndo=null; // the last verdict, so a mis-click can be taken back
 
-const GR_TABS=[["today","Today"],["exps","Experiments"],["steer","Steer"],["runs","Runs"],["src","Sources"]];
 const grPost=body=>pmPostTo("api/growth",body);
 const grD=()=>DATA.growth||null;
 const grBad=d=>{const l=d.runs[d.runs.length-1];return l&&l.errors||[]};
@@ -11619,7 +11597,7 @@ function navView(r){
     case "agents/skills":return "skills";
     case "agents/autopilot":case "agents/supervisor":return "automation";
     case "agents/pm":return "pm";
-    case "agents/growth":return "growth";
+    case "agents/growth":return r.sec==="src"?"setup":"growth";
     case "agents/support":return "support-outputs";
     case "usage/tokens":case "usage/spend":case "usage/cost":return "tokens";
     case "usage/quota":return "quota";
@@ -11634,12 +11612,13 @@ function navView(r){
 /* nav = where the screen sits in the menu (what the URL says); group/tab/sec = the view that renders there */
 function parse(){
   const h=location.hash.replace(/^#\/?/,"").split("/").filter(x=>x!=="");
-  const home=p=>({redirect:hrefOf(p,"inbox","waiting")});
+  // a new instance, with no product yet, opens on its setup checklist
+  const home=p=>({redirect:Object.keys(DATA.products).length?hrefOf(p,"inbox","waiting"):hrefOf("all","agents","growth","src")});
   const at=(product,view,id)=>{
     const a=ROUTES[view],[group,tab,sec=null]=view.split("/"),page=ONE_PAGE[a.g+"/"+a.t];
     const r={product,nav:[a.g,a.t,a.s],group,tab,sec,id,marked:Boolean(a.mark)&&!page};  // a one-page tab draws its marked sections itself
     r.view=r.marked?"":navView(r);
-    r.views=new Set(page?[...page,...(a.t==="team"?[r.view]:[])]:[r.view]);
+    r.views=new Set(page?[...page,...(a.t==="team"?[r.view]:[])]:r.view==="setup"?[r.view,"growth"]:[r.view]);  // Products & sources also draws the growth sources
     return r;
   };
   // a project id opens its drawer over the cards; Flow has its own drawers
@@ -11652,7 +11631,7 @@ function parse(){
     const p=h[1]&&proj(h[1]);
     return p?{redirect:cardHref(p.product,h[1])}:home("all");
   }
-  if(!h.length)return at(Object.keys(DATA.products)[0]||"all","inbox/waiting",null);
+  if(!h.length)return Object.keys(DATA.products).length?at(Object.keys(DATA.products)[0],"inbox/waiting",null):home("all");
   if(h.length===1&&prodOK(h[0]))return {redirect:hrefOf(h[0],"projects","cards")};
   const prod=prodOK(h[0])?h[0]:"all";
   const [g,t,s,x]=h.length===1?h:h.slice(1); // one segment: a bare old section name
@@ -11686,7 +11665,7 @@ let lastProd=null;
 const waitingOnYou=prod=>openLevers(prod).length;
 function viewWaiting(){
   const {p,filt,banners}=inboxTop();
-  return `${banners}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>${todayBroke(p)}${todayShipped(p)}`;
+  return `${banners}${setupBanner()}<p class="meta-line ${dirty?"paused":""}" id="refresh"></p>${viewHomeWhatsNew()}${filt}<p class="sd-lede">${DL_LEDE.waiting()}</p><div style="margin-top:8px">${inbox(p,false)}</div>${todayBroke(p)}${todayShipped(p)}`;
 }
 /* --- Settings > Policies > Action levels --- */
 const LV_LBL={allowed:"Allowed",ask:"Ask first",off:"Off"};
@@ -12275,7 +12254,9 @@ function viewPlaceholder(r){
    </div>
    <p class="cov-note">No numbers on this page until they are real.</p></div>`;
 }
-/* the old section names, mapped by hand to the view that holds them now ("" = not a screen any more) */
+/* The old section names, mapped by hand to the view that holds them now. A row is [name, what it held, old view, note]:
+   with no view, the note says what became of it. Settings > Where did it go? is built from this list, and
+   tests/test_empty_browser.mjs fails when a view of the seven-group layout has no row or a row does not resolve. */
 const OLD_WAY=[
  ["Inbox","Waiting and History, now under Today","inbox/waiting"],
  ["Projects > Cards, Board, Sprint","Burn-up, Roadmap, and the sprint columns now rows of Flow","projects/cards"],
@@ -12317,7 +12298,44 @@ const OLD_WAY=[
  ["Tokens","Token telemetry","usage/tokens/by-day"],
  ["Quota","The quota board","usage/quota/accounts"],
  ["Decision log","Everything you answered","inbox/history"],
- ["Office","The public office: the Office button at the top of every page",""]];
+ ["Office","The public office: the Office button at the top of every page","","Office button"],
+ // the seven-group layout, one row for each screen the sections above do not already name
+ ["Projects > Lifecycle > Features","The idea-to-release records, now one row each in Flow","projects/lifecycle/flow"],
+ ["Projects > Sprint > Effort dial","A placeholder with nothing to show","projects/sprint/effort","Removed"],
+ ["Projects > Suggestions","What users asked for in the public office","projects/suggestions"],
+ ["Ship > Changelog > Coming next","Merged work waiting for production","ship/changelog/coming"],
+ ["Ship > Release > Unreleased","Merged pull requests that no release carries yet","ship/release/unreleased"],
+ ["Ship > Comms > Changelog","Release notes grouped as New, Improved and Fixed","ship/comms/changelog"],
+ ["Ship > Comms > Email","The release and digest email preview","ship/comms/email"],
+ ["Ship > Comms > Video","The storyboard and caption of a release video","ship/comms/video"],
+ ["Ship > Comms > Approval","Big announcements that wait for your approval","ship/comms/approval"],
+ ["Ship > Comms > Rules","Release comms rules per product","ship/comms/rules"],
+ ["Agents > Control","The pool, the caps and the fill queue","agents/control"],
+ ["Agents > PM > Rules","What the PM may do alone","agents/pm/rules"],
+ ["Agents > Growth > Experiments","Metric, autonomy and the ranked test ideas","agents/growth/exps"],
+ ["Agents > Growth > Steer","Score weights, focus product and standing rules","agents/growth/steer"],
+ ["Agents > Growth > Runs","Each growth run and its log","agents/growth/runs"],
+ ["Agents > Growth > Sources","The metric source of each product","agents/growth/src"],
+ ["Agents > Support outputs > Sales FAQ","Answers drafted from support threads","agents/support/faq"],
+ ["Agents > Support outputs > Battle cards","Competitor cards drafted from support threads","agents/support/battle"],
+ ["Agents > Support outputs > Help gaps","Questions the help pages do not answer","agents/support/help"],
+ ["Usage > Tokens > By agent","Tokens per agent","usage/tokens/by-agent"],
+ ["Usage > Tokens > By PR & issue","Tokens and cost of each pull request or issue","usage/tokens/by-pr"],
+ ["Usage > Tokens > Sources","Where the token counts are read from","usage/tokens/sources"],
+ ["Usage > Quota > Dispatcher read","The route the dispatcher would pick","usage/quota/dispatcher"],
+ ["Usage > Spend","Monthly spend and budgets","usage/spend"],
+ ["Usage > Cost per PR","The cost of each pull request","usage/cost"],
+ ["Usage > Metrics","Factory metrics over time","usage/metrics"],
+ ["Health > Uptime","Uptime monitors and the alerts they filed","health/uptime"],
+ ["Health > Infra","Infrastructure state","health/infra"],
+ ["Health > Incidents","The incident log","health/incidents"],
+ ["Settings > General > Access and refresh","Who may sign in and how the page refreshes","settings/general/access"],
+ ["Settings > General > Office","The public office","settings/general/office","Office button"],
+ ["Settings > General > Open source","A placeholder with nothing to show","settings/general/oss","Removed"],
+ ["Settings > Team > Matrix","Who holds which role on which project","settings/team/matrix"],
+ ["Settings > Policies > Action levels","Allowed, Ask first or Off for each action","settings/policies/levels"],
+ ["Settings > Policies > Review routing","Review lenses, models and rounds per risk tier","settings/policies/review"],
+ ["Settings > Coverage","The route map, now Where did it go?","settings/coverage"]];
 function viewCoverage(){
   let rows="";
   const path=(view,g,t,s)=>`#/${PRODUCT_VIEWS.has(view.split("/")[0])?"&lt;product&gt;":"all"}/${g}/${t}${s?"/"+s:""}`;
@@ -12328,7 +12346,7 @@ function viewCoverage(){
       for(const [s,label,view,mark] of pillsOf(t))rows+=`<tr><td class="mono fog"${s?' style="padding-left:24px"':""}>${path(view,g,t[0],s)}</td><td class="cov-page"${s?' style="padding-left:24px"':""}>${esc(label)}</td><td>${mkBadge(mark||"")||"built"}</td></tr>`;
     }
   }
-  const old=OLD_WAY.map(([n,w,view])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">Office button</span>`}</td></tr>`).join("");
+  const old=OLD_WAY.map(([n,w,view,gone])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view&&!gone?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">${esc(gone)}</span>`}</td></tr>`).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
    <div style="padding:0 14px 10px;overflow:auto"><table class="tbl"><thead><tr><th>Route</th><th>Page</th><th>Mark</th></tr></thead><tbody>${rows}</tbody></table></div></div>
@@ -12624,7 +12642,7 @@ const HOW_TO_READ={
  "agents/skills":"Skills available to agents from local and shared registries, grouped by kind. Search by name, trigger, or session handle to see what each skill does and which agents used it.",
  "agents/autopilot":"Opt-in scheduled nudges and GitHub wakeups for active T3 sessions. Toggle a project on once a goal is set, or click Edit to adjust intervals, events, and parallel workers.",
  "agents/growth/exps":"Per-product north-star metric, autonomy level (Observe, Propose, Act within limits), running experiment, and ranked backlog of test ideas.",
- "agents/growth/src":"Metric source configured per product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
+ "agents/growth/src":"What is missing on this instance, from factory doctor: failing checks come first, each with how to fix it. The checks can call the network, so the page shows the last run and Refresh runs them again. Below, your products, then the metric source of each product, its latest reading, and whether the last run read it cleanly or fell back to a prior read.",
  "settings/coverage":"Complete route map showing every group, tab, and pill with its build mark, followed by where every older section moved."
 };
 const HOW_STORE_KEY="factory_how_off_v1";
@@ -12731,6 +12749,7 @@ function render(){
     :route.view==="delegated"||route.view==="queue"?viewDelegated(route.view)
     :onePage?viewPage(ng+"/"+nt)
     :route.view==="coverage"?viewCoverage()
+    :route.view==="setup"?viewSetup()
     :route.view==="team"?viewTeam(route.sec||"people")
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="flow"?viewFlow(effProd)
@@ -12777,6 +12796,7 @@ function render(){
   if(route.view==="roadmap"&&!roadLoaded){roadLoaded=true;loadRoadmapFromServer();}
   if(["pm","flow","roadmap"].includes(route.view)&&!pmLoaded){pmLoaded=true;loadPmFromServer();}
   if(shows("growth")&&!grLoaded){grLoaded=true;loadGrowthFromServer();}
+  if(route.view==="setup")setupLoad();
   if(shows("levels")&&!lvLoaded){lvLoaded=true;loadLevelsFromServer();}
   if(route.view!=="team")TM.formErr="";
   if(tmVisit()&&TM.proj&&TM.data&&$("#teamDrawer")?.open)tmPaintProj();
