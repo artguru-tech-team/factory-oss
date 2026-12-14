@@ -772,6 +772,9 @@ class BatchedQueriesTest(unittest.TestCase):
         self.assertEqual(opt_sessions, base_sessions)
         self.assertIn("arch", proj_out["threads"])
         self.assertNotIn("arch", {r["thread"] for r in opt_rows})
+        by_tid = {r["thread"]: r for r in opt_rows}  # fixed values, so a broken batched lookup fails here
+        self.assertEqual((by_tid["thread:delegated-task:f"]["reason"], by_tid["thread:delegated-task:f"]["raw"]), ("quota", "quota"))
+        self.assertEqual((by_tid["thread:delegated-task:r"]["reason"], by_tid["thread:delegated-task:r"]["raw"]), ("capacity", "No capacity"))
 
     def test_thread_attribution_map_with_proj_and_account_windows(self):
         with sqlite3.connect(self.db) as raw:

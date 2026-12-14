@@ -284,7 +284,7 @@ def load_projections(con, include_gone=False, with_runs=True):
             })
         for tid, status, started, done, payload, driver, inst in con.execute(
                 "select child_thread_id, status, started_at, completed_at, payload_json, driver, provider_instance_id "
-                "from orchestration_v2_projection_subagents"):
+                "from orchestration_v2_projection_subagents order by started_at"):
             if not tid or tid in subagents or (not include_gone and tid not in threads):
                 continue
             subagents[tid] = {
