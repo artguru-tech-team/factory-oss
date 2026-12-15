@@ -305,6 +305,7 @@ class EngineTest(Base):
         self.assertEqual(self.ask.call_count, 1)
         args = self.ask.call_args[0]
         self.assertEqual((args[0], args[1], args[9]), ("proj", "urgent", None))
+        self.assertEqual((args[5], args[6]), ([["fix", "Have an agent fix it"], ["mute", "Mute it (factory supervise mute)"]], "fix"))
 
     def test_an_escalated_escalate_finding_stays_quiet_as_today(self):
         ctx = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])

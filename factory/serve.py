@@ -126,7 +126,7 @@ def save_answers(patch, who=team.OWNER):
                 touched = True
             if it.get("thread"):
                 relay_queue.append((it, v["choice"], note, now, None, None))
-            elif note.strip() or files:
+            elif note.strip() or files or relay.acts(it, v["choice"]):
                 action, target_thread, route_reason = routes.get(k) or relay.threadless_route(it)
                 if action != "skip":
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))

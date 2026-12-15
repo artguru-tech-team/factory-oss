@@ -170,6 +170,17 @@ SENDER_ROUTING = {
 }
 
 
+# Answers that hand the work to an agent: they reach one even without a note, and tell it what to do.
+ACT_CHOICES = {
+    ("super", "fix"): "Launch an agent to fix this finding, using the evidence in the context below; "
+                      "do not ask the owner again",
+}
+
+
+def acts(item, choice):
+    """The instruction an answer carries when it hands the work to an agent, else None."""
+    return ACT_CHOICES.get((item.get("from"), choice))
+
 
 def code_read(item):
     """True when only code reads the answer to a threadless item: no agent gets its note or files."""
@@ -236,7 +247,6 @@ def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
         "question": item.get("title") or "",
         "optionLabel": choice_label_str,
     }
-    context_json = json.dumps(context_obj, ensure_ascii=False)
     owner = _owner_title()
     if by and by.get("worker"):
         answerer = f"{by['name']}, an autopilot worker {owner} sent it to,"
@@ -253,8 +263,12 @@ def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
     if agent_from == "scan" and [choice, choice_label_str] in SCAN_OPTIONS:
         picked = f' ({json.dumps(choice_label_str, ensure_ascii=False)})'
         apply = "It answers the question you asked in chat: apply it"
+    elif act := acts(item, choice):
+        picked, apply = "", act
+        context_obj["evidence"] = item.get("context") or ""
     else:
         picked, apply = "", "Apply it if it concerns you"
+    context_json = json.dumps(context_obj, ensure_ascii=False)
     route_note = (
         f"{route_reason} (It has no originating thread and may already be handled in code; "
         f"this note gives no approval for a merge, deploy, spend or customer message "

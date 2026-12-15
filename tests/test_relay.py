@@ -1708,6 +1708,27 @@ class RelayTest(unittest.TestCase):
         self.assertIn(orphan_entries[0]["id"], list_out)
         self.assertIn("undelivered", list_out)
 
+    def test_supervisor_fix_click_without_a_note_reaches_the_dispatcher(self):
+        from factory import supervisor
+        db = self._run_schema_db()
+        self._seed_live_threads(db, "t-disp")
+        run_json("relay", "set", "--webhook", self.webhook_url)
+        run_json("config", "set", "assign.dispatcher", "t-disp")
+        item = store.add_ask_item("ds", "urgent", "ds: phase late", "Supervisor", "Phase x is 3 days late",
+                                  [["fix", "Have an agent fix it"], ["mute", "Mute it"]], "fix", "why",
+                                  supervisor.SENDER, None)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"):
+            self.assertEqual(serve.save_answers({item["id"]: {"choice": "fix", "note": ""}})[0], 200)
+            serve.save_answers({item["id"]: {"choice": "mute", "note": ""}})  # a bare mute sends nothing
+        entry = relay.load_outbox()[-1]
+        self.assertEqual((entry["thread"], entry["choice"]), ("t-disp", "fix"))
+        self.assertEqual(entry["state"], "stale")  # the mute answer closed the queued fix
+        text = entry["text"]
+        self.assertIn("Launch an agent to fix this finding", text)
+        self.assertIn("do not ask the owner again", text)
+        self.assertIn("Phase x is 3 days late", text)
+        self.assertNotIn("Apply it if it concerns you", text)
+
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm
         db = self._run_schema_db()
