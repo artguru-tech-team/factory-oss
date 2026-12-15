@@ -98,6 +98,14 @@ class Ranking(Base):
         self.assertEqual(set(st["dissent"]), {c["id"]})  # b's dissent goes with its pin; w was the agent's own top
         self.assertIn(f"unpinned {b['id']}", " ".join(e["text"] for e in st["log"]))
 
+    def test_a_new_pin_leaves_a_running_pinned_test_and_its_dissent(self):
+        a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
+        growth.pin(b["id"], now=NOW)
+        growth.start(b["id"], now=NOW)
+        growth.pin(c["id"], now=NOW)
+        st = growth.state()
+        self.assertEqual(set(st["dissent"]), {b["id"], c["id"]})  # b's verdict still logs who was right
+
     def test_snooze_hides_until_it_ends(self):
         (a,) = self.add("acme", idea("a"))
         growth.snooze(a["id"], 2, now=NOW)
