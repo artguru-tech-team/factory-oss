@@ -664,8 +664,6 @@ def check_relay(ctx):
         is_answer = it.get("kind") not in relay.MESSAGE_KINDS
         item_id = relay._extract_item_id(it) if is_answer else None
         open_item = open_items.get(item_id) if item_id else None
-        if open_item and open_item.get("from") == SENDER:
-            continue  # an answer to our own item: a new item about it offers "fix" again and loops; a dead dispatcher has its own finding
         if not is_disp and not (open_item and relay._is_current_answer(it, open_items, answers)):
             continue  # the item is closed, or the owner answered it again since
         proj = (open_item or {}).get("project") or config.get("supervisor.project")
@@ -683,7 +681,9 @@ def check_relay(ctx):
                   + (". It is saved and goes out by itself once an agent is there" if relay._waits_for_agent(it)
                      else ". It is saved, but the delivery failed: answer the item again, with a note, to send it")
                   + f". Now: {err}.")
-        act = {"kind": "escalate", **({"project": proj} if proj else {})}
+        # an answer to our own item is recorded, not escalated: a new item about it would offer "fix" again and loop
+        kind = "record" if (open_item or {}).get("from") == SENDER else "escalate"
+        act = {"kind": kind, **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
 

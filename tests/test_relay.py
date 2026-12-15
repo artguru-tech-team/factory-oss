@@ -1740,12 +1740,13 @@ class RelayTest(unittest.TestCase):
              mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
             serve.save_answers({item["id"]: {"choice": "fix", "note": ""}})
         self.assertTrue(relay._waits_for_agent(relay.load_outbox()[-1]))
-        self.assertEqual(supervisor.check_relay({}), [])
-        with store.lock():  # delivered to a live thread whose run then failed: still no new item
+        (f,) = supervisor.check_relay({})
+        self.assertEqual(f["action"]["kind"], "record")  # shown in `supervise list`, no new inbox item
+        with store.lock():  # delivered to a live thread whose run then failed: recorded too, never lost
             ob = relay.load_outbox()
             ob[-1].update(thread="t-disp", lastError="run ended without starting")
             relay._save_outbox(ob)
-        self.assertEqual(supervisor.check_relay({}), [])
+        self.assertEqual([f["action"]["kind"] for f in supervisor.check_relay({})], ["record"])
 
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm
