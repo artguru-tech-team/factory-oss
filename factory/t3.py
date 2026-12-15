@@ -68,9 +68,21 @@ def environment_id(path=None):
 def closed_threads(tids):
     """The ids in tids that T3 no longer has open (archived, deleted or unknown). Raises when T3
     cannot be read; the caller then greys nothing out."""
+    wanted = set(tids)
     with closing(connect()) as con:
-        _, live = load_threads(con)
-    return sorted(t for t in set(tids) if t not in live)
+        if not wanted:
+            return []
+        live = set()
+        for chunk in _chunks(sorted(wanted), 500):
+            ph = ",".join("?" * len(chunk))
+            live.update(
+                r[0] for r in con.execute(
+                    f"select thread_id from orchestration_v2_projection_threads "
+                    f"where thread_id in ({ph}) and archived_at is null and deleted_at is null",
+                    chunk,
+                )
+            )
+    return sorted(t for t in wanted if t not in live)
 
 
 def connect(path=None):
@@ -92,6 +104,12 @@ def _json_dict(raw):
 
 def _cols(con, table):
     return {r[1] for r in con.execute(f"pragma table_info('{table}')")}
+
+
+def _chunks(seq, size=200):
+    """Yield slices of seq up to `size` items."""
+    for i in range(0, len(seq), size):
+        yield seq[i:i + size]
 
 
 def check_schema(con):
@@ -150,8 +168,11 @@ def thread_handles(con=None):
     own = con is None
     con = con or connect()
     try:
-        roots, threads = load_threads(con)
-        return handles_for(threads)
+        rows = con.execute(
+            "select thread_id, created_at from orchestration_v2_projection_threads "
+            "where archived_at is null and deleted_at is null"
+        ).fetchall()
+        return handles({tid: role_of(tid)[0] for tid, _ in rows}, dict(rows))
     finally:
         if own:
             con.close()
@@ -197,15 +218,15 @@ def project_of(texts, product, projects):
 
 
 def load_threads(con, include_gone=False):
-    roots = {pid: root for pid, root, deleted in con.execute(
-        "select project_id, workspace_root, deleted_at from projection_projects") if not deleted}
+    roots = {pid: root for pid, root in con.execute(
+        "select project_id, workspace_root from projection_projects where deleted_at is null")}
     threads = {}
-    for tid, pid, title, created, updated, archived, deleted, payload in con.execute(
-            "select thread_id, project_id, title, created_at, updated_at, archived_at, deleted_at, payload_json "
-            "from orchestration_v2_projection_threads"):
+    sql = ("select thread_id, project_id, title, created_at, updated_at, archived_at, deleted_at, payload_json "
+           "from orchestration_v2_projection_threads")
+    if not include_gone:
+        sql += " where archived_at is null and deleted_at is null"
+    for tid, pid, title, created, updated, archived, deleted, payload in con.execute(sql):
         gone = bool(archived or deleted)
-        if gone and not include_gone:
-            continue
         threads[tid] = {"pid": pid, "title": title or "", "created": created, "updated": utc_ts(updated),
                         "payload": _json_dict(payload), "gone": gone}
     return roots, threads
@@ -251,21 +272,26 @@ def load_projections(con, include_gone=False, with_runs=True):
         for tid, run_id, status, req, done, payload, inst in con.execute(
                 "select thread_id, run_id, status, requested_at, completed_at, payload_json, provider_instance_id "
                 "from orchestration_v2_projection_runs order by requested_at"):
+            if not include_gone and tid not in threads:
+                continue
             ms = _json_dict(payload).get("modelSelection")
             model = ms.get("model") if isinstance(ms, dict) else None
             runs_by_tid.setdefault(tid, []).append({
                 "run_id": run_id, "status": status,
                 "requested": utc_ts(req), "completed": utc_ts(done),
+                "requested_raw": req,
                 "model": model, "instance": inst,
             })
         for tid, status, started, done, payload, driver, inst in con.execute(
                 "select child_thread_id, status, started_at, completed_at, payload_json, driver, provider_instance_id "
-                "from orchestration_v2_projection_subagents"):
-            if tid and tid not in subagents:
-                subagents[tid] = {
-                    "status": status, "requested": utc_ts(started), "completed": utc_ts(done),
-                    "model": _json_dict(payload).get("model"), "instance": inst, "driver": driver,
-                }
+                "from orchestration_v2_projection_subagents order by started_at"):
+            if not tid or tid in subagents or (not include_gone and tid not in threads):
+                continue
+            subagents[tid] = {
+                "status": status, "requested": utc_ts(started), "completed": utc_ts(done),
+                "requested_raw": started,
+                "model": _json_dict(payload).get("model"), "instance": inst, "driver": driver,
+            }
 
     return {
         "roots": roots,
@@ -403,20 +429,42 @@ def unknown_statuses(rows):
     return out
 
 
+def last_failures(con, pairs):
+    """{(tid, run_id): failure_dict|None} for the latest failed error item of each (thread_id, run_id)."""
+    keys = [(tid, rid) for tid, rid in dict.fromkeys(pairs) if tid and rid is not None]
+    if not keys:
+        return {}
+    best = {}  # (tid, rid) -> (ordinal, payload_json)
+    for chunk in _chunks(keys, 200):
+        vals = ",".join("(?,?)" for _ in chunk)
+        args = [x for pair in chunk for x in pair]
+        for tid, rid, ordinal, payload in con.execute(
+            f"with keys(tid, rid) as (values {vals}) "
+            "select k.tid, k.rid, ti.ordinal, ti.payload_json "
+            "from keys k join orchestration_v2_projection_turn_items ti "
+            "on ti.thread_id = k.tid and ti.run_id = k.rid and ti.type = 'error' and ti.status = 'failed'",
+            args,
+        ):
+            key = (tid, rid)
+            prev = best.get(key)
+            if prev is None or ordinal > prev[0]:
+                best[key] = (ordinal, payload)
+    return {k: _json_dict(payload).get("failure") for k, (_, payload) in best.items()}
+
+
 def last_failure(con, tid, run_id=None):
     """The failure dict of the thread's last failed error item (of run_id when given), else None."""
-    sql = "select payload_json from orchestration_v2_projection_turn_items where thread_id=? and type='error' and status='failed'"
-    args = [tid]
     if run_id is not None:
-        sql += " and run_id=?"
-        args.append(run_id)
-    row = con.execute(sql + " order by ordinal desc limit 1", args).fetchone()
-    if not row:
+        return last_failures(con, [(tid, run_id)]).get((tid, run_id))
+    rows = con.execute(
+        "select ordinal, payload_json from orchestration_v2_projection_turn_items "
+        "where thread_id=? and type='error' and status='failed'",
+        (tid,),
+    ).fetchall()
+    if not rows:
         return None
-    try:
-        return (json.loads(row[0] or "{}") or {}).get("failure")
-    except Exception:
-        return None
+    best = max(rows, key=lambda r: r[0])
+    return _json_dict(best[1]).get("failure")
 
 
 def failure_reason(failure):
@@ -472,10 +520,10 @@ def success_rates(con, now=None):
     for status, payload, inst in con.execute(
             "select status, payload_json, provider_instance_id "
             "from orchestration_v2_projection_runs "
-            "where completed_at >= ?", (cutoff_iso,)):
-        if status not in ("completed", "failed", "interrupted", "rolled_back"):
-            continue
-        model = (json.loads(payload or "{}").get("modelSelection") or {}).get("model") or ""
+            "where completed_at >= ? and status in ('completed', 'failed', 'interrupted', 'rolled_back')",
+            (cutoff_iso,)):
+        ms = _json_dict(payload).get("modelSelection")
+        model = (ms.get("model") if isinstance(ms, dict) else None) or ""
         driver = (inst or "").split("_")[0]
         provider = PROVIDERS.get(driver, driver or "unknown")
         key = (provider, model)
@@ -538,15 +586,18 @@ def thread_status(con, tid, now=None):
     return "running" if state in ("stalled", "unknown") else state
 
 
-def agents(products, projects, now=None, con=None, proj=None):
+def agents(products, projects, now=None, con=None, proj=None, proj_out=None, include_gone_proj=False):
     """One row per T3 thread that is active, waiting, failed, or was busy in the last 24 h.
 
     Returns (rows, sessions) where sessions maps an agent handle to the Claude session ids of its
     thread, for token attribution."""
     now = now or datetime.now(timezone.utc)
     con = con or connect()
-    proj = proj or load_projections(con, include_gone=False, with_runs=True)  # passed by a caller that has it
-    roots, threads = proj["roots"], proj["threads"]
+    proj = proj or load_projections(con, include_gone=include_gone_proj, with_runs=True)  # passed by a caller that has it
+    if isinstance(proj_out, dict):
+        proj_out.update(proj)
+    roots = proj["roots"]
+    threads = {tid: t for tid, t in proj["threads"].items() if not t["gone"]}
     last_run = {tid: runs[-1] for tid, runs in proj["runs_by_tid"].items()}
     session_model = proj["session_model"]
     driver_of = {**proj["pt_driver"], **proj["ps_driver"]}
@@ -558,8 +609,11 @@ def agents(products, projects, now=None, con=None, proj=None):
             driver_of.setdefault(tid, sub["driver"])
     waiting = {tid for tid, st in con.execute(
         "select thread_id, status from orchestration_v2_projection_runtime_requests") if st not in CLOSED_REQUESTS}
+    if isinstance(proj_out, dict):
+        proj_out["waiting"] = waiting
 
     rows, sessions = [], {}
+    failed_items = []
     hcs = handles_for(threads)
     links, own = store.thread_links(), store.autopilot_links()
     for tid, t in threads.items():
@@ -591,16 +645,13 @@ def agents(products, projects, now=None, con=None, proj=None):
                "parent": parent_hc,
                "account": run.get("instance") or None}
         if state == "failed":
-            run_id = run.get("run_id")
-            failure = None
-            if run_id is not None:
-                err_row = con.execute(
-                    "select payload_json from orchestration_v2_projection_turn_items "
-                    "where thread_id=? and run_id=? and type='error' and status='failed' "
-                    "order by ordinal desc limit 1",
-                    (tid, run_id)).fetchone()
-                if err_row:
-                    failure = _json_dict(err_row[0]).get("failure")
+            failed_items.append((row, tid, run))
+        rows.append(row)
+        sessions[hc] = native.get(tid, [])
+    if failed_items:
+        failures = last_failures(con, [(tid, run.get("run_id")) for _, tid, run in failed_items])
+        for row, tid, run in failed_items:
+            failure = failures.get((tid, run.get("run_id")))
             reason_key, reset_at = failure_reason(failure)
             if failure is None and run["status"] == "interrupted":  # stopped by hand, no error recorded
                 reason_key = "stopped"
@@ -608,8 +659,6 @@ def agents(products, projects, now=None, con=None, proj=None):
             raw_msg = (failure or {}).get("message") or ""
             row["raw"] = raw_msg[:300]
             row["resetAt"] = reset_at
-        rows.append(row)
-        sessions[hc] = native.get(tid, [])
     rows.sort(key=lambda r: r["since"], reverse=True)
     rows.sort(key=lambda r: ORDER.index(r["state"]))
     return rows, sessions
@@ -630,9 +679,9 @@ def refs(items):
     return list(out)
 
 
-def thread_attribution_map(con, products, projects):
+def thread_attribution_map(con, products, projects, proj=None):
     """Map every native session id in T3 to its thread info and handle, for historical token attribution."""
-    proj = load_projections(con, include_gone=True, with_runs=False)
+    proj = proj or load_projections(con, include_gone=True, with_runs=False)
     roots, threads = proj["roots"], proj["threads"]
 
     # live threads get exactly the Agents tab handles; archived and deleted ones pick from what is left
@@ -646,43 +695,52 @@ def thread_attribution_map(con, products, projects):
     native_account = proj["native_account"]
     session_model = proj["session_model"]
 
-    raw_runs = {}
-    for tid, req_at, comp_at, inst in con.execute(
-            "select thread_id, requested_at, completed_at, provider_instance_id "
-            "from orchestration_v2_projection_runs order by requested_at"):
-        req_dt = ts(req_at)
-        if req_dt is None:
-            continue
-        comp_dt = ts(comp_at)
-        raw_runs.setdefault(tid, []).append([
-            req_dt.timestamp(),
-            comp_dt.timestamp() if comp_dt is not None else None,
-            inst if isinstance(inst, str) and inst else None,
-        ])
+    need_windows = sorted({tid for nid, tid in native.items() if tid in threads and not native_account.get(nid)})
     run_windows = {}
-    for tid, wins in raw_runs.items():
-        out_wins = []
-        for i, (start_t, end_t, inst) in enumerate(wins):
-            if end_t is None and i + 1 < len(wins):
-                end_t = wins[i + 1][0]
-            if inst:
-                out_wins.append({"start": start_t, "end": end_t, "account": inst})
-        if out_wins:
-            run_windows[tid] = out_wins
-    for tid, started_at, comp_at, inst in con.execute(
-            "select child_thread_id, started_at, completed_at, provider_instance_id "
-            "from orchestration_v2_projection_subagents order by started_at"):
-        if not tid or tid in run_windows or not (isinstance(inst, str) and inst):
-            continue
-        start_dt = ts(started_at)
-        if start_dt is None:
-            continue
-        comp_dt = ts(comp_at)
-        run_windows.setdefault(tid, []).append({
-            "start": start_dt.timestamp(),
-            "end": comp_dt.timestamp() if comp_dt is not None else None,
-            "account": inst,
-        })
+    if need_windows:
+        raw_runs = {}
+        for chunk in _chunks(need_windows, 500):
+            ph = ",".join("?" * len(chunk))
+            for tid, req_at, comp_at, inst in con.execute(
+                    f"select thread_id, requested_at, completed_at, provider_instance_id "
+                    f"from orchestration_v2_projection_runs where thread_id in ({ph}) order by requested_at",
+                    chunk):
+                req_dt = ts(req_at)
+                if req_dt is None:
+                    continue
+                comp_dt = ts(comp_at)
+                raw_runs.setdefault(tid, []).append([
+                    req_dt.timestamp(),
+                    comp_dt.timestamp() if comp_dt is not None else None,
+                    inst if isinstance(inst, str) and inst else None,
+                ])
+        for tid, wins in raw_runs.items():
+            out_wins = []
+            for i, (start_t, end_t, inst) in enumerate(wins):
+                if end_t is None and i + 1 < len(wins):
+                    end_t = wins[i + 1][0]
+                if inst:
+                    out_wins.append({"start": start_t, "end": end_t, "account": inst})
+            if out_wins:
+                run_windows[tid] = out_wins
+        need_sub = [tid for tid in need_windows if tid not in run_windows]
+        for chunk in _chunks(need_sub, 500):
+            ph = ",".join("?" * len(chunk))
+            for tid, started_at, comp_at, inst in con.execute(
+                    f"select child_thread_id, started_at, completed_at, provider_instance_id "
+                    f"from orchestration_v2_projection_subagents where child_thread_id in ({ph}) order by started_at",
+                    chunk):
+                if not tid or tid in run_windows or not (isinstance(inst, str) and inst):
+                    continue
+                start_dt = ts(started_at)
+                if start_dt is None:
+                    continue
+                comp_dt = ts(comp_at)
+                run_windows.setdefault(tid, []).append({
+                    "start": start_dt.timestamp(),
+                    "end": comp_dt.timestamp() if comp_dt is not None else None,
+                    "account": inst,
+                })
 
     table_prs = {}
     cols = {r[1] for r in con.execute("pragma table_info('projection_thread_pull_requests')")}
@@ -1008,21 +1066,33 @@ LAST_OUTPUT_MAX = 500
 
 def control_meta(con, thread_ids, brief=False):
     """{thread_id: {lastOutput, lastOutputAt[, brief]}} for Agents > Live > Control: the newest assistant message of each thread
-    (text capped at LAST_OUTPUT_MAX) and, with brief, its first user message. SQL picks both, so no thread's whole
-    conversation is read. The instance and start time are on the t3.agents row."""
+    (text capped at LAST_OUTPUT_MAX) and, with brief, its first user message. SQL picks both via the thread/created index,
+    so no thread's whole conversation is read. The instance and start time are on the t3.agents row."""
     tids = [t for t in dict.fromkeys(thread_ids) if isinstance(t, str) and t]
     meta = {tid: {"lastOutput": None, "lastOutputAt": None, **({"brief": None} if brief else {})} for tid in tids}
-    roles = ("assistant", "user") if brief else ("assistant",)
-    for i in range(0, len(tids), 500):
-        chunk = tids[i:i + 500]
+    for chunk in _chunks(tids, 200):
+        vals = ",".join("(?)" for _ in chunk)
+        asst_pick = (
+            "select (select m.rowid from orchestration_v2_projection_messages m "
+            "where m.thread_id = tids.tid and m.role = 'assistant' "
+            "order by m.created_at desc, m.rowid desc limit 1) as rid from tids"
+        )
+        if brief:
+            picks_sql = (
+                f"{asst_pick} union all "
+                "select (select m.rowid from orchestration_v2_projection_messages m "
+                "where m.thread_id = tids.tid and m.role = 'user' "
+                "order by m.created_at asc, m.rowid asc limit 1) as rid from tids"
+            )
+        else:
+            picks_sql = asst_pick
         for tid, role, created_at, payload_json in con.execute(
-                "select thread_id, role, created_at, payload_json from ("
-                " select thread_id, role, created_at, payload_json,"
-                "  row_number() over (partition by thread_id, role order by created_at, rowid) as first_n,"
-                "  row_number() over (partition by thread_id, role order by created_at desc, rowid desc) as last_n"
-                f" from orchestration_v2_projection_messages where thread_id in ({','.join('?' * len(chunk))})"
-                f" and role in ({','.join('?' * len(roles))}))"
-                " where (role = 'assistant' and last_n = 1) or (role = 'user' and first_n = 1)", [*chunk, *roles]):
+            f"with tids(tid) as (values {vals}), picks(rid) as ({picks_sql}) "
+            "select thread_id, role, created_at, payload_json "
+            "from orchestration_v2_projection_messages "
+            "where rowid in (select rid from picks where rid is not null)",
+            chunk,
+        ):
             text = _msg_text(payload_json).strip()
             if role == "assistant":
                 meta[tid].update(lastOutput=text[:LAST_OUTPUT_MAX] or None, lastOutputAt=created_at)

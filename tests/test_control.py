@@ -623,6 +623,46 @@ class TestControlMeta(ControlTestBase):
             self.assertEqual(m["t-none"]["lastOutput"], None)
             self.assertEqual(t3.control_meta(con, ["t-1"], brief=True)["t-1"]["brief"], "First brief")
 
+    def test_control_view_skips_stale_done_threads_in_control_meta(self):
+        self.add_project("p1")
+        self.add_thread("t-recent", "Next unit on p1", status="completed",
+                        updated=NOW - timedelta(hours=1), requested=NOW - timedelta(hours=2),
+                        assistant_out="Recent done")
+        self.add_thread("t-stale", "Old unit on p1", status="completed",
+                        updated=NOW - timedelta(hours=48), requested=NOW - timedelta(hours=49),
+                        assistant_out="Stale done")
+        seen = []
+        orig = t3.control_meta
+
+        def spy(con, tids, brief=False):
+            seen.extend(tids)
+            return orig(con, tids, brief=brief)
+
+        with mock.patch("factory.t3.control_meta", side_effect=spy):
+            view = pm.control_view(NOW)
+        self.assertEqual(seen, ["t-recent"])
+        self.assertEqual([a["thread"] for a in view["agents"]], ["t-recent"])
+
+    def test_control_view_keeps_stale_autopilot_thread(self):
+        self.add_project("p1")
+        self.add_thread("t-stale", "Old unit on p1", status="completed",
+                        updated=NOW - timedelta(hours=48), requested=NOW - timedelta(hours=49),
+                        assistant_out="Stale done")
+        with store.lock():
+            store.write("autopilot.json", {"paused": False, "pausedAt": None, "daily_cap": 12, "projects": {"p1": {
+                "thread": "t-stale", "goal": "g", "every_hours": 4, "max_per_day": 2, "enabled": True}}})
+        seen = []
+        orig = t3.control_meta
+
+        def spy(con, tids, brief=False):
+            seen.extend(tids)
+            return orig(con, tids, brief=brief)
+
+        with mock.patch("factory.t3.control_meta", side_effect=spy):
+            view = pm.control_view(NOW)
+        self.assertEqual(seen, ["t-stale"])
+        self.assertEqual([a["thread"] for a in view["agents"]], ["t-stale"])
+
 
 class TestControlLevels(ControlTestBase):
     def _answer(self, item_id, choice, now):
