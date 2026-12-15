@@ -1733,6 +1733,13 @@ class RelayTest(unittest.TestCase):
         self.assertIn("Please launch an agent to fix this finding", rr)
         self.assertIn("Phase x is 3 days late", rr)
 
+        # nobody is there to take it: it waits, and the supervisor files no new item for its own answer (no loop)
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
+            serve.save_answers({item["id"]: {"choice": "fix", "note": ""}})
+        self.assertTrue(relay._waits_for_agent(relay.load_outbox()[-1]))
+        self.assertEqual(supervisor.check_relay({}), [])
+
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm
         db = self._run_schema_db()

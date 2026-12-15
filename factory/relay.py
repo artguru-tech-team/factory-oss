@@ -172,8 +172,9 @@ SENDER_ROUTING = {
 
 # Answers that hand the work to an agent: they reach one even without a note, and tell it what to do.
 ACT_CHOICES = {
-    ("super", "fix"): "Launch an agent to fix this finding, using the evidence in the context below; "
-                      "do not ask the owner again",
+    ("super", "fix"): "Launch an agent to fix this finding, using the evidence in the context below, and do not "
+                      "ask the owner again; once the fix is in and `factory supervise list` no longer shows "
+                      "the finding open",
 }
 
 
