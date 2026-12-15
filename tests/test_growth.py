@@ -106,6 +106,16 @@ class Ranking(Base):
         st = growth.state()
         self.assertEqual(set(st["dissent"]), {b["id"], c["id"]})  # b's verdict still logs who was right
 
+    def test_pinning_an_idea_that_is_not_ranked_keeps_the_proposed_pin(self):
+        a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
+        growth.start(a["id"], now=NOW)
+        growth.result(a["id"], "+1", 10)
+        growth.verdict(a["id"], "iterate")
+        growth.pin(b["id"], now=NOW)  # over c, the agent's top
+        growth.pin(a["id"], now=NOW)  # an iterating idea is never ranked: its pin replaces nothing
+        st = growth.state()
+        self.assertEqual((growth.ranked("acme", st, NOW)[0]["id"], set(st["dissent"])), (b["id"], {b["id"]}))
+
     def test_snooze_hides_until_it_ends(self):
         (a,) = self.add("acme", idea("a"))
         growth.snooze(a["id"], 2, now=NOW)

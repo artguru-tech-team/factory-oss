@@ -295,7 +295,7 @@ def pin(idea_id, undo=False, now=None):
     with _txn() as st:
         idea = _find_idea(st, idea_id)
         idea["pin"] = not undo
-        if not undo:
+        if not undo and idea["status"] == "proposed":  # only proposed ideas are ranked, so only their pins compete
             for old in st["ideas"]:
                 if old["product"] == idea["product"] and old["status"] == "proposed" and old.get("pin") and old is not idea:
                     old["pin"] = False
