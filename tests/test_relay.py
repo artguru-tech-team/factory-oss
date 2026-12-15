@@ -1727,6 +1727,8 @@ class RelayTest(unittest.TestCase):
         self.assertIn("Launch an agent to fix this finding", text)
         self.assertIn("do not ask the owner again", text)
         self.assertIn("Phase x is 3 days late", text)
+        self.assertIn(f"Tell that agent to run `factory resolve {item['id']}` once", text)
+        self.assertNotIn(f"concerns you, then run `factory resolve", text)
         self.assertNotIn("Apply it if it concerns you", text)
         # a failed delivery handed to the dispatcher keeps the instruction and the evidence
         rr = relay._reroute_text({"id": "o1", "thread": "t-disp", "choice": "fix", "note": ""}, item, {})
@@ -1738,6 +1740,11 @@ class RelayTest(unittest.TestCase):
              mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
             serve.save_answers({item["id"]: {"choice": "fix", "note": ""}})
         self.assertTrue(relay._waits_for_agent(relay.load_outbox()[-1]))
+        self.assertEqual(supervisor.check_relay({}), [])
+        with store.lock():  # delivered to a live thread whose run then failed: still no new item
+            ob = relay.load_outbox()
+            ob[-1].update(thread="t-disp", lastError="run ended without starting")
+            relay._save_outbox(ob)
         self.assertEqual(supervisor.check_relay({}), [])
 
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
