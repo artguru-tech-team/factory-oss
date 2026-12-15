@@ -569,13 +569,21 @@ class Memo(Base):
         growth.autonomy("acme", "observe")
         self.assertIsNone(growth.memo(NOW))
 
-    def test_no_open_project_files_nothing_until_one_is_configured(self):
+    def test_no_project_to_file_on_is_an_error_not_a_quiet_day(self):
         os.remove(store.path(store.project_rel("acme", "p1")))
         self.add("acme", idea("a"))
-        self.assertIsNone(growth.memo(NOW))
+        with self.assertRaisesRegex(FactoryError, "growth.project"):
+            growth.memo(NOW)
         self.project("p2")
         config.set_value("growth.project", "p2")
         self.assertEqual(growth.memo(NOW)["project"], "p2")
+
+    def test_a_closed_configured_project_still_takes_the_memo(self):
+        self.project("p2")
+        config.set_value("growth.project", "p1")
+        store.save_project({**store.find_project("p1"), "closedAt": store.iso(NOW)})
+        self.add("acme", idea("a"))
+        self.assertEqual(growth.memo(NOW)["project"], "p1")  # the page draws closed projects
 
 
 class Cli(Base):
