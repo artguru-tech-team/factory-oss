@@ -13,3 +13,5 @@ You build the prototype, not the feature. The prototype-first policy applies (se
 - List what the owner should look at (and pass the key checks with `--look-at`), and the open product decisions as questions.
 
 Return: the prototype id and version from `factory proto add`, the checklist of what to look at, and the open questions. The feature lane waits for the owner's explicit validation; passing your own checks is not validation.
+
+Screens (when the Impeccable skill is installed): build the prototype with it (`/impeccable`, read its SKILL.md) and run `npx -y impeccable@4.13.16 detect <url>` on it (desktop and mobile) before registering it; fix every contrast and tiny-text finding.
