@@ -1728,6 +1728,10 @@ class RelayTest(unittest.TestCase):
         self.assertIn("do not ask the owner again", text)
         self.assertIn("Phase x is 3 days late", text)
         self.assertNotIn("Apply it if it concerns you", text)
+        # a failed delivery handed to the dispatcher keeps the instruction and the evidence
+        rr = relay._reroute_text({"id": "o1", "thread": "t-disp", "choice": "fix", "note": ""}, item, {})
+        self.assertIn("Please launch an agent to fix this finding", rr)
+        self.assertIn("Phase x is 3 days late", rr)
 
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm

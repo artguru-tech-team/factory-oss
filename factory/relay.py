@@ -523,27 +523,28 @@ def _reroute_text(entry, item, ans):
     project = item.get("project") or "unknown"
     agent_from = item.get("from") or "unknown"
     reason = entry.get("lastError") or "run ended without starting"
+    act = acts(item, choice)
     context_json = json.dumps({
         "question": item.get("title") or "",
         "option": choice,
         "optionLabel": choice_label_str,
+        **({"evidence": item.get("context") or ""} if act else {}),
     }, ensure_ascii=False)
     from .chatscan import OPTIONS as SCAN_OPTIONS
     picked = f' ({json.dumps(choice_label_str, ensure_ascii=False)})' if (
         agent_from == "scan" and [choice, choice_label_str] in SCAN_OPTIONS
     ) else ""
+    do = (f"{act[0].lower()}{act[1:]}, then run `factory resolve {item['id']}`" if act else
+          f"reroute this recorded answer to a working owner thread of project {project} "
+          f"so it can act on it and run `factory resolve {item['id']}`")
     queued_run_id = entry.get("undeliveredQueuedRunId")
     if queued_run_id:
         action_step = (
             f"First step: remove or interrupt the queued run {queued_run_id} on thread {entry.get('thread')} "
-            f"and check that it did not start meanwhile; only if it did not start, reroute this recorded answer "
-            f"to a working owner thread of project {project} so it can act on it and run `factory resolve {item['id']}`."
+            f"and check that it did not start meanwhile; only if it did not start, {do}."
         )
     else:
-        action_step = (
-            f"Please reroute this recorded answer to a working owner thread of project {project} "
-            f"so it can act on it and run `factory resolve {item['id']}`."
-        )
+        action_step = f"Please {do}."
     return (
         f"Relay of {owner}'s recorded answer for inbox item {item['id']} "
         f"(project {project}, outbox {entry['id']}): delivery to thread {entry.get('thread')} failed ({reason}). "
