@@ -308,7 +308,7 @@ def pin(idea_id, undo=False, now=None):
                     "top": top["id"],
                     "pinned": idea_id,
                 }
-        else:
+        elif undo:
             st["dissent"].pop(idea_id, None)
         _log(st, idea["product"], f"{'pinned' if not undo else 'unpinned'} {idea_id}", now)
     return idea

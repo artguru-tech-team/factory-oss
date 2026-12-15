@@ -105,6 +105,8 @@ class Ranking(Base):
         growth.pin(c["id"], now=NOW)
         st = growth.state()
         self.assertEqual(set(st["dissent"]), {b["id"], c["id"]})  # b's verdict still logs who was right
+        growth.pin(b["id"], now=NOW)  # pinning it again changes nothing
+        self.assertEqual(set(growth.state()["dissent"]), {b["id"], c["id"]})
 
     def test_pinning_an_idea_that_is_not_ranked_keeps_the_proposed_pin(self):
         a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
