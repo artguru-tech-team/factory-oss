@@ -574,6 +574,9 @@ class Memo(Base):
         self.add("acme", idea("a"))
         with self.assertRaisesRegex(FactoryError, "growth.project"):
             growth.memo(NOW)
+        (m,) = self.add("acme", idea("m", tags=["checkout"]))
+        with self.assertRaisesRegex(FactoryError, "^no project the page draws to file the question on"):
+            growth.ask(m["id"])
         self.project("p2")
         config.set_value("growth.project", "p2")
         self.assertEqual(growth.memo(NOW)["project"], "p2")
@@ -584,6 +587,8 @@ class Memo(Base):
         store.save_project({**store.find_project("p1"), "closedAt": store.iso(NOW)})
         self.add("acme", idea("a"))
         self.assertEqual(growth.memo(NOW)["project"], "p1")  # the page draws closed projects
+        (m,) = self.add("acme", idea("m", tags=["checkout"]))
+        self.assertEqual(growth.ask(m["id"])["project"], "p1")  # the money question too
 
 
 class Cli(Base):

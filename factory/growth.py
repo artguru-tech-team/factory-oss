@@ -445,7 +445,7 @@ def ask(idea_id, now=None):
             raise FactoryError(f"the owner said no to {idea_id} as it is ({item['id']}): edit it or reject it")
         project = _anchor()
         if not project:
-            raise FactoryError("no open project the page draws to file the question on: set growth.project")
+            raise FactoryError("no project the page draws to file the question on: set growth.project")
         why = (f"{store.strip_links(idea['title'])}. Product {idea['product']}; "
                f"metric: {store.strip_links(_line(idea.get('metric') or 'none set', 200))}; "
                f"guardrail: {store.strip_links(_line(idea.get('guardrail') or 'none set', 200))}. Impact {idea['impact']}, confidence "
