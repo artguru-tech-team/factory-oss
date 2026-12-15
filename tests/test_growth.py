@@ -87,6 +87,17 @@ class Ranking(Base):
         growth.pin(b["id"], undo=True)
         self.assertEqual(growth.state()["dissent"], {})
 
+    def test_a_new_pin_replaces_the_product_s_old_pin(self):
+        a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
+        (w,) = self.add("widget", idea("w"))
+        growth.pin(b["id"], now=NOW)
+        growth.pin(w["id"], now=NOW)
+        growth.pin(c["id"], now=NOW)
+        st = growth.state()
+        self.assertEqual([i["id"] for i in st["ideas"] if i.get("pin")], [c["id"], w["id"]])
+        self.assertEqual(set(st["dissent"]), {c["id"]})  # b's dissent goes with its pin; w was the agent's own top
+        self.assertIn(f"unpinned {b['id']}", " ".join(e["text"] for e in st["log"]))
+
     def test_snooze_hides_until_it_ends(self):
         (a,) = self.add("acme", idea("a"))
         growth.snooze(a["id"], 2, now=NOW)

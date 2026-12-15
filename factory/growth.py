@@ -290,12 +290,17 @@ def propose(product, ideas_list):
 # ---------- overrides ----------
 
 def pin(idea_id, undo=False, now=None):
-    """Pin (or unpin) an idea.  Records dissent when pinned != agent_top."""
+    """Pin (or unpin) an idea.  One pin per product: a new pin unpins the old one.  Records dissent when pinned != agent_top."""
     now = _now_dt(now)
     with _txn() as st:
         idea = _find_idea(st, idea_id)
         idea["pin"] = not undo
         if not undo:
+            for old in st["ideas"]:
+                if old["product"] == idea["product"] and old.get("pin") and old is not idea:
+                    old["pin"] = False
+                    st["dissent"].pop(old["id"], None)
+                    _log(st, old["product"], f"unpinned {old['id']} (replaced by {idea_id})", now)
             top = agent_top(idea["product"], st, now)
             if top and top["id"] != idea_id:
                 st["dissent"][idea_id] = {
