@@ -1028,14 +1028,20 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         if len(page_runs) < 100:
             break
     bad = [r for r in runs if r.get("conclusion") not in ("success", "skipped", "neutral")]
-    if bad and all(r.get("name") == "Dependabot" for r in bad):
+    if bad and all(r.get("name") == "Dependabot" and r.get("conclusion") == "failure" for r in bad):
         # A Dependabot update job fails when no update is possible, not when code is
         # broken. A check name is not an identity, so skip only checks whose suite
         # belongs to a GitHub-run Dependabot workflow (path dynamic/dependabot/...).
         # target_sha may be a branch name; the runs filter needs the commit sha.
         head_sha = bad[0].get("head_sha") or target_sha
-        runs_res = sources.gh_json("api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100") or {}
-        wf_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+        wf_runs = []
+        for page in range(1, 11):
+            runs_res = sources.gh_json(
+                "api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100&page={page}") or {}
+            page_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+            wf_runs.extend(page_runs)
+            if len(page_runs) < 100:
+                break
         dependabot_suites = {w.get("check_suite_id") for w in wf_runs
                              if w.get("check_suite_id") and w.get("event") == "dynamic"
                              and str(w.get("path", "")).startswith("dynamic/dependabot/")}

@@ -2482,6 +2482,35 @@ class ReleasePlanTest(unittest.TestCase):
                 {"workflow_runs": [{"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates"}]},
             ]
             self.assertFalse(release.ci_green(prod))
+            # A Dependabot job still running or cancelled: blocks, no extra call.
+            for conclusion in (None, "cancelled", "timed_out"):
+                mock_gh.side_effect = [
+                    {"state": "pending", "total_count": 0},
+                    {"check_runs": [{"name": "Dependabot", "conclusion": conclusion, "check_suite": {"id": 7}}]},
+                ]
+                self.assertFalse(release.ci_green(prod))
+            # The runs lookup fails: the check stays red.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}}]},
+                None,
+            ]
+            self.assertFalse(release.ci_green(prod))
+            # The Dependabot run is on the second page of runs: found.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}}]},
+                {"workflow_runs": [{"check_suite_id": 100 + i, "event": "push", "path": "ci.yml"} for i in range(100)]},
+                {"workflow_runs": [dependabot_run]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+            # A Dependabot failure next to another failing check: blocks, no extra call.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}},
+                                {"name": "Unit tests", "conclusion": "failure"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
             # Real CI red next to a green Dependabot job: blocks, no extra call.
             mock_gh.side_effect = [
                 {"state": "pending", "total_count": 0},
