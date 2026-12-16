@@ -2446,13 +2446,26 @@ class ReleasePlanTest(unittest.TestCase):
 
     def test_ci_green_ignores_dependabot_update_job(self):
         prod = {"repo": "org/repo", "base": "main"}
+        dependabot_run = {"check_suite_id": 7, "event": "dynamic",
+                          "path": "dynamic/dependabot/dependabot-updates"}
         with mock.patch("factory.sources.gh_json") as mock_gh:
+            # GitHub's own Dependabot job failing: skipped.
             mock_gh.side_effect = [
                 {"state": "pending", "total_count": 0},
                 {"check_runs": [{"name": "Unit tests", "conclusion": "success"},
-                                {"name": "Dependabot", "conclusion": "failure"}]},
+                                {"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}}]},
+                {"workflow_runs": [dependabot_run]},
             ]
             self.assertTrue(release.ci_green(prod))
+            # A user workflow job that only borrows the name: still blocks.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 8}}]},
+                {"workflow_runs": [dependabot_run,
+                                   {"check_suite_id": 8, "event": "push", "path": ".github/workflows/ci.yml"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+            # Real CI red next to a green Dependabot job: blocks, no extra call.
             mock_gh.side_effect = [
                 {"state": "pending", "total_count": 0},
                 {"check_runs": [{"name": "Unit tests", "conclusion": "failure"},

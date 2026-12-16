@@ -1027,11 +1027,18 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         runs.extend(page_runs)
         if len(page_runs) < 100:
             break
-    # A Dependabot update job reports as a check run named "Dependabot" on the base
-    # commit. Its failure means "no update possible", not broken code, so it never
-    # gates a release.
-    return all(r.get("conclusion") in ("success", "skipped", "neutral")
-               for r in runs if r.get("name") != "Dependabot")
+    bad = [r for r in runs if r.get("conclusion") not in ("success", "skipped", "neutral")]
+    if bad and all(r.get("name") == "Dependabot" for r in bad):
+        # A Dependabot update job fails when no update is possible, not when code is
+        # broken. A check name is not an identity, so skip only checks whose suite
+        # belongs to a GitHub-run Dependabot workflow (path dynamic/dependabot/...).
+        runs_res = sources.gh_json("api", f"repos/{repo}/actions/runs?head_sha={target_sha}&per_page=100") or {}
+        wf_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+        dependabot_suites = {w.get("check_suite_id") for w in wf_runs
+                             if w.get("event") == "dynamic"
+                             and str(w.get("path", "")).startswith("dynamic/dependabot/")}
+        bad = [r for r in bad if (r.get("check_suite") or {}).get("id") not in dependabot_suites]
+    return not bad
 
 
 def _format_queue_lines(q: dict) -> list[str]:
