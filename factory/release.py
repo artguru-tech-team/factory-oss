@@ -1032,7 +1032,9 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         # A Dependabot update job fails when no update is possible, not when code is
         # broken. A check name is not an identity, so skip only checks whose suite
         # belongs to a GitHub-run Dependabot workflow (path dynamic/dependabot/...).
-        runs_res = sources.gh_json("api", f"repos/{repo}/actions/runs?head_sha={target_sha}&per_page=100") or {}
+        # target_sha may be a branch name; the runs filter needs the commit sha.
+        head_sha = bad[0].get("head_sha") or target_sha
+        runs_res = sources.gh_json("api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100") or {}
         wf_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
         dependabot_suites = {w.get("check_suite_id") for w in wf_runs
                              if w.get("check_suite_id") and w.get("event") == "dynamic"

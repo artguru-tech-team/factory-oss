@@ -2457,6 +2457,16 @@ class ReleasePlanTest(unittest.TestCase):
                 {"workflow_runs": [dependabot_run]},
             ]
             self.assertTrue(release.ci_green(prod))
+            # Judged by branch name: the runs lookup uses the check run's commit sha.
+            mock_gh.reset_mock()
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure",
+                                 "check_suite": {"id": 7}, "head_sha": "abc123"}]},
+                {"workflow_runs": [dependabot_run]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+            self.assertIn("head_sha=abc123", mock_gh.call_args_list[-1].args[1])
             # A user workflow job that only borrows the name: still blocks.
             mock_gh.side_effect = [
                 {"state": "pending", "total_count": 0},
