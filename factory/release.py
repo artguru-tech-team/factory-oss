@@ -1035,7 +1035,7 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         runs_res = sources.gh_json("api", f"repos/{repo}/actions/runs?head_sha={target_sha}&per_page=100") or {}
         wf_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
         dependabot_suites = {w.get("check_suite_id") for w in wf_runs
-                             if w.get("event") == "dynamic"
+                             if w.get("check_suite_id") and w.get("event") == "dynamic"
                              and str(w.get("path", "")).startswith("dynamic/dependabot/")}
         bad = [r for r in bad if (r.get("check_suite") or {}).get("id") not in dependabot_suites]
     return not bad

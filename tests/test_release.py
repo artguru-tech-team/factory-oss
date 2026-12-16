@@ -2465,6 +2465,13 @@ class ReleasePlanTest(unittest.TestCase):
                                    {"check_suite_id": 8, "event": "push", "path": ".github/workflows/ci.yml"}]},
             ]
             self.assertFalse(release.ci_green(prod))
+            # No suite id on either side: never treated as a match.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure"}]},
+                {"workflow_runs": [{"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
             # Real CI red next to a green Dependabot job: blocks, no extra call.
             mock_gh.side_effect = [
                 {"state": "pending", "total_count": 0},
