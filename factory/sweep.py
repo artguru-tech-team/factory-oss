@@ -539,21 +539,34 @@ def foreign_reason(trace_json, span_id):
 INJECTED_PREFIXES = EXTENSION_PREFIXES + ("app:///executors/",)
 
 
-def _foreign_frame(filename):
+def sentry_page_path(event):
+    """The path of the page the event happened on (lowercase, no trailing slash), or None."""
+    url = next((((e.get("data") or {}).get("url")) for e in event.get("entries") or []
+                if e.get("type") == "request"), None)
+    if not url:
+        url = next((t.get("value") for t in event.get("tags") or [] if isinstance(t, dict) and t.get("key") == "url"), None)
+    if not isinstance(url, str) or not url:
+        return None
+    return urllib.parse.urlparse(url).path.rstrip("/").lower()
+
+
+def _foreign_frame(filename, page_path):
     """True only for a frame we can positively place outside our code: `<anonymous>`, an
-    extension or browser-injected script, or a page route as the file (`app:///en/explore`,
-    a script the browser or a third party ran inline). Anything else, a blank name included,
-    may be ours."""
+    extension or browser-injected script, or the page document itself as the file (a script
+    the browser or a third party ran inline: `app:///en/explore` on the page `/en/explore`).
+    Anything else, a blank name or an extensionless bundle included, may be ours."""
     name = re.split(r"[?#]", filename or "", maxsplit=1)[0].lower()
     if name == "<anonymous>" or name.startswith(INJECTED_PREFIXES):
         return True
-    return name.startswith("app:///") and "." not in name.rsplit("/", 1)[-1]
+    return page_path is not None and name.startswith("app:///") and name[6:].rstrip("/") == page_path
 
 
-def sentry_foreign_reason(frames):
+def sentry_foreign_reason(event):
     """Return a reason when every in-app frame of a Sentry event is foreign (see
     `_foreign_frame`), or None. An event with no frames proves nothing."""
-    if not frames or not all(_foreign_frame(f.get("filename")) for f in frames):
+    frames = sentry_frames(event or {}, None)
+    page = sentry_page_path(event or {})
+    if not frames or not all(_foreign_frame(f.get("filename"), page) for f in frames):
         return None
     names = ", ".join(sorted({f.get("filename") or "?" for f in frames}))[:200]
     return "no stack frame in our scripts (" + re.sub(r"[\x00-\x1f\x7f]", "?", names) + ")"
@@ -831,12 +844,10 @@ def candidate_body(c, cfg):
     if c["source"] == "sentry":
         try:
             base, org = _sentry_conf(cfg)
-            all_frames = sentry_frames(_sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token")), None)
+            c["event"] = _sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token"))
         except Exception:
-            all_frames = []
-        c["frames"] = all_frames  # the foreign filter judges every frame, the body shows 8
-        frames = all_frames[:8]
-        return sentry_body(c["raw"], frames)
+            c["event"] = {}
+        return sentry_body(c["raw"], sentry_frames(c["event"]))
     if c["source"] == "planetscale":
         return planetscale_body(c["raw"])
     base = _signoz_conf(cfg)
@@ -1000,7 +1011,7 @@ def run(source="all", dry=False, now=None):
         title = _format_title(src, c["title"])
 
         if src == "sentry" and cfg.get("foreign_filter", True):
-            reason = sentry_foreign_reason(c.get("frames"))
+            reason = sentry_foreign_reason(c.get("event"))
             if reason:
                 seen_markers.add(m)
                 skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
