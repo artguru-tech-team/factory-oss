@@ -400,6 +400,12 @@ class SentryForeignReasonTest(unittest.TestCase):
     def test_case_is_ignored_on_both_sides(self):
         self.assertIsNotNone(self.r("APP:///En/Explore", url="https://example.test/en/EXPLORE/"))
 
+    def test_only_in_app_frames_are_judged(self):
+        event = _sentry_event("<anonymous>")
+        event["entries"][0]["data"]["values"][0]["stacktrace"]["frames"].append(
+            {"filename": "node_modules/lib/index.js", "inApp": False})
+        self.assertIsNotNone(sweep.sentry_foreign_reason(event))
+
     def test_our_frame_in_a_chained_cause_keeps_the_issue(self):
         event = _sentry_event("<anonymous>")
         values = event["entries"][0]["data"]["values"]
@@ -409,6 +415,8 @@ class SentryForeignReasonTest(unittest.TestCase):
 
     def test_malformed_event_is_kept(self):
         for event in ([], {"entries": [{"type": "request", "data": ["x"]}]},
+                      dict(_sentry_event("app:///en/explore", url=None), tags=[["url"]]),
+                      _sentry_event("<anonymous>", url="http://[bad/x"),
                       {"entries": [{"type": "exception", "data": {"values": [
                           {"stacktrace": {"frames": [{"filename": 5, "inApp": True}]}}]}}]}):
             self.assertIsNone(sweep.sentry_foreign_reason(event), event)
@@ -572,7 +580,7 @@ class ForeignFilterRunTest(Base):
         self.assertNotIn("\nfactory-sweep: signoz:forged", body)
         self.assertNotRegex(body.strip().splitlines()[-1], "forged")
 
-    def _run_sentry(self, event=None, error=None):
+    def _run_sentry(self, event=None, error=None, oldest=None):
         self.set_secret("sentry-token", "SENTRY_TEST")
         cfg = sweep.sweep()
         cfg["sentry"]["org"] = "acme"
@@ -580,11 +588,13 @@ class ForeignFilterRunTest(Base):
         cand = {"source": "sentry", "repo": "o/r", "key": "WEB-1", "marker": sweep.marker("sentry", "WEB-1"),
                 "count": 9, "raw": {"id": "1", "title": "RangeError"}, "lastSeen": None, "title": "[Sentry] RangeError"}
         with mock.patch.object(sweep, "collect_sentry", return_value=([cand], [])), \
-             mock.patch.object(sweep, "_sentry_event", return_value=event, side_effect=error), \
+             mock.patch.object(sweep, "_sentry_event", side_effect=error or (
+                 lambda *a: oldest if oldest is not None and a[-1] == "oldest" else event)) as ev, \
              mock.patch.object(sweep, "list_sweep_issues", return_value={}), \
              mock.patch.object(sweep, "ensure_labels"), \
              mock.patch.object(sweep, "create_issue", return_value=99) as ci:
             summary, text = sweep.run(source="sentry", now=NOW)
+        self.ev = ev
         return ci, summary, text
 
     def test_sentry_issue_with_only_page_document_frames_is_not_filed(self):
@@ -592,6 +602,23 @@ class ForeignFilterRunTest(Base):
         ci.assert_not_called()
         self.assertEqual(summary["skipped_foreign"], 1)
         self.assertIn("skipped (foreign source: no stack frame in our scripts (app:///en/explore))", text)
+        self.assertEqual(self.ev.call_args.args[-1], "oldest")
+
+    def test_sentry_issue_whose_first_event_is_ours_is_filed(self):
+        # a forged latest event cannot hide an issue our code started
+        ci, summary, _ = self._run_sentry(_sentry_event("app:///en/explore"),
+                                          oldest=_sentry_event("app:///_next/static/chunks/main.js"))
+        ci.assert_called_once()
+        self.assertEqual(summary["skipped_foreign"], 0)
+
+    def test_sentry_oldest_event_fetch_failure_files_issue(self):
+        def fetch(*args):
+            if args[-1] == "oldest":
+                raise FactoryError("GET oldest event -> HTTP 500")
+            return _sentry_event("app:///en/explore")
+        ci, summary, _ = self._run_sentry(error=fetch)
+        ci.assert_called_once()
+        self.assertEqual(summary["skipped_foreign"], 0)
 
     def test_sentry_foreign_filter_false_files_foreign_looking_issue(self):
         self.ok("sweep", "config", "set", "foreign_filter", "false")

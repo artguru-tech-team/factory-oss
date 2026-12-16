@@ -335,12 +335,13 @@ def _sentry_issues(base, org, project, token):
     return issues
 
 
-def _sentry_event(base, org, issue_id, token):
+def _sentry_event(base, org, issue_id, token, which="latest"):
+    """The issue's latest (or oldest) event."""
     status, _, data = _json(
-        "GET", f"{base}/api/0/organizations/{urllib.parse.quote(org)}/issues/{issue_id}/events/latest/",
+        "GET", f"{base}/api/0/organizations/{urllib.parse.quote(org)}/issues/{issue_id}/events/{which}/",
         headers={"Authorization": f"Bearer {token}"}, source="sentry")
     if status != 200:
-        raise FactoryError(f"GET latest event -> HTTP {status}")
+        raise FactoryError(f"GET {which} event -> HTTP {status}")
     return data or {}
 
 
@@ -555,7 +556,9 @@ def _foreign_frame(filename, page_path):
     """True only for a frame we can positively place outside our code: `<anonymous>`, an
     extension or browser-injected script, or the page document itself as the file (a script
     the browser or a third party ran inline: `app:///en/explore` on the page `/en/explore`).
-    Anything else, a blank name or an extensionless bundle included, may be ours."""
+    Anything else, a blank name or an extensionless bundle included, may be ours.
+    ponytail: an inline script we ship ourselves would also be judged foreign; skipped keys stay
+    in the run history, and `foreign_filter false` turns the filter off."""
     name = re.split(r"[?#]", filename or "", maxsplit=1)[0].lower()
     if name == "<anonymous>" or name.startswith(INJECTED_PREFIXES):
         return True
@@ -1020,6 +1023,14 @@ def run(source="all", dry=False, now=None):
 
         if src == "sentry" and cfg.get("foreign_filter", True):
             reason = sentry_foreign_reason(c.get("event"))
+            if reason:  # anyone can send the latest event: the issue's first event must be foreign too
+                try:
+                    base, org = _sentry_conf(cfg)
+                    oldest = _sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token"), "oldest")
+                except Exception:
+                    oldest = {}
+                if not sentry_foreign_reason(oldest):
+                    reason = None
             if reason:
                 seen_markers.add(m)
                 skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
