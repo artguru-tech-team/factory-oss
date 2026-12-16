@@ -564,8 +564,9 @@ def _foreign_frame(filename, page_path):
 def sentry_foreign_reason(event):
     """Return a reason when every in-app frame of a Sentry event is foreign (see
     `_foreign_frame`), or None. An event with no frames proves nothing."""
-    frames = sentry_frames(event or {}, None)
-    page = sentry_page_path(event or {})
+    event = event or {}
+    frames = sentry_frames(event, None)
+    page = sentry_page_path(event)
     if not frames or not all(_foreign_frame(f.get("filename"), page) for f in frames):
         return None
     names = ", ".join(sorted({f.get("filename") or "?" for f in frames}))[:200]
