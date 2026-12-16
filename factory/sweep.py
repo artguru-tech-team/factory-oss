@@ -376,8 +376,8 @@ def keep_sentry(issue, cfg, now):
     return issue.get("substatus") == "regressed"
 
 
-def sentry_frames(event, limit=8):
-    """Up to `limit` (None: all) in-app stack frames (filename, function, lineNo) from the exception entry,
+def sentry_frames(event):
+    """Up to 8 in-app stack frames (filename, function, lineNo) from the exception entry,
     using the LAST exception value that has in-app frames (chained exceptions)."""
     last_frames = []
     for entry in event.get("entries") or []:
@@ -392,7 +392,7 @@ def sentry_frames(event, limit=8):
             ]
             if in_app:
                 last_frames = in_app
-    return last_frames[:limit]
+    return last_frames[:8]
 
 
 def collect_sentry(cfg, now):
@@ -543,8 +543,9 @@ def sentry_page_path(event):
     """The path of the page the event happened on (lowercase, no trailing slash), or None."""
     url = next((((e.get("data") or {}).get("url")) for e in event.get("entries") or []
                 if e.get("type") == "request"), None)
-    if not url:
-        url = next((t.get("value") for t in event.get("tags") or [] if isinstance(t, dict) and t.get("key") == "url"), None)
+    if not url:  # tags come as {"key", "value"} objects or as [key, value] pairs
+        pairs = [(t.get("key"), t.get("value")) if isinstance(t, dict) else tuple(t)[:2] for t in event.get("tags") or []]
+        url = next((v for k, v in pairs if k == "url"), None)
     if not isinstance(url, str) or not url:
         return None
     return urllib.parse.urlparse(url).path.rstrip("/").lower()
@@ -558,18 +559,23 @@ def _foreign_frame(filename, page_path):
     name = re.split(r"[?#]", filename or "", maxsplit=1)[0].lower()
     if name == "<anonymous>" or name.startswith(INJECTED_PREFIXES):
         return True
-    return page_path is not None and name.startswith("app:///") and name[6:].rstrip("/") == page_path
+    return name.startswith("app:///") and name[6:].rstrip("/") == page_path
 
 
 def sentry_foreign_reason(event):
-    """Return a reason when every in-app frame of a Sentry event is foreign (see
-    `_foreign_frame`), or None. An event with no frames proves nothing."""
-    event = event or {}
-    frames = sentry_frames(event, None)
-    page = sentry_page_path(event)
-    if not frames or not all(_foreign_frame(f.get("filename"), page) for f in frames):
+    """Return a reason when every in-app frame of a Sentry event, across all its chained
+    exceptions, is foreign (see `_foreign_frame`), or None. An event with no frames, or one
+    of an unexpected shape, proves nothing."""
+    try:
+        names = [f.get("filename") or "" for e in event.get("entries") or [] if e.get("type") == "exception"
+                 for v in (e.get("data") or {}).get("values") or []
+                 for f in (v.get("stacktrace") or {}).get("frames") or [] if f.get("inApp")]
+        page = sentry_page_path(event)
+        if not names or not all(_foreign_frame(n, page) for n in names):
+            return None
+    except (AttributeError, TypeError, ValueError):
         return None
-    names = ", ".join(sorted({f.get("filename") or "?" for f in frames}))[:200]
+    names = ", ".join(sorted({n or "?" for n in names}))[:200]
     return "no stack frame in our scripts (" + re.sub(r"[\x00-\x1f\x7f]", "?", names) + ")"
 
 
@@ -846,9 +852,10 @@ def candidate_body(c, cfg):
         try:
             base, org = _sentry_conf(cfg)
             c["event"] = _sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token"))
+            frames = sentry_frames(c["event"])
         except Exception:
             c["event"] = {}
-        return sentry_body(c["raw"], sentry_frames(c["event"]))
+        return sentry_body(c["raw"], frames)
     if c["source"] == "planetscale":
         return planetscale_body(c["raw"])
     base = _signoz_conf(cfg)

@@ -391,9 +391,27 @@ class SentryForeignReasonTest(unittest.TestCase):
         self.assertIsNotNone(self.r("app:///executors/a.js", "chrome-extension://x/b.js", url=None))
 
     def test_page_url_from_the_url_tag(self):
-        event = _sentry_event("app:///en/explore", url=None)
-        event["tags"] = [{"key": "url", "value": "https://example.test/en/explore?q=1"}]
-        self.assertIsNotNone(sweep.sentry_foreign_reason(event))
+        for tags in ([{"key": "url", "value": "https://example.test/en/explore?q=1"}],
+                     [["level", "error"], ["url", "https://example.test/en/explore"]]):
+            event = _sentry_event("app:///en/explore", url=None)
+            event["tags"] = tags
+            self.assertIsNotNone(sweep.sentry_foreign_reason(event), tags)
+
+    def test_case_is_ignored_on_both_sides(self):
+        self.assertIsNotNone(self.r("APP:///En/Explore", url="https://example.test/en/EXPLORE/"))
+
+    def test_our_frame_in_a_chained_cause_keeps_the_issue(self):
+        event = _sentry_event("<anonymous>")
+        values = event["entries"][0]["data"]["values"]
+        values.insert(0, {"stacktrace": {"frames": [
+            {"filename": "app:///_next/static/chunks/app.js", "inApp": True}]}})
+        self.assertIsNone(sweep.sentry_foreign_reason(event))
+
+    def test_malformed_event_is_kept(self):
+        for event in ([], {"entries": [{"type": "request", "data": ["x"]}]},
+                      {"entries": [{"type": "exception", "data": {"values": [
+                          {"stacktrace": {"frames": [{"filename": 5, "inApp": True}]}}]}}]}):
+            self.assertIsNone(sweep.sentry_foreign_reason(event), event)
 
     def test_one_script_of_ours_keeps_the_issue(self):
         self.assertIsNone(self.r("<anonymous>", "app:///_next/static/chunks/1.js?v=2"))
@@ -404,6 +422,8 @@ class SentryForeignReasonTest(unittest.TestCase):
         # extensionless bundles, the bare root and other routes are not the page document
         for name in ("app:///", "app:///_next/static/chunks/main", "app:///webpack-runtime", "app:///en/campaigns"):
             self.assertIsNone(self.r(name), name)
+        # a short file name on the root page is not the page document
+        self.assertIsNone(self.r("app.js", url="https://example.test/"))
         # without a page URL no route frame can be judged foreign
         self.assertIsNone(self.r("app:///en/explore", url=None))
 
