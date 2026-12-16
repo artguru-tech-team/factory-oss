@@ -2444,6 +2444,22 @@ class ReleasePlanTest(unittest.TestCase):
             res = release.ci_green(prod)
             self.assertFalse(res)
 
+    def test_ci_green_ignores_dependabot_update_job(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Unit tests", "conclusion": "success"},
+                                {"name": "Dependabot", "conclusion": "failure"}]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Unit tests", "conclusion": "failure"},
+                                {"name": "Dependabot", "conclusion": "success"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
     def test_ci_green_no_statuses_no_check_runs(self):
         prod = {"repo": "org/repo", "base": "main"}
         with mock.patch("factory.sources.gh_json") as mock_gh:

@@ -1027,9 +1027,11 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         runs.extend(page_runs)
         if len(page_runs) < 100:
             break
-    if not runs:
-        return True
-    return all(r.get("conclusion") in ("success", "skipped", "neutral") for r in runs)
+    # A Dependabot update job reports as a check run named "Dependabot" on the base
+    # commit. Its failure means "no update possible", not broken code, so it never
+    # gates a release.
+    return all(r.get("conclusion") in ("success", "skipped", "neutral")
+               for r in runs if r.get("name") != "Dependabot")
 
 
 def _format_queue_lines(q: dict) -> list[str]:
