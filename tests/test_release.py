@@ -2444,6 +2444,81 @@ class ReleasePlanTest(unittest.TestCase):
             res = release.ci_green(prod)
             self.assertFalse(res)
 
+    def test_ci_green_ignores_dependabot_update_job(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        dependabot_run = {"check_suite_id": 7, "event": "dynamic",
+                          "path": "dynamic/dependabot/dependabot-updates"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # GitHub's own Dependabot job failing: skipped.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Unit tests", "conclusion": "success"},
+                                {"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}}]},
+                {"workflow_runs": [dependabot_run]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+            # Judged by branch name: the runs lookup uses the check run's commit sha.
+            mock_gh.reset_mock()
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure",
+                                 "check_suite": {"id": 7}, "head_sha": "abc123"}]},
+                {"workflow_runs": [dependabot_run]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+            self.assertIn("head_sha=abc123", mock_gh.call_args_list[-1].args[1])
+            # A user workflow job that only borrows the name: still blocks.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 8}}]},
+                {"workflow_runs": [dependabot_run,
+                                   {"check_suite_id": 8, "event": "push", "path": ".github/workflows/ci.yml"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+            # No suite id on either side: never treated as a match.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure"}]},
+                {"workflow_runs": [{"event": "dynamic", "path": "dynamic/dependabot/dependabot-updates"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+            # A Dependabot job still running or cancelled: blocks, no extra call.
+            for conclusion in (None, "cancelled", "timed_out"):
+                mock_gh.side_effect = [
+                    {"state": "pending", "total_count": 0},
+                    {"check_runs": [{"name": "Dependabot", "conclusion": conclusion, "check_suite": {"id": 7}}]},
+                ]
+                self.assertFalse(release.ci_green(prod))
+            # The runs lookup fails: the check stays red.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}}]},
+                None,
+            ]
+            self.assertFalse(release.ci_green(prod))
+            # The Dependabot run is on the second page of runs: found.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}}]},
+                {"workflow_runs": [{"check_suite_id": 100 + i, "event": "push", "path": "ci.yml"} for i in range(100)]},
+                {"workflow_runs": [dependabot_run]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+            # A Dependabot failure next to another failing check: blocks, no extra call.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 7}},
+                                {"name": "Unit tests", "conclusion": "failure"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+            # Real CI red next to a green Dependabot job: blocks, no extra call.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Unit tests", "conclusion": "failure"},
+                                {"name": "Dependabot", "conclusion": "success"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
     def test_ci_green_no_statuses_no_check_runs(self):
         prod = {"repo": "org/repo", "base": "main"}
         with mock.patch("factory.sources.gh_json") as mock_gh:
