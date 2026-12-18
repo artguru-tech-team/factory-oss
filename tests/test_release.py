@@ -2519,6 +2519,84 @@ class ReleasePlanTest(unittest.TestCase):
             ]
             self.assertFalse(release.ci_green(prod))
 
+    def test_ci_green_superseded_cancelled_then_success(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # (a) A cancelled run then a later success of the same name: green.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "Unit tests", "conclusion": "cancelled", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "Unit tests", "conclusion": "success", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml"}, {"check_suite_id": 11, "path": ".github/workflows/ci.yml"}]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+
+    def test_ci_green_newest_failure_after_older_success(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # (b) The newest run failed after an older success: red.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "Unit tests", "conclusion": "success", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "Unit tests", "conclusion": "failure", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml"}, {"check_suite_id": 11, "path": ".github/workflows/ci.yml"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_newest_cancelled_after_older_success(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # A cancelled newest run is green only because an earlier attempt
+            # of the same name succeeded.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "Unit tests", "conclusion": "success", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "Unit tests", "conclusion": "cancelled", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml"}, {"check_suite_id": 11, "path": ".github/workflows/ci.yml"}]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+
+    def test_ci_green_same_job_name_in_two_workflows(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # A green job in one workflow must not hide a red job of the same name in another.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "test", "conclusion": "failure", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "test", "conclusion": "success", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/a.yml"},
+                                   {"check_suite_id": 11, "path": ".github/workflows/b.yml"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_cancelled_without_success(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # (c) Only a cancelled run and no success: red.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Unit tests", "conclusion": "cancelled", "id": 1}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_in_progress_newest(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # (d) The newest run is still in progress (null conclusion): red.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [{"name": "Unit tests", "conclusion": None, "id": 1}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
     def test_ci_green_no_statuses_no_check_runs(self):
         prod = {"repo": "org/repo", "base": "main"}
         with mock.patch("factory.sources.gh_json") as mock_gh:

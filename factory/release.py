@@ -1003,6 +1003,46 @@ def status(product: str | None = None, now: datetime | None = None) -> tuple[dic
         return obj, "\n".join(lines)
 
 
+GREEN_CONCLUSIONS = ("success", "skipped", "neutral")
+
+
+def _workflow_runs(repo: str, head_sha: str) -> list:
+    wf_runs = []
+    for page in range(1, 11):
+        runs_res = sources.gh_json(
+            "api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100&page={page}") or {}
+        page_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+        wf_runs.extend(page_runs)
+        if len(page_runs) < 100:
+            break
+    return wf_runs
+
+
+def _red_check_runs(runs: list, suite_path: dict) -> list:
+    """The check runs that keep CI red: only the newest attempt of each (workflow file, job name) counts.
+
+    A rerun leaves the old attempt's check run on the commit; the newest one decides. A newest run
+    that was cancelled counts as green only when an earlier attempt of the same job succeeded.
+    The key includes the workflow file, so a green job in one workflow never hides a red one of the
+    same name in another; a check run with no known workflow keys on its own suite.
+    """
+    groups: dict = {}
+    for r in runs:
+        suite = (r.get("check_suite") or {}).get("id")
+        groups.setdefault((suite_path.get(suite, suite), r.get("name")), []).append(r)
+    red = []
+    for attempts in groups.values():
+        attempts.sort(key=lambda r: r.get("id", 0))
+        newest = attempts[-1]
+        conclusion = newest.get("conclusion")
+        if conclusion in GREEN_CONCLUSIONS:
+            continue
+        if conclusion == "cancelled" and any(a.get("conclusion") == "success" for a in attempts[:-1]):
+            continue
+        red.append(newest)
+    return red
+
+
 def ci_green(product: dict, sha: str | None = None) -> bool:
     repo = product["repo"]
     target_sha = sha or product.get("base", "develop")
@@ -1027,21 +1067,22 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         runs.extend(page_runs)
         if len(page_runs) < 100:
             break
-    bad = [r for r in runs if r.get("conclusion") not in ("success", "skipped", "neutral")]
+    wf_runs = None
+    bad = [r for r in runs if r.get("conclusion") not in GREEN_CONCLUSIONS]
+    names = [r.get("name") for r in runs]
+    if any(names.count(r.get("name")) > 1 for r in bad):
+        # Several attempts of one job: map each check suite to its workflow file to group them.
+        head_sha = runs[0].get("head_sha") or target_sha
+        wf_runs = _workflow_runs(repo, head_sha)
+        suite_path = {w.get("check_suite_id"): w.get("path") for w in wf_runs if w.get("check_suite_id")}
+        bad = _red_check_runs(runs, suite_path)
     if bad and all(r.get("name") == "Dependabot" and r.get("conclusion") == "failure" for r in bad):
         # A Dependabot update job fails when no update is possible, not when code is
         # broken. A check name is not an identity, so skip only checks whose suite
         # belongs to a GitHub-run Dependabot workflow (path dynamic/dependabot/...).
         # target_sha may be a branch name; the runs filter needs the commit sha.
-        head_sha = bad[0].get("head_sha") or target_sha
-        wf_runs = []
-        for page in range(1, 11):
-            runs_res = sources.gh_json(
-                "api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100&page={page}") or {}
-            page_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
-            wf_runs.extend(page_runs)
-            if len(page_runs) < 100:
-                break
+        if wf_runs is None:
+            wf_runs = _workflow_runs(repo, bad[0].get("head_sha") or target_sha)
         dependabot_suites = {w.get("check_suite_id") for w in wf_runs
                              if w.get("check_suite_id") and w.get("event") == "dynamic"
                              and str(w.get("path", "")).startswith("dynamic/dependabot/")}
