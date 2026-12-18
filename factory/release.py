@@ -1029,16 +1029,21 @@ def _red_check_runs(runs: list, suite_key: dict) -> list:
     name in it must be green (two jobs of one run can share a name). With several attempts the
     deciding one must hold a success, since a skipped or neutral job proves nothing ran.
     A group whose attempts were all cancelled carries no verdict: it stays red unless the same job
-    of the same workflow file passed under another trigger. A check run with no known workflow keys
-    on its own suite, and one with no suite on its own id.
+    of the same workflow file ran to a success under another trigger. A skipped or neutral job
+    never vouches (nothing ran), and neither does a manual dispatch (it may do other work).
+    A check run with no known workflow keys on its own suite, and one with no suite on its own id.
     """
     groups: dict = {}
+    mapped = set()  # owners that are a known (workflow file, trigger)
     for r in runs:
         suite = (r.get("check_suite") or {}).get("id")
         attempt = suite if suite is not None else ("run", r.get("id"))
         owner = suite_key.get(suite, attempt)
+        if suite in suite_key:
+            mapped.add(owner)
         groups.setdefault((owner, r.get("name")), {}).setdefault(attempt, []).append(r)
     verdicts = {}  # group key -> red check runs, or None when every attempt was cancelled
+    lenders = set()  # (workflow file, job name) that ran to a success under an automatic trigger
     for key, attempts in groups.items():
         ordered = sorted(attempts.values(), key=lambda a: min(r.get("id", 0) for r in a))
         finished = [a for a in ordered if any(r.get("conclusion") != "cancelled" for r in a)]
@@ -1047,16 +1052,19 @@ def _red_check_runs(runs: list, suite_key: dict) -> list:
             continue
         decisive = finished[-1]
         bad = [r for r in decisive if r.get("conclusion") not in GREEN_CONCLUSIONS]
-        if not bad and len(ordered) > 1 and not any(r.get("conclusion") == "success" for r in decisive):
+        succeeded = any(r.get("conclusion") == "success" for r in decisive)
+        if not bad and len(ordered) > 1 and not succeeded:
             bad = decisive
         verdicts[key] = bad
+        owner, name = key
+        if not bad and succeeded and owner in mapped and owner[1] != "workflow_dispatch":
+            lenders.add((owner[0], name))
     red = []
     for (owner, name), bad in verdicts.items():
         if bad is None:
-            # all cancelled: green only when this job of the same workflow file passed under another trigger
-            passed = isinstance(owner, tuple) and owner[0] != "run" and any(
-                v == [] and isinstance(o, tuple) and o[0] != "run" and o[0] == owner[0] and n == name
-                for (o, n), v in verdicts.items())
+            # all cancelled: green only when this job of the same workflow file succeeded under
+            # another automatic trigger (a manual dispatch may do different work, so it never vouches)
+            passed = owner in mapped and (owner[0], name) in lenders
             bad = [] if passed else [r for a in groups[(owner, name)].values() for r in a]
         red += bad
     return red

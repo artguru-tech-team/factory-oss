@@ -2670,6 +2670,65 @@ class ReleasePlanTest(unittest.TestCase):
             ]
             self.assertFalse(release.ci_green(prod))
 
+    def _ci_green_two_groups(self, lender_conclusion, lender_path, lender_event):
+        # A push run of e2e was cancelled; one more run of a job named e2e may vouch for it.
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "e2e", "conclusion": "cancelled", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "e2e", "conclusion": lender_conclusion, "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/e2e.yml", "event": "push"},
+                                   {"check_suite_id": 11, "path": lender_path, "event": lender_event}]},
+            ]
+            return release.ci_green(prod)
+
+    def test_ci_green_cancelled_push_cleared_by_scheduled_success(self):
+        self.assertTrue(self._ci_green_two_groups("success", ".github/workflows/e2e.yml", "schedule"))
+
+    def test_ci_green_skipped_or_neutral_never_vouches(self):
+        # A job skipped by its if: under another trigger ran nothing on the commit.
+        for conclusion in ("skipped", "neutral"):
+            with self.subTest(conclusion=conclusion):
+                self.assertFalse(self._ci_green_two_groups(conclusion, ".github/workflows/e2e.yml", "schedule"))
+
+    def test_ci_green_dispatch_never_vouches_for_cancelled_push(self):
+        # A manual dispatch may run with other inputs (another migration): it never stands in for push.
+        self.assertFalse(self._ci_green_two_groups("success", ".github/workflows/e2e.yml", "workflow_dispatch"))
+
+    def test_ci_green_other_workflow_file_never_vouches(self):
+        self.assertFalse(self._ci_green_two_groups("success", ".github/workflows/other.yml", "schedule"))
+
+    def test_ci_green_failed_trigger_never_vouches(self):
+        self.assertFalse(self._ci_green_two_groups("failure", ".github/workflows/e2e.yml", "schedule"))
+
+    def test_ci_green_half_failed_trigger_never_vouches(self):
+        # The scheduled run has two e2e jobs, one failed: it holds a success but did not pass.
+        runs = [
+            {"name": "e2e", "conclusion": "cancelled", "id": 1, "check_suite": {"id": 10}},
+            {"name": "e2e", "conclusion": "success", "id": 2, "check_suite": {"id": 11}},
+            {"name": "e2e", "conclusion": "failure", "id": 3, "check_suite": {"id": 11}},
+        ]
+        suite_key = {10: (".github/workflows/e2e.yml", "push"), 11: (".github/workflows/e2e.yml", "schedule")}
+        self.assertEqual(sorted(r["id"] for r in release._red_check_runs(runs, suite_key)), [1, 3])
+
+    def test_ci_green_cancelled_run_of_unknown_workflow_stays_red(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # Suite 10 has no known workflow run, so nothing can vouch for its cancelled job.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "e2e", "conclusion": "cancelled", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "e2e", "conclusion": "cancelled", "id": 3},
+                    {"name": "e2e", "conclusion": "success", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 11, "path": ".github/workflows/e2e.yml", "event": "schedule"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
     def test_ci_green_attempt_with_failure_and_cancel_still_decides(self):
         prod = {"repo": "org/repo", "base": "main"}
         with mock.patch("factory.sources.gh_json") as mock_gh:
