@@ -1018,28 +1018,27 @@ def _workflow_runs(repo: str, head_sha: str) -> list:
     return wf_runs
 
 
-def _red_check_runs(runs: list, suite_path: dict) -> list:
-    """The check runs that keep CI red: only the newest attempt of each (workflow file, job name) counts.
+def _red_check_runs(runs: list, suite_key: dict) -> list:
+    """The check runs that keep CI red, judging each job by its newest attempt that ran to the end.
 
-    A rerun leaves the old attempt's check run on the commit; the newest one decides. A newest run
-    that was cancelled counts as green only when an earlier attempt of the same job succeeded.
-    The key includes the workflow file, so a green job in one workflow never hides a red one of the
-    same name in another; a check run with no known workflow keys on its own suite.
+    A new run of a workflow on the same commit leaves the old run's check runs in place. Check runs
+    are grouped by (workflow file, event, job name), so a green job never hides a red one of the same
+    name in another workflow or trigger. Cancelled attempts are skipped: the newest attempt that was
+    not cancelled decides. A job whose attempts were all cancelled, or whose newest decisive attempt
+    is a failure or still running, stays red. A check run with no known workflow keys on its own
+    suite, and one with no suite on its own id, so it is never grouped with anything else.
     """
     groups: dict = {}
     for r in runs:
         suite = (r.get("check_suite") or {}).get("id")
-        groups.setdefault((suite_path.get(suite, suite), r.get("name")), []).append(r)
+        owner = suite_key.get(suite, suite) if suite is not None else ("run", r.get("id"))
+        groups.setdefault((owner, r.get("name")), []).append(r)
     red = []
     for attempts in groups.values():
         attempts.sort(key=lambda r: r.get("id", 0))
-        newest = attempts[-1]
-        conclusion = newest.get("conclusion")
-        if conclusion in GREEN_CONCLUSIONS:
-            continue
-        if conclusion == "cancelled" and any(a.get("conclusion") == "success" for a in attempts[:-1]):
-            continue
-        red.append(newest)
+        decisive = [a for a in attempts if a.get("conclusion") != "cancelled"] or attempts
+        if decisive[-1].get("conclusion") not in GREEN_CONCLUSIONS:
+            red.append(decisive[-1])
     return red
 
 
@@ -1071,11 +1070,11 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
     bad = [r for r in runs if r.get("conclusion") not in GREEN_CONCLUSIONS]
     names = [r.get("name") for r in runs]
     if any(names.count(r.get("name")) > 1 for r in bad):
-        # Several attempts of one job: map each check suite to its workflow file to group them.
+        # Several attempts of one job: map each check suite to its workflow run to group them.
         head_sha = runs[0].get("head_sha") or target_sha
         wf_runs = _workflow_runs(repo, head_sha)
-        suite_path = {w.get("check_suite_id"): w.get("path") for w in wf_runs if w.get("check_suite_id")}
-        bad = _red_check_runs(runs, suite_path)
+        suite_key = {w["check_suite_id"]: (w.get("path"), w.get("event")) for w in wf_runs if w.get("check_suite_id")}
+        bad = _red_check_runs(runs, suite_key)
     if bad and all(r.get("name") == "Dependabot" and r.get("conclusion") == "failure" for r in bad):
         # A Dependabot update job fails when no update is possible, not when code is
         # broken. A check name is not an identity, so skip only checks whose suite
