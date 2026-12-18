@@ -1004,6 +1004,7 @@ def status(product: str | None = None, now: datetime | None = None) -> tuple[dic
 
 
 GREEN_CONCLUSIONS = ("success", "skipped", "neutral")
+VOUCHING_EVENTS = ("push", "schedule", "workflow_run")  # triggers that run the commit's own tree with no inputs
 
 
 def _workflow_runs(repo: str, head_sha: str) -> list:
@@ -1030,7 +1031,9 @@ def _red_check_runs(runs: list, suite_key: dict) -> list:
     deciding one must hold a success, since a skipped or neutral job proves nothing ran.
     A group whose attempts were all cancelled carries no verdict: it stays red unless the same job
     of the same workflow file ran to a success under another trigger. A skipped or neutral job
-    never vouches (nothing ran), and neither does a manual dispatch (it may do other work).
+    never vouches (nothing ran). Only push, schedule and workflow_run vouch: a dispatch may do other
+    work (inputs, payload) and a pull_request run tests a merge ref. Accepted trade-off: a schedule
+    pass vouches for a push job even if the push run had push-only steps.
     A check run with no known workflow keys on its own suite, and one with no suite on its own id.
     """
     groups: dict = {}
@@ -1057,13 +1060,13 @@ def _red_check_runs(runs: list, suite_key: dict) -> list:
             bad = decisive
         verdicts[key] = bad
         owner, name = key
-        if not bad and succeeded and owner in mapped and owner[1] != "workflow_dispatch":
+        if not bad and succeeded and owner in mapped and owner[1] in VOUCHING_EVENTS:
             lenders.add((owner[0], name))
     red = []
     for (owner, name), bad in verdicts.items():
         if bad is None:
             # all cancelled: green only when this job of the same workflow file succeeded under
-            # another automatic trigger (a manual dispatch may do different work, so it never vouches)
+            # another trigger in VOUCHING_EVENTS
             passed = owner in mapped and (owner[0], name) in lenders
             bad = [] if passed else [r for a in groups[(owner, name)].values() for r in a]
         red += bad

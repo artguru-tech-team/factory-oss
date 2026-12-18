@@ -2694,9 +2694,14 @@ class ReleasePlanTest(unittest.TestCase):
             with self.subTest(conclusion=conclusion):
                 self.assertFalse(self._ci_green_two_groups(conclusion, ".github/workflows/e2e.yml", "schedule"))
 
-    def test_ci_green_dispatch_never_vouches_for_cancelled_push(self):
-        # A manual dispatch may run with other inputs (another migration): it never stands in for push.
-        self.assertFalse(self._ci_green_two_groups("success", ".github/workflows/e2e.yml", "workflow_dispatch"))
+    def test_ci_green_only_automatic_triggers_vouch(self):
+        # A dispatch may run with other inputs (another migration), a pull_request run tests a merge ref.
+        for event in ("workflow_dispatch", "repository_dispatch", "pull_request", "pull_request_target", None):
+            with self.subTest(event=event):
+                self.assertFalse(self._ci_green_two_groups("success", ".github/workflows/e2e.yml", event))
+        for event in ("schedule", "workflow_run"):
+            with self.subTest(event=event):
+                self.assertTrue(self._ci_green_two_groups("success", ".github/workflows/e2e.yml", event))
 
     def test_ci_green_other_workflow_file_never_vouches(self):
         self.assertFalse(self._ci_green_two_groups("success", ".github/workflows/other.yml", "schedule"))
