@@ -1003,6 +1003,76 @@ def status(product: str | None = None, now: datetime | None = None) -> tuple[dic
         return obj, "\n".join(lines)
 
 
+GREEN_CONCLUSIONS = ("success", "skipped", "neutral")
+VOUCHING_EVENTS = ("push", "schedule", "workflow_run")  # triggers that run the commit's own tree with no inputs
+
+
+def _workflow_runs(repo: str, head_sha: str) -> list:
+    wf_runs = []
+    for page in range(1, 11):
+        runs_res = sources.gh_json(
+            "api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100&page={page}") or {}
+        page_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+        wf_runs.extend(page_runs)
+        if len(page_runs) < 100:
+            break
+    return wf_runs
+
+
+def _red_check_runs(runs: list, suite_key: dict) -> list:
+    """The check runs that keep CI red, judging each job by its newest attempt that ran to the end.
+
+    One attempt is one check suite (one workflow run). A new run of a workflow on the same commit
+    leaves the old run's check runs in place, so check runs are grouped by (workflow file, trigger,
+    job name) and then by suite. The trigger stays in the key: a manual dispatch may do different
+    work than the push run it follows, so it never replaces it. Attempts whose runs of that name
+    were all cancelled are skipped, and the newest remaining attempt decides: every run of that
+    name in it must be green (two jobs of one run can share a name). With several attempts the
+    deciding one must hold a success, since a skipped or neutral job proves nothing ran.
+    A group whose attempts were all cancelled carries no verdict: it stays red unless the same job
+    of the same workflow file ran to a success under another trigger. A skipped or neutral job
+    never vouches (nothing ran). Only push, schedule and workflow_run vouch: a dispatch may do other
+    work (inputs, payload) and a pull_request run tests a merge ref. Accepted trade-off: a schedule
+    pass vouches for a push job even if the push run had push-only steps.
+    A check run with no known workflow keys on its own suite, and one with no suite on its own id.
+    """
+    groups: dict = {}
+    mapped = set()  # owners that are a known (workflow file, trigger)
+    for r in runs:
+        suite = (r.get("check_suite") or {}).get("id")
+        attempt = suite if suite is not None else ("run", r.get("id"))
+        owner = suite_key.get(suite, attempt)
+        if suite in suite_key:
+            mapped.add(owner)
+        groups.setdefault((owner, r.get("name")), {}).setdefault(attempt, []).append(r)
+    verdicts = {}  # group key -> red check runs, or None when every attempt was cancelled
+    lenders = set()  # (workflow file, job name) that ran to a success under an automatic trigger
+    for key, attempts in groups.items():
+        ordered = sorted(attempts.values(), key=lambda a: min(r.get("id", 0) for r in a))
+        finished = [a for a in ordered if any(r.get("conclusion") != "cancelled" for r in a)]
+        if not finished:
+            verdicts[key] = None
+            continue
+        decisive = finished[-1]
+        bad = [r for r in decisive if r.get("conclusion") not in GREEN_CONCLUSIONS]
+        succeeded = any(r.get("conclusion") == "success" for r in decisive)
+        if not bad and len(ordered) > 1 and not succeeded:
+            bad = decisive
+        verdicts[key] = bad
+        owner, name = key
+        if not bad and succeeded and owner in mapped and owner[1] in VOUCHING_EVENTS:
+            lenders.add((owner[0], name))
+    red = []
+    for (owner, name), bad in verdicts.items():
+        if bad is None:
+            # all cancelled: green only when this job of the same workflow file succeeded under
+            # another trigger in VOUCHING_EVENTS
+            passed = owner in mapped and (owner[0], name) in lenders
+            bad = [] if passed else [r for a in groups[(owner, name)].values() for r in a]
+        red += bad
+    return red
+
+
 def ci_green(product: dict, sha: str | None = None) -> bool:
     repo = product["repo"]
     target_sha = sha or product.get("base", "develop")
@@ -1027,21 +1097,23 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         runs.extend(page_runs)
         if len(page_runs) < 100:
             break
-    bad = [r for r in runs if r.get("conclusion") not in ("success", "skipped", "neutral")]
+    wf_runs = None
+    bad = [r for r in runs if r.get("conclusion") not in GREEN_CONCLUSIONS]
+    names = [r.get("name") for r in runs]
+    if any(names.count(r.get("name")) > 1 for r in bad):
+        # Several attempts of one job: map each check suite to its workflow file and trigger to group them.
+        head_sha = runs[0].get("head_sha") or target_sha
+        wf_runs = _workflow_runs(repo, head_sha)
+        suite_key = {w["check_suite_id"]: (w["path"], w.get("event")) for w in wf_runs
+                     if w.get("check_suite_id") and w.get("path")}
+        bad = _red_check_runs(runs, suite_key)
     if bad and all(r.get("name") == "Dependabot" and r.get("conclusion") == "failure" for r in bad):
         # A Dependabot update job fails when no update is possible, not when code is
         # broken. A check name is not an identity, so skip only checks whose suite
         # belongs to a GitHub-run Dependabot workflow (path dynamic/dependabot/...).
         # target_sha may be a branch name; the runs filter needs the commit sha.
-        head_sha = bad[0].get("head_sha") or target_sha
-        wf_runs = []
-        for page in range(1, 11):
-            runs_res = sources.gh_json(
-                "api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100&page={page}") or {}
-            page_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
-            wf_runs.extend(page_runs)
-            if len(page_runs) < 100:
-                break
+        if wf_runs is None:
+            wf_runs = _workflow_runs(repo, bad[0].get("head_sha") or target_sha)
         dependabot_suites = {w.get("check_suite_id") for w in wf_runs
                              if w.get("check_suite_id") and w.get("event") == "dynamic"
                              and str(w.get("path", "")).startswith("dynamic/dependabot/")}
