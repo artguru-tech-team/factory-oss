@@ -1018,27 +1018,34 @@ def _workflow_runs(repo: str, head_sha: str) -> list:
     return wf_runs
 
 
-def _red_check_runs(runs: list, suite_key: dict) -> list:
+def _red_check_runs(runs: list, suite_path: dict) -> list:
     """The check runs that keep CI red, judging each job by its newest attempt that ran to the end.
 
-    A new run of a workflow on the same commit leaves the old run's check runs in place. Check runs
-    are grouped by (workflow file, event, job name), so a green job never hides a red one of the same
-    name in another workflow or trigger. Cancelled attempts are skipped: the newest attempt that was
-    not cancelled decides. A job whose attempts were all cancelled, or whose newest decisive attempt
-    is a failure or still running, stays red. A check run with no known workflow keys on its own
-    suite, and one with no suite on its own id, so it is never grouped with anything else.
+    One attempt is one check suite (one workflow run). A new run of a workflow on the same commit
+    leaves the old run's check runs in place, so check runs are grouped by (workflow file, job
+    name) and then by suite; the trigger is not part of the key, since a scheduled or chained run of
+    the same file on the same commit is a rerun too. Attempts whose runs of that name were all
+    cancelled are skipped, and the newest remaining attempt decides: every run of that name in it
+    must be green (two jobs of one run can share a name). When a job has several attempts, the
+    deciding one must hold a success: a skipped or neutral job proves nothing ran, so it cannot
+    replace an older attempt. A job whose attempts were all cancelled stays red. A check run with no
+    known workflow keys on its own suite, and one with no suite on its own id.
     """
     groups: dict = {}
     for r in runs:
         suite = (r.get("check_suite") or {}).get("id")
-        owner = suite_key.get(suite, suite) if suite is not None else ("run", r.get("id"))
-        groups.setdefault((owner, r.get("name")), []).append(r)
+        attempt = suite if suite is not None else ("run", r.get("id"))
+        owner = suite_path.get(suite, attempt)
+        groups.setdefault((owner, r.get("name")), {}).setdefault(attempt, []).append(r)
     red = []
     for attempts in groups.values():
-        attempts.sort(key=lambda r: r.get("id", 0))
-        decisive = [a for a in attempts if a.get("conclusion") != "cancelled"] or attempts
-        if decisive[-1].get("conclusion") not in GREEN_CONCLUSIONS:
-            red.append(decisive[-1])
+        ordered = sorted(attempts.values(), key=lambda a: max(r.get("id", 0) for r in a))
+        finished = [a for a in ordered if any(r.get("conclusion") != "cancelled" for r in a)]
+        decisive = finished[-1] if finished else ordered[-1]
+        bad = [r for r in decisive if r.get("conclusion") not in GREEN_CONCLUSIONS]
+        if not bad and len(ordered) > 1 and not any(r.get("conclusion") == "success" for r in decisive):
+            bad = decisive
+        red += bad
     return red
 
 
@@ -1070,11 +1077,11 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
     bad = [r for r in runs if r.get("conclusion") not in GREEN_CONCLUSIONS]
     names = [r.get("name") for r in runs]
     if any(names.count(r.get("name")) > 1 for r in bad):
-        # Several attempts of one job: map each check suite to its workflow run to group them.
+        # Several attempts of one job: map each check suite to its workflow file to group them.
         head_sha = runs[0].get("head_sha") or target_sha
         wf_runs = _workflow_runs(repo, head_sha)
-        suite_key = {w["check_suite_id"]: (w.get("path"), w.get("event")) for w in wf_runs if w.get("check_suite_id")}
-        bad = _red_check_runs(runs, suite_key)
+        suite_path = {w["check_suite_id"]: w.get("path") for w in wf_runs if w.get("check_suite_id") and w.get("path")}
+        bad = _red_check_runs(runs, suite_path)
     if bad and all(r.get("name") == "Dependabot" and r.get("conclusion") == "failure" for r in bad):
         # A Dependabot update job fails when no update is possible, not when code is
         # broken. A check name is not an identity, so skip only checks whose suite

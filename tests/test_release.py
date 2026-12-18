@@ -2472,7 +2472,7 @@ class ReleasePlanTest(unittest.TestCase):
                 {"state": "pending", "total_count": 0},
                 {"check_runs": [{"name": "Dependabot", "conclusion": "failure", "check_suite": {"id": 8}}]},
                 {"workflow_runs": [dependabot_run,
-                                   {"check_suite_id": 8, "event": "push", "path": ".github/workflows/ci.yml", "event": "push"}]},
+                                   {"check_suite_id": 8, "event": "push", "path": ".github/workflows/ci.yml"}]},
             ]
             self.assertFalse(release.ci_green(prod))
             # No suite id on either side: never treated as a match.
@@ -2621,14 +2621,68 @@ class ReleasePlanTest(unittest.TestCase):
             ]
             self.assertFalse(release.ci_green(prod))
 
-    def test_ci_green_same_job_other_trigger(self):
+    def test_ci_green_newer_skipped_attempt_does_not_replace_failure(self):
         prod = {"repo": "org/repo", "base": "main"}
         with mock.patch("factory.sources.gh_json") as mock_gh:
-            # A dispatch run of the same file may skip work: it does not replace the push run.
+            # A later run that skipped the job (dispatch inputs, an if:) proves nothing ran.
             mock_gh.side_effect = [
                 {"state": "pending", "total_count": 0},
-                {"check_runs": [{"name": "e2e", "conclusion": "failure", "id": 1, "check_suite": {"id": 10}}, {"name": "e2e", "conclusion": "success", "id": 2, "check_suite": {"id": 11}}]},
-                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml", "event": "push"}, {"check_suite_id": 11, "path": ".github/workflows/ci.yml", "event": "workflow_dispatch"}]},
+                {"check_runs": [
+                    {"name": "e2e", "conclusion": "failure", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "e2e", "conclusion": "skipped", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml", "event": "push"},
+                                   {"check_suite_id": 11, "path": ".github/workflows/ci.yml", "event": "workflow_dispatch"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_skipped_then_cancelled_stays_red(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # Only a skipped attempt finished: nothing verified the job.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "e2e", "conclusion": "skipped", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "e2e", "conclusion": "cancelled", "id": 2, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml", "event": "push"},
+                                   {"check_suite_id": 11, "path": ".github/workflows/ci.yml", "event": "push"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_cancelled_chained_and_scheduled_runs_then_success(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # A chained run and a scheduled run of the same file were cancelled; a later chained
+            # run passed. The newest finished attempt decides, whatever started it.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "e2e", "conclusion": "success", "id": 30, "check_suite": {"id": 12}},
+                    {"name": "e2e", "conclusion": "cancelled", "id": 20, "check_suite": {"id": 11}},
+                    {"name": "e2e", "conclusion": "cancelled", "id": 10, "check_suite": {"id": 10}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/e2e.yml", "event": "workflow_run"},
+                                   {"check_suite_id": 11, "path": ".github/workflows/e2e.yml", "event": "schedule"},
+                                   {"check_suite_id": 12, "path": ".github/workflows/e2e.yml", "event": "workflow_run"}]},
+            ]
+            self.assertTrue(release.ci_green(prod))
+
+    def test_ci_green_other_job_in_same_run_is_not_an_attempt(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # lint failed in both runs; a newer run where only test ran never stands in for it.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "lint", "conclusion": "failure", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "lint", "conclusion": "failure", "id": 2, "check_suite": {"id": 11}},
+                    {"name": "test", "conclusion": "success", "id": 3, "check_suite": {"id": 12}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml", "event": "push"},
+                                   {"check_suite_id": 11, "path": ".github/workflows/ci.yml", "event": "push"},
+                                   {"check_suite_id": 12, "path": ".github/workflows/ci.yml", "event": "push"}]},
             ]
             self.assertFalse(release.ci_green(prod))
 
@@ -2653,6 +2707,37 @@ class ReleasePlanTest(unittest.TestCase):
                 {"workflow_runs": []},
             ]
             self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_two_jobs_same_name_in_one_run(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # Two jobs of one workflow run share a name: they are not attempts of each other.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "test", "conclusion": "failure", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "test", "conclusion": "success", "id": 2, "check_suite": {"id": 10}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml", "event": "push"}]},
+            ]
+            self.assertFalse(release.ci_green(prod))
+
+    def test_ci_green_newer_run_supersedes_both_same_name_jobs(self):
+        prod = {"repo": "org/repo", "base": "main"}
+        with mock.patch("factory.sources.gh_json") as mock_gh:
+            # A newer run of the workflow where both same-name jobs pass replaces the older run.
+            mock_gh.side_effect = [
+                {"state": "pending", "total_count": 0},
+                {"check_runs": [
+                    {"name": "test", "conclusion": "failure", "id": 1, "check_suite": {"id": 10}},
+                    {"name": "test", "conclusion": "success", "id": 2, "check_suite": {"id": 10}},
+                    {"name": "test", "conclusion": "success", "id": 3, "check_suite": {"id": 11}},
+                    {"name": "test", "conclusion": "success", "id": 4, "check_suite": {"id": 11}},
+                ]},
+                {"workflow_runs": [{"check_suite_id": 10, "path": ".github/workflows/ci.yml", "event": "push"},
+                                   {"check_suite_id": 11, "path": ".github/workflows/ci.yml", "event": "push"}]},
+            ]
+            self.assertTrue(release.ci_green(prod))
 
     def test_ci_green_cancelled_without_success(self):
         prod = {"repo": "org/repo", "base": "main"}
