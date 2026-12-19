@@ -626,13 +626,7 @@ def decide(
 
     # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
     # With cuts_per_day > 1: wait once that many cuts started today, or while today's last cut is open.
-    today_events = []
-    for entry in journal:
-        if entry.get("product") == product:
-            at_dt = _try_parse_utc(entry.get("at") or "")
-            if at_dt is not None and at_dt.astimezone(TUNIS).date() == today_tunis:
-                today_events.append((at_dt, entry.get("event")))
-    today_events.sort(key=lambda e: e[0])
+    today_events = _events_on(journal, product, today_tunis)
     cuts_today = sum(1 for _, ev in today_events if ev == "started")
     if cuts_per_day == 1:
         if any(ev in ("shipped", "started") for _, ev in today_events):
@@ -640,7 +634,7 @@ def decide(
     else:
         if cuts_today >= cuts_per_day:
             return _wait("already released today")
-        if cuts_today and today_events[-1][1] not in ("shipped", "rolled-back", "rollback-failed"):
+        if cuts_today and today_events[-1][1] not in CUT_FINISHED:
             return _wait("today's earlier release is still open")
 
     # 6. wait if Saturday or Sunday (Africa/Tunis)
@@ -1434,6 +1428,19 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
         asked.setdefault(k, today.isoformat())
 
 
+CUT_FINISHED = ("shipped", "rolled-back", "rollback-failed")
+
+
+def _events_on(journal: list, product: str, day) -> list:
+    """The product's journal (time, event) pairs dated `day` in Africa/Tunis, oldest first."""
+    out = []
+    for e in journal:
+        at = _try_parse_utc(e.get("at") or "") if e.get("product") == product else None
+        if at is not None and at.astimezone(TUNIS).date() == day:
+            out.append((at, e.get("event")))
+    return sorted(out, key=lambda t: t[0])
+
+
 def _keep_stored(state: dict, name: str, stored: dict, today_date) -> bool:
     """True when today's relayed verdict stands. A product with cuts_per_day > 1 plans again when
     that verdict was a wait, or when its cut started after the verdict and has finished."""
@@ -1444,14 +1451,9 @@ def _keep_stored(state: dict, name: str, stored: dict, today_date) -> bool:
     if not stored.get("ship"):
         return False
     stored_at = _try_parse_utc(stored.get("at") or "")
-    events = sorted(
-        (at_dt, e.get("event")) for e in state.get("journal") or []
-        if e.get("product") == name
-        for at_dt in [_try_parse_utc(e.get("at") or "")]
-        if at_dt is not None and at_dt.astimezone(TUNIS).date() == today_date
-    )
+    events = _events_on(state.get("journal") or [], name, today_date)
     started = any(ev == "started" and (stored_at is None or at >= stored_at) for at, ev in events)
-    finished = bool(events) and events[-1][1] in ("shipped", "rolled-back", "rollback-failed")
+    finished = bool(events) and events[-1][1] in CUT_FINISHED
     return not (started and finished)
 
 
