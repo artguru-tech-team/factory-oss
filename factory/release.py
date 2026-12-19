@@ -334,6 +334,12 @@ def _apply_meta(cur, a):
             if key == "color" and not _HEX.match(v):
                 raise FactoryError(f"--color must be a hex colour like #4670CF, got {v!r}")
             cur[key] = v
+    for key in ("pr_cap", "cuts_per_day"):
+        v = getattr(a, key, None)
+        if v is not None:
+            if v < 1:
+                raise FactoryError(f"--{key.replace('_', '-')} must be 1 or more, got {v}")
+            cur[key] = v
     ci_wf = getattr(a, "ci_workflow", None)
     if ci_wf is not None:
         if ci_wf.strip():
@@ -538,7 +544,10 @@ def decide(
     base_sha: str | None = None,
 ) -> dict:
     state = state or {}
-    flow = (state.get("products", {}) or {}).get(product, {}).get("flow")
+    prod_cfg = (state.get("products", {}) or {}).get(product, {})
+    flow = prod_cfg.get("flow")
+    cap = prod_cfg.get("pr_cap") or 10
+    cuts_per_day = prod_cfg.get("cuts_per_day") or 1
     now_utc = _now_utc(now)
     now_tunis = now_utc.astimezone(TUNIS)
     today_tunis = now_tunis.date()
@@ -615,16 +624,24 @@ def decide(
                 if timedelta(0) <= delta < timedelta(hours=24):
                     return _wait("rolled back under 24h ago")
 
-    # 5. wait if a journal "shipped" or "started" for product has today's Africa/Tunis date
+    # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
+    # With cuts_per_day > 1: wait once that many cuts started today, or while today's last cut is open.
+    today_events = []
     for entry in journal:
-        if entry.get("product") == product and entry.get("event") in ("shipped", "started"):
-            at_str = entry.get("at")
-            if at_str:
-                at_dt = _try_parse_utc(at_str)
-                if at_dt is None:
-                    continue
-                if at_dt.astimezone(TUNIS).date() == today_tunis:
-                    return _wait("already released today")
+        if entry.get("product") == product:
+            at_dt = _try_parse_utc(entry.get("at") or "")
+            if at_dt is not None and at_dt.astimezone(TUNIS).date() == today_tunis:
+                today_events.append((at_dt, entry.get("event")))
+    today_events.sort(key=lambda e: e[0])
+    cuts_today = sum(1 for _, ev in today_events if ev == "started")
+    if cuts_per_day == 1:
+        if any(ev in ("shipped", "started") for _, ev in today_events):
+            return _wait("already released today")
+    else:
+        if cuts_today >= cuts_per_day:
+            return _wait("already released today")
+        if cuts_today and today_events[-1][1] not in ("shipped", "rolled-back", "rollback-failed"):
+            return _wait("today's earlier release is still open")
 
     # 6. wait if Saturday or Sunday (Africa/Tunis)
     if weekday_tunis in (5, 6):
@@ -634,14 +651,22 @@ def decide(
     if not ci_green:
         return _wait("CI is not green")
 
-    # 8. take the oldest 10 (the rest held: "over the 10-PR cap")
-    kept = candidate_prs[:10]
-    over_cap = candidate_prs[10:]
+    # 8. take the oldest `cap` PRs (default 10, the rest held: "over the N-PR cap").
+    # A later cut of the day ships no red PR: reds go solo, in the day's first cut.
     held_reasons: dict[int, str] = {}
     for p in no_release_prs:
         held_reasons[p["number"]] = "no-release label"
-    for p in over_cap:
-        held_reasons[p["number"]] = "over the 10-PR cap"
+    shippable = candidate_prs
+    if cuts_today and flow != "factory":
+        shippable = [p for p in candidate_prs if p.get("color") != "red"]
+        for p in candidate_prs:
+            if p.get("color") == "red":
+                held_reasons[p["number"]] = "a red PR ships only in the day's first cut"
+        if not shippable:
+            return _wait("only red PRs left: they ship in tomorrow's first cut")
+    kept = shippable[:cap]
+    for p in shippable[cap:]:
+        held_reasons[p["number"]] = f"over the {cap}-PR cap"
 
     # 9. Friday: keep only green PRs labelled bug/fix; none -> wait
     if weekday_tunis == 4:
@@ -735,8 +760,8 @@ def decide(
             ship_prs = candidate_prs
             held_reasons = {}
             reasons = [f"factory deploys all of main: {len(ship_prs)} PRs"]
-            if len(ship_prs) > 10:
-                reasons.append("over the 10-PR cap")
+            if len(ship_prs) > cap:
+                reasons.append(f"over the {cap}-PR cap")
             if not all_reds and _score(ship_prs) == "red":
                 reasons.append("4 or more yellows make this release red")
 
@@ -1409,6 +1434,27 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
         asked.setdefault(k, today.isoformat())
 
 
+def _keep_stored(state: dict, name: str, stored: dict, today_date) -> bool:
+    """True when today's relayed verdict stands. A product with cuts_per_day > 1 plans again when
+    that verdict was a wait, or when its cut started after the verdict and has finished."""
+    if not stored or not (stored.get("relayed") is True or stored.get("queue_relayed")):
+        return False
+    if ((state.get("products") or {}).get(name) or {}).get("cuts_per_day", 1) <= 1:
+        return True
+    if not stored.get("ship"):
+        return False
+    stored_at = _try_parse_utc(stored.get("at") or "")
+    events = sorted(
+        (at_dt, e.get("event")) for e in state.get("journal") or []
+        if e.get("product") == name
+        for at_dt in [_try_parse_utc(e.get("at") or "")]
+        if at_dt is not None and at_dt.astimezone(TUNIS).date() == today_date
+    )
+    started = any(ev == "started" and (stored_at is None or at >= stored_at) for at, ev in events)
+    finished = bool(events) and events[-1][1] in ("shipped", "rolled-back", "rollback-failed")
+    return not (started and finished)
+
+
 def plan(now: datetime | None = None, only: str | None = None, dry: bool = False) -> dict:
     now_utc = _now_utc(now)
     today_tunis = now_utc.astimezone(TUNIS).strftime("%Y-%m-%d")
@@ -1436,7 +1482,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
     for name in products_to_process:
         prod_cfg = products_cfg[name]
         today_stored = state.get("verdicts", {}).get(today_tunis, {}).get(name)
-        if today_stored and (today_stored.get("relayed") is True or today_stored.get("queue_relayed")):
+        if _keep_stored(state, name, today_stored, today_date):
             computed_verdicts[name] = today_stored
             if not dry:
                 waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
@@ -1566,7 +1612,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         cur_state.setdefault("stale_asked", {})
         for name, v in computed_verdicts.items():
             existing = cur_state["verdicts"][today_tunis].get(name, {})
-            if existing.get("relayed") is True or existing.get("queue_relayed"):
+            if _keep_stored(cur_state, name, existing, today_date):
                 continue
             new_v = {
                 **v,

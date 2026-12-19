@@ -4218,6 +4218,8 @@ def parser():
     p.add_argument("--comms-feature-emails", choices=("on", "off"),
                    help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
+    p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
+    p.add_argument("--cuts-per-day", type=int, help="release cuts a day; later cuts ship no red PR (default 1)")
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
@@ -4236,6 +4238,8 @@ def parser():
     p.add_argument("--comms-feature-emails", choices=("on", "off"),
                    help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
+    p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
+    p.add_argument("--cuts-per-day", type=int, help="release cuts a day; later cuts ship no red PR (default 1)")
 
     p = cmd(g, "record", release_record, "record a release lifecycle event", write=True)
     p.add_argument("product", help="product name")

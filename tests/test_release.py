@@ -1542,6 +1542,89 @@ class ReleaseDecideTest(unittest.TestCase):
             {"number": 12, "reason": "over the 10-PR cap"},
         ])
 
+    def _cuts_state(self, events, cuts=2, cap=None):
+        cfg = {"repo": "acme/app", "cuts_per_day": cuts}
+        if cap:
+            cfg["pr_cap"] = cap
+        journal = [{"at": at, "product": "c2e", "event": ev, "prs": [99], "sha": None, "note": ""} for at, ev in events]
+        return {"paused": {}, "holds": {}, "journal": journal, "products": {"c2e": cfg}}
+
+    def test_pr_cap_20_keeps_20(self):
+        prs = [make_pr(i, f"2026-11-01T00:{i:02d}:00Z", color="green") for i in range(1, 23)]
+        res = release.decide(prs, self._cuts_state([], cuts=1, cap=20), "c2e", True, self.mon)
+        self.assertEqual(res["ship"], list(range(1, 21)))
+        self.assertEqual(res["held"], [{"number": 21, "reason": "over the 20-PR cap"},
+                                       {"number": 22, "reason": "over the 20-PR cap"}])
+
+    def test_one_cut_a_day_still_waits_after_a_shipped_cut(self):
+        state = self._cuts_state([("2026-11-02T05:00:00Z", "started"), ("2026-11-02T06:00:00Z", "shipped")], cuts=1)
+        res = release.decide([make_pr(1, "2026-11-01T00:00:00Z")], state, "c2e", True, self.mon)
+        self.assertEqual(res["reasons"], ["already released today"])
+
+    def test_second_cut_after_the_first_shipped(self):
+        later = datetime(2026, 11, 2, 13, 30, tzinfo=self.tz)
+        state = self._cuts_state([("2026-11-02T06:40:00Z", "started"), ("2026-11-02T08:00:00Z", "shipped")])
+        prs = [make_pr(1, "2026-11-01T01:00:00Z", color="red", score_reasons=["migration"]),
+               make_pr(2, "2026-11-01T02:00:00Z", color="green"),
+               make_pr(3, "2026-11-01T03:00:00Z", color="green")]
+        res = release.decide(prs, state, "c2e", True, later)
+        self.assertEqual(res["verdict"], "cherry-pick")
+        self.assertEqual(res["ship"], [2, 3])
+        self.assertEqual(res["held"], [{"number": 1, "reason": "a red PR ships only in the day's first cut"}])
+
+    def test_first_cut_with_a_red_still_goes_solo(self):
+        prs = [make_pr(1, "2026-11-01T01:00:00Z", color="red", score_reasons=["migration"]),
+               make_pr(2, "2026-11-01T02:00:00Z", color="green")]
+        res = release.decide(prs, self._cuts_state([]), "c2e", True, self.mon)
+        self.assertEqual(res["verdict"], "solo-red")
+        self.assertEqual(res["ship"], [1])
+
+    def test_second_cut_with_only_reds_waits(self):
+        later = datetime(2026, 11, 2, 13, 30, tzinfo=self.tz)
+        state = self._cuts_state([("2026-11-02T06:40:00Z", "started"), ("2026-11-02T08:00:00Z", "shipped")])
+        prs = [make_pr(1, "2026-11-01T01:00:00Z", color="red", score_reasons=["migration"])]
+        res = release.decide(prs, state, "c2e", True, later)
+        self.assertEqual(res["verdict"], "wait")
+        self.assertEqual(res["reasons"], ["only red PRs left: they ship in tomorrow's first cut"])
+
+    def test_second_cut_waits_while_the_first_is_open(self):
+        later = datetime(2026, 11, 2, 13, 30, tzinfo=self.tz)
+        for last in ("started", "held"):
+            with self.subTest(last=last):
+                events = [("2026-11-02T06:40:00Z", "started")] + ([("2026-11-02T07:00:00Z", "held")] if last == "held" else [])
+                res = release.decide([make_pr(2, "2026-11-01T02:00:00Z")], self._cuts_state(events), "c2e", True, later)
+                self.assertEqual(res["reasons"], ["today's earlier release is still open"])
+
+    def test_no_third_cut(self):
+        later = datetime(2026, 11, 2, 16, 0, tzinfo=self.tz)
+        events = [("2026-11-02T06:40:00Z", "started"), ("2026-11-02T08:00:00Z", "shipped"),
+                  ("2026-11-02T12:40:00Z", "started"), ("2026-11-02T14:00:00Z", "shipped")]
+        res = release.decide([make_pr(2, "2026-11-01T02:00:00Z")], self._cuts_state(events), "c2e", True, later)
+        self.assertEqual(res["reasons"], ["already released today"])
+
+    def test_product_set_pr_cap_and_cuts(self):
+        from types import SimpleNamespace
+        cur = {}
+        release._apply_meta(cur, SimpleNamespace(pr_cap=20, cuts_per_day=2))
+        self.assertEqual((cur["pr_cap"], cur["cuts_per_day"]), (20, 2))
+        for bad in ({"pr_cap": 0}, {"cuts_per_day": -1}):
+            with self.subTest(bad=bad), self.assertRaises(release.FactoryError):
+                release._apply_meta({}, SimpleNamespace(**bad))
+
+    def test_keep_stored_verdict(self):
+        day = datetime(2026, 11, 2).date()
+        shipped = {"relayed": True, "ship": [1], "at": "2026-11-02T06:30:00Z"}
+        one = self._cuts_state([("2026-11-02T06:40:00Z", "started"), ("2026-11-02T08:00:00Z", "shipped")], cuts=1)
+        self.assertTrue(release._keep_stored(one, "c2e", shipped, day))
+        two = self._cuts_state([("2026-11-02T06:40:00Z", "started"), ("2026-11-02T08:00:00Z", "shipped")])
+        self.assertFalse(release._keep_stored(two, "c2e", shipped, day))
+        self.assertFalse(release._keep_stored(self._cuts_state([]), "c2e", {"relayed": True, "ship": []}, day))
+        self.assertTrue(release._keep_stored(self._cuts_state([]), "c2e", shipped, day))  # relayed, not cut yet
+        still_open = self._cuts_state([("2026-11-02T06:40:00Z", "started")])
+        self.assertTrue(release._keep_stored(still_open, "c2e", shipped, day))
+        before = self._cuts_state([("2026-11-02T05:00:00Z", "started"), ("2026-11-02T06:00:00Z", "shipped")])
+        self.assertTrue(release._keep_stored(before, "c2e", shipped, day))  # that cut predates the verdict
+
     def test_front_override_beats_cap_and_ships_solo(self):
         prs = [make_pr(i, f"2026-11-01T{i:02d}:00:00Z", color="red", score_reasons=["migration"]) for i in range(1, 13)]
         state = {"products": {"c2e": {"repo": "acme/App"}},

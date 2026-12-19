@@ -46,7 +46,7 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
    and never post `factory/review` on the old head.
 10. **Cut from `baseSha` only on `ship-all`.** The release branch is cut from the plan's
     `Cut from: <baseSha>` line (not `origin/develop`) only when the verdict is `ship-all`, which
-    means nothing is held. If any PR is held (no-release label, 10-PR cap, Friday filter,
+    means nothing is held. If any PR is held (no-release label, PR cap, Friday filter,
     cherry-pick conflict), the shape is `cherry-pick` or `solo-red`.
 11. **Every `factory ask` takes `--project <project-id>`**, read from the `project` field of
     `factory --json release status <product>`.
