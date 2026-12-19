@@ -1579,6 +1579,13 @@ class ReleaseDecideTest(unittest.TestCase):
         self.assertEqual(res["verdict"], "solo-red")
         self.assertEqual(res["ship"], [1])
 
+    def test_a_cut_recorded_only_as_shipped_counts(self):
+        later = datetime(2026, 11, 2, 13, 30, tzinfo=self.tz)
+        state = self._cuts_state([("2026-11-02T08:00:00Z", "shipped")])
+        prs = [make_pr(1, "2026-11-01T01:00:00Z", color="red", score_reasons=["migration"]),
+               make_pr(2, "2026-11-01T02:00:00Z", color="green")]
+        self.assertEqual(release.decide(prs, state, "c2e", True, later)["ship"], [2])
+
     def test_second_cut_with_only_reds_waits(self):
         later = datetime(2026, 11, 2, 13, 30, tzinfo=self.tz)
         state = self._cuts_state([("2026-11-02T06:40:00Z", "started"), ("2026-11-02T08:00:00Z", "shipped")])
@@ -1779,6 +1786,76 @@ class ReleasePlanTest(unittest.TestCase):
         state = release.release()
         today_str = self.mon.astimezone(self.tz).strftime("%Y-%m-%d")
         self.assertTrue(state["verdicts"][today_str]["c2e"]["relayed"])
+
+    def _add_live(self, name, cuts=None):
+        self.ok("release", "product", "add", name, "--repo", f"org/{name}", "--flow", "release-branch",
+                "--project", "p", "--thread", f"t-{name}")
+        extra = ["--cuts-per-day", str(cuts)] if cuts else []
+        self.ok("release", "product", "set", name, "--mode", "live", *extra)
+
+    def _journal(self, *events):
+        state = release.release()
+        state.setdefault("journal", []).extend(
+            {"at": at, "product": prod, "event": ev, "prs": [], "sha": None, "note": ""} for at, prod, ev in events)
+        release.save_release(state)
+
+    def _plan(self, at, prs, later_cut=False, ci=True):
+        with mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+             mock.patch("factory.release.ci_green", return_value=ci), \
+             mock.patch("factory.release.production_failing", return_value=[]), \
+             mock.patch("factory.relay.enqueue_message") as enqueue:
+            verdicts = release.plan(now=at, later_cut=later_cut)
+        relays = [c for c in enqueue.call_args_list if (c.kwargs.get("kind") or "") == "release"]
+        return verdicts, relays
+
+    def test_plan_second_cut_relays_once(self):
+        self._add_live("app", cuts=2)
+        noon = datetime(2026, 11, 2, 12, 0, tzinfo=self.tz)
+        _, relays = self._plan(self.mon, [make_pr(1, "2026-11-01T01:00:00Z")])
+        self.assertEqual(len(relays), 1)
+        self._journal(("2026-11-02T06:40:00Z", "app", "started"), ("2026-11-02T08:00:00Z", "app", "shipped"))
+        verdicts, relays = self._plan(noon, [make_pr(2, "2026-11-01T02:00:00Z")], later_cut=True)
+        self.assertEqual(verdicts["app"]["ship"], [2])
+        self.assertEqual(len(relays), 1)
+        _, relays = self._plan(noon.replace(minute=1), [make_pr(2, "2026-11-01T02:00:00Z")], later_cut=True)
+        self.assertEqual(relays, [])  # relayed, not cut yet: the noon verdict stands
+
+    def test_plan_later_cut_waits_while_first_cut_is_open(self):
+        self._add_live("app", cuts=2)
+        self._plan(self.mon, [make_pr(1, "2026-11-01T01:00:00Z")])
+        self._journal(("2026-11-02T06:40:00Z", "app", "started"))
+        noon = datetime(2026, 11, 2, 12, 0, tzinfo=self.tz)
+        verdicts, relays = self._plan(noon, [make_pr(2, "2026-11-01T02:00:00Z")], later_cut=True)
+        self.assertEqual(relays, [])
+        self.assertEqual(verdicts["app"]["ship"], [1])  # the morning verdict stands
+
+    def test_plan_later_cut_skips_default_products(self):
+        # A product left at one cut a day keeps its morning wait, even if CI turned green by noon.
+        self._add_live("app")
+        self._plan(self.mon, [make_pr(1, "2026-11-01T01:00:00Z")], ci=False)
+        noon = datetime(2026, 11, 2, 12, 0, tzinfo=self.tz)
+        verdicts, relays = self._plan(noon, [make_pr(1, "2026-11-01T01:00:00Z")], later_cut=True)
+        self.assertNotIn("app", verdicts)
+        self.assertEqual(relays, [])
+
+    def test_plan_later_cut_waits_for_the_factory_release(self):
+        self._add_live("app", cuts=2)
+        self._journal(("2026-11-02T06:40:00Z", "app", "started"), ("2026-11-02T08:00:00Z", "app", "shipped"),
+                      ("2026-11-02T10:00:00Z", "factory", "started"))
+        noon = datetime(2026, 11, 2, 12, 0, tzinfo=self.tz)
+        verdicts, relays = self._plan(noon, [make_pr(2, "2026-11-01T02:00:00Z")], later_cut=True)
+        self.assertEqual(verdicts["app"]["reasons"], ["the factory's own release is still open"])
+        self.assertEqual(relays, [])
+
+    def test_in_flight_sees_a_relayed_second_cut(self):
+        day = datetime(2026, 11, 2).date()
+        journal = [{"at": "2026-11-02T06:40:00Z", "product": "app", "event": "started"},
+                   {"at": "2026-11-02T08:00:00Z", "product": "app", "event": "shipped"}]
+        verdicts = {"2026-11-02": {"app": {"relayed": True, "ship": [2], "at": "2026-11-02T11:00:00Z"}}}
+        self.assertTrue(release._has_release_in_flight(journal, day, verdicts=verdicts, product="app"))
+        self.assertTrue(release._has_release_in_flight(journal, day, verdicts=verdicts))
+        morning = {"2026-11-02": {"app": {"relayed": True, "ship": [1], "at": "2026-11-02T06:30:00Z"}}}
+        self.assertFalse(release._has_release_in_flight(journal, day, verdicts=morning, product="app"))
 
     def test_plan_shadow_does_not_relay(self):
         self.ok(

@@ -565,7 +565,7 @@ def decide(
             unmapped_reason = f"{unmapped_count} commit(s) on develop without a PR: not shipped"
 
     # Oldest first, except PRs the owner moved to the front (`factory release queue-action <repo>#<n> front`):
-    # they come first, so they make the 10-PR cap and are the red that ships solo.
+    # they come first, so they make the PR cap and are the red that ships solo.
     repo = ((state.get("products", {}) or {}).get(product, {}).get("repo") or "").lower()
     fronted = {k.lower() for k, v in (state.get("queue_actions") or {}).items() if isinstance(v, dict) and "front" in v}
     prs_sorted = sorted(prs, key=lambda p: (f"{repo}#{p['number']}" not in fronted, p.get("mergedAt", "")))
@@ -627,7 +627,7 @@ def decide(
     # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
     # With cuts_per_day > 1: wait once that many cuts started today, or while today's last cut is open.
     today_events = _events_on(journal, product, today_tunis)
-    cuts_today = sum(1 for _, ev in today_events if ev == "started")
+    cuts_today = max(sum(1 for _, ev in today_events if ev == ev_name) for ev_name in ("started", "shipped"))
     if cuts_per_day == 1:
         if any(ev in ("shipped", "started") for _, ev in today_events):
             return _wait("already released today")
@@ -1305,7 +1305,12 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
         if dt is None:
             continue
         if dt.astimezone(TUNIS).date() == today_date:
-            events_by_prod.setdefault(entry.get("product"), []).append(entry.get("event"))
+            events_by_prod.setdefault(entry.get("product"), []).append((dt, entry.get("event")))
+
+    def since_verdict(evts, v):
+        # A product with several cuts a day: only events after today's verdict belong to its cut.
+        at = _try_parse_utc(v.get("at") or "")
+        return [ev for dt, ev in evts if at is None or dt >= at]
 
     if product is not None:
         today_str = today_date.strftime("%Y-%m-%d") if hasattr(today_date, "strftime") else str(today_date)
@@ -1313,7 +1318,7 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
         v = today_verdicts.get(product, {})
         if not (v.get("relayed") is True and bool(v.get("ship"))):
             return False
-        evts = events_by_prod.get(product, [])
+        evts = since_verdict(events_by_prod.get(product, []), v)
         started_idx = -1
         terminal_idx = -1
         for idx, ev in enumerate(evts):
@@ -1325,9 +1330,10 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
             return terminal_idx < started_idx
         return terminal_idx == -1
 
-    for prod, evts in events_by_prod.items():
+    for prod, timed in events_by_prod.items():
         if prod == "factory":
             continue
+        evts = [ev for _, ev in timed]
         started_idx = -1
         terminal_idx = -1
         for idx, ev in enumerate(evts):
@@ -1345,7 +1351,7 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
             if prod == "factory":
                 continue
             if v.get("relayed") is True and bool(v.get("ship")):
-                evts = events_by_prod.get(prod, [])
+                evts = since_verdict(events_by_prod.get(prod, []), v)
                 if not any(ev in ("shipped", "rolled-back", "rollback-failed") for ev in evts):
                     return True
 
@@ -1457,7 +1463,7 @@ def _keep_stored(state: dict, name: str, stored: dict, today_date) -> bool:
     return not (started and finished)
 
 
-def plan(now: datetime | None = None, only: str | None = None, dry: bool = False) -> dict:
+def plan(now: datetime | None = None, only: str | None = None, dry: bool = False, later_cut: bool = False) -> dict:
     now_utc = _now_utc(now)
     today_tunis = now_utc.astimezone(TUNIS).strftime("%Y-%m-%d")
     today_date = now_utc.astimezone(TUNIS).date()
@@ -1472,6 +1478,10 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         products_to_process = [only]
     else:
         products_to_process = [p for p in sorted(products_cfg.keys()) if p != "factory"]
+    if later_cut:
+        # The midday run: only products that cut more than once a day; the others keep their morning plan.
+        products_to_process = [p for p in products_to_process if p != "factory"
+                               and (products_cfg[p].get("cuts_per_day") or 1) > 1]
 
     computed_verdicts: dict[str, dict] = {}
     computed_prs: dict[str, list[dict]] = {}
@@ -1490,7 +1500,17 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                 waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
             continue
 
-        if name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
+        factory_events = _events_on(state.get("journal", []), "factory", today_date)
+        if later_cut and factory_events and factory_events[-1][1] not in CUT_FINISHED:
+            v = {
+                "verdict": "wait",
+                "ship": [],
+                "held": [],
+                "reasons": ["the factory's own release is still open"],
+                "score": "green",
+            }
+            prs = []
+        elif name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
             v = {
                 "verdict": "wait",
                 "ship": [],
