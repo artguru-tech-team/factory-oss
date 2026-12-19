@@ -1847,6 +1847,21 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertEqual(verdicts["app"]["reasons"], ["the factory's own release is still open"])
         self.assertEqual(relays, [])
 
+    def test_plan_later_cut_waits_for_a_relayed_factory_release(self):
+        # The factory's 11:00 plan was relayed but its release has not started yet.
+        self._add_live("app", cuts=2)
+        self._journal(("2026-11-02T06:40:00Z", "app", "started"), ("2026-11-02T08:00:00Z", "app", "shipped"))
+        state = release.release()
+        state.setdefault("verdicts", {}).setdefault("2026-11-02", {})["factory"] = {
+            "verdict": "ship-all", "ship": [5], "relayed": True, "at": "2026-11-02T10:00:00Z"}
+        release.save_release(state)
+        noon = datetime(2026, 11, 2, 12, 0, tzinfo=self.tz)
+        with mock.patch("factory.queue.queue") as queue:
+            verdicts, relays = self._plan(noon, [make_pr(2, "2026-11-01T02:00:00Z")], later_cut=True)
+        self.assertEqual(verdicts["app"]["reasons"], ["the factory's own release is still open"])
+        self.assertEqual(relays, [])
+        self.assertIsNone(queue.call_args.kwargs["dev_by_product"])  # a wait that read nothing keeps the queue
+
     def test_in_flight_sees_a_relayed_second_cut(self):
         day = datetime(2026, 11, 2).date()
         journal = [{"at": "2026-11-02T06:40:00Z", "product": "app", "event": "started"},

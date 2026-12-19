@@ -886,7 +886,7 @@ From `deploy/crontab.txt`:
 0 14 * * 1-5 /usr/bin/python3 $HOME/factory-live/bin/factory job run release-self-2 --every 1440 --grace 3000 -- /usr/bin/python3 $HOME/factory-live/bin/factory release plan --only factory >> $HOME/.factory/release.log 2>&1 # factory-release-self-2
 ```
 
-The 07:30 run plans daily releases for all products except Factory. The 12:00 run (`--later-cut`) plans only products with `cuts_per_day` above 1, and waits while the factory's own 11:00 release is still open; other products keep their morning plan. Factory deploys last, in its own runs at 11:00 and 14:00 after other products' watch windows have ended.
+The 07:30 run plans daily releases for all products except Factory. The 12:00 run (`--later-cut`) plans only products with `cuts_per_day` above 1, and waits while the factory's own 11:00 release is relayed or still open (that day has no second cut); other products keep their morning plan. Factory deploys last, in its own runs at 11:00 and 14:00 after other products' watch windows have ended.
 Cron runs on server time (CET/CEST); in summer the 07:30 run is 06:30 Tunis.
 
 ### Commands

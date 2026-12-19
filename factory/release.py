@@ -625,7 +625,7 @@ def decide(
                     return _wait("rolled back under 24h ago")
 
     # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
-    # With cuts_per_day > 1: wait once that many cuts started today, or while today's last cut is open.
+    # With cuts_per_day > 1: wait once that many cuts started or shipped today, or while today's last cut is open.
     today_events = _events_on(journal, product, today_tunis)
     cuts_today = max(sum(1 for _, ev in today_events if ev == ev_name) for ev_name in ("started", "shipped"))
     if cuts_per_day == 1:
@@ -1435,6 +1435,7 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
 
 
 CUT_FINISHED = ("shipped", "rolled-back", "rollback-failed")
+FACTORY_OPEN = "the factory's own release is still open"  # a later cut's wait: nothing was read
 
 
 def _events_on(journal: list, product: str, day) -> list:
@@ -1501,12 +1502,14 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             continue
 
         factory_events = _events_on(state.get("journal", []), "factory", today_date)
-        if later_cut and factory_events and factory_events[-1][1] not in CUT_FINISHED:
+        factory_open = (factory_events and factory_events[-1][1] not in CUT_FINISHED) or _has_release_in_flight(
+            state.get("journal", []), today_date, verdicts=state.get("verdicts", {}), product="factory")
+        if later_cut and factory_open:
             v = {
                 "verdict": "wait",
                 "ship": [],
                 "held": [],
-                "reasons": ["the factory's own release is still open"],
+                "reasons": [FACTORY_OPEN],
                 "score": "green",
             }
             prs = []
@@ -1554,7 +1557,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                      "reasons": [f"production already failing {', '.join(names)}: "
                                  + "; ".join(f"{f['name']} {f['detail']}".strip() for f in failing)]}
 
-        read_ok = not str((v.get("reasons") or [""])[0]).startswith(("could not read", "other releases still in flight"))
+        read_ok = not str((v.get("reasons") or [""])[0]).startswith(("could not read", "other releases still in flight", FACTORY_OPEN))
         if not dry:
             try:
                 from . import queue as queue_mod
