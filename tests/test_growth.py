@@ -87,6 +87,37 @@ class Ranking(Base):
         growth.pin(b["id"], undo=True)
         self.assertEqual(growth.state()["dissent"], {})
 
+    def test_a_new_pin_replaces_the_product_s_old_pin(self):
+        a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
+        (w,) = self.add("widget", idea("w"))
+        growth.pin(b["id"], now=NOW)
+        growth.pin(w["id"], now=NOW)
+        growth.pin(c["id"], now=NOW)
+        st = growth.state()
+        self.assertEqual([i["id"] for i in st["ideas"] if i.get("pin")], [c["id"], w["id"]])
+        self.assertEqual(set(st["dissent"]), {c["id"]})  # b's dissent goes with its pin; w was the agent's own top
+        self.assertIn(f"unpinned {b['id']}", " ".join(e["text"] for e in st["log"]))
+
+    def test_a_new_pin_leaves_a_running_pinned_test_and_its_dissent(self):
+        a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
+        growth.pin(b["id"], now=NOW)
+        growth.start(b["id"], now=NOW)
+        growth.pin(c["id"], now=NOW)
+        st = growth.state()
+        self.assertEqual(set(st["dissent"]), {b["id"], c["id"]})  # b's verdict still logs who was right
+        growth.pin(b["id"], now=NOW)  # pinning it again changes nothing
+        self.assertEqual(set(growth.state()["dissent"]), {b["id"], c["id"]})
+
+    def test_pinning_an_idea_that_is_not_ranked_keeps_the_proposed_pin(self):
+        a, b, c = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5), idea("c", 3, 3, 5))
+        growth.start(a["id"], now=NOW)
+        growth.result(a["id"], "+1", 10)
+        growth.verdict(a["id"], "iterate")
+        growth.pin(b["id"], now=NOW)  # over c, the agent's top
+        growth.pin(a["id"], now=NOW)  # an iterating idea is never ranked: its pin replaces nothing
+        st = growth.state()
+        self.assertEqual((growth.ranked("acme", st, NOW)[0]["id"], set(st["dissent"])), (b["id"], {b["id"]}))
+
     def test_snooze_hides_until_it_ends(self):
         (a,) = self.add("acme", idea("a"))
         growth.snooze(a["id"], 2, now=NOW)
