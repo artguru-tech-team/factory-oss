@@ -681,7 +681,9 @@ def check_relay(ctx):
                   + (". It is saved and goes out by itself once an agent is there" if relay._waits_for_agent(it)
                      else ". It is saved, but the delivery failed: answer the item again, with a note, to send it")
                   + f". Now: {err}.")
-        act = {"kind": "escalate", **({"project": proj} if proj else {})}
+        # an answer to our own item is recorded, not escalated: a new item about it would offer "fix" again and loop
+        kind = "record" if (open_item or {}).get("from") == SENDER else "escalate"
+        act = {"kind": kind, **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
 
@@ -873,8 +875,8 @@ def _escalate(project, title, context):
     if not project:
         raise FactoryError("no project to file the inbox item under: set config supervisor.project")
     return store.add_ask_item(project, "urgent", store.strip_links(title), "Supervisor", store.strip_links(context),
-                              [["seen", "Seen, I will handle it"], ["mute", "Mute it (factory supervise mute)"]],
-                              "seen", "The supervisor found a gap between the plan and the facts.", SENDER, None)["id"]
+                              [["fix", "Have an agent fix it"], ["mute", "Mute it (factory supervise mute)"]],
+                              "fix", "The supervisor found a gap between the plan and the facts.", SENDER, None)["id"]
 
 
 def _escalation(f, budget_hit, last_error=None, agent_at=None):
