@@ -569,13 +569,26 @@ class Memo(Base):
         growth.autonomy("acme", "observe")
         self.assertIsNone(growth.memo(NOW))
 
-    def test_no_open_project_files_nothing_until_one_is_configured(self):
+    def test_no_project_to_file_on_is_an_error_not_a_quiet_day(self):
         os.remove(store.path(store.project_rel("acme", "p1")))
         self.add("acme", idea("a"))
-        self.assertIsNone(growth.memo(NOW))
+        with self.assertRaisesRegex(FactoryError, "growth.project"):
+            growth.memo(NOW)
+        (m,) = self.add("acme", idea("m", tags=["checkout"]))
+        with self.assertRaisesRegex(FactoryError, "^no project the page draws to file the question on"):
+            growth.ask(m["id"])
         self.project("p2")
         config.set_value("growth.project", "p2")
         self.assertEqual(growth.memo(NOW)["project"], "p2")
+
+    def test_a_closed_configured_project_still_takes_the_memo(self):
+        self.project("p2")
+        config.set_value("growth.project", "p1")
+        store.save_project({**store.find_project("p1"), "closedAt": store.iso(NOW)})
+        self.add("acme", idea("a"))
+        self.assertEqual(growth.memo(NOW)["project"], "p1")  # the page draws closed projects
+        (m,) = self.add("acme", idea("m", tags=["checkout"]))
+        self.assertEqual(growth.ask(m["id"])["project"], "p1")  # the money question too
 
 
 class Cli(Base):
