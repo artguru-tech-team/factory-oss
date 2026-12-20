@@ -66,6 +66,7 @@ stop the jobs it measures.
 | `support-weekly` | Mon 08:00 (`#off`) | 7.5 d | weekly bug summary inbox item | `support-weekly.log` |
 | `support-outputs` | Mon 08:15 (`#off`) | 7.5 d | weekly model-drafted support items | `support-outputs.log` |
 | `release` | Mon-Fri 07:30 | 74 h | the daily release plan, every product | `release.log` |
+| `release-2` | Mon-Fri 12:00 | 74 h | second release cut, products with `cuts_per_day` > 1 | `release.log` |
 | `release-self` | Mon-Fri 11:00 | 74 h | the release plan for the factory itself | `release.log` |
 | `release-self-2` | Mon-Fri 14:00 | 74 h | second factory release-plan pass | `release.log` |
 | `fixlane-triage` | daily 06:00 | 25 h | triage the board into the fix lane | `fixlane.log` |

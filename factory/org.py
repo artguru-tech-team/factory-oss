@@ -84,7 +84,7 @@ REGISTRY = [
     {"id": "release", "name": "Release manager", "ini": "RM", "reports": "owner", "lead": True,
      "job": "Each weekday, decides per product whether to cut a release, reviews its risk, merges, deploys, "
             "watches health and rolls back on its own for live products.",
-     "when": "Weekdays 07:30, 11:00 and 14:00", "at": ["07:30", "11:00", "14:00"], "days": "1-5",
+     "when": "Weekdays 07:30, 11:00, 12:00 and 14:00", "at": ["07:30", "11:00", "12:00", "14:00"], "days": "1-5",
      "reads": ["develop / main", "CI", "Release plan"], "writes": ["Release PRs", "Deploys", "Release reports"],
      "cli": "factory release plan"},
     {"id": "plumbing", "name": "Plumbing", "ini": "PL", "reports": "owner", "lead": True, "group": True,
