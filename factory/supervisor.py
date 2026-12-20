@@ -679,10 +679,12 @@ def check_relay(ctx):
             title = f"{whose} answer reached no agent: {open_item.get('title')}"[:120]
             ev = (f'{by or "You"} answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
                   + (". It is saved and goes out by itself once an agent is there" if relay._waits_for_agent(it)
-                     else ". It is saved, but the delivery failed: answer the item again, with a note, to send it")
+                     else ". It is saved, but the delivery failed: answer the item again"
+                     + ("" if open_item.get("from") == SENDER else ", with a note,") + " to send it")
                   + f". Now: {err}.")
-        # an answer to our own item is recorded, not escalated: a new item about it would offer "fix" again and loop
-        kind = "record" if (open_item or {}).get("from") == SENDER else "escalate"
+        # a failed answer to our own item about an earlier failed answer is recorded, not escalated: a new item
+        # would offer "fix" again and loop. A first failed answer still reaches the owner once.
+        kind = "record" if str((open_item or {}).get("signature") or "").startswith("relay:") else "escalate"
         act = {"kind": kind, **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
@@ -870,13 +872,15 @@ def heartbeat(now=None):
 
 # ---------- acting ----------
 
-def _escalate(project, title, context):
+def _escalate(project, title, context, signature=None):
+    """File the owner's inbox item for a finding; the item keeps the finding's signature when given."""
     project = project or config.get("supervisor.project")
     if not project:
         raise FactoryError("no project to file the inbox item under: set config supervisor.project")
     return store.add_ask_item(project, "urgent", store.strip_links(title), "Supervisor", store.strip_links(context),
                               [["fix", "Have an agent fix it"], ["mute", "Mute it (factory supervise mute)"]],
-                              "fix", "The supervisor found a gap between the plan and the facts.", SENDER, None)["id"]
+                              "fix", "The supervisor found a gap between the plan and the facts.", SENDER, None,
+                              extra={"signature": signature} if signature else None)["id"]
 
 
 def _escalation(f, budget_hit, last_error=None, agent_at=None):
@@ -1054,7 +1058,7 @@ def perform(f, action, budget_hit=False, now=None, last_error=None):
     if kind == "escalate":
         esc = ((action["title"], action["context"]) if action.get("title") and action.get("context")
                else _escalation(f, budget_hit, last_error, action.get("agent_at")))
-        item_id = _escalate(action.get("project"), *esc)
+        item_id = _escalate(action.get("project"), *esc, f.get("signature"))
         if action.get("dead_twice") and not action.get("dead_twice_recorded"):
             try:  # the inbox item is filed: a failed level write must not file it again next run
                 _record_relaunch_incident(f, action, now=now)

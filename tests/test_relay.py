@@ -1741,12 +1741,26 @@ class RelayTest(unittest.TestCase):
             serve.save_answers({item["id"]: {"choice": "fix", "note": ""}})
         self.assertTrue(relay._waits_for_agent(relay.load_outbox()[-1]))
         (f,) = supervisor.check_relay({})
-        self.assertEqual(f["action"]["kind"], "record")  # shown in `supervise list`, no new inbox item
-        with store.lock():  # delivered to a live thread whose run then failed: recorded too, never lost
+        self.assertEqual(f["action"]["kind"], "escalate")  # a first failed fix reaches the owner once
+        # the owner answers "fix" on that item and it fails too: recorded, no third item, so no loop
+        sub = store.add_ask_item("ds", "urgent", f["title"], "Supervisor", f["evidence"],
+                                 [["fix", "Have an agent fix it"], ["mute", "Mute it"]], "fix", "why",
+                                 supervisor.SENDER, None, extra={"signature": f["signature"]})
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": db}), mock.patch("factory.relay.trigger_delivery_async"), \
+             mock.patch("factory.relay.threadless_route", return_value=("route", None, "nobody")):
+            serve.save_answers({sub["id"]: {"choice": "fix", "note": ""}})
+        with store.lock():  # delivered to a live thread whose run then failed: the same holds
             ob = relay.load_outbox()
             ob[-1].update(thread="t-disp", lastError="run ended without starting")
             relay._save_outbox(ob)
-        self.assertEqual([f["action"]["kind"] for f in supervisor.check_relay({})], ["record"])
+        with store.lock():  # the first answer's delivery to a live autopilot thread failed as well
+            ob = relay.load_outbox()
+            next(x for x in reversed(ob) if x["itemId"] == item["id"]).update(thread="t-auto", lastError="run ended without starting")
+            relay._save_outbox(ob)
+        got = {g["action"]["kind"]: g for g in supervisor.check_relay({})}
+        self.assertEqual(sorted(got), ["escalate", "record"])
+        self.assertIn("ds: phase late", got["escalate"]["title"])
+        self.assertIn("answer the item again to send it", got["escalate"]["evidence"])  # a bare click is enough
 
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm
