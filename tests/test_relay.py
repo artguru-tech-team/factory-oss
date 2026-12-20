@@ -1761,6 +1761,16 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(sorted(got), ["escalate", "record"])
         self.assertIn("ds: phase late", got["escalate"]["title"])
         self.assertIn("answer the item again to send it", got["escalate"]["evidence"])  # a bare click is enough
+        # the answer on the relay item was handed to the dispatcher, which failed too: still recorded, not a new item
+        with store.lock():
+            ob = relay.load_outbox()
+            ans = next(x for x in reversed(ob) if x["itemId"] == sub["id"])
+            ans.update(thread="t-auto", reroutedAt=ans["at"], rerouteId="rr-1")
+            ob.append({"id": "rr-1", "thread": "t-disp", "text": "reroute", "kind": "release", "state": "undelivered",
+                       "rerouteOf": ans["id"], "at": ans["at"], "lastError": "run ended without starting"})
+            relay._save_outbox(ob)
+        rr_f = next(g for g in supervisor.check_relay({}) if g["signature"] == "relay:rr-1:undelivered")
+        self.assertEqual(rr_f["action"]["kind"], "record")
 
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm

@@ -684,7 +684,9 @@ def check_relay(ctx):
                   + f". Now: {err}.")
         # a failed answer to our own item about an earlier failed answer is recorded, not escalated: a new item
         # would offer "fix" again and loop. A first failed answer still reaches the owner once.
-        kind = "record" if str((open_item or {}).get("signature") or "").startswith("relay:") else "escalate"
+        orig = by_id.get(it.get("rerouteOf")) if it.get("rerouteOf") else None  # a reroute carries the answer on
+        about = open_items.get(relay._extract_item_id(orig)) if orig else open_item
+        kind = "record" if str((about or {}).get("signature") or "").startswith("relay:") else "escalate"
         act = {"kind": kind, **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
