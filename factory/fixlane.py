@@ -19,6 +19,7 @@ from .store import FactoryError
 
 FIXLANE_REL = "fixlane.json"
 DEFAULT_MAX_PER_DAY = 3
+DEFAULT_MAX_OPEN_PRS = 10
 DEFAULT_TASKS_DIR = "/var/spool/fix-gate/tasks"
 DEFAULT_BASE = "develop"
 TIMEOUT_HOURS = 6
@@ -314,11 +315,7 @@ def product_of(repo, products=None):
                  if str(repo).lower() in [str(r).lower() for r in (p or {}).get("repos") or []]), None)
 
 
-def get_ready_issues(rules, now=None):
-    products = _lane_products(rules)
-    issues, repo_errors, _ = board.search_issues(products)
-    open_by_closed, _ = board._collect_pr_index(products, now, repo_errors)
-
+def _ready_candidates(rules, issues, open_by_closed, repo_errors):
     candidates = []
     for it in issues:
         if (it.get("state") or "").lower() != "open":
@@ -360,6 +357,86 @@ def get_ready_issues(rules, now=None):
     return candidates
 
 
+def _scan_ready_issues(rules, now=None):
+    products = _lane_products(rules)
+    issues, repo_errors, _ = board.search_issues(products)
+    open_by_closed, _ = board._collect_pr_index(products, now, repo_errors)
+    return _ready_candidates(rules, issues, open_by_closed, repo_errors), open_by_closed
+
+
+def get_ready_issues(rules, now=None):
+    candidates, _ = _scan_ready_issues(rules, now=now)
+    return candidates
+
+
+_ORIG_GET_READY_ISSUES = get_ready_issues
+
+
+def _has_active_tasks(state):
+    return any(t.get("state") in ("pushed", "running") for t in state.get("tasks", {}).values())
+
+
+def count_open_fix_prs(state, rules, open_by_closed):
+    """Count unique open PRs across all lane repos belonging to fix-lane tasks."""
+    open_urls = set()
+    open_refs = set()
+    open_by_issue = {}
+    for (issue_repo, issue_num), prs in (open_by_closed or {}).items():
+        norm_issue_repo = (issue_repo or "").lower()
+        for p in prs or []:
+            url = p.get("url")
+            repo = (p.get("repo") or "").lower()
+            num = p.get("number")
+            if url:
+                open_urls.add(url)
+            if repo and num is not None:
+                try:
+                    open_refs.add((repo, int(num)))
+                except (TypeError, ValueError):
+                    pass
+            open_by_issue.setdefault((norm_issue_repo, issue_num), []).append(p)
+
+    counted = set()
+    for t in state.get("tasks", {}).values():
+        t_state = t.get("state")
+        if t_state not in ("pushed", "running"):
+            continue
+        raw_repo = t.get("github") or t.get("repo") or ""
+        lane = lane_repo(raw_repo, rules)
+        if not lane:
+            continue
+        _, rcfg = lane
+        canon_repo = (rcfg.get("github") or raw_repo).lower()
+        if t_state == "pushed":
+            pr_url = t.get("pr_url")
+            pr_num = t.get("pr")
+            if pr_num is None and pr_url:
+                tail = str(pr_url).rstrip("/").rsplit("/", 1)[-1]
+                if tail.isdigit():
+                    pr_num = int(tail)
+            ref = None
+            if pr_num is not None:
+                try:
+                    ref = (canon_repo, int(pr_num))
+                except (TypeError, ValueError):
+                    ref = None
+            if (pr_url and pr_url in open_urls) or (ref and ref in open_refs):
+                counted.add(ref or pr_url)
+        elif t_state == "running":
+            for p in open_by_issue.get((canon_repo, t.get("number")), []):
+                p_repo = (p.get("repo") or canon_repo).lower()
+                p_num = p.get("number")
+                if p_num is not None:
+                    try:
+                        counted.add((p_repo, int(p_num)))
+                        continue
+                    except (TypeError, ValueError):
+                        pass
+                if p.get("url"):
+                    counted.add(p["url"])
+    return len(counted)
+
+
 def run(dry=False, now=None):
     try:
         with fixlane_flock():
@@ -384,12 +461,24 @@ def _run_locked(dry=False, now=None):
         return {"enabled": False, "picked": []}, "fixlane is disabled (config fixlane.enabled is false)"
 
     rules = load_rules()
-    candidates = get_ready_issues(rules, now=now)
-
     state = load_state()
     started_today = count_started_today(state, now)
-    # Strict here: a typo in the cap must stop the lane, not quietly build the default number.
+    # Strict here: a typo in either cap must stop the lane, not quietly build the default number.
     available_today = max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)) - started_today)
+    open_limit = max(0, int(config.get("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)))
+
+    if get_ready_issues is _ORIG_GET_READY_ISSUES:
+        candidates, open_by_closed = _scan_ready_issues(rules, now=now)
+    else:
+        candidates = get_ready_issues(rules, now=now)
+        open_by_closed = board._collect_pr_index(_lane_products(rules), now, {})[0] if _has_active_tasks(state) else {}
+
+    open_count = count_open_fix_prs(state, rules, open_by_closed)
+    if open_limit > 0 and open_count >= open_limit:
+        reason = f"{open_count} open fix PRs, limit {open_limit}: no new task"
+        return {"dry": dry, "picked": [], "open_prs": open_count, "max_open_prs": open_limit, "reason": reason}, reason
+
+    available = min(available_today, open_limit - open_count) if open_limit > 0 else available_today
 
     tasks_dir = get_tasks_dir()
     filtered = []
@@ -404,7 +493,7 @@ def _run_locked(dry=False, now=None):
     if dry:
         to_pick, lines = [], []
         for c in filtered:
-            if len(to_pick) >= available_today:
+            if len(to_pick) >= available:
                 break
             verdict = levels.peek("send-agent", f"fixlane:{c['repo']}#{c['number']}", product_of(c["repo"], products), now=now)
             if verdict in ("allowed", "approved"):
@@ -413,11 +502,12 @@ def _run_locked(dry=False, now=None):
             else:
                 lines.append(f"would not pick: {c['repo']}#{c['number']}: send-agent is {verdict}")
         text = "\n".join(lines) or "no issues to pick"
-        return {"dry": True, "picked": [c["number"] for c in to_pick], "candidates": to_pick}, text
+        return {"dry": True, "picked": [c["number"] for c in to_pick], "candidates": to_pick,
+                "open_prs": open_count, "max_open_prs": open_limit}, text
 
     picked_results, asks = [], []
     for c in filtered:
-        if len(picked_results) + len(asks) >= available_today:  # never more asks than builds left today
+        if len(picked_results) + len(asks) >= available:  # never more asks than builds left today or open PR slots
             break
         rcfg = c["rcfg"]
         base = c.get("base") or resolve_base(rcfg, rules, repo=c["repo"])
@@ -529,7 +619,7 @@ def _run_locked(dry=False, now=None):
 
     lines = [f"Fix lane started: {p['id']}" for p in picked_results] + asks
     text = "\n".join(lines) or "no issues to pick"
-    return {"dry": False, "picked": picked_results}, text
+    return {"dry": False, "picked": picked_results, "open_prs": open_count, "max_open_prs": open_limit}, text
 
 
 def _quoted(lines):
@@ -1030,6 +1120,14 @@ def max_per_day():
         return DEFAULT_MAX_PER_DAY
 
 
+def max_open_prs():
+    """The lane's open PR cap (0 means no limit). A bad config value falls back to the default."""
+    try:
+        return max(0, int(config.get("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)))
+    except (TypeError, ValueError, FactoryError):
+        return DEFAULT_MAX_OPEN_PRS
+
+
 TRIAGE_MAX_LISTED = 20
 
 
@@ -1125,16 +1223,55 @@ def triage(now=None):
             "; ".join([f"triage asked for {len(intake)} intake issue(s)", *left]))
 
 
-def status():
+def status(now=None):
     state = load_state()
     tasks = list(state.get("tasks", {}).values())
     tasks.sort(key=lambda x: x.get("startedAt") or "", reverse=True)
-    lines = [
+    limit = max_open_prs()
+    open_count, open_error = 0, None
+    if _has_active_tasks(state):
+        try:
+            rules = load_rules()
+            repo_errors = {}
+            open_by_closed, _ = board._collect_pr_index(
+                _lane_products(rules), now or datetime.now(timezone.utc), repo_errors,
+            )
+            active_repos = set()
+            for t in tasks:
+                if t.get("state") in ("pushed", "running"):
+                    lane = lane_repo(t.get("github") or t.get("repo") or "", rules)
+                    if lane:
+                        active_repos.add(lane[1].get("github") or t.get("github") or t.get("repo"))
+            failed_active = {r: repo_errors[r] for r in active_repos if r in repo_errors}
+            if active_repos and len(failed_active) == len(active_repos):
+                open_count = None
+                open_error = "; ".join(f"{r}: {e}" for r, e in sorted(failed_active.items()))
+            else:
+                open_count = count_open_fix_prs(state, rules, open_by_closed)
+                if failed_active:
+                    open_error = "; ".join(f"{r}: {e}" for r, e in sorted(failed_active.items()))
+        except Exception as e:
+            open_count = None
+            open_error = str(e)
+
+    limit_note = f"limit {limit}" + (" (no limit)" if limit == 0 else "")
+    if open_count is None:
+        summary = f"open fix PRs: unknown ({open_error}), {limit_note}"
+    else:
+        summary = f"open fix PRs: {open_count}, {limit_note}"
+        if open_error:
+            summary += f" (errors: {open_error})"
+
+    task_lines = [
         f"{t.get('id')}\t{t.get('repo')}\t#{t.get('number')}\t{t.get('state')}\t{t.get('startedAt')}"
         for t in tasks
     ]
-    text = "\n".join(lines) or "no fixlane tasks"
-    return {"tasks": tasks}, text
+    lines = [summary, *(task_lines or ["no fixlane tasks"])]
+    text = "\n".join(lines)
+    res = {"tasks": tasks, "open_prs": open_count, "max_open_prs": limit}
+    if open_error:
+        res["open_prs_error"] = open_error
+    return res, text
 
 
 def doctor():
