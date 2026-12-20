@@ -4,6 +4,7 @@
 returns findings {signature, severity, title, evidence, action}. A finding is stored by signature in
 supervisor.json, acted on at most twice per signature per 24 h, escalated once after that, then left quiet
 until it clears. See README "Supervisor"."""
+import json
 import os
 import re
 import shutil
@@ -22,7 +23,9 @@ DEGRADED_FAILS = 3  # consecutive failed actions on one finding that make `statu
 WINDOW = timedelta(hours=24)
 LATE_MIN, DEAD_MIN = 35, 60  # late: 5 min of slack over the */30 cron, so a build in the run's minute does not flicker
 STALE_UPDATE_DAYS = 3
-STUCK_MIN = 45  # silent running turn before flagging stuck (distinct from t3.SILENT = 2 h)
+STUCK_MIN = 10  # silent running turn before flagging stuck (distinct from t3.SILENT = 2 h)
+STUCK_TOOL_MIN = 30  # running tool call with no result yet is exempted until 30 min
+LOOP_MIN = 5  # identical consecutive tool calls in a row before flagging looping
 STUCK_MAX_AGE = timedelta(hours=48)
 DEFER_MAX = timedelta(days=3)  # a relaunch deferred longer than this goes to the owner
 CLAIM_AGE = timedelta(days=7)
@@ -537,44 +540,138 @@ def check_done_claims(ctx):
     return out
 
 
+def _running_tool_call_started(items):
+    """Start UTC datetime of the thread's latest turn item if it is an unfinished tool call, else None."""
+    if not items:
+        return None
+    _, _, typ, status, upd_dt, payload = items[0]
+    if typ not in t3.TOOL_ITEM_TYPES or status not in ("running", "pending"):
+        return None
+    if payload.get("completedAt") or payload.get("output") is not None or payload.get("result") is not None:
+        return None
+    return t3.utc_ts(payload.get("startedAt")) or t3.utc_ts(payload.get("updatedAt")) or upd_dt
+
+
+def _tool_call_key(typ, payload):
+    """Canonical (tool_name, normalized_input) for a tool turn item, or (None, None) when unknown."""
+    if typ not in t3.TOOL_ITEM_TYPES or not isinstance(payload, dict):
+        return None, None
+    name = payload.get("toolName") or payload.get("name") or payload.get("tool") or typ
+    raw = None
+    for field in ("input", "arguments", "args", "command", "query"):
+        if field in payload and payload[field] is not None:
+            raw = payload[field]
+            break
+    if raw is None and typ == "file_change" and (payload.get("fileName") or payload.get("path")):
+        raw = {
+            "fileName": payload.get("fileName") or payload.get("path"),
+            "operation": payload.get("operation"),
+            "diffStr": payload.get("diffStr"),
+        }
+    if raw is None:
+        return None, None
+    try:
+        norm = raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True, separators=(",", ":"))
+    except TypeError:
+        norm = repr(raw)
+    return str(name), norm
+
+
+def _looping_tool_call(items):
+    """Return (tool_name, count) when the latest LOOP_MIN+ tool calls in the current turn are identical."""
+    cur_run = None
+    target = None
+    count = 0
+    for run_id, _, typ, _, _, payload in items:
+        if run_id:
+            if cur_run is None:
+                cur_run = run_id
+            elif run_id != cur_run:
+                break
+        if typ == "user_message":
+            break
+        if typ not in t3.TOOL_ITEM_TYPES:
+            continue
+        key = _tool_call_key(typ, payload)
+        if key[0] is None:
+            break
+        if target is None:
+            target = key
+            count = 1
+        elif key == target:
+            count += 1
+        else:
+            break
+    return (target[0], count) if count >= LOOP_MIN else None
+
+
 def check_stuck_sessions(ctx):
-    """Running threads with no new activity for 45+ min while in a turn (distinct from t3.SILENT = 2 h)."""
+    """Running threads silent 10+ min (unless an unfinished tool call started < 30 min ago),
+    or repeating the same tool call with identical input 5+ times in a row."""
     now = ctx["now"]
     rows = ctx.get("agent_rows")
+    con = ctx.get("t3_con")
+    own_con = False
     if rows is None:
-        if "agent_rows" in ctx or not os.path.exists(t3.db_path()):
+        if "agent_rows" in ctx or (con is None and not os.path.exists(t3.db_path())):
             return []
-        products = ctx.get("products") if "products" in ctx else store.products()
-        projects = store.projects() or [p for p, _ in ctx.get("projects") or [] if isinstance(p, dict)]
-        rows = autopilot.agent_rows(products, projects, now)
+        if con is None:
+            con = t3.connect()
+            own_con = True
+    try:
+        if rows is None:
+            products = ctx.get("products") if "products" in ctx else store.products()
+            projects = store.projects() or [p for p, _ in ctx.get("projects") or [] if isinstance(p, dict)]
+            rows = autopilot.agent_rows(products, projects, now, con=con)
 
-    out = []
-    items = rows.items() if isinstance(rows, dict) else ((r.get("thread"), r) for r in rows)
-    for tid, r in sorted(items, key=lambda kv: str(kv[0] or "")):
-        if not tid or not isinstance(r, dict):
-            continue
-        if r.get("state") != "running" or r.get("t3Status") not in (None, "running"):
-            continue
-        if r.get("workers_running"):
-            continue
-        last_at = _parse(r["updated"] if "updated" in r else r.get("since"))
-        if last_at is None:
-            continue
-        silent = now - last_at
-        if silent < timedelta(minutes=STUCK_MIN) or silent > STUCK_MAX_AGE:
-            continue
-        task = (r.get("task") or "").strip() or tid
-        mins = int(silent.total_seconds() // 60)
-        proj = r.get("project")
-        action = {"kind": "record", "thread": tid, "recommendation": "relaunch on another account",
-                  **({"project": proj} if proj else {})}
-        out.append(finding(
-            f"agent:{tid}:stuck", "warn",
-            f"{task} silent 45+ min while running",
-            f"silent {mins} min while running; recommendation: relaunch on another account",
-            action,
-        ))
-    return out
+        out = []
+        ti_cols = t3._cols(con, "orchestration_v2_projection_turn_items") if con is not None else None
+        items = rows.items() if isinstance(rows, dict) else ((r.get("thread"), r) for r in rows)
+        for tid, r in sorted(items, key=lambda kv: str(kv[0] or "")):
+            if not tid or not isinstance(r, dict):
+                continue
+            if r.get("state") != "running" or r.get("t3Status") not in (None, "running"):
+                continue
+            if r.get("workers_running"):
+                continue
+            last_at = _parse(r["updated"] if "updated" in r else r.get("since"))
+            if last_at is None:
+                continue
+            silent = now - last_at
+            if silent > STUCK_MAX_AGE:
+                continue
+
+            turn_items = t3.recent_turn_items(con, tid, ti_cols=ti_cols) if con is not None else []
+            task = (r.get("task") or "").strip() or tid
+            proj = r.get("project")
+            action = {"kind": "record", "thread": tid, "recommendation": "relaunch on another account",
+                      **({"project": proj} if proj else {})}
+
+            if silent >= timedelta(minutes=STUCK_MIN):
+                tool_started = _running_tool_call_started(turn_items)
+                if not (tool_started is not None and (now - tool_started) < timedelta(minutes=STUCK_TOOL_MIN)):
+                    mins = int(silent.total_seconds() // 60)
+                    out.append(finding(
+                        f"agent:{tid}:stuck", "warn",
+                        f"{task} silent {STUCK_MIN}+ min while running",
+                        f"silent {mins} min while running; recommendation: relaunch on another account",
+                        dict(action),
+                    ))
+
+            loop = _looping_tool_call(turn_items)
+            if loop is not None:
+                tool_name, repeat_count = loop
+                out.append(finding(
+                    f"agent:{tid}:looping", "warn",
+                    f"{task} repeating {tool_name} ({repeat_count}x)",
+                    f"tool {tool_name} called {repeat_count} times in a row with identical input; "
+                    "recommendation: relaunch on another account",
+                    dict(action),
+                ))
+        return out
+    finally:
+        if own_con:
+            con.close()
 
 
 def _budget_extra(unattr, warns, kind_label):
@@ -724,6 +821,18 @@ CHECKS = (("release", check_release), ("develop_ci", check_develop_ci), ("health
           ("jobruns", check_job_runs), ("agents", check_agents), ("coverage", check_coverage),
           ("done_claims", check_done_claims), ("stuck_sessions", check_stuck_sessions),
           ("budgets", check_budgets), ("relay", check_relay))
+CHECK_ALIASES = {"stuck": "stuck_sessions"}
+
+
+def _select_checks(only=None):
+    if only is None:
+        return CHECKS
+    target = CHECK_ALIASES.get(only, only)
+    selected = tuple(c for c in CHECKS if c[0] == target)
+    if not selected:
+        names = ", ".join(sorted({*(name for name, _ in CHECKS), *CHECK_ALIASES}))
+        raise FactoryError(f"unknown supervisor check {only!r} (choose from: {names})")
+    return selected
 
 
 # ---------- loading the facts the checks read ----------
@@ -1182,19 +1291,27 @@ def _set_message(rec, f, action, budget_hit, now, last_error, state):
         rec["message"], rec["message_state"] = text, state
 
 
-def run(live=None, now=None, ctx=None):
-    """One supervisor run. live None reads config supervisor.live (default off); True or False forces it."""
+def _in_ran(sig, rec, ran):
+    return rec.get("check") in ran or any(sig == f"supervisor:check-failed:{name}" for name in ran)
+
+
+def run(live=None, now=None, ctx=None, only=None):
+    """One supervisor run. live None reads config supervisor.live (default off); True or False forces it.
+    only: run a single check (or alias like 'stuck') without resolving other checks or overwriting snapshot/last_run."""
     now = release._now_utc(now)
     live = is_live() if live is None else live
+    checks = _select_checks(only)
+    ran = {name for name, _ in checks}
     iso = store.iso(now)
     report = {"at": iso, "live": live, "findings": [], "resolved": []}
-    ctx = ctx or load_ctx(now)
+    if ctx is None:
+        ctx = {"now": now} if ran == {"stuck_sessions"} else load_ctx(now)
     escalations = 0
     evs = []  # (type, signature, severity, project): logged after the state is written; findings are stored in every run, live or not
     with store.lock(LOCK):
         st = state()
         recs, found, failed = st["findings"], {}, set()
-        for name, fn in CHECKS:
+        for name, fn in checks:
             try:
                 for f in fn(ctx):
                     found[f["signature"]] = {**f, "check": name}
@@ -1275,7 +1392,7 @@ def run(live=None, now=None, ctx=None):
             rec["did"] = row["did"]  # what this run did or would do, deferrals included (the dashboard shows it)
             report["findings"].append(row)
         for sig, rec in recs.items():
-            if (sig not in found and rec.get("check") not in failed
+            if (sig not in found and (only is None or _in_ran(sig, rec, ran)) and rec.get("check") not in failed
                     and rec["status"] in ("open", "escalated", "muted") and not _muted(rec, now)):
                 rec["status"] = "resolved"
                 rec.pop("would", None)
@@ -1287,12 +1404,13 @@ def run(live=None, now=None, ctx=None):
                 rec.pop("deferred_since", None)
                 report["resolved"].append(sig)
                 evs.append(("finding.resolved", sig, rec.get("severity"), (rec.get("action") or {}).get("project")))
-        st["last_run"], st["live"] = iso, live
-        try:
-            st["snapshot"] = snapshot(ctx)
-        except Exception as err:
-            st.pop("snapshot", None)  # show nothing rather than facts from an older run
-            print(f"supervisor: snapshot failed: {type(err).__name__}: {err}", file=sys.stderr)
+        if only is None:
+            st["last_run"], st["live"] = iso, live
+            try:
+                st["snapshot"] = snapshot(ctx)
+            except Exception as err:
+                st.pop("snapshot", None)  # show nothing rather than facts from an older run
+                print(f"supervisor: snapshot failed: {type(err).__name__}: {err}", file=sys.stderr)
         store.write(REL, st)
     for typ, sig, severity, project in evs:
         store.emit(typ, signature=sig, severity=severity, project=project)

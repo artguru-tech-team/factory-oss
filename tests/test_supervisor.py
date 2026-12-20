@@ -1609,7 +1609,7 @@ class PaperclipChecksTest(Base):
         f = next(r for r in live["findings"] if r["signature"] == "agent:t-stuck:stuck")
         self.assertEqual((f["action"], f["did"]), ("record", "recorded"))
         rec = supervisor.state()["findings"]["agent:t-stuck:stuck"]
-        self.assertEqual(rec["title"], "acme-feat builder silent 45+ min while running")
+        self.assertEqual(rec["title"], "acme-feat builder silent 10+ min while running")
         self.assertEqual(rec["action"]["thread"], "t-stuck")
         self.assertEqual(rec["action"]["recommendation"], "relaunch on another account")
         self.assertIn("relaunch on another account", rec["evidence"])
@@ -1645,6 +1645,138 @@ class PaperclipChecksTest(Base):
 
         out = supervisor.run(live=True, now=NOW)
         self.assertEqual([f for f in out["findings"] if f["signature"].endswith(":stuck")], [])
+
+    def _seed_turn_item(self, tid, run_id, ordinal, typ, status, payload):
+        with sqlite3.connect(self.db) as con:
+            con.execute(
+                "insert into orchestration_v2_projection_turn_items values (?,?,?,?,?,?)",
+                (tid, run_id, ordinal, typ, status, json.dumps(payload)),
+            )
+
+    def test_stuck_session_threshold_10min_flags_12min_not_8min(self):
+        self._seed_thread("t-12m", "silent 12m", NOW - timedelta(minutes=12), created=NOW - timedelta(minutes=30))
+        self._seed_run("t-12m", "r1", "running", NOW - timedelta(minutes=30))
+        self._seed_thread("t-8m", "silent 8m", NOW - timedelta(minutes=8), created=NOW - timedelta(minutes=30))
+        self._seed_run("t-8m", "r2", "running", NOW - timedelta(minutes=30))
+
+        out = supervisor.run(live=True, now=NOW, only="stuck")
+        sigs = {f["signature"] for f in out["findings"]}
+        self.assertIn("agent:t-12m:stuck", sigs)
+        self.assertNotIn("agent:t-8m:stuck", sigs)
+
+    def test_stuck_session_exempts_running_tool_call_under_30min(self):
+        # Running tool call started 20 min ago -> exempted
+        self._seed_thread("t-tool-20m", "long test cmd", NOW - timedelta(minutes=20), created=NOW - timedelta(minutes=25))
+        self._seed_run("t-tool-20m", "r1", "running", NOW - timedelta(minutes=25))
+        self._seed_turn_item("t-tool-20m", "r1", 1, "command_execution", "running",
+                             {"input": "pytest -q", "startedAt": store.iso(NOW - timedelta(minutes=20))})
+
+        # Running tool call started 35 min ago -> not exempted
+        self._seed_thread("t-tool-35m", "hung cmd", NOW - timedelta(minutes=35), created=NOW - timedelta(minutes=40))
+        self._seed_run("t-tool-35m", "r2", "running", NOW - timedelta(minutes=40))
+        self._seed_turn_item("t-tool-35m", "r2", 1, "command_execution", "running",
+                             {"input": "hang", "startedAt": store.iso(NOW - timedelta(minutes=35))})
+
+        # Completed tool call 12 min ago -> not running -> flagged
+        self._seed_thread("t-tool-done", "finished tool", NOW - timedelta(minutes=12), created=NOW - timedelta(minutes=20))
+        self._seed_run("t-tool-done", "r3", "running", NOW - timedelta(minutes=20))
+        self._seed_turn_item("t-tool-done", "r3", 1, "dynamic_tool", "completed",
+                             {"toolName": "Read", "input": {"path": "/a"},
+                              "startedAt": store.iso(NOW - timedelta(minutes=13)),
+                              "completedAt": store.iso(NOW - timedelta(minutes=12))})
+
+        # Running reasoning item 12 min ago -> not a tool call -> flagged
+        self._seed_thread("t-reason", "stuck thinking", NOW - timedelta(minutes=12), created=NOW - timedelta(minutes=20))
+        self._seed_run("t-reason", "r4", "running", NOW - timedelta(minutes=20))
+        self._seed_turn_item("t-reason", "r4", 1, "reasoning", "running",
+                             {"startedAt": store.iso(NOW - timedelta(minutes=12))})
+
+        out = supervisor.run(live=True, now=NOW, only="stuck")
+        sigs = {f["signature"] for f in out["findings"]}
+        self.assertNotIn("agent:t-tool-20m:stuck", sigs)
+        self.assertIn("agent:t-tool-35m:stuck", sigs)
+        self.assertIn("agent:t-tool-done:stuck", sigs)
+        self.assertIn("agent:t-reason:stuck", sigs)
+
+    def test_stuck_session_flags_looping_on_5_identical_tool_calls_in_a_row(self):
+        # 5 identical dynamic_tool calls (interleaved with reasoning, different dict key order) -> flagged even at 1 min silent
+        self._seed_thread("t-loop", "looping reader", NOW - timedelta(minutes=1), created=NOW - timedelta(minutes=10))
+        self._seed_run("t-loop", "r1", "running", NOW - timedelta(minutes=10))
+        ord_n = 1
+        for i in range(5):
+            self._seed_turn_item("t-loop", "r1", ord_n, "reasoning", "completed", {"text": f"step {i}"})
+            ord_n += 1
+            payload = {"toolName": "Read", "input": {"a": 1, "b": 2} if i % 2 == 0 else {"b": 2, "a": 1}}
+            self._seed_turn_item("t-loop", "r1", ord_n, "dynamic_tool", "completed", payload)
+            ord_n += 1
+
+        # 4 identical calls -> not flagged
+        self._seed_thread("t-4x", "four calls", NOW - timedelta(minutes=1), created=NOW - timedelta(minutes=10))
+        self._seed_run("t-4x", "r2", "running", NOW - timedelta(minutes=10))
+        for i in range(4):
+            self._seed_turn_item("t-4x", "r2", i + 1, "command_execution", "completed", {"input": "git status"})
+
+        # 5 calls where the last call has a different input -> not flagged
+        self._seed_thread("t-diff", "broke loop", NOW - timedelta(minutes=1), created=NOW - timedelta(minutes=10))
+        self._seed_run("t-diff", "r3", "running", NOW - timedelta(minutes=10))
+        for i in range(5):
+            self._seed_turn_item("t-diff", "r3", i + 1, "command_execution", "completed", {"input": "ls"})
+        self._seed_turn_item("t-diff", "r3", 6, "command_execution", "completed", {"input": "pwd"})
+
+        out = supervisor.run(live=True, now=NOW, only="stuck")
+        sigs = {f["signature"] for f in out["findings"]}
+        self.assertIn("agent:t-loop:looping", sigs)
+        self.assertNotIn("agent:t-4x:looping", sigs)
+        self.assertNotIn("agent:t-diff:looping", sigs)
+        rec = supervisor.state()["findings"]["agent:t-loop:looping"]
+        self.assertEqual(rec["action"]["kind"], "record")
+        self.assertEqual(rec["action"]["thread"], "t-loop")
+        self.assertIn("Read", rec["title"])
+        self.assertIn("5 times in a row", rec["evidence"])
+
+    def test_supervise_only_stuck_preserves_other_checks_and_dedupes_5min_runs(self):
+        t0 = NOW - timedelta(minutes=15)
+        full = supervisor.run(live=True, now=t0, ctx=vps_ctx(85, now=t0))
+        self.assertEqual({f["signature"] for f in full["findings"]}, {"vps:disk"})
+        prev_last_run = supervisor.state()["last_run"]
+        prev_snapshot = supervisor.state()["snapshot"]
+
+        self._seed_thread("t-12m", "silent worker", NOW - timedelta(minutes=12), created=NOW - timedelta(minutes=30))
+        self._seed_run("t-12m", "r1", "running", NOW - timedelta(minutes=30))
+
+        with mock.patch.object(supervisor, "load_ctx", side_effect=AssertionError("must not load full ctx")):
+            with mock.patch.object(supervisor.release, "_now_utc", return_value=NOW):
+                code, rep1, err = cli_run("supervise", "--only", "stuck", "--live")
+        self.assertEqual(code, 0, err)
+        self.assertEqual([f["signature"] for f in rep1["findings"]], ["agent:t-12m:stuck"])
+        self.assertEqual(rep1["findings"][0]["did"], "recorded")
+        self.assertEqual(rep1["resolved"], [])
+
+        st = supervisor.state()
+        self.assertEqual(st["last_run"], prev_last_run)
+        self.assertEqual(st["snapshot"], prev_snapshot)
+        self.assertEqual(st["findings"]["vps:disk"]["status"], "open")
+        self.assertEqual(st["findings"]["agent:t-12m:stuck"]["attempts"], 0)
+        self.assertEqual(st["findings"]["agent:t-12m:stuck"]["actions_at"], [])
+
+        # Repeated 5-min run does not re-open, does not escalate, and respects mute
+        rep2 = supervisor.run(live=True, now=NOW + timedelta(minutes=5), only="stuck")
+        self.assertEqual(rep2["findings"][0]["did"], "recorded")
+        self.assertEqual(self.ask.call_count, 0)
+        supervisor.mute("agent:t-12m:stuck", 1, now=NOW + timedelta(minutes=5))
+        rep3 = supervisor.run(live=True, now=NOW + timedelta(minutes=10), only="stuck")
+        self.assertEqual(rep3["findings"][0]["did"], "muted")
+
+        # Thread recovers -> once mute expires, resolves only agent:t-12m:stuck, leaves vps:disk open
+        with sqlite3.connect(self.db) as con:
+            con.execute("update orchestration_v2_projection_threads set updated_at=? where thread_id=?",
+                        (store.iso(NOW + timedelta(minutes=62)), "t-12m"))
+        rep4 = supervisor.run(live=True, now=NOW + timedelta(minutes=66), only="stuck")
+        self.assertEqual(rep4["resolved"], ["agent:t-12m:stuck"])
+        self.assertEqual(supervisor.state()["findings"]["vps:disk"]["status"], "open")
+
+        # Unknown --only check fails cleanly
+        self.assertEqual(cli_run("supervise", "--only", "no-such-check")[0], 1)
 
     def test_escalate_strips_links_from_evidence_and_error(self):
         with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):

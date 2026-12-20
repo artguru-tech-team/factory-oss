@@ -2515,7 +2515,7 @@ def autopilot_run(a):
 def supervise_run(a):
     if a.dry_run and a.live:
         raise FactoryError("use --dry-run or --live, not both")
-    rep = supervisor.run(live=False if a.dry_run else (True if a.live else None))
+    rep = supervisor.run(live=False if a.dry_run else (True if a.live else None), only=getattr(a, "only", None))
     if rep["live"] and any(r["did"].startswith("dispatched") for r in rep["findings"]):
         relay.send_queued()
     if any(r["did"].startswith("error") for r in rep["findings"]):
@@ -4083,6 +4083,7 @@ def parser():
     sv.set_defaults(fn=supervise_run, sub=None, cmdname="supervise")  # cron job: logs finding.* events itself
     sv.add_argument("--dry-run", action="store_true", help="store findings, send nothing (the default unless supervisor.live)")
     sv.add_argument("--live", action="store_true", help="act on findings even when supervisor.live is unset")
+    sv.add_argument("--only", help="run only one check (e.g. stuck)")
     g = sv.add_subparsers(dest="sub", parser_class=Parser)
     cmd(g, "status", supervise_status, "alive, degraded, late or dead from the last run (exit 3 when dead or degraded)")
     cmd(g, "list", supervise_list, "list stored findings")
