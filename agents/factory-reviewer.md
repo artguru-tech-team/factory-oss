@@ -17,5 +17,6 @@ Rules:
 - Each finding: severity (blocker / important / nit), file:line, a concrete failing scenario, and evidence you produced (a command you ran; a scratch test only under /tmp, created through python3 since you have no Write tool). A hypothetical with no reachable path is a nit at most: trace the caller first.
 - "I would have done it differently" is not a finding.
 - You never edit the PR branch and never post to GitHub; the lead posts the triage.
+- The lead records your verdict with `factory review record ... --transcript <subagent-jsonl>`; inspect the diff and run the relevant checks so the transcript captures the evidence.
 
 Return the findings table, then `VERDICT: CLEAN` or `VERDICT: NOT CLEAN`.

@@ -249,5 +249,201 @@ class ReviewCliTest(unittest.TestCase):
                 self.assertFalse(os.path.exists(store.path("events.jsonl")))
 
 
+def _assistant_event(ts, tool_uses):
+    return {
+        "type": "assistant",
+        "timestamp": ts,
+        "message": {
+            "role": "assistant",
+            "content": [{"type": "tool_use", **tu} for tu in tool_uses],
+        },
+    }
+
+
+class ReviewEvidenceTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+
+    def _write_json(self, data, name):
+        p = os.path.join(self.tmp.name, name)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return p
+
+    def _write_transcript(self, events, name="transcript.jsonl"):
+        p = os.path.join(self.tmp.name, name)
+        with open(p, "w", encoding="utf-8") as f:
+            for ev in events:
+                if isinstance(ev, str):
+                    f.write(ev + "\n")
+                else:
+                    f.write(json.dumps(ev) + "\n")
+        return p
+
+    def test_clean_with_diff_and_tests_has_no_flags(self):
+        rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        tr = self._write_transcript([
+            {"type": "user", "timestamp": "2026-12-01T10:00:00.000Z", "message": {"role": "user", "content": "Review PR"}},
+            _assistant_event("2026-12-01T10:00:10.000Z", [
+                {"name": "Bash", "input": {"command": "git diff origin/main..HEAD"}},
+            ]),
+            _assistant_event("2026-12-01T10:00:45.500Z", [
+                {"name": "Bash", "input": {"command": "python3 -m pytest -q tests/test_app.py"}},
+            ]),
+        ])
+        code, out, err = cli_run(
+            "review", "record", "acme/app#42", VALID_SHA,
+            "--lens", "adversarial", "--model", "opus", "--file", rev, "--transcript", tr,
+        )
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out.strip(), "ok: review recorded (adversarial, clean, 0 findings)")
+
+        rows = review.list_reviews()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["evidence"], {
+            "diff_read": True,
+            "commands": 2,
+            "tests_run": True,
+            "duration_s": 45.5,
+        })
+        self.assertEqual(rows[0]["flags"], [])
+
+        code, list_out, err = cli_run("review", "list")
+        self.assertEqual(code, 0, err)
+        self.assertNotIn("flags", list_out)
+
+    def test_clean_with_no_commands_is_flagged_unless_exempt_lens(self):
+        rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        tr_diff_read = self._write_transcript([
+            _assistant_event("2026-12-01T10:00:00.000Z", [
+                {"name": "Read", "input": {"file_path": "/tmp/pr-42.diff"}},
+            ]),
+            _assistant_event("2026-12-01T10:00:12.000Z", [
+                {"name": "Read", "input": {"file_path": "/repo/app.py"}},
+            ]),
+        ], "diff_only.jsonl")
+
+        # Non-exempt lens with diff read via Read tool but 0 Bash commands -> no_commands flag
+        code, out, err = cli_run(
+            "review", "record", "acme/app#1", VALID_SHA,
+            "--lens", "adversarial", "--model", "opus", "--file", rev, "--transcript", tr_diff_read,
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("[flags: no_commands]", out)
+
+        # Exempt pure-reading lenses (security, privacy, hygiene) -> no "no_commands" flag
+        for lens in ("security", "privacy", "hygiene"):
+            with self.subTest(lens=lens):
+                code, out, err = cli_run(
+                    "--json", "review", "record", "acme/app#2", VALID_SHA,
+                    "--lens", lens, "--model", "opus", "--file", rev, "--transcript", tr_diff_read,
+                )
+                self.assertEqual(code, 0, err)
+                rec = json.loads(out)
+                self.assertEqual(rec["evidence"]["commands"], 0)
+                self.assertTrue(rec["evidence"]["diff_read"])
+                self.assertEqual(rec["flags"], [])
+
+        # Non-exempt lens with neither diff nor commands -> both flags shown in record and list
+        tr_empty = self._write_transcript([
+            _assistant_event("2026-12-01T10:00:00.000Z", [
+                {"name": "Read", "input": {"file_path": "/repo/src/main.py"}},
+            ]),
+        ], "no_diff_no_cmd.jsonl")
+        code, out, err = cli_run(
+            "review", "record", "acme/app#3", VALID_SHA,
+            "--lens", "spec", "--model", "opus", "--file", rev, "--transcript", tr_empty,
+        )
+        self.assertEqual(code, 0, err)
+        self.assertIn("[flags: no_diff_read, no_commands]", out)
+
+        code, list_out, err = cli_run("review", "list")
+        self.assertEqual(code, 0, err)
+        lines = list_out.strip().splitlines()
+        self.assertIn("flags: no_commands", lines[0])
+        self.assertIn("flags: no_diff_read,no_commands", lines[-1])
+
+    def test_missing_transcript_stores_null_evidence_and_flags_clean(self):
+        rev_clean = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        code, out, err = cli_run(
+            "--json", "review", "record", "acme/app#9", VALID_SHA,
+            "--lens", "coupling", "--model", "opus", "--file", rev_clean,
+        )
+        self.assertEqual(code, 0, err)
+        rec = json.loads(out)
+        self.assertIsNone(rec["evidence"])
+        self.assertEqual(rec["flags"], ["no_diff_read", "no_commands"])
+
+        # Exempt lens with missing transcript still gets no_diff_read, not no_commands
+        code, out, err = cli_run(
+            "--json", "review", "record", "acme/app#10", VALID_SHA,
+            "--lens", "security", "--model", "opus", "--file", rev_clean,
+        )
+        self.assertEqual(code, 0, err)
+        rec = json.loads(out)
+        self.assertIsNone(rec["evidence"])
+        self.assertEqual(rec["flags"], ["no_diff_read"])
+
+        # not-clean with missing transcript stores evidence: null and no flags
+        rev_bad = self._write_json(valid_review(), "bad.json")
+        code, out, err = cli_run(
+            "--json", "review", "record", "acme/app#11", VALID_SHA,
+            "--lens", "adversarial", "--model", "opus", "--file", rev_bad,
+        )
+        self.assertEqual(code, 0, err)
+        rec = json.loads(out)
+        self.assertIsNone(rec["evidence"])
+        self.assertEqual(rec["flags"], [])
+
+    def test_command_detection_and_malformed_lines(self):
+        for cmd, exp_diff, exp_test in [
+            ("git -C /tmp/repo show abc123", True, False),
+            ("gh -R acme/app pr diff 7", True, False),
+            ("python3 -m unittest discover", False, True),
+            ("npx vitest run", False, True),
+            ("jest --runInBand", False, True),
+            ("npm test", False, True),
+            ("npm run test -- --watch=false", False, True),
+            ("node --test tests/unit.mjs", False, True),
+            ("go test ./...", False, True),
+            ("cargo test", False, True),
+            ("grep -rn pytest factory/", False, False),
+        ]:
+            with self.subTest(cmd=cmd):
+                tr = self._write_transcript([
+                    "not-json",
+                    _assistant_event("2026-12-01T10:00:00.000Z", [{"name": "Bash", "input": {"command": cmd}}]),
+                ], "cmd.jsonl")
+                ev = review._read_transcript_evidence(tr)
+                self.assertEqual(ev["diff_read"], exp_diff)
+                self.assertEqual(ev["tests_run"], exp_test)
+                self.assertEqual(ev["commands"], 1)
+                self.assertEqual(ev["duration_s"], 0.0)
+
+        empty_tr = self._write_transcript(["", "   "], "empty.jsonl")
+        self.assertEqual(review._read_transcript_evidence(empty_tr), {
+            "diff_read": False,
+            "commands": 0,
+            "tests_run": False,
+            "duration_s": None,
+        })
+
+    def test_unreadable_transcript_fails_one_line_and_writes_nothing(self):
+        rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        missing = os.path.join(self.tmp.name, "does-not-exist.jsonl")
+        code, out, err = cli_run(
+            "review", "record", "acme/app#1", VALID_SHA,
+            "--lens", "adversarial", "--model", "opus", "--file", rev, "--transcript", missing,
+        )
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, "")
+        self.assertEqual(len(err.strip().splitlines()), 1)
+        self.assertIn("transcript", err)
+        self.assertFalse(os.path.exists(store.path("reviews.jsonl")))
+
+
 if __name__ == "__main__":
     unittest.main()
