@@ -2739,7 +2739,7 @@ def release_status(a):
 def release_plan(a):
     only = a.only
     dry = bool(a.dry_run)
-    verdicts = release.plan(only=only, dry=dry)
+    verdicts = release.plan(only=only, dry=dry, later_cut=bool(getattr(a, "later_cut", False)))
     lines = []
     for p in sorted(verdicts.keys()):
         v = verdicts[p]
@@ -4218,6 +4218,8 @@ def parser():
     p.add_argument("--comms-feature-emails", choices=("on", "off"),
                    help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
+    p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
+    p.add_argument("--cuts-per-day", type=int, help="release cuts a day; later cuts ship no red PR (default 1)")
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
@@ -4236,6 +4238,8 @@ def parser():
     p.add_argument("--comms-feature-emails", choices=("on", "off"),
                    help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
+    p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
+    p.add_argument("--cuts-per-day", type=int, help="release cuts a day; later cuts ship no red PR (default 1)")
 
     p = cmd(g, "record", release_record, "record a release lifecycle event", write=True)
     p.add_argument("product", help="product name")
@@ -4264,6 +4268,8 @@ def parser():
     p = cmd(g, "plan", release_plan, "run the daily release plan", write=True)
     p.add_argument("--only", help="product name (default: all except factory)")
     p.add_argument("--dry-run", action="store_true", help="decide without writing verdicts or relaying")
+    p.add_argument("--later-cut", action="store_true",
+                   help="the midday run: plan only products with cuts_per_day above 1")
 
     p = cmd(g, "check", release_check, "run health and signal checks for a product (exit 3 on failure)")
     p.add_argument("product", help="product name")

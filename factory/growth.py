@@ -290,12 +290,17 @@ def propose(product, ideas_list):
 # ---------- overrides ----------
 
 def pin(idea_id, undo=False, now=None):
-    """Pin (or unpin) an idea.  Records dissent when pinned != agent_top."""
+    """Pin (or unpin) an idea.  One pin among a product's proposed ideas: a new pin unpins the old one.  Records dissent when pinned != agent_top."""
     now = _now_dt(now)
     with _txn() as st:
         idea = _find_idea(st, idea_id)
         idea["pin"] = not undo
-        if not undo:
+        if not undo and idea["status"] == "proposed":  # only proposed ideas are ranked, so only their pins compete
+            for old in st["ideas"]:
+                if old["product"] == idea["product"] and old["status"] == "proposed" and old.get("pin") and old is not idea:
+                    old["pin"] = False
+                    st["dissent"].pop(old["id"], None)
+                    _log(st, old["product"], f"unpinned {old['id']} (replaced by {idea_id})", now)
             top = agent_top(idea["product"], st, now)
             if top and top["id"] != idea_id:
                 st["dissent"][idea_id] = {
@@ -303,7 +308,7 @@ def pin(idea_id, undo=False, now=None):
                     "top": top["id"],
                     "pinned": idea_id,
                 }
-        else:
+        elif undo:
             st["dissent"].pop(idea_id, None)
         _log(st, idea["product"], f"{'pinned' if not undo else 'unpinned'} {idea_id}", now)
     return idea
@@ -394,9 +399,11 @@ def reject(idea_id, rule_label=None, now=None):
 
 
 def _anchor():
-    """The project the owner's items are filed on: growth.project, else the first open one, among those the page draws."""
-    shown = [p["id"] for p in store.projects() if not p.get("closedAt") and not store.why_hidden(p)]
-    return config.get("growth.project") if config.get("growth.project") in shown else next(iter(shown), None)
+    """The project the owner's items are filed on, among those the page draws: growth.project, even closed (the page
+    draws closed projects), else the first open one."""
+    shown = [p for p in store.projects() if not store.why_hidden(p)]
+    want = config.get("growth.project")
+    return want if any(p["id"] == want for p in shown) else next((p["id"] for p in shown if not p.get("closedAt")), None)
 
 
 def _ask_state(item_id):
@@ -443,7 +450,7 @@ def ask(idea_id, now=None):
             raise FactoryError(f"the owner said no to {idea_id} as it is ({item['id']}): edit it or reject it")
         project = _anchor()
         if not project:
-            raise FactoryError("no open project the page draws to file the question on: set growth.project")
+            raise FactoryError("no project the page draws to file the question on: set growth.project")
         why = (f"{store.strip_links(idea['title'])}. Product {idea['product']}; "
                f"metric: {store.strip_links(_line(idea.get('metric') or 'none set', 200))}; "
                f"guardrail: {store.strip_links(_line(idea.get('guardrail') or 'none set', 200))}. Impact {idea['impact']}, confidence "
@@ -788,15 +795,16 @@ def _step(d):
 
 def memo(now=None):
     """Run the agent, then file at most one inbox action item listing what needs the owner. Nothing on a
-    quiet day, while an earlier memo is open, or with no project to anchor it. A source that failed is never a quiet day."""
+    quiet day or while an earlier memo is open. A source that failed is never a quiet day.
+    No project to file it on raises: a waiting decision is never dropped in silence."""
     now = _now_dt(now)
     rec = run(now)
     dec, bad = decisions(now), rec.get("errors") or []
     if _open_memo() or not (dec or bad):
         return None
     anchor = _anchor()
-    if not anchor:
-        return None
+    if not anchor:  # a decision is waiting: saying nothing would hide it
+        raise FactoryError(f"{len(dec)} decision(s) waiting, {len(bad)} source(s) failed, and no project the page draws to file the memo on: set growth.project")
     fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
     step_texts = [store.strip_links(_step(d)) for d in dec[:4 - bool(bad)]]
     title = (step_texts[0].split(":")[0] if step_texts else fix)[:80]
