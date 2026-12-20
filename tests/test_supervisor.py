@@ -305,6 +305,9 @@ class EngineTest(Base):
         self.assertEqual(self.ask.call_count, 1)
         args = self.ask.call_args[0]
         self.assertEqual((args[0], args[1], args[9]), ("proj", "urgent", None))
+        self.assertEqual((args[5], args[6]), ([["fix", "Have an agent fix it"], ["mute", "Mute it (factory supervise mute)"]], "fix"))
+        self.assertTrue(supervisor.relay.acts({"from": supervisor.SENDER}, args[6]))  # the reco reaches an agent without a note
+        self.assertEqual(self.ask.call_args[1]["extra"], {"signature": f"app:plan-read-failed:{TODAY}"})  # the item keeps its finding
 
     def test_an_escalated_escalate_finding_stays_quiet_as_today(self):
         ctx = self.release_ctx(verdict={"reasons": ["could not read: boom"]}, agents=[])
