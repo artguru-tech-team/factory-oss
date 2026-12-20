@@ -164,7 +164,7 @@ SENDER_ROUTING = {
     "support-weekly": "note",
     "suggest-digest": "note",
     "super": "note",
-    "retro": "note",
+    "retro": "code",
     "growth": "note",
     "implement": "note",  # merge, conflict and stall asks: an agent runs the next implement command
 }

@@ -23,6 +23,8 @@ SENDER = "retro"
 SUPPRESS_DAYS = 30
 MAX_CANDIDATES = 10
 TOP_CANDIDATES = 5
+MAX_TOKENS = 32000
+MAX_TOKENS_CAP = 64000
 RUNS_LOG_ENV = "FACTORY_RETRO_RUNS_LOG"
 
 KINDS = ("check", "standard", "pointer", "delete-rule", "tool-economy", "info-access")
@@ -358,20 +360,25 @@ def _format_candidate_line(pos: int, cand: dict, run_count: int) -> str:
 def _call_and_validate(llm_cfg: dict, prompt: str, api_key: str, num_rows: int) -> list[dict]:
     last_err = None
     cur_prompt = prompt
+    max_tokens = MAX_TOKENS
     for attempt in range(2):
         try:
             reply, _, _ = digest.call_model(
                 llm_cfg, cur_prompt, api_key, system=SYSTEM_PROMPT, job="factory-retro",
+                max_tokens=max_tokens,
             )
             return validate_candidates(reply, num_rows)
         except (digest.ModelError, ValidationError) as e:
             last_err = e
             if attempt == 0:
-                cur_prompt = (
-                    f"{prompt}\n\n"
-                    f"Your previous output was invalid: {e}\n"
-                    f"Fix the error and return only valid JSON matching the schema."
-                )
+                if isinstance(e, digest.ModelError) and ("max_tokens" in str(e) or "cut off" in str(e)):
+                    max_tokens = min(max_tokens * 2, MAX_TOKENS_CAP)
+                else:
+                    cur_prompt = (
+                        f"{prompt}\n\n"
+                        f"Your previous output was invalid: {e}\n"
+                        f"Fix the error and return only valid JSON matching the schema."
+                    )
     raise FactoryError(f"retro model output invalid after retry: {last_err}")
 
 
@@ -593,3 +600,209 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
     for rej in rejected:
         out_lines.append(f"  rejected {rej['index']}: {rej['title']} ({rej['fingerprint']})")
     return {"run_id": run_id, "issues": created, "rejected": rejected}, "\n".join(out_lines)
+
+
+_NOTE_VERB_RE = re.compile(r"(accept|reject)\b\s*:?\s*", re.IGNORECASE)
+_NOTE_IDX_RE = re.compile(r"#?([0-9]+)")
+_NOTE_BETWEEN_RE = re.compile(r"[\s,;\n]*\band\b[\s,;\n]*|[\s,;\n]+", re.IGNORECASE)
+
+
+def _parse_override_note(note: str, max_idx: int) -> tuple[bool, list[int], list[int], str]:
+    """Parse note overrides like 'accept 1,3; reject 2'.
+    Returns (understood, accept_idxs, reject_idxs, why)."""
+    text = (note or "").strip()
+    if not text:
+        return True, [], [], ""
+    m = _NOTE_VERB_RE.match(text)
+    if not m:
+        return False, [], [], f"note not understood: {text}"
+    verb = m.group(1).lower()
+    pos = m.end()
+    overrides = {"accept": [], "reject": []}
+    seen = {"accept": set(), "reject": set()}
+    while True:
+        m = _NOTE_IDX_RE.match(text, pos)
+        if not m:
+            return False, [], [], f"note not understood: {text}"
+        idx = int(m.group(1))
+        if idx not in seen[verb]:
+            seen[verb].add(idx)
+            overrides[verb].append(idx)
+        pos = m.end()
+        if pos >= len(text):
+            break
+        m = _NOTE_BETWEEN_RE.match(text, pos)
+        if not m:
+            return False, [], [], f"note not understood: {text}"
+        pos = m.end()
+        if pos >= len(text):
+            return False, [], [], f"note not understood: {text}"
+        m = _NOTE_VERB_RE.match(text, pos)
+        if m:
+            verb = m.group(1).lower()
+            pos = m.end()
+
+    bad = [idx for idx in overrides["accept"] + overrides["reject"] if idx < 1 or idx > max_idx]
+    if bad:
+        return (
+            False,
+            [],
+            [],
+            f"note not understood: {text} (index out of range 1..{max_idx}: {', '.join(str(i) for i in bad)})",
+        )
+    overlap = sorted(seen["accept"] & seen["reject"])
+    if overlap:
+        return False, [], [], f"note not understood: {text} (candidate(s) {overlap} in both accept and reject)"
+    return True, overrides["accept"], overrides["reject"], ""
+
+
+def _resolve_choices(choice: str, note: str, candidates: list[dict]) -> tuple[bool, list[int], list[int], str]:
+    """Map answer choice (a/b/c) and optional note overrides to 1-based accept/reject index lists."""
+    n = len(candidates)
+    understood, ov_accept, ov_reject, why = _parse_override_note(note, n)
+    if not understood:
+        return False, [], [], why
+    if choice == "a":
+        accept_set = {i for i, c in enumerate(candidates, 1) if c.get("recommend") == "accept"}
+    elif choice == "b":
+        accept_set = set(range(1, n + 1))
+    elif choice == "c":
+        accept_set = set()
+    else:
+        return False, [], [], f"unknown choice {choice!r}"
+
+    accept_set = (accept_set | set(ov_accept)) - set(ov_reject)
+    accept_idxs = [i for i in range(1, n + 1) if i in accept_set]
+    reject_idxs = [i for i in range(1, n + 1) if i not in accept_set]
+    return True, accept_idxs, reject_idxs, ""
+
+
+def apply_answered(dry: bool = False, now: datetime | None = None) -> tuple[dict, str]:
+    """Apply every answered retro run whose ask is still open and not yet applied, then resolve.
+    Two runs never overlap: the second would apply the same answered run twice."""
+    if dry:
+        return _apply_answered(dry, now)
+    with store.lock(".retro-apply.lock", wait=False) as got:
+        if not got:
+            return {"applied": [], "dry_run": dry}, "another retro apply-answered is in progress: this one does nothing"
+        return _apply_answered(dry, now)
+
+
+def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
+    now = now or datetime.now(timezone.utc)
+    rows = store.read_lines(REL)
+    applied_ids = {r.get("run_id") for r in rows if isinstance(r, dict) and r.get("type") == "apply"}
+    note_errors = {}
+    for r in rows:
+        if isinstance(r, dict) and r.get("type") == "note_error" and r.get("run_id"):
+            note_errors[r["run_id"]] = r
+
+    answers = store.read("answers.json", {})
+    box = store.inbox()
+    open_items = {it.get("id"): it for it in box["items"] if isinstance(it, dict)}
+
+    done: list[dict] = []
+    lines: list[str] = []
+
+    for r in rows:
+        if not isinstance(r, dict) or r.get("type") != "run":
+            continue
+        run_id = r.get("id")
+        ask_id = r.get("ask_id")
+        candidates = r.get("candidates") or []
+        if not run_id or not ask_id or not candidates or run_id in applied_ids:
+            continue
+        ans = answers.get(ask_id)
+        if not isinstance(ans, dict) or ask_id not in open_items:
+            continue
+
+        choice = ans.get("choice")
+        note = ans.get("note") or ""
+        if choice not in ("a", "b", "c"):
+            lines.append(f"{ask_id}: ignored answer {choice!r}")
+            continue
+
+        understood, accept_idxs, reject_idxs, why = _resolve_choices(choice, note, candidates)
+        if not understood:
+            prev_err = note_errors.get(run_id)
+            if (
+                prev_err
+                and prev_err.get("choice") == choice
+                and prev_err.get("note") == note
+            ):
+                continue
+            project = open_items[ask_id].get("project") or _inbox_project()
+            if not dry:
+                safe_note = store.strip_links(note)
+                safe_why = store.strip_links(why)
+                err_item = store.add_ask_item(
+                    project=project,
+                    kind="action",
+                    title=f"Retro note not understood ({run_id})",
+                    short="Weekly retro",
+                    context=(
+                        f"Could not parse the note on {ask_id} ({run_id}): {safe_why}\n"
+                        f"Note: {safe_note}\n"
+                        'Use "accept 1,3; reject 2" on the original retro item and answer again, or run `factory retro apply`.'
+                    ),
+                    options=[["ok", "OK"]],
+                    reco="ok",
+                    why=safe_why,
+                    sender=SENDER,
+                    thread=None,
+                    at=store.iso(now),
+                )
+                with store.lock():
+                    store.append_line(REL, {
+                        "type": "note_error",
+                        "run_id": run_id,
+                        "ask_id": ask_id,
+                        "choice": choice,
+                        "note": note,
+                        "item_id": err_item["id"],
+                        "why": why,
+                        "date": store.iso(now),
+                    })
+                err_id = err_item["id"]
+            else:
+                err_id = None
+            done.append({"run_id": run_id, "ask_id": ask_id, "choice": choice, "error": why, "item": err_id})
+            lines.append(f"{run_id} ({ask_id}): {why}" + (f" (filed {err_id})" if err_id else ""))
+            continue
+
+        accept_str = ",".join(str(i) for i in accept_idxs)
+        reject_str = ",".join(str(i) for i in reject_idxs)
+        if dry:
+            done.append({
+                "run_id": run_id,
+                "ask_id": ask_id,
+                "choice": choice,
+                "accept": accept_idxs,
+                "reject": reject_idxs,
+                "dry_run": True,
+            })
+            lines.append(
+                f"dry run: would apply {run_id} (accept={accept_str or 'none'}, reject={reject_str or 'none'}) and resolve {ask_id}"
+            )
+            continue
+
+        res, _ = apply(run_id, accept=accept_str, reject=reject_str, now=now)
+        applied_ids.add(run_id)
+        store.resolve_item(ask_id, at=store.iso(now))
+        prev_err = note_errors.get(run_id)
+        if prev_err and prev_err.get("item_id") in open_items:
+            store.resolve_item(prev_err["item_id"], at=store.iso(now))
+        done.append({
+            "run_id": run_id,
+            "ask_id": ask_id,
+            "choice": choice,
+            "accept": accept_idxs,
+            "reject": reject_idxs,
+            "issues": res["issues"],
+            "rejected": res["rejected"],
+        })
+        lines.append(
+            f"ok: applied {run_id} and resolved {ask_id} ({len(res['issues'])} accepted, {len(res['rejected'])} rejected)"
+        )
+
+    return {"applied": done, "dry_run": dry}, "\n".join(lines) or "ok: no answered retro runs"

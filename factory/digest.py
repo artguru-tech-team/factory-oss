@@ -306,7 +306,7 @@ def _calc_cost(data, hdrs, rate):
     return cost
 
 
-def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-digest", timeout=300):
+def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-digest", timeout=300, max_tokens=8000):
     """Call the LLM gateway once. Returns (parsed_json, cost_usd, raw_response_headers).
     Raises FactoryError or ModelError on any failure."""
     base, model = _llm_conf(cfg)
@@ -320,7 +320,7 @@ def call_model(cfg, prompt, api_key, system=SYSTEM_PROMPT, job="factory-support-
         "response_format": {"type": "json_object"},
         "temperature": 0,
         # reasoning models (deepseek-flash) spend most of this on thinking before the JSON
-        "max_tokens": 8000,
+        "max_tokens": max_tokens,
         "no-log": True,
         "metadata": {"job": job},
     }
