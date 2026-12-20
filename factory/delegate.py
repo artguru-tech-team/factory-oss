@@ -12,14 +12,18 @@ Only the owner sends, nudges, changes the timeout and takes back. The holder ans
 team.answer_refusal) or hands back. `sweep` is the only thing that returns an item on a timeout; the page never does.
 A worker moves its items with `factory inbox pick|done|return`.
 """
+import re
+import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import config, relay, store, t3, team
+from . import config, merges, relay, store, t3, team
 from .store import FactoryError
 
 TIMEOUTS = (24, 48, 72, 168)
 DEFAULT_TIMEOUT = 24
+TIDY_DAYS = 3
+MERGE_ASK_RE = re.compile(r"Merge (PR )?#\d+\b")
 MAX_NOTE = 4000
 VIEW_KEYS = ("delegation", "returned", "history", "notes")
 
@@ -291,6 +295,157 @@ def sweep(now=None):
         if out:
             store.write("inbox.json", box)
     return out
+
+
+# ---------- answered-item tidy ----------
+
+def _try_ts(s):
+    if not isinstance(s, str) or not s.strip():
+        return None
+    try:
+        return _ts(s)
+    except ValueError:
+        return None
+
+
+def _is_protected(item, merge_batch_ids=()):
+    """True for items about a merge, money, production or a customer email:
+    --for-pm gates (kind == 'urgent'), merge batch items (from == 'merges' / merges.json),
+    and per-PR merge asks (title matching Merge PR #N / Merge #N / 'Merge ...')."""
+    if item.get("kind") == "urgent":
+        return True
+    if item.get("from") == merges.SENDER or item.get("id") in merge_batch_ids:
+        return True
+    title = str(item.get("title") or "")
+    return bool(MERGE_ASK_RE.search(title) or title.startswith("Merge "))
+
+
+def _is_seen_ack(item, ans):
+    """True when the saved answer is only an acknowledgement (option key or label 'Seen', no note or files)."""
+    if (ans.get("note") or "").strip() or ans.get("files"):
+        return False
+    choice = ans.get("choice")
+    if not isinstance(choice, str) or not choice:
+        return False
+    options = item.get("options") or []
+    label = next((o[1] for o in options if isinstance(o, (list, tuple)) and len(o) >= 2 and o[0] == choice), "")
+    return choice.strip().casefold() == "seen" or str(label).strip().casefold() == "seen"
+
+
+def _plan_tidy(box, answers, merge_batch_ids, cutoff):
+    to_resolve, to_remind, stale, skipped, no_thread = [], [], [], [], []
+    for it in box.get("items", []):
+        if not isinstance(it, dict) or not it.get("id"):
+            continue
+        iid = it["id"]
+        ans = answers.get(iid)
+        if not isinstance(ans, dict) or not ans.get("choice"):
+            continue
+        if _is_protected(it, merge_batch_ids):
+            skipped.append(iid)
+            continue
+        if _is_seen_ack(it, ans):
+            to_resolve.append(iid)
+            continue
+        rem_raw = it.get("reminded_at")
+        if rem_raw:
+            rem_dt = _try_ts(rem_raw)
+            if rem_dt is not None and rem_dt <= cutoff:
+                stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                              "reminded_at": rem_raw})
+            continue
+        ans_dt = _try_ts(ans.get("at"))
+        if ans_dt is None or ans_dt > cutoff:
+            continue
+        if not it.get("thread"):
+            no_thread.append(iid)
+            continue
+        to_remind.append(iid)
+    return to_resolve, to_remind, stale, skipped, no_thread
+
+
+def tidy(dry=False, now=None):
+    """Resolve answered acknowledgement ('seen') items, remind asking threads once when a real answer
+    stays unresolved 3+ days, and list items still unresolved 3+ days after the reminder.
+    Protected gates (urgent / merge items) are always skipped."""
+    now_dt = _now(now)
+    now_str = store.iso(now_dt)
+    cutoff = now_dt - timedelta(days=TIDY_DAYS)
+
+    if dry:
+        box = store.inbox()
+        answers = store.read("answers.json", {})
+        batches = store.read(merges.MERGES_REL, {})
+        batch_ids = set(batches.keys()) if isinstance(batches, dict) else set()
+        to_resolve, to_remind, stale, skipped, no_thread = _plan_tidy(box, answers if isinstance(answers, dict) else {}, batch_ids, cutoff)
+    else:
+        with store.lock():
+            box = store.inbox()
+            answers = store.read("answers.json", {})
+            if not isinstance(answers, dict):
+                answers = {}
+            batches = store.read(merges.MERGES_REL, {})
+            batch_ids = set(batches.keys()) if isinstance(batches, dict) else set()
+            to_resolve, to_remind, stale, skipped, no_thread = _plan_tidy(box, answers, batch_ids, cutoff)
+
+            for iid in to_resolve:
+                store.close_item(iid, at=now_str)
+                relay.close_item_entries(iid, now_str, now=now_dt)
+
+            if to_remind:
+                box = store.inbox()
+                by_id = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
+                reminded_actual = []
+                for iid in to_remind:
+                    it = by_id.get(iid)
+                    ans = answers.get(iid)
+                    if not it or not isinstance(ans, dict) or it.get("reminded_at"):
+                        continue
+                    relay.enqueue(it, ans["choice"], ans.get("note") or "", ans["at"],
+                                  by=ans.get("by"), files=ans.get("files"), remind=True, now=now_dt)
+                    it["reminded_at"] = now_str
+                    reminded_actual.append(iid)
+                to_remind = reminded_actual
+                if to_remind:
+                    store.write("inbox.json", box)
+
+        if to_remind:
+            try:
+                relay.send_queued(now=now_dt)
+            except Exception as e:
+                sys.stderr.write(f"queued; delivery will retry: {e}\n")
+
+    summary = {
+        "dry_run": dry,
+        "resolved": to_resolve,
+        "reminded": to_remind,
+        "stale": [s["id"] for s in stale],
+        "stale_items": stale,
+        "skipped": skipped,
+        "no_thread": no_thread,
+    }
+    prefix = "dry run: would " if dry else "ok: "
+    r_verb = "resolve" if dry else "resolved"
+    m_verb = "remind" if dry else "reminded"
+    lines = [
+        f"{prefix}{r_verb} {len(to_resolve)}, {m_verb} {len(to_remind)}, stale {len(stale)}, skipped {len(skipped)}"
+        + (f", no_thread {len(no_thread)}" if no_thread else "")
+    ]
+    if to_resolve:
+        lines.append(f"{'would resolve' if dry else 'resolved'}: {', '.join(to_resolve)}")
+    if to_remind:
+        lines.append(f"{'would remind' if dry else 'reminded'}: {', '.join(to_remind)}")
+    if stale:
+        lines.append("stale (unresolved 3+ days after reminder):")
+        for s in stale:
+            proj = f" [{s['project']}]" if s.get("project") else ""
+            title = " ".join(str(s.get("title") or "").split())
+            lines.append(f"  {s['id']}{proj} {title} (reminded {s['reminded_at']})")
+    if skipped:
+        lines.append(f"skipped (protected): {', '.join(skipped)}")
+    if no_thread:
+        lines.append(f"skipped (no thread): {', '.join(no_thread)}")
+    return summary, "\n".join(lines)
 
 
 # ---------- workers ----------

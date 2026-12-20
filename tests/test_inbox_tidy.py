@@ -1,0 +1,219 @@
+"""Tests for `factory inbox tidy`."""
+import contextlib
+import io
+import json
+import os
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+from factory import cli, delegate, jobs, merges, relay, store
+from tests.test_team import Base, item
+
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+
+
+def _iso(dt):
+    return store.iso(dt)
+
+
+def _run(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+class InboxTidyTest(Base):
+    def setUp(self):
+        super().setUp()
+        self.t3db = os.path.join(self.tmp.name, "statev2.sqlite")
+        env = mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.t3db})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def _seed(self, items, answers, outbox=None, batches=None):
+        store.write("inbox.json", {"seq": len(items) + 10, "items": items, "resolved": []})
+        store.write("answers.json", answers)
+        if outbox is not None:
+            store.write("relay.json", outbox)
+        if batches is not None:
+            store.write(merges.MERGES_REL, batches)
+
+    def test_seen_item_resolves_at_once(self):
+        seen_item = item("d1", kind="applied", title="Daily digest", sender="support-digest",
+                         thread=None, options=[["seen", "Seen"]], reco="seen")
+        noted_seen = item("d2", kind="applied", title="Daily digest 2", sender="support-digest",
+                          thread=None, options=[["seen", "Seen"]], reco="seen")
+        self._seed(
+            [seen_item, noted_seen],
+            {
+                "d1": {"choice": "seen", "note": "", "at": _iso(NOW - timedelta(minutes=10))},
+                "d2": {"choice": "seen", "note": "Follow up on issue #5", "at": _iso(NOW - timedelta(minutes=10))},
+            },
+            outbox=[{"id": "d1-old", "itemId": "d1", "thread": None, "state": "undelivered", "at": _iso(NOW)}],
+        )
+
+        summary, text = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], ["d1"])
+        self.assertIn("resolved: d1", text)
+        box = store.inbox()
+        self.assertEqual([x["id"] for x in box["items"]], ["d2"])
+        self.assertEqual([x["id"] for x in box["resolved"]], ["d1"])
+        self.assertEqual(box["resolved"][0]["answer"]["choice"], "seen")
+        self.assertEqual(relay.load_outbox()[0]["state"], "stale")
+
+    def test_real_answer_four_days_old_reminded_once_not_twice(self):
+        asked = item("a1", kind="action", title="Pick cache TTL", sender="agent1", thread="t-ask-1")
+        recent = item("a2", kind="action", title="Recent question", sender="agent1", thread="t-ask-2")
+        ans_at = _iso(NOW - timedelta(days=4))
+        prior_entry = {
+            "id": "a1-prior",
+            "itemId": "a1",
+            "thread": "t-ask-1",
+            "text": "old",
+            "kind": "answer",
+            "choice": "a",
+            "note": "Use 5m",
+            "state": "delivered",
+            "at": ans_at,
+            "deliveredAt": ans_at,
+        }
+        self._seed(
+            [asked, recent],
+            {
+                "a1": {"choice": "a", "note": "Use 5m", "at": ans_at},
+                "a2": {"choice": "b", "note": "", "at": _iso(NOW - timedelta(hours=12))},
+            },
+            outbox=[prior_entry],
+        )
+        relay.set_webhook("https://example.com/hook")
+
+        delivered = []
+
+        def fake_deliver(entry, url):
+            delivered.append((entry["id"], entry["thread"], entry["text"], url))
+            return True, None
+
+        with mock.patch.object(relay, "deliver_item", side_effect=fake_deliver):
+            summary1, text1 = delegate.tidy(now=NOW)
+
+        self.assertEqual(summary1["reminded"], ["a1"])
+        self.assertIn("reminded: a1", text1)
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(delivered[0][1], "t-ask-1")
+        self.assertIn("factory resolve a1", delivered[0][2])
+        self.assertTrue(delivered[0][0].endswith("-remind"))
+
+        open_a1 = next(x for x in store.inbox()["items"] if x["id"] == "a1")
+        self.assertEqual(open_a1["reminded_at"], _iso(NOW))
+        outbox = relay.load_outbox()
+        self.assertEqual(len(outbox), 2)
+        self.assertEqual(outbox[1]["state"], "sent")
+        self.assertEqual(outbox[1]["at"], ans_at)
+
+        # Running again on day 5 (1 day after reminder) must NOT remind again and is not stale yet.
+        with mock.patch.object(relay, "deliver_item", side_effect=fake_deliver):
+            summary2, _ = delegate.tidy(now=NOW + timedelta(days=1))
+        self.assertEqual(summary2["reminded"], [])
+        self.assertEqual(summary2["stale"], [])
+        self.assertEqual(len(delivered), 1)
+
+        # Running 4 days after reminder leaves a1 open, does not remind it again, and lists it in output.
+        with mock.patch.object(relay, "deliver_item", side_effect=fake_deliver):
+            summary3, text3 = delegate.tidy(now=NOW + timedelta(days=4))
+        self.assertNotIn("a1", summary3["reminded"])
+        self.assertEqual(summary3["stale"], ["a1"])
+        self.assertIn("stale (unresolved 3+ days after reminder):", text3)
+        self.assertIn("a1", text3)
+        self.assertIn("Pick cache TTL", text3)
+        self.assertEqual(len([d for d in delivered if d[1] == "t-ask-1"]), 1)
+
+    def test_merge_and_urgent_items_are_never_touched(self):
+        urgent_seen = item("u1", kind="urgent", title="Supervisor gap", sender="super",
+                           thread=None, options=[["seen", "Seen, I will handle it"], ["mute", "Mute"]])
+        urgent_real = item("u2", kind="urgent", title="Prod deploy approval", sender="agent1", thread="t-u2")
+        merge_batch = item("a3", kind="action", title="Merge 2 review-clean PRs", sender="merges", thread="t-m1")
+        merge_pr = item("a4", kind="action", title="Merge PR #42: add widget", sender="implement", thread="t-m2")
+        old_at = _iso(NOW - timedelta(days=5))
+        self._seed(
+            [urgent_seen, urgent_real, merge_batch, merge_pr],
+            {
+                "u1": {"choice": "seen", "note": "", "at": old_at},
+                "u2": {"choice": "a", "note": "", "at": old_at},
+                "a3": {"choice": "a", "note": "", "at": old_at},
+                "a4": {"choice": "merge", "note": "", "at": old_at},
+            },
+            batches={"a3": {"at": old_at, "prs": []}},
+        )
+
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], [])
+        self.assertEqual(summary["reminded"], [])
+        self.assertEqual(summary["stale"], [])
+        self.assertEqual(set(summary["skipped"]), {"u1", "u2", "a3", "a4"})
+        box = store.inbox()
+        self.assertEqual([x["id"] for x in box["items"]], ["u1", "u2", "a3", "a4"])
+        self.assertEqual(box["resolved"], [])
+        for it in box["items"]:
+            self.assertNotIn("reminded_at", it)
+        self.assertEqual(relay.load_outbox(), [])
+
+    def test_dry_run_prints_actions_and_changes_nothing(self):
+        seen_item = item("d1", kind="applied", title="Digest", sender="support-digest",
+                         thread=None, options=[["seen", "Seen"]], reco="seen")
+        remind_item = item("a1", kind="action", title="Old question", sender="agent1", thread="t-1")
+        stale_item = item("a2", kind="action", title="Stale question", sender="agent1", thread="t-2")
+        stale_item["reminded_at"] = _iso(NOW - timedelta(days=4))
+        merge_item = item("a3", kind="action", title="Merge 1 review-clean PRs", sender="merges", thread=None)
+        old_at = _iso(NOW - timedelta(days=5))
+        self._seed(
+            [seen_item, remind_item, stale_item, merge_item],
+            {
+                "d1": {"choice": "seen", "note": "", "at": old_at},
+                "a1": {"choice": "a", "note": "", "at": old_at},
+                "a2": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=10))},
+                "a3": {"choice": "a", "note": "", "at": old_at},
+            },
+        )
+        before_inbox = Path(store.path("inbox.json")).read_text()
+        before_answers = Path(store.path("answers.json")).read_text()
+
+        with mock.patch.object(delegate, "_now", return_value=NOW):
+            code, out, err = _run("inbox", "tidy", "--dry")
+
+        self.assertEqual(code, 0, err)
+        self.assertIn("dry run: would resolve 1, remind 1, stale 1, skipped 1", out)
+        self.assertIn("would resolve: d1", out)
+        self.assertIn("would remind: a1", out)
+        self.assertIn("a2", out)
+        self.assertIn("Stale question", out)
+        self.assertEqual(Path(store.path("inbox.json")).read_text(), before_inbox)
+        self.assertEqual(Path(store.path("answers.json")).read_text(), before_answers)
+        self.assertEqual(relay.load_outbox(), [])
+        self.assertEqual(store.events()["events"], [])
+
+    def test_cli_json_and_crontab_registration(self):
+        seen_item = item("d1", kind="applied", title="Digest", sender="suggest-digest",
+                         thread=None, options=[["seen", "Seen"]], reco="seen")
+        self._seed([seen_item], {"d1": {"choice": "seen", "note": "", "at": _iso(NOW)}})
+
+        with mock.patch.object(delegate, "_now", return_value=NOW):
+            code, out, err = _run("--json", "inbox", "tidy")
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["resolved"], ["d1"])
+        self.assertFalse(data["dry_run"])
+
+        root = Path(__file__).resolve().parent.parent
+        crontab = (root / "deploy" / "crontab.txt").read_text().splitlines()
+        line = next(x for x in crontab if x.endswith("# factory-inbox-tidy"))
+        self.assertIn("job run inbox-tidy --every 1440 ", line)
+        self.assertIn("factory inbox tidy", line)
+        self.assertIn("inbox-tidy", jobs.MOVABLE)
+        self.assertIn("`inbox-tidy`", (root / "docs" / "CRONS.md").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
