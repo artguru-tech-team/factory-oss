@@ -1771,6 +1771,13 @@ class RelayTest(unittest.TestCase):
             relay._save_outbox(ob)
         rr_f = next(g for g in supervisor.check_relay({}) if g["signature"] == "relay:rr-1:undelivered")
         self.assertEqual(rr_f["action"]["kind"], "record")
+        store.resolve_item(sub["id"], ans["at"])  # the relay item was closed since: still recorded
+        rr_f = next(g for g in supervisor.check_relay({}) if g["signature"] == "relay:rr-1:undelivered")
+        self.assertEqual(rr_f["action"]["kind"], "record")
+        with store.lock():  # its answer was pruned: recorded, not escalated
+            relay._save_outbox([x for x in relay.load_outbox() if x["id"] != ans["id"]])
+        rr_f = next(g for g in supervisor.check_relay({}) if g["signature"] == "relay:rr-1:undelivered")
+        self.assertEqual(rr_f["action"]["kind"], "record")
 
     def test_threadless_routed_run_ended_without_starting_reroutes_and_no_loop(self):
         from factory import pm

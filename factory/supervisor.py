@@ -646,9 +646,11 @@ def check_relay(ctx):
         return []
     dispatcher = config.get("assign.dispatcher")
     try:
-        open_items = {it["id"]: it for it in store.inbox().get("items", []) if isinstance(it, dict) and "id" in it}
+        box = store.inbox()
     except Exception:
-        open_items = {}
+        box = {}
+    open_items = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
+    known = {**{it["id"]: it for it in box.get("resolved", []) if isinstance(it, dict) and "id" in it}, **open_items}
     out = []
     by_id = {it["id"]: it for it in items if isinstance(it, dict) and "id" in it}
     answers = store.read("answers.json", {})
@@ -680,13 +682,14 @@ def check_relay(ctx):
             ev = (f'{by or "You"} answered "{label}"' + (f' and wrote: "{ans["note"]}"' if ans.get("note") else "")
                   + (". It is saved and goes out by itself once an agent is there" if relay._waits_for_agent(it)
                      else ". It is saved, but the delivery failed: answer the item again"
-                     + ("" if open_item.get("from") == SENDER else ", with a note,") + " to send it")
+                     + ("" if relay.acts(open_item, ans.get("choice")) else ", with a note,") + " to send it")
                   + f". Now: {err}.")
         # a failed answer to our own item about an earlier failed answer is recorded, not escalated: a new item
         # would offer "fix" again and loop. A first failed answer still reaches the owner once.
-        orig = by_id.get(it.get("rerouteOf")) if it.get("rerouteOf") else None  # a reroute carries the answer on
-        about = open_items.get(relay._extract_item_id(orig)) if orig else open_item
-        kind = "record" if str((about or {}).get("signature") or "").startswith("relay:") else "escalate"
+        # a reroute carries the answer on; one whose answer was pruned (7 days) is recorded rather than risk a loop
+        orig = by_id.get(it["rerouteOf"]) if it.get("rerouteOf") else it
+        about = known.get(relay._extract_item_id(orig)) if orig and orig.get("kind") not in relay.MESSAGE_KINDS else None
+        kind = "record" if orig is None or str((about or {}).get("signature") or "").startswith("relay:") else "escalate"
         act = {"kind": kind, **({"project": proj} if proj else {})}
         out.append(finding(f"relay:{it.get('id')}:undelivered", "crit", title, ev, act))
     return out
