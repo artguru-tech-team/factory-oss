@@ -23,6 +23,7 @@ from .store import FactoryError
 TIMEOUTS = (24, 48, 72, 168)
 DEFAULT_TIMEOUT = 24
 TIDY_DAYS = 3
+TIDY_REMIND_MAX = 5  # per run: the first run would otherwise wake every old asking thread at once
 MERGE_ASK_RE = re.compile(r"Merge (PR )?#\d+\b")
 MAX_NOTE = 4000
 VIEW_KEYS = ("delegation", "returned", "history", "notes")
@@ -378,6 +379,7 @@ def tidy(dry=False, now=None):
         batches = store.read(merges.MERGES_REL, {})
         batch_ids = set(batches.keys()) if isinstance(batches, dict) else set()
         to_resolve, to_remind, stale, skipped, no_thread = _plan_tidy(box, answers if isinstance(answers, dict) else {}, batch_ids, cutoff)
+        to_remind = to_remind[:TIDY_REMIND_MAX]
     else:
         with store.lock():
             box = store.inbox()
@@ -387,6 +389,7 @@ def tidy(dry=False, now=None):
             batches = store.read(merges.MERGES_REL, {})
             batch_ids = set(batches.keys()) if isinstance(batches, dict) else set()
             to_resolve, to_remind, stale, skipped, no_thread = _plan_tidy(box, answers, batch_ids, cutoff)
+            to_remind = to_remind[:TIDY_REMIND_MAX]
 
             for iid in to_resolve:
                 store.close_item(iid, at=now_str)

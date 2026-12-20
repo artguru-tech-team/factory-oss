@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -217,3 +218,15 @@ class InboxTidyTest(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TidyReminderTextAndCapTest(unittest.TestCase):
+    def test_reminder_says_it_is_a_reminder_and_runs_are_capped(self):
+        from factory import relay
+        item = {"id": "a1", "title": "Pick one", "options": [["a", "A"]], "thread": "t1", "from": "x"}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"FACTORY_HOME": tmp}):
+            with store.lock():
+                entry = relay.enqueue(item, "a", "", "2026-12-01T10:00:00Z", remind=True)
+        self.assertTrue(entry["text"].startswith("Reminder: this answer was first sent on 2026-12-01"))
+        self.assertIn("only run `factory resolve a1`", entry["text"])
+        self.assertEqual(delegate.TIDY_REMIND_MAX, 5)

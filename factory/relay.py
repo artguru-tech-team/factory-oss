@@ -326,7 +326,9 @@ def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, fil
         "id": relay_id,
         "itemId": item["id"],
         "thread": target_thread,
-        "text": _answer_text(item, choice, note, route_reason, by, files),
+        "text": (f"Reminder: this answer was first sent on {at[:10]} and item {item['id']} is still open. If you "
+                 f"already applied it, only run `factory resolve {item['id']}`; do not do the work twice. "
+                 if remind else "") + _answer_text(item, choice, note, route_reason, by, files),
         "kind": "answer",
         "choice": choice,
         "note": note or "",
