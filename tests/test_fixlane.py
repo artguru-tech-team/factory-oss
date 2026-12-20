@@ -98,7 +98,7 @@ class FixLaneRunTest(FixLaneTestBase):
         # the dashboard falls back to the default; the lane must not quietly build that many
         config.set_value("fixlane.enabled", "true")
         config.set_value("fixlane.max_per_day", "one")
-        with mock.patch.object(fixlane, "get_ready_issues", return_value=[]), self.assertRaises(ValueError):
+        with mock.patch.object(fixlane, "_scan_ready_issues", return_value=([], {})), self.assertRaises(ValueError):
             fixlane.run(now=NOW)
 
     def test_disabled_is_noop(self):
@@ -1040,7 +1040,7 @@ class FixLaneBlockedTest(FixLaneTestBase):
             return json.dumps(self.prs.get(repo, []))
 
         for patcher in (mock.patch.object(sources, "run", side_effect=fake),
-                        mock.patch.object(fixlane, "get_ready_issues", return_value=[])):
+                        mock.patch.object(fixlane, "_scan_ready_issues", return_value=([], {}))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -1512,15 +1512,15 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.rules = {
             "bases": ["develop"],
             "repos": {
-                "r": {"path": self.clone_dir, "github": "o/r", "level": 2, "bases": ["develop"]},
-                "r2": {"path": self.clone_dir, "github": "o/r2", "level": 2, "bases": ["develop"]},
-                "l1": {"path": self.clone_dir, "github": "o/l1", "level": 1, "bases": ["develop"]},
+                "r": {"path": self.clone_dir, "github": "acme/r", "level": 2, "bases": ["develop"]},
+                "r2": {"path": self.clone_dir, "github": "acme/r2", "level": 2, "bases": ["develop"]},
+                "l1": {"path": self.clone_dir, "github": "acme/l1", "level": 1, "bases": ["develop"]},
             },
         }
         self._write_rules(self.rules)
-        store.write("products.json", {"bk": {"name": "Acme", "repos": ["o/r", "o/r2", "o/l1"]}})
+        store.write("products.json", {"bk": {"name": "Acme", "repos": ["acme/r", "acme/r2", "acme/l1"]}})
 
-    def _seed_pushed(self, count, *, repo="o/r", gate="r", start_pr=100, start_issue=10, open_count=None):
+    def _seed_pushed(self, count, *, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=None):
         """Seed `count` pushed tasks and return an open_by_closed map with `open_count` of them open."""
         open_count = count if open_count is None else open_count
         tasks = fixlane.load_state().get("tasks", {})
@@ -1548,7 +1548,7 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         fixlane.save_state({"tasks": tasks})
         return open_by_closed
 
-    def _ready_issue(self, number, repo="o/r", created="2026-11-02T08:00:00Z"):
+    def _ready_issue(self, number, repo="acme/r", created="2026-11-02T08:00:00Z"):
         return {
             "number": number,
             "title": f"Ready issue {number}",
@@ -1567,47 +1567,40 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertEqual(fixlane.max_open_prs(), 0)
         config.set_value("fixlane.max_open_prs", "ten")
         self.assertEqual(fixlane.max_open_prs(), fixlane.DEFAULT_MAX_OPEN_PRS)
-        with mock.patch.object(fixlane, "get_ready_issues", return_value=[]), self.assertRaises(ValueError):
+        with mock.patch.object(fixlane, "_scan_ready_issues", return_value=([], {})), self.assertRaises(ValueError):
             fixlane.run(now=NOW)
 
-    def test_10_open_dry_run_starts_nothing_and_prints_reason(self):
-        # 7 open in o/r + 3 open in o/r2 (all repos in lane, including needs-human PRs) + 1 closed + 1 human PR + 1 level-1 PR
-        open_by_closed = self._seed_pushed(8, repo="o/r", gate="r", start_pr=100, start_issue=10, open_count=7)
-        open_by_closed.update(self._seed_pushed(3, repo="o/r2", gate="r2", start_pr=200, start_issue=50, open_count=3))
-        open_by_closed.update(self._seed_pushed(1, repo="o/l1", gate="l1", start_pr=300, start_issue=70, open_count=1))
-        # Unrelated human PR in o/r must not count toward open fix PRs
-        open_by_closed[("o/r", 900)] = [{"number": 999, "repo": "o/r", "url": "https://github.com/o/r/pull/999", "isDraft": False}]
-        issues = [
-            self._ready_issue(501, repo="o/r", created="2026-11-01T08:00:00Z"),
-            self._ready_issue(502, repo="o/r2", created="2026-11-01T09:00:00Z"),
-        ]
-        with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"o/r", "o/r2", "o/l1"})), \
-             mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})) as pr_index_mock:
+    def test_author_set_10_open_starts_nothing_and_prints_reason(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        prs = [{"number": i, "title": f"PR {i}"} for i in range(1, 11)]
+        with mock.patch.object(board, "_search", return_value=prs) as search_mock, \
+             mock.patch.object(board, "search_issues") as issues_mock:
             res_dry, text_dry = fixlane.run(dry=True, now=NOW)
             res_live, text_live = fixlane.run(dry=False, now=NOW)
 
-        self.assertEqual(pr_index_mock.call_count, 2)  # once per run, no extra GitHub query
+        self.assertEqual(search_mock.call_count, 2)
+        search_mock.assert_called_with("is:pr is:open author:app/acme-fix-agent repo:acme/r repo:acme/r2")
+        issues_mock.assert_not_called()
         self.assertEqual(res_dry["picked"], [])
         self.assertEqual(res_dry["open_prs"], 10)
         self.assertEqual(res_dry["max_open_prs"], 10)
         self.assertIn("10 open fix PRs, limit 10: no new task", text_dry)
-
         self.assertEqual(res_live["picked"], [])
         self.assertIn("10 open fix PRs, limit 10: no new task", text_live)
         self.assertEqual(os.listdir(self.tasks_dir), [])
         self.assertEqual(self.read_gh_actions(), [])
 
-    def test_9_open_allows_one_start(self):
-        # 10 pushed tasks, 1 merged/closed -> 9 open PRs (< limit 10) -> only 1 slot left even with max_per_day=3
-        open_by_closed = self._seed_pushed(10, repo="o/r", gate="r", start_pr=100, start_issue=10, open_count=9)
-        open_by_closed[("o/r", 900)] = [{"number": 999, "repo": "o/r", "url": "https://github.com/o/r/pull/999", "isDraft": False}]
+    def test_author_set_9_open_allows_one_start(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        prs = [{"number": i, "title": f"PR {i}"} for i in range(1, 10)]
         issues = [
             self._ready_issue(501, created="2026-11-01T08:00:00Z"),
             self._ready_issue(502, created="2026-11-01T09:00:00Z"),
             self._ready_issue(503, created="2026-11-01T10:00:00Z"),
         ]
-        with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"o/r", "o/r2"})), \
-             mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})):
+        with mock.patch.object(board, "_search", return_value=prs), \
+             mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2"})), \
+             mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
             res_dry, _ = fixlane.run(dry=True, now=NOW)
             res_live, _ = fixlane.run(dry=False, now=NOW)
 
@@ -1615,17 +1608,36 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertEqual(res_dry["open_prs"], 9)
         self.assertEqual([p["number"] for p in res_live["picked"]], [501])
 
+    def test_author_empty_falls_back_to_task_state(self):
+        open_by_closed = self._seed_pushed(8, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=7)
+        open_by_closed.update(self._seed_pushed(3, repo="acme/r2", gate="r2", start_pr=200, start_issue=50, open_count=3))
+        open_by_closed.update(self._seed_pushed(1, repo="acme/l1", gate="l1", start_pr=300, start_issue=70, open_count=1))
+        open_by_closed[("acme/r", 900)] = [{"number": 999, "repo": "acme/r", "url": "https://github.com/acme/r/pull/999", "isDraft": False}]
+        issues = [
+            self._ready_issue(501, repo="acme/r", created="2026-11-01T08:00:00Z"),
+            self._ready_issue(502, repo="acme/r2", created="2026-11-01T09:00:00Z"),
+        ]
+        with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2", "acme/l1"})), \
+             mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})) as pr_index_mock:
+            res_dry, text_dry = fixlane.run(dry=True, now=NOW)
+        self.assertEqual(pr_index_mock.call_count, 1)
+        self.assertEqual(res_dry["picked"], [])
+        self.assertEqual(res_dry["open_prs"], 10)
+        self.assertIn("10 open fix PRs, limit 10: no new task", text_dry)
+
     def test_limit_0_means_no_limit(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
         config.set_value("fixlane.max_open_prs", "0")
         config.set_value("fixlane.max_per_day", "2")
-        open_by_closed = self._seed_pushed(12, repo="o/r", gate="r", start_pr=100, start_issue=10, open_count=12)
+        prs = [{"number": i, "title": f"PR {i}"} for i in range(1, 13)]
         issues = [
             self._ready_issue(501, created="2026-11-01T08:00:00Z"),
             self._ready_issue(502, created="2026-11-01T09:00:00Z"),
             self._ready_issue(503, created="2026-11-01T10:00:00Z"),
         ]
-        with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"o/r", "o/r2"})), \
-             mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})):
+        with mock.patch.object(board, "_search", return_value=prs), \
+             mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2"})), \
+             mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
             res_dry, _ = fixlane.run(dry=True, now=NOW)
             res_live, _ = fixlane.run(dry=False, now=NOW)
 
@@ -1635,21 +1647,32 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertEqual([p["number"] for p in res_live["picked"]], [501, 502])
 
     def test_status_shows_open_count_and_limit(self):
-        open_by_closed = self._seed_pushed(3, repo="o/r", gate="r", start_pr=100, start_issue=10, open_count=2)
+        open_by_closed = self._seed_pushed(3, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=2)
+        # Fallback when pr_author is empty
         with mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})):
             obj, text = fixlane.status(now=NOW)
         self.assertEqual(obj["open_prs"], 2)
         self.assertEqual(obj["max_open_prs"], 10)
-        self.assertIn("open fix PRs: 2, limit 10", text)
+        self.assertEqual(obj["open_prs_source"], "task_state")
+        self.assertIn("open fix PRs: 2 (from task state), limit 10", text)
+
+        # With pr_author set
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        with mock.patch.object(board, "_search", return_value=[{"number": 1}, {"number": 2}, {"number": 3}, {"number": 4}]):
+            obj_gh, text_gh = fixlane.status(now=NOW)
+        self.assertEqual(obj_gh["open_prs"], 4)
+        self.assertEqual(obj_gh["open_prs_source"], "github")
+        self.assertIn("open fix PRs: 4, limit 10", text_gh)
+        self.assertNotIn("(from task state)", text_gh)
 
         config.set_value("fixlane.max_open_prs", "0")
-        with mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})):
+        with mock.patch.object(board, "_search", return_value=[{"number": 1}]):
             obj0, text0 = fixlane.status(now=NOW)
-        self.assertEqual(obj0["open_prs"], 2)
+        self.assertEqual(obj0["open_prs"], 1)
         self.assertEqual(obj0["max_open_prs"], 0)
-        self.assertIn("open fix PRs: 2, limit 0 (no limit)", text0)
+        self.assertIn("open fix PRs: 1, limit 0 (no limit)", text0)
 
-        with mock.patch.object(board, "_collect_pr_index", side_effect=FactoryError("gh unreachable")):
+        with mock.patch.object(board, "_search", side_effect=FactoryError("gh unreachable")):
             obj_err, text_err = fixlane.status(now=NOW)
         self.assertIsNone(obj_err["open_prs"])
         self.assertIn("gh unreachable", text_err)
