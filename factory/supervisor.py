@@ -541,15 +541,23 @@ def check_done_claims(ctx):
 
 
 def _running_tool_call_started(items):
-    """Start UTC datetime of the thread's latest turn item if it is an unfinished tool call, else None."""
-    if not items:
-        return None
-    _, _, typ, status, upd_dt, payload = items[0]
-    if typ not in t3.TOOL_ITEM_TYPES or status not in ("running", "pending"):
-        return None
-    if payload.get("completedAt") or payload.get("output") is not None or payload.get("result") is not None:
-        return None
-    return t3.utc_ts(payload.get("startedAt")) or t3.utc_ts(payload.get("updatedAt")) or upd_dt
+    """Start UTC datetime of an unfinished tool call in the latest turn, else None. Not only the newest item:
+    while a command runs, some providers keep a newer assistant message open above it."""
+    cur_run = None
+    for run_id, _, typ, status, upd_dt, payload in items:
+        if run_id:
+            if cur_run is None:
+                cur_run = run_id
+            elif run_id != cur_run:
+                break
+        if typ == "user_message":
+            break
+        if typ not in t3.TOOL_ITEM_TYPES or status not in ("running", "pending"):
+            continue
+        if payload.get("completedAt") or payload.get("output") is not None or payload.get("result") is not None:
+            continue
+        return t3.utc_ts(payload.get("startedAt")) or t3.utc_ts(payload.get("updatedAt")) or upd_dt
+    return None
 
 
 def _tool_call_key(typ, payload):

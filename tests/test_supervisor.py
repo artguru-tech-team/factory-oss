@@ -1691,8 +1691,16 @@ class PaperclipChecksTest(Base):
         self._seed_turn_item("t-reason", "r4", 1, "reasoning", "running",
                              {"startedAt": store.iso(NOW - timedelta(minutes=12))})
 
+        # Running command under a newer, still-open assistant message (seen live) -> exempted
+        self._seed_thread("t-tool-msg", "suite under open msg", NOW - timedelta(minutes=24), created=NOW - timedelta(minutes=30))
+        self._seed_run("t-tool-msg", "r5", "running", NOW - timedelta(minutes=30))
+        self._seed_turn_item("t-tool-msg", "r5", 1, "command_execution", "running",
+                             {"input": "pytest -q", "startedAt": store.iso(NOW - timedelta(minutes=24))})
+        self._seed_turn_item("t-tool-msg", "r5", 2, "assistant_message", "running", {})
+
         out = supervisor.run(live=True, now=NOW, only="stuck")
         sigs = {f["signature"] for f in out["findings"]}
+        self.assertNotIn("agent:t-tool-msg:stuck", sigs)
         self.assertNotIn("agent:t-tool-20m:stuck", sigs)
         self.assertIn("agent:t-tool-35m:stuck", sigs)
         self.assertIn("agent:t-tool-done:stuck", sigs)
