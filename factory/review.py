@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
-import shlex
 import statistics
 from urllib.parse import quote
 
@@ -15,8 +14,8 @@ REL = "reviews.jsonl"
 LENSES = ("adversarial", "coupling", "spec", "security", "money", "privacy", "hygiene")
 SIMPLIFY_LENS = "simplify"
 PLAN_LENSES = (SIMPLIFY_LENS,) + LENSES
-# Pure reading lenses do not require Bash commands when recording a clean verdict.
-NO_COMMANDS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene"})
+# Pure reading lenses need not run tests to record a clean verdict.
+NO_TESTS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene"})
 TIERS = ("low", "medium", "high", "money")
 TIER_RANK = {tier: idx for idx, tier in enumerate(TIERS)}
 DEFAULT_ROUNDS = 3
@@ -231,166 +230,22 @@ def _load_review_file(file_path):
         raise FactoryError(f"file: invalid JSON ({e})")
 
 
-_GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--exec-path", "--config-env"})
-_GH_VALUE_FLAGS = frozenset({"-R", "--repo", "--hostname"})
-_WRAPPER_BINARIES = frozenset({"env", "timeout", "command", "nohup", "nice"})
-
-
-def _split_shell_segments(cmd):
-    """Split a shell command on unquoted &&, ||, ;, |, and newlines."""
-    segments, buf = [], []
-    in_single = in_double = escaped = False
-    i, n = 0, len(cmd)
-    while i < n:
-        ch = cmd[i]
-        if escaped:
-            buf.append(ch)
-            escaped = False
-        elif in_single:
-            if ch == "'":
-                in_single = False
-            buf.append(ch)
-        elif ch == "\\":
-            escaped = True
-            buf.append(ch)
-        elif in_double:
-            if ch == '"':
-                in_double = False
-            buf.append(ch)
-        elif ch == "'":
-            in_single = True
-            buf.append(ch)
-        elif ch == '"':
-            in_double = True
-            buf.append(ch)
-        elif cmd[i:i + 2] in ("&&", "||"):
-            segments.append("".join(buf))
-            buf = []
-            i += 2
-            continue
-        elif ch in (";", "|", "\n"):
-            segments.append("".join(buf))
-            buf = []
-        else:
-            buf.append(ch)
-        i += 1
-    if buf:
-        segments.append("".join(buf))
-    return [s for s in segments if s.strip()]
-
-
-def _unwrap_cmd_tokens(tokens):
-    """Drop leading VAR=VAL env assignments and common wrapper commands (env, timeout, uv run, ...)."""
-    i = 0
-    while i < len(tokens):
-        tok = tokens[i]
-        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tok):
-            i += 1
-            continue
-        base = os.path.basename(tok).lower()
-        if base in _WRAPPER_BINARIES:
-            i += 1
-            while i < len(tokens) and tokens[i].startswith("-"):
-                flag = tokens[i]
-                i += 1
-                if base == "timeout" and flag in ("-s", "-k", "--signal", "--kill-after"):
-                    i += 1
-                elif base == "nice" and flag == "-n":
-                    i += 1
-            if base == "timeout" and i < len(tokens) and not tokens[i].startswith("-"):
-                i += 1  # skip duration
-            continue
-        if base in ("uv", "poetry", "pipenv") and i + 1 < len(tokens) and tokens[i + 1] == "run":
-            i += 2
-            continue
-        break
-    return tokens[i:]
-
-
-def _git_subcommand(args):
-    i = 0
-    while i < len(args):
-        tok = args[i]
-        if tok == "--":
-            return None
-        if tok in _GIT_VALUE_FLAGS:
-            i += 2
-            continue
-        if tok.startswith("-"):
-            i += 1
-            continue
-        return tok
-    return None
-
-
-def _gh_subcommands(args):
-    pos = []
-    i = 0
-    while i < len(args) and len(pos) < 2:
-        tok = args[i]
-        if tok in _GH_VALUE_FLAGS:
-            i += 2
-            continue
-        if tok.startswith("-"):
-            i += 1
-            continue
-        pos.append(tok)
-        i += 1
-    return pos
+# A command counts only at the start of a shell segment, after env assignments and wrappers, so
+# `grep pytest` is not a test run. ponytail: splits on ;&| even inside quotes; a real shell parser if that misleads.
+_SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
+_PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s+)*\S+\s+"
+           r"|(?:uv|poetry|pipenv)\s+run\s+)*(?:\S*/)?")
+_DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:diff|show|diff-tree)\b"
+                       r"|gh(?:\s+(?:-R|--repo)\s+\S+)*\s+pr\s+diff\b)")
+_TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
+                       r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
+                       r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
 
 
 def _analyze_bash_command(cmd):
     """Return (reads_diff, runs_tests) for one Bash tool command string."""
-    reads_diff = False
-    runs_tests = False
-    for seg in _split_shell_segments(cmd):
-        try:
-            tokens = shlex.split(seg)
-        except ValueError:
-            tokens = seg.split()
-        tokens = _unwrap_cmd_tokens(tokens)
-        if not tokens:
-            continue
-        prog = os.path.basename(tokens[0]).lower()
-        args = tokens[1:]
-
-        if prog == "git":
-            sub = _git_subcommand(args)
-            if sub in ("diff", "show", "diff-tree"):
-                reads_diff = True
-        elif prog == "gh":
-            if _gh_subcommands(args) == ["pr", "diff"]:
-                reads_diff = True
-
-        if prog in ("pytest", "py.test", "vitest", "jest"):
-            runs_tests = True
-        elif prog in ("npx", "pnpm", "yarn", "bun", "bunx"):
-            first = next((a for a in args if not a.startswith("-")), None)
-            if first in ("vitest", "jest") or (prog in ("pnpm", "yarn", "bun") and first == "test"):
-                runs_tests = True
-        elif prog.startswith("python"):
-            for idx, arg in enumerate(args):
-                if arg == "-m" and idx + 1 < len(args):
-                    if args[idx + 1].split(".")[0] in ("pytest", "unittest"):
-                        runs_tests = True
-                        break
-                elif arg.startswith("-m") and len(arg) > 2:
-                    if arg[2:].split(".")[0] in ("pytest", "unittest"):
-                        runs_tests = True
-                        break
-        elif prog == "npm":
-            pos = [a for a in args if not a.startswith("-")]
-            if pos[:1] == ["test"] or (len(pos) >= 2 and pos[0] == "run" and (pos[1] == "test" or pos[1].startswith("test:"))):
-                runs_tests = True
-        elif prog == "node":
-            before_sep = args[:args.index("--")] if "--" in args else args
-            if "--test" in before_sep:
-                runs_tests = True
-        elif prog in ("go", "cargo"):
-            first = next((a for a in args if not a.startswith("-")), None)
-            if first == "test":
-                runs_tests = True
-    return reads_diff, runs_tests
+    segs = _SEGMENT_SPLIT.split(cmd)
+    return any(_DIFF_CMD.match(x) for x in segs), any(_TEST_CMD.match(x) for x in segs)
 
 
 def _parse_event_timestamp(raw_ts):
@@ -478,12 +333,11 @@ def _review_flags(verdict, lens, evidence):
     """Compute quality flags for a recorded review (flag-only, never refuses)."""
     if verdict != "clean":
         return []
-    flags = []
-    if not evidence or not evidence.get("diff_read"):
-        flags.append("no_diff_read")
-    commands = evidence.get("commands", 0) if evidence else 0
-    if commands == 0 and lens not in NO_COMMANDS_EXEMPT_LENSES:
-        flags.append("no_commands")
+    if evidence is None:  # no transcript given: say so, without blaming the reviewer
+        return ["no_evidence"]
+    flags = [] if evidence["diff_read"] else ["no_diff_read"]
+    if not evidence["tests_run"] and lens not in NO_TESTS_EXEMPT_LENSES:
+        flags.append("no_tests")
     return flags
 
 

@@ -315,7 +315,7 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("flags", list_out)
 
-    def test_clean_with_no_commands_is_flagged_unless_exempt_lens(self):
+    def test_clean_without_tests_is_flagged_unless_exempt_lens(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
         tr_diff_read = self._write_transcript([
             _assistant_event("2026-12-01T10:00:00.000Z", [
@@ -326,15 +326,15 @@ class ReviewEvidenceTest(unittest.TestCase):
             ]),
         ], "diff_only.jsonl")
 
-        # Non-exempt lens with diff read via Read tool but 0 Bash commands -> no_commands flag
+        # Non-exempt lens with diff read via Read tool but 0 Bash commands -> no_tests flag
         code, out, err = cli_run(
             "review", "record", "acme/app#1", VALID_SHA,
             "--lens", "adversarial", "--model", "opus", "--file", rev, "--transcript", tr_diff_read,
         )
         self.assertEqual(code, 0, err)
-        self.assertIn("[flags: no_commands]", out)
+        self.assertIn("[flags: no_tests]", out)
 
-        # Exempt pure-reading lenses (security, privacy, hygiene) -> no "no_commands" flag
+        # Exempt pure-reading lenses (security, privacy, hygiene) -> no "no_tests" flag
         for lens in ("security", "privacy", "hygiene"):
             with self.subTest(lens=lens):
                 code, out, err = cli_run(
@@ -358,13 +358,13 @@ class ReviewEvidenceTest(unittest.TestCase):
             "--lens", "spec", "--model", "opus", "--file", rev, "--transcript", tr_empty,
         )
         self.assertEqual(code, 0, err)
-        self.assertIn("[flags: no_diff_read, no_commands]", out)
+        self.assertIn("[flags: no_diff_read, no_tests]", out)
 
         code, list_out, err = cli_run("review", "list")
         self.assertEqual(code, 0, err)
         lines = list_out.strip().splitlines()
-        self.assertIn("flags: no_commands", lines[0])
-        self.assertIn("flags: no_diff_read,no_commands", lines[-1])
+        self.assertIn("flags: no_tests", lines[0])
+        self.assertIn("flags: no_diff_read,no_tests", lines[-1])
 
     def test_missing_transcript_stores_null_evidence_and_flags_clean(self):
         rev_clean = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
@@ -375,9 +375,9 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         rec = json.loads(out)
         self.assertIsNone(rec["evidence"])
-        self.assertEqual(rec["flags"], ["no_diff_read", "no_commands"])
+        self.assertEqual(rec["flags"], ["no_evidence"])
 
-        # Exempt lens with missing transcript still gets no_diff_read, not no_commands
+        # Exempt lens with missing transcript is flagged the same way
         code, out, err = cli_run(
             "--json", "review", "record", "acme/app#10", VALID_SHA,
             "--lens", "security", "--model", "opus", "--file", rev_clean,
@@ -385,7 +385,7 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         rec = json.loads(out)
         self.assertIsNone(rec["evidence"])
-        self.assertEqual(rec["flags"], ["no_diff_read"])
+        self.assertEqual(rec["flags"], ["no_evidence"])
 
         # not-clean with missing transcript stores evidence: null and no flags
         rev_bad = self._write_json(valid_review(), "bad.json")
@@ -411,6 +411,8 @@ class ReviewEvidenceTest(unittest.TestCase):
             ("go test ./...", False, True),
             ("cargo test", False, True),
             ("grep -rn pytest factory/", False, False),
+            ("cd repo && timeout 600 python3 -m pytest -q", False, True),
+            ("echo git diff", False, False),
         ]:
             with self.subTest(cmd=cmd):
                 tr = self._write_transcript([
