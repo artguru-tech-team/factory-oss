@@ -7,7 +7,7 @@ import re
 import statistics
 from urllib.parse import quote
 
-from . import board, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
+from . import board, cases, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
 from .store import FactoryError
 
 REL = "reviews.jsonl"
@@ -160,7 +160,12 @@ def validate_review(data):
     """Pure validator for a reviewer JSON verdict. Returns a clean copy or raises FactoryError."""
     if not isinstance(data, dict):
         raise FactoryError("review: must be a JSON object")
-    _check_keys(data, REVIEW_KEYS)
+    for key in REVIEW_KEYS:
+        if key not in data:
+            raise FactoryError(f"{key}: missing required field")
+    extra = sorted(set(data) - (set(REVIEW_KEYS) | {"cases"}))
+    if extra:
+        raise FactoryError(f"{extra[0]}: unknown field")
 
     verdict = data["verdict"]
     if not isinstance(verdict, str) or verdict not in VERDICTS:
@@ -185,11 +190,14 @@ def validate_review(data):
                     f"verdict: cannot be 'clean' with findings[{i}].severity={item['severity']!r}"
                 )
 
-    return {
+    out = {
         "verdict": verdict,
         "findings": findings,
         "rules_wanted": rules_wanted,
     }
+    if "cases" in data:
+        out["cases"] = cases.validate_review_cases(data["cases"], _require_non_empty_str)
+    return out
 
 
 def parse_repo_pr(target):
@@ -250,6 +258,8 @@ def record(target, sha, lens, model, file_path):
         "review": validated,
     }
     with store.lock():
+        if lens == "spec":
+            cases.check_review(repo, pr, validated)
         store.append_line(REL, entry)
     return entry
 

@@ -37,7 +37,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -455,6 +455,8 @@ def save_proto(patch):
             return 409, {"error": f"v{latest.get('v')} is already {latest.get('status')}", "version": latest}
         date = datetime.now(timezone.utc).strftime("%d %b %Y")
         if action == "validate":
+            if err := cases.apply_validate(latest, patch):
+                return 400, {"error": err}
             latest["status"] = "validated"
             latest["decisions"] = [f"Validated on {date}"]
         else:

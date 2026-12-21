@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, relay, screens, sources, store
+from . import cases, config, relay, screens, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -1344,6 +1344,15 @@ def plan_message(product: str, verdict: dict, prs: list[dict], queue_today: dict
             lines.append(f"  - #{num}{t_str}: {reason}")
     else:
         lines.append("  (none)")
+
+    repo = (release().get("products", {}).get(product) or {}).get("repo")
+    if not repo:
+        repos = (store.products().get(product) or {}).get("repos") or []
+        repo = repos[0] if repos else None
+    checklist = cases.release_checklist_lines(repo, ship_nums) if repo and ship_nums else []
+    if checklist:
+        lines.append("Manual checks:")
+        lines.extend(checklist)
 
     lines.append(f"Follow the release-manager skill for {product}.")
 

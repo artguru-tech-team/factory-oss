@@ -1,0 +1,480 @@
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+
+from factory import cli, feature, release, review, serve, store
+from factory.store import FactoryError
+
+SHA = "a" * 40
+
+
+def run_cli(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = cli.main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+def run_json(*argv):
+    code, out, err = run_cli("--json", *argv)
+    return code, (json.loads(out) if code == 0 and out.strip() else None), err
+
+
+def sample_cases(n=5, manual_last=False):
+    items = []
+    for i in range(1, n + 1):
+        items.append({
+            "text": f"Given state {i}, when action {i} runs, then outcome {i} holds.",
+            "manual": bool(manual_last and i == n),
+        })
+    return items
+
+
+class AcceptanceCasesTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.env = mock.patch.dict(
+            os.environ,
+            {
+                "FACTORY_HOME": self.tmp.name,
+                "FACTORY_T3_DB": os.path.join(self.tmp.name, "no-t3.sqlite"),
+            },
+        )
+        self.env.start()
+        self.addCleanup(self.env.stop)
+        self.addCleanup(self.tmp.cleanup)
+
+        self.ok("product", "set", "app", "--name", "App", "--repo", "acme/app")
+        self.ok("project", "add", "p1", "--product", "app", "--kind", "build", "--name", "Core")
+
+    def ok(self, *argv):
+        code, obj, err = run_json(*argv)
+        self.assertEqual(code, 0, err)
+        return obj
+
+    def fails(self, *argv):
+        code, out, err = run_json(*argv)
+        self.assertNotEqual(code, 0)
+        self.assertEqual(out, None)
+        return err
+
+    def _write_json(self, name, data):
+        p = os.path.join(self.tmp.name, name)
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return p
+
+    def _add_proto(self, feature_name="Pay link", thread=None):
+        html = os.path.join(self.tmp.name, "proto.html")
+        with open(html, "w", encoding="utf-8") as f:
+            f.write("<!doctype html><p>proto</p>")
+        argv = ["proto", "add", "--product", "app", "--project", "p1", "--feature", feature_name, "--file", html]
+        if thread:
+            argv += ["--thread", thread]
+        return self.ok(*argv)
+
+    def _add_and_approve(self, cases=None, feature_name="Pay link", manual_last=False):
+        proto = self._add_proto(feature_name=feature_name)
+        pid = proto["id"]
+        items = sample_cases(5, manual_last=manual_last) if cases is None else cases
+        path = self._write_json("cases.json", items)
+        self.ok("proto", "cases", "set", pid, "--file", path)
+        stored = store.find_proto(store.protos(), pid)["versions"][0]["cases"]
+        payload = [{"id": c["id"], "text": c["text"], "manual": c["manual"]} for c in stored]
+        code, body = serve.save_proto({"id": pid, "v": proto["v"], "action": "validate", "cases": payload})
+        self.assertEqual(code, 200, body)
+        return pid, stored
+
+    def test_text_validation_and_set_count_warnings(self):
+        pid = self._add_proto()["id"]
+
+        bad_texts = [
+            "",
+            "   ",
+            "When x, given y, then z.",
+            "Given x, then y, when z.",
+            "Given x and when y only.",
+            "Forgiven when then.",
+            "Given whenever then.",
+            "Given x\nwhen y\nthen z",
+            "Given x\rwhen y then z",
+            "Given " + ("a" * 485) + " when b then c",  # > 500 chars
+        ]
+        for idx, bad in enumerate(bad_texts):
+            p = self._write_json(f"bad_{idx}.json", [{"text": bad, "manual": False}])
+            err = self.fails("proto", "cases", "set", pid, "--file", p)
+            self.assertIn("text", err, bad)
+
+        # Exactly 500 chars, case-insensitive GWT words -> allowed
+        exact = "GIVEN " + ("x" * 480) + " WHEN y THEN z"
+        self.assertEqual(len(exact), 500)
+        p_ok = self._write_json("ok5.json", [{"text": exact, "manual": False}] + sample_cases(4))
+        code, out, err = run_cli("proto", "cases", "set", pid, "--file", p_ok)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(err, "")
+        self.assertNotIn("warning:", out)
+
+        # < 5 warns and still saves, and ids do not reuse c1..c5
+        p_few = self._write_json("few.json", sample_cases(2))
+        code, out, err = run_cli("proto", "cases", "set", pid, "--file", p_few)
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning:", out)
+        self.assertIn("warning:", err)
+        saved = store.protos()[0]["versions"][0]["cases"]
+        self.assertEqual([c["id"] for c in saved], ["c6", "c7"])
+
+        # > 10 warns and still saves
+        p_many = self._write_json("many.json", sample_cases(11))
+        code, out, err = run_cli("proto", "cases", "set", pid, "--file", p_many)
+        self.assertEqual(code, 0, err)
+        self.assertIn("warning:", out)
+        saved2 = store.protos()[0]["versions"][0]["cases"]
+        self.assertEqual(len(saved2), 11)
+        self.assertEqual(saved2[0]["id"], "c8")
+
+    def test_cases_set_refused_after_approval_or_sendback_and_show_prints_state(self):
+        pid = self._add_proto()["id"]
+        p5 = self._write_json("c5.json", sample_cases(5, manual_last=True))
+        self.ok("proto", "cases", "set", pid, "--file", p5)
+
+        code, out, _ = run_cli("proto", "cases", "show", pid)
+        self.assertEqual(code, 0)
+        self.assertIn("c1", out)
+        self.assertIn("[waiting]", out)
+
+        code, pshow_out, _ = run_cli("proto", "show", pid)
+        self.assertEqual(code, 0)
+        self.assertIn("c1", pshow_out)
+
+        # Approve
+        stored = store.protos()[0]["versions"][0]["cases"]
+        code, body = serve.save_proto({
+            "id": pid, "v": 1, "action": "validate",
+            "cases": [{"id": c["id"], "text": c["text"], "manual": c["manual"]} for c in stored],
+        })
+        self.assertEqual(code, 200, body)
+
+        # Refused once approved
+        err = self.fails("proto", "cases", "set", pid, "--file", p5)
+        self.assertIn("cannot accept proposed cases", err)
+
+        # Sendback also refuses cases set
+        pid2 = self._add_proto(feature_name="Other")["id"]
+        code, _ = serve.save_proto({"id": pid2, "v": 1, "action": "sendback", "reason": "fix layout"})
+        self.assertEqual(code, 200)
+        err2 = self.fails("proto", "cases", "set", pid2, "--file", p5)
+        self.assertIn("sent-back", err2)
+
+    def test_proto_add_copies_cases_and_old_versions_unchanged(self):
+        # Old version without cases keys keeps working unchanged
+        v1_old = self._add_proto(feature_name="Legacy")
+        self.assertNotIn("cases", v1_old)
+        v2_old = self._add_proto(feature_name="Legacy")
+        self.assertNotIn("cases", v2_old)
+        code, body = serve.save_proto({"id": "app-legacy", "v": 2, "action": "validate"})
+        self.assertEqual(code, 200, body)
+        self.assertNotIn("cases", store.find_proto(store.protos(), "app-legacy")["versions"][0])
+
+        # Version with cases copies them to v2 with reset fields + from_v
+        pid, stored = self._add_and_approve(manual_last=True)
+        self.ok("proto", "cases", "link", pid, "acme/app#7")
+        self.ok("proto", "cases", "test", pid, "c1", "tests/test_a.py:10")
+        self.ok("proto", "cases", "check", pid, "c5", "--note", "checked in v1")
+        self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "clarity",
+                "--proposed", "Given revised 2, when action 2 runs, then outcome 2 holds.", "--agent", "builder", "--thread", "t1")
+
+        v2 = self._add_proto(feature_name="Pay link")
+        self.assertEqual(v2["v"], 2)
+        self.assertIsNone(v2["cases_approved"])
+        self.assertIsNone(v2["cases_pr"])
+        self.assertEqual(len(v2["cases"]), 5)
+        for c in v2["cases"]:
+            self.assertEqual(c["from_v"], 1)
+            self.assertIsNone(c["test"])
+            self.assertNotIn("wrong", c)
+            self.assertNotIn("checked", c)
+
+    def test_validate_cases_rules_stale_and_atomic_write(self):
+        pid = self._add_proto()["id"]
+        p5 = self._write_json("c5.json", sample_cases(5))
+        self.ok("proto", "cases", "set", pid, "--file", p5)
+
+        # Missing cases key when version has cases -> 400 and nothing changes
+        code, body = serve.save_proto({"id": pid, "v": 1, "action": "validate"})
+        self.assertEqual(code, 400)
+        self.assertIn("Prototypes page", body["error"])
+        v = store.protos()[0]["versions"][0]
+        self.assertEqual(v["status"], "waiting")
+        self.assertIsNone(v["cases_approved"])
+
+        # Empty list without no_cases: true -> 400, unchanged
+        code, body = serve.save_proto({"id": pid, "v": 1, "action": "validate", "cases": []})
+        self.assertEqual(code, 400)
+        self.assertEqual(store.protos()[0]["versions"][0]["status"], "waiting")
+
+        # Invalid case text in validate -> 400, status NOT changed
+        code, body = serve.save_proto({
+            "id": pid, "v": 1, "action": "validate",
+            "cases": [{"id": "c1", "text": "No gwt keywords", "manual": False}],
+        })
+        self.assertEqual(code, 400)
+        self.assertEqual(store.protos()[0]["versions"][0]["status"], "waiting")
+
+        # Unknown id in validate -> 400
+        code, body = serve.save_proto({
+            "id": pid, "v": 1, "action": "validate",
+            "cases": [{"id": "c99", "text": "Given a, when b, then c.", "manual": False}],
+        })
+        self.assertEqual(code, 400)
+
+        # Delete c5 (highest id) and add a new item (id: null) -> must NOT reuse c5!
+        with mock.patch("factory.store.save_protos", wraps=store.save_protos) as save_spy:
+            code, body = serve.save_proto({
+                "id": pid, "v": 1, "action": "validate",
+                "cases": [
+                    {"id": "c1", "text": "Given edited 1, when x, then y.", "manual": False},
+                    {"id": None, "text": "Given new item, when x, then y.", "manual": True},
+                ],
+            })
+        self.assertEqual(code, 200, body)
+        self.assertEqual(save_spy.call_count, 1)
+        saved_v = save_spy.call_args[0][0][0]["versions"][0]
+        self.assertEqual(saved_v["status"], "validated")
+        self.assertIsNotNone(saved_v["cases_approved"])
+        self.assertEqual([c["id"] for c in saved_v["cases"]], ["c1", "c6"])
+        self.assertTrue(saved_v["cases"][1]["manual"])
+
+        # Stale version validate -> 409
+        self._add_proto()  # v2
+        code, body = serve.save_proto({
+            "id": pid, "v": 1, "action": "validate",
+            "cases": [], "no_cases": True,
+        })
+        self.assertEqual(code, 409)
+        self.assertEqual(store.protos()[0]["versions"][0]["status"], "waiting")
+
+        # Empty cases allowed only with no_cases: true
+        code, body = serve.save_proto({
+            "id": pid, "v": 2, "action": "validate",
+            "cases": [], "no_cases": True,
+        })
+        self.assertEqual(code, 200, body)
+        v2 = store.protos()[0]["versions"][0]
+        self.assertEqual(v2["status"], "validated")
+        self.assertEqual(v2["cases"], [])
+        self.assertIsNotNone(v2["cases_approved"])
+
+        # No CLI command may approve cases
+        code, _, _ = run_cli("proto", "cases", "approve", pid)
+        self.assertNotEqual(code, 0)
+
+    def test_builder_link_and_test_and_refusals(self):
+        # Waiting version cannot link or test
+        pid = self._add_proto()["id"]
+        p5 = self._write_json("c5.json", sample_cases(5))
+        self.ok("proto", "cases", "set", pid, "--file", p5)
+        self.assertIn("not validated", self.fails("proto", "cases", "link", pid, "acme/app#1"))
+        self.assertIn("not validated", self.fails("proto", "cases", "test", pid, "c1", "tests/a.py:1"))
+
+        # Validated version WITHOUT approved cases (legacy) cannot link or test
+        leg = self._add_proto(feature_name="Legacy")["id"]
+        serve.save_proto({"id": leg, "v": 1, "action": "validate"})
+        self.assertIn("no approved cases", self.fails("proto", "cases", "link", leg, "acme/app#2"))
+
+        # Approve pid
+        stored = store.find_proto(store.protos(), pid)["versions"][0]["cases"]
+        serve.save_proto({
+            "id": pid, "v": 1, "action": "validate",
+            "cases": [{"id": c["id"], "text": c["text"], "manual": c["manual"]} for c in stored],
+        })
+        self.ok("proto", "cases", "link", pid, "acme/app#10")
+        self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:42")
+
+        v = store.find_proto(store.protos(), pid)["versions"][0]
+        self.assertEqual(v["cases_pr"], "acme/app#10")
+        self.assertEqual(v["cases"][0]["test"], "tests/test_pay.py:42")
+        self.assertEqual(v["cases"][0]["text"], stored[0]["text"])
+        self.assertFalse(v["cases"][0]["manual"])
+
+        # Second link to same PR from another proto/version is refused
+        pid2, _ = self._add_and_approve(feature_name="Second")
+        err = self.fails("proto", "cases", "link", pid2, "acme/app#10")
+        self.assertIn("already linked", err)
+
+    def test_wrong_and_settle_accept_and_keep(self):
+        pid, stored = self._add_and_approve()
+        self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
+        self.ok("proto", "cases", "test", pid, "c2", "tests/test_pay.py:2")
+
+        proposed1 = "Given updated 1, when action 1 runs, then outcome 1 holds."
+        res1 = self.ok(
+            "proto", "cases", "wrong", pid, "c1",
+            "--reason", "Button label changed", "--proposed", proposed1,
+            "--agent", "builder", "--thread", "t-build",
+        )
+        ask1 = res1["ask"]
+        box = store.inbox()
+        item1 = next(it for it in box["items"] if it["id"] == ask1)
+        self.assertIn(stored[0]["text"], item1["context"])
+        self.assertIn(proposed1, item1["context"])
+        self.assertIn("Button label changed", item1["context"])
+        self.assertEqual([k for k, _ in item1["options"]], ["a", "b"])
+
+        # Second open wrong on same case refused
+        err = self.fails(
+            "proto", "cases", "wrong", pid, "c1",
+            "--reason", "Another", "--proposed", proposed1,
+        )
+        self.assertIn("already has an open wrong", err)
+
+        # Settle before answered fails and changes nothing
+        err = self.fails("proto", "cases", "settle", pid, "c1")
+        self.assertIn("not answered", err)
+        self.assertIsNotNone(store.protos()[0]["versions"][0]["cases"][0].get("wrong"))
+
+        # Answer 'a' -> replaces text, clears test, clears wrong, resolves inbox item
+        store.write("answers.json", {ask1: {"choice": "a", "note": "", "at": store.now_iso()}})
+        self.ok("proto", "cases", "settle", pid, "c1")
+        c1 = store.protos()[0]["versions"][0]["cases"][0]
+        self.assertEqual(c1["text"], proposed1)
+        self.assertIsNone(c1["test"])
+        self.assertNotIn("wrong", c1)
+        self.assertFalse(any(it["id"] == ask1 for it in store.inbox()["items"]))
+        self.assertTrue(any(it["id"] == ask1 for it in store.inbox()["resolved"]))
+
+        # Answer 'b' on c2 -> keeps original text and test, clears wrong, resolves item
+        proposed2 = "Given updated 2, when action 2 runs, then outcome 2 holds."
+        res2 = self.ok(
+            "proto", "cases", "wrong", pid, "c2",
+            "--reason", "Not sure", "--proposed", proposed2,
+        )
+        ask2 = res2["ask"]
+        store.write("answers.json", {ask2: {"choice": "b", "note": "", "at": store.now_iso()}})
+        self.ok("proto", "cases", "settle", pid, "c2")
+        c2 = store.protos()[0]["versions"][0]["cases"][1]
+        self.assertEqual(c2["text"], stored[1]["text"])
+        self.assertEqual(c2["test"], "tests/test_pay.py:2")
+        self.assertNotIn("wrong", c2)
+        self.assertTrue(any(it["id"] == ask2 for it in store.inbox()["resolved"]))
+
+    def test_review_record_enforces_cases_for_linked_spec_only(self):
+        pid, stored = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
+        self.ok("proto", "cases", "link", pid, "acme/app#42")
+
+        # Unlinked PR behaves as today
+        clean_plain = self._write_json("plain.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
+        self.ok("review", "record", "acme/app#99", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
+
+        # Other lens on linked PR behaves as today
+        self.ok("review", "record", "acme/app#42", SHA, "--lens", "adversarial", "--model", "opus", "--file", clean_plain)
+
+        # Linked PR + lens spec missing cases -> refused
+        err = self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
+        self.assertIn("requires 'cases'", err)
+
+        def rev_cases(overrides=None, verdict="clean", findings=None):
+            ov = overrides or {}
+            lst = []
+            for c in stored:
+                res, ev = ov.get(c["id"], ("passed", f"verified {c['id']}"))
+                lst.append({"id": c["id"], "result": res, "evidence": ev})
+            return {"verdict": verdict, "findings": findings or [], "rules_wanted": [], "cases": lst}
+
+        # Missing one id -> refused
+        missing = rev_cases()
+        missing["cases"].pop()
+        self.assertIn("missing", self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                                            "--file", self._write_json("rmiss.json", missing)))
+
+        # Unknown id -> refused
+        unk = rev_cases()
+        unk["cases"].append({"id": "c99", "result": "passed", "evidence": "extra"})
+        self.assertIn("unknown", self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                                            "--file", self._write_json("runk.json", unk)))
+
+        # Empty evidence -> refused
+        empty_ev = rev_cases({"c1": ("passed", "   ")})
+        self.assertIn("evidence", self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                                             "--file", self._write_json("rev.json", empty_ev)))
+
+        # Clean with failed case -> refused
+        failed = rev_cases({"c1": ("failed", "assertion failed")})
+        self.assertIn("failed", self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                                           "--file", self._write_json("rfail.json", failed)))
+
+        # Clean with non-manual not-tested -> refused
+        untested_auto = rev_cases({"c2": ("not-tested", "no test yet")})
+        self.assertIn("not-tested", self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                                               "--file", self._write_json("runtested.json", untested_auto)))
+
+        # not-clean with failed case -> accepted
+        not_clean = rev_cases(
+            {"c1": ("failed", "assertion failed")},
+            verdict="not-clean",
+            findings=[{"axis": "spec", "severity": "blocker", "path": "a.py", "line": 1,
+                       "title": "Case c1 failed", "body": "Did not block", "evidence": "test failed"}],
+        )
+        self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                "--file", self._write_json("rnotclean.json", not_clean))
+
+        # Clean with open wrong -> refused
+        self.ok("proto", "cases", "wrong", pid, "c3", "--reason", "bad", "--proposed",
+                "Given fixed 3, when action 3 runs, then outcome 3 holds.")
+        self.assertIn("wrong", self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                                          "--file", self._write_json("rwrong.json", rev_cases())))
+        ask_id = store.protos()[0]["versions"][0]["cases"][2]["wrong"]["ask"]
+        store.write("answers.json", {ask_id: {"choice": "b", "note": "", "at": store.now_iso()}})
+        self.ok("proto", "cases", "settle", pid, "c3")
+
+        # Clean with manual case not-tested -> accepted
+        clean_manual = rev_cases({"c5": ("not-tested", "manual release check")})
+        rec = self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                      "--file", self._write_json("rclean.json", clean_manual))
+        self.assertEqual(rec["review"]["verdict"], "clean")
+        self.assertEqual(len(rec["review"]["cases"]), 5)
+
+    def test_release_checklist_and_manual_check(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p1")
+        pid, _ = self._add_and_approve(manual_last=True)
+        self.ok("proto", "cases", "link", pid, "acme/app#12")
+
+        # Cannot check a non-manual case
+        self.assertIn("not a manual case", self.fails("proto", "cases", "check", pid, "c1", "--note", "nope"))
+
+        verdict = {"verdict": "ship", "ship": [12], "held": [], "at": "2026-11-02T07:00:00Z"}
+        prs = [{"number": 12, "title": "Pay link", "color": "green", "scoreReasons": []}]
+        msg1 = release.plan_message("app", verdict, prs)
+        self.assertIn("Manual checks:", msg1)
+        self.assertIn("- [ ] app-pay-link c5 (#12):", msg1)
+        self.assertNotIn("c1", msg1)
+
+        # Check manual case -> shows as done
+        self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")
+        msg2 = release.plan_message("app", verdict, prs)
+        self.assertIn("- [x] app-pay-link c5 (#12):", msg2)
+        self.assertIn("verified on staging", msg2)
+
+        # Held PRs do not appear in ship checklist
+        verdict_held = {"verdict": "wait", "ship": [], "held": [{"number": 12, "reason": "red"}], "at": "2026-11-02T07:00:00Z"}
+        msg3 = release.plan_message("app", verdict_held, prs)
+        self.assertNotIn("Manual checks:", msg3)
+
+    def test_feature_briefs_mention_acceptance_cases(self):
+        rec = {"id": "f1", "idea": "Pay link", "repo": "acme/app", "project": "p1", "product": "app",
+               "proto_id": "app-f1-pay-link", "pr": 12}
+        b_brief = feature._build_brief(rec)
+        with mock.patch.object(review, "plan_summary_for_brief", return_value=""):
+            r_brief = feature._review_brief(rec)
+        for brief in (b_brief, r_brief):
+            self.assertIn("factory proto cases show app-f1-pay-link", brief)
+            self.assertIn("factory proto cases link app-f1-pay-link acme/app#", brief)
+            self.assertIn("one test per non-manual case", brief)
+            self.assertIn("never change a case", brief)
+
+
+if __name__ == "__main__":
+    unittest.main()

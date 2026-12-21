@@ -16,6 +16,7 @@ Rules:
 - `git fetch` first and review the SHA you were given; if the PR head moved, say so and stop.
 - Each finding: severity (blocker / important / nit), file:line, a concrete failing scenario, and evidence you produced (a command you ran; a scratch test only under /tmp, created through python3 since you have no Write tool). A hypothetical with no reachable path is a nit at most: trace the caller first.
 - "I would have done it differently" is not a finding.
+- Acceptance cases: when a prototype is linked, run `factory proto cases show <proto>`, link the PR if missing (`factory proto cases link`), verify one test per non-manual case, and never change a case. For `spec`, include every case id in `cases` (`passed|failed|not-tested` with evidence) and never return `clean` if any case failed, a non-manual case is `not-tested`, or a case has an open `wrong`.
 - You never edit the PR branch and never post to GitHub; the lead posts the triage.
 
 Return the findings table, then `VERDICT: CLEAN` or `VERDICT: NOT CLEAN`.
