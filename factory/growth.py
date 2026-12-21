@@ -28,6 +28,7 @@ ASK_SENDER = "growth-ask"  # a money test's question: it must not count as the o
 RUNS_MAX = 30
 AUTONOMY = ("observe", "propose", "act")
 VERDICTS = ("keep", "iterate", "rollback")
+OUTCOMES = {"keep": "kept", "iterate": "iterating", "rollback": "rolled-back"}  # a verdict -> the idea's status and its test's outcome
 FOCUS_MULT = 1.5
 MONEY_TAGS_DEFAULT = ("checkout", "payment", "pricing", "billing", "customer-email")
 SOURCE_CLIP = 500
@@ -91,6 +92,7 @@ def _idea_ok(i):
     return (isinstance(i, dict) and all(isinstance(i.get(k), str) for k in ("id", "product", "title", "status"))
             and all(type(i.get(k)) is int and i[k] >= 1 for k in ("impact", "confidence"))
             and (i.get("result") is None or isinstance(i["result"], dict))
+            and isinstance(i.get("history", []), list) and all(isinstance(t, dict) for t in i.get("history", []))
             and type(i.get("effort")) in (int, float) and i["effort"] > 0 and isinstance(i.get("tags", []), list))
 
 
@@ -466,6 +468,40 @@ def ask(idea_id, now=None):
     return item
 
 
+# ---------- a test's record ----------
+
+def _reading(st, product):
+    """The product's metric as it reads now, or None: the next run overwrites it, so a test keeps its own copy."""
+    m = st["metrics"].get(product)
+    return {k: m.get(k) for k in ("at", "name", "value")} if isinstance(m, dict) else None
+
+
+def _begin(st, idea, now, auto):
+    """Open a test on the idea: who started it, the pick a pin went over, and the metric before."""
+    dissent = st["dissent"].get(idea["id"])
+    idea.update(history=_tests(idea), status="running", startedAt=store.iso(now), auto=auto, seen=not auto, result=None,
+                over=dissent.get("top") if dissent else None, before=_reading(st, idea["product"]))
+    idea.pop("prev", None)
+
+
+def _finish(st, idea, outcome, now):
+    """Close the idea's test into its history, with its own log lines (the shared log keeps only the last 200)."""
+    past = idea.setdefault("history", [])
+    since = str(past[-1].get("endedAt") or "") if past else ""
+    word = re.compile(rf"(?<![\w-]){re.escape(idea['id'])}(?![\w-])")
+    log = [{"at": e["at"], "text": e["text"]} for e in st["log"] if e["at"] > since and word.search(e["text"])]
+    past.append({**{k: idea.get(k) for k in ("startedAt", "auto", "over", "before")}, **(idea.get("result") or {}),
+                 "endedAt": store.iso(_now_dt(now)), "outcome": outcome, "log": log[-20:]})
+
+
+def _tests(idea):
+    """The idea's finished tests, oldest first. One that ended before tests kept a record has only its start and result."""
+    past = [{"outcome": OUTCOMES.get(t.get("verdict")), **t} for t in idea.get("history", [])]
+    if idea["status"] in OUTCOMES.values() and not any(t.get("startedAt") == idea.get("startedAt") for t in past):
+        past.append({"startedAt": idea.get("startedAt"), "auto": idea.get("auto"), **(idea.get("result") or {}), "outcome": idea["status"]})
+    return past
+
+
 def start(idea_id, now=None):
     """Move a proposed (or iterating) idea to running as the owner's choice. A money idea needs the owner's yes to
     the question `ask` filed for it; that yes is spent by the start."""
@@ -490,10 +526,7 @@ def start(idea_id, now=None):
                 raise FactoryError(f"{idea_id} was edited after the owner's yes: file the question again with `factory growth ask {idea_id}`")
             spent = item["id"]
             idea["askItem"] = None  # spent: a rerun needs a new yes
-        if idea.get("result"):
-            idea.setdefault("history", []).append({"startedAt": idea.get("startedAt"), **idea["result"]})
-        idea.update(status="running", startedAt=store.iso(now), auto=False, seen=True, result=None)
-        idea.pop("prev", None)
+        _begin(st, idea, now, auto=False)
         _log(st, idea["product"], f"started {idea_id}", now)
     if spent:
         _spend(spent)
@@ -510,6 +543,7 @@ def stop(idea_id, now=None):
         idea["status"] = "rejected"
         idea.pop("prev", None)
         _log(st, idea["product"], f"stopped {idea_id}", now)
+        _finish(st, idea, "stopped", now)
     return idea
 
 
@@ -603,7 +637,8 @@ def result(idea_id, delta, n, why="", breach=False, now=None):
                 f"{idea_id} is not running (status: {idea['status']!r})"
             )
         idea["result"] = {
-            "delta": delta, "n": n, "verdict": None, "why": str(why), "breach": breach
+            "delta": delta, "n": n, "verdict": None, "why": str(why), "breach": breach,
+            "after": _reading(st, idea["product"]),
         }
         idea["status"] = "paused" if breach else "verdict"
         _log(st, idea["product"],
@@ -625,6 +660,8 @@ def verdict(idea_id, by, undo=False, now=None):
             del idea["prev"]
             if idea.get("result"):
                 idea["result"]["verdict"] = None
+            if (done := idea.get("history")) and done[-1].get("startedAt") == idea.get("startedAt"):
+                done.pop()  # the test is not finished any more
             _log(st, idea["product"], f"verdict undone on {idea_id}, back to {prev}", now)
             return idea
         if idea["status"] not in ("verdict", "paused"):
@@ -634,14 +671,14 @@ def verdict(idea_id, by, undo=False, now=None):
         # check for dissent log
         dissent = st["dissent"].get(idea_id)
         idea["prev"] = idea["status"]
-        status_map = {"keep": "kept", "iterate": "iterating", "rollback": "rolled-back"}
-        idea["status"] = status_map[by]
+        idea["status"] = OUTCOMES[by]
         if idea.get("result"):
             idea["result"]["verdict"] = by
         msg = f"verdict {by} on {idea_id}"
         if dissent:
             msg += f"; you pinned {idea_id} over {dissent['top']}; verdict: {by}"
         _log(st, idea["product"], msg, now)
+        _finish(st, idea, OUTCOMES[by], now)
     return idea
 
 
@@ -713,7 +750,7 @@ def run(now=None):
             elif level == "act" and not _money_configured():
                 trace.append(f"{product}: not starting anything on my own: set growth.money_tags to the tags that touch money in your products")
             elif level == "act" and top.get("reversible") is True and not _is_money(top):
-                top.update(status="running", startedAt=store.iso(now), auto=True, seen=False)
+                _begin(st, top, now, auto=True)
                 did.append(f"Started on my own: {top['title']} (reversible, no money path)")
                 trace.append(f"{product}: auto-started {top['id']}")
                 _log(st, product, f"started {top['id']} on my own", now)
@@ -849,8 +886,12 @@ def overview(now=None):
             "held": [{**h, "idea": v(h["idea"])} for h in _held(product, st)],
         }
 
+    history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] for t in _tests(i)]
+    history.sort(key=lambda t: str(t.get("endedAt") or t.get("startedAt") or ""), reverse=True)
+
     return {
         "products": products_out,
+        "history": history,
         "rules": st["rules"],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now)],

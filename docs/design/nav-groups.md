@@ -21,7 +21,7 @@ Four groups in the sidebar, Settings below them, and all five in the phone bar.
 |---|---|
 | Today | Waiting on me, Delegated and Worker queue (owner only), Decisions |
 | Pipeline | Flow (Items, PM drafts, Suggestions†, Intake queue, Unreleased), Projects (Burn-up, Roadmap), Launch & grow (Releases, Changelog, Coming next, Release plans, Comms, Comms changelog, Email, Video, Approval, Experiments) |
-| Agents | Live (Control, Sessions), Team (Org chart, Timeline 24 h, Supervisor, PM, Growth today, Growth runs, Content ideas, Sales FAQ, Battle cards, Help gaps), Autopilot |
+| Agents | Live (Control, Sessions), Team (Org chart, Timeline 24 h, Supervisor, PM, Growth today, Growth history, Growth runs, Content ideas, Sales FAQ, Battle cards, Help gaps), Autopilot |
 | Factory | Metrics*, Spend & quota (Spend, Quota, Dispatcher read, By day, By agent, By PR & issue, Token sources, Cost per PR), Health (Jobs, Uptime, Infra*, Incidents‡) |
 | Settings | Policies (Action levels, Review routing, Intake rules, Comms rules, PM rules, Growth steering), People & instances (By person, Matrix, Access and refresh‡), Products & sources (Setup checklist, Products, Metric sources), Skills, Where did it go? |
 

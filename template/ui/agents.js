@@ -45,12 +45,12 @@ function commsRules(){
 }
 
 /* The role drawers. They share the #flowSide dialog: flowSync() paints it from the address on every render. */
-function roleTitle(id){return id?{supervisor:"Supervisor",pm:"Product manager",growth:"Growth","growth-runs":"Growth"}[id]||"Support sweep":""}
+function roleTitle(id){return id?{supervisor:"Supervisor",pm:"Product manager",growth:"Growth","growth-history":"Growth","growth-runs":"Growth"}[id]||"Support sweep":""}
 function roleBody(id){
   const org=id==="supervisor"||id==="pm"?id:id.startsWith("growth")?"growth":"support",a=ogById()[org];
   const body=org==="supervisor"?viewSupervisorTab()
     :org==="pm"?`<div class="role-acts"><button class="btn primary" type="button" data-ask-kind="pm" data-ask-id="factory">Talk to the PM</button></div>${pmPart("brief",viewPmToday)}`
-    :org==="growth"?`<div class="role-acts">${[["growth","Today"],["growth-runs","Runs"]].map(([s,l])=>`<a class="btn sm" href="${esc(navHref(route.product,"agents","team",s))}" ${s===id?'aria-current="page"':""}>${l}</a>`).join("")}</div>${viewGrowth()}`
+    :org==="growth"?`<div class="role-acts">${[["growth","Today"],["growth-history","History"],["growth-runs","Runs"]].map(([s,l])=>`<a class="btn sm" href="${esc(navHref(route.product,"agents","team",s))}" ${s===id?'aria-current="page"':""}>${l}</a>`).join("")}</div>${viewGrowth()}`
     :viewSupportOutputs();
   return body+(a?`<details class="role-about"><summary>About this role</summary>${ogAbout(a)}</details>`:"");
 }
