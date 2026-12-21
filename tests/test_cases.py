@@ -361,6 +361,31 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertNotIn("wrong", c2)
         self.assertTrue(any(it["id"] == ask2 for it in store.inbox()["resolved"]))
 
+    def test_settle_after_the_item_was_already_closed(self):
+        pid, stored = self._add_and_approve()
+        proposed = "Given updated 1, when action 1 runs, then outcome 1 holds."
+
+        def flag(case):
+            return self.ok("proto", "cases", "wrong", pid, case, "--reason", "r", "--proposed", proposed)["ask"]
+
+        # answered, then closed by `factory resolve` before settle: the answer still applies
+        ask = flag("c1")
+        store.write("answers.json", {ask: {"choice": "a", "note": "", "at": store.now_iso()}})
+        store.resolve_item(ask)
+        store.write("answers.json", {})
+        self.assertEqual(self.ok("proto", "cases", "settle", pid, "c1")["case"]["text"], proposed)
+        # closed without an answer: the approved wording stays and the case is free again
+        store.resolve_item(flag("c2"))
+        case = self.ok("proto", "cases", "settle", pid, "c2")["case"]
+        self.assertEqual(case["text"], stored[1]["text"])
+        self.assertNotIn("wrong", case)
+
+    def test_built_version_still_takes_a_link_and_a_test(self):
+        pid, _ = self._add_and_approve()
+        store.mark_proto_built(pid)
+        self.ok("proto", "cases", "link", pid, "acme/app#7")
+        self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
+
     def test_review_record_enforces_cases_for_linked_spec_only(self):
         pid, stored = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
         self.ok("proto", "cases", "link", pid, "acme/app#42")

@@ -1,5 +1,4 @@
 """Acceptance cases on prototype versions: validation, lifecycle, review gate, and release checklist."""
-import json
 import re
 
 from . import store
@@ -8,14 +7,12 @@ from .store import FactoryError
 MAX_CASE_LEN = 500
 MIN_PROPOSED = 5
 MAX_PROPOSED = 10
-MAX_REPO_LEN = 140
 MAX_TEST_REF_LEN = 500
 MAX_REASON_LEN = 2000
 MAX_NOTE_LEN = 1000
 
 GWT_RE = re.compile(r"\bgiven\b.*\bwhen\b.*\bthen\b", re.IGNORECASE)
 CASE_ID_RE = re.compile(r"^c([1-9][0-9]*)$")
-REPO_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*$")
 REVIEW_RESULTS = ("passed", "failed", "not-tested")
 
 
@@ -44,19 +41,6 @@ def validate_text(raw, field="text"):
     return s
 
 
-def parse_pr_ref(target):
-    """Parse '<owner/repo>#<pr>' into (repo, pr_int, normalized_str) or raise FactoryError."""
-    if not isinstance(target, str) or "#" not in target:
-        raise FactoryError(f"target: expected <owner/repo>#<pr>, got {target!r}")
-    repo, _, pr_str = target.strip().partition("#")
-    if len(repo) > MAX_REPO_LEN or not REPO_RE.fullmatch(repo):
-        raise FactoryError(f"repo: expected owner/repo, got {repo!r}")
-    if not re.fullmatch(r"[0-9]+", pr_str) or int(pr_str) < 1:
-        raise FactoryError(f"pr: must be a positive integer, got {pr_str!r}")
-    pr_num = int(pr_str)
-    return repo, pr_num, f"{repo}#{pr_num}"
-
-
 def _latest_version(proto):
     versions = proto.get("versions") or []
     return max(versions, key=lambda v: v.get("v", 0), default=None)
@@ -81,12 +65,11 @@ def _find_proto_or_raise(protos, pid):
     return proto
 
 
-def _approved_version(proto, allow_built=False):
+def _approved_version(proto):
+    """The newest validated or built version; it must carry approved cases."""
     target = store.proto_built_target(proto)
-    allowed = ("validated", "built") if allow_built else ("validated",)
-    if target.get("status") not in allowed:
-        want = "validated or built" if allow_built else "validated"
-        raise FactoryError(f"{proto.get('id')} v{target.get('v')} is {target.get('status')}, not {want}")
+    if target.get("status") not in ("validated", "built"):
+        raise FactoryError(f"{proto.get('id')} v{target.get('v')} is {target.get('status')}, not validated or built")
     if target.get("cases_approved") is None:
         raise FactoryError(f"{proto.get('id')} v{target.get('v')} has no approved cases")
     return target
@@ -99,27 +82,9 @@ def _find_case(version, case_id):
     raise FactoryError(f"no case {case_id!r} on v{version.get('v')}")
 
 
-def _reject_duplicate_keys(pairs):
-    seen = {}
-    for k, v in pairs:
-        if k in seen:
-            raise ValueError(f"duplicate key {k!r}")
-        seen[k] = v
-    return seen
-
-
-def _reject_constant(token):
-    raise ValueError(f"unexpected JSON constant {token!r}")
-
-
 def _load_json_list(file_path):
-    try:
-        with open(file_path, encoding="utf-8") as f:
-            data = json.loads(f.read(), parse_constant=_reject_constant, object_pairs_hook=_reject_duplicate_keys)
-    except OSError as e:
-        raise FactoryError(f"file: could not read {file_path!r}: {e.strerror or e}")
-    except (UnicodeDecodeError, ValueError) as e:
-        raise FactoryError(f"file: invalid JSON ({e})")
+    from . import review  # here, not at the top: review imports this module
+    data = review._load_review_file(file_path)
     if not isinstance(data, list):
         raise FactoryError("cases file must be a JSON array")
     return data
@@ -323,11 +288,12 @@ def apply_validate(latest, patch):
 
 def link_pr(pid, target_pr):
     """Link an owner/repo#N PR to the latest validated version with approved cases."""
-    _, _, norm_pr = parse_pr_ref(target_pr)
+    from . import review  # here, not at the top: review imports this module
+    norm_pr = "{}#{}".format(*review.parse_repo_pr(target_pr))
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
-        target = _approved_version(proto, allow_built=False)
+        target = _approved_version(proto)
         for p in protos:
             for v in p.get("versions") or []:
                 if (p.get("id"), v.get("v")) == (pid, target.get("v")):
@@ -345,7 +311,7 @@ def set_test(pid, case_id, test_ref):
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
-        target = _approved_version(proto, allow_built=False)
+        target = _approved_version(proto)
         case = _find_case(target, case_id)
         case["test"] = clean_ref
         store.save_protos(protos)
@@ -362,7 +328,7 @@ def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
-        target = _approved_version(proto, allow_built=True)
+        target = _approved_version(proto)
         case = _find_case(target, case_id)
         if case.get("wrong"):
             ask_id = case["wrong"].get("ask") if isinstance(case["wrong"], dict) else case["wrong"]
@@ -397,24 +363,29 @@ def settle_wrong(pid, case_id):
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
-        target = _approved_version(proto, allow_built=True)
+        target = _approved_version(proto)
         case = _find_case(target, case_id)
         wrong = case.get("wrong")
         if not isinstance(wrong, dict) or not wrong.get("ask"):
             raise FactoryError(f"case {case_id} on {pid} v{target['v']} has no open wrong question")
         ask_id = wrong["ask"]
-        answers = store.read("answers.json", {})
-        ans = answers.get(ask_id)
-        if not isinstance(ans, dict) or "choice" not in ans:
+        box = store.inbox()
+        is_open = any(x.get("id") == ask_id for x in box["items"])
+        ans = store.read("answers.json", {}).get(ask_id) or next(
+            (x.get("answer") for x in box["resolved"] if x.get("id") == ask_id), None)
+        if ans:
+            choice = ans.get("choice")
+        elif is_open:
             raise FactoryError(f"inbox item {ask_id} is not answered yet")
-        choice = ans["choice"]
+        else:
+            choice = "b"  # closed without an answer: the approved wording stays
         if choice not in ("a", "b"):
             raise FactoryError(f"unexpected answer {choice!r} for {ask_id}; expected 'a' or 'b'")
         if choice == "a":
             case["text"] = wrong["proposed"]
             case["test"] = None
         case.pop("wrong", None)
-        if any(isinstance(x, dict) and x.get("id") == ask_id for x in store.inbox().get("items", [])):
+        if is_open:
             store.close_item(ask_id)
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "ask": ask_id, "choice": choice, "case": case}
@@ -426,7 +397,7 @@ def check_manual(pid, case_id, note=""):
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
-        target = _approved_version(proto, allow_built=True)
+        target = _approved_version(proto)
         case = _find_case(target, case_id)
         if not case.get("manual"):
             raise FactoryError(f"case {case_id} on {pid} v{target['v']} is not a manual case")
@@ -486,6 +457,8 @@ def check_review(repo, pr, validated_review):
             if cid in by_id:
                 raise FactoryError(f"cases: duplicate case id {cid!r} across linked prototype versions")
             by_id[cid] = c
+    if not by_id:
+        return  # the owner approved this prototype without cases
 
     if "cases" not in validated_review:
         names = ", ".join(f"{p['id']} v{v['v']}" for p, v in linked)

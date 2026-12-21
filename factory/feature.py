@@ -39,7 +39,8 @@ BUILD_BRIEF = (
     "Implement what the validated prototype {proto_id} shows (read `factory proto show {proto_id}` "
     "and its decisions), on branch factory/feat/{id} from the repo's default branch, with tests.\n"
     "Run `factory proto cases show {proto_id}`: write one test per non-manual case (`factory proto cases test {proto_id} <case> <ref>`), "
-    "never change a case (flag bad wording with `factory proto cases wrong {proto_id} <case> ...`), "
+    "never change a case (flag bad wording with `factory proto cases wrong {proto_id} <case> ... --thread <your thread>`, "
+    "then `factory proto cases settle {proto_id} <case>` once the owner has answered), "
     "and after opening the PR link it with `factory proto cases link {proto_id} {repo}#<pr>`.\n"
     "Push the branch and open a PR to the repo's default branch with `gh pr create -R {repo}`; never merge."
 )
