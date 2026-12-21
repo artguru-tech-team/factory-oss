@@ -523,13 +523,12 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertNotIn("wrong", c1)
         self.assertTrue(any(it["id"] == ask1 for it in store.inbox()["items"]))
 
-        # Owner changes mind to 'b' while still open -> does not corrupt or revert, does not error
+        # The owner changes to 'b' while the item is open: the first wording and its test come back
         with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
             code, _ = serve.save_answers({ask1: {"choice": "b", "note": "actually keep"}})
         self.assertEqual(code, 200)
         c1_after = store.protos()[0]["versions"][0]["cases"][0]
-        self.assertEqual(c1_after["text"], prop1)
-        self.assertIsNone(c1_after["test"])
+        self.assertEqual((c1_after["text"], c1_after["test"]), (stored[0]["text"], "tests/test_pay.py:1"))
 
         # settle afterwards still succeeds and closes the item
         res1 = self.ok("proto", "cases", "settle", pid, "c1")
@@ -547,18 +546,21 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(c2["test"], "tests/test_pay.py:2")
         self.assertNotIn("wrong", c2)
         self.assertTrue(any(it["id"] == ask2 for it in store.inbox()["items"]))
-        # Owner changes mind to 'a' while open -> does not crash or corrupt
+        # ... and the other way round
         with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
             code, _ = serve.save_answers({ask2: {"choice": "a", "note": ""}})
         self.assertEqual(code, 200)
         res2 = self.ok("proto", "cases", "settle", pid, "c2")
         self.assertEqual(res2["ask"], ask2)
-        self.assertEqual(store.protos()[0]["versions"][0]["cases"][1]["text"], stored[1]["text"])
+        c2 = store.protos()[0]["versions"][0]["cases"][1]
+        self.assertEqual((c2["text"], c2["test"]), (prop2, None))
 
         # Note-only / non-a-b answer leaves wrong open and case untouched
         with store.lock():
-            self.assertIsNone(cases.apply_answer(ask3, ""))
-            self.assertIsNone(cases.apply_answer(ask3, None))
+            item3 = next(it for it in store.inbox()["items"] if it["id"] == ask3)
+            cases.apply_answer(item3, "")
+            with mock.patch.object(store, "protos", side_effect=AssertionError("read for an unrelated item")):
+                cases.apply_answer({"id": "d99"}, "a")
         c3 = store.protos()[0]["versions"][0]["cases"][2]
         self.assertEqual(c3["text"], stored[2]["text"])
         self.assertEqual(c3["test"], "tests/test_pay.py:3")
@@ -626,6 +628,15 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(cr["verdict"], "clean")
         self.assertEqual(cr["cases"]["c1"], {"result": "passed", "evidence": "r2 c1"})
         self.assertEqual(cr["cases"]["c5"], {"result": "not-tested", "evidence": "r2 c5"})
+
+        # A new wording accepted after that review: its "passed" was about the old one, so it is not shown
+        ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r", "--proposed",
+                      "Given a new rule, when it runs, then it holds.")["ask"]
+        store.write("answers.json", {ask: {"choice": "a", "note": "", "at": store.now_iso()}})
+        self.ok("proto", "cases", "settle", pid, "c1")
+        shown = build.protos_data([])[0][0]["versions"][0]["cases_review"]["cases"]
+        self.assertNotIn("c1", shown)
+        self.assertIn("c2", shown)
 
 
 if __name__ == "__main__":

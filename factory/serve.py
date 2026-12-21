@@ -134,7 +134,7 @@ def save_answers(patch, who=team.OWNER):
                 close_threadless.append(k)
         store.write("answers.json", data)
         for k, v in patch.items():
-            cases.apply_answer(k, v.get("choice"))
+            cases.apply_answer(items[k], v["choice"])
         if touched:
             store.write("inbox.json", box)
         for cid in close_threadless:

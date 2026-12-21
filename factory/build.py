@@ -252,7 +252,9 @@ def protos_data(warnings):
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
             cpr = (v.get("cases_pr") or "").lower()
             if cpr and cpr in latest_spec:
-                v["cases_review"] = latest_spec[cpr]
+                rev = latest_spec[cpr]
+                reworded = {c["id"] for c in v.get("cases") or [] if (c.get("text_at") or "") >= (rev["at"] or "~")}
+                v["cases_review"] = {**rev, "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
     return protos, None
 
 

@@ -146,6 +146,13 @@ try {
   check("add appends row (5 total)", await dw.locator(".ac-row").count() === 5);
   check("focus moves to + Add case after add", await page.evaluate(() => document.activeElement?.hasAttribute("data-pc-open-add")));
 
+  // Validate with an open editor keeps the typed text and sends nothing
+  await dw.locator("[data-pc-edit]").first().click();
+  await dw.locator("#protoCaseEditIn").fill("Given typed text, when Validate is clicked, then it stays.");
+  await dw.locator("[data-pvalidate]").click();
+  check("Validate with an open editor asks to save it first", (await dw.locator("#protoCaseEditErr").innerText()).includes("Save or cancel") && (await dw.locator("#protoCaseEditIn").inputValue()).startsWith("Given typed text"));
+  await dw.locator("[data-pc-cancel-edit]").click();
+
   // Intercept Validate POST payload to assert exact structure (existing ids + id:null for new)
   let validatePayload = null;
   await page.route(/\/api\/protos(\?|$)/, async route => {
@@ -232,6 +239,7 @@ try {
   );
   // Verify inbox item stayed open AND `factory proto cases settle` closes it and succeeds
   const inboxBefore = JSON.parse(fs.readFileSync(path.join(info.factoryHome, "inbox.json"), "utf8"));
+  check("the old review result leaves the reworded case", (await dw.locator('[data-pc-row="c4"]').innerText()).includes("Not in latest review"));
   check("inbox item stays open after Accept new wording", inboxBefore.items.some(it => it.id === info.wrongAsk));
   const settleOut = execFileSync(path.join(repoRoot, "bin", "factory"), ["--json", "proto", "cases", "settle", info.protos.reviewed, "c4"], {
     env: { ...process.env, FACTORY_HOME: info.factoryHome }, encoding: "utf8",

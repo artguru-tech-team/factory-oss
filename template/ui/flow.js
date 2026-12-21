@@ -137,7 +137,8 @@ function flowAct(undo){
   if(!undo&&a&&a.kind==="validate"){
     const p=(DATA.protos||[]).find(x=>x.id===a.proto),pv=p&&p.versions&&p.versions.find(x=>x.v===a.v);
     if(a.hasCases||(pv&&Array.isArray(pv.cases)&&pv.cases.length>0)){
-      if(a.cases&&pv&&!pv.cases)pv.cases=a.cases;
+      if(!pv){ffToast("This version is newer than the page. Reload the page to see its cases.",false,true);return}
+      if(a.cases&&!pv.cases)pv.cases=a.cases;
       flowShut();
       openProtoDrawer(a.proto,a.v);
       return;

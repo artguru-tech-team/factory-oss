@@ -5960,17 +5960,18 @@ function renderProtoCasesReadonly(proto,v){
     return `<div class="box" id="protoCasesBox"><div class="ac-hd"><h2>Acceptance cases <span class="ct">0</span></h2></div><p class="fog" style="font-size:13px;margin:0">${isApproved?"Approved with no acceptance cases.":"No acceptance cases proposed."}</p></div>`;
   }
   const rev=isApproved?(v.cases_review||null):null;
-  let passed=0,failed=0,notTested=0,blocked=false;
+  let passed=0,failed=0,notTested=0,missing=0,blocked=false;
   if(rev&&rev.cases){
     for(const c of list){
       const rc=rev.cases[c.id];
-      if(!rc)continue;
+      if(!rc){missing++;continue}
       if(rc.result==="passed")passed++;
       else if(rc.result==="failed"){failed++;blocked=true}
       else if(rc.result==="not-tested"){notTested++;if(!c.manual)blocked=true}
     }
   }
-  const revBanner=rev?`<div class="ac-banner ${blocked||rev.verdict!=="clean"?"bad":"ok"}" role="status" style="margin-bottom:10px"><div><b>${blocked||rev.verdict!=="clean"?"Spec review blocked":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested</div></div></div>`:"";
+  const bad=blocked||rev?.verdict!=="clean";
+  const revBanner=rev?`<div class="ac-banner ${bad?"bad":missing?"warn":"ok"}" role="status" style="margin-bottom:10px"><div><b>${bad?"Spec review blocked":missing?"Needs a new spec review":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested${missing?`, ${missing} reworded or added since`:""}</div></div></div>`:"";
   const headBadges=`${v.cases_pr?`<span class="badge mono">${esc(v.cases_pr)}</span>`:""}${isApproved?(rev?`<span class="badge mono">spec ${esc(rev.sha||"?")}</span><span class="badge ac-badge ok">${passed} passed</span>${failed?`<span class="badge ac-badge bad">${failed} failed</span>`:""}${notTested?`<span class="badge ac-badge warn">${notTested} not tested</span>`:""}`:`<span class="badge ac-badge muted">Not reviewed yet</span>`):""}`;
   return `<div class="box" id="protoCasesBox">
     <div class="ac-hd"><h2>Acceptance cases <span class="ct">${list.length}</span></h2><div style="display:flex;gap:6px;flex-wrap:wrap">${headBadges}</div></div>
@@ -6151,9 +6152,13 @@ function syncProtoWrongFromAnswer(askId,choice){
   for(const p of DATA.protos||[]){
     for(const v of p.versions||[]){
       for(const c of v.cases||[]){
-        if(c&&c.wrong&&c.wrong.ask===askId){
-          if(choice==="a"){c.text=c.wrong.proposed;c.test=null}
-          delete c.wrong;
+        const q=c&&(c.wrong||c.wrong_done);
+        if(q&&q.ask===askId){  // same rule as cases._apply_choice: the latest answer wins
+          if(q.choice===choice)return;
+          const before={text:q.text??c.text,test:"test" in q?q.test:c.test},text=choice==="a"?q.proposed:before.text;
+          if(text!==c.text){delete c.checked;if(v.cases_review)delete v.cases_review.cases[c.id]}
+          c.text=text;c.test=choice==="a"?null:before.test;
+          delete c.wrong;c.wrong_done={...q,...before,choice};
           return;
         }
       }
@@ -6199,6 +6204,12 @@ function doProtoAction(id,action,confirmZero=false){
   if(action==="validate"&&vObj){
     const st=getProtoCaseState(protoObj,vObj);
     const hasCasesKey=Array.isArray(vObj.cases);
+    const open=st.editingKey!=null?"edit":st.adding&&st.addDraft.trim()?"add":"";
+    if(open){  // Validate must not drop the text of an open editor
+      st[open+"Err"]="Save or cancel this case before you validate.";
+      syncProtoDrawer(open==="edit"?"#protoCaseEditIn":"#protoCaseAddIn");
+      return;
+    }
     if(st.cases.length===0&&hasCasesKey&&!confirmZero){
       st.confirmZero=true;
       syncProtoDrawer('[data-pvalidate-zero]');

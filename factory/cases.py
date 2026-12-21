@@ -352,6 +352,7 @@ def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
             sender=sender,
             thread=clean_thread,
             at=now,
+            extra={"case": f"{pid} v{target['v']} {case_id}"},
         )
         case.pop("wrong_done", None)
         case["wrong"] = {"ask": item["id"], "reason": clean_reason, "proposed": clean_proposed, "at": now}
@@ -359,27 +360,32 @@ def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
     return {"id": pid, "v": target["v"], "ask": item["id"], "case": case}
 
 
-def apply_answer(ask_id, choice):
-    """Apply an owner answer ('a' or 'b') to a flagged wrong case immediately (caller holds store.lock()).
-    Leaves the inbox item open so the builder's thread still receives the answer."""
-    if choice not in ("a", "b") or not isinstance(ask_id, str) or not ask_id:
-        return None
+def _apply_choice(case, choice):
+    """Apply the owner's a or b on a flagged case. The wording and test from before the answer stay in
+    `wrong_done`, so a later answer to the same open item starts from them: the latest answer wins."""
+    q = case.pop("wrong", None) or case.pop("wrong_done")
+    before = {"text": q.get("text", case["text"]), "test": q["test"] if "test" in q else case.get("test")}
+    text, test = (q["proposed"], None) if choice == "a" else (before["text"], before["test"])
+    if text != case["text"]:
+        case["text_at"] = store.now_iso()  # an older review did not judge this wording
+        case.pop("checked", None)
+    case.update(text=text, test=test, wrong_done={**q, **before, "choice": choice})
+
+
+def apply_answer(item, choice):
+    """Apply an owner answer to the flagged case that `item` asks about (caller holds store.lock()).
+    Leaves the inbox item open so the builder's thread still receives the answer. Other items: nothing is read."""
+    if not item.get("case") or choice not in ("a", "b"):
+        return
     protos = store.protos()
     for proto in protos:
         for ver in proto.get("versions") or []:
             for case in ver.get("cases") or []:
-                if not isinstance(case, dict):
-                    continue
-                wrong = case.get("wrong")
-                if isinstance(wrong, dict) and wrong.get("ask") == ask_id:
-                    if choice == "a":
-                        case["text"] = wrong["proposed"]
-                        case["test"] = None
-                    case.pop("wrong", None)
-                    case["wrong_done"] = {"ask": ask_id, "choice": choice}
+                q = case.get("wrong") or case.get("wrong_done") or {}
+                if q.get("ask") == item["id"] and q.get("choice") != choice:
+                    _apply_choice(case, choice)
                     store.save_protos(protos)
-                    return {"id": proto.get("id"), "v": ver.get("v"), "ask": ask_id, "choice": choice, "case": case}
-    return None
+                    return
 
 
 def settle_wrong(pid, case_id):
@@ -405,17 +411,14 @@ def settle_wrong(pid, case_id):
                 choice = "b"  # closed without an answer: the approved wording stays
             if choice not in ("a", "b"):
                 raise FactoryError(f"unexpected answer {choice!r} for {ask_id}; expected 'a' or 'b'")
-            if choice == "a":
-                case["text"] = wrong["proposed"]
-                case["test"] = None
-            case.pop("wrong", None)
+            _apply_choice(case, choice)
         elif isinstance(done, dict) and done.get("ask"):
             ask_id = done["ask"]
             choice = done.get("choice")
             is_open = any(x.get("id") == ask_id for x in box["items"])
-            case.pop("wrong_done", None)
         else:
             raise FactoryError(f"case {case_id} on {pid} v{target['v']} has no open wrong question")
+        case.pop("wrong_done", None)
         if is_open:
             store.close_item(ask_id)
         store.save_protos(protos)
