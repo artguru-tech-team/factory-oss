@@ -480,7 +480,9 @@ def _reading(st, product):
 
 def _begin(st, idea, now, auto):
     """Open a test on the idea: who started it, the pick a pin went over, and the metric before."""
-    dissent = st["dissent"].get(idea["id"]) if idea["status"] == "proposed" else None  # a rerun is not a pick over the ranking
+    if idea["status"] != "proposed":
+        st["dissent"].pop(idea["id"], None)  # a rerun is not a pick over the ranking
+    dissent = st["dissent"].get(idea["id"])
     idea.update(history=_tests(idea), status="running", startedAt=store.iso(now), auto=auto, seen=not auto, result=None,
                 over=dissent.get("top") if dissent else None, before=_reading(st, idea["product"]))
     idea.pop("prev", None)

@@ -773,6 +773,7 @@ class History(Base):
             growth.result(a["id"], "+1", 5, now=self.day(n))
             growth.verdict(a["id"], "iterate", now=self.day(n + 1))
         self.assertEqual([t["over"] for t in growth.overview()["history"]], [None, b["id"]])  # newest first
+        self.assertNotIn("you pinned", growth.state()["log"][-1]["text"])  # the rerun's verdict says the same
 
     def test_a_log_leaves_out_the_verdict_on_a_pin_over_the_idea(self):
         a, b = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5))
