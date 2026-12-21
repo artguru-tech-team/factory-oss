@@ -209,7 +209,6 @@ agents/pm/rules settings/policies/pm
 agents/growth/today agents/team/growth
 agents/growth/exps pipeline/launch/experiments
 agents/growth/steer settings/policies/growth
-agents/growth/history agents/team/growth-history
 agents/growth/runs agents/team/growth-runs
 agents/growth/src settings/sources
 agents/support/content agents/team/content

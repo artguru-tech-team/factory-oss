@@ -310,6 +310,8 @@ def pin(idea_id, undo=False, now=None):
                     "top": top["id"],
                     "pinned": idea_id,
                 }
+            else:
+                st["dissent"].pop(idea_id, None)  # the agent agrees now
         elif undo:
             st["dissent"].pop(idea_id, None)
         _log(st, idea["product"], f"{'pinned' if not undo else 'unpinned'} {idea_id}", now)
@@ -478,7 +480,7 @@ def _reading(st, product):
 
 def _begin(st, idea, now, auto):
     """Open a test on the idea: who started it, the pick a pin went over, and the metric before."""
-    dissent = st["dissent"].get(idea["id"])
+    dissent = st["dissent"].get(idea["id"]) if idea["status"] == "proposed" else None  # a rerun is not a pick over the ranking
     idea.update(history=_tests(idea), status="running", startedAt=store.iso(now), auto=auto, seen=not auto, result=None,
                 over=dissent.get("top") if dissent else None, before=_reading(st, idea["product"]))
     idea.pop("prev", None)
@@ -486,19 +488,19 @@ def _begin(st, idea, now, auto):
 
 def _finish(st, idea, outcome, now):
     """Close the idea's test into its history, with its own log lines (the shared log keeps only the last 200)."""
-    past = idea.setdefault("history", [])
-    since = str(past[-1].get("endedAt") or "") if past else ""
     word = re.compile(rf"(?<![\w-]){re.escape(idea['id'])}(?![\w-])")
-    log = [{"at": e["at"], "text": e["text"]} for e in st["log"] if e["at"] > since and word.search(e["text"])]
-    past.append({**{k: idea.get(k) for k in ("startedAt", "auto", "over", "before")}, **(idea.get("result") or {}),
+    log = [{"at": e["at"], "text": e["text"]} for e in st["log"] if e["at"] >= (idea.get("startedAt") or "")
+           and word.search(e["text"].split(";")[0])]  # after the ";" a verdict names the pick its pin went over
+    idea.setdefault("history", []).append({**{k: idea.get(k) for k in ("startedAt", "auto", "over", "before")}, **(idea.get("result") or {}),
                  "endedAt": store.iso(_now_dt(now)), "outcome": outcome, "log": log[-20:]})
 
 
 def _tests(idea):
     """The idea's finished tests, oldest first. One that ended before tests kept a record has only its start and result."""
     past = [{"outcome": OUTCOMES.get(t.get("verdict")), **t} for t in idea.get("history", [])]
-    if idea["status"] in OUTCOMES.values() and not any(t.get("startedAt") == idea.get("startedAt") for t in past):
-        past.append({"startedAt": idea.get("startedAt"), "auto": idea.get("auto"), **(idea.get("result") or {}), "outcome": idea["status"]})
+    begun, res = idea.get("startedAt"), idea.get("result") or {}
+    if begun and idea["status"] not in ("running", "verdict", "paused") and not any(t.get("startedAt") == begun for t in past):
+        past.append({"startedAt": begun, "auto": idea.get("auto"), **res, "outcome": OUTCOMES.get(res.get("verdict"), "stopped")})
     return past
 
 

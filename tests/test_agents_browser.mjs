@@ -229,8 +229,8 @@ try {
   await reload();
   check((await page.locator("#flowSideBody").innerText()).includes("No finished test yet"), "Growth history: empty state");
   cli("growth", "metrics", "zgrow", "--name", "orders", "--value", "14");
-  await new Promise(r => setTimeout(r, 1100)); // readings are told apart by the second
   cli("growth", "start", "zgrow-1");
+  await new Promise(r => setTimeout(r, 1100)); // an "after" is a reading later than the start, to the second
   cli("growth", "metrics", "zgrow", "--name", "orders", "--value", "18");
   cli("growth", "result", "zgrow-1", "--delta", "+4", "--n", "61", "--why", "fewer asks");
   cli("growth", "verdict", "zgrow-1", "keep");

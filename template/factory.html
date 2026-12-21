@@ -11305,11 +11305,11 @@ const grBy=t=>t.over?"pin":t.auto===true?"agent":t.auto===false?"you":"";
 function grTestCard(t){
   const [label,c]=GR_OUT[t.outcome]||["No verdict",""],by={pin:"Your pin, over the agent's pick",agent:"Started by the agent on its own",you:"Started by you"}[grBy(t)];
   const d0=(t.startedAt||"").slice(0,10),d1=(t.endedAt||"").slice(0,10),n=d0&&d1?Math.round((new Date(d1)-new Date(d0))/864e5):null;
-  const had=t.delta!=null,b=t.before,a=t.after,fresh=a&&(!b||a.at!==b.at); // the same reading twice is not a before and an after
+  const had=t.delta!=null,b=t.before,a=t.after,fresh=a&&a.at>(t.startedAt||""); // a reading from before the start is not an after
   const cell=(l,v)=>`<div><span class="fog">${l}</span>${v}</div>`,none=x=>`<i class="ash">${x}</i>`;
   return `<div class="gr-card gr-test ${esc(t.outcome||"n")}"><div class="gr-row sp"><div><span class="mono fog" style="font-size:12px">${esc(t.id)}</span> <b style="color:var(--paper)">${esc(t.title)}</b></div><span class="gr-chip ${c}">${label}</span></div>
   <div class="fog" style="font-size:12px;margin-top:4px">${[esc(t.product),by,`${esc(d0||"unknown start")} to ${esc(d1||"unknown end")}${n===null?"":` (${n===0?"same day":n===1?"1 day":n+" days"})`}`].filter(Boolean).join(" · ")}</div>
-  <div class="gr-grid">${cell("Metric",esc((b||a||{}).name??"")||none("not recorded"))}${cell("Before",b?esc(b.value):none("not recorded"))}${cell("After",fresh?esc(a.value)+(b&&a.name!==b.name?` <span class="ash">(${esc(a.name)})</span>`:""):none(!had?"no result":b&&a?"no new reading":"not recorded"))}${cell("Change",had?`${esc(t.delta)} <span class="ash">n=${esc(t.n)}</span>`:"none")}</div>
+  <div class="gr-grid">${cell("Metric",esc((b||a||{}).name??"")||none("not recorded"))}${cell("Before",b?esc(b.value):none("not recorded"))}${cell("After",fresh?esc(a.value)+(b&&a.name!==b.name?` <span class="ash">(${esc(a.name)})</span>`:""):none(!had?"no result":a?"no new reading":"not recorded"))}${cell("Change",had?`${esc(t.delta)} <span class="ash">n=${esc(t.n)}</span>`:"none")}</div>
   ${t.breach?`<div class="gr-warn r"><b>Guardrail breached.</b> ${esc(t.why||"")}</div>`:""}${t.over?`<div class="gr-warn">You pinned ${esc(t.id)} over the agent's pick ${esc(t.over)}. Outcome: ${label.toLowerCase()}.</div>`:""}
   <div class="gr-box"><b>Why it ran:</b> ${esc(t.reason||"none given")}<br><b>Outcome:</b> ${!had?"Stopped by you before a result.":t.breach||!t.why?label+".":esc(t.why)}</div>
   ${t.log?.length?`<details style="margin-top:8px"><summary class="fog" style="font-size:12px">Log (${t.log.length})</summary><ul class="gr-trace">${t.log.map(l=>`<li>${grAt(l.at)} ${esc(l.text)}</li>`).join("")}</ul></details>`:""}</div>`;

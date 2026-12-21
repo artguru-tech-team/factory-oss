@@ -729,6 +729,61 @@ class History(Base):
             if self.get(a["id"])["status"] == "iterating":
                 growth.start(a["id"], now=self.day(1))
 
+    def old_file(self):
+        """growth.json as the previous version wrote it: no record of a finished test."""
+        data = store.read("growth.json", None)
+        for i in data["ideas"]:
+            for k in ("history", "over", "before"):
+                i.pop(k, None)
+            (i.get("result") or {}).pop("after", None)
+        store.write("growth.json", data)
+
+    def test_an_old_stopped_test_shows_and_an_old_iterated_one_survives_a_reject(self):
+        a, b, c = self.add("acme", idea("a"), idea("b"), idea("c"))
+        growth.start(a["id"], now=NOW)
+        growth.stop(a["id"], now=self.day(1))
+        growth.start(b["id"], now=self.day(2))
+        growth.result(b["id"], "+1", 5, now=self.day(3))
+        growth.verdict(b["id"], "iterate", now=self.day(4))
+        growth.reject(c["id"])  # never ran: no test to show
+        self.old_file()
+        want = {a["id"]: "stopped", b["id"]: "iterating"}
+        self.assertEqual({t["id"]: t["outcome"] for t in growth.overview()["history"]}, want)
+        growth.reject(b["id"])
+        self.assertEqual({t["id"]: t["outcome"] for t in growth.overview()["history"]}, want)
+
+    def test_a_test_open_at_the_upgrade_is_listed_once_it_ends(self):
+        (a,) = self.add("acme", idea("a"))
+        growth.start(a["id"], now=NOW)
+        growth.result(a["id"], "+1", 5, now=self.day(1))
+        self.old_file()
+        self.assertEqual(growth.overview()["history"], [])
+        growth.verdict(a["id"], "keep", now=self.day(2))
+        self.assertEqual([(t["outcome"], t["before"]) for t in growth.overview()["history"]], [("kept", None)])
+
+    def test_a_pin_the_agent_agrees_with_and_a_rerun_are_not_over_its_pick(self):
+        a, b = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5))
+        growth.pin(b["id"], now=NOW)
+        growth.edit(b["id"], impact=10, confidence=10, effort=1)
+        growth.pin(b["id"], now=NOW)  # b is the agent's top now
+        self.assertEqual(growth.state()["dissent"], {})
+        growth.pin(a["id"], now=NOW)
+        for n in (1, 3):
+            growth.start(a["id"], now=self.day(n))
+            growth.result(a["id"], "+1", 5, now=self.day(n))
+            growth.verdict(a["id"], "iterate", now=self.day(n + 1))
+        self.assertEqual([t["over"] for t in growth.overview()["history"]], [None, b["id"]])  # newest first
+
+    def test_a_log_leaves_out_the_verdict_on_a_pin_over_the_idea(self):
+        a, b = self.add("acme", idea("a", 9, 9, 1), idea("b", 2, 2, 5))
+        growth.pin(b["id"], now=NOW)
+        growth.start(b["id"], now=NOW)
+        growth.result(b["id"], "+1", 5, now=self.day(1))
+        growth.start(a["id"], now=self.day(2))
+        growth.verdict(b["id"], "keep", now=self.day(3))  # its log line names a
+        growth.stop(a["id"], now=self.day(4))
+        self.assertEqual([l["text"] for l in growth.overview()["history"][0]["log"]], [f"started {a['id']}", f"stopped {a['id']}"])
+
     def test_a_broken_history_is_a_factory_error(self):
         (a,) = self.add("acme", idea("a"))
         for bad in ("x", ["x"], None):
@@ -768,6 +823,7 @@ class Stop(Base):
         growth.start(a["id"])
         self.assertEqual(run("growth", "stop", a["id"])[0], 0)
         self.assertEqual(self.get(a["id"])["status"], "rejected")
+        self.assertEqual([(t["id"], t["outcome"]) for t in run("growth", "status")[1]["history"]], [(a["id"], "stopped")])
         growth.start(b["id"])
         status, body = serve.save_growth({"action": "stop", "id": b["id"]})
         self.assertEqual((status, body["status"]), (200, "rejected"))
