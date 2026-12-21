@@ -134,6 +134,15 @@ function flowDraw(){
 function flowAct(undo){
   const it=flowItem,a=it.d.action,id=it.d.row.id;
   if(it.busy)return;
+  if(!undo&&a&&a.kind==="validate"){
+    const p=(DATA.protos||[]).find(x=>x.id===a.proto),pv=p&&p.versions&&p.versions.find(x=>x.v===a.v);
+    if(a.hasCases||(pv&&Array.isArray(pv.cases)&&pv.cases.length>0)){
+      if(a.cases&&pv&&!pv.cases)pv.cases=a.cases;
+      flowShut();
+      openProtoDrawer(a.proto,a.v);
+      return;
+    }
+  }
   it.busy=true;flowDraw();
   const post=undo?pmPost({action:"unstick",feature:id,undo:true}).then(()=>{pmLoaded=false;return "Undone"})
     :a.kind==="validate"

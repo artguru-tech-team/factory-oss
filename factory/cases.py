@@ -353,9 +353,33 @@ def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
             thread=clean_thread,
             at=now,
         )
+        case.pop("wrong_done", None)
         case["wrong"] = {"ask": item["id"], "reason": clean_reason, "proposed": clean_proposed, "at": now}
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "ask": item["id"], "case": case}
+
+
+def apply_answer(ask_id, choice):
+    """Apply an owner answer ('a' or 'b') to a flagged wrong case immediately (caller holds store.lock()).
+    Leaves the inbox item open so the builder's thread still receives the answer."""
+    if choice not in ("a", "b") or not isinstance(ask_id, str) or not ask_id:
+        return None
+    protos = store.protos()
+    for proto in protos:
+        for ver in proto.get("versions") or []:
+            for case in ver.get("cases") or []:
+                if not isinstance(case, dict):
+                    continue
+                wrong = case.get("wrong")
+                if isinstance(wrong, dict) and wrong.get("ask") == ask_id:
+                    if choice == "a":
+                        case["text"] = wrong["proposed"]
+                        case["test"] = None
+                    case.pop("wrong", None)
+                    case["wrong_done"] = {"ask": ask_id, "choice": choice}
+                    store.save_protos(protos)
+                    return {"id": proto.get("id"), "v": ver.get("v"), "ask": ask_id, "choice": choice, "case": case}
+    return None
 
 
 def settle_wrong(pid, case_id):
@@ -366,25 +390,32 @@ def settle_wrong(pid, case_id):
         target = _approved_version(proto)
         case = _find_case(target, case_id)
         wrong = case.get("wrong")
-        if not isinstance(wrong, dict) or not wrong.get("ask"):
-            raise FactoryError(f"case {case_id} on {pid} v{target['v']} has no open wrong question")
-        ask_id = wrong["ask"]
+        done = case.get("wrong_done")
         box = store.inbox()
-        is_open = any(x.get("id") == ask_id for x in box["items"])
-        ans = store.read("answers.json", {}).get(ask_id) or next(
-            (x.get("answer") for x in box["resolved"] if x.get("id") == ask_id), None)
-        if ans:
-            choice = ans.get("choice")
-        elif is_open:
-            raise FactoryError(f"inbox item {ask_id} is not answered yet")
+        if isinstance(wrong, dict) and wrong.get("ask"):
+            ask_id = wrong["ask"]
+            is_open = any(x.get("id") == ask_id for x in box["items"])
+            ans = store.read("answers.json", {}).get(ask_id) or next(
+                (x.get("answer") for x in box["resolved"] if x.get("id") == ask_id), None)
+            if ans:
+                choice = ans.get("choice")
+            elif is_open:
+                raise FactoryError(f"inbox item {ask_id} is not answered yet")
+            else:
+                choice = "b"  # closed without an answer: the approved wording stays
+            if choice not in ("a", "b"):
+                raise FactoryError(f"unexpected answer {choice!r} for {ask_id}; expected 'a' or 'b'")
+            if choice == "a":
+                case["text"] = wrong["proposed"]
+                case["test"] = None
+            case.pop("wrong", None)
+        elif isinstance(done, dict) and done.get("ask"):
+            ask_id = done["ask"]
+            choice = done.get("choice")
+            is_open = any(x.get("id") == ask_id for x in box["items"])
+            case.pop("wrong_done", None)
         else:
-            choice = "b"  # closed without an answer: the approved wording stays
-        if choice not in ("a", "b"):
-            raise FactoryError(f"unexpected answer {choice!r} for {ask_id}; expected 'a' or 'b'")
-        if choice == "a":
-            case["text"] = wrong["proposed"]
-            case["test"] = None
-        case.pop("wrong", None)
+            raise FactoryError(f"case {case_id} on {pid} v{target['v']} has no open wrong question")
         if is_open:
             store.close_item(ask_id)
         store.save_protos(protos)

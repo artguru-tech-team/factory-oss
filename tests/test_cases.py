@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from factory import cli, feature, release, review, serve, store
+from factory import build, cases, cli, feature, release, review, serve, store
 from factory.store import FactoryError
 
 SHA = "a" * 40
@@ -499,6 +499,133 @@ class AcceptanceCasesTest(unittest.TestCase):
             self.assertIn("factory proto cases link app-f1-pay-link acme/app#", brief)
             self.assertIn("one test per non-manual case", brief)
             self.assertIn("never change a case", brief)
+
+    def test_save_answers_applies_wrong_at_once_and_settle_still_succeeds(self):
+        pid, stored = self._add_and_approve()
+        self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
+        self.ok("proto", "cases", "test", pid, "c2", "tests/test_pay.py:2")
+        self.ok("proto", "cases", "test", pid, "c3", "tests/test_pay.py:3")
+
+        prop1 = "Given updated 1, when action 1 runs, then outcome 1 holds."
+        prop2 = "Given updated 2, when action 2 runs, then outcome 2 holds."
+        prop3 = "Given updated 3, when action 3 runs, then outcome 3 holds."
+        ask1 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r1", "--proposed", prop1)["ask"]
+        ask2 = self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "r2", "--proposed", prop2)["ask"]
+        ask3 = self.ok("proto", "cases", "wrong", pid, "c3", "--reason", "r3", "--proposed", prop3)["ask"]
+
+        # Answering 'a' applies at once and leaves the inbox item open
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, _ = serve.save_answers({ask1: {"choice": "a", "note": ""}})
+        self.assertEqual(code, 200)
+        c1 = store.protos()[0]["versions"][0]["cases"][0]
+        self.assertEqual(c1["text"], prop1)
+        self.assertIsNone(c1["test"])
+        self.assertNotIn("wrong", c1)
+        self.assertTrue(any(it["id"] == ask1 for it in store.inbox()["items"]))
+
+        # Owner changes mind to 'b' while still open -> does not corrupt or revert, does not error
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, _ = serve.save_answers({ask1: {"choice": "b", "note": "actually keep"}})
+        self.assertEqual(code, 200)
+        c1_after = store.protos()[0]["versions"][0]["cases"][0]
+        self.assertEqual(c1_after["text"], prop1)
+        self.assertIsNone(c1_after["test"])
+
+        # settle afterwards still succeeds and closes the item
+        res1 = self.ok("proto", "cases", "settle", pid, "c1")
+        self.assertEqual(res1["ask"], ask1)
+        self.assertFalse(any(it["id"] == ask1 for it in store.inbox()["items"]))
+        self.assertTrue(any(it["id"] == ask1 for it in store.inbox()["resolved"]))
+        self.assertNotIn("wrong_done", store.protos()[0]["versions"][0]["cases"][0])
+
+        # Answering 'b' keeps wording + test, clears wrong, leaves open, then settles cleanly
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, _ = serve.save_answers({ask2: {"choice": "b", "note": ""}})
+        self.assertEqual(code, 200)
+        c2 = store.protos()[0]["versions"][0]["cases"][1]
+        self.assertEqual(c2["text"], stored[1]["text"])
+        self.assertEqual(c2["test"], "tests/test_pay.py:2")
+        self.assertNotIn("wrong", c2)
+        self.assertTrue(any(it["id"] == ask2 for it in store.inbox()["items"]))
+        # Owner changes mind to 'a' while open -> does not crash or corrupt
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, _ = serve.save_answers({ask2: {"choice": "a", "note": ""}})
+        self.assertEqual(code, 200)
+        res2 = self.ok("proto", "cases", "settle", pid, "c2")
+        self.assertEqual(res2["ask"], ask2)
+        self.assertEqual(store.protos()[0]["versions"][0]["cases"][1]["text"], stored[1]["text"])
+
+        # Note-only / non-a-b answer leaves wrong open and case untouched
+        with store.lock():
+            self.assertIsNone(cases.apply_answer(ask3, ""))
+            self.assertIsNone(cases.apply_answer(ask3, None))
+        c3 = store.protos()[0]["versions"][0]["cases"][2]
+        self.assertEqual(c3["text"], stored[2]["text"])
+        self.assertEqual(c3["test"], "tests/test_pay.py:3")
+        self.assertEqual(c3["wrong"]["ask"], ask3)
+        store.write("answers.json", {ask3: {"choice": "", "note": "note only", "at": store.now_iso()}})
+        err = self.fails("proto", "cases", "settle", pid, "c3")
+        self.assertIn("unexpected answer", err)
+        self.assertEqual(store.protos()[0]["versions"][0]["cases"][2]["wrong"]["ask"], ask3)
+
+    def test_build_protos_data_attaches_latest_spec_review(self):
+        pid, stored = self._add_and_approve(manual_last=True)
+        self.ok("proto", "cases", "link", pid, "acme/app#42")
+
+        # No reviews yet -> no cases_review attached
+        warns = []
+        protos, err = build.protos_data(warns)
+        self.assertIsNone(err)
+        self.assertEqual(warns, [])
+        self.assertNotIn("cases_review", protos[0]["versions"][0])
+
+        # Non-spec review does not attach
+        plain = self._write_json("adv.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
+        self.ok("review", "record", "acme/app#42", SHA, "--lens", "adversarial", "--model", "opus", "--file", plain)
+        protos, _ = build.protos_data([])
+        self.assertNotIn("cases_review", protos[0]["versions"][0])
+
+        # First spec review with cases (older)
+        sha1 = "1" * 40
+        r1 = self._write_json("r1.json", {
+            "verdict": "not-clean",
+            "findings": [{"axis": "spec", "severity": "blocker", "path": "a.py", "line": 1,
+                          "title": "Failed", "body": "bad", "evidence": "fail"}],
+            "rules_wanted": [],
+            "cases": [
+                {"id": c["id"], "result": "failed" if c["id"] == "c1" else "passed", "evidence": f"r1 {c['id']}"}
+                for c in stored
+            ],
+        })
+        self.ok("review", "record", "acme/app#42", sha1, "--lens", "spec", "--model", "opus", "--file", r1)
+
+        # Second spec review with cases (newer)
+        sha2 = "2" * 40
+        r2 = self._write_json("r2.json", {
+            "verdict": "clean",
+            "findings": [],
+            "rules_wanted": [],
+            "cases": [
+                {"id": c["id"], "result": "not-tested" if c["id"] == "c5" else "passed", "evidence": f"r2 {c['id']}"}
+                for c in stored
+            ],
+        })
+        self.ok("review", "record", "acme/app#42", sha2, "--lens", "spec", "--model", "opus", "--file", r2)
+
+        # Spec review without cases appended afterwards -> ignored in favor of newest spec review that has cases
+        store.append_line(review.REL, {
+            "at": store.now_iso(), "repo": "acme/app", "pr": 42, "sha": "3" * 40,
+            "lens": "spec", "model": "opus",
+            "review": {"verdict": "clean", "findings": [], "rules_wanted": []},
+        })
+
+        protos, _ = build.protos_data([])
+        cr = protos[0]["versions"][0].get("cases_review")
+        self.assertIsNotNone(cr)
+        self.assertEqual(cr["sha"], "2222222")
+        self.assertEqual(cr["verdict"], "clean")
+        self.assertEqual(cr["cases"]["c1"], {"result": "passed", "evidence": "r2 c1"})
+        self.assertEqual(cr["cases"]["c5"], {"result": "not-tested", "evidence": "r2 c5"})
 
 
 if __name__ == "__main__":

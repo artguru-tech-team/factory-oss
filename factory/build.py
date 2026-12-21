@@ -220,9 +220,39 @@ def protos_data(warnings):
     except FactoryError as e:
         warnings.append(f"protos.json: {e}")
         return [], str(e)
+    try:
+        reviews = review.list_reviews()
+    except FactoryError as e:
+        warnings.append(f"reviews.jsonl: {e}")
+        reviews = []
+    latest_spec = {}
+    for r in reversed(reviews):
+        if not isinstance(r, dict) or r.get("lens") != "spec":
+            continue
+        rev = r.get("review")
+        if not isinstance(rev, dict) or not isinstance(rev.get("cases"), list):
+            continue
+        repo, pr = r.get("repo"), r.get("pr")
+        if not isinstance(repo, str) or type(pr) is not int:
+            continue
+        key = f"{repo}#{pr}".lower()
+        if key not in latest_spec:
+            latest_spec[key] = {
+                "at": r.get("at"),
+                "sha": str(r.get("sha") or "")[:7],
+                "verdict": rev.get("verdict"),
+                "cases": {
+                    rc["id"]: {"result": rc["result"], "evidence": rc["evidence"]}
+                    for rc in rev["cases"]
+                    if isinstance(rc, dict) and isinstance(rc.get("id"), str)
+                },
+            }
     for p in protos:
         for v in p["versions"]:
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
+            cpr = (v.get("cases_pr") or "").lower()
+            if cpr and cpr in latest_spec:
+                v["cases_review"] = latest_spec[cpr]
     return protos, None
 
 
