@@ -1041,6 +1041,9 @@ dialog#assignDrawer{width:min(520px,calc(100vw - 16px))}
 .gr-rank{font-family:var(--mono);color:var(--lime)}
 .gr-box{background:var(--obsidian);border-radius:6px;padding:8px 10px;margin-top:8px;font-size:13px;overflow-wrap:anywhere}
 .gr-warn{border:1px solid rgba(242,153,74,.4);border-radius:6px;padding:6px 10px;margin-top:8px;font-size:13px;color:var(--orange)}
+.gr-card.kept{border-left-color:var(--green)}.gr-card.rolled-back{border-left-color:var(--red)}.gr-card.iterating{border-left-color:var(--orange)}.gr-card.stopped{border-left-color:var(--ash)}
+.gr-grid,.gr-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:6px 14px;margin-top:8px;font-size:13px}.gr-grid span.fog{display:block;font-size:11px}.gr-stats{margin-bottom:12px}.gr-stats .gr-box{margin:0;background:var(--carbon);border:1px solid var(--line)}.gr-stats b{display:block;font-size:20px;font-weight:510;color:var(--paper);width:fit-content}
+.gr-warn.r{border-color:rgba(235,87,87,.4);color:var(--red)}
 .gr-seg{display:inline-flex}.gr-seg button{background:none;border:1px solid var(--line);padding:3px 10px;color:var(--fog);cursor:pointer;font:inherit;font-size:12px}
 .gr-seg button:first-child{border-radius:6px 0 0 6px}.gr-seg button:last-child{border-radius:0 6px 6px 0}.gr-seg button[aria-pressed=true]{background:var(--iris);color:var(--paper);border-color:var(--iris)}
 .gr-tbl{width:100%;border-collapse:collapse;font-size:13px}.gr-tbl td,.gr-tbl th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:anywhere}.gr-tbl th{color:var(--fog);font-weight:400}
@@ -11295,6 +11298,35 @@ function grRuns(d){
   return (runs.length?runs.map(r=>`<div class="gr-card n"><div class="gr-row sp"><b style="color:var(--paper)" ${Tf("Growth sweep run timestamp (UTC).")}>${grAt(r.at)} UTC</b><span class="gr-chip" ${Tf("Autonomous actions taken during this run.")}>${r.did.length} step(s)</span></div>${r.did.length?`<ul style="margin:6px 0 0;padding-left:18px" ${Tf("Actions executed during this run.")}>${r.did.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`:""}<ul class="gr-trace">${r.trace.map(x=>`<li>${esc(x)}</li>`).join("")}</ul></div>`).join(""):`<div class="pm-empty"><div class="big">No run yet</div>The daily run is <span class="mono">factory growth memo</span>.</div>`)
     +`<h3 style="margin:14px 0 6px">Log</h3>`+(d.log.length?`<div class="gr-card n gr-tbl-wrap"><table class="gr-tbl"><tr><th>When</th><th>Product</th><th>What</th></tr>${d.log.slice().reverse().map(l=>`<tr><td class="mono" ${Tf("Log entry timestamp (UTC).")}>${grAt(l.at)}</td><td>${esc(l.product)}</td><td class="gr-log">${esc(l.text)}</td></tr>`).join("")}</table></div>`:`<div class="fog" style="font-size:13px">Nothing logged yet.</div>`);
 }
+// finished tests only: an idea that was run twice has two cards
+let grHist={product:"",outcome:""};
+const GR_OUT={kept:["Kept","g"],iterating:["Iterate","o"],"rolled-back":["Rolled back","r"],stopped:["Stopped","r"]};
+const grBy=t=>t.over?"pin":t.auto===true?"agent":t.auto===false?"you":"";
+function grTestCard(t){
+  const [label,c]=GR_OUT[t.outcome]||["No verdict",""],by={pin:"Your pin, over the agent's pick",agent:"Started by the agent on its own",you:"Started by you"}[grBy(t)];
+  const d0=(t.startedAt||"").slice(0,10),d1=(t.endedAt||"").slice(0,10),n=d0&&d1?Math.round((new Date(d1)-new Date(d0))/864e5):null;
+  const had=t.delta!=null,b=t.before,a=t.after,fresh=a&&a.at>(t.startedAt||""); // a reading from before the start is not an after
+  const cell=(l,v)=>`<div><span class="fog">${l}</span>${v}</div>`,none=x=>`<i class="ash">${x}</i>`;
+  return `<div class="gr-card gr-test ${esc(t.outcome||"n")}"><div class="gr-row sp"><div><span class="mono fog" style="font-size:12px">${esc(t.id)}</span> <b style="color:var(--paper)">${esc(t.title)}</b></div><span class="gr-chip ${c}">${label}</span></div>
+  <div class="fog" style="font-size:12px;margin-top:4px">${[esc(t.product),by,`${esc(d0||"unknown start")} to ${esc(d1||"unknown end")}${n===null?"":` (${n===0?"same day":n===1?"1 day":n+" days"})`}`].filter(Boolean).join(" · ")}</div>
+  <div class="gr-grid">${cell("Metric",esc((b||a||{}).name??"")||none("not recorded"))}${cell("Before",b?esc(b.value):none("not recorded"))}${cell("After",fresh?esc(a.value)+(b&&a.name!==b.name?` <span class="ash">(${esc(a.name)})</span>`:""):none(!had?"no result":a?"no new reading":"not recorded"))}${cell("Change",had?`${esc(t.delta)} <span class="ash">n=${esc(t.n)}</span>`:"none")}</div>
+  ${t.breach?`<div class="gr-warn r"><b>Guardrail breached.</b> ${esc(t.why||"")}</div>`:""}${t.over?`<div class="gr-warn">You pinned ${esc(t.id)} over the agent's pick ${esc(t.over)}. Outcome: ${label.toLowerCase()}.</div>`:""}
+  <div class="gr-box"><b>Why it ran:</b> ${esc(t.reason||"none given")}<br><b>Outcome:</b> ${!had?"Stopped by you before a result.":t.breach||!t.why?label+".":esc(t.why)}</div>
+  ${t.log?.length?`<details style="margin-top:8px"><summary class="fog" style="font-size:12px">Log (${t.log.length})</summary><ul class="gr-trace">${t.log.map(l=>`<li>${grAt(l.at)} ${esc(l.text)}</li>`).join("")}</ul></details>`:""}</div>`;
+}
+function grHistory(d){
+  if(!d.history.length){const run=Object.values(d.products).map(p=>p.running).filter(Boolean);
+    return `<div class="pm-empty"><div class="big">No finished test yet</div>A test shows here once it has a verdict or is stopped. Running now: ${run.map(i=>esc(i.id)).join(", ")||"none"}.</div>`}
+  const names=[...new Set(d.history.map(t=>t.product))].sort(),f=grHist;
+  if(!names.includes(f.product))f.product="";
+  const rows=d.history.filter(t=>(!f.product||t.product===f.product)&&(!f.outcome||t.outcome===f.outcome));
+  const of=(k,v)=>rows.filter(t=>(k==="by"?grBy(t):t.outcome)===v),kept=l=>`${l.filter(t=>t.outcome==="kept").length} of ${l.length}`;
+  const stat=(l,v,tip)=>`<div class="gr-box"><span class="fog" style="font-size:12px">${l}</span><b ${Tf(tip)}>${v}</b></div>`;
+  return `<div class="gr-row sp"><label class="fog" style="font-size:12px">Product <select class="gr-in w" data-gr-hist="product"><option value="">All</option>${names.map(p=>`<option ${f.product===p?"selected":""}>${esc(p)}</option>`).join("")}</select></label><span class="gr-seg" role="group" aria-label="Outcome">${[["","All"],...Object.entries(GR_OUT).map(([k,v])=>[k,v[0]])].map(([k,l])=>`<button type="button" aria-pressed="${f.outcome===k}" data-gr="hist" data-o="${k}">${l}</button>`).join("")}</span></div>
+  <div class="gr-stats">${stat("Tests finished",rows.length,"Finished tests that match the filters.")}${stat("Kept",of("o","kept").length,"Tests you gave the verdict Keep.")}${stat("Rolled back or stopped",of("o","rolled-back").length+of("o","stopped").length,"Tests you rolled back, plus tests you stopped.")}${stat("Your pins kept",kept(of("by","pin")),"Tests you pinned over the agent's pick, and how many you kept.")}${stat("Agent's own starts kept",kept(of("by","agent")),"Tests the agent started on its own, and how many you kept.")}</div>
+  ${rows.map(grTestCard).join("")||`<div class="pm-empty">No test matches these filters.</div>`}`;
+}
+document.addEventListener("change",e=>{if(e.target.dataset?.grHist){grHist.product=e.target.value;render()}});
 function grSrc(d){
   const last=d.runs[d.runs.length-1],names=Object.keys(d.products);
   const status=p=>((last&&last.trace)||[]).filter(t=>t.startsWith(p+": ")&&/source|metric/.test(t)).map(t=>t.slice(p.length+2));
@@ -11309,7 +11341,7 @@ function viewGrowth(){
   const n=grCount(),empty=!Object.keys(d.products).length;
   const head=`<div class="pm-head"><div><div class="pm-lede">Reads each product's metrics, proposes what to test and acts inside your limits. It asks you only at the gate.</div><div class="pm-meta" ${Tf("Open growth decisions waiting on you and any failing metric sources.")}>${n?`${d.decisions.length?d.decisions.length+" decision(s) for you":""}${grBad(d).length?`${d.decisions.length?". ":""}A source failed: ${grBad(d).map(esc).join(", ")}`:""}`:"quiet day, no ping"}</div></div><button class="btn" type="button" data-gr-reload>Refresh</button></div>`;
   const body=empty&&grTab!=="steer"&&grTab!=="runs"?`<div class="pm-empty"><div class="big">No growth idea yet</div>An agent files ideas with <span class="mono">factory growth propose</span>.</div>`
-    :{today:grToday,exps:grExps,steer:grSteer,runs:grRuns,src:grSrc}[grTab](d);
+    :{today:grToday,exps:grExps,steer:grSteer,history:grHistory,runs:grRuns,src:grSrc}[grTab](d);
   return head+body;
 }
 document.addEventListener("click",e=>{
@@ -11317,7 +11349,8 @@ document.addEventListener("click",e=>{
   if(e.target.closest("[data-gr-reload]")){loadGrowthFromServer();return}
   if(!(x=e.target.closest("[data-gr]")))return;
   const a=x.dataset.gr,id=x.dataset.id;
-  if(a==="why"){grOpen[id]=!grOpen[id];render()}
+  if(a==="hist"){grHist.outcome=x.dataset.o;render()}
+  else if(a==="why"){grOpen[id]=!grOpen[id];render()}
   else if(a==="edit"){grEdit[id]=!grEdit[id];render()}
   else if(a==="save"){const f={};document.querySelectorAll(`[data-gr-f][data-id="${CSS.escape(id)}"]`).forEach(i=>{f[i.dataset.grF]=i.dataset.grF==="effort"?+i.value:Math.trunc(+i.value)});
     grDo(id,{action:"edit",id,fields:f},"Saved").then(ok=>{if(ok){delete grEdit[id];render()}})}
@@ -11495,7 +11528,7 @@ const GROUPS={
   ["launch","Launch & grow",[["day","Releases","ship/day"],["changelog","Changelog","ship/changelog/timeline"],["coming","Coming next","ship/changelog/coming"],["releases","Release plans","ship/release/products"],["comms","Comms","ship/comms/timeline"],["notes","Comms changelog","ship/comms/changelog"],["email","Email","ship/comms/email"],["video","Video","ship/comms/video"],["approval","Approval","ship/comms/approval"],["experiments","Experiments","agents/growth/exps"]]]]},
  agents:{label:"Agents",icon:"agents",tabs:[
   ["live","Live",[["control","Control","agents/control"],["sessions","Sessions","agents/sessions"]]],
-  ["team","Team",[["chart","Org chart","agents/roles/chart"],["timeline","Timeline 24 h","agents/roles/timeline"],["supervisor","Supervisor","agents/supervisor"],["pm","PM","agents/pm/run"],["growth","Growth today","agents/growth/today"],["growth-runs","Growth runs","agents/growth/runs"],["content","Content ideas","agents/support/content"],["faq","Sales FAQ","agents/support/faq"],["battle","Battle cards","agents/support/battle"],["help","Help gaps","agents/support/help"]]],
+  ["team","Team",[["chart","Org chart","agents/roles/chart"],["timeline","Timeline 24 h","agents/roles/timeline"],["supervisor","Supervisor","agents/supervisor"],["pm","PM","agents/pm/run"],["growth","Growth today","agents/growth/today"],["growth-history","Growth history","agents/growth/history"],["growth-runs","Growth runs","agents/growth/runs"],["content","Content ideas","agents/support/content"],["faq","Sales FAQ","agents/support/faq"],["battle","Battle cards","agents/support/battle"],["help","Help gaps","agents/support/help"]]],
   ["autopilot","Autopilot","agents/autopilot"]]},
  factory:{label:"Factory",icon:"health",tabs:[
   ["metrics","Metrics","usage/metrics","prototype"],

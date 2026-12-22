@@ -218,6 +218,42 @@ try {
   await page.waitForTimeout(500);
   check(await hashIs(page) === "#/all/agents/team/growth-runs" && (await page.locator("#flowSideBody").innerText()).includes("Log"), "Growth: Runs");
 
+  // ---- Growth history: finished tests, filters, totals ----
+  await page.click('#flowSideBody .role-acts a:has-text("History")');
+  await page.waitForTimeout(500);
+  check(await hashIs(page) === "#/all/agents/team/growth-history", "Growth: History has its own address");
+  const ideas = path.join(info.factoryHome, "ideas.json");
+  fs.writeFileSync(ideas, JSON.stringify(["Keep <b>me</b>", "Pinned", "Stop me"].map((title, k) => ({ title, impact: 9 - k, confidence: 5, effort: 1, money: false, why: "x".repeat(300) }))));
+  cli("growth", "propose", "zgrow", "--file", ideas);
+  const reload = async () => { await page.click("#flowSideBody [data-gr-reload]"); await page.waitForTimeout(700); };
+  await reload();
+  check((await page.locator("#flowSideBody").innerText()).includes("No finished test yet"), "Growth history: empty state");
+  cli("growth", "metrics", "zgrow", "--name", "orders", "--value", "14");
+  cli("growth", "start", "zgrow-1");
+  await new Promise(r => setTimeout(r, 1100)); // an "after" is a reading later than the start, to the second
+  cli("growth", "metrics", "zgrow", "--name", "orders", "--value", "18");
+  cli("growth", "result", "zgrow-1", "--delta", "+4", "--n", "61", "--why", "fewer asks");
+  cli("growth", "verdict", "zgrow-1", "keep");
+  cli("growth", "pin", "zgrow-3");
+  cli("growth", "start", "zgrow-3");
+  cli("growth", "stop", "zgrow-3");
+  await reload();
+  const cards = page.locator("#flowSideBody .gr-test");
+  check(await cards.count() === 2, `Growth history: ${await cards.count()} cards, not 2`);
+  const kept = await page.locator("#flowSideBody .gr-test.kept").innerText();
+  check(kept.includes("Keep <b>me</b>") && /Before\s*14/.test(kept) && /After\s*18/.test(kept) && kept.includes("+4"), `Growth history: kept card: ${kept}`);
+  const stopped = await page.locator("#flowSideBody .gr-test.stopped").innerText();
+  check(stopped.includes("no result") && stopped.includes("You pinned zgrow-3 over the agent's pick zgrow-2"), `Growth history: stopped card: ${stopped}`);
+  check((await page.locator("#flowSideBody .gr-stats").innerText()).includes("0 of 1"), "Growth history: pins kept");
+  await page.screenshot({ path: path.join(outDir, "growth-history.png") });
+  await page.click('#flowSideBody [data-gr="hist"][data-o="kept"]');
+  check(await cards.count() === 1, "Growth history: the outcome filter");
+  await page.click('#flowSideBody [data-gr="hist"][data-o="rolled-back"]');
+  check((await page.locator("#flowSideBody").innerText()).includes("No test matches these filters"), "Growth history: no match");
+  await page.click('#flowSideBody [data-gr="hist"][data-o=""]');
+  await page.selectOption("#flowSideBody [data-gr-hist]", "zgrow");
+  check(await cards.count() === 2 && await page.inputValue("#flowSideBody [data-gr-hist]") === "zgrow", "Growth history: the product filter");
+
   // ---- Support drawer ----
   await go(page, "#/all/agents/team/content");
   await page.click('#flowSideBody [data-so="edit"][data-id="c1"]');
@@ -451,7 +487,7 @@ try {
 
   // ---- 320 px ----
   const phone = await open(320, "#/all/agents/live", async p => { await fakeSupport(p); await fakeQuota(p); });
-  for (const h of ["agents/live", "agents/team", "agents/team/supervisor", "agents/team/pm", "agents/team/growth", "agents/team/content", "factory/spend", "factory/health", "settings/policies"]) {
+  for (const h of ["agents/live", "agents/team", "agents/team/supervisor", "agents/team/pm", "agents/team/growth", "agents/team/growth-history", "agents/team/content", "factory/spend", "factory/health", "settings/policies"]) {
     await go(phone, `#/all/${h}`);
     const over = await sideways(phone);
     check(over <= 0, `320: ${h} scrolls sideways by ${over}px`);
