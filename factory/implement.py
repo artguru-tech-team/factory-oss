@@ -428,6 +428,10 @@ def _max_builders():
     return n
 
 
+def _free_slots(rec):
+    return _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
+
+
 def _advance_one(iid):
     """Launch builders for ready tickets of one record; return (rec, message). Launch errors leave the ticket
     waiting and end the message with the reason."""
@@ -439,6 +443,7 @@ def _advance_one(iid):
             return rec, _review_step(rec)
         if rec["stage"] not in ("filed", "building"):
             raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed, building, reviewing or done")
+        _max_builders()  # fail fast on bad config before merging or retrying
         launched, reasons, merged = [], [], []
         for t in [t for t in rec["tickets"] if t["status"] in ("built", "conflict", "invalid")]:
             try:  # merged in position order, one at a time under the record lock
@@ -449,8 +454,7 @@ def _advance_one(iid):
             except FactoryError as e:
                 reasons.append(f"t{t['position']} not merged: {e}")
                 break
-        free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
-        todo = _ready(rec)[:max(free, 0)]
+        todo = _ready(rec)[:max(_free_slots(rec), 0)]
         for t in todo:
             pos = t["position"]
             brief = _ticket_brief(rec, t)
@@ -654,18 +658,22 @@ def _handoff_block(rec, t, kind):
 
 def _launch_fresh_builder(rec, t):
     """Launch one fresh builder for a ticket that failed its send-back, through the send-agent gate. A blocked or
-    failed launch leaves the ticket conflict or invalid with the reason, and advance retries on the next run."""
+    failed launch, or no free builder slot, leaves the ticket conflict or invalid with the reason, and advance
+    retries on the next run."""
     iid, pos, kind = rec["id"], t["position"], t["status"]
     hist = t[HISTORY[kind]]
     last = hist[-1]
     what = _what(kind, last)
+    if _free_slots(rec) <= 0:
+        return _record_unsent(rec, t, f"t{pos} {kind} fresh builder not launched:",
+                              f"t{pos} {kind} fresh builder not launched: no free builder slot")
     brief = _ticket_brief(rec, t) + _handoff_block(rec, t, kind)
     try:
         run_id = _gated_launch(rec, f"t{pos}:{kind}:{len(hist)}:fresh",
                                f"Launch a fresh builder for {iid} t{pos}",
                                f"{rec['repo']}#{t['issue']} {what}", brief,
                                f"implement {iid} t{pos}: fresh", f"{iid}-t{pos}-fresh")
-    except Exception as e:
+    except FactoryError as e:
         return _record_unsent(rec, t, f"t{pos} {kind} fresh builder not launched:",
                               f"t{pos} {kind} fresh builder not launched: {e}")
     t["run_id"] = run_id
@@ -704,10 +712,11 @@ def _hold(rec, t, kind, tip, **entry):
     title, label, why = (("Resolve the merge conflict", "Resolve conflict", f"conflicted {len(hist)} times with")
                          if kind == "conflict" else
                          ("Fix the invalid patch", "Fix patch", f"was invalid {len(hist)} times on"))
+    fresh_note = ", and a fresh builder tried too" if t.get("fresh_run_id") else ""
     item = store.add_ask_item(
         rec["project"], "action", f"{title} of {iid} t{pos}: {t['title']}", label,
         f"Ticket t{pos} (#{t['issue']} on {rec['repo']}) {why} the integration branch {_branch(iid)} at "
-        f"{tip[:12]}: {what}. Its builder already sent a new patch once, and a fresh builder tried too.\n"
+        f"{tip[:12]}: {what}. Its builder already sent a new patch once{fresh_note}.\n"
         f"Fix the patch by hand and return it with `factory implement result {iid} {pos}`, or drop the ticket.",
         [["rebase", "Fix by hand"], ["drop", "Drop the ticket"]],
         "rebase", f"The builder's new patch hit the same problem: {what}", sender="implement", thread=None,
