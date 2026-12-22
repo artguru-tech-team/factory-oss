@@ -281,8 +281,33 @@ class InboxTidyTest(Base):
         self.assertEqual([x["id"] for x in store.inbox()["items"]], ["s1"])
 
 
-if __name__ == "__main__":
-    unittest.main()
+    def test_seven_due_answers_remind_five_per_run_and_the_rest_next_run(self):
+        ans_at = _iso(NOW - timedelta(days=4))
+        items = [item(f"c{i}", kind="action", title=f"Ask {i}", sender="agent1", thread=f"t-c{i}") for i in range(7)]
+        self._seed(items, {f"c{i}": {"choice": "a", "note": "", "at": ans_at} for i in range(7)})
+        relay.set_webhook("https://example.com/hook")
+        with mock.patch.object(relay, "deliver_item", return_value=(True, None)):
+            first, _ = delegate.tidy(now=NOW)
+            second, _ = delegate.tidy(now=NOW + timedelta(hours=1))
+        self.assertEqual(len(first["reminded"]), delegate.TIDY_REMIND_MAX)
+        self.assertEqual(sorted(first["reminded"] + second["reminded"]), [f"c{i}" for i in range(7)])
+
+    def test_unparseable_reminded_at_is_reminded_again_not_skipped_forever(self):
+        it = item("r1", kind="action", title="Corrupt stamp", sender="agent1", thread="t-r1")
+        it["reminded_at"] = "not a date"
+        self._seed([it], {"r1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})
+        relay.set_webhook("https://example.com/hook")
+        with mock.patch.object(relay, "deliver_item", return_value=(True, None)):
+            summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], ["r1"])
+
+    def test_due_answer_without_thread_is_listed_not_reminded(self):
+        it = item("n1", kind="action", title="Threadless ask", sender="agent1", thread=None)
+        self._seed([it], {"n1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})
+        summary, text = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], [])
+        self.assertEqual(summary["no_thread"], ["n1"])
+        self.assertIn("skipped (no thread): n1", text)
 
 
 class TidyReminderTextAndCapTest(unittest.TestCase):
@@ -295,3 +320,7 @@ class TidyReminderTextAndCapTest(unittest.TestCase):
         self.assertTrue(entry["text"].startswith("Reminder: this answer was first sent on 2026-12-01"))
         self.assertIn("only run `factory resolve a1`", entry["text"])
         self.assertEqual(delegate.TIDY_REMIND_MAX, 5)
+
+
+if __name__ == "__main__":
+    unittest.main()

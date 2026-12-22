@@ -350,9 +350,9 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threa
             to_resolve.append(iid)
             continue
         rem_raw = it.get("reminded_at")
-        if rem_raw:
-            rem_dt = _try_ts(rem_raw)
-            if rem_dt is not None and rem_dt <= cutoff:
+        rem_dt = _try_ts(rem_raw)  # an unreadable stamp counts as never reminded, not as skipped forever
+        if rem_dt is not None:
+            if rem_dt <= cutoff:
                 stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
                               "reminded_at": rem_raw})
             continue
@@ -417,7 +417,7 @@ def tidy(dry=False, now=None):
                 for iid in to_remind:
                     it = by_id.get(iid)
                     ans = answers.get(iid)
-                    if not it or not isinstance(ans, dict) or it.get("reminded_at"):
+                    if not it or not isinstance(ans, dict) or _try_ts(it.get("reminded_at")) is not None:
                         continue
                     relay.enqueue(it, ans["choice"], ans.get("note") or "", ans["at"],
                                   by=ans.get("by"), files=ans.get("files"), remind=True, now=now_dt)
