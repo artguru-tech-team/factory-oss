@@ -390,9 +390,9 @@ def _count_open_from_state(state, rules, open_by_closed, repo_errors=None):
     open_refs = {(p["repo"].lower(), p["number"]) for prs in (open_by_closed or {}).values()
                  for p in prs if p.get("repo") and p.get("number") is not None}
     seen = set()
+    # Any state: a retired or stuck task whose PR is still open still holds a slot.
+    # ponytail: only PRs that close their issue are in open_by_closed; set fixlane.pr_author for an exact count.
     for t in state.get("tasks", {}).values():
-        if t.get("state") != "pushed":
-            continue
         raw_repo = t.get("github") or t.get("repo") or ""
         lane = lane_repo(raw_repo, rules)
         if not lane:
@@ -411,6 +411,8 @@ def count_open_fix_prs(rules, state=None, open_by_closed=None, pr_author=None, r
     Returns (count, from_github); raises FactoryError if the count cannot be read."""
     raw_author = config.get("fixlane.pr_author") if pr_author is None else pr_author
     author = str(raw_author or "").strip()
+    if author and len(author.split()) != 1:
+        raise FactoryError(f"fixlane.pr_author must be one GitHub login, got {author!r}")
     if author:
         repos = [r for r in board._repo_product(_lane_products(rules)) if lane_repo(r, rules)]
         if not repos:

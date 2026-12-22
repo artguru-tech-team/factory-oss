@@ -1646,6 +1646,56 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertEqual(res_dry["max_open_prs"], 0)
         self.assertEqual([p["number"] for p in res_live["picked"]], [501, 502])
 
+    def test_fallback_counts_open_pr_of_a_task_no_longer_pushed(self):
+        open_by_closed = self._seed_pushed(2, repo="acme/r", gate="r", start_pr=100, start_issue=10)
+        state = fixlane.load_state()
+        next(iter(state["tasks"].values()))["state"] = "retired"
+        fixlane.save_state(state)
+        count, from_github = fixlane.count_open_fix_prs(self.rules, open_by_closed=open_by_closed, pr_author="")
+        self.assertEqual((count, from_github), (2, False))
+
+    def test_no_author_and_failing_scan_starts_nothing(self):
+        with mock.patch.object(fixlane, "_scan_ready_issues", side_effect=store.FactoryError("gh down")):
+            res, text = fixlane.run(dry=True, now=NOW)
+        self.assertEqual(res["picked"], [])
+        self.assertIsNone(res["open_prs"])
+        self.assertIn("open fix PR count unavailable", text)
+
+    def test_limit_0_with_failing_count_still_starts_tasks(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        config.set_value("fixlane.max_open_prs", "0")
+        issues = [self._ready_issue(501)]
+        with mock.patch.object(board, "_search", side_effect=store.FactoryError("search down")), \
+             mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2"})), \
+             mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
+            res, _ = fixlane.run(dry=True, now=NOW)
+        self.assertEqual(res["picked"], [501])
+
+    def test_author_with_no_lane_repos_counts_zero_without_search(self):
+        store.write("products.json", {"bk": {"name": "Acme", "repos": ["acme/other"]}})
+        with mock.patch.object(board, "_search") as search_mock:
+            self.assertEqual(fixlane.count_open_fix_prs(self.rules, pr_author="app/acme-fix-agent"), (0, True))
+        search_mock.assert_not_called()
+
+    def test_author_with_spaces_is_refused_and_starts_nothing(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent is:merged")
+        with mock.patch.object(board, "_search") as search_mock:
+            res, text = fixlane.run(dry=True, now=NOW)
+        search_mock.assert_not_called()
+        self.assertEqual(res["picked"], [])
+        self.assertIn("open fix PR count unavailable", text)
+
+    def test_daily_cap_is_tighter_than_open_room(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        config.set_value("fixlane.max_per_day", "2")
+        prs = [{"number": i, "title": f"PR {i}"} for i in range(1, 6)]
+        issues = [self._ready_issue(n, created=f"2026-11-01T0{n - 500}:00:00Z") for n in (501, 502, 503)]
+        with mock.patch.object(board, "_search", return_value=prs), \
+             mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2"})), \
+             mock.patch.object(board, "_collect_pr_index", return_value=({}, {})):
+            res, _ = fixlane.run(dry=True, now=NOW)
+        self.assertEqual(res["picked"], [501, 502])
+
     def test_status_shows_open_count_and_limit(self):
         open_by_closed = self._seed_pushed(3, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=2)
         # Fallback when pr_author is empty
