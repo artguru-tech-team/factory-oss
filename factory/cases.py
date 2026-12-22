@@ -4,6 +4,7 @@ import re
 from . import store
 from .store import FactoryError
 
+SENDER = "cases"  # the inbox sender of wrong-case asks (see relay.SENDER_ROUTING)
 MAX_CASE_LEN = 500
 MIN_PROPOSED = 5
 MAX_PROPOSED = 10
@@ -320,11 +321,10 @@ def set_test(pid, case_id, test_ref):
     return {"id": pid, "v": target["v"], "case": case}
 
 
-def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
+def flag_wrong(pid, case_id, reason, proposed, thread=None):
     """File an inbox question asking the owner to accept proposed wording or keep the case."""
     clean_reason = _require_str(reason, "--reason", max_len=MAX_REASON_LEN)
     clean_proposed = validate_text(proposed, "--proposed")
-    sender = _require_str(agent, "--agent", max_len=64, single_line=True) if agent is not None else "builder"
     clean_thread = _require_str(thread, "--thread", max_len=128, single_line=True) if thread else None
 
     with store.lock():
@@ -358,7 +358,7 @@ def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
             options=[["a", "Accept the new wording"], ["b", "Keep the case"]],
             reco="a",
             why=clean_reason,
-            sender=sender,
+            sender=SENDER,
             thread=clean_thread,
             at=now,
             extra={"case": f"{pid} v{target['v']} {case_id}"},
@@ -530,6 +530,9 @@ def check_review(repo, pr, validated_review):
                 raise FactoryError(f"verdict: cannot be 'clean' when case {cid} failed")
             if rc["result"] == "not-tested" and not by_id[cid].get("manual"):
                 raise FactoryError(f"verdict: cannot be 'clean' when non-manual case {cid} is not-tested")
+            if not by_id[cid].get("manual") and not by_id[cid].get("test"):
+                raise FactoryError(f"verdict: cannot be 'clean' when non-manual case {cid} has no test "
+                                   "(the builder attaches it with `factory proto cases test`)")
     return [version_key(p["id"], v["v"]) for p, v in linked]
 
 

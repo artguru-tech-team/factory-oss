@@ -132,9 +132,9 @@ def save_answers(patch, who=team.OWNER):
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
             else:
                 close_threadless.append(k)
-        store.write("answers.json", data)
-        for k, v in patch.items():
+        for k, v in patch.items():  # first: a protos.json that cannot be read must not leave a half-saved answer
             cases.apply_answer(items[k], v["choice"])
+        store.write("answers.json", data)
         if touched:
             store.write("inbox.json", box)
         for cid in close_threadless:

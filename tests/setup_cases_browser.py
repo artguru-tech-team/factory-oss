@@ -107,7 +107,7 @@ def main():
         p_rev, "c4",
         "Button disables immediately on first tap instead of showing a warning.",
         "Given slow connection, when user taps twice, then the button locks on first tap and one order saves.",
-        agent="builder", thread="free1",
+        thread="free1",
     )
     rev_file = os.path.join(temp_dir, "spec-review.json")
     with open(rev_file, "w", encoding="utf-8") as f:

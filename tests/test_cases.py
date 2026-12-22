@@ -77,6 +77,16 @@ class AcceptanceCasesTest(unittest.TestCase):
             argv += ["--thread", thread]
         return self.ok(*argv)
 
+    def _give_tests(self):
+        """Attach a test to every non-manual case of every version: a clean spec review needs one."""
+        protos = store.protos()
+        for p in protos:
+            for v in p["versions"]:
+                for c in v.get("cases") or []:
+                    if not c.get("manual") and not c.get("test"):
+                        c["test"] = f"tests/test_pay.py::{c['id']}"
+        store.save_protos(protos)
+
     def _add_and_approve(self, cases=None, feature_name="Pay link", manual_last=False):
         proto = self._add_proto(feature_name=feature_name)
         pid = proto["id"]
@@ -185,7 +195,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_a.py:10")
         self.ok("proto", "cases", "check", pid, "c5", "--note", "checked in v1")
         self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "clarity",
-                "--proposed", "Given revised 2, when action 2 runs, then outcome 2 holds.", "--agent", "builder", "--thread", "t1")
+                "--proposed", "Given revised 2, when action 2 runs, then outcome 2 holds.", "--thread", "t1")
 
         v2 = self._add_proto(feature_name="Pay link")
         self.assertEqual(v2["v"], 2)
@@ -315,7 +325,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         res1 = self.ok(
             "proto", "cases", "wrong", pid, "c1",
             "--reason", "Button label changed", "--proposed", proposed1,
-            "--agent", "builder", "--thread", "t-build",
+            "--thread", "t-build",
         )
         ask1 = res1["ask"]
         box = store.inbox()
@@ -390,6 +400,7 @@ class AcceptanceCasesTest(unittest.TestCase):
     def test_review_record_enforces_cases_for_linked_spec_only(self):
         pid, stored = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
         self.ok("proto", "cases", "link", pid, "acme/app#42")
+        self._give_tests()
 
         # Unlinked PR behaves as today
         clean_plain = self._write_json("plain.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
@@ -501,6 +512,34 @@ class AcceptanceCasesTest(unittest.TestCase):
             self.assertIn("one test per non-manual case", brief)
             self.assertIn("never change a case", brief)
 
+    def test_clean_spec_review_needs_a_test_ref_on_every_non_manual_case(self):
+        pid, stored = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
+        self.ok("proto", "cases", "link", pid, "acme/app#42")
+        for cid in ("c1", "c2", "c3"):
+            self.ok("proto", "cases", "test", pid, cid, f"tests/test_pay.py:{cid}")
+        review = {"verdict": "clean", "findings": [], "rules_wanted": [],
+                  "cases": [{"id": c["id"], "result": "passed", "evidence": "ok"} for c in stored]}
+        path = self._write_json("rnotest.json", review)
+        err = self.fails("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus", "--file", path)
+        self.assertIn("c4", err)
+        self.assertIn("test", err)
+        self.ok("proto", "cases", "test", pid, "c4", "tests/test_pay.py:c4")  # c5 is manual: no test needed
+        self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus", "--file", path)
+
+    def test_save_answers_writes_no_answer_when_the_case_cannot_be_updated(self):
+        pid, _ = self._add_and_approve()
+        ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r1",
+                      "--proposed", "Given updated 1, when action 1 runs, then outcome 1 holds.")["ask"]
+        with open(store.path(store.PROTOS_REL), "w", encoding="utf-8") as f:
+            f.write("{}")  # not a list of prototypes
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            try:
+                code, _ = serve.save_answers({ask: {"choice": "a", "note": ""}})
+            except store.FactoryError:
+                code = None
+        self.assertNotEqual(code, 200)
+        self.assertNotIn(ask, store.read("answers.json", {}))
+
     def test_save_answers_applies_wrong_at_once_and_settle_still_succeeds(self):
         pid, stored = self._add_and_approve()
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
@@ -574,6 +613,7 @@ class AcceptanceCasesTest(unittest.TestCase):
     def test_build_protos_data_attaches_latest_spec_review(self):
         pid, stored = self._add_and_approve(manual_last=True)
         self.ok("proto", "cases", "link", pid, "acme/app#42")
+        self._give_tests()
 
         # No reviews yet -> no cases_review attached
         warns = []
@@ -651,6 +691,7 @@ class AcceptanceCasesTest(unittest.TestCase):
             "cases": [{"id": c["id"], "text": c["text"], "manual": c["manual"]} for c in v2["cases"]],
         })
         self.assertEqual(code, 200, body)
+        self._give_tests()
 
         # A spec review recorded after v2 was approved but while the PR is still linked to v1 judges v1
         def spec_review(name, evidence):

@@ -167,6 +167,7 @@ SENDER_ROUTING = {
     "retro": "note",
     "growth": "note",
     "implement": "note",  # merge, conflict and stall asks: an agent runs the next implement command
+    "cases": "note",  # wrong-case asks: serve applies the choice to the case, the builder thread acts on the note
 }
 
 

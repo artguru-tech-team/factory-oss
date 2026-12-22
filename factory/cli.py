@@ -2191,7 +2191,7 @@ def proto_cases_test(a):
 
 
 def proto_cases_wrong(a):
-    res = cases.flag_wrong(a.id, a.case, a.reason, a.proposed, agent=a.agent, thread=a.thread)
+    res = cases.flag_wrong(a.id, a.case, a.reason, a.proposed, thread=a.thread)
     return res, f"ok: {a.id} v{res['v']} {a.case} flagged ({res['ask']})"
 
 
@@ -4084,7 +4084,6 @@ def parser():
     p.add_argument("case", help="case id (e.g. c1)")
     p.add_argument("--reason", required=True, help="why the wording is wrong")
     p.add_argument("--proposed", required=True, help="proposed replacement wording (Given ... when ... then ...)")
-    p.add_argument("--agent", help="agent handle or sender")
     p.add_argument("--thread", help="T3 thread id")
     p = cmd(gc, "settle", proto_cases_settle, "apply the owner's answer to a flagged case", write=True)
     p.add_argument("id")
