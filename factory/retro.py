@@ -562,7 +562,14 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
         and r.get("type") == "issue"
         and r.get("run_id") == run_id
         and type(r.get("idx")) is int
+        and 1 <= r["idx"] <= len(candidates)
     }
+    # A candidate that already has an issue (an earlier attempt failed part way) stays accepted, even when
+    # the answer changed since: rejecting it would leave a live issue behind a rejection fingerprint.
+    kept = sorted(idx for idx in existing_issues if idx not in accept_idxs)
+    if kept:
+        accept_idxs = sorted(set(accept_idxs) | set(kept))
+        reject_idxs = [idx for idx in reject_idxs if idx not in kept]
 
     date_iso = store.iso(now)
     repo = _issue_repo() if accept_idxs else None
@@ -625,13 +632,15 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
     out_lines = [f"ok: applied {run_id} ({len(created)} accepted, {len(rejected)} rejected)"]
     for iss in created:
         out_lines.append(f"  accepted {iss['index']}: {iss['repo']}#{iss['number']} {iss['title']}")
+    for idx in kept:
+        out_lines.append(f"  kept {idx}: it already had an issue from an earlier attempt")
     for rej in rejected:
         out_lines.append(f"  rejected {rej['index']}: {rej['title']} ({rej['fingerprint']})")
     return {"run_id": run_id, "issues": created, "rejected": rejected}, "\n".join(out_lines)
 
 
 _NOTE_VERB_RE = re.compile(r"(accept|reject)\b\s*:?\s*", re.IGNORECASE)
-_NOTE_IDX_RE = re.compile(r"#?([0-9]+)")
+_NOTE_IDX_RE = re.compile(r"#?([0-9]{1,6})(?![0-9])")  # longer numbers: not understood
 _NOTE_BETWEEN_RE = re.compile(r"[\s,;\n]*\band\b[\s,;\n]*|[\s,;\n]+", re.IGNORECASE)
 
 

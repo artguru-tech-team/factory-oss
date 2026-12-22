@@ -688,6 +688,48 @@ class RetroApplyAnsweredTest(RetroBase):
         self.assertEqual([iss["number"] for iss in apply_rows[0]["issues"]], [501, 502, 504, 505, 506])
         self.assertEqual(store.inbox()["items"], [])
 
+    def test_changed_answer_after_partial_failure_keeps_opened_issue_accepted(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "b")
+
+        def fail_on_third(repo, title, body, source, labels=()):
+            if title == "Point to store lock":
+                raise store.FactoryError("gh rate limit exceeded")
+            return {"Enforce lint in CI": 801, "Keep functions short": 802}[title]
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=fail_on_third):
+            code1, _, _ = run_cli("retro", "apply-answered")
+        self.assertEqual(code1, 1)
+
+        # The owner changes the answer: candidate 2 already has issue #802.
+        self._answer(ask_id, "c")
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            code2, out2, err2 = run_cli("retro", "apply-answered")
+        self.assertEqual(code2, 0, err2)
+        m_issue.assert_not_called()
+
+        rows = store.read_lines(retro.REL)
+        apply_rec = next(r for r in rows if r.get("type") == "apply")
+        self.assertEqual(apply_rec["accept"], [1, 2])
+        self.assertEqual(apply_rec["reject"], [3, 4, 5])
+        self.assertEqual([iss["number"] for iss in apply_rec["issues"]], [801, 802])
+        rejected = {r["title"] for r in rows if r.get("type") == "rejection"}
+        self.assertNotIn("Enforce lint in CI", rejected)
+        self.assertNotIn("Keep functions short", rejected)
+
+    def test_huge_index_in_note_is_not_understood_and_does_not_crash(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a", "accept " + "9" * 5000)
+        with mock.patch.object(sweep, "create_issue") as m_issue:
+            code, out, err = run_cli("retro", "apply-answered")
+        self.assertEqual(code, 0, err)
+        self.assertIn("not understood", out)
+        m_issue.assert_not_called()
+        titles = [it["title"] for it in store.inbox()["items"]]
+        self.assertIn(f"Retro note not understood ({run_id})", titles)
+
     def test_manual_apply_resolves_open_ask_and_note_error_items(self):
         run_id, ask_id = self._seed_live_run()
         self._answer(ask_id, "a", note="only 1")
