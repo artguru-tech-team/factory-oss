@@ -4,6 +4,7 @@
 returns findings {signature, severity, title, evidence, action}. A finding is stored by signature in
 supervisor.json, acted on at most twice per signature per 24 h, escalated once after that, then left quiet
 until it clears. See README "Supervisor"."""
+import hashlib
 import json
 import os
 import re
@@ -592,10 +593,12 @@ def _tool_call_key(typ, payload):
 
 
 def _looping_tool_call(items):
-    """Return (tool_name, count) when the latest LOOP_MIN+ tool calls in the current turn are identical."""
+    """Return (tool_name, count, run_id, input_digest) when the latest LOOP_MIN+ tool calls
+    in the current turn are identical."""
     target = None
     count = 0
-    for _, _, typ, _, _, payload in _current_turn(items):
+    loop_run = None
+    for run_id, _, typ, _, _, payload in _current_turn(items):
         if typ not in t3.TOOL_ITEM_TYPES:
             continue
         key = _tool_call_key(typ, payload)
@@ -603,12 +606,16 @@ def _looping_tool_call(items):
             break
         if target is None:
             target = key
+            loop_run = run_id
             count = 1
         elif key == target:
             count += 1
         else:
             break
-    return (target[0], count) if count >= LOOP_MIN else None
+    if count < LOOP_MIN:
+        return None
+    digest = hashlib.sha256(target[1].encode("utf-8", errors="replace")).hexdigest()[:8]
+    return target[0], count, loop_run, digest
 
 
 def check_stuck_sessions(ctx):
@@ -660,18 +667,20 @@ def check_stuck_sessions(ctx):
                     out.append(finding(
                         f"agent:{tid}:stuck", "warn",
                         f"{task} silent {STUCK_MIN}+ min while running",
-                        f"silent {mins} min while running; recommendation: relaunch on another account",
-                        dict(action),
+                        f"thread {tid} silent since {store.iso(last_at)} while running; "
+                        "recommendation: relaunch on another account",
+                        {**action, "silent_min": mins},
                     ))
 
             loop = _looping_tool_call(turn_items)
             if loop is not None:
-                tool_name, repeat_count = loop
+                tool_name, repeat_count, loop_run, digest = loop
+                loop_ref = f"turn {loop_run}, input {digest}" if loop_run else f"input {digest}"
                 out.append(finding(
                     f"agent:{tid}:looping", "warn",
                     f"{task} repeating {tool_name} ({repeat_count}x)",
-                    f"tool {tool_name} called {repeat_count} times in a row with identical input; "
-                    "recommendation: relaunch on another account",
+                    f"thread {tid} called {tool_name} at least {LOOP_MIN} times in a row with identical input "
+                    f"({loop_ref}); recommendation: relaunch on another account",
                     dict(action),
                 ))
         return out

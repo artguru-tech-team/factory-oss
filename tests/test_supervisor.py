@@ -1786,6 +1786,53 @@ class PaperclipChecksTest(Base):
         # Unknown --only check fails cleanly
         self.assertEqual(cli_run("supervise", "--only", "no-such-check")[0], 1)
 
+    def test_stuck_and_looping_false_alarm_stays_quiet_across_5min_runs(self):
+        self._seed_thread("t-silent-fa", "silent worker", NOW - timedelta(minutes=12), created=NOW - timedelta(minutes=30))
+        self._seed_run("t-silent-fa", "r1", "running", NOW - timedelta(minutes=30))
+
+        self._seed_thread("t-loop-fa", "looping worker", NOW - timedelta(minutes=1), created=NOW - timedelta(minutes=15))
+        self._seed_run("t-loop-fa", "r1", "running", NOW - timedelta(minutes=15))
+        for i in range(5):
+            self._seed_turn_item("t-loop-fa", "r1", i + 1, "dynamic_tool", "completed",
+                                 {"toolName": "Read", "input": {"path": "/a"}})
+
+        rep1 = supervisor.run(live=True, now=NOW, only="stuck")
+        self.assertEqual({f["signature"] for f in rep1["findings"]}, {"agent:t-silent-fa:stuck", "agent:t-loop-fa:looping"})
+        supervisor.false_alarm("agent:t-silent-fa:stuck")
+        supervisor.false_alarm("agent:t-loop-fa:looping")
+
+        # 5 minutes later: silent thread is now 17 min silent and looping thread made a 6th identical call
+        t2 = NOW + timedelta(minutes=5)
+        self._seed_turn_item("t-loop-fa", "r1", 6, "dynamic_tool", "completed",
+                             {"toolName": "Read", "input": {"path": "/a"}})
+        rep2 = supervisor.run(live=True, now=t2, only="stuck")
+        by_sig = {f["signature"]: f for f in rep2["findings"]}
+        self.assertEqual(by_sig["agent:t-silent-fa:stuck"]["did"], "false alarm")
+        self.assertEqual(by_sig["agent:t-loop-fa:looping"]["did"], "false alarm")
+
+        st = supervisor.state()["findings"]
+        self.assertEqual(st["agent:t-silent-fa:stuck"]["status"], "false_alarm")
+        self.assertEqual(st["agent:t-silent-fa:stuck"]["action"]["silent_min"], 17)
+        self.assertEqual(st["agent:t-loop-fa:looping"]["status"], "false_alarm")
+        self.assertIn("(6x)", st["agent:t-loop-fa:looping"]["title"])
+
+        # A new silent incident (later updated_at) or new looping turn reopens the false alarm
+        with sqlite3.connect(self.db) as con:
+            con.execute("update orchestration_v2_projection_threads set updated_at=? where thread_id=?",
+                        (store.iso(t2), "t-silent-fa"))
+            con.execute("update orchestration_v2_projection_threads set updated_at=? where thread_id=?",
+                        (store.iso(t2 + timedelta(minutes=11)), "t-loop-fa"))
+        self._seed_run("t-loop-fa", "r2", "running", t2 + timedelta(minutes=10))
+        for i in range(5):
+            self._seed_turn_item("t-loop-fa", "r2", 7 + i, "dynamic_tool", "completed",
+                                 {"toolName": "Read", "input": {"path": "/a"}})
+        rep3 = supervisor.run(live=True, now=t2 + timedelta(minutes=12), only="stuck")
+        by_sig3 = {f["signature"]: f for f in rep3["findings"]}
+        self.assertEqual(by_sig3["agent:t-silent-fa:stuck"]["did"], "recorded")
+        self.assertEqual(by_sig3["agent:t-loop-fa:looping"]["did"], "recorded")
+        self.assertEqual(supervisor.state()["findings"]["agent:t-silent-fa:stuck"]["status"], "open")
+        self.assertEqual(supervisor.state()["findings"]["agent:t-loop-fa:looping"]["status"], "open")
+
     def test_escalate_strips_links_from_evidence_and_error(self):
         with mock.patch.object(supervisor.store, "add_ask_item", new=self.real_ask):
             title, ctx = supervisor._escalation(
