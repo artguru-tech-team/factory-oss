@@ -489,10 +489,11 @@ def validate_review_cases(raw_cases, require_non_empty_str):
 
 
 def check_review(repo, pr, validated_review):
-    """Enforce acceptance-case rules for lens='spec' reviews when a prototype version links this PR."""
+    """Enforce acceptance-case rules for lens='spec' reviews when a prototype version links this PR.
+    Returns the versions it checked as ["<proto>@v<n>", ...] (empty when there is nothing to check)."""
     linked = linked_versions(repo, pr)
     if not linked:
-        return
+        return []
     by_id = {}
     for proto, v in linked:
         for c in v.get("cases") or []:
@@ -501,7 +502,7 @@ def check_review(repo, pr, validated_review):
                 raise FactoryError(f"cases: duplicate case id {cid!r} across linked prototype versions")
             by_id[cid] = c
     if not by_id:
-        return  # the owner approved this prototype without cases
+        return []  # the owner approved this prototype without cases
 
     if "cases" not in validated_review:
         names = ", ".join(f"{p['id']} v{v['v']}" for p, v in linked)
@@ -529,6 +530,11 @@ def check_review(repo, pr, validated_review):
                 raise FactoryError(f"verdict: cannot be 'clean' when case {cid} failed")
             if rc["result"] == "not-tested" and not by_id[cid].get("manual"):
                 raise FactoryError(f"verdict: cannot be 'clean' when non-manual case {cid} is not-tested")
+    return [version_key(p["id"], v["v"]) for p, v in linked]
+
+
+def version_key(pid, v):
+    return f"{pid}@v{v}"
 
 
 def release_checklist_lines(repo, ship_nums):

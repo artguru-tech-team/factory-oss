@@ -254,7 +254,9 @@ def record(target, sha, lens, model, file_path):
     }
     with store.lock():
         if lens == "spec":
-            cases.check_review(repo, pr, validated)
+            checked = cases.check_review(repo, pr, validated)
+            if checked:
+                entry["cases_for"] = checked  # which prototype versions these case results judged
         store.append_line(REL, entry)
     return entry
 

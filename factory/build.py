@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -238,6 +238,7 @@ def protos_data(warnings):
         key = f"{repo}#{pr}".lower()
         if key not in latest_spec:
             latest_spec[key] = {
+                "for": r.get("cases_for") or [],
                 "at": r.get("at"),
                 "sha": str(r.get("sha") or "")[:7],
                 "verdict": rev.get("verdict"),
@@ -252,9 +253,8 @@ def protos_data(warnings):
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
             cpr = (v.get("cases_pr") or "").lower()
             rev = latest_spec.get(cpr) if cpr else None
-            # A review from before this version's cases were approved (e.g. of an older version the PR
-            # was linked to) never counts for it.
-            if rev and (rev["at"] or "") >= (v.get("cases_approved") or ""):
+            # Only a review that judged this very version (not an older one the PR was linked to) counts.
+            if rev and cases.version_key(p["id"], v.get("v")) in rev["for"]:
                 reworded = {c["id"] for c in v.get("cases") or [] if (c.get("text_at") or "") >= (rev["at"] or "~")}
                 v["cases_review"] = {**rev, "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
     return protos, None

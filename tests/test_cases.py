@@ -652,6 +652,14 @@ class AcceptanceCasesTest(unittest.TestCase):
         })
         self.assertEqual(code, 200, body)
 
+        # A spec review recorded after v2 was approved but while the PR is still linked to v1 judges v1
+        def spec_review(name, evidence):
+            f = self._write_json(name, {"verdict": "clean", "findings": [], "rules_wanted": [],
+                                        "cases": [{"id": c["id"], "result": "passed", "evidence": evidence}
+                                                  for c in v2["cases"]]})
+            self.ok("review", "record", "acme/app#10", SHA, "--lens", "spec", "--model", "opus", "--file", f)
+        spec_review("v1-review.json", "v1 wording")
+
         # Relinking the same PR moves it from v1 to v2
         res = self.ok("proto", "cases", "link", pid, "acme/app#10")
         self.assertEqual(res["v"], 2)
@@ -662,15 +670,12 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(versions[2]["cases_pr"], "acme/app#10")
         self.assertEqual([(p["id"], v["v"]) for p, v in cases.linked_versions("acme/app", 10)], [(pid, 2)])
 
-        # A spec review recorded while the PR was linked to v1 (before v2's cases were approved) is not v2's
-        store.append_line(review.REL, {
-            "at": "2000-01-01T00:00:00Z", "repo": "acme/app", "pr": 10, "sha": "4" * 40,
-            "lens": "spec", "model": "opus",
-            "review": {"verdict": "clean", "findings": [], "rules_wanted": [],
-                       "cases": [{"id": c["id"], "result": "passed", "evidence": "v1"} for c in v2["cases"]]},
-        })
-        v2_shown = {v["v"]: v for v in build.protos_data([])[0][0]["versions"]}[2]
-        self.assertNotIn("cases_review", v2_shown)
+        # The v1 review is not shown on v2; a review recorded after the relink is
+        def v2_review():
+            return {v["v"]: v for v in build.protos_data([])[0][0]["versions"]}[2].get("cases_review")
+        self.assertIsNone(v2_review())
+        spec_review("v2-review.json", "v2 wording")
+        self.assertEqual(v2_review()["cases"][v2["cases"][0]["id"]]["evidence"], "v2 wording")
 
         # A different prototype still cannot steal the PR link
         pid2, _ = self._add_and_approve(feature_name="Other")
