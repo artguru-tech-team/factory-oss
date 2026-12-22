@@ -555,7 +555,7 @@ def sentry_page_path(event):
 def _foreign_frame(filename, page_path):
     """True only for a frame we can positively place outside our code: `<anonymous>`, an
     extension or browser-injected script, or the page document itself as the file (a script
-    the browser or a third party ran inline: `app:///en/explore` on the page `/en/explore`).
+    the browser or a third party ran inline: `app:///en/products` on the page `/en/products`).
     Anything else, a blank name or an extensionless bundle included, may be ours.
     ponytail: an inline script we ship ourselves would also be judged foreign; skipped keys stay
     in the run history, and `foreign_filter false` turns the filter off."""

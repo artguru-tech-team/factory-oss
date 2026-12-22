@@ -371,7 +371,7 @@ def _trace_payload(span_id="sp-1", name="client.error", tags=None):
     }]
 
 
-def _sentry_event(*names, url="https://example.test/en/explore"):
+def _sentry_event(*names, url="https://example.test/en/products"):
     event = {"entries": [{"type": "exception", "data": {"values": [{"stacktrace": {"frames": [
         {"filename": n, "function": "x", "lineNo": 1, "inApp": True} for n in names]}}]}}]}
     if url:
@@ -380,20 +380,20 @@ def _sentry_event(*names, url="https://example.test/en/explore"):
 
 
 class SentryForeignReasonTest(unittest.TestCase):
-    def r(self, *names, url="https://example.test/en/explore"):
+    def r(self, *names, url="https://example.test/en/products"):
         return sweep.sentry_foreign_reason(_sentry_event(*names, url=url))
 
     def test_page_document_anonymous_and_injected_frames_are_foreign(self):
-        self.assertIsNotNone(self.r("app:///en/explore"))
-        self.assertIsNotNone(self.r("app:///en/explore/?x=1"))
+        self.assertIsNotNone(self.r("app:///en/products"))
+        self.assertIsNotNone(self.r("app:///en/products/?x=1"))
         self.assertIsNotNone(self.r("app:///", url="https://example.test/"))
         self.assertIsNotNone(self.r("<anonymous>", url=None))
         self.assertIsNotNone(self.r("app:///executors/a.js", "chrome-extension://x/b.js", url=None))
 
     def test_page_url_from_the_url_tag(self):
-        for tags in ([{"key": "url", "value": "https://example.test/en/explore?q=1"}],
-                     [["level", "error"], ["url", "https://example.test/en/explore"]]):
-            event = _sentry_event("app:///en/explore", url=None)
+        for tags in ([{"key": "url", "value": "https://example.test/en/products?q=1"}],
+                     [["level", "error"], ["url", "https://example.test/en/products"]]):
+            event = _sentry_event("app:///en/products", url=None)
             event["tags"] = tags
             self.assertIsNotNone(sweep.sentry_foreign_reason(event), tags)
 
@@ -415,7 +415,7 @@ class SentryForeignReasonTest(unittest.TestCase):
 
     def test_malformed_event_is_kept(self):
         for event in ([], {"entries": [{"type": "request", "data": ["x"]}]},
-                      dict(_sentry_event("app:///en/explore", url=None), tags=[["url"]]),
+                      dict(_sentry_event("app:///en/products", url=None), tags=[["url"]]),
                       _sentry_event("<anonymous>", url="http://[bad/x"),
                       {"entries": [{"type": "exception", "data": {"values": [
                           {"stacktrace": {"frames": [{"filename": 5, "inApp": True}]}}]}}]}):
@@ -423,22 +423,22 @@ class SentryForeignReasonTest(unittest.TestCase):
 
     def test_one_script_of_ours_keeps_the_issue(self):
         self.assertIsNone(self.r("<anonymous>", "app:///_next/static/chunks/1.js?v=2"))
+        self.assertIsNone(self.r("/var/task/server.py"))
+        self.assertIsNone(self.r(*(["app:///en/products"] * 9 + ["app:///_next/a.js"])))
 
     def test_oldest_event_url(self):
         with mock.patch.object(sweep, "_json", return_value=(200, {}, {"id": "e"})) as get:
             self.assertEqual(sweep._sentry_event("https://sentry.example.com", "acme", "7", "t", "oldest"), {"id": "e"})
         self.assertTrue(get.call_args.args[1].endswith("/issues/7/events/oldest/"), get.call_args.args[1])
-        self.assertIsNone(self.r("/var/task/server.py"))
-        self.assertIsNone(self.r(*(["app:///en/explore"] * 9 + ["app:///_next/a.js"])))
 
     def test_route_like_frames_other_than_the_page_are_kept(self):
         # extensionless bundles, the bare root and other routes are not the page document
-        for name in ("app:///", "app:///_next/static/chunks/main", "app:///webpack-runtime", "app:///en/campaigns"):
+        for name in ("app:///", "app:///_next/static/chunks/main", "app:///webpack-runtime", "app:///en/orders"):
             self.assertIsNone(self.r(name), name)
         # a short file name on the root page is not the page document
         self.assertIsNone(self.r("app.js", url="https://example.test/"))
         # without a page URL no route frame can be judged foreign
-        self.assertIsNone(self.r("app:///en/explore", url=None))
+        self.assertIsNone(self.r("app:///en/products", url=None))
 
     def test_anything_not_positively_foreign_is_kept(self):
         for name in ("./src/components/Card.vue", "app/models/user.rb", "/app/main.go", "com/acme/Foo.java",
@@ -603,15 +603,15 @@ class ForeignFilterRunTest(Base):
         return ci, summary, text
 
     def test_sentry_issue_with_only_page_document_frames_is_not_filed(self):
-        ci, summary, text = self._run_sentry(_sentry_event("app:///en/explore"))
+        ci, summary, text = self._run_sentry(_sentry_event("app:///en/products"))
         ci.assert_not_called()
         self.assertEqual(summary["skipped_foreign"], 1)
-        self.assertIn("skipped (foreign source: no stack frame in our scripts (app:///en/explore))", text)
+        self.assertIn("skipped (foreign source: no stack frame in our scripts (app:///en/products))", text)
         self.assertEqual(self.ev.call_args.args[-1], "oldest")
 
     def test_sentry_issue_whose_first_event_is_ours_is_filed(self):
         # a forged latest event cannot hide an issue our code started
-        ci, summary, _ = self._run_sentry(_sentry_event("app:///en/explore"),
+        ci, summary, _ = self._run_sentry(_sentry_event("app:///en/products"),
                                           oldest=_sentry_event("app:///_next/static/chunks/main.js"))
         ci.assert_called_once()
         self.assertEqual(summary["skipped_foreign"], 0)
@@ -620,14 +620,14 @@ class ForeignFilterRunTest(Base):
         def fetch(*args):
             if args[-1] == "oldest":
                 raise FactoryError("GET oldest event -> HTTP 500")
-            return _sentry_event("app:///en/explore")
+            return _sentry_event("app:///en/products")
         ci, summary, _ = self._run_sentry(error=fetch)
         ci.assert_called_once()
         self.assertEqual(summary["skipped_foreign"], 0)
 
     def test_sentry_foreign_filter_false_files_foreign_looking_issue(self):
         self.ok("sweep", "config", "set", "foreign_filter", "false")
-        ci, summary, _ = self._run_sentry(_sentry_event("app:///en/explore"))
+        ci, summary, _ = self._run_sentry(_sentry_event("app:///en/products"))
         ci.assert_called_once()
         self.assertEqual(summary["skipped_foreign"], 0)
 
