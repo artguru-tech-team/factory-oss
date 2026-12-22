@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+import shlex
 import statistics
 from urllib.parse import quote
 
@@ -15,7 +16,7 @@ LENSES = ("adversarial", "coupling", "spec", "security", "money", "privacy", "hy
 SIMPLIFY_LENS = "simplify"
 PLAN_LENSES = (SIMPLIFY_LENS,) + LENSES
 # Pure reading lenses need not run tests to record a clean verdict.
-NO_TESTS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene"})
+NO_TESTS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene", "coupling", "spec"})
 TIERS = ("low", "medium", "high", "money")
 TIER_RANK = {tier: idx for idx, tier in enumerate(TIERS)}
 DEFAULT_ROUNDS = 3
@@ -235,17 +236,40 @@ def _load_review_file(file_path):
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
 _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s+)*\S+\s+"
            r"|(?:uv|poetry|pipenv)\s+run\s+)*(?:\S*/)?")
-_DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(?:diff|show|diff-tree)\b"
+_DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(diff|show|diff-tree)\b"
                        r"|gh(?:\s+(?:-R|--repo)\s+\S+)*\s+pr\s+diff\b)")
+_NON_PATCH_FLAGS = frozenset({"--stat", "--shortstat", "--numstat", "--name-only", "--name-status"})
+_REDIR_TOK = re.compile(r"^(?:\d+)?[<>]")
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
                        r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
                        r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
 
 
+def _is_diff_segment(seg):
+    """Return True when one shell segment reads an actual diff rather than stats, file names, or one blob."""
+    m = _DIFF_CMD.match(seg)
+    if not m:
+        return False
+    subcmd = m.group(1)
+    rest = seg[m.end():]
+    try:
+        tokens = shlex.split(rest)
+    except ValueError:
+        tokens = rest.split()
+    pre_dash = tokens[:tokens.index("--")] if "--" in tokens else tokens
+    if any(t in _NON_PATCH_FLAGS or t.startswith("--stat=") for t in pre_dash):
+        return False
+    if subcmd == "show":
+        for t in pre_dash:
+            if not t.startswith("-") and not _REDIR_TOK.match(t) and ":" in t:
+                return False
+    return True
+
+
 def _analyze_bash_command(cmd):
     """Return (reads_diff, runs_tests) for one Bash tool command string."""
     segs = _SEGMENT_SPLIT.split(cmd)
-    return any(_DIFF_CMD.match(x) for x in segs), any(_TEST_CMD.match(x) for x in segs)
+    return any(_is_diff_segment(x) for x in segs), any(_TEST_CMD.match(x) for x in segs)
 
 
 def _parse_event_timestamp(raw_ts):
@@ -261,7 +285,7 @@ def _parse_event_timestamp(raw_ts):
 
 
 def _read_transcript_evidence(transcript_path):
-    """Extract evidence summary from a Claude Code subagent JSONL transcript."""
+    """Extract evidence summary from a Claude Code subagent JSONL transcript, or None if unrecognised."""
     transcript_path = _require_non_empty_str(transcript_path, "transcript")
     try:
         f = open(transcript_path, encoding="utf-8")
@@ -270,6 +294,7 @@ def _read_transcript_evidence(transcript_path):
 
     diff_read = False
     commands = 0
+    tool_uses = 0
     tests_run = False
     first_ts = None
     last_ts = None
@@ -304,6 +329,7 @@ def _read_transcript_evidence(transcript_path):
                 for block in content:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
                         continue
+                    tool_uses += 1
                     name = block.get("name")
                     inp = block.get("input") if isinstance(block.get("input"), dict) else {}
                     if name == "Bash":
@@ -320,6 +346,8 @@ def _read_transcript_evidence(transcript_path):
     except UnicodeDecodeError as e:
         raise FactoryError(f"transcript: invalid UTF-8 in {transcript_path!r}: {e}")
 
+    if tool_uses == 0:
+        return None
     duration_s = round(max(0.0, (last_ts - first_ts).total_seconds()), 3) if first_ts and last_ts else None
     return {
         "diff_read": diff_read,

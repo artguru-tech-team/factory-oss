@@ -334,8 +334,8 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn("[flags: no_tests]", out)
 
-        # Exempt pure-reading lenses (security, privacy, hygiene) -> no "no_tests" flag
-        for lens in ("security", "privacy", "hygiene"):
+        # Exempt pure-reading lenses (security, privacy, hygiene, coupling, spec) -> no "no_tests" flag
+        for lens in ("security", "privacy", "hygiene", "coupling", "spec"):
             with self.subTest(lens=lens):
                 code, out, err = cli_run(
                     "--json", "review", "record", "acme/app#2", VALID_SHA,
@@ -355,7 +355,7 @@ class ReviewEvidenceTest(unittest.TestCase):
         ], "no_diff_no_cmd.jsonl")
         code, out, err = cli_run(
             "review", "record", "acme/app#3", VALID_SHA,
-            "--lens", "spec", "--model", "opus", "--file", rev, "--transcript", tr_empty,
+            "--lens", "adversarial", "--model", "opus", "--file", rev, "--transcript", tr_empty,
         )
         self.assertEqual(code, 0, err)
         self.assertIn("[flags: no_diff_read, no_tests]", out)
@@ -426,12 +426,42 @@ class ReviewEvidenceTest(unittest.TestCase):
                 self.assertEqual(ev["duration_s"], 0.0)
 
         empty_tr = self._write_transcript(["", "   "], "empty.jsonl")
-        self.assertEqual(review._read_transcript_evidence(empty_tr), {
-            "diff_read": False,
-            "commands": 0,
-            "tests_run": False,
-            "duration_s": None,
-        })
+        self.assertIsNone(review._read_transcript_evidence(empty_tr))
+
+    def test_unrecognised_or_empty_transcript_records_no_evidence(self):
+        rev_clean = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        empty_tr = self._write_transcript(["", "   "], "empty_clean.jsonl")
+        codex_tr = self._write_transcript([
+            {"timestamp": "2026-12-01T10:00:00.000Z", "type": "response_item", "payload": {"type": "message"}},
+            {"timestamp": "2026-12-01T10:00:05.000Z", "type": "response_item", "payload": {"type": "function_call", "name": "shell"}},
+        ], "codex_rollout.jsonl")
+
+        for idx, (label, tr) in enumerate([("empty", empty_tr), ("codex", codex_tr)]):
+            with self.subTest(label=label):
+                code, out, err = cli_run(
+                    "--json", "review", "record", f"acme/app#{20 + idx}", VALID_SHA,
+                    "--lens", "adversarial", "--model", "opus", "--file", rev_clean, "--transcript", tr,
+                )
+                self.assertEqual(code, 0, err)
+                rec = json.loads(out)
+                self.assertIsNone(rec["evidence"])
+                self.assertEqual(rec["flags"], ["no_evidence"])
+
+    def test_analyze_bash_command_diff_read_rules(self):
+        for cmd, exp_diff in [
+            ("git show origin/main:GLOSSARY.md", False),
+            ("git diff --stat origin/main...HEAD", False),
+            ("git diff --name-only", False),
+            ("git diff --name-status origin/main..HEAD", False),
+            ("git show HEAD --stat", False),
+            ("git diff origin/main...HEAD", True),
+            ("git diff a1b2c3d..e4f5a6b -- factory/review.py", True),
+            ("git show a1b2c3d", True),
+            ("gh pr diff", True),
+        ]:
+            with self.subTest(cmd=cmd):
+                reads_diff, _ = review._analyze_bash_command(cmd)
+                self.assertEqual(reads_diff, exp_diff)
 
     def test_unreadable_transcript_fails_one_line_and_writes_nothing(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
