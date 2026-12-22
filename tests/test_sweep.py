@@ -423,6 +423,11 @@ class SentryForeignReasonTest(unittest.TestCase):
 
     def test_one_script_of_ours_keeps_the_issue(self):
         self.assertIsNone(self.r("<anonymous>", "app:///_next/static/chunks/1.js?v=2"))
+
+    def test_oldest_event_url(self):
+        with mock.patch.object(sweep, "_json", return_value=(200, {}, {"id": "e"})) as get:
+            self.assertEqual(sweep._sentry_event("https://sentry.example.com", "acme", "7", "t", "oldest"), {"id": "e"})
+        self.assertTrue(get.call_args.args[1].endswith("/issues/7/events/oldest/"), get.call_args.args[1])
         self.assertIsNone(self.r("/var/task/server.py"))
         self.assertIsNone(self.r(*(["app:///en/explore"] * 9 + ["app:///_next/a.js"])))
 
