@@ -657,10 +657,13 @@ class RecordTest(unittest.TestCase):
         return patch
 
     def deliver(self, pos, patch):
+        """Deliver as the ticket's current builder: a fresh builder adds the attempt token from its brief."""
         res = os.path.join(self.tmp.name, "RESULT.md")
         with open(res, "w", encoding="utf-8") as f:
             f.write("proof")
-        code, out, err = cli_run("implement", "result", "i1", str(pos), "--patch", patch, "--result", res)
+        token = self.show("i1")["tickets"][pos - 1].get("fresh_attempt")
+        extra = ["--attempt", token] if token else []
+        code, out, err = cli_run("implement", "result", "i1", str(pos), "--patch", patch, "--result", res, *extra)
         self.assertEqual((code, out, err), (0, f"ok: i1 t{pos} built\n", ""))
 
     def merge(self, pos):
@@ -806,7 +809,28 @@ class RecordTest(unittest.TestCase):
         item = next(x for x in store.inbox()["items"] if x["id"] == t2["ask_id"])
         self.assertEqual(item["title"], "Resolve the merge conflict of i1 t2: Ticket 2")
         self.assertIn("and a fresh builder tried too.", item["context"])
+        self.assertIn(f"factory implement result i1 2 --attempt {t2['fresh_attempt']}", item["context"])
         self.assert_no_clone_left()
+
+    def test_old_builder_result_is_refused_once_a_fresh_builder_owns_the_ticket(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        self.assertEqual(self.merge(2), "t2 conflict on app.txt: launched fresh builder")
+        token = self.show("i1")["tickets"][1]["fresh_attempt"]
+        self.assertIn(f"--attempt {token}", self.runs.launched[-1]["brief"])
+
+        res = os.path.join(self.tmp.name, "RESULT.md")
+        with open(res, "w", encoding="utf-8") as f:
+            f.write("late proof")
+        late = self.patch_for({"app.txt": "one\nlate old builder\nthree\n"}, at=self.base)
+        for extra in ([], ["--attempt", "wrong"]):
+            code, out, err = cli_run("implement", "result", "i1", "2", "--patch", late, "--result", res, *extra)
+            self.assertEqual(code, 1)
+            self.assertIn("fresh builder", err)
+        self.assertEqual(self.show("i1")["tickets"][1]["status"], "building")
+
+        self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then fresh t2\nthree\n"}))
+        self.assertEqual(self.show("i1")["tickets"][1]["status"], "built")
 
     def test_merge_fresh_builder_patch_succeeds(self):
         self.conflicted()

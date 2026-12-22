@@ -2,6 +2,7 @@
 implementation record per spec in implement/<id>.json."""
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -504,8 +505,10 @@ def advance(iid=None, every=False):
     return out, "\n".join(lines) or "no implementation to advance"
 
 
-def result(iid, pos, patch, result_md):
-    """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts."""
+def result(iid, pos, patch, result_md, attempt=None):
+    """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts.
+    Once a fresh builder owns the ticket, only a result with its attempt token is taken: the old builder has
+    no way to be stopped, and a late patch from it must not count as the fresh one."""
     for path, what in ((patch, "patch"), (result_md, "result")):
         if not os.path.isfile(path):
             raise FactoryError(f"{what} file not found: {path}")
@@ -518,6 +521,10 @@ def result(iid, pos, patch, result_md):
             raise FactoryError(f"implementation {iid} has no ticket t{pos}")
         if t["status"] not in ("building", "conflict", "invalid"):  # sent back: the builder returns a new patch
             raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building, conflict or invalid")
+        token = t.get("fresh_attempt")
+        if token and attempt != token:
+            raise FactoryError(f"{iid} t{pos} belongs to a fresh builder now: its result needs `--attempt` with the "
+                               "token from that builder's brief")
         # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
         # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
         work = store.path("work", f"{iid}-t{pos}", "result")
@@ -554,7 +561,7 @@ GIT_CFG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c",
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
            "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull, "GIT_ATTR_NOSYSTEM": "1"}
 FACTORY_AUTHOR = "factory <factory@localhost>"
-MAX_SEND_BACKS = 1  # per kind: 1 send-back to the builder, then 1 fresh builder before asking the owner
+MAX_SEND_BACKS = 1  # per kind: 1 send-back to the builder; then 1 fresh builder per ticket before asking the owner
 SEND_BACK_MSG = {
     "conflict": "Implementation {id} t{pos}: your patch no longer applies to the integration branch `{base}` of "
                 "{repo}. Conflicting files: {files}.\nThe branch is now at {tip}. Fetch it (`git fetch origin {base}`), "
@@ -669,7 +676,10 @@ def _launch_fresh_builder(rec, t):
     try:
         if _free_slots(rec) <= 0:
             raise FactoryError("no free builder slot")
-        brief = _ticket_brief(rec, t) + _handoff_block(rec, t, kind)
+        token = secrets.token_hex(4)
+        brief = (_ticket_brief(rec, t) + _handoff_block(rec, t, kind)
+                 + f"\nAdd `--attempt {token}` to every `factory implement result` command you run for this ticket: "
+                 "a result without it is refused.")
         run_id = _gated_launch(rec, f"t{pos}:{kind}:{len(hist)}:fresh",
                                f"Launch a fresh builder for {iid} t{pos}",
                                f"{rec['repo']}#{t['issue']} {what}", brief,
@@ -679,6 +689,7 @@ def _launch_fresh_builder(rec, t):
                               f"t{pos} {kind} fresh builder not launched: {e}")
     t["run_id"] = run_id
     t["fresh_run_id"] = run_id
+    t["fresh_attempt"] = token
     t["status"] = "building"
     rec["stage"] = "building"
     t.pop("unsent", None)
@@ -718,7 +729,8 @@ def _hold(rec, t, kind, tip, **entry):
         rec["project"], "action", f"{title} of {iid} t{pos}: {t['title']}", label,
         f"Ticket t{pos} (#{t['issue']} on {rec['repo']}) {why} the integration branch {_branch(iid)} at "
         f"{tip[:12]}: {what}. Its builder already sent a new patch once{fresh_note}.\n"
-        f"Fix the patch by hand and return it with `factory implement result {iid} {pos}`, or drop the ticket.",
+        f"Fix the patch by hand and return it with `factory implement result {iid} {pos}"
+        + (f" --attempt {t['fresh_attempt']}" if t.get("fresh_attempt") else "") + "`, or drop the ticket.",
         [["rebase", "Fix by hand"], ["drop", "Drop the ticket"]],
         "rebase", f"The builder's new patch hit the same problem: {what}", sender="implement", thread=None,
     )
