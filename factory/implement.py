@@ -664,16 +664,17 @@ def _launch_fresh_builder(rec, t):
     hist = t[HISTORY[kind]]
     last = hist[-1]
     what = _what(kind, last)
-    if _free_slots(rec) <= 0:
-        return _record_unsent(rec, t, f"t{pos} {kind} fresh builder not launched:",
-                              f"t{pos} {kind} fresh builder not launched: no free builder slot")
-    brief = _ticket_brief(rec, t) + _handoff_block(rec, t, kind)
+    # The ticket is already saved as held: every failure here (bad config, no slot, gate, launcher) must leave the
+    # unsent retry marker, or no later advance would ever pick it up again.
     try:
+        if _free_slots(rec) <= 0:
+            raise FactoryError("no free builder slot")
+        brief = _ticket_brief(rec, t) + _handoff_block(rec, t, kind)
         run_id = _gated_launch(rec, f"t{pos}:{kind}:{len(hist)}:fresh",
                                f"Launch a fresh builder for {iid} t{pos}",
                                f"{rec['repo']}#{t['issue']} {what}", brief,
                                f"implement {iid} t{pos}: fresh", f"{iid}-t{pos}-fresh")
-    except FactoryError as e:
+    except Exception as e:
         return _record_unsent(rec, t, f"t{pos} {kind} fresh builder not launched:",
                               f"t{pos} {kind} fresh builder not launched: {e}")
     t["run_id"] = run_id

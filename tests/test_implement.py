@@ -873,12 +873,23 @@ class RecordTest(unittest.TestCase):
         self.assertEqual((sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), self.statuses()[1]),
                          (1, "building"))
 
-    def test_merge_fresh_builder_does_not_swallow_programming_errors(self):
+    def test_merge_fresh_builder_any_launch_error_keeps_the_retry_marker(self):
         self.conflicted()
         self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
-        with mock.patch.object(implement.feature, "_launch", side_effect=TypeError("bad kwarg")):
-            with self.assertRaisesRegex(TypeError, "bad kwarg"):
-                implement.merge("i1", 2)
+        with mock.patch.object(implement.feature, "_launch", side_effect=OSError("disk full")):
+            out = self.merge(2)
+        self.assertEqual(out, "t2 conflict fresh builder not launched: disk full")
+        self.assertEqual(self.show("i1")["tickets"][1].get("unsent"), True)
+
+    def test_merge_fresh_builder_bad_config_recovers_after_fix(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        config.set_value("implement.max_builders", "0")
+        self.assertIn("fresh builder not launched", self.merge(2))
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], t2.get("unsent")), ("conflict", True))
+        config.set_value("implement.max_builders", "3")
+        self.assertIn("t2 conflict on app.txt: launched fresh builder", cli_run("implement", "advance", "i1")[1])
 
     def test_merge_fresh_builder_waits_for_free_builder_slot(self):
         self.conflicted()
