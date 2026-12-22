@@ -357,10 +357,13 @@ def _ready_candidates(rules, issues, open_by_closed, repo_errors):
     return candidates
 
 
-def _scan_ready_issues(rules, now=None):
+def _scan_ready_issues(rules, now=None, pr_errors=None):
     products = _lane_products(rules)
-    issues, repo_errors, _ = board.search_issues(products)
-    open_by_closed, _ = board._collect_pr_index(products, now, repo_errors)
+    issues, issue_errors, _ = board.search_issues(products)
+    if pr_errors is None:
+        pr_errors = {}
+    open_by_closed, _ = board._collect_pr_index(products, now, pr_errors)
+    repo_errors = {**issue_errors, **pr_errors}
     return _ready_candidates(rules, issues, open_by_closed, repo_errors), open_by_closed
 
 
@@ -373,7 +376,16 @@ def _has_pushed_tasks(state):
     return any(t.get("state") == "pushed" for t in state.get("tasks", {}).values())
 
 
-def _count_open_from_state(state, rules, open_by_closed):
+def _lane_repo_errors(rules, repo_errors):
+    if not repo_errors:
+        return {}
+    return {r: err for r, err in repo_errors.items() if lane_repo(r, rules)}
+
+
+def _count_open_from_state(state, rules, open_by_closed, repo_errors=None):
+    errs = _lane_repo_errors(rules, repo_errors)
+    if errs:
+        raise FactoryError("; ".join(f"{r}: {errs[r]}" for r in sorted(errs)))
     open_urls = {p["url"] for prs in (open_by_closed or {}).values() for p in prs if p.get("url")}
     open_refs = {(p["repo"].lower(), p["number"]) for prs in (open_by_closed or {}).values()
                  for p in prs if p.get("repo") and p.get("number") is not None}
@@ -392,11 +404,11 @@ def _count_open_from_state(state, rules, open_by_closed):
     return len(seen)
 
 
-def count_open_fix_prs(rules, state=None, open_by_closed=None, pr_author=None):
+def count_open_fix_prs(rules, state=None, open_by_closed=None, pr_author=None, repo_errors=None):
     """Count open fix-lane PRs across all lane repos.
     Uses one GitHub search query when fixlane.pr_author (or pr_author) is set;
     otherwise falls back to matching pushed tasks in state against open_by_closed.
-    Returns (count, from_github)."""
+    Returns (count, from_github); raises FactoryError if the count cannot be read."""
     raw_author = config.get("fixlane.pr_author") if pr_author is None else pr_author
     author = str(raw_author or "").strip()
     if author:
@@ -405,7 +417,17 @@ def count_open_fix_prs(rules, state=None, open_by_closed=None, pr_author=None):
             return 0, True
         q = f"is:pr is:open author:{author} " + " ".join(f"repo:{r}" for r in repos)
         return len(board._search(q)), True
-    return _count_open_from_state(state or load_state(), rules, open_by_closed), False
+    return _count_open_from_state(state or load_state(), rules, open_by_closed, repo_errors=repo_errors), False
+
+
+def _parse_non_neg_int(key, default):
+    raw = config.get(key, default)
+    if isinstance(raw, bool):
+        raise ValueError(f"{key} must be an integer >= 0, got {raw!r}")
+    val = int(raw)
+    if val < 0:
+        raise ValueError(f"{key} must be >= 0, got {val}")
+    return val
 
 
 def run(dry=False, now=None):
@@ -434,23 +456,41 @@ def _run_locked(dry=False, now=None):
     rules = load_rules()
     state = load_state()
     started_today = count_started_today(state, now)
-    # Strict here: a typo in either cap must stop the lane, not quietly build the default number.
-    available_today = max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)) - started_today)
-    open_limit = max(0, int(config.get("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)))
+    # Strict here: a typo or negative cap must stop the lane, not quietly build the default number or lift the limit.
+    available_today = max(0, _parse_non_neg_int("fixlane.max_per_day", DEFAULT_MAX_PER_DAY) - started_today)
+    open_limit = _parse_non_neg_int("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)
 
+    candidates, scan_failed = None, False
+    pr_errors = {}
+    open_count, open_error = None, None
     author = str(config.get("fixlane.pr_author") or "").strip()
-    if author:
-        open_count, _ = count_open_fix_prs(rules, pr_author=author)
-    else:
-        candidates, open_by_closed = _scan_ready_issues(rules, now=now)
-        open_count, _ = count_open_fix_prs(rules, state=state, open_by_closed=open_by_closed, pr_author="")
+    try:
+        if author:
+            open_count, _ = count_open_fix_prs(rules, pr_author=author)
+        else:
+            candidates, open_by_closed = _scan_ready_issues(rules, now=now, pr_errors=pr_errors)
+            open_count, _ = count_open_fix_prs(
+                rules, state=state, open_by_closed=open_by_closed, pr_author="", repo_errors=pr_errors,
+            )
+    except Exception as e:
+        open_error = board._err(e)
+        scan_failed = not author and candidates is None
 
-    if open_limit > 0 and open_count >= open_limit:
-        reason = f"{open_count} open fix PRs, limit {open_limit}: no new task"
-        return {"dry": dry, "picked": [], "open_prs": open_count, "max_open_prs": open_limit, "reason": reason}, reason
+    if open_limit > 0:
+        if open_count is None:
+            reason = f"open fix PR count unavailable: {open_error}: no new task"
+            return {"dry": dry, "picked": [], "open_prs": None, "max_open_prs": open_limit,
+                    "open_prs_error": open_error, "reason": reason}, reason
+        if open_count >= open_limit:
+            reason = f"{open_count} open fix PRs, limit {open_limit}: no new task"
+            return {"dry": dry, "picked": [], "open_prs": open_count, "max_open_prs": open_limit, "reason": reason}, reason
 
     if author:
         candidates, _ = _scan_ready_issues(rules, now=now)
+    elif scan_failed:
+        reason = f"open fix PR count unavailable: {open_error}: no new task"
+        return {"dry": dry, "picked": [], "open_prs": None, "max_open_prs": open_limit,
+                "open_prs_error": open_error, "reason": reason}, reason
 
     available = min(available_today, open_limit - open_count) if open_limit > 0 else available_today
 
@@ -1086,20 +1126,21 @@ def retry(target):
     return latest, f"ok: retired task {latest['id']} for {target}"
 
 
+def _read_cap(key, default):
+    try:
+        return _parse_non_neg_int(key, default)
+    except (TypeError, ValueError, FactoryError):
+        return default
+
+
 def max_per_day():
     """The lane's daily build cap. A bad config value falls back to the default: the dashboard reads it too."""
-    try:
-        return max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)))
-    except (TypeError, ValueError, FactoryError):
-        return DEFAULT_MAX_PER_DAY
+    return _read_cap("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)
 
 
 def max_open_prs():
     """The lane's open PR cap (0 means no limit). A bad config value falls back to the default."""
-    try:
-        return max(0, int(config.get("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)))
-    except (TypeError, ValueError, FactoryError):
-        return DEFAULT_MAX_OPEN_PRS
+    return _read_cap("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)
 
 
 TRIAGE_MAX_LISTED = 20
@@ -1215,16 +1256,11 @@ def status(now=None):
                 open_by_closed, _ = board._collect_pr_index(
                     products, now or datetime.now(timezone.utc), repo_errors,
                 )
-                repos = [r for r in board._repo_product(products) if lane_repo(r, rules)]
-                if repos and all(r in repo_errors for r in repos):
-                    open_count = None
-                    open_error = "; ".join(f"{r}: {repo_errors[r]}" for r in sorted(repo_errors))
-                else:
-                    open_count, from_github = count_open_fix_prs(
-                        rules, state=state, open_by_closed=open_by_closed, pr_author="",
-                    )
+                open_count, from_github = count_open_fix_prs(
+                    rules, state=state, open_by_closed=open_by_closed, pr_author="", repo_errors=repo_errors,
+                )
         except Exception as e:
-            open_count, open_error = None, str(e)
+            open_count, open_error = None, board._err(e)
 
     src_note = "" if from_github else " (from task state)"
     limit_note = f"limit {limit}" + (" (no limit)" if limit == 0 else "")

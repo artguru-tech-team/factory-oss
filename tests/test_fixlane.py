@@ -1678,6 +1678,94 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertIn("gh unreachable", text_err)
         self.assertEqual(len(obj_err["tasks"]), 3)
 
+    def test_negative_max_open_prs_stops_run_and_falls_back_in_helper(self):
+        config.set_value("fixlane.max_open_prs", "-1")
+        self.assertEqual(fixlane.max_open_prs(), fixlane.DEFAULT_MAX_OPEN_PRS)
+        with mock.patch.object(fixlane, "_scan_ready_issues", return_value=([], {})), self.assertRaises(ValueError):
+            fixlane.run(now=NOW)
+        self.assertEqual(os.listdir(self.tasks_dir), [])
+
+    def test_author_search_failure_starts_nothing_and_runs_blocked_prs(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        blocked_pr = _pr(12, head="agent/r-12", repo="acme/r")
+        real_run = sources.run
+
+        def fake_run(*cmd):
+            if cmd[:3] == ("gh", "pr", "list"):
+                repo = cmd[cmd.index("--repo") + 1]
+                return json.dumps([blocked_pr] if repo == "acme/r" else [])
+            return real_run(*cmd)
+
+        with mock.patch.object(board, "_search", side_effect=FactoryError("HTTP 403 search rate limit")), \
+             mock.patch.object(board, "search_issues") as issues_mock, \
+             mock.patch.object(sources, "run", side_effect=fake_run):
+            res_dry, text_dry = fixlane.run(dry=True, now=NOW)
+            res_live, text_live = fixlane.run(dry=False, now=NOW)
+
+        issues_mock.assert_not_called()
+        for res, text in ((res_dry, text_dry), (res_live, text_live)):
+            self.assertEqual(res["picked"], [])
+            self.assertIsNone(res["open_prs"])
+            self.assertEqual(res["max_open_prs"], 10)
+            self.assertEqual(res["open_prs_error"], "HTTP 403 search rate limit")
+            self.assertIn("open fix PR count unavailable: HTTP 403 search rate limit: no new task", text)
+        self.assertEqual(res_dry["blocked"], [{"pr": "acme/r#12", "action": "would tell"}])
+        self.assertEqual(res_live["blocked"], [{"pr": "acme/r#12", "action": "told"}])
+        self.assertIn("blocked PR acme/r#12: asked the review agent", text_live)
+        self.assertEqual(os.listdir(self.tasks_dir), [])
+
+    def test_fallback_lane_repo_error_fails_closed_in_run_and_unknown_in_status(self):
+        self._seed_pushed(10, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=10)
+        issues = [self._ready_issue(502, repo="acme/r2", created="2026-11-01T09:00:00Z")]
+        blocked_pr = _pr(12, head="agent/r2-12", repo="acme/r2")
+        real_run = sources.run
+
+        def fake_prs(repo, now=None):
+            if repo == "acme/r":
+                raise FactoryError("gh graphql: 502 bad gateway")
+            return {"open": {}, "merged": {}}
+
+        def fake_run(*cmd):
+            if cmd[:3] == ("gh", "pr", "list"):
+                repo = cmd[cmd.index("--repo") + 1]
+                return json.dumps([blocked_pr] if repo == "acme/r2" else [])
+            return real_run(*cmd)
+
+        with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2", "acme/l1"})), \
+             mock.patch.object(board, "prs_for_repo", side_effect=fake_prs), \
+             mock.patch.object(sources, "run", side_effect=fake_run):
+            res, text = fixlane.run(dry=False, now=NOW)
+            st_obj, st_text = fixlane.status(now=NOW)
+
+        self.assertEqual(res["picked"], [])
+        self.assertIsNone(res["open_prs"])
+        self.assertIn("open fix PR count unavailable: acme/r: gh graphql: 502 bad gateway: no new task", text)
+        self.assertEqual(res["blocked"], [{"pr": "acme/r2#12", "action": "told"}])
+        self.assertIn("blocked PR acme/r2#12: asked the review agent", text)
+        self.assertEqual(os.listdir(self.tasks_dir), [])
+
+        self.assertIsNone(st_obj["open_prs"])
+        self.assertEqual(st_obj["open_prs_source"], "task_state")
+        self.assertIn("acme/r: gh graphql: 502 bad gateway", st_obj["open_prs_error"])
+        self.assertIn("open fix PRs: unknown (acme/r: gh graphql: 502 bad gateway) (from task state), limit 10", st_text)
+
+    def test_fallback_non_lane_repo_error_does_not_block_count_or_pick(self):
+        open_by_closed = self._seed_pushed(2, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=2)
+        issues = [self._ready_issue(502, repo="acme/r2", created="2026-11-01T09:00:00Z")]
+
+        def fake_collect(products, now, repo_errors):
+            repo_errors["acme/l1"] = "502 non-lane"
+            return open_by_closed, {}
+
+        with mock.patch.object(board, "search_issues", return_value=(issues, {}, {"acme/r", "acme/r2"})), \
+             mock.patch.object(board, "_collect_pr_index", side_effect=fake_collect):
+            res_dry, _ = fixlane.run(dry=True, now=NOW)
+            st_obj, _ = fixlane.status(now=NOW)
+
+        self.assertEqual(res_dry["picked"], [502])
+        self.assertEqual(res_dry["open_prs"], 2)
+        self.assertEqual(st_obj["open_prs"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
