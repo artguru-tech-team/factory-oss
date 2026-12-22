@@ -540,18 +540,24 @@ def check_done_claims(ctx):
     return out
 
 
+def _current_turn(items):
+    """Items of the newest run, newest first, stopping at the user message that opened it."""
+    cur_run = None
+    for it in items:
+        if it[0]:
+            if cur_run is None:
+                cur_run = it[0]
+            elif it[0] != cur_run:
+                return
+        if it[2] == "user_message":
+            return
+        yield it
+
+
 def _running_tool_call_started(items):
     """Start UTC datetime of an unfinished tool call in the latest turn, else None. Not only the newest item:
     while a command runs, some providers keep a newer assistant message open above it."""
-    cur_run = None
-    for run_id, _, typ, status, upd_dt, payload in items:
-        if run_id:
-            if cur_run is None:
-                cur_run = run_id
-            elif run_id != cur_run:
-                break
-        if typ == "user_message":
-            break
+    for _, _, typ, status, upd_dt, payload in _current_turn(items):
         if typ not in t3.TOOL_ITEM_TYPES or status not in ("running", "pending"):
             continue
         if payload.get("completedAt") or payload.get("output") is not None or payload.get("result") is not None:
@@ -587,17 +593,9 @@ def _tool_call_key(typ, payload):
 
 def _looping_tool_call(items):
     """Return (tool_name, count) when the latest LOOP_MIN+ tool calls in the current turn are identical."""
-    cur_run = None
     target = None
     count = 0
-    for run_id, _, typ, _, _, payload in items:
-        if run_id:
-            if cur_run is None:
-                cur_run = run_id
-            elif run_id != cur_run:
-                break
-        if typ == "user_message":
-            break
+    for _, _, typ, _, _, payload in _current_turn(items):
         if typ not in t3.TOOL_ITEM_TYPES:
             continue
         key = _tool_call_key(typ, payload)
