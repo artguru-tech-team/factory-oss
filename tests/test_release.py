@@ -3400,7 +3400,7 @@ class ReleasePlanTest(unittest.TestCase):
 
         verdict = {"verdict": "ship-all", "ship": [101], "held": [], "at": "2026-11-02T07:00:00Z"}
         msg = release.plan_message("app", verdict, [pr101])
-        self.assertIn("Manual checks: could not read prototypes:", msg)
+        self.assertIn("Manual checks:\n  - could not read prototypes:", msg)
         self.assertEqual(msg.count("Manual checks:"), 1)
 
         enqueued_msgs = []
@@ -3410,7 +3410,7 @@ class ReleasePlanTest(unittest.TestCase):
             verdicts = release.plan(now=self.mon)
 
         self.assertEqual(len(enqueued_msgs), 1)
-        self.assertIn("Manual checks: could not read prototypes:", enqueued_msgs[0])
+        self.assertIn("Manual checks:\n  - could not read prototypes:", enqueued_msgs[0])
         self.assertTrue(verdicts["app"]["relayed"])
 
         # If plan_message raises unexpectedly on a new day, relayed is rolled back to False

@@ -550,5 +550,5 @@ def release_checklist_lines(repo, ship_nums):
                     else:
                         lines.append(f"  - [ ] {proto['id']} {c['id']} (#{num}): {c['text']}")
     except FactoryError as e:
-        return [f"Manual checks: could not read prototypes: {e}"]
+        return [f"  - could not read prototypes: {e}"]
     return lines

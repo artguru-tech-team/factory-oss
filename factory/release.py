@@ -1351,11 +1351,8 @@ def plan_message(product: str, verdict: dict, prs: list[dict], queue_today: dict
         repo = repos[0] if repos else None
     checklist = cases.release_checklist_lines(repo, ship_nums)
     if checklist:
-        if len(checklist) == 1 and checklist[0].startswith("Manual checks:"):
-            lines.extend(checklist)
-        else:
-            lines.append("Manual checks:")
-            lines.extend(checklist)
+        lines.append("Manual checks:")
+        lines.extend(checklist)
 
     lines.append(f"Follow the release-manager skill for {product}.")
 
