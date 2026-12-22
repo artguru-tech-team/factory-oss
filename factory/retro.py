@@ -371,7 +371,7 @@ def _call_and_validate(llm_cfg: dict, prompt: str, api_key: str, num_rows: int) 
         except (digest.ModelError, ValidationError) as e:
             last_err = e
             if attempt == 0:
-                if isinstance(e, digest.ModelError) and ("max_tokens" in str(e) or "cut off" in str(e)):
+                if isinstance(e, digest.ModelError) and "max_tokens" in str(e):
                     max_tokens = min(max_tokens * 2, MAX_TOKENS_CAP)
                 else:
                     cur_prompt = (
@@ -732,6 +732,7 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
             ):
                 continue
             project = open_items[ask_id].get("project") or _inbox_project()
+            err_id = None
             if not dry:
                 safe_note = store.strip_links(note)
                 safe_why = store.strip_links(why)
@@ -764,8 +765,6 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
                         "date": store.iso(now),
                     })
                 err_id = err_item["id"]
-            else:
-                err_id = None
             done.append({"run_id": run_id, "ask_id": ask_id, "choice": choice, "error": why, "item": err_id})
             lines.append(f"{run_id} ({ask_id}): {why}" + (f" (filed {err_id})" if err_id else ""))
             continue
