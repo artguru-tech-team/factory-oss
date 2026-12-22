@@ -341,7 +341,7 @@ def _read_transcript_evidence(transcript_path):
                             tests_run = tests_run or tr
                     elif name == "Read":
                         fp = inp.get("file_path") or inp.get("path")
-                        if isinstance(fp, str) and "diff" in os.path.basename(fp).lower():
+                        if isinstance(fp, str) and fp.lower().endswith((".diff", ".patch")):
                             diff_read = True
     except UnicodeDecodeError as e:
         raise FactoryError(f"transcript: invalid UTF-8 in {transcript_path!r}: {e}")

@@ -315,6 +315,20 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("flags", list_out)
 
+    def test_read_counts_as_diff_only_for_a_diff_or_patch_file(self):
+        for path, exp in [
+            ("/tmp/pr-42.diff", True),
+            ("/tmp/pr-42.PATCH", True),
+            ("/repo/src/diff_utils.py", False),
+            ("/repo/docs/differences.md", False),
+            ("/repo/difflib_wrapper.py", False),
+        ]:
+            with self.subTest(path=path):
+                tr = self._write_transcript([
+                    _assistant_event("2026-12-01T10:00:00.000Z", [{"name": "Read", "input": {"file_path": path}}]),
+                ], "read_only.jsonl")
+                self.assertEqual(review._read_transcript_evidence(tr)["diff_read"], exp)
+
     def test_clean_without_tests_is_flagged_unless_exempt_lens(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
         tr_diff_read = self._write_transcript([
