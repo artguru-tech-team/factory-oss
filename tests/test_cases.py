@@ -206,7 +206,8 @@ class AcceptanceCasesTest(unittest.TestCase):
         # Missing cases key when version has cases -> 400 and nothing changes
         code, body = serve.save_proto({"id": pid, "v": 1, "action": "validate"})
         self.assertEqual(code, 400)
-        self.assertIn("Prototypes page", body["error"])
+        self.assertIn("out of date", body["error"])
+        self.assertIn("reload", body["error"])
         v = store.protos()[0]["versions"][0]
         self.assertEqual(v["status"], "waiting")
         self.assertIsNone(v["cases_approved"])
@@ -637,6 +638,59 @@ class AcceptanceCasesTest(unittest.TestCase):
         shown = build.protos_data([])[0][0]["versions"][0]["cases_review"]["cases"]
         self.assertNotIn("c1", shown)
         self.assertIn("c2", shown)
+
+    def test_relink_pr_to_newer_version_of_same_proto(self):
+        pid, _ = self._add_and_approve()
+        self.ok("proto", "cases", "link", pid, "acme/app#10")
+
+        # Add v2 of the same proto (copies cases from v1) and validate it
+        v2 = self._add_proto()
+        self.assertEqual(v2["v"], 2)
+        code, body = serve.save_proto({
+            "id": pid, "v": 2, "action": "validate",
+            "cases": [{"id": c["id"], "text": c["text"], "manual": c["manual"]} for c in v2["cases"]],
+        })
+        self.assertEqual(code, 200, body)
+
+        # Relinking the same PR moves it from v1 to v2
+        res = self.ok("proto", "cases", "link", pid, "acme/app#10")
+        self.assertEqual(res["v"], 2)
+        self.assertEqual(res["cases_pr"], "acme/app#10")
+
+        versions = {v["v"]: v for v in store.find_proto(store.protos(), pid)["versions"]}
+        self.assertIsNone(versions[1]["cases_pr"])
+        self.assertEqual(versions[2]["cases_pr"], "acme/app#10")
+        self.assertEqual([(p["id"], v["v"]) for p, v in cases.linked_versions("acme/app", 10)], [(pid, 2)])
+
+        # A different prototype still cannot steal the PR link
+        pid2, _ = self._add_and_approve(feature_name="Other")
+        err = self.fails("proto", "cases", "link", pid2, "acme/app#10")
+        self.assertIn("already linked", err)
+
+    def test_wrong_refused_while_wrong_done_unsettled(self):
+        pid, _ = self._add_and_approve()
+        prop1 = "Given updated 1, when action 1 runs, then outcome 1 holds."
+        prop2 = "Given second 1, when action 1 runs, then outcome 1 holds."
+        ask1 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "first", "--proposed", prop1)["ask"]
+
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, _ = serve.save_answers({ask1: {"choice": "a", "note": ""}})
+        self.assertEqual(code, 200)
+
+        # Unsettled wrong_done refuses a second wrong flag
+        err = self.fails("proto", "cases", "wrong", pid, "c1", "--reason", "second", "--proposed", prop2)
+        self.assertIn("factory proto cases settle", err)
+        self.assertIn("first", err)
+
+        c1 = store.protos()[0]["versions"][0]["cases"][0]
+        self.assertEqual(c1["wrong_done"]["ask"], ask1)
+        self.assertNotIn("wrong", c1)
+        self.assertEqual(len(store.inbox()["items"]), 1)
+
+        # Once settled, the case can be flagged again
+        self.ok("proto", "cases", "settle", pid, "c1")
+        ask2 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "second", "--proposed", prop2)["ask"]
+        self.assertNotEqual(ask2, ask1)
 
 
 if __name__ == "__main__":

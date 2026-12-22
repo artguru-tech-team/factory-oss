@@ -221,7 +221,7 @@ def apply_validate(latest, patch):
     Caller holds store.lock(). Returns None on success or an error string for HTTP 400."""
     if "cases" not in patch:
         if latest.get("cases"):
-            return "this version has acceptance cases: approve them on the Prototypes page"
+            return "this version has acceptance cases and the page is out of date: reload it and try again"
         return None
 
     raw = patch["cases"]
@@ -299,7 +299,9 @@ def link_pr(pid, target_pr):
                 if (p.get("id"), v.get("v")) == (pid, target.get("v")):
                     continue
                 if (v.get("cases_pr") or "").lower() == norm_pr.lower():
-                    raise FactoryError(f"{norm_pr} is already linked to {p['id']} v{v.get('v')}")
+                    if p.get("id") != pid:
+                        raise FactoryError(f"{norm_pr} is already linked to {p['id']} v{v.get('v')}")
+                    v["cases_pr"] = None
         target["cases_pr"] = norm_pr
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "cases_pr": norm_pr}
@@ -333,6 +335,13 @@ def flag_wrong(pid, case_id, reason, proposed, agent=None, thread=None):
         if case.get("wrong"):
             ask_id = case["wrong"].get("ask") if isinstance(case["wrong"], dict) else case["wrong"]
             raise FactoryError(f"case {case_id} on {pid} v{target['v']} already has an open wrong question ({ask_id})")
+        if case.get("wrong_done"):
+            done = case["wrong_done"]
+            ask_id = done.get("ask") if isinstance(done, dict) else done
+            raise FactoryError(
+                f"case {case_id} on {pid} v{target['v']} has an unsettled wrong question ({ask_id}); "
+                f"run `factory proto cases settle` first"
+            )
         now = store.now_iso()
         context = (
             f"Prototype {pid} v{target['v']}, case {case_id}:\n"
@@ -527,16 +536,19 @@ def release_checklist_lines(repo, ship_nums):
     if not repo or not ship_nums:
         return []
     lines = []
-    for num in ship_nums:
-        for proto, v in linked_versions(repo, num):
-            for c in v.get("cases") or []:
-                if not c.get("manual"):
-                    continue
-                chk = c.get("checked")
-                if isinstance(chk, dict) and chk.get("at"):
-                    note = chk.get("note") or ""
-                    done = f" (done: {note})" if note else " (done)"
-                    lines.append(f"  - [x] {proto['id']} {c['id']} (#{num}): {c['text']}{done}")
-                else:
-                    lines.append(f"  - [ ] {proto['id']} {c['id']} (#{num}): {c['text']}")
+    try:
+        for num in ship_nums:
+            for proto, v in linked_versions(repo, num):
+                for c in v.get("cases") or []:
+                    if not c.get("manual"):
+                        continue
+                    chk = c.get("checked")
+                    if isinstance(chk, dict) and chk.get("at"):
+                        note = chk.get("note") or ""
+                        done = f" (done: {note})" if note else " (done)"
+                        lines.append(f"  - [x] {proto['id']} {c['id']} (#{num}): {c['text']}{done}")
+                    else:
+                        lines.append(f"  - [ ] {proto['id']} {c['id']} (#{num}): {c['text']}")
+    except FactoryError as e:
+        return [f"Manual checks: could not read prototypes: {e}"]
     return lines
