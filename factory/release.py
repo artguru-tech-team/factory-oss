@@ -1349,7 +1349,7 @@ def plan_message(product: str, verdict: dict, prs: list[dict], queue_today: dict
     if not repo:
         repos = (store.products().get(product) or {}).get("repos") or []
         repo = repos[0] if repos else None
-    checklist = cases.release_checklist_lines(repo, ship_nums) if repo and ship_nums else []
+    checklist = cases.release_checklist_lines(repo, ship_nums)
     if checklist:
         lines.append("Manual checks:")
         lines.extend(checklist)

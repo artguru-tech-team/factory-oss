@@ -504,8 +504,6 @@ def check_review(repo, pr, validated_review):
         cid = rc["id"]
         if cid not in by_id:
             raise FactoryError(f"cases: unknown case id {cid!r}")
-        if cid in seen:
-            raise FactoryError(f"cases: duplicate case id {cid!r}")
         seen.add(cid)
 
     missing = [cid for cid in by_id if cid not in seen]

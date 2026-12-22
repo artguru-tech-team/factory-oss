@@ -160,12 +160,7 @@ def validate_review(data):
     """Pure validator for a reviewer JSON verdict. Returns a clean copy or raises FactoryError."""
     if not isinstance(data, dict):
         raise FactoryError("review: must be a JSON object")
-    for key in REVIEW_KEYS:
-        if key not in data:
-            raise FactoryError(f"{key}: missing required field")
-    extra = sorted(set(data) - (set(REVIEW_KEYS) | {"cases"}))
-    if extra:
-        raise FactoryError(f"{extra[0]}: unknown field")
+    _check_keys({k: v for k, v in data.items() if k != "cases"}, REVIEW_KEYS)
 
     verdict = data["verdict"]
     if not isinstance(verdict, str) or verdict not in VERDICTS:
