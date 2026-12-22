@@ -662,6 +662,16 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(versions[2]["cases_pr"], "acme/app#10")
         self.assertEqual([(p["id"], v["v"]) for p, v in cases.linked_versions("acme/app", 10)], [(pid, 2)])
 
+        # A spec review recorded while the PR was linked to v1 (before v2's cases were approved) is not v2's
+        store.append_line(review.REL, {
+            "at": "2000-01-01T00:00:00Z", "repo": "acme/app", "pr": 10, "sha": "4" * 40,
+            "lens": "spec", "model": "opus",
+            "review": {"verdict": "clean", "findings": [], "rules_wanted": [],
+                       "cases": [{"id": c["id"], "result": "passed", "evidence": "v1"} for c in v2["cases"]]},
+        })
+        v2_shown = {v["v"]: v for v in build.protos_data([])[0][0]["versions"]}[2]
+        self.assertNotIn("cases_review", v2_shown)
+
         # A different prototype still cannot steal the PR link
         pid2, _ = self._add_and_approve(feature_name="Other")
         err = self.fails("proto", "cases", "link", pid2, "acme/app#10")

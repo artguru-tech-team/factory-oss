@@ -251,8 +251,10 @@ def protos_data(warnings):
         for v in p["versions"]:
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
             cpr = (v.get("cases_pr") or "").lower()
-            if cpr and cpr in latest_spec:
-                rev = latest_spec[cpr]
+            rev = latest_spec.get(cpr) if cpr else None
+            # A review from before this version's cases were approved (e.g. of an older version the PR
+            # was linked to) never counts for it.
+            if rev and (rev["at"] or "") >= (v.get("cases_approved") or ""):
                 reworded = {c["id"] for c in v.get("cases") or [] if (c.get("text_at") or "") >= (rev["at"] or "~")}
                 v["cases_review"] = {**rev, "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
     return protos, None
