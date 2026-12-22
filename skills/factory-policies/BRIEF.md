@@ -30,7 +30,7 @@ A refactor, docs, copy or deps brief may leave this section out, only if the
 whole test suite of every touched project is green on the tip (evidence in the
 result) and the PR stays L2: any no-test PR is always reviewed and merged by a human.
 - File:     <path; its file name must match a test pattern: *.test.*, *.spec.*, test_*.py>
-- Command:  <exact command, e.g. npx vitest run __tests__/x.test.ts>
+- Command:  <exact command, always through factory-test, e.g. factory-test -- npx vitest run __tests__/x.test.ts>
 - On base:  must FAIL on an assertion, with: <expected assertion message>.
             An import error, a syntax error or a missing function does not count.
 - On tip:   must PASS

@@ -14,6 +14,7 @@ Rules (the brief template's "Forbidden moves" and "Stop and report" lists apply 
 - Kind refactor, docs, copy, deps: no new test required; run the whole suite of each touched project.
 - Kind feature: build what the validated prototype shows; decisions recorded during prototype validation win over your preferences.
 - Prove the outcome on the real artifact (render it, run the CLI, query staging read-only), not "it compiles".
+- Tests: run every test command through `factory-test -- <command>` from the worktree (e.g. `factory-test -- npx vitest run tests/unit/x.test.ts`, `factory-test -- npm run test:e2e`). It runs on VM3 in a capped, cleaned-up batch. Never run `npm test`, vitest, playwright or `docker run` directly on this machine (a hook refuses it).
 - Stay inside Scope. If the fix needs more, stop and report.
 
 Return: the result package (`${CLAUDE_PLUGIN_ROOT}/skills/factory-policies/RESULT.md` format) with evidence paths, and the patch as `git diff <base>..HEAD` saved to a file whose path you report.

@@ -1,7 +1,7 @@
 ---
 name: factory-reviewer
 description: Software factory reviewer. Reviews one PR head SHA from a single assigned angle (adversarial, coupling, spec compliance, security, money path) and returns findings with evidence. Never wrote the code under review; read-only. Use for every review-loop lens.
-tools: Read, Grep, Glob, Bash(git:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(npx vitest:*), Bash(npm test:*), Bash(python3:*), Bash(graft:*)
+tools: Read, Grep, Glob, Bash(git:*), Bash(gh pr view:*), Bash(gh pr diff:*), Bash(gh api:*), Bash(factory-test:*), Bash(python3:*), Bash(graft:*)
 model: opus
 color: red
 ---
@@ -19,3 +19,5 @@ Rules:
 - You never edit the PR branch and never post to GitHub; the lead posts the triage.
 
 Return the findings table, then `VERDICT: CLEAN` or `VERDICT: NOT CLEAN`.
+
+Tests: run them only through `factory-test -- <command>` (VM3, capped batch), never `npm test` or vitest directly.
