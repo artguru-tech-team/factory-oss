@@ -1685,6 +1685,14 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
             fixlane.run(now=NOW)
         self.assertEqual(os.listdir(self.tasks_dir), [])
 
+    def test_negative_max_per_day_means_zero_everywhere(self):
+        config.set_value("fixlane.max_per_day", "-1")
+        self.assertEqual(fixlane.max_per_day(), 0)
+        with mock.patch.object(fixlane, "_scan_ready_issues", return_value=([], {})):
+            obj, _ = fixlane.run(now=NOW)
+        self.assertEqual(obj["picked"], [])
+        self.assertEqual(os.listdir(self.tasks_dir), [])
+
     def test_author_search_failure_starts_nothing_and_runs_blocked_prs(self):
         config.set_value("fixlane.pr_author", "app/acme-fix-agent")
         blocked_pr = _pr(12, head="agent/r-12", repo="acme/r")

@@ -457,7 +457,7 @@ def _run_locked(dry=False, now=None):
     state = load_state()
     started_today = count_started_today(state, now)
     # Strict here: a typo or negative cap must stop the lane, not quietly build the default number or lift the limit.
-    available_today = max(0, _parse_non_neg_int("fixlane.max_per_day", DEFAULT_MAX_PER_DAY) - started_today)
+    available_today = max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)) - started_today)
     open_limit = _parse_non_neg_int("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)
 
     candidates, scan_failed = None, False
@@ -1126,21 +1126,22 @@ def retry(target):
     return latest, f"ok: retired task {latest['id']} for {target}"
 
 
-def _read_cap(key, default):
-    try:
-        return _parse_non_neg_int(key, default)
-    except (TypeError, ValueError, FactoryError):
-        return default
-
-
 def max_per_day():
-    """The lane's daily build cap. A bad config value falls back to the default: the dashboard reads it too."""
-    return _read_cap("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)
+    """The lane's daily build cap (a negative value means 0, as in run). A bad config value falls back to
+    the default: the dashboard reads it too."""
+    try:
+        return max(0, int(config.get("fixlane.max_per_day", DEFAULT_MAX_PER_DAY)))
+    except (TypeError, ValueError, FactoryError):
+        return DEFAULT_MAX_PER_DAY
 
 
 def max_open_prs():
-    """The lane's open PR cap (0 means no limit). A bad config value falls back to the default."""
-    return _read_cap("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)
+    """The lane's open PR cap (0 means no limit). A bad or negative config value falls back to the default
+    here; run refuses to start anything with it."""
+    try:
+        return _parse_non_neg_int("fixlane.max_open_prs", DEFAULT_MAX_OPEN_PRS)
+    except (TypeError, ValueError, FactoryError):
+        return DEFAULT_MAX_OPEN_PRS
 
 
 TRIAGE_MAX_LISTED = 20
