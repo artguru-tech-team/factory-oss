@@ -362,7 +362,16 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff):
             no_thread.append(iid)
             continue
         to_remind.append(iid)
-    return to_resolve, to_remind, stale, skipped, no_thread
+    return to_resolve, to_remind[:TIDY_REMIND_MAX], stale, skipped, no_thread
+
+
+def _load_and_plan_tidy(cutoff):
+    box = store.inbox()
+    answers = store.read("answers.json", {})
+    answers = answers if isinstance(answers, dict) else {}
+    batches = store.read(merges.MERGES_REL, {})
+    batch_ids = set(batches) if isinstance(batches, dict) else set()
+    return answers, _plan_tidy(box, answers, batch_ids, cutoff)
 
 
 def tidy(dry=False, now=None):
@@ -374,22 +383,10 @@ def tidy(dry=False, now=None):
     cutoff = now_dt - timedelta(days=TIDY_DAYS)
 
     if dry:
-        box = store.inbox()
-        answers = store.read("answers.json", {})
-        batches = store.read(merges.MERGES_REL, {})
-        batch_ids = set(batches.keys()) if isinstance(batches, dict) else set()
-        to_resolve, to_remind, stale, skipped, no_thread = _plan_tidy(box, answers if isinstance(answers, dict) else {}, batch_ids, cutoff)
-        to_remind = to_remind[:TIDY_REMIND_MAX]
+        _, (to_resolve, to_remind, stale, skipped, no_thread) = _load_and_plan_tidy(cutoff)
     else:
         with store.lock():
-            box = store.inbox()
-            answers = store.read("answers.json", {})
-            if not isinstance(answers, dict):
-                answers = {}
-            batches = store.read(merges.MERGES_REL, {})
-            batch_ids = set(batches.keys()) if isinstance(batches, dict) else set()
-            to_resolve, to_remind, stale, skipped, no_thread = _plan_tidy(box, answers, batch_ids, cutoff)
-            to_remind = to_remind[:TIDY_REMIND_MAX]
+            answers, (to_resolve, to_remind, stale, skipped, no_thread) = _load_and_plan_tidy(cutoff)
 
             for iid in to_resolve:
                 store.close_item(iid, at=now_str)
