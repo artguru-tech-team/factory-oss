@@ -33,6 +33,9 @@ class InboxTidyTest(Base):
         env = mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.t3db})
         env.start()
         self.addCleanup(env.stop)
+        live = mock.patch.object(relay, "is_thread_live", return_value=True)
+        live.start()
+        self.addCleanup(live.stop)
 
     def _seed(self, items, answers, outbox=None, batches=None):
         store.write("inbox.json", {"seq": len(items) + 10, "items": items, "resolved": []})
@@ -214,6 +217,68 @@ class InboxTidyTest(Base):
         self.assertIn("factory inbox tidy", line)
         self.assertIn("inbox-tidy", jobs.MOVABLE)
         self.assertIn("`inbox-tidy`", (root / "docs" / "CRONS.md").read_text())
+
+    def test_old_answer_over_max_age_is_not_reminded_and_listed_stale(self):
+        ancient = item("a-old", kind="action", title="Old release approval", sender="agent1", thread="t-old")
+        recent = item("a-recent", kind="action", title="Recent question", sender="agent1", thread="t-recent")
+        self._seed(
+            [ancient, recent],
+            {
+                "a-old": {"choice": "a", "note": "Ship it", "at": _iso(NOW - timedelta(days=30))},
+                "a-recent": {"choice": "a", "note": "Use 5m", "at": _iso(NOW - timedelta(days=5))},
+            },
+        )
+
+        summary, text = delegate.tidy(now=NOW)
+        self.assertEqual(delegate.TIDY_REMIND_MAX_AGE_DAYS, 14)
+        self.assertEqual(summary["reminded"], ["a-recent"])
+        self.assertEqual(summary["stale"], ["a-old"])
+        self.assertIn("Old release approval", text)
+        self.assertIn("stale (not reminded):", text)
+        open_old = next(x for x in store.inbox()["items"] if x["id"] == "a-old")
+        self.assertNotIn("reminded_at", open_old)
+        self.assertEqual([x["itemId"] for x in relay.load_outbox()], ["a-recent"])
+
+    def test_dead_or_unreadable_thread_is_not_reminded_and_listed_stale(self):
+        live_it = item("a-live", kind="action", title="Live thread ask", sender="agent1", thread="t-live")
+        dead_it = item("a-dead", kind="action", title="Dead thread ask", sender="agent1", thread="t-dead")
+        unreadable_it = item("a-unk", kind="action", title="Unknown thread ask", sender="agent1", thread="t-unk")
+        ans_at = _iso(NOW - timedelta(days=4))
+        self._seed(
+            [live_it, dead_it, unreadable_it],
+            {
+                "a-live": {"choice": "a", "note": "", "at": ans_at},
+                "a-dead": {"choice": "a", "note": "", "at": ans_at},
+                "a-unk": {"choice": "a", "note": "", "at": ans_at},
+            },
+        )
+
+        states = {"t-live": True, "t-dead": False, "t-unk": None}
+        with mock.patch.object(relay, "is_thread_live", side_effect=lambda tid: states[tid]):
+            summary, text = delegate.tidy(now=NOW)
+
+        self.assertEqual(summary["reminded"], ["a-live"])
+        self.assertEqual(summary["stale"], ["a-dead", "a-unk"])
+        self.assertIn("no live thread", text)
+        self.assertEqual([x["itemId"] for x in relay.load_outbox()], ["a-live"])
+
+    def test_seen_key_with_action_label_is_not_treated_as_ack(self):
+        commitment = item("s1", kind="action", title="Supervisor commitment", sender="super",
+                          thread="t-sup", options=[["seen", "Seen, I will handle it"], ["mute", "Mute"]])
+        ack_trimmed = item("s2", kind="applied", title="Digest", sender="support-digest",
+                           thread=None, options=[["ack", "  seen  "]], reco="ack")
+        self._seed(
+            [commitment, ack_trimmed],
+            {
+                "s1": {"choice": "seen", "note": "", "at": _iso(NOW - timedelta(days=4))},
+                "s2": {"choice": "ack", "note": "", "at": _iso(NOW - timedelta(minutes=5))},
+            },
+        )
+
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], ["s2"])
+        self.assertEqual(summary["reminded"], ["s1"])
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], ["s1"])
 
 
 if __name__ == "__main__":

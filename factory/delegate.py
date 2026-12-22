@@ -23,6 +23,7 @@ from .store import FactoryError
 TIMEOUTS = (24, 48, 72, 168)
 DEFAULT_TIMEOUT = 24
 TIDY_DAYS = 3
+TIDY_REMIND_MAX_AGE_DAYS = 14
 TIDY_REMIND_MAX = 5  # per run: the first run would otherwise wake every old asking thread at once
 MERGE_ASK_RE = re.compile(r"Merge (PR )?#\d+\b")
 MAX_NOTE = 4000
@@ -310,9 +311,8 @@ def _try_ts(s):
 
 
 def _is_protected(item, merge_batch_ids=()):
-    """True for items about a merge, money, production or a customer email:
-    --for-pm gates (kind == 'urgent'), merge batch items (from == 'merges' / merges.json),
-    and per-PR merge asks (title matching Merge PR #N / Merge #N / 'Merge ...')."""
+    """True for urgent items (kind == 'urgent'), merge batch items (from == 'merges' or id in merge_batch_ids),
+    and per-PR merge asks (title matching MERGE_ASK_RE or starting with 'Merge ')."""
     if item.get("kind") == "urgent":
         return True
     if item.get("from") == merges.SENDER or item.get("id") in merge_batch_ids:
@@ -322,7 +322,7 @@ def _is_protected(item, merge_batch_ids=()):
 
 
 def _is_seen_ack(item, ans):
-    """True when the saved answer is only an acknowledgement (option key or label 'Seen', no note or files)."""
+    """True when the saved answer is only an acknowledgement (option label 'Seen', no note or files)."""
     if (ans.get("note") or "").strip() or ans.get("files"):
         return False
     choice = ans.get("choice")
@@ -330,11 +330,12 @@ def _is_seen_ack(item, ans):
         return False
     options = item.get("options") or []
     label = next((o[1] for o in options if isinstance(o, (list, tuple)) and len(o) >= 2 and o[0] == choice), "")
-    return choice.strip().casefold() == "seen" or str(label).strip().casefold() == "seen"
+    return str(label).strip().casefold() == "seen"
 
 
-def _plan_tidy(box, answers, merge_batch_ids, cutoff):
+def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None):
     to_resolve, to_remind, stale, skipped, no_thread = [], [], [], [], []
+    live_cache = dict(live_threads or {})
     for it in box.get("items", []):
         if not isinstance(it, dict) or not it.get("id"):
             continue
@@ -358,35 +359,52 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff):
         ans_dt = _try_ts(ans.get("at"))
         if ans_dt is None or ans_dt > cutoff:
             continue
-        if not it.get("thread"):
+        if ans_dt < max_age_cutoff:
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"),
+                          "reason": f"answered {ans.get('at')}, >{TIDY_REMIND_MAX_AGE_DAYS}d old"})
+            continue
+        tid = it.get("thread")
+        if not tid:
             no_thread.append(iid)
             continue
+        if tid not in live_cache:
+            live_cache[tid] = relay.is_thread_live(tid)
+        if live_cache[tid] is not True:
+            reason = "no live thread" if live_cache[tid] is False else "no live thread (T3 unreadable)"
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"), "reason": reason})
+            continue
         to_remind.append(iid)
-    return to_resolve, to_remind[:TIDY_REMIND_MAX], stale, skipped, no_thread
+    return to_resolve, to_remind[:TIDY_REMIND_MAX], stale, skipped, no_thread, live_cache
 
 
-def _load_and_plan_tidy(cutoff):
+def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
     box = store.inbox()
     answers = store.read("answers.json", {})
     answers = answers if isinstance(answers, dict) else {}
     batches = store.read(merges.MERGES_REL, {})
     batch_ids = set(batches) if isinstance(batches, dict) else set()
-    return answers, _plan_tidy(box, answers, batch_ids, cutoff)
+    return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads)
 
 
 def tidy(dry=False, now=None):
-    """Resolve answered acknowledgement ('seen') items, remind asking threads once when a real answer
-    stays unresolved 3+ days, and list items still unresolved 3+ days after the reminder.
-    Protected gates (urgent / merge items) are always skipped."""
+    """Resolve answered acknowledgement ('seen') items, remind live asking threads once when a real answer
+    stays unresolved between 3 and 14 days, and list stale items (unresolved 3+ days after a reminder,
+    answered over 14 days ago, or with no live thread). Protected gates (urgent / merge items) are skipped."""
     now_dt = _now(now)
     now_str = store.iso(now_dt)
     cutoff = now_dt - timedelta(days=TIDY_DAYS)
+    max_age_cutoff = now_dt - timedelta(days=TIDY_REMIND_MAX_AGE_DAYS)
 
     if dry:
-        _, (to_resolve, to_remind, stale, skipped, no_thread) = _load_and_plan_tidy(cutoff)
+        _, (to_resolve, to_remind, stale, skipped, no_thread, _) = _load_and_plan_tidy(cutoff, max_age_cutoff)
     else:
+        _, (_, _, _, _, _, live_cache) = _load_and_plan_tidy(cutoff, max_age_cutoff)
         with store.lock():
-            answers, (to_resolve, to_remind, stale, skipped, no_thread) = _load_and_plan_tidy(cutoff)
+            answers, (to_resolve, to_remind, stale, skipped, no_thread, _) = _load_and_plan_tidy(
+                cutoff, max_age_cutoff, live_threads=live_cache
+            )
 
             for iid in to_resolve:
                 store.close_item(iid, at=now_str)
@@ -435,12 +453,20 @@ def tidy(dry=False, now=None):
         lines.append(f"{'would resolve' if dry else 'resolved'}: {', '.join(to_resolve)}")
     if to_remind:
         lines.append(f"{'would remind' if dry else 'reminded'}: {', '.join(to_remind)}")
-    if stale:
-        lines.append("stale (unresolved 3+ days after reminder):")
-        for s in stale:
-            proj = f" [{s['project']}]" if s.get("project") else ""
-            title = " ".join(str(s.get("title") or "").split())
-            lines.append(f"  {s['id']}{proj} {title} (reminded {s['reminded_at']})")
+    for heading, group, detail in (
+        ("stale (unresolved 3+ days after reminder):",
+         [s for s in stale if s.get("reminded_at")],
+         lambda s: f"reminded {s['reminded_at']}"),
+        ("stale (not reminded):",
+         [s for s in stale if not s.get("reminded_at")],
+         lambda s: s["reason"]),
+    ):
+        if group:
+            lines.append(heading)
+            for s in group:
+                proj = f" [{s['project']}]" if s.get("project") else ""
+                title = " ".join(str(s.get("title") or "").split())
+                lines.append(f"  {s['id']}{proj} {title} ({detail(s)})")
     if skipped:
         lines.append(f"skipped (protected): {', '.join(skipped)}")
     if no_thread:
