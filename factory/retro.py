@@ -555,18 +555,46 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
     if overlap:
         raise FactoryError(f"candidate(s) {sorted(overlap)} listed in both --accept and --reject")
 
+    existing_issues = {
+        r["idx"]: r
+        for r in rows
+        if isinstance(r, dict)
+        and r.get("type") == "issue"
+        and r.get("run_id") == run_id
+        and type(r.get("idx")) is int
+    }
+
+    date_iso = store.iso(now)
     repo = _issue_repo() if accept_idxs else None
     created = []
     if accept_idxs:
-        sweep.ensure_labels(repo, "retro")
+        if any(idx not in existing_issues for idx in accept_idxs):
+            sweep.ensure_labels(repo, "retro")
         for idx in accept_idxs:
             cand = candidates[idx - 1]
+            prev = existing_issues.get(idx)
+            if prev is not None:
+                created.append({
+                    "index": idx,
+                    "repo": prev.get("repo") or repo,
+                    "number": prev["number"],
+                    "title": cand["title"],
+                })
+                continue
             title = intake._safe_title(cand["title"])
             body = _issue_body(cand, run_id, run_rec.get("run_count"))
             number = sweep.create_issue(repo, title, body, "retro")
+            with store.lock():
+                store.append_line(REL, {
+                    "type": "issue",
+                    "run_id": run_id,
+                    "idx": idx,
+                    "repo": repo,
+                    "number": number,
+                    "date": date_iso,
+                })
             created.append({"index": idx, "repo": repo, "number": number, "title": cand["title"]})
 
-    date_iso = store.iso(now)
     rejected = []
     with store.lock():
         cur_rows = store.read_lines(REL)
@@ -610,9 +638,12 @@ _NOTE_BETWEEN_RE = re.compile(r"[\s,;\n]*\band\b[\s,;\n]*|[\s,;\n]+", re.IGNOREC
 def _parse_override_note(note: str, max_idx: int) -> tuple[bool, list[int], list[int], str]:
     """Parse note overrides like 'accept 1,3; reject 2'.
     Returns (understood, accept_idxs, reject_idxs, why)."""
-    text = (note or "").strip()
-    if not text:
+    raw = (note or "").strip()
+    if not raw:
         return True, [], [], ""
+    text = raw.rstrip(".;, \t\r\n")
+    if not text:
+        return False, [], [], f"note not understood: {raw}"
     m = _NOTE_VERB_RE.match(text)
     if not m:
         return False, [], [], f"note not understood: {text}"
@@ -693,15 +724,20 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
     rows = store.read_lines(REL)
     applied_ids = {r.get("run_id") for r in rows if isinstance(r, dict) and r.get("type") == "apply"}
     note_errors = {}
+    note_error_ids: dict[str, list[str]] = {}
     for r in rows:
         if isinstance(r, dict) and r.get("type") == "note_error" and r.get("run_id"):
-            note_errors[r["run_id"]] = r
+            rid = r["run_id"]
+            note_errors[rid] = r
+            if r.get("item_id"):
+                note_error_ids.setdefault(rid, []).append(r["item_id"])
 
     answers = store.read("answers.json", {})
     box = store.inbox()
     open_items = {it.get("id"): it for it in box["items"] if isinstance(it, dict)}
 
     done: list[dict] = []
+    errors: list[dict] = []
     lines: list[str] = []
 
     for r in rows:
@@ -710,7 +746,21 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
         run_id = r.get("id")
         ask_id = r.get("ask_id")
         candidates = r.get("candidates") or []
-        if not run_id or not ask_id or not candidates or run_id in applied_ids:
+        if not run_id or not ask_id or not candidates:
+            continue
+        if run_id in applied_ids:
+            open_err_ids = list(dict.fromkeys(eid for eid in note_error_ids.get(run_id, []) if eid in open_items))
+            to_resolve = ([ask_id] if ask_id in open_items else []) + open_err_ids
+            if to_resolve:
+                if dry:
+                    done.append({"run_id": run_id, "ask_id": ask_id, "resolved": to_resolve, "already_applied": True, "dry_run": True})
+                    lines.append(f"dry run: {run_id} already applied; would resolve {', '.join(to_resolve)}")
+                else:
+                    for iid in to_resolve:
+                        store.resolve_item(iid, at=store.iso(now))
+                        open_items.pop(iid, None)
+                    done.append({"run_id": run_id, "ask_id": ask_id, "resolved": to_resolve, "already_applied": True})
+                    lines.append(f"ok: {run_id} already applied; resolved {', '.join(to_resolve)}")
             continue
         ans = answers.get(ask_id)
         if not isinstance(ans, dict) or ask_id not in open_items:
@@ -753,18 +803,21 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
                     thread=None,
                     at=store.iso(now),
                 )
+                err_row = {
+                    "type": "note_error",
+                    "run_id": run_id,
+                    "ask_id": ask_id,
+                    "choice": choice,
+                    "note": note,
+                    "item_id": err_item["id"],
+                    "why": why,
+                    "date": store.iso(now),
+                }
                 with store.lock():
-                    store.append_line(REL, {
-                        "type": "note_error",
-                        "run_id": run_id,
-                        "ask_id": ask_id,
-                        "choice": choice,
-                        "note": note,
-                        "item_id": err_item["id"],
-                        "why": why,
-                        "date": store.iso(now),
-                    })
+                    store.append_line(REL, err_row)
                 err_id = err_item["id"]
+                note_errors[run_id] = err_row
+                note_error_ids.setdefault(run_id, []).append(err_id)
             done.append({"run_id": run_id, "ask_id": ask_id, "choice": choice, "error": why, "item": err_id})
             lines.append(f"{run_id} ({ask_id}): {why}" + (f" (filed {err_id})" if err_id else ""))
             continue
@@ -785,12 +838,21 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
             )
             continue
 
-        res, _ = apply(run_id, accept=accept_str, reject=reject_str, now=now)
+        try:
+            res, _ = apply(run_id, accept=accept_str, reject=reject_str, now=now)
+        except FactoryError as e:
+            err_msg = str(e)
+            errors.append({"run_id": run_id, "ask_id": ask_id, "error": err_msg})
+            lines.append(f"error: {run_id} ({ask_id}): {err_msg}")
+            continue
+
         applied_ids.add(run_id)
         store.resolve_item(ask_id, at=store.iso(now))
-        prev_err = note_errors.get(run_id)
-        if prev_err and prev_err.get("item_id") in open_items:
-            store.resolve_item(prev_err["item_id"], at=store.iso(now))
+        open_items.pop(ask_id, None)
+        for eid in dict.fromkeys(note_error_ids.get(run_id, [])):
+            if eid in open_items:
+                store.resolve_item(eid, at=store.iso(now))
+                open_items.pop(eid, None)
         done.append({
             "run_id": run_id,
             "ask_id": ask_id,
@@ -804,4 +866,4 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
             f"ok: applied {run_id} and resolved {ask_id} ({len(res['issues'])} accepted, {len(res['rejected'])} rejected)"
         )
 
-    return {"applied": done, "dry_run": dry}, "\n".join(lines) or "ok: no answered retro runs"
+    return {"applied": done, "errors": errors, "dry_run": dry}, "\n".join(lines) or "ok: no answered retro runs"

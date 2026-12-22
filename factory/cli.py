@@ -3576,7 +3576,10 @@ def retro_apply(a):
 
 def retro_apply_answered(a):
     from . import retro as retro_mod
-    return retro_mod.apply_answered(dry=a.dry_run)
+    res, text = retro_mod.apply_answered(dry=a.dry_run)
+    if res.get("errors"):
+        a.exit_code = 1  # cron logs show it, and the next run retries
+    return res, text
 
 
 # ---------- notify ----------
