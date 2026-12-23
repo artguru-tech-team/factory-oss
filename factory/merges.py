@@ -194,7 +194,7 @@ def _check(pr: dict, held: bool, base: str, repo: str = "") -> tuple[bool, str]:
         return False, f"factory/review is {pr['review_state'] or 'missing'}, needs SUCCESS"
     if why := review_trust.base_mismatch_reason(pr.get("review_description"), pr.get("base")):
         return False, why
-    if repo and (why := cases.spec_review_missing(repo, pr.get("number"), pr["head"])):
+    if repo and (why := cases.spec_review_missing(repo, pr.get("number"), pr.get("head") or "")):
         return False, why
     if repo and config.review_creators(repo) is not None:
         if not review_trust.ci_review_ok(

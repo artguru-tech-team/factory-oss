@@ -2200,6 +2200,16 @@ def proto_cases_settle(a):
     return res, f"ok: {a.id} v{res['v']} {a.case} settled ({res['choice']}, {res['ask']})"
 
 
+def proto_cases_gate(a):
+    from . import review as review_mod
+    repo, pr = review_mod.parse_repo_pr(a.target)
+    why = cases.spec_review_missing(repo, pr, a.sha)
+    if why:
+        a.exit_code = 3
+        return {"ok": False, "why": why}, f"blocked: {why}"
+    return {"ok": True}, f"ok: {repo}#{pr} has what its acceptance cases need at {a.sha[:7]}"
+
+
 def proto_cases_check(a):
     res = cases.check_manual(a.id, a.case, note=a.note, thread=a.thread)
     return res, f"ok: {a.id} v{res['v']} {a.case}: asked the owner to confirm the check ({res['ask']})"
@@ -4111,6 +4121,9 @@ def parser():
     p = cmd(gc, "settle", proto_cases_settle, "apply the owner's answer to a flagged case", write=True)
     p.add_argument("id")
     p.add_argument("case", help="case id (e.g. c1)")
+    p = cmd(gc, "gate", proto_cases_gate, "exit 3 when a PR linked to acceptance cases has no clean spec review of sha (merge hooks call it)")
+    p.add_argument("target", help="owner/repo#N")
+    p.add_argument("sha", help="the PR's head commit")
     p = cmd(gc, "check", proto_cases_check, "ask the owner to confirm a manual acceptance case was checked (their Yes marks it)", write=True)
     p.add_argument("id")
     p.add_argument("case", help="case id (e.g. c1)")

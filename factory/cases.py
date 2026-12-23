@@ -623,17 +623,24 @@ def _require_declared_prototype(repo, pr, validated_review):
 
 
 def spec_review_missing(repo, pr, sha):
-    """Why a PR linked to approved cases is not review-clean at sha: no spec review of that exact commit judged
-    its cases. None when the PR is not linked, its cases are empty, or such a review exists. Local reads only."""
+    """Why a PR linked to approved cases is not review-clean at sha: no clean spec review of that exact commit
+    judged every linked version after its cases last changed. None when the PR is not linked or its cases are
+    empty. Fails closed: an empty sha never matches. Local reads only."""
     linked = [(p, v) for p, v in linked_versions(repo, pr) if v.get("cases")]
     if not linked:
         return None
-    for r in store.read_lines("reviews.jsonl"):
-        if (isinstance(r, dict) and r.get("lens") == "spec" and r.get("sha") == sha and r.get("cases_for")
-                and str(r.get("repo") or "").lower() == repo.lower() and r.get("pr") == pr):
+    keys = {version_key(p["id"], v["v"]) for p, v in linked}
+    since = max([str(v.get("cases_approved") or "") for _, v in linked]
+                + [str(c.get("text_at") or "") for _, v in linked for c in v.get("cases") or [] if isinstance(c, dict)])
+    for r in store.read_lines("reviews.jsonl") if sha else []:
+        if (isinstance(r, dict) and r.get("lens") == "spec" and r.get("sha") == sha
+                and str(r.get("repo") or "").lower() == repo.lower() and r.get("pr") == pr
+                and (r.get("review") or {}).get("verdict") == "clean"
+                and keys <= set(r.get("cases_for") or []) and str(r.get("at") or "") >= since):
             return None
-    names = ", ".join(f"{p['id']} v{v['v']}" for p, v in linked)
-    return f"{repo}#{pr} is linked to the acceptance cases of {names}: it needs a spec review of {sha[:7]} with them"
+    names = ", ".join(sorted(keys))
+    return (f"{repo}#{pr} is linked to the acceptance cases of {names}: it needs a clean spec review of "
+            f"{(sha or 'its head')[:7]} that judged them as they stand now")
 
 
 def check_review(repo, pr, validated_review, branch=None):

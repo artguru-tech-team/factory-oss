@@ -499,6 +499,24 @@ class AcceptanceCasesTest(unittest.TestCase):
                     "--file", self._write_json("spec.json", spec))
             self.assertEqual(merges._check(batch_pr, False, "develop", "acme/app"), (True, "ok"))
             self.assertNotIn("spec review", queue.classify(queue_pr, product, False, {}, now)["why"])
+            # No head on the queue row: fails closed
+            self.assertIn("spec review", queue.classify({**queue_pr, "head": ""}, product, False, {}, now)["why"])
+            # A not-clean spec review of a head does not count
+            other = "c" * 40
+            bad = {"verdict": "not-clean", "findings": [{"severity": "important", "axis": "spec", "path": "a.py",
+                   "line": 1, "title": "t", "body": "b", "evidence": "e"}], "rules_wanted": [],
+                   "cases": [{"id": f"c{i}", "result": "failed" if i == 1 else "passed", "evidence": "e"} for i in range(1, 6)]}
+            self.ok("review", "record", "acme/app#42", other, "--lens", "spec", "--model", "opus",
+                    "--file", self._write_json("bad.json", bad))
+            self.assertFalse(merges._check({**batch_pr, "head": other}, False, "develop", "acme/app")[0])
+            # Wording accepted after the clean review: that review judged the old wording
+            protos = store.protos()
+            protos[0]["versions"][0]["cases"][0]["text_at"] = "2999-01-01T00:00:00Z"
+            store.save_protos(protos)
+            self.assertFalse(merges._check(batch_pr, False, "develop", "acme/app")[0])
+            code, out, _ = run_cli("proto", "cases", "gate", "acme/app#42", SHA)  # the merge hook's call
+            self.assertEqual(code, 3)
+            self.assertIn("blocked:", out)
 
     def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
         import copy

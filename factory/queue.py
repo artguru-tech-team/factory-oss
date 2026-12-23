@@ -501,7 +501,7 @@ def classify(
         }
 
     # 9b. Linked to acceptance cases: the clean status needs a spec review of this head that judged them
-    if pr.get("head") and (why := cases.spec_review_missing(repo, pr["number"], pr["head"])):
+    if why := cases.spec_review_missing(repo, pr["number"], pr.get("head") or ""):  # no head: fails closed
         return {"group": "review", "status": "review", "why": why, "does": "review loop agent (spec lens)"}
 
     # 10. Feature, ready: title starts with feat, CI green, review clean
