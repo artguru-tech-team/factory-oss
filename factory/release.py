@@ -457,22 +457,40 @@ def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | 
     if not tip_sha:
         return (None, None)
     by_sha = {c["sha"]: c for c in commits if isinstance(c, dict) and c.get("sha")}
+
+    def parent_of(sha):
+        parents = by_sha[sha].get("parents") or []
+        return parents[0].get("sha") if isinstance(parents, list) and parents and isinstance(parents[0], dict) else None
+
     cur_sha: str | None = tip_sha
     seen: set[str] = set()
     steps = 0
     while cur_sha and cur_sha in by_sha and cur_sha not in seen and steps < limit:
         seen.add(cur_sha)
         steps += 1
+        parent = parent_of(cur_sha)
         try:
-            if ci_green(product, cur_sha, require_checks=True):
+            # A green commit over a failed parent may only have skipped the tests (a path filter):
+            # it does not prove the parent's code, so the walk goes on below.
+            if ci_green(product, cur_sha, require_checks=True) and not (parent and _ci_failed(product, parent)):
                 return (cur_sha, tip_sha)
         except Exception:
             return (None, tip_sha)
-        parents = by_sha[cur_sha].get("parents") or []
-        if not isinstance(parents, list) or not parents or not isinstance(parents[0], dict):
+        if not parent:
             break
-        cur_sha = parents[0].get("sha")
+        cur_sha = parent
     return (None, tip_sha)
+
+
+def _ci_failed(product: dict, sha: str) -> bool:
+    """A commit whose CI finished red: a failed status or check run that ci_green does not excuse
+    (a rerun that passed, a Dependabot update job). Pending or cancelled is not failed."""
+    repo = product["repo"]
+    status = sources.gh_json("api", f"repos/{repo}/commits/{sha}/status") or {}
+    runs = (sources.gh_json("api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []
+    failed = status.get("state") in ("failure", "error") or any(
+        r.get("conclusion") in ("failure", "timed_out") for r in runs)
+    return failed and not ci_green(product, sha)
 
 
 def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = None) -> tuple[list[dict], str | None, list[str]]:
