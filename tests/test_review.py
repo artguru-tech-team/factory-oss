@@ -472,6 +472,17 @@ class ReviewEvidenceTest(unittest.TestCase):
             ("git diff a1b2c3d..e4f5a6b -- factory/review.py", True),
             ("git show a1b2c3d", True),
             ("gh pr diff", True),
+            ("git diff-index HEAD", False),
+            ("git show-branch", False),
+            ("git show-ref", False),
+            ("git diff --quiet", False),
+            ("git diff --exit-code origin/main", False),
+            ("git show -s HEAD", False),
+            ("git show --no-patch HEAD", False),
+            ("git diff --raw", False),
+            ("git diff --dirstat=files", False),
+            ("git diff --check", False),
+            ("git diff-tree -p HEAD", True),
         ]:
             with self.subTest(cmd=cmd):
                 reads_diff, _ = review._analyze_bash_command(cmd)

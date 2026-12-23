@@ -236,9 +236,11 @@ def _load_review_file(file_path):
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
 _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s+)*\S+\s+"
            r"|(?:uv|poetry|pipenv)\s+run\s+)*(?:\S*/)?")
-_DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(diff|show|diff-tree)\b"
-                       r"|gh(?:\s+(?:-R|--repo)\s+\S+)*\s+pr\s+diff\b)")
-_NON_PATCH_FLAGS = frozenset({"--stat", "--shortstat", "--numstat", "--name-only", "--name-status"})
+_DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(diff|show|diff-tree)(?![\w-])"
+                       r"|gh(?:\s+(?:-R|--repo)\s+\S+)*\s+pr\s+diff(?![\w-]))")
+_NON_PATCH_FLAGS = frozenset({"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--quiet",
+                              "--exit-code", "-s", "--no-patch", "--raw", "--summary", "--dirstat", "--check",
+                              "--compact-summary"})
 _REDIR_TOK = re.compile(r"^(?:\d+)?[<>]")
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
                        r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
@@ -257,7 +259,7 @@ def _is_diff_segment(seg):
     except ValueError:
         tokens = rest.split()
     pre_dash = tokens[:tokens.index("--")] if "--" in tokens else tokens
-    if any(t in _NON_PATCH_FLAGS or t.startswith("--stat=") for t in pre_dash):
+    if any(t in _NON_PATCH_FLAGS or t.startswith(("--stat=", "--dirstat=")) for t in pre_dash):
         return False
     if subcmd == "show":
         for t in pre_dash:
