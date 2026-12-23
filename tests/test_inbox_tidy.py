@@ -297,9 +297,11 @@ class InboxTidyTest(Base):
         it["reminded_at"] = "not a date"
         self._seed([it], {"r1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})
         relay.set_webhook("https://example.com/hook")
-        with mock.patch.object(relay, "deliver_item", return_value=(True, None)):
+        with mock.patch.object(relay, "deliver_item", return_value=(False, "down")):
             summary, _ = delegate.tidy(now=NOW)
+            again, _ = delegate.tidy(now=NOW + timedelta(hours=1))
         self.assertEqual(summary["reminded"], ["r1"])
+        self.assertEqual(again["reminded"], [])  # the stamp was rewritten, even though delivery failed
 
     def test_due_answer_without_thread_is_listed_not_reminded(self):
         it = item("n1", kind="action", title="Threadless ask", sender="agent1", thread=None)
