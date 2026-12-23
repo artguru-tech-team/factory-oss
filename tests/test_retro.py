@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, config, digest, retro, review, secrets, store, sweep
+from factory import cli, config, digest, jobs, retro, review, secrets, sources, store, sweep
 
 
 def run_cli(*argv):
@@ -136,16 +136,17 @@ class RetroRunTest(RetroBase):
 
         seen_prompts = []
 
-        def fake_call_model(cfg, prompt, api_key, system=None, job=None):
-            seen_prompts.append((prompt, system, job))
+        def fake_call_model(cfg, prompt, api_key, system=None, job=None, max_tokens=None):
+            seen_prompts.append((prompt, system, job, max_tokens))
             return {"candidates": [_cand("check", "Run unit tests in CI", [0, 1, 3])]}, 0.01, {}
 
         with mock.patch.object(digest, "call_model", side_effect=fake_call_model):
             summary, text = retro.run(last=4, dry=True)
 
         self.assertEqual(len(seen_prompts), 1)
-        prompt, _, job = seen_prompts[0]
+        prompt, _, job, max_tokens = seen_prompts[0]
         self.assertEqual(job, "factory-retro")
+        self.assertEqual(max_tokens, retro.MAX_TOKENS)
         # Infra row excluded
         self.assertNotIn("INFRA_OUTAGE_MARKER", prompt)
         # Old out-of-window run and out-of-window review excluded
@@ -208,7 +209,7 @@ class RetroRunTest(RetroBase):
         ])
         calls = []
 
-        def fake_call(cfg, prompt, api_key, system=None, job=None):
+        def fake_call(cfg, prompt, api_key, system=None, job=None, max_tokens=None):
             calls.append(prompt)
             if len(calls) == 1:
                 return {"candidates": [_cand("invalid-kind", "Bad", [0])]}, 0.01, {}
@@ -220,6 +221,24 @@ class RetroRunTest(RetroBase):
         self.assertEqual(len(calls), 2)
         self.assertIn("invalid-kind", calls[1])
         self.assertEqual(summary["candidates"][0]["title"], "Good check")
+
+    def test_cutoff_first_reply_retries_with_doubled_limit_and_succeeds(self):
+        self.write_runs([
+            {"date": "2026-11-20", "project": "shop", "task": "t1", "model": "m1", "private": False, "verdict": "fail", "note": "n1"},
+        ])
+        seen_limits = []
+
+        def fake_call(cfg, prompt, api_key, system=None, job=None, max_tokens=None):
+            seen_limits.append(max_tokens)
+            if len(seen_limits) == 1:
+                raise digest.ModelError("model reply cut off at max_tokens")
+            return {"candidates": [_cand("check", "After retry", [0])]}, 0.01, {}
+
+        with mock.patch.object(digest, "call_model", side_effect=fake_call):
+            summary, _ = retro.run(last=20, dry=True)
+
+        self.assertEqual(seen_limits, [retro.MAX_TOKENS, min(retro.MAX_TOKENS * 2, retro.MAX_TOKENS_CAP)])
+        self.assertEqual(summary["candidates"][0]["title"], "After retry")
 
     def test_invalid_json_fails_after_one_retry(self):
         self.write_runs([
@@ -452,4 +471,471 @@ class RetroApplyAndSuppressionTest(RetroBase):
         self.assertEqual(code, 0, err)
         self.assertIn("no quality runs", out)
         cm.assert_not_called()
+
+
+class RetroApplyAnsweredTest(RetroBase):
+    def _seed_live_run(self, now=None):
+        now = now or datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc)
+        rows = [
+            {"date": "2026-11-01", "project": "shop", "task": "t1", "model": "m1", "private": False, "verdict": "redo", "note": "missing lock"},
+            {"date": "2026-11-02", "project": "shop", "task": "t2", "model": "m1", "private": False, "verdict": "fail", "note": "bad lint"},
+        ]
+        self.write_runs(rows)
+        # Sorted by seen desc:
+        # 1: Enforce lint in CI (recommend=accept)
+        # 2: Keep functions short (recommend=reject)
+        # 3: Point to store lock (recommend=accept)
+        # 4: Remove old flag note (recommend=reject)
+        # 5: Expose status check (recommend=accept)
+        cands = [
+            _cand("check", "Enforce lint in CI", [0, 1], "accept", "Add lint step to ci.yml", "Caught twice"),
+            _cand("standard", "Keep functions short", [0, 1], "reject", "Limit to 40 lines", "Too rigid"),
+            _cand("pointer", "Point to store lock", [0, 1], "accept", "Link store.lock in guide", "Forgot lock"),
+            _cand("delete-rule", "Remove old flag note", [1], "reject", "Delete legacy note", "Confusing"),
+            _cand("info-access", "Expose status check", [0], "accept", "Show check output", "Missing context"),
+        ]
+        with mock.patch.object(digest, "call_model", return_value=({"candidates": cands}, 0.01, {})):
+            summary, _ = retro.run(last=20, dry=False, now=now)
+        return summary["id"], summary["ask_id"]
+
+    def _answer(self, ask_id, choice, note=""):
+        store.write("answers.json", {ask_id: {"choice": choice, "note": note, "at": "2026-11-06T08:00:00Z"}})
+
+    def test_answer_a_accepts_recommended_and_resolves(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a")
+
+        with mock.patch.object(sweep, "ensure_labels") as m_labels, \
+             mock.patch.object(sweep, "create_issue", side_effect=[201, 202, 203]) as m_issue:
+            code, out, err = run_cli("retro", "apply-answered")
+
+        self.assertEqual(code, 0, err)
+        self.assertIn(run_id, out)
+        self.assertIn(ask_id, out)
+        m_labels.assert_called_once_with("acme/app-a", "retro")
+        self.assertEqual(
+            [c.args[1] for c in m_issue.call_args_list],
+            ["Enforce lint in CI", "Point to store lock", "Expose status check"],
+        )
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual(store.inbox()["resolved"][0]["id"], ask_id)
+        rejs = [r for r in store.read_lines(retro.REL) if r.get("type") == "rejection"]
+        self.assertEqual({r["title"] for r in rejs}, {"Keep functions short", "Remove old flag note"})
+
+    def test_answer_b_accepts_all_and_resolves(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "b")
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[1, 2, 3, 4, 5]) as m_issue:
+            code, _, err = run_cli("retro", "apply-answered")
+
+        self.assertEqual(code, 0, err)
+        self.assertEqual(m_issue.call_count, 5)
+        self.assertEqual(store.inbox()["items"], [])
+        rejs = [r for r in store.read_lines(retro.REL) if r.get("type") == "rejection"]
+        self.assertEqual(rejs, [])
+
+    def test_answer_c_rejects_all_and_resolves(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "c")
+
+        with mock.patch.object(sweep, "ensure_labels") as m_labels, \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            code, _, err = run_cli("retro", "apply-answered")
+
+        self.assertEqual(code, 0, err)
+        m_labels.assert_not_called()
+        m_issue.assert_not_called()
+        self.assertEqual(store.inbox()["items"], [])
+        rejs = [r for r in store.read_lines(retro.REL) if r.get("type") == "rejection"]
+        self.assertEqual(len(rejs), 5)
+
+    def test_note_override_applies_exact_accept_and_reject(self):
+        cases = [
+            ("a", "accept 1,3; reject 2", [1, 3, 5], [2, 4]),
+            ("a", "reject 1; accept 2, 4", [2, 3, 4, 5], [1]),
+            ("b", "reject 2, 4", [1, 3, 5], [2, 4]),
+            ("c", "accept 1,3", [1, 3], [2, 4, 5]),
+        ]
+        for idx, (choice, note, want_accept, want_reject) in enumerate(cases):
+            with self.subTest(choice=choice, note=note):
+                # Reset state per subtest cleanly
+                self.setUp()
+                run_id, ask_id = self._seed_live_run(datetime(2026, 11, 5 + idx, 9, 0, tzinfo=timezone.utc))
+                self._answer(ask_id, choice, note=note)
+                with mock.patch.object(sweep, "ensure_labels"), \
+                     mock.patch.object(sweep, "create_issue", side_effect=list(range(10, 20))) as m_issue:
+                    code, _, err = run_cli("retro", "apply-answered")
+                self.assertEqual(code, 0, err)
+                self.assertEqual(m_issue.call_count, len(want_accept))
+                apply_rec = next(r for r in store.read_lines(retro.REL) if r.get("type") == "apply")
+                self.assertEqual(apply_rec["accept"], want_accept)
+                self.assertEqual(apply_rec["reject"], want_reject)
+                self.assertEqual(store.inbox()["items"], [])
+
+    def test_unparseable_note_applies_nothing_files_one_owner_item_and_does_not_resolve(self):
+        for bad_note in ["only 1", "accept 99", "accept 1; reject 1", "skip #2", "accept all"]:
+            with self.subTest(note=bad_note):
+                self.setUp()
+                run_id, ask_id = self._seed_live_run()
+                self._answer(ask_id, "a", note=bad_note)
+
+                with mock.patch.object(sweep, "ensure_labels") as m_labels, \
+                     mock.patch.object(sweep, "create_issue") as m_issue:
+                    code, out, err = run_cli("retro", "apply-answered")
+                    code2, out2, err2 = run_cli("retro", "apply-answered")
+
+                self.assertEqual(code, 0, err)
+                self.assertEqual(code2, 0, err2)
+                self.assertIn("note not understood", out)
+                self.assertIn("no answered retro runs", out2)
+                m_labels.assert_not_called()
+                m_issue.assert_not_called()
+
+                rows = store.read_lines(retro.REL)
+                self.assertFalse(any(r.get("type") == "apply" for r in rows))
+                self.assertEqual(sum(1 for r in rows if r.get("type") == "note_error"), 1)
+
+                items = store.inbox()["items"]
+                self.assertEqual(len(items), 2)
+                self.assertEqual(items[0]["id"], ask_id)
+                self.assertIn("Retro note not understood", items[1]["title"])
+                self.assertIn("note not understood", items[1]["why"])
+
+        # Editing the note to a valid one applies it and resolves both the ask and the error item
+        self._answer(ask_id, "a", note="reject 1")
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[301, 302]):
+            code3, _, err3 = run_cli("retro", "apply-answered")
+        self.assertEqual(code3, 0, err3)
+        self.assertEqual(store.inbox()["items"], [])
+
+    def test_double_run_does_nothing_the_second_time(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a")
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[401, 402, 403]) as m_issue:
+            code1, _, err1 = run_cli("retro", "apply-answered")
+            code2, out2, err2 = run_cli("retro", "apply-answered")
+
+        self.assertEqual(code1, 0, err1)
+        self.assertEqual(code2, 0, err2)
+        self.assertEqual(m_issue.call_count, 3)
+        self.assertIn("no answered retro runs", out2)
+        self.assertEqual(sum(1 for r in store.read_lines(retro.REL) if r.get("type") == "apply"), 1)
+
+    def test_dry_run_and_lock_contention_do_nothing(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "b")
+
+        with mock.patch.object(sweep, "create_issue") as m_issue:
+            code, out, err = run_cli("retro", "apply-answered", "--dry-run")
+        self.assertEqual(code, 0, err)
+        self.assertIn("dry run", out)
+        m_issue.assert_not_called()
+        self.assertEqual(len(store.inbox()["items"]), 1)
+
+        with store.lock(".retro-apply.lock", wait=False):
+            res, msg = retro.apply_answered()
+        self.assertEqual(res["applied"], [])
+        self.assertIn("in progress", msg)
+
+    def test_partial_create_issue_failure_never_repeats_issues_on_retry(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "b")
+
+        created_titles = []
+
+        def flaky_create_issue(repo, title, body, source, labels=()):
+            created_titles.append(title)
+            if len(created_titles) == 3:
+                raise store.FactoryError("gh rate limit exceeded")
+            return 500 + len(created_titles)
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=[]), \
+             mock.patch.object(sweep, "create_issue", side_effect=flaky_create_issue):
+            code1, out1, _ = run_cli("retro", "apply-answered")
+            code2, out2, err2 = run_cli("retro", "apply-answered")
+
+        self.assertEqual(code1, 1)
+        self.assertIn(run_id, out1)
+        self.assertIn("gh rate limit exceeded", out1)
+        self.assertEqual(code2, 0, err2)
+        self.assertIn(f"applied {run_id}", out2)
+
+        expected_titles = [
+            "Enforce lint in CI",
+            "Keep functions short",
+            "Point to store lock",
+            "Remove old flag note",
+            "Expose status check",
+        ]
+        # Candidate 3 was attempted on run 1 (failed) and run 2 (succeeded); all others created once
+        self.assertEqual(
+            {t: created_titles.count(t) for t in expected_titles},
+            {
+                "Enforce lint in CI": 1,
+                "Keep functions short": 1,
+                "Point to store lock": 2,
+                "Remove old flag note": 1,
+                "Expose status check": 1,
+            },
+        )
+        apply_rows = [r for r in store.read_lines(retro.REL) if r.get("type") == "apply"]
+        self.assertEqual(len(apply_rows), 1)
+        self.assertEqual([iss["number"] for iss in apply_rows[0]["issues"]], [501, 502, 504, 505, 506])
+        self.assertEqual(store.inbox()["items"], [])
+
+    def test_changed_answer_after_partial_failure_keeps_opened_issue_accepted(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "b")
+
+        def fail_on_third(repo, title, body, source, labels=()):
+            if title == "Point to store lock":
+                raise store.FactoryError("gh rate limit exceeded")
+            return {"Enforce lint in CI": 801, "Keep functions short": 802}[title]
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=fail_on_third):
+            code1, _, _ = run_cli("retro", "apply-answered")
+        self.assertEqual(code1, 1)
+
+        # The owner changes the answer: candidate 2 already has issue #802.
+        self._answer(ask_id, "c")
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=[]), \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            code2, out2, err2 = run_cli("retro", "apply-answered")
+        self.assertEqual(code2, 0, err2)
+        m_issue.assert_not_called()
+
+        rows = store.read_lines(retro.REL)
+        apply_rec = next(r for r in rows if r.get("type") == "apply")
+        self.assertEqual(apply_rec["accept"], [1, 2])
+        self.assertEqual(apply_rec["reject"], [3, 4, 5])
+        self.assertEqual([iss["number"] for iss in apply_rec["issues"]], [801, 802])
+        rejected = {r["title"] for r in rows if r.get("type") == "rejection"}
+        self.assertNotIn("Enforce lint in CI", rejected)
+        self.assertNotIn("Keep functions short", rejected)
+
+    def test_huge_index_on_the_command_line_is_a_one_line_error(self):
+        run_id, _ = self._seed_live_run()
+        code, _, err = run_cli("retro", "apply", run_id, "--accept", "9" * 5000)
+        self.assertEqual(code, 1)
+        self.assertIn("bad --accept index", err)
+
+    def test_huge_index_in_note_is_not_understood_and_does_not_crash(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a", "accept " + "9" * 5000)
+        with mock.patch.object(sweep, "create_issue") as m_issue:
+            code, out, err = run_cli("retro", "apply-answered")
+        self.assertEqual(code, 0, err)
+        self.assertIn("not understood", out)
+        m_issue.assert_not_called()
+        titles = [it["title"] for it in store.inbox()["items"]]
+        self.assertIn(f"Retro note not understood ({run_id})", titles)
+
+    def test_manual_apply_waits_while_the_apply_answered_cron_holds_its_lock(self):
+        import threading
+        run_id, _ = self._seed_live_run()
+        result = {}
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[701]) as m_issue:
+            with store.lock(".retro-apply.lock"):
+                t = threading.Thread(target=lambda: result.update(
+                    out=run_cli("retro", "apply", run_id, "--accept", "1", "--reject", "2,3,4,5")))
+                t.start()
+                t.join(0.5)
+                self.assertTrue(t.is_alive())  # blocked on the cron's lock
+                m_issue.assert_not_called()
+            t.join(10)
+        self.assertEqual(result["out"][0], 0, result["out"][2])
+        self.assertEqual(m_issue.call_count, 1)
+
+    def test_manual_apply_resolves_open_ask_and_note_error_items(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a", note="only 1")
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            code1, _, err1 = run_cli("retro", "apply-answered")
+        self.assertEqual(code1, 0, err1)
+        m_issue.assert_not_called()
+        self.assertEqual(len(store.inbox()["items"]), 2)
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[601, 602]):
+            code_manual, _, err_manual = run_cli("retro", "apply", run_id, "--accept", "1,3", "--reject", "2,4,5")
+        self.assertEqual(code_manual, 0, err_manual)
+        self.assertEqual(len(store.inbox()["items"]), 2)
+
+        with mock.patch.object(sweep, "ensure_labels") as m_labels2, \
+             mock.patch.object(sweep, "create_issue") as m_issue2:
+            code2, out2, err2 = run_cli("retro", "apply-answered")
+            code3, out3, err3 = run_cli("retro", "apply-answered")
+
+        self.assertEqual(code2, 0, err2)
+        self.assertEqual(code3, 0, err3)
+        self.assertIn("already applied", out2)
+        self.assertIn("no answered retro runs", out3)
+        m_labels2.assert_not_called()
+        m_issue2.assert_not_called()
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual(len(store.inbox()["resolved"]), 2)
+
+    def test_two_bad_notes_then_good_note_resolves_all_error_items(self):
+        run_id, ask_id = self._seed_live_run()
+
+        self._answer(ask_id, "a", note="only 1")
+        code1, _, err1 = run_cli("retro", "apply-answered")
+        self.assertEqual(code1, 0, err1)
+
+        self._answer(ask_id, "a", note="skip #2")
+        code2, _, err2 = run_cli("retro", "apply-answered")
+        self.assertEqual(code2, 0, err2)
+
+        self.assertEqual(len(store.inbox()["items"]), 3)
+
+        self._answer(ask_id, "a", note="reject 1")
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[701, 702]):
+            code3, _, err3 = run_cli("retro", "apply-answered")
+        self.assertEqual(code3, 0, err3)
+        self.assertEqual(store.inbox()["items"], [])
+        self.assertEqual(len(store.inbox()["resolved"]), 3)
+
+    def test_note_override_strips_trailing_punctuation_and_spaces(self):
+        cases = [
+            ("a", "Accept 1, 3 and reject 2.", [1, 3, 5], [2, 4]),
+            ("c", "accept 1,3;", [1, 3], [2, 4, 5]),
+            ("c", "accept 1, 2, . ", [1, 2], [3, 4, 5]),
+        ]
+        for idx, (choice, note, want_accept, want_reject) in enumerate(cases):
+            with self.subTest(choice=choice, note=note):
+                self.setUp()
+                _, ask_id = self._seed_live_run(datetime(2026, 11, 5 + idx, 9, 0, tzinfo=timezone.utc))
+                self._answer(ask_id, choice, note=note)
+                with mock.patch.object(sweep, "ensure_labels"), \
+                     mock.patch.object(sweep, "create_issue", side_effect=list(range(10, 20))):
+                    code, _, err = run_cli("retro", "apply-answered")
+                self.assertEqual(code, 0, err)
+                apply_rec = next(r for r in store.read_lines(retro.REL) if r.get("type") == "apply")
+                self.assertEqual(apply_rec["accept"], want_accept)
+                self.assertEqual(apply_rec["reject"], want_reject)
+                self.assertEqual(store.inbox()["items"], [])
+
+        understood, _, _, _ = retro._parse_override_note(".", 5)
+        self.assertFalse(understood)
+
+    def test_apply_error_continues_other_runs_and_exits_nonzero_without_filing_item(self):
+        run1, ask1 = self._seed_live_run(datetime(2026, 11, 5, 9, 0, tzinfo=timezone.utc))
+        store.write("answers.json", {ask1: {"choice": "a", "note": "", "at": "2026-11-06T08:00:00Z"}})
+
+        self.write_runs([
+            {"date": "2026-11-06", "project": "shop", "task": "t3", "model": "m1", "private": False, "verdict": "fail", "note": "missing check"},
+        ])
+        cands2 = [_cand("check", "Add second check", [0], "reject", "Add check", "Once")]
+        with mock.patch.object(digest, "call_model", return_value=({"candidates": cands2}, 0.01, {})):
+            s2, _ = retro.run(last=20, dry=False, now=datetime(2026, 11, 12, 9, 0, tzinfo=timezone.utc))
+        run2, ask2 = s2["id"], s2["ask_id"]
+
+        store.write("answers.json", {
+            ask1: {"choice": "a", "note": "", "at": "2026-11-06T08:00:00Z"},
+            ask2: {"choice": "c", "note": "", "at": "2026-11-13T08:00:00Z"},
+        })
+
+        cfg = config.load()
+        cfg["retro"].pop("issue_repo", None)
+        store.write(config.CONFIG_REL, cfg)
+
+        code, out, _ = run_cli("retro", "apply-answered")
+        self.assertEqual(code, 1)
+        self.assertIn(run1, out)
+        self.assertIn("retro.issue_repo", out)
+        self.assertIn(f"applied {run2}", out)
+
+        open_ids = [it["id"] for it in store.inbox()["items"]]
+        self.assertEqual(open_ids, [ask1])
+        self.assertEqual([it["id"] for it in store.inbox()["resolved"]], [ask2])
+
+    def test_retry_after_a_crash_finds_the_orphan_issue_instead_of_opening_another(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a")
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[11, KeyboardInterrupt()]):
+            with self.assertRaises(KeyboardInterrupt):  # the process dies right after GitHub opened issue 2
+                retro.apply(run_id, accept="1,2", reject="3,4,5")
+        rows = store.read_lines(retro.REL)
+        self.assertEqual(sum(1 for r in rows if r.get("type") == "issue_pending"), 2)
+        self.assertEqual(sum(1 for r in rows if r.get("type") == "issue"), 1)
+
+        listed = [{"number": 9, "body": f"<sub>retro-{run_id}-item-20</sub>"},  # another item: not it
+                  {"number": 10, "body": "x", "pull_request": {}},
+                  {"number": 12, "body": f"...\n\n<sub>retro-{run_id}-item-2</sub>"}]
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=listed) as m_list, \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            res, _ = retro.apply(run_id, accept="1,2", reject="3,4,5")
+        m_issue.assert_not_called()
+        m_list.assert_called_once()
+        self.assertIn("issues?state=all", m_list.call_args.args[1])
+        self.assertIn("since=", m_list.call_args.args[1])
+        self.assertEqual(sorted(c["number"] for c in res["issues"]), [11, 12])
+
+    def test_retry_with_no_orphan_on_github_opens_the_issue_once(self):
+        run_id, _ = self._seed_live_run()
+        with store.lock():
+            store.append_line(retro.REL, {"type": "issue_pending", "run_id": run_id, "idx": 1, "date": "2026-11-05"})
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=[]), \
+             mock.patch.object(sweep, "create_issue", return_value=21) as m_issue:
+            retro.apply(run_id, accept="1", reject="2,3,4,5")
+        self.assertEqual(m_issue.call_count, 1)
+        self.assertIn(f"<sub>retro-{run_id}-item-1</sub>", m_issue.call_args.args[2])
+
+    def test_orphan_issue_stays_accepted_when_the_answer_changed_to_reject(self):
+        run_id, _ = self._seed_live_run()
+        with store.lock():
+            store.append_line(retro.REL, {"type": "issue_pending", "run_id": run_id, "idx": 1, "date": "2026-11-05T09:00:00Z"})
+        listed = [{"number": 31, "body": f"<sub>retro-{run_id}-item-1</sub>"}]
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=listed) as m_list, \
+             mock.patch.object(sweep, "create_issue", return_value=40) as m_issue:
+            res, out = retro.apply(run_id, accept="2", reject="1,3,4,5")
+        m_issue.assert_called_once()  # only candidate 2; candidate 1 is the orphan #31
+        self.assertIn("since=2026-11-05T08:50:00Z", m_list.call_args.args[1])  # 10 minutes early
+        self.assertEqual(sorted(c["number"] for c in res["issues"] if c["index"] == 1), [31])
+        self.assertEqual(sorted(r["index"] for r in res["rejected"]), [3, 4, 5])
+        self.assertIn("kept 1", out)
+
+    def test_a_failed_issue_list_opens_no_duplicate(self):
+        run_id, _ = self._seed_live_run()
+        with store.lock():
+            store.append_line(retro.REL, {"type": "issue_pending", "run_id": run_id, "idx": 1, "date": "2026-11-05T09:00:00Z"})
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", side_effect=store.FactoryError("gh: rate limited")), \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            with self.assertRaises(store.FactoryError):
+                retro.apply(run_id, accept="1", reject="2,3,4,5")
+        m_issue.assert_not_called()
+
+    def test_unexpected_error_in_one_run_is_recorded_and_others_still_apply(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a")
+        with mock.patch.object(retro, "apply", side_effect=OSError("disk full")):
+            code, out, _ = run_cli("retro", "apply-answered")
+        self.assertEqual(code, 1)
+        self.assertIn("OSError: disk full", out)
+
+    def test_cron_and_jobs_registration(self):
+        self.assertIn("retro-apply", jobs.MOVABLE)
+        crontab_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "deploy", "crontab.txt")
+        with open(crontab_path, encoding="utf-8") as f:
+            crontab = f.read()
+        self.assertIn("# factory-retro-apply", crontab)
+        self.assertIn("factory job run retro-apply --every 15 --", crontab)
+        self.assertIn("factory retro apply-answered", crontab)
 

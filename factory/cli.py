@@ -3571,7 +3571,18 @@ def retro_run(a):
 
 def retro_apply(a):
     from . import retro as retro_mod
-    return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
+    # The apply-answered cron holds this lock: waiting for it means apply reads the rows the cron wrote, so the
+    # two never open the same issues. apply itself cannot take it (the cron calls apply while holding it).
+    with store.lock(".retro-apply.lock"):
+        return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
+
+
+def retro_apply_answered(a):
+    from . import retro as retro_mod
+    res, text = retro_mod.apply_answered(dry=a.dry_run)
+    if res.get("errors"):
+        a.exit_code = 1  # cron logs show it, and the next run retries
+    return res, text
 
 
 # ---------- notify ----------
@@ -4731,6 +4742,8 @@ def parser():
     p.add_argument("run_id", help="retro run id from retro.jsonl")
     p.add_argument("--accept", default="", help="comma-separated 1-based candidate numbers to accept (e.g. 1,3)")
     p.add_argument("--reject", default="", help="comma-separated 1-based candidate numbers to reject (e.g. 2,4,5)")
+    p = cmd(g, "apply-answered", retro_apply_answered, "apply answered retro inbox items and resolve them (cron, every 15 min)", write=True)
+    p.add_argument("--dry-run", action="store_true", help="print what would be applied without opening issues or resolving items")
 
     g = group("notify", "email each person the asks that wait on them, as they chose on the Team screen")
     p = cmd(g, "run", notify_run, "send the daily digests and instant gate mails that are due (cron, every 5 minutes)", write=True)
