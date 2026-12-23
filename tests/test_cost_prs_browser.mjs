@@ -70,9 +70,9 @@ async function run() {
     for (const hash of ["#/all/usage/tokens/by-pr", "#/all/usage/cost"]) {
       await page.goto(fixture.url + hash, { waitUntil: "networkidle" });
       await page.waitForSelector(".pc-tbl");
-      const kpiCount = await page.locator(".tok-kpis .tok-kpi").count();
+      const kpiCount = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").count();
       ok(kpiCount === 4, `${hash}: renders 4 KPI cards (got ${kpiCount})`);
-      const est = await page.locator(".tok-kpis .measured-lbl", { hasText: "Estimated" }).count();
+      const est = await page.locator("#sec-by-pr .tok-kpis .measured-lbl", { hasText: "Estimated" }).count();
       ok(est >= 1, `${hash}: displays Estimated pill`);
       const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
       ok(noOverflow, `${hash}: no horizontal overflow at 1280px`);
@@ -85,7 +85,7 @@ async function run() {
     // 2. Loaded state (7d default: PR #142, PR #138, PR #131, PR #125, Issue #88, Issue #91 = 6 rows)
     const rows7d = await page.locator("tr[data-pc-id]").count();
     ok(rows7d === 6, `7d default shows 6 rows (got ${rows7d})`);
-    const bodyText7d = await page.locator("#main").innerText();
+    const bodyText7d = await page.locator("#sec-by-pr").innerText();
     ok(bodyText7d.includes("Merged PRs") && bodyText7d.includes("4"), "7d counts 4 merged PRs");
     ok(bodyText7d.includes("Closed issues") && bodyText7d.includes("2"), "7d counts 2 closed issues");
     ok(/\bpartial\b/i.test(bodyText7d), "partial badge shown for PR #131");
@@ -99,18 +99,18 @@ async function run() {
     }
 
     // 3. Window pills: 24h vs 30d
-    await page.click('[data-pc-period="24h"]');
+    await page.click('#tokTimePills [data-period="24h"]');
     const rows24h = await page.locator("tr[data-pc-id]").count();
     ok(rows24h === 2, `24h window shows 2 rows (#142 and #88, got ${rows24h})`);
 
-    await page.click('[data-pc-period="30d"]');
+    await page.click('#tokTimePills [data-period="30d"]');
     const rows30d = await page.locator("tr[data-pc-id]").count();
     ok(rows30d === 8, `30d window shows 8 rows (includes #118 and #119, got ${rows30d})`);
-    const sharedText = await page.locator("#main").innerText();
+    const sharedText = await page.locator("#sec-by-pr").innerText();
     ok(/\bshared\b/i.test(sharedText), "30d window shows shared badge on split-session PRs");
 
     // Back to 7d
-    await page.click('[data-pc-period="7d"]');
+    await page.click('#tokTimePills [data-period="7d"]');
     ok((await page.locator("tr[data-pc-id]").count()) === 6, "Returned cleanly to 7d window");
 
     // 4. Kind filter, search input + clear, project card toggle, dedupe toggle
@@ -133,11 +133,11 @@ async function run() {
     ok((await page.locator("tr[data-pc-id]").count()) === 6, "Clicking active project card toggles back to All");
 
     // Dedupe checkbox off vs on changes rolled-up badge and totals
-    const totalOn = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const totalOn = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     await page.click("#prCostDedupe");
-    const bodyOff = await page.locator("#main").innerText();
+    const bodyOff = await page.locator("#sec-by-pr").innerText();
     ok(!bodyOff.includes("rolled up"), "Unchecked dedupe removes rolled-up marker from issue row");
-    const totalOff = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const totalOff = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     ok(totalOff !== totalOn, `Unchecked dedupe adds rolled-up issue cost (${totalOn} -> ${totalOff})`);
     await page.click("#prCostDedupe");
 
@@ -167,7 +167,7 @@ async function run() {
     ok(!(await page.locator("#costDrawer").evaluate((d) => d.open)), "Escape closes peek drawer");
 
     // 7. Tooltip check on numbers at 1280px
-    const kpiVal = page.locator(".tok-kpis .tok-kpi .val[data-tip]").first();
+    const kpiVal = page.locator("#sec-by-pr .tok-kpis .tok-kpi .val[data-tip]").first();
     await kpiVal.focus();
     await kpiVal.hover();
     await page.waitForFunction(() => {
@@ -185,19 +185,19 @@ async function run() {
 
     // Empty window / project state renders .empty-box with action buttons
     await page.click('[data-pc-proj="beta-cli"]');
-    await page.click('[data-pc-period="24h"]');
-    ok((await page.locator(".empty-box").count()) === 1, "Empty 24h project window renders .empty-box");
+    await page.click('#tokTimePills [data-period="24h"]');
+    ok((await page.locator("#sec-by-pr .empty-box").count()) === 1, "Empty 24h project window renders .empty-box");
     await page.click("#prCostExpand30d");
     ok((await page.locator("tr[data-pc-id]").count()) === 1, "Switch to 30 d window restores Beta CLI PR");
     await page.click("[data-pc-proj-clear]");
-    await page.click('[data-pc-period="7d"]');
+    await page.click('#tokTimePills [data-period="7d"]');
 
     await page.evaluate(() => { prCostState.loading = true; render(); });
     ok((await page.locator('[role="status"] .skel-box').count()) >= 1, "Loading state renders skeleton boxes");
     await page.evaluate(() => { prCostState.loading = false; render(); });
 
     await page.evaluate(() => { prCostState.error = "GraphQL rate limit reached"; render(); });
-    const errText = await page.locator(".err-box").innerText();
+    const errText = await page.locator("#sec-by-pr .err-box").innerText();
     ok(errText.includes("GraphQL rate limit reached"), "Error state renders .err-box with error message");
     await page.evaluate(() => { prCostState.error = null; render(); });
 
@@ -227,7 +227,7 @@ async function run() {
     const iss88Cost = await page.locator('tr[data-pc-id="issue-acme/acme-web-88"] .cost-main').innerText();
     const iss88Text = await page.locator('tr[data-pc-id="issue-acme/acme-web-88"]').innerText();
     ok(!iss88Text.includes("rolled up"), "Closed issues filter does not mark Issue #88 as rolled up when PR #142 is hidden");
-    const kpiIssueOnly = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const kpiIssueOnly = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     const footIssueOnly = await page.locator("table.pc-tbl tfoot td").last().innerText();
     ok(kpiIssueOnly !== "$0.00" && kpiIssueOnly === footIssueOnly, `Closed issues filter counts issue cost in KPI & footer (${kpiIssueOnly})`);
     await page.click('[data-pc-kind="all"]');
@@ -236,7 +236,7 @@ async function run() {
     ok((await page.locator("tr[data-pc-id]").count()) === 1, "Search '88' filters to Issue #88 only");
     const search88RowText = await page.locator('tr[data-pc-id="issue-acme/acme-web-88"]').innerText();
     ok(!search88RowText.includes("rolled up"), "Search '88' does not mark Issue #88 as rolled up when PR #142 is hidden");
-    const kpiSearch88 = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const kpiSearch88 = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     const footSearch88 = await page.locator("table.pc-tbl tfoot td").last().innerText();
     ok(kpiSearch88 === iss88Cost && footSearch88 === iss88Cost, `Search '88' KPI/footer match Issue #88 row cost (${iss88Cost})`);
     await page.click("#prCostSearchClr");
@@ -316,8 +316,8 @@ async function run() {
       DATA.prCosts.rows = DATA.prCosts.rows.filter(r => r.project !== "beta-cli");
       render();
     });
-    await page.click('[data-pc-period="30d"]');
-    const kpiTruncUnfiltered = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    await page.click('#tokTimePills [data-period="30d"]');
+    const kpiTruncUnfiltered = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     const footTruncUnfiltered = await page.locator("table.pc-tbl tfoot td").last().innerText();
     const footTruncUnknown = await page.locator("table.pc-tbl tfoot").innerText();
     ok(kpiTruncUnfiltered === "$999.99" && footTruncUnfiltered === "$999.99",
@@ -335,15 +335,15 @@ async function run() {
     ok((await page.locator("#prCostTruncNote").isVisible()), "Filtered truncated 30d shows #prCostTruncNote");
     const truncNoteText = await page.locator("#prCostTruncNote").innerText();
     ok(truncNoteText.includes("newest 200 shown, totals cover those only"), `Trunc note text accurate (${truncNoteText})`);
-    const kpiTruncFiltered = await page.locator(".tok-kpis .tok-kpi").first().locator(".val").innerText();
+    const kpiTruncFiltered = await page.locator("#sec-by-pr .tok-kpis .tok-kpi").first().locator(".val").innerText();
     const cardTruncFiltered = await page.locator('[data-pc-proj="acme-web"] .proj-cost').innerText();
     const footTruncFiltered = await page.locator("table.pc-tbl tfoot td").last().innerText();
     ok(kpiTruncFiltered !== "$600.00" && kpiTruncFiltered === cardTruncFiltered && kpiTruncFiltered === footTruncFiltered,
       `Filtered truncated 30d matches KPI, card, and footer from rows (${kpiTruncFiltered} / ${cardTruncFiltered} / ${footTruncFiltered})`);
 
     await page.click('[data-pc-proj="beta-cli"]');
-    ok((await page.locator(".empty-box").count()) === 0, "Project with backend items outside newest 200 rows does not show empty-window box");
-    const outsideSliceBody = await page.locator("#main").innerText();
+    ok((await page.locator("#sec-by-pr .empty-box").count()) === 0, "Project with backend items outside newest 200 rows does not show empty-window box");
+    const outsideSliceBody = await page.locator("#sec-by-pr").innerText();
     ok(outsideSliceBody.includes("newest 200 shown, totals cover those only") && !outsideSliceBody.includes("No merged PRs or closed issues in 30d"),
       "Outside-slice project shows truncation note instead of empty state");
     await page.click('[data-pc-proj-clear]');
@@ -352,7 +352,7 @@ async function run() {
       delete window.__origPrCosts;
       render();
     });
-    await page.click('[data-pc-period="7d"]');
+    await page.click('#tokTimePills [data-period="7d"]');
 
     // 8f. Finding 5: drawer safe URL check, .dw-title overflow-wrap:anywhere, and Split by model token column
     await page.evaluate(() => {

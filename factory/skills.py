@@ -360,8 +360,7 @@ def scan_usage(con=None, projects_dir=None, days=30, now=None, known_skills=None
     native_to_hc = {}
     if con:
         try:
-            roots, threads = t3.load_threads(con)
-            hcs = t3.handles_for(threads)
+            hcs = t3.thread_handles(con)
             for row in con.execute("select thread_id, driver, payload_json from orchestration_v2_projection_provider_threads"):
                 if isinstance(row, (tuple, list)) and len(row) >= 3:
                     tid, driver, payload = row[0], row[1], row[2]

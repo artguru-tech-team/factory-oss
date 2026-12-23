@@ -28,6 +28,7 @@ ASK_SENDER = "growth-ask"  # a money test's question: it must not count as the o
 RUNS_MAX = 30
 AUTONOMY = ("observe", "propose", "act")
 VERDICTS = ("keep", "iterate", "rollback")
+OUTCOMES = {"keep": "kept", "iterate": "iterating", "rollback": "rolled-back"}  # a verdict -> the idea's status and its test's outcome
 FOCUS_MULT = 1.5
 MONEY_TAGS_DEFAULT = ("checkout", "payment", "pricing", "billing", "customer-email")
 SOURCE_CLIP = 500
@@ -91,6 +92,7 @@ def _idea_ok(i):
     return (isinstance(i, dict) and all(isinstance(i.get(k), str) for k in ("id", "product", "title", "status"))
             and all(type(i.get(k)) is int and i[k] >= 1 for k in ("impact", "confidence"))
             and (i.get("result") is None or isinstance(i["result"], dict))
+            and isinstance(i.get("history", []), list) and all(isinstance(t, dict) for t in i.get("history", []))
             and type(i.get("effort")) in (int, float) and i["effort"] > 0 and isinstance(i.get("tags", []), list))
 
 
@@ -290,12 +292,17 @@ def propose(product, ideas_list):
 # ---------- overrides ----------
 
 def pin(idea_id, undo=False, now=None):
-    """Pin (or unpin) an idea.  Records dissent when pinned != agent_top."""
+    """Pin (or unpin) an idea.  One pin among a product's proposed ideas: a new pin unpins the old one.  Records dissent when pinned != agent_top."""
     now = _now_dt(now)
     with _txn() as st:
         idea = _find_idea(st, idea_id)
         idea["pin"] = not undo
-        if not undo:
+        if not undo and idea["status"] == "proposed":  # only proposed ideas are ranked, so only their pins compete
+            for old in st["ideas"]:
+                if old["product"] == idea["product"] and old["status"] == "proposed" and old.get("pin") and old is not idea:
+                    old["pin"] = False
+                    st["dissent"].pop(old["id"], None)
+                    _log(st, old["product"], f"unpinned {old['id']} (replaced by {idea_id})", now)
             top = agent_top(idea["product"], st, now)
             if top and top["id"] != idea_id:
                 st["dissent"][idea_id] = {
@@ -303,7 +310,9 @@ def pin(idea_id, undo=False, now=None):
                     "top": top["id"],
                     "pinned": idea_id,
                 }
-        else:
+            else:
+                st["dissent"].pop(idea_id, None)  # the agent agrees now
+        elif undo:
             st["dissent"].pop(idea_id, None)
         _log(st, idea["product"], f"{'pinned' if not undo else 'unpinned'} {idea_id}", now)
     return idea
@@ -394,9 +403,11 @@ def reject(idea_id, rule_label=None, now=None):
 
 
 def _anchor():
-    """The project the owner's items are filed on: growth.project, else the first open one, among those the page draws."""
-    shown = [p["id"] for p in store.projects() if not p.get("closedAt") and not store.why_hidden(p)]
-    return config.get("growth.project") if config.get("growth.project") in shown else next(iter(shown), None)
+    """The project the owner's items are filed on, among those the page draws: growth.project, even closed (the page
+    draws closed projects), else the first open one."""
+    shown = [p for p in store.projects() if not store.why_hidden(p)]
+    want = config.get("growth.project")
+    return want if any(p["id"] == want for p in shown) else next((p["id"] for p in shown if not p.get("closedAt")), None)
 
 
 def _ask_state(item_id):
@@ -443,7 +454,7 @@ def ask(idea_id, now=None):
             raise FactoryError(f"the owner said no to {idea_id} as it is ({item['id']}): edit it or reject it")
         project = _anchor()
         if not project:
-            raise FactoryError("no open project the page draws to file the question on: set growth.project")
+            raise FactoryError("no project the page draws to file the question on: set growth.project")
         why = (f"{store.strip_links(idea['title'])}. Product {idea['product']}; "
                f"metric: {store.strip_links(_line(idea.get('metric') or 'none set', 200))}; "
                f"guardrail: {store.strip_links(_line(idea.get('guardrail') or 'none set', 200))}. Impact {idea['impact']}, confidence "
@@ -457,6 +468,42 @@ def ask(idea_id, now=None):
         idea.update(askItem=item["id"], askHash=asked)
         _log(st, idea["product"], f"asked about {idea_id}: {item['id']}", now)
     return item
+
+
+# ---------- a test's record ----------
+
+def _reading(st, product):
+    """The product's metric as it reads now, or None: the next run overwrites it, so a test keeps its own copy."""
+    m = st["metrics"].get(product)
+    return {k: m.get(k) for k in ("at", "name", "value")} if isinstance(m, dict) else None
+
+
+def _begin(st, idea, now, auto):
+    """Open a test on the idea: who started it, the pick a pin went over, and the metric before."""
+    if idea["status"] != "proposed":
+        st["dissent"].pop(idea["id"], None)  # a rerun is not a pick over the ranking
+    dissent = st["dissent"].get(idea["id"])
+    idea.update(history=_tests(idea), status="running", startedAt=store.iso(now), auto=auto, seen=not auto, result=None,
+                over=dissent.get("top") if dissent else None, before=_reading(st, idea["product"]))
+    idea.pop("prev", None)
+
+
+def _finish(st, idea, outcome, now):
+    """Close the idea's test into its history, with its own log lines (the shared log keeps only the last 200)."""
+    word = re.compile(rf"(?<![\w-]){re.escape(idea['id'])}(?![\w-])")
+    log = [{"at": e["at"], "text": e["text"]} for e in st["log"] if e["at"] >= (idea.get("startedAt") or "")
+           and word.search(e["text"].split(";")[0])]  # after the ";" a verdict names the pick its pin went over
+    idea.setdefault("history", []).append({**{k: idea.get(k) for k in ("startedAt", "auto", "over", "before")}, **(idea.get("result") or {}),
+                 "endedAt": store.iso(_now_dt(now)), "outcome": outcome, "log": log[-20:]})
+
+
+def _tests(idea):
+    """The idea's finished tests, oldest first. One that ended before tests kept a record has only its start and result."""
+    past = [{"outcome": OUTCOMES.get(t.get("verdict")), **t} for t in idea.get("history", [])]
+    begun, res = idea.get("startedAt"), idea.get("result") or {}
+    if begun and idea["status"] not in ("running", "verdict", "paused") and not any(t.get("startedAt") == begun for t in past):
+        past.append({"startedAt": begun, "auto": idea.get("auto"), **res, "outcome": OUTCOMES.get(res.get("verdict"), "stopped")})
+    return past
 
 
 def start(idea_id, now=None):
@@ -483,10 +530,7 @@ def start(idea_id, now=None):
                 raise FactoryError(f"{idea_id} was edited after the owner's yes: file the question again with `factory growth ask {idea_id}`")
             spent = item["id"]
             idea["askItem"] = None  # spent: a rerun needs a new yes
-        if idea.get("result"):
-            idea.setdefault("history", []).append({"startedAt": idea.get("startedAt"), **idea["result"]})
-        idea.update(status="running", startedAt=store.iso(now), auto=False, seen=True, result=None)
-        idea.pop("prev", None)
+        _begin(st, idea, now, auto=False)
         _log(st, idea["product"], f"started {idea_id}", now)
     if spent:
         _spend(spent)
@@ -503,6 +547,7 @@ def stop(idea_id, now=None):
         idea["status"] = "rejected"
         idea.pop("prev", None)
         _log(st, idea["product"], f"stopped {idea_id}", now)
+        _finish(st, idea, "stopped", now)
     return idea
 
 
@@ -596,7 +641,8 @@ def result(idea_id, delta, n, why="", breach=False, now=None):
                 f"{idea_id} is not running (status: {idea['status']!r})"
             )
         idea["result"] = {
-            "delta": delta, "n": n, "verdict": None, "why": str(why), "breach": breach
+            "delta": delta, "n": n, "verdict": None, "why": str(why), "breach": breach,
+            "after": _reading(st, idea["product"]),
         }
         idea["status"] = "paused" if breach else "verdict"
         _log(st, idea["product"],
@@ -618,6 +664,8 @@ def verdict(idea_id, by, undo=False, now=None):
             del idea["prev"]
             if idea.get("result"):
                 idea["result"]["verdict"] = None
+            if (done := idea.get("history")) and done[-1].get("startedAt") == idea.get("startedAt"):
+                done.pop()  # the test is not finished any more
             _log(st, idea["product"], f"verdict undone on {idea_id}, back to {prev}", now)
             return idea
         if idea["status"] not in ("verdict", "paused"):
@@ -627,14 +675,14 @@ def verdict(idea_id, by, undo=False, now=None):
         # check for dissent log
         dissent = st["dissent"].get(idea_id)
         idea["prev"] = idea["status"]
-        status_map = {"keep": "kept", "iterate": "iterating", "rollback": "rolled-back"}
-        idea["status"] = status_map[by]
+        idea["status"] = OUTCOMES[by]
         if idea.get("result"):
             idea["result"]["verdict"] = by
         msg = f"verdict {by} on {idea_id}"
         if dissent:
             msg += f"; you pinned {idea_id} over {dissent['top']}; verdict: {by}"
         _log(st, idea["product"], msg, now)
+        _finish(st, idea, OUTCOMES[by], now)
     return idea
 
 
@@ -706,7 +754,7 @@ def run(now=None):
             elif level == "act" and not _money_configured():
                 trace.append(f"{product}: not starting anything on my own: set growth.money_tags to the tags that touch money in your products")
             elif level == "act" and top.get("reversible") is True and not _is_money(top):
-                top.update(status="running", startedAt=store.iso(now), auto=True, seen=False)
+                _begin(st, top, now, auto=True)
                 did.append(f"Started on my own: {top['title']} (reversible, no money path)")
                 trace.append(f"{product}: auto-started {top['id']}")
                 _log(st, product, f"started {top['id']} on my own", now)
@@ -788,15 +836,16 @@ def _step(d):
 
 def memo(now=None):
     """Run the agent, then file at most one inbox action item listing what needs the owner. Nothing on a
-    quiet day, while an earlier memo is open, or with no project to anchor it. A source that failed is never a quiet day."""
+    quiet day or while an earlier memo is open. A source that failed is never a quiet day.
+    No project to file it on raises: a waiting decision is never dropped in silence."""
     now = _now_dt(now)
     rec = run(now)
     dec, bad = decisions(now), rec.get("errors") or []
     if _open_memo() or not (dec or bad):
         return None
     anchor = _anchor()
-    if not anchor:
-        return None
+    if not anchor:  # a decision is waiting: saying nothing would hide it
+        raise FactoryError(f"{len(dec)} decision(s) waiting, {len(bad)} source(s) failed, and no project the page draws to file the memo on: set growth.project")
     fix = store.strip_links(f"Fix the growth agent's sources: {', '.join(bad)}")
     step_texts = [store.strip_links(_step(d)) for d in dec[:4 - bool(bad)]]
     title = (step_texts[0].split(":")[0] if step_texts else fix)[:80]
@@ -841,8 +890,12 @@ def overview(now=None):
             "held": [{**h, "idea": v(h["idea"])} for h in _held(product, st)],
         }
 
+    history = [{**t, "id": i["id"], "product": i["product"], "title": i["title"], "reason": i.get("why") or ""} for i in st["ideas"] for t in _tests(i)]
+    history.sort(key=lambda t: str(t.get("endedAt") or t.get("startedAt") or ""), reverse=True)
+
     return {
         "products": products_out,
+        "history": history,
         "rules": st["rules"],
         "weights": st["weights"],
         "decisions": [{**d, "idea": v(d["idea"])} for d in decisions(now)],

@@ -171,6 +171,7 @@ RULES = {
     "/api/budget": OWNER_ONLY,
     "/api/bugs": OWNER_ONLY,
     "/api/control": OWNER_ONLY,
+    "/api/doctor": OWNER_ONLY,
     "/api/effort": OWNER_ONLY,
     "/api/features": OWNER_ONLY,
     "/api/growth": OWNER_ONLY,

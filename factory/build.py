@@ -104,7 +104,9 @@ def project_data(p, product, today, warnings):
                    # the page reads scopes[0] as the whole project, as in the prototype ("Whole programme")
                    scopes=[["Whole project", list(range(len(names)))]]
                    + [[n, [names.index(x) for x in idx]] for n, idx in p.get("scopes", [])],
-                   added=p.get("added", 0), series=manual_series(p, today), undatedMerged=0)
+                   added=p.get("added", 0), series=manual_series(p, today), undatedMerged=0,
+                   # Flow lists a PR linked to a phase on the project's row
+                   phasePrs=[k for ph in p["phases"] for k, _ in ph.get("prs", [])])
     elif p["kind"] == "loop":
         out.update({k: p.get(k) for k in ("metric", "unit", "baseline", "target", "running", "lastActive", "createdAt")})
         out["exps"] = [e[:3] for e in p["exps"]]
@@ -143,8 +145,9 @@ def log_rows(box, projects, ids):
 def agents_data(products, projects, now, warnings, cost_ctx=None):
     try:
         with closing(t3.connect()) as con:
-            rows, sessions = t3.agents(products, projects, now, con)
-            thread_map, hcs = t3.thread_attribution_map(con, products, projects)
+            proj_out = {}
+            rows, sessions = t3.agents(products, projects, now, con, proj_out=proj_out, include_gone_proj=True)
+            thread_map, hcs = t3.thread_attribution_map(con, products, projects, proj=proj_out or None)
             rates = t3.success_rates(con, now)
         agents_down = None
     except (sqlite3.Error, t3.T3SchemaError, OSError, store.FactoryError) as e:
@@ -770,9 +773,7 @@ def collect(now=None):
     now = now or datetime.now(timezone.utc)
     today = now.date()
     warnings = []
-    products = store.products()
-    if not products:
-        raise FactoryError("no products yet: factory product set <key> --name ... --workspace ... --repo ...")
+    products = store.products()  # none on a new instance: the page opens on Settings > Products & sources
     raw = [p for p in store.projects() if p["product"] in products]
     asked = sources.phase_prs_keys(raw)
     rows = sources.prs_for(asked, warnings)

@@ -572,6 +572,8 @@ try {
   }
 
   // Verify that scrolling at 390px keeps timeline items visible (no blank band)
+  // "6. Rules" leads to Settings > Policies, which has no comms screen tabs: go back to the timeline
+  await pageMobile.goBack();
   await pageMobile.click('button[data-rc-screen="home"]');
   await pageMobile.waitForSelector("#rcHomeTimeline", { state: "visible" });
   for (const scrollY of [0, 400, 800, 1200, 1600]) {

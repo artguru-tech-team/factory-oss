@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, relay, sources, store
+from . import config, relay, screens, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -246,7 +246,7 @@ def _is_valid_product(prod, name: str = ""):
 def automation_url() -> str | None:
     """The dashboard's Develop queue link (config site.url), or None when it is not set."""
     base = config.get("site.url")
-    return f"{base.rstrip('/')}/#/all/pipeline/flow/prs" if isinstance(base, str) and base.strip() else None
+    return f"{base.rstrip('/')}/#/all/pipeline/flow/items/prs" if isinstance(base, str) and base.strip() else None
 
 
 def close_comment() -> str:
@@ -333,6 +333,12 @@ def _apply_meta(cur, a):
         if v is not None:
             if key == "color" and not _HEX.match(v):
                 raise FactoryError(f"--color must be a hex colour like #4670CF, got {v!r}")
+            cur[key] = v
+    for key in ("pr_cap", "cuts_per_day"):
+        v = getattr(a, key, None)
+        if v is not None:
+            if v < 1:
+                raise FactoryError(f"--{key.replace('_', '-')} must be 1 or more, got {v}")
             cur[key] = v
     ci_wf = getattr(a, "ci_workflow", None)
     if ci_wf is not None:
@@ -538,7 +544,10 @@ def decide(
     base_sha: str | None = None,
 ) -> dict:
     state = state or {}
-    flow = (state.get("products", {}) or {}).get(product, {}).get("flow")
+    prod_cfg = (state.get("products", {}) or {}).get(product, {})
+    flow = prod_cfg.get("flow")
+    cap = prod_cfg.get("pr_cap") or 10
+    cuts_per_day = prod_cfg.get("cuts_per_day") or 1
     now_utc = _now_utc(now)
     now_tunis = now_utc.astimezone(TUNIS)
     today_tunis = now_tunis.date()
@@ -556,7 +565,7 @@ def decide(
             unmapped_reason = f"{unmapped_count} commit(s) on develop without a PR: not shipped"
 
     # Oldest first, except PRs the owner moved to the front (`factory release queue-action <repo>#<n> front`):
-    # they come first, so they make the 10-PR cap and are the red that ships solo.
+    # they come first, so they make the PR cap and are the red that ships solo.
     repo = ((state.get("products", {}) or {}).get(product, {}).get("repo") or "").lower()
     fronted = {k.lower() for k, v in (state.get("queue_actions") or {}).items() if isinstance(v, dict) and "front" in v}
     prs_sorted = sorted(prs, key=lambda p: (f"{repo}#{p['number']}" not in fronted, p.get("mergedAt", "")))
@@ -615,16 +624,18 @@ def decide(
                 if timedelta(0) <= delta < timedelta(hours=24):
                     return _wait("rolled back under 24h ago")
 
-    # 5. wait if a journal "shipped" or "started" for product has today's Africa/Tunis date
-    for entry in journal:
-        if entry.get("product") == product and entry.get("event") in ("shipped", "started"):
-            at_str = entry.get("at")
-            if at_str:
-                at_dt = _try_parse_utc(at_str)
-                if at_dt is None:
-                    continue
-                if at_dt.astimezone(TUNIS).date() == today_tunis:
-                    return _wait("already released today")
+    # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
+    # With cuts_per_day > 1: wait once that many cuts started or shipped today, or while today's last cut is open.
+    today_events = _events_on(journal, product, today_tunis)
+    cuts_today = max(sum(1 for _, ev in today_events if ev == ev_name) for ev_name in ("started", "shipped"))
+    if cuts_per_day == 1:
+        if any(ev in ("shipped", "started") for _, ev in today_events):
+            return _wait("already released today")
+    else:
+        if cuts_today >= cuts_per_day:
+            return _wait("already released today")
+        if cuts_today and today_events[-1][1] not in CUT_FINISHED:
+            return _wait("today's earlier release is still open")
 
     # 6. wait if Saturday or Sunday (Africa/Tunis)
     if weekday_tunis in (5, 6):
@@ -634,14 +645,22 @@ def decide(
     if not ci_green:
         return _wait("CI is not green")
 
-    # 8. take the oldest 10 (the rest held: "over the 10-PR cap")
-    kept = candidate_prs[:10]
-    over_cap = candidate_prs[10:]
+    # 8. take the oldest `cap` PRs (default 10, the rest held: "over the N-PR cap").
+    # A later cut of the day ships no red PR: reds go solo, in the day's first cut.
     held_reasons: dict[int, str] = {}
     for p in no_release_prs:
         held_reasons[p["number"]] = "no-release label"
-    for p in over_cap:
-        held_reasons[p["number"]] = "over the 10-PR cap"
+    shippable = candidate_prs
+    if cuts_today and flow != "factory":
+        shippable = [p for p in candidate_prs if p.get("color") != "red"]
+        for p in candidate_prs:
+            if p.get("color") == "red":
+                held_reasons[p["number"]] = "a red PR ships only in the day's first cut"
+        if not shippable:
+            return _wait("only red PRs left: they ship in tomorrow's first cut")
+    kept = shippable[:cap]
+    for p in shippable[cap:]:
+        held_reasons[p["number"]] = f"over the {cap}-PR cap"
 
     # 9. Friday: keep only green PRs labelled bug/fix; none -> wait
     if weekday_tunis == 4:
@@ -735,8 +754,8 @@ def decide(
             ship_prs = candidate_prs
             held_reasons = {}
             reasons = [f"factory deploys all of main: {len(ship_prs)} PRs"]
-            if len(ship_prs) > 10:
-                reasons.append("over the 10-PR cap")
+            if len(ship_prs) > cap:
+                reasons.append(f"over the {cap}-PR cap")
             if not all_reds and _score(ship_prs) == "red":
                 reasons.append("4 or more yellows make this release red")
 
@@ -1003,6 +1022,76 @@ def status(product: str | None = None, now: datetime | None = None) -> tuple[dic
         return obj, "\n".join(lines)
 
 
+GREEN_CONCLUSIONS = ("success", "skipped", "neutral")
+VOUCHING_EVENTS = ("push", "schedule", "workflow_run")  # triggers that run the commit's own tree with no inputs
+
+
+def _workflow_runs(repo: str, head_sha: str) -> list:
+    wf_runs = []
+    for page in range(1, 11):
+        runs_res = sources.gh_json(
+            "api", f"repos/{repo}/actions/runs?head_sha={head_sha}&per_page=100&page={page}") or {}
+        page_runs = runs_res.get("workflow_runs", []) if isinstance(runs_res, dict) else []
+        wf_runs.extend(page_runs)
+        if len(page_runs) < 100:
+            break
+    return wf_runs
+
+
+def _red_check_runs(runs: list, suite_key: dict) -> list:
+    """The check runs that keep CI red, judging each job by its newest attempt that ran to the end.
+
+    One attempt is one check suite (one workflow run). A new run of a workflow on the same commit
+    leaves the old run's check runs in place, so check runs are grouped by (workflow file, trigger,
+    job name) and then by suite. The trigger stays in the key: a manual dispatch may do different
+    work than the push run it follows, so it never replaces it. Attempts whose runs of that name
+    were all cancelled are skipped, and the newest remaining attempt decides: every run of that
+    name in it must be green (two jobs of one run can share a name). With several attempts the
+    deciding one must hold a success, since a skipped or neutral job proves nothing ran.
+    A group whose attempts were all cancelled carries no verdict: it stays red unless the same job
+    of the same workflow file ran to a success under another trigger. A skipped or neutral job
+    never vouches (nothing ran). Only push, schedule and workflow_run vouch: a dispatch may do other
+    work (inputs, payload) and a pull_request run tests a merge ref. Accepted trade-off: a schedule
+    pass vouches for a push job even if the push run had push-only steps.
+    A check run with no known workflow keys on its own suite, and one with no suite on its own id.
+    """
+    groups: dict = {}
+    mapped = set()  # owners that are a known (workflow file, trigger)
+    for r in runs:
+        suite = (r.get("check_suite") or {}).get("id")
+        attempt = suite if suite is not None else ("run", r.get("id"))
+        owner = suite_key.get(suite, attempt)
+        if suite in suite_key:
+            mapped.add(owner)
+        groups.setdefault((owner, r.get("name")), {}).setdefault(attempt, []).append(r)
+    verdicts = {}  # group key -> red check runs, or None when every attempt was cancelled
+    lenders = set()  # (workflow file, job name) that ran to a success under an automatic trigger
+    for key, attempts in groups.items():
+        ordered = sorted(attempts.values(), key=lambda a: min(r.get("id", 0) for r in a))
+        finished = [a for a in ordered if any(r.get("conclusion") != "cancelled" for r in a)]
+        if not finished:
+            verdicts[key] = None
+            continue
+        decisive = finished[-1]
+        bad = [r for r in decisive if r.get("conclusion") not in GREEN_CONCLUSIONS]
+        succeeded = any(r.get("conclusion") == "success" for r in decisive)
+        if not bad and len(ordered) > 1 and not succeeded:
+            bad = decisive
+        verdicts[key] = bad
+        owner, name = key
+        if not bad and succeeded and owner in mapped and owner[1] in VOUCHING_EVENTS:
+            lenders.add((owner[0], name))
+    red = []
+    for (owner, name), bad in verdicts.items():
+        if bad is None:
+            # all cancelled: green only when this job of the same workflow file succeeded under
+            # another trigger in VOUCHING_EVENTS
+            passed = owner in mapped and (owner[0], name) in lenders
+            bad = [] if passed else [r for a in groups[(owner, name)].values() for r in a]
+        red += bad
+    return red
+
+
 def ci_green(product: dict, sha: str | None = None) -> bool:
     repo = product["repo"]
     target_sha = sha or product.get("base", "develop")
@@ -1027,9 +1116,28 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
         runs.extend(page_runs)
         if len(page_runs) < 100:
             break
-    if not runs:
-        return True
-    return all(r.get("conclusion") in ("success", "skipped", "neutral") for r in runs)
+    wf_runs = None
+    bad = [r for r in runs if r.get("conclusion") not in GREEN_CONCLUSIONS]
+    names = [r.get("name") for r in runs]
+    if any(names.count(r.get("name")) > 1 for r in bad):
+        # Several attempts of one job: map each check suite to its workflow file and trigger to group them.
+        head_sha = runs[0].get("head_sha") or target_sha
+        wf_runs = _workflow_runs(repo, head_sha)
+        suite_key = {w["check_suite_id"]: (w["path"], w.get("event")) for w in wf_runs
+                     if w.get("check_suite_id") and w.get("path")}
+        bad = _red_check_runs(runs, suite_key)
+    if bad and all(r.get("name") == "Dependabot" and r.get("conclusion") == "failure" for r in bad):
+        # A Dependabot update job fails when no update is possible, not when code is
+        # broken. A check name is not an identity, so skip only checks whose suite
+        # belongs to a GitHub-run Dependabot workflow (path dynamic/dependabot/...).
+        # target_sha may be a branch name; the runs filter needs the commit sha.
+        if wf_runs is None:
+            wf_runs = _workflow_runs(repo, bad[0].get("head_sha") or target_sha)
+        dependabot_suites = {w.get("check_suite_id") for w in wf_runs
+                             if w.get("check_suite_id") and w.get("event") == "dynamic"
+                             and str(w.get("path", "")).startswith("dynamic/dependabot/")}
+        bad = [r for r in bad if (r.get("check_suite") or {}).get("id") not in dependabot_suites]
+    return not bad
 
 
 def _format_queue_lines(q: dict) -> list[str]:
@@ -1081,10 +1189,11 @@ def _format_queue_lines(q: dict) -> list[str]:
             num = ask.get("number")
             prefix = f"{repo}#{num}" if repo else f"#{num}"
             lines.append(f"  - {prefix} {ask.get('title', '')}{why_str}")
+        place = f"{screens.name('projects/flow')} > Other PRs"
         if auto_url:
-            lines.append(f"  (decide in Develop queue: {auto_url})")
+            lines.append(f"  (decide in {place}: {auto_url})")
         else:
-            lines.append("  (decide in Develop queue)")
+            lines.append(f"  (decide in {place})")
     else:
         lines.append("  (none)")
 
@@ -1268,7 +1377,12 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
         if dt is None:
             continue
         if dt.astimezone(TUNIS).date() == today_date:
-            events_by_prod.setdefault(entry.get("product"), []).append(entry.get("event"))
+            events_by_prod.setdefault(entry.get("product"), []).append((dt, entry.get("event")))
+
+    def since_verdict(evts, v):
+        # A product with several cuts a day: only events after today's verdict belong to its cut.
+        at = _try_parse_utc(v.get("at") or "")
+        return [ev for dt, ev in evts if at is None or dt >= at]
 
     if product is not None:
         today_str = today_date.strftime("%Y-%m-%d") if hasattr(today_date, "strftime") else str(today_date)
@@ -1276,7 +1390,7 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
         v = today_verdicts.get(product, {})
         if not (v.get("relayed") is True and bool(v.get("ship"))):
             return False
-        evts = events_by_prod.get(product, [])
+        evts = since_verdict(events_by_prod.get(product, []), v)
         started_idx = -1
         terminal_idx = -1
         for idx, ev in enumerate(evts):
@@ -1288,9 +1402,10 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
             return terminal_idx < started_idx
         return terminal_idx == -1
 
-    for prod, evts in events_by_prod.items():
+    for prod, timed in events_by_prod.items():
         if prod == "factory":
             continue
+        evts = [ev for _, ev in timed]
         started_idx = -1
         terminal_idx = -1
         for idx, ev in enumerate(evts):
@@ -1308,7 +1423,7 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
             if prod == "factory":
                 continue
             if v.get("relayed") is True and bool(v.get("ship")):
-                evts = events_by_prod.get(prod, [])
+                evts = since_verdict(events_by_prod.get(prod, []), v)
                 if not any(ev in ("shipped", "rolled-back", "rollback-failed") for ev in evts):
                     return True
 
@@ -1391,7 +1506,37 @@ def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: 
         asked.setdefault(k, today.isoformat())
 
 
-def plan(now: datetime | None = None, only: str | None = None, dry: bool = False) -> dict:
+CUT_FINISHED = ("shipped", "rolled-back", "rollback-failed")
+FACTORY_OPEN = "the factory's own release is still open"  # a later cut's wait: nothing was read
+
+
+def _events_on(journal: list, product: str, day) -> list:
+    """The product's journal (time, event) pairs dated `day` in Africa/Tunis, oldest first."""
+    out = []
+    for e in journal:
+        at = _try_parse_utc(e.get("at") or "") if e.get("product") == product else None
+        if at is not None and at.astimezone(TUNIS).date() == day:
+            out.append((at, e.get("event")))
+    return sorted(out, key=lambda t: t[0])
+
+
+def _keep_stored(state: dict, name: str, stored: dict, today_date) -> bool:
+    """True when today's relayed verdict stands. A product with cuts_per_day > 1 plans again when
+    that verdict was a wait, or when its cut started after the verdict and has finished."""
+    if not stored or not (stored.get("relayed") is True or stored.get("queue_relayed")):
+        return False
+    if ((state.get("products") or {}).get(name) or {}).get("cuts_per_day", 1) <= 1:
+        return True
+    if not stored.get("ship"):
+        return False
+    stored_at = _try_parse_utc(stored.get("at") or "")
+    events = _events_on(state.get("journal") or [], name, today_date)
+    started = any(ev == "started" and (stored_at is None or at >= stored_at) for at, ev in events)
+    finished = bool(events) and events[-1][1] in CUT_FINISHED
+    return not (started and finished)
+
+
+def plan(now: datetime | None = None, only: str | None = None, dry: bool = False, later_cut: bool = False) -> dict:
     now_utc = _now_utc(now)
     today_tunis = now_utc.astimezone(TUNIS).strftime("%Y-%m-%d")
     today_date = now_utc.astimezone(TUNIS).date()
@@ -1406,6 +1551,10 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         products_to_process = [only]
     else:
         products_to_process = [p for p in sorted(products_cfg.keys()) if p != "factory"]
+    if later_cut:
+        # The midday run: only products that cut more than once a day; the others keep their morning plan.
+        products_to_process = [p for p in products_to_process if p != "factory"
+                               and (products_cfg[p].get("cuts_per_day") or 1) > 1]
 
     computed_verdicts: dict[str, dict] = {}
     computed_prs: dict[str, list[dict]] = {}
@@ -1418,13 +1567,25 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
     for name in products_to_process:
         prod_cfg = products_cfg[name]
         today_stored = state.get("verdicts", {}).get(today_tunis, {}).get(name)
-        if today_stored and (today_stored.get("relayed") is True or today_stored.get("queue_relayed")):
+        if _keep_stored(state, name, today_stored, today_date):
             computed_verdicts[name] = today_stored
             if not dry:
                 waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
             continue
 
-        if name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
+        factory_events = _events_on(state.get("journal", []), "factory", today_date)
+        factory_open = (factory_events and factory_events[-1][1] not in CUT_FINISHED) or _has_release_in_flight(
+            state.get("journal", []), today_date, verdicts=state.get("verdicts", {}), product="factory")
+        if later_cut and factory_open:
+            v = {
+                "verdict": "wait",
+                "ship": [],
+                "held": [],
+                "reasons": [FACTORY_OPEN],
+                "score": "green",
+            }
+            prs = []
+        elif name == "factory" and _has_release_in_flight(state.get("journal", []), today_date, verdicts=state.get("verdicts", {})):
             v = {
                 "verdict": "wait",
                 "ship": [],
@@ -1468,7 +1629,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                      "reasons": [f"production already failing {', '.join(names)}: "
                                  + "; ".join(f"{f['name']} {f['detail']}".strip() for f in failing)]}
 
-        read_ok = not str((v.get("reasons") or [""])[0]).startswith(("could not read", "other releases still in flight"))
+        read_ok = not str((v.get("reasons") or [""])[0]).startswith(("could not read", "other releases still in flight", FACTORY_OPEN))
         if not dry:
             try:
                 from . import queue as queue_mod
@@ -1548,7 +1709,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         cur_state.setdefault("stale_asked", {})
         for name, v in computed_verdicts.items():
             existing = cur_state["verdicts"][today_tunis].get(name, {})
-            if existing.get("relayed") is True or existing.get("queue_relayed"):
+            if _keep_stored(cur_state, name, existing, today_date):
                 continue
             new_v = {
                 **v,

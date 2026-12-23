@@ -1,5 +1,5 @@
 // Playwright browser test for the Product manager view.
-// Covers: Today (tiles, morning memo with a failing launch first), Lifecycle (stage dots, stuck rows first, Unstick sends an agent, then
+// Covers: Today (tiles, morning memo with a failing launch first), a stuck Flow item (Unstick sends an agent, then
 // Undo; a failed merged-not-in-prod read shows its banner), Roadmap priority (Approve then Undo), Signals (an
 // ignored signal is gone after a reload), After launch (chips, a recorded day-1 check, a verdict then Undo, the launch kit line, Draft the missing then Undo, the asked line, its reply panel, Mark as told then Undo), the support-error banner, the quiet day, and on Projects: sidebar badge, tiles, filter by a tile, Close then
 // Undo (server and lists follow), a finished project with next work left out of Close all, Roadmaps (a proposed draft and an empty product, Approve one row, Drop then Undo another), Open prototype, Merged not in prod, the closed toggle on the Projects list, empty and
@@ -69,11 +69,10 @@ const shot = (page, name) => page.screenshot({ path: path.join(outDir, name), fu
 const apiPm = page => page.evaluate(async url => (await fetch(url)).json(), `${base.origin}/api/pm${base.search}`);
 const FROW = ".pm-row:has(.pm-acts)";  // a sweep finding (Merged, not in prod rows carry no buttons)
 const PM_NAV = {
-  brief: { hash: "#/acme/agents/team/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
-  rules: { hash: "#/acme/settings/policies/pm", wait: '[data-gsub="pm"][aria-current="true"]' },
-  life: { hash: "#/acme/pipeline/flow/stages", wait: '[data-gsub="stages"][aria-current="true"]' },
-  sweep: { hash: "#/acme/pipeline/flow/sweep", wait: '[data-gsub="sweep"][aria-current="true"]' },
-  sig: { hash: "#/acme/pipeline/flow/signals", wait: '[data-gsub="signals"][aria-current="true"]' },
+  brief: { hash: "#/acme/agents/team/pm", wait: '#flowSide[open] [data-ask-kind="pm"]' },
+  flow: { hash: "#/acme/pipeline/flow/items", wait: "#main .flow-bar" },
+  sweep: { hash: "#/acme/pipeline/flow/items/sweep", wait: "#flowSide[open] [data-pm-run]" },  // Run now shows once the list is read
+  sig: { hash: "#/acme/pipeline/flow/items/idea", wait: "#flowSide[open] [data-pm-run]" },
   rm: { hash: "#/acme/pipeline/flow/drafts", wait: '[data-gsub="drafts"][aria-current="true"]' },
   after: { hash: "#/acme/pipeline/launch/day", wait: '[data-gsub="day"][aria-current="true"]' },
 };
@@ -83,6 +82,9 @@ const tab = async (page, k) => {
     await page.waitForFunction(([h, s]) => location.hash === h && Boolean(document.querySelector(s)), [PM_NAV.brief.hash, PM_NAV.brief.wait]);
     await page.waitForSelector('[data-pm-tab="prio"]');
     await page.click('[data-pm-tab="prio"]');
+    await page.waitForFunction(() => location.hash.endsWith("/pipeline/projects/roadmap"));
+    // the roadmap follows the product filter: every product's table is under All
+    await page.evaluate(() => { location.hash = "#/all/pipeline/projects/roadmap"; });
     await page.waitForSelector(".pm-prio");
     return;
   }
@@ -90,11 +92,26 @@ const tab = async (page, k) => {
   await page.evaluate(h => { if (location.hash !== h) location.hash = h; }, nav.hash);
   await page.waitForFunction(([h, s]) => location.hash === h && Boolean(document.querySelector(s)), [nav.hash, nav.wait]);
 };
+// the talk box is the Ask panel with the factory PM context, opened from the PM drawer
+const talk = async pg => {
+  await pg.click('#flowSideBody [data-ask-kind="pm"]');
+  await pg.waitForSelector("#askPm [data-pm-talk]");
+};
+const closeTalk = async pg => {
+  await pg.click("#askPanel [data-ask-close]");
+  await pg.waitForFunction(() => !document.querySelector("#askPanel").open);
+};
+// Flow lists projects from the morning run's snapshot, which this seed does not write: store the live answer, then drop it
+const snapFile = path.join(info.factoryHome, "pm-snapshot.json");
+const snapshot = async page => fs.writeFileSync(snapFile, JSON.stringify(await apiPm(page)));
+const dropSnapshot = () => fs.rmSync(snapFile, { force: true });
 // fake one GET /api/pm answer from the real one
 const patchPm = (page, change) => page.route("**/api/pm*", async r => {
   if (r.request().method() !== "GET") return r.continue();
-  const res = await r.fetch();
-  r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(change(await res.json())) });
+  try {
+    const res = await r.fetch();
+    await r.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(change(await res.json())) });
+  } catch (_) {}  // the fake was removed while this read was still in flight
 });
 
 try {
@@ -122,37 +139,30 @@ try {
   expect(((await page.locator(".pm-stat .n").nth(1).getAttribute("style")) || "").includes("var(--red)"), "stuck tile is not red");
   await shot(page, "today-stuck-tile.png");
 
-  // Lifecycle: one row per feature, stuck rows first, a dot per stage; Unstick sends the stage's agent, Undo removes the note
-  await tab(page, "life");
-  const lrows = page.locator(".pm-life tr:has(td)");
-  expect((await lrows.count()) === 12, `lifecycle rows ${await lrows.count()} != 12`);
-  expect((await page.locator(".pm-err").innerText()).includes("unreleased shop: gh: HTTP 502"), "Lifecycle does not show the failed merged read");
-  expect((await page.locator(".pm-life th").allInnerTexts()).slice(1, 12).join(",") === "Signal,Roadmap,Prototype,Validated,Build,Review,Develop,Prod,Announced,Day 7,Day 30",
-    `stage columns ${await page.locator(".pm-life th").allInnerTexts()}`);
-  const lfirst = await lrows.first().innerText();
-  expect(lfirst.includes("ACME-1") && lfirst.includes("stuck 20d") && lfirst.includes("Roadmap for 20 days (limit 14)"), `first lifecycle row: ${lfirst}`);
-  expect((await page.locator(".pm-life [data-pm-unstick]").count()) === 4, `Unstick buttons ${await page.locator(".pm-life [data-pm-unstick]").count()} != 4`);
-  expect((await page.locator(".pm-life .pm-st.stuck").count()) === 4, "stuck dots != 4");
-  const feeLife = page.locator(".pm-life tr", { hasText: "Usage-based billing engine" });
-  expect((await feeLife.locator(".pm-st.ok").count()) === 3 && (await feeLife.locator(".pm-st").nth(8).getAttribute("class")).includes("now"), "fee engine is not at Announced (Build, Develop, Prod done)");
-  expect((await page.locator(".pm-life tr", { hasText: "Audit log" }).locator(".pm-st").nth(5).getAttribute("class")).includes("now"), "disputes not at Review");
-  await shot(page, "lifecycle.png");
-  const kyc = page.locator(".pm-life tr", { hasText: "Lock SSO" });
+  // a stuck item is a Flow row now: Unstick sends the stage's agent, Undo removes the note
+  await snapshot(page);
+  await tab(page, "flow");
+  expect((await page.locator("#main").innerText()).includes("unreleased shop: gh: HTTP 502"), "Flow does not show the failed merged read");
   const inboxBefore = (await apiPm(page)).stats.inbox;
   const toDisp = () => { try { return JSON.parse(fs.readFileSync(path.join(info.factoryHome, "relay.json"), "utf8")).filter(m => m.thread === "t-dispatcher"); } catch (_) { return []; } };
-  await kyc.locator("button", { hasText: "Unstick" }).click();
-  await kyc.locator("text=nudged").waitFor();
-  expect(!(await kyc.locator("[data-pm-unstick]").count()), "a nudged row still shows Unstick");
+  const dw = page.locator("#flowDrawer");
+  await page.locator('tr[data-flow-id="kyc-lock"] .flow-t').first().click();
+  await dw.locator("[data-flow-act]", { hasText: "Unstick" }).click();
+  await dw.locator("[data-flow-undo]").waitFor();
+  expect(!(await dw.locator("[data-flow-act]").count()), "a nudged item still shows Unstick");
+  const nudged = () => Boolean(JSON.parse(fs.readFileSync(path.join(info.factoryHome, "pm.json"), "utf8")).nudged["kyc-lock"]);
   let lapi = await apiPm(page);
-  expect(lapi.lifecycle.find(r => r.id === "kyc-lock").nudged, "nudge not stored on the server");
+  expect(nudged(), "nudge not stored on the server");
   expect(lapi.stats.inbox === inboxBefore, `inbox items ${lapi.stats.inbox} != ${inboxBefore} after Unstick: an agent's step asks nothing`);
   expect(toDisp().length === 1 && toDisp()[0].raw.includes("kyc-lock"), "Unstick sends one agent to the dispatcher");
-  await shot(page, "lifecycle-nudged.png");
-  await kyc.locator("button", { hasText: "Undo" }).click();
-  await kyc.locator("button", { hasText: "Unstick" }).waitFor();
+  await shot(page, "flow-nudged.png");
+  await dw.locator("[data-flow-undo]").click();
+  await dw.locator("[data-flow-undo]").waitFor({ state: "detached" });
   lapi = await apiPm(page);
-  expect(!lapi.lifecycle.find(r => r.id === "kyc-lock").nudged, "Undo did not remove the nudge on the server");
+  expect(!nudged(), "Undo did not remove the nudge on the server");
   expect(lapi.stats.inbox === inboxBefore && toDisp().length === 1, "Undo changed the inbox or sent again (the sent agent stays)");
+  await page.keyboard.press("Escape");
+  dropSnapshot();
   // forget that send: the sections below need kyc-lock as a stuck row nobody was sent to
   const pmFile = path.join(info.factoryHome, "pm.json"), pmState = JSON.parse(fs.readFileSync(pmFile, "utf8"));
   delete pmState.sent["unstick:kyc-lock"];
@@ -281,7 +291,7 @@ try {
 
   // Roadmap priority: proposed order, Support tickets column shown only where connected, Approve then Undo moves the row on the server and back
   await tab(page, "prio");
-  const prioGroups = page.locator(".pm-grp");
+  const prioGroups = page.locator("#main .pm-grp");
   expect((await prioGroups.count()) === 2, `priority groups ${await prioGroups.count()} != 2`);
   const acmeGrp = prioGroups.nth(0), storeGrp = prioGroups.nth(1);
   const acmeHeads = await acmeGrp.locator(".pm-prio th").allInnerTexts();
@@ -425,7 +435,7 @@ try {
   expect((await page.locator(".pm-err").innerText()).startsWith("Could not read answers.json"), "unreadable source banner missing");
   expect((await page.locator(".pm-sig").count()) === 3, "signals tab lost its rows next to the source error");
   await tab(page, "prio");
-  expect(!(await page.locator(".pm-err").count()), "a signals source error leaked into the priority tab");
+  expect(!(await page.locator("#main .pm-err").count()), "a signals source error leaked into the priority tab");
   await page.unroute("**/api/pm*");
 
   // empty and error states (the API answers are faked)
@@ -453,7 +463,7 @@ try {
   const aShot = (pg, name) => pg.screenshot({ path: path.join(agentShots, name), fullPage: true });
   const queued = () => { try { return JSON.parse(fs.readFileSync(path.join(info.factoryHome, "relay.json"), "utf8")).filter(m => m.thread === "t-dispatcher"); } catch (_) { return []; } };
   const offFile = path.join(info.factoryHome, "dispatcher-off");
-  const q0 = queued().length;  // the Lifecycle Unstick above already sent one
+  const q0 = queued().length;  // the Flow Unstick above already sent one
   const ag = await open({ width: 1440, height: 900 });
   await ag.goto(pmUrl);
   await ag.waitForSelector(".pm-memo");
@@ -484,12 +494,13 @@ try {
   await tab(ag, "sweep");
   expect((await btn("build").count()) === 1 && (await btn("build").innerText()) === "Send build agent", "Send build agent should show on the proto finding");
 
-  // Lifecycle: stuck rows; preview, a 400 shows in the panel, then Send
-  await tab(ag, "life");
-  const stuck = await btn("unstick").count();
-  expect(stuck >= 1, "Send agent should show on a stuck row");
-  const target = await btn("unstick").first().getAttribute("data-t");
-  await btn("unstick").first().click();
+  // a stuck Flow item: preview, a 400 shows in the panel, then Send
+  await snapshot(ag);
+  await ag.reload();  // Flow keeps its first answer for the life of the page
+  await tab(ag, "flow");
+  const target = "acme:ACME-1";
+  await ag.locator(`tr[data-flow-id="${target}"] .flow-t`).first().click();
+  await btn("unstick", target).click();
   await ag.waitForSelector("[data-pm-agent-panel] pre");
   expect((await ag.locator("[data-pm-agent-panel] pre").innerText()).includes("is in stage Roadmap for"), "unstick preview text");
   await aShot(ag, "agent-preview.png");
@@ -503,16 +514,18 @@ try {
   await ag.unroute("**/api/pm*");
   await ag.click("[data-pm-agent-send]");
   await ag.waitForFunction(sel => document.querySelectorAll(sel).length === 0, "[data-pm-agent-panel]");
-  await ag.waitForSelector(".pm-life .pm-agent-asked");
-  expect((await btn("unstick").count()) === stuck - 1, "the sent row should lose its button");
+  await ag.waitForSelector("#flowDrawer .pm-agent-asked");
+  expect((await btn("unstick").count()) === 0, "the sent item should lose its button");
   expect((await ag.locator("#toast").allInnerTexts()).join(" ").includes("Agent asked: the dispatcher launches it"), "toast after Send");
   const q = queued().slice(q0);
   expect(q.length === 1 && q[0].raw.startsWith("Launch a T3 worktree thread") && q[0].raw.includes(target.split(":").pop()), "exactly one message to the dispatcher");
+  dropSnapshot();  // the stored answer does not re-read sends; the live one does
   const sent = (await apiPm(ag)).lifecycle.find(r => r.id === target);
   expect(sent.agent.sent && sent.agent.sent.msgId === q[0].id, "the page data should carry the sent record");
   const fog = await ag.evaluate(() => { const d = document.createElement("i"); d.style.color = "var(--fog)"; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; });
   expect((await ag.locator(".pm-agent-asked").first().evaluate(e => getComputedStyle(e).color)) === fog, "agent asked should be muted, not green");
   await aShot(ag, "agent-sent.png");
+  await ag.keyboard.press("Escape");
 
   // dispatcher offline: the buttons are disabled and say why
   fs.writeFileSync(offFile, "");
@@ -535,16 +548,18 @@ try {
   expect((await ap.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the agent preview open");
   await ap.locator("[data-pm-agent-panel]").scrollIntoViewIfNeeded();
   await ap.screenshot({ path: path.join(agentShots, "agent-390.png") });  // the viewport: a full-page shot hides the panel behind the fixed bottom bar
-  await tab(ap, "life");
-  expect((await ap.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px on the Lifecycle tab");
-  // the Lifecycle panel sits in a wide table: the message being approved must fit the card, not hide off to the right
-  await ap.locator('[data-pm-agent="unstick"]').first().click();
-  await ap.waitForSelector(".pm-agent-row [data-pm-agent-panel] pre");
-  const w = await ap.evaluate(() => ({ pre: document.querySelector(".pm-agent-row pre").getBoundingClientRect().width, lc: document.querySelector(".pm-lc").clientWidth }));
-  expect(w.pre <= w.lc, `Lifecycle preview wider than its card at 390 px: ${w.pre} > ${w.lc}`);
-  expect((await ap.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the Lifecycle preview open");
-  await ap.locator(".pm-agent-row [data-pm-agent-panel]").scrollIntoViewIfNeeded();
-  await ap.screenshot({ path: path.join(agentShots, "agent-390-lifecycle.png") });
+  await snapshot(ap);
+  await tab(ap, "flow");
+  expect((await ap.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px on Flow");
+  // the message being approved must fit the drawer, not hide off to the right
+  await ap.locator('tr[data-flow-id="acme:ACME-4"] .flow-t').first().click();
+  await ap.locator('#flowDrawer [data-pm-agent="unstick"]').click();
+  await ap.waitForSelector("#flowDrawer [data-pm-agent-panel] pre");
+  const w = await ap.evaluate(() => ({ pre: document.querySelector("#flowDrawer pre").getBoundingClientRect().width, body: document.querySelector("#flowDrawer .dw-body").clientWidth }));
+  expect(w.pre <= w.body, `the preview is wider than the drawer at 390 px: ${w.pre} > ${w.body}`);
+  await ap.locator("#flowDrawer [data-pm-agent-panel]").scrollIntoViewIfNeeded();
+  await ap.screenshot({ path: path.join(agentShots, "agent-390-flow.png") });
+  dropSnapshot();
   await ap.close();
 
   // phase 6b: Today follows prototype v7 (sections, Undo, rules) and the talk box messages the PM agent thread
@@ -555,10 +570,13 @@ try {
   const t6 = await open({ width: 1280, height: 900 });
   await t6.goto(pmUrl);
   await t6.waitForSelector(".pm-memo");
+  expect((await t6.locator("#main [data-pm-talk], #flowSide [data-pm-talk]").count()) === 0, "the talk box still draws in the page");
+  await talk(t6);
   const nothread = await t6.locator("[data-pm-talk]").innerText();
   expect(nothread.includes("No PM agent yet: run factory pm thread <id>"), `no thread: ${nothread}`);
   expect((await t6.locator("[data-pm-talk] input").count()) === 0, "the talk input shows with no PM thread");
   await shot(t6, "today-1280-nothread.png");
+  await closeTalk(t6);
   const heads = await t6.locator(".pm-h2 h2").allInnerTexts();
   expect(heads.join("|") === "Needs you|What I did this morning|Held back|Can wait|Product stages|The numbers|Sources the PM reads|What the PM may do alone", `Today sections: ${heads}`);
   const LABELS = ["Why it matters", "I recommend", "What happened"], dts = await t6.locator(".pm-gate dt").allInnerTexts();  // each gate card carries all three, in the order of v7
@@ -579,7 +597,7 @@ try {
   expect((await gateBtns(1)) === "Approve the new order,Keep the order,Not now,See priority", `reorder gate buttons: ${await gateBtns(1)}`);
   // v7 bolds the action phrase of the recommendation: the text before the first " (", ", " or " — "
   expect((await t6.locator(".pm-gate .pm-reco b").first().innerText()) === "Find which release started it", "only the action phrase of the recommendation is bold");
-  expect((await t6.locator(".pm-gate .pm-reco b").nth(1).innerText()) === "Approve the new order on the Priority tab", "the reorder recommendation's action phrase");
+  expect((await t6.locator(".pm-gate .pm-reco b").nth(1).innerText()) === "Approve the new order in Pipeline > Projects > Roadmap", "the reorder recommendation's action phrase");
   // item 13: each tile explains itself and the inbox tile links to the inbox
   const xs = await t6.locator(".pm-stat .x").allInnerTexts();
   expect(xs.length === 5 && xs[0] === "From the first customer ask to 30 days after launch." && xs[2] === "Checked at day 1, 7 and 30 after shipping.", `tile lines: ${xs}`);
@@ -703,6 +721,8 @@ try {
   // the talk box: a PM thread is set, a chip posts at once (no confirmation), the box says it is waiting for the PM
   cli("pm", "thread", "t-pm-1");
   await t6.reload();
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.waitForSelector("[data-pm-talk] .pm-chip");
   expect((await t6.locator("[data-pm-talk] .pm-chip").count()) === 3, "three example questions");
   const hdH = await t6.locator("[data-pm-talk] .hd").evaluate(e => e.getBoundingClientRect().height);
@@ -740,7 +760,7 @@ try {
   await t6.fill("#pm-askq", "");
 
   // item 5: the message list follows the newest message, and keeps its place when the owner scrolled up
-  for (let i = 0; i < 5; i++) cli("pm", "reply", `Answer ${i}\nline two\nline three\nline four`);
+  for (let i = 0; i < 5; i++) cli("pm", "reply", `Answer ${i}\nline two\nline three\nline four\nline five\nline six\nline seven\nline eight`);
   await t6.evaluate(() => pmTalkLoad());
   await t6.waitForSelector(".pm-msg.pm:has-text('Answer 4')");
   const atEnd = () => t6.evaluate(() => { const m = document.querySelector(".pm-msgs"); return m.scrollHeight > m.clientHeight && Math.abs(m.scrollHeight - m.clientHeight - m.scrollTop) < 4; });
@@ -787,31 +807,25 @@ try {
   await t6.evaluate(() => pmTalkLoad());
   await t6.waitForSelector(".pm-msg.pm:has-text('Another one')");
 
-  // point 4a & fix 5: 520 px height + fullscreen role=dialog aria-modal=true, focus management, Tab trap, Escape exit, and reset on leaving brief tab
+  // point 4a & fix 5: the box fills the panel; full screen is a modal dialog, Escape leaves full screen first, closing resets it
   const chatH = await t6.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
-  expect(Math.abs(chatH - 520) <= 1, `talk box height: ${chatH}px (expected 520)`);
+  expect(chatH > 600, `talk box height: ${chatH}px (expected it to fill the panel)`);
   await t6.locator("[data-pm-big]").click();
-  await t6.waitForSelector("[data-pm-talk].big");
-  expect(await t6.locator("#pmTalkVeil.on").isVisible(), "fullscreen veil visible");
-  expect(await t6.locator("[data-pm-talk].big").getAttribute("role") === "dialog" && await t6.locator("[data-pm-talk].big").getAttribute("aria-modal") === "true", "fullscreen dialog role/aria-modal");
+  await t6.waitForSelector("#askPanel.big:modal");
   expect((await t6.evaluate(() => document.activeElement && document.activeElement.id)) === "pm-askq", "focus moves to composer on fullscreen open");
-  expect(await t6.evaluate(() => document.getElementById("side")?.hasAttribute("inert") && document.querySelector(".topbar")?.hasAttribute("inert")), "background is inert in fullscreen");
-  // Tab stays trapped inside the fullscreen dialog
   for (let i = 0; i < 10; i++) await t6.keyboard.press("Tab");
-  expect(await t6.evaluate(() => !!document.activeElement?.closest("[data-pm-talk].big")), "Tab escaped fullscreen dialog");
-  const bigH = await t6.locator("[data-pm-talk].big").evaluate(e => e.getBoundingClientRect().height);
-  expect(bigH > 600, `fullscreen height: ${bigH}`);
-  if (await t6.evaluate(() => !document.getElementById("tip").hidden)) await t6.keyboard.press("Escape");
+  expect(await t6.evaluate(() => document.activeElement === document.body || !!document.activeElement.closest("#askPanel")), "Tab escaped fullscreen dialog");
+  const bigW = await t6.locator("#askPanel").evaluate(e => e.getBoundingClientRect().width);
+  expect(bigW >= 890, `fullscreen width: ${bigW}`);
   await t6.keyboard.press("Escape");
-  await t6.waitForFunction(() => !document.querySelector("[data-pm-talk].big"));
-  expect(await t6.evaluate(() => document.activeElement?.hasAttribute("data-pm-big") && !document.getElementById("side")?.hasAttribute("inert")), "focus returns to expand button and inert clears on close");
-  // leaving PM brief tab resets pmTalkBig
+  await t6.waitForFunction(() => !document.querySelector("#askPanel.big"));
+  expect(await t6.evaluate(() => document.querySelector("#askPanel").open && document.activeElement?.hasAttribute("data-pm-big")), "Escape leaves full screen only, focus on the expand button");
   await t6.locator("[data-pm-big]").click();
-  await t6.waitForSelector("[data-pm-talk].big");
-  await tab(t6, "life");
-  expect(await t6.evaluate(() => !pmTalkBig && !document.getElementById("side")?.hasAttribute("inert")), "leaving brief tab resets pmTalkBig and clears inert");
-  await tab(t6, "brief");
-  await t6.waitForSelector("[data-pm-talk]");
+  await t6.waitForSelector("#askPanel.big");
+  await closeTalk(t6);
+  expect(await t6.evaluate(() => !pmTalkBig && !document.querySelector("#askPm").innerHTML), "closing the panel resets full screen and drops the box");
+  await talk(t6);
+  expect((await t6.locator("#askPanel.big").count()) === 0, "the panel reopens full screen");
 
   // point 1 & 2 & fix 6 & 7: thin morning ping row, safe formatting (bold, lists, code spans, fenced code, XSS escaped), cardHref escaped, data-pm-talk-copy, and clickable links
   const nowIso = new Date().toISOString().replace(/\.\d+Z/, "Z");
@@ -850,13 +864,15 @@ try {
   expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="a1633"]').getAttribute("href")).endsWith("#/all/today/waiting"), "inbox a1633 link route");
   expect((await richBubble.locator('a.pm-ref[data-sprint-inbox="d1"]').getAttribute("href")).endsWith("#/all/today/waiting"), "inbox d1 link route");
   expect((await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').getAttribute("href")).endsWith("#/acme/pipeline/projects/cards/kyc-lock"), "project link route");
-  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/pipeline/flow/open-prs"), "known PR link route");
-  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/pipeline/flow/open-prs"), "unknown PR link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1490")').getAttribute("href")).endsWith("#/acme/pipeline/flow/items/prs"), "known PR link route");
+  expect((await richBubble.locator('a.pm-ref.pr:has-text("#1725")').getAttribute("href")).endsWith("#/all/pipeline/flow/items/prs"), "unknown PR link route");
   // clicking project link opens the project drawer, and back returns to PM
   await richBubble.locator('a.pm-ref.proj:has-text("kyc-lock")').click();
   await t6.waitForSelector("#drawer[open]");
   expect((await t6.locator("#drawer").innerText()).includes("Lock SSO"), "project link opens project drawer");
   await t6.goto(pmUrl);
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.waitForSelector("[data-pm-talk] .pm-ev");
 
   // point 3 & fix 2 & fix 4: reply action buttons only for exact named targets (no fallback, regex-escaped, negated suppressed), confirm before POST, per-target batch retry, open inbox max 3
@@ -944,8 +960,10 @@ try {
   expect((await openRmBtn.count()) === 1 && (await t6.locator(".pm-talk .pm-act", { hasText: "Open d1" }).count()) === 1, "Open roadmap and Open inbox buttons rendered");
   await openRmBtn.click();
   await t6.waitForSelector('[data-gsub="drafts"][aria-current="true"]');
+  expect(!(await t6.evaluate(() => document.querySelector("#askPanel").open)), "Open roadmap leaves the panel open");
   await t6.goto(pmUrl);
-  await t6.waitForSelector("[data-pm-talk]");
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
 
   // point 4b & fix 3: failed send shows Retry; pmTalkPending stays across failed reload until fresh items; relayRetry updates local state before reload
   let failGet = true;
@@ -993,6 +1011,7 @@ try {
   expect((await talkApi(t6)).items.slice(-1)[0].state === "queued", "relay Retry reset message to queued");
 
   // item 2: with a PM thread, an answer is sent to it and the card then says the PM takes it from here
+  await closeTalk(t6);
   await t6.locator(".pm-gate").nth(1).locator("button", { hasText: "Keep the order" }).click();
   await t6.waitForSelector(".pm-gate.answered");
   expect((await t6.locator(".pm-gate.answered").innerText()).includes("You answered: Keep the order. The PM takes it from here."), "answered card with a PM thread");
@@ -1004,6 +1023,8 @@ try {
   // the PM agent is offline: the box says so and offers Restart, which asks the dispatcher to relaunch it
   fs.writeFileSync(path.join(home, "pm-agent-off"), "");
   await t6.reload();
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.waitForSelector("[data-pm-restart]");
   const offText = await t6.locator("[data-pm-talk]").innerText();
   expect(offText.includes("offline: its thread stopped") && (await t6.locator("#pm-askq").count()) === 0 && (await t6.locator(".pm-chip").count()) === 0, `offline state: ${offText}`);
@@ -1015,6 +1036,8 @@ try {
   expect(relaunch && relaunch.raw === "Relaunch the PM agent thread with the brief in docs/pm-agent.md, then run `factory pm thread <new id>`. The old thread was t-pm-1.", `restart message: ${relaunch && relaunch.raw}`);
   fs.writeFileSync(path.join(home, "dispatcher-off"), "");
   await t6.reload();
+  await t6.waitForSelector(".pm-memo");
+  await talk(t6);
   await t6.locator("[data-pm-restart]").click();
   await t6.waitForSelector(".toast-err");
   expect((await t6.locator(".toast-err").innerText()).includes("dispatcher session is offline"), "Restart with the dispatcher offline gives no error");
@@ -1022,14 +1045,18 @@ try {
   await t6.close();
   const t6p = await open({ width: 390, height: 800 });
   await t6p.goto(pmUrl);
+  await t6p.waitForSelector(".pm-memo");
+  await talk(t6p);
   await t6p.waitForSelector("[data-pm-restart]");
   expect((await t6p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the PM agent offline");
   await shot(t6p, "today-390-offline.png");
   fs.unlinkSync(path.join(home, "pm-agent-off"));
   await t6p.reload();
+  await t6p.waitForSelector(".pm-memo");
+  await talk(t6p);
   await t6p.waitForSelector("[data-pm-talk] .pm-chip");
   const mobH = await t6p.locator("[data-pm-talk]").evaluate(e => Math.round(e.getBoundingClientRect().height));
-  expect(Math.abs(mobH - 560) <= 1, `mobile talk box height: ${mobH}px (expected 560)`);
+  expect(mobH > 600 && mobH <= 800, `mobile talk box height: ${mobH}px (expected the panel's)`);
   expect((await t6p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)) <= 0, "horizontal scroll at 390 px with the talk box");
   await shot(t6p, "today-390.png");
   await t6p.close();
@@ -1038,7 +1065,7 @@ try {
   const phone = await open({ width: 390, height: 800 });
   await phone.goto(pmUrl);
   await phone.waitForSelector(".pm-memo");
-  for (const k of ["brief", "life", "prio", "sig", "after", "rm", "sweep"]) {
+  for (const k of ["brief", "flow", "prio", "sig", "after", "rm", "sweep"]) {
     await tab(phone, k);
     const overflow = await phone.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow <= 0, `horizontal scroll at 390 px on ${k}: ${overflow}px`);
@@ -1053,8 +1080,8 @@ try {
     return !!el && window.getComputedStyle(el).display === "none";
   }), "opt columns hidden on mobile");
   await shot(phone, "pm-390.png");
-  await tab(phone, "life");
-  await shot(phone, "lifecycle-390.png");
+  await tab(phone, "flow");
+  await shot(phone, "flow-390.png");
   await phone.close();
 } catch (e) {
   problems.push(`test crashed: ${e.stack || e}`);

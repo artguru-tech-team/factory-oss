@@ -2,12 +2,14 @@
 // Covers:
 // - Every group/tab/pill URL loads at 1280 px and 390 px with no console error
 // - The right group is aria-current, the right tab aria-selected, the right pill aria-current
+// - A one-page tab has no pills: its old address shows that section, or opens that role drawer
 // - No horizontal scroll at 390 px (five groups fit the phone bar; pills scroll inside their row)
 // - Marked tabs (Planned / Prototype / In build) show their mark badge and no mock numbers
 // - Every hash of the seven-group layout, and the older ones, redirects to a page that renders
 // - The project hash opens the drawer from Pipeline > Projects; Escape closes it
 // - The sidebar Today badge and the phone bar show the one waiting count
-// - Settings > Coverage lists the map and answers "where did it go?"
+// - Settings > Where did it go? lists the map and answers "where did it go?"
+// - Settings > Products & sources lists the products and the metric sources
 //
 // Usage: PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_nav_browser.mjs
 
@@ -94,7 +96,8 @@ const routes = [];
   const { page } = await newPage({ width: 1280, height: 900 });
   await page.goto(url + "#/all/today/waiting", { waitUntil: "domcontentloaded" });
   const nav = await page.evaluate(() => Object.entries(GROUPS).flatMap(([g, G]) => G.tabs.flatMap(t =>
-    pillsOf(t).map(([s, , view, mark]) => ({ g, t: t[0], s, view, mark: mark || "" })))));
+    pillsOf(t).map(([s, , view, mark]) => ({ g, t: t[0], s, view, mark: mark || "", page: Boolean(ONE_PAGE[g + "/" + t[0]]),
+      sec: SEC_ALIAS[s] || s, role: g === "agents" && t[0] === "team" && !TEAM_SECTIONS.includes(s) })))));
   routes.push(...nav);
   const shape = await page.evaluate(() => ({
     groups: Object.values(GROUPS).map(G => G.label).join(","),
@@ -129,7 +132,18 @@ for (const r of routes) {
     }
     const tabSel = await page.evaluate(t => document.querySelector(`[data-gtab="${t}"]`)?.getAttribute("aria-selected") ?? "(missing)", r.t);
     check(tabSel === "true", `${hash} at ${name}: tab ${r.t} aria-selected is ${tabSel}`);
-    if (r.s) {
+    if (r.page) {
+      check(await page.locator("[data-gsub]").count() === 0, `${hash} at ${name}: a one-page tab still draws pills`);
+      if (r.role) check(await page.locator("#flowSide[open] #flowSideBody > *").count() > 0, `${hash} at ${name}: no role drawer`);
+      else {
+        const seen = await page.waitForFunction(id => {
+          const el = document.getElementById("sec-" + id), box = el?.getBoundingClientRect();
+          return box && box.top >= 0 && box.top < innerHeight;
+        }, r.sec, { timeout: 4000 }).then(() => true, () => false);
+        check(seen, `${hash} at ${name}: section ${r.sec} is not on screen`);
+        check(await page.locator("#flowSide[open]").count() === 0, `${hash} at ${name}: a drawer is open`);
+      }
+    } else if (r.s) {
       const subCur = await page.evaluate(s => document.querySelector(`[data-gsub="${s}"]`)?.getAttribute("aria-current") ?? "(missing)", r.s);
       check(subCur === "true", `${hash} at ${name}: pill ${r.s} aria-current is ${subCur}`);
     }
@@ -158,22 +172,22 @@ projects/cards pipeline/projects/cards
 projects/flow pipeline/flow/items
 projects/board/lanes pipeline/projects/roadmap
 projects/board/drafts pipeline/flow/drafts
-projects/board/signals pipeline/flow/signals
-projects/lifecycle/stages pipeline/flow/stages
-projects/lifecycle/sweep pipeline/flow/sweep
-projects/lifecycle/flow pipeline/flow/features
-projects/prototypes pipeline/flow/prototypes
-projects/sprint/board pipeline/flow/sprint
-projects/sprint/priority pipeline/projects/priority
-projects/sprint/fit pipeline/flow/fit
-projects/sprint/effort pipeline/flow/sprint
+projects/board/signals pipeline/flow/items/idea
+projects/lifecycle/stages pipeline/flow/items
+projects/lifecycle/sweep pipeline/flow/items/sweep
+projects/lifecycle/flow pipeline/flow/items
+projects/prototypes pipeline/flow/items/protos
+projects/sprint/board pipeline/flow/items
+projects/sprint/priority pipeline/projects/roadmap
+projects/sprint/fit pipeline/flow/items/idea
+projects/sprint/effort pipeline/flow/items
 projects/suggestions pipeline/flow/suggestions
 ship/changelog/timeline pipeline/launch/changelog
 ship/changelog/coming pipeline/launch/coming
 ship/intake/queue pipeline/flow/intake
 ship/intake/rules settings/policies/intake
-ship/prs/pipeline pipeline/flow/prs
-ship/prs/list pipeline/flow/open-prs
+ship/prs/pipeline pipeline/launch/releases
+ship/prs/list pipeline/flow/items/prs
 ship/release/products pipeline/launch/releases
 ship/release/unreleased pipeline/flow/unreleased
 ship/comms/timeline pipeline/launch/comms
@@ -255,7 +269,7 @@ const redirects = [
   ["#/acme/agents", "#/acme/agents/live/sessions"],
   ["#/acme/org", "#/acme/agents/team/chart"],
   ["#/acme/skills", "#/acme/settings/skills"],
-  ["#/acme/prototypes", "#/acme/pipeline/flow/prototypes"],
+  ["#/acme/prototypes", "#/acme/pipeline/flow/items/protos"],
   ["#/all/automation", "#/all/pipeline/launch/releases"],
   ["#/acme/automation", "#/acme/pipeline/launch/releases"],
   ["#/acme/tokens", "#/acme/factory/spend/by-day"],
@@ -272,6 +286,19 @@ const redirects = [
   ["#/all/factory/bogus", "#/all/factory/metrics"],
   ["#/p/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
   ["#/acme/projects/cards/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  // the five-group addresses of the screens Flow and Releases took over
+  ["#/acme/pipeline/flow/signals", "#/acme/pipeline/flow/items/idea"],
+  ["#/acme/pipeline/flow/fit", "#/acme/pipeline/flow/items/idea"],
+  ["#/acme/pipeline/flow/prototypes", "#/acme/pipeline/flow/items/protos"],
+  ["#/all/pipeline/flow/sweep", "#/all/pipeline/flow/items/sweep"],
+  ["#/all/pipeline/flow/stages", "#/all/pipeline/flow/items"],
+  ["#/all/pipeline/flow/features", "#/all/pipeline/flow/items"],
+  ["#/acme/pipeline/flow/sprint", "#/acme/pipeline/flow/items"],
+  ["#/acme/pipeline/flow/sprint/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  ["#/acme/projects/sprint/board/fee-engine", "#/acme/pipeline/projects/cards/fee-engine"],
+  ["#/all/pipeline/flow/prs", "#/all/pipeline/launch/releases"],
+  ["#/all/pipeline/flow/open-prs", "#/all/pipeline/flow/items/prs"],
+  ["#/acme/pipeline/projects/priority", "#/acme/pipeline/projects/roadmap"],
 ];
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
@@ -329,6 +356,26 @@ const redirects = [
   await page.close();
 }
 
+// ---- 4b. Settings > Products & sources on a factory with products: the checklist, the products, the metric sources ----
+{
+  const { page, errors } = await newPage({ width: 1280, height: 900 });
+  await page.goto(url + "#/all/settings/sources", { waitUntil: "domcontentloaded" });
+  await page.waitForSelector("#sec-sources [data-gr-reload]", { timeout: 15000 });
+  const got = await page.evaluate(() => ({
+    sections: [...document.querySelectorAll("#main .pg-sec")].map(x => x.id),
+    products: [...document.querySelectorAll("#sec-products .chk-row b")].map(b => b.textContent),
+    refresh: Boolean(document.querySelector("#sec-sources [data-gr-reload]")),
+    empty: document.querySelector("#sec-products")?.textContent.includes("No product yet") || false,
+    tables: [...document.querySelectorAll("#sec-sources table")].map(t => t.querySelectorAll("tr").length),
+  }));
+  check(got.sections.join() === "sec-checks,sec-products,sec-sources", `Products & sources has three sections (${got.sections})`);
+  check(got.products.includes("Acme") && !got.empty, `Products lists the products (${got.products})`);
+  check(got.refresh, "Metric sources keeps its Refresh button");
+  check(got.tables.every(n => n > 1), `Metric sources is a table with rows or a sentence, never a bare header (${got.tables})`);
+  check(errors.length === 0, `products & sources: ${errors.join("; ")}`);
+  await page.close();
+}
+
 // ---- 5. Settings > Where did it go?: the map and "where did it go?" ----
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
@@ -351,7 +398,9 @@ const redirects = [
                      "Decision log", "Office", "Inbox", "Usage", "Health"]) {
     check(cov.rowText.includes(old), `Coverage answers "where did it go?" for ${old}`);
   }
-  check(cov.linkCount > 20, `Coverage links ${cov.linkCount} old names to their new place`);
+  check(cov.linkCount > 60, `Coverage links ${cov.linkCount} old names to their new place`);
+  for (const old of ["Ship > Comms > Email", "Usage > Spend", "Health > Uptime", "Settings > Policies > Review routing"])
+    check(cov.rowText.includes(old), `Coverage has a row for the old screen ${old}`);
   check(cov.firstLink.startsWith("#/"), `Coverage links stay in the app (${cov.firstLink})`);
   await page.screenshot({ path: path.join(outDir, "nav-coverage.png"), fullPage: true });
   check(errors.length === 0, `coverage: ${errors.join("; ")}`);
@@ -366,7 +415,8 @@ const redirects = [
   for (const [hash, api] of [
     ["#/acme/pipeline/projects/roadmap", "roadmap"],
     ["#/all/pipeline/launch/releases", "release"],
-    ["#/all/pipeline/flow/prs", "queue"],
+    ["#/all/pipeline/flow/items", "queue"],
+    ["#/all/pipeline/flow/items", "pm"],
     ["#/all/pipeline/launch/comms", "comms"],
     ["#/all/pipeline/flow/intake", "board"],
     ["#/acme/agents/team/pm", "pm"],
@@ -457,22 +507,22 @@ const redirects = [
     const side = await page.evaluate(() => document.querySelectorAll("#side .nav").length);
     check(side > 0, `${h} leaves the page drawn`);
   }
-  // Priority is built: no placeholder, the priority table renders
-  await page.goto(url + "#/acme/pipeline/projects/priority", { waitUntil: "domcontentloaded" });
+  // the priority table sits under the roadmap lanes
+  await page.goto(url + "#/acme/pipeline/projects/priority", { waitUntil: "networkidle" });
   await waitStable(page);
-  const prio = await page.evaluate(() => ({ stub: !!document.querySelector("#main .stub-card"), view: route.view }));
-  check(!prio.stub && prio.view === "pm", `projects/priority renders the priority view (stub=${prio.stub}, view=${prio.view})`);
+  const prio = await page.evaluate(() => ({ head: [...document.querySelectorAll("#main h2")].some(h => h.textContent.includes("Proposed Now order")), view: route.view }));
+  check(prio.head && prio.view === "roadmap", `old Priority lands on the roadmap with the proposed order (${JSON.stringify(prio)})`);
   // views that list every product hide the product switcher
-  await page.goto(url + "#/acme/pipeline/flow/stages", { waitUntil: "domcontentloaded" });
+  await page.goto(url + "#/acme/pipeline/launch/day", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const pills = await page.evaluate(() => document.querySelectorAll("#ptabs .ptab").length);
-  check(pills === 0, `lifecycle hides the product switcher (${pills} pills)`);
+  check(pills === 0, `Releases hides the product switcher (${pills} pills)`);
   // Coverage prints product routes with their placeholder, and priority at its new place
   await page.goto(url + "#/all/settings/coverage", { waitUntil: "domcontentloaded" });
   await waitStable(page);
   const cov = await page.evaluate(() => document.querySelector("#main").textContent);
-  check(cov.includes("#/<product>/pipeline/projects/priority") && !cov.includes("#//"), "Coverage shows #/<product>/ routes");
-  check(/Roadmap priority[\s\S]{0,80}Pipeline > Projects > Priority/.test(cov), "Coverage maps Roadmap priority to Pipeline > Projects > Priority");
+  check(cov.includes("#/<product>/pipeline/projects/roadmap") && !cov.includes("#//"), "Coverage shows #/<product>/ routes");
+  check(/Roadmap priority[\s\S]{0,80}Pipeline > Projects > Roadmap/.test(cov), "Coverage maps Roadmap priority to Pipeline > Projects > Roadmap");
   check(errors.length === 0, `no page errors on odd hashes: ${errors.join("; ")}`);
   // the Today product filter is in the URL
   await page.goto(url + "#/acme/today/waiting", { waitUntil: "domcontentloaded" });
@@ -547,15 +597,15 @@ const redirects = [
     const hash = hashOf(r);
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
-    const stub = await page.evaluate(() => {
-      const card = document.querySelector("#main .stub-card");
+    const stub = await page.evaluate(sec => {
+      const card = document.querySelector(`#sec-${sec} .stub-card`) || document.querySelector("#main .stub-card");
       const kv = card ? card.querySelector(".kv")?.textContent || "" : "";
       const projLinks = [...document.querySelectorAll('#main .stub-card a[href*="/pipeline/projects/cards/"]')].map(a => a.getAttribute("href"));
       const protoLinks = [...document.querySelectorAll('#main .stub-card a[href*="protos/"]')].map(a => a.getAttribute("href"));
       const projIds = new Set((DATA.projects || []).map(p => p.id));
       const protoFiles = new Set((DATA.protos || []).flatMap(pr => (pr.versions || []).map(v => v.file || `protos/${pr.id}/v${v.v}.html`)));
       return { hasCard: Boolean(card), kv, projLinks, protoLinks, projIds: [...projIds], protoFiles: [...protoFiles] };
-    });
+    }, r.sec);
     check(stub.hasCard && stub.kv.includes("Project") && stub.kv.includes("Will live at") && stub.kv.includes("Why it is marked"),
       `${hash}: placeholder shows stub fields`);
     for (const href of stub.projLinks) {
@@ -601,9 +651,6 @@ const redirects = [
 {
   const { page, errors } = await newPage({ width: 1280, height: 900 });
   const groups = [
-    ["spend: tokens + spend", ["#/all/factory/spend/by-day", "#/all/factory/spend/by-agent", "#/all/factory/spend/sources", "#/all/factory/spend/spend"]],
-    ["spend: quota", ["#/all/factory/spend/quota", "#/all/factory/spend/dispatcher"]],
-    ["prs", ["#/all/pipeline/flow/prs", "#/all/pipeline/flow/open-prs"]],
     ["release", ["#/all/pipeline/launch/releases", "#/all/pipeline/flow/unreleased"]],
   ];
   for (const [label, urls] of groups) {
@@ -625,6 +672,13 @@ const redirects = [
       }
     }
   }
+  // Spend & quota is one page: each section once, one time window, and the quota warnings print once
+  await page.goto(url + "#/all/factory/spend", { waitUntil: "networkidle" });
+  await waitStable(page);
+  const spend = await page.evaluate(() => ({ secs: [...document.querySelectorAll("#main .pg-sec")].map(e => e.id).join(),
+    windows: document.querySelectorAll("#tokTimePills").length }));
+  check(spend.secs === "sec-spend,sec-quota,sec-dispatcher,sec-by-day,sec-by-agent,sec-by-pr,sec-sources" && spend.windows === 1,
+    `Spend & quota sections (${JSON.stringify(spend)})`);
   check(errors.length === 0, `sub-tab distinctness: ${errors.join("; ")}`);
   await page.close();
 }
@@ -646,7 +700,7 @@ for (const width of [320, 360, 390]) {
     const on = document.querySelector('#main .secrow [aria-current="true"]').getBoundingClientRect();
     return on.left >= row.left - 1 && on.right <= row.right + 1;
   });
-  for (const hash of ["#/acme/ship/prs/list", "#/acme/pipeline/flow/fit", "#/acme/pipeline/flow/items"]) {
+  for (const hash of ["#/acme/pipeline/flow/unreleased", "#/acme/pipeline/launch/video", "#/acme/pipeline/flow/items"]) {
     await page.goto(url + hash, { waitUntil: "domcontentloaded" });
     await waitStable(page);
     check(await pillSeen(), `${width}: ${hash}: the selected pill is off screen`);

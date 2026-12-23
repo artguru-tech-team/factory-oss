@@ -6,7 +6,7 @@
 // - Merge then Undo (verifies delayed POST does not fire on Undo, then commits after toast closes)
 // - Retry failed stage (POST /api/features action=retry)
 // - New feature empty state + modal form (POST /api/features action=create with defaulted single repo)
-// - PM Features tab (Projects > Lifecycle > 7 gated stages) and Today's "Needs you" feature gates
+// - Today's "Needs you" feature gates; the old features tab address lands on Flow
 // - 390 px mobile viewport with zero horizontal scroll, zero console errors
 //
 // Usage: PLAYWRIGHT=/path/to/playwright/index.mjs node tests/test_features_browser.mjs
@@ -56,7 +56,7 @@ process.on("SIGTERM", () => { cleanup(); process.exit(1); });
 const base = new URL(info.url);
 const homeUrl = `${base.origin}/${base.search}#/acme/projects/cards`;
 const pmTodayUrl = `${base.origin}/${base.search}#/acme/agents/pm/run`;
-const pmFeatUrl = `${base.origin}/${base.search}#/all/projects/lifecycle/flow`;
+const oldFeatUrl = `${base.origin}/${base.search}#/all/projects/lifecycle/flow`;
 const browser = await chromium.launch({ args: ["--no-sandbox"] });
 const problems = [];
 let checks = 0;
@@ -98,7 +98,7 @@ try {
   expect(cardStrips === 9, `Home card feature strips ${cardStrips} != 9`);
   await shot(page, "home-features.png");
 
-  // 2. U7: PM Today "Needs you" shows feature gates, and PM Features tab shows "Features 9" + all 4 sections
+  // 2. U7: PM Today "Needs you" shows feature gates
   await page.goto(pmTodayUrl);
   await page.waitForSelector(".pm-memo .pm-gate[data-ff]");
   const needsCount = await page.locator('.pm-h2:has-text("Needs you") .n').innerText();
@@ -107,17 +107,9 @@ try {
   expect(gateIds.includes("f1") && gateIds.includes("f3") && gateIds.includes("f9"), `PM Needs you missing feature gates: ${gateIds}`);
   await shot(page, "pm-needs-you.png");
 
-  await page.goto(pmFeatUrl);
-  await page.waitForSelector('[data-gsub="features"][aria-current="true"]');
-  await page.waitForSelector(".ff-f[data-ff]");
-  const flowTabText = (await page.locator('[data-gsub="features"]').innerText()).replace(/\s+/g, " ").trim();
-  expect(flowTabText.includes("Features") && flowTabText.includes("9") && !flowTabText.includes("7 gated stages"),
-    `Features tab label/count mismatch: ${flowTabText}`);
-  const pmTiles = await page.locator("#main .pm-stat .n").allInnerTexts();
-  expect(pmTiles.join(",") === "3,3,2,1", `PM Features tiles ${pmTiles} != 3,3,2,1`);
-  const pmSecs = await page.locator("#main .pm-h2 h2").allInnerTexts();
-  expect(pmSecs.join(",") === "Waiting on you,Failed,Moving,Released", `PM Features sections: ${pmSecs}`);
-  await shot(page, "pm-features-tab.png");
+  await page.goto(oldFeatUrl);
+  await page.waitForSelector("#main .flow-bar");
+  expect((await page.evaluate(() => location.hash)) === "#/all/pipeline/flow/items", "the old features address opens Flow");
 
   // 3. Project page: proto + build + released (kyc-lock), and no "1 min" / fake "shipped in" on missing stage times
   await page.goto(`${base.origin}/${base.search}#/acme/projects/cards/kyc-lock`);
@@ -303,9 +295,14 @@ try {
   const drawerText = await page.locator("#drawer").innerText();
   expect(!drawerText.includes("no forecast"), "No-plan drawer still says no forecast");
   expect(!/NaN%|:NaN|="NaN/.test(await page.evaluate(() => document.body.innerHTML.replace(/<script[\s\S]*?<\/script>/g, ""))), "NaN in the page with a no-plan project");
-  await page.goto(`${base.origin}/${base.search}#/acme/projects/sprint`);
-  await page.waitForTimeout(400);
-  expect((await page.locator("body").innerText()).includes("Empty project for new feature"), "No-plan project missing from the Sprint board");
+  // Flow lists projects from the morning run's snapshot, which this seed does not write: store the live answer
+  const snapFile = path.join(info.factoryHome, "pm-snapshot.json");
+  fs.writeFileSync(snapFile, JSON.stringify(await page.evaluate(async url => (await fetch(url)).json(), `${base.origin}/api/pm${base.search}`)));
+  await page.goto(`${base.origin}/${base.search}#/acme/pipeline/flow/items`);
+  await page.reload();
+  await page.waitForSelector("tr[data-flow-id]");
+  expect((await page.locator("#main table.flow").innerText()).includes("Empty project for new feature"), "No-plan project missing from Flow");
+  fs.rmSync(snapFile);
   await page.goto(`${base.origin}/${base.search}#/acme/projects/cards/empty-proj`);
   await page.waitForSelector('#drawer[open] .ff-empty');
   expect((await page.locator("#drawer .ff-empty").innerText()).includes("No features in this project yet"), "Empty state text missing");
@@ -336,7 +333,6 @@ try {
   for (const [name, url, sel] of [
     ["mobile-390-home.png", homeUrl, ".ff-sum"],
     ["mobile-390-project.png", `${base.origin}/${base.search}#/acme/projects/cards/kyc-lock`, "#drawer[open] .ff-track"],
-    ["mobile-390-pm-feat.png", pmFeatUrl, "#main .ff-track"],
     ["mobile-390-pm-today.png", pmTodayUrl, ".pm-h2"],
   ]) {
     await phone.goto(url);

@@ -229,12 +229,11 @@ try {
   check((await page.locator("#toast").innerText()).includes("nope today") && await checked(page, "open-pr") === "ask", "refused write: toast, level unchanged");
   await page.unroute("**/api/levels*");
 
-  // Agents > PM > Rules points here
+  // the old Agents > PM > Rules address lands on Policies, at Action levels
   await page.goto(info.url + "#/all/agents/pm/rules", { waitUntil: "networkidle" });
+  await page.waitForSelector("#sec-levels [data-lv-row]");
   check(await page.locator("[data-pm-rule]").count() === 0, "PM > Rules holds no second set of switches");
-  await page.locator("#main a", { hasText: "Open Action levels" }).click();
-  await page.waitForSelector("[data-lv-row]");
-  check(page.url().endsWith("/settings/policies/levels"), "the link opens Action levels");
+  check(page.url().endsWith("/settings/policies/pm"), `the old address stays (${page.url()})`);
   check(errors.length === 0, `1280 errors: ${errors.join("; ")}`);
   await page.close();
 
