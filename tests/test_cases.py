@@ -693,9 +693,11 @@ class AcceptanceCasesTest(unittest.TestCase):
                       "--proposed", "Given updated 1, when action 1 runs, then outcome 1 holds.")["ask"]
         real = store.save_protos
         with mock.patch.object(store, "save_protos", side_effect=OSError("disk full")), \
-             mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
-            with self.assertRaises(OSError):
-                serve.save_answers({ask: {"choice": "a", "note": ""}})
+             mock.patch("factory.relay.enqueue") as m_enqueue, mock.patch("factory.relay.trigger_delivery_async"), \
+             contextlib.redirect_stderr(io.StringIO()):
+            serve.save_answers({ask: {"choice": "a", "note": ""}})
+        if store.inbox()["items"][0].get("thread"):
+            m_enqueue.assert_called()  # the builder's thread still hears the answer
         self.assertEqual(store.read("answers.json", {})[ask]["choice"], "a")  # on record
         self.assertEqual(store.protos()[0]["versions"][0]["cases"][0]["text"], stored[0]["text"])
         self.assertEqual(real, store.save_protos)

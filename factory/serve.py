@@ -140,7 +140,10 @@ def save_answers(patch, who=team.OWNER):
         store.write("answers.json", data)
         if touched:
             store.write("inbox.json", box)
-        save_cases()  # after the answers: if it fails, the answer is on record and `settle` applies it
+        try:  # after the answers: if it fails, the answer is on record and `settle` applies it; the relay still runs
+            save_cases()
+        except Exception as e:
+            sys.stderr.write(f"case update failed, the answer is saved and settle applies it: {e}\n")
         for k in signed:  # a manual-check sign-off with no builder thread: the answer is all it needed
             store.close_item(k)
         for cid in close_threadless:
