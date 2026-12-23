@@ -101,6 +101,8 @@ def save_answers(patch, who=team.OWNER):
                 return 404, {"error": f"no open inbox item {k!r}"}
             if why := team.answer_refusal(who, it, data.get(k)):
                 return 403, {"error": why, "refused": "role"}
+            if it.get("case") and not who.owner:  # a case answer changes the approved acceptance cases
+                return 403, {"error": "Only the owner can answer an acceptance case.", "refused": "role"}
             if not isinstance(v, dict) or not isinstance(v.get("choice"), str) or v["choice"] not in {o[0] for o in it["options"]}:
                 return 400, {"error": f"{k}: choice must be one of the item's options"}
             note = v.get("note") or ""

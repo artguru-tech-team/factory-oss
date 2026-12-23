@@ -565,6 +565,19 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertNotEqual(code, 200)
         self.assertNotIn(ask, store.read("answers.json", {}))
 
+    def test_only_the_owner_can_answer_a_case(self):
+        pid, stored = self._add_and_approve()
+        ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r1",
+                      "--proposed", "Given updated 1, when action 1 runs, then outcome 1 holds.")["ask"]
+        pm = serve.team.Who(id="p1", name="Sam", pm=frozenset({"p"}))
+        # Even when the role rules would let this person answer the item, the case stays the owner's
+        with mock.patch.object(serve.team, "answer_refusal", return_value=None), \
+             mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, body = serve.save_answers({ask: {"choice": "a", "note": ""}}, who=pm)
+        self.assertEqual((code, body.get("refused")), (403, "role"))
+        self.assertEqual(store.protos()[0]["versions"][0]["cases"][0]["text"], stored[0]["text"])
+        self.assertNotIn(ask, store.read("answers.json", {}))
+
     def test_save_answers_applies_wrong_at_once_and_settle_still_succeeds(self):
         pid, stored = self._add_and_approve()
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
