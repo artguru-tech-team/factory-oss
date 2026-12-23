@@ -13,7 +13,7 @@ import re
 import secrets as _secrets
 from datetime import datetime, timedelta, timezone
 
-from . import board, config, digest, intake, review, secrets, store, sweep
+from . import config, digest, intake, review, secrets, sources, store, sweep
 from .store import FactoryError
 
 REL = "retro.jsonl"
@@ -536,6 +536,24 @@ def _issue_body(cand: dict, run_id: str, run_count: int | None) -> str:
     return "\n\n".join(parts)
 
 
+def _find_orphan_issue(repo, marker, since):
+    """The number of an issue in repo whose body carries marker, opened by a run that died before recording it.
+    Reads the REST issue list (search lags behind new issues) updated since the pending row; raises on a gh
+    failure, so the run fails closed instead of opening a duplicate."""
+    tag = f"<sub>{marker}</sub>"
+    query = "state=all&per_page=100" + (f"&since={since}" if since else "")
+    for page in range(1, 11):
+        batch = sources.gh_json("api", f"repos/{repo}/issues?{query}&page={page}")
+        if not isinstance(batch, list):
+            raise FactoryError(f"gh issue list of {repo} returned no list")
+        for it in batch:
+            if isinstance(it, dict) and "pull_request" not in it and tag in (it.get("body") or ""):
+                return it["number"]
+        if len(batch) < 100:
+            return None
+    raise FactoryError(f"{repo}: more than 1000 issues since {since}; record the issue of {marker} by hand")
+
+
 def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None = None) -> tuple[dict, str]:
     """Open intake issues for accepted candidates and record rejections in retro.jsonl."""
     now = now or datetime.now(timezone.utc)
@@ -568,9 +586,11 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
     # the answer changed since: rejecting it would leave a live issue behind a rejection fingerprint.
     # An "issue_pending" row is written before each create_issue: one with no "issue" row means a run died between
     # the two, so the issue may exist on GitHub without a record. The retry looks for it before opening another.
-    pending_idxs = {r["idx"] for r in rows if isinstance(r, dict) and r.get("type") == "issue_pending"
-                    and r.get("run_id") == run_id and type(r.get("idx")) is int}
-    pending_idxs |= {idx for idx, r in existing_issues.items() if r.get("number") is None}  # a malformed record
+    pending_since = {r["idx"]: r.get("date") for r in rows if isinstance(r, dict) and r.get("type") == "issue_pending"
+                     and r.get("run_id") == run_id and type(r.get("idx")) is int}
+    for idx, r in existing_issues.items():  # a malformed record: look on GitHub too
+        if r.get("number") is None:
+            pending_since.setdefault(idx, r.get("date"))
     kept = sorted(idx for idx in existing_issues if idx not in accept_idxs)
     if kept:
         accept_idxs = sorted(set(accept_idxs) | set(kept))
@@ -596,9 +616,9 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
             title = intake._safe_title(cand["title"])
             marker = f"retro-{run_id}-item-{idx}"
             body = _issue_body(cand, run_id, run_rec.get("run_count")) + f"\n\n<sub>{marker}</sub>"
-            found = board._search(f'repo:{repo} is:issue in:body "{marker}"') if idx in pending_idxs else []
-            if found:
-                number = found[0]["number"]
+            found = _find_orphan_issue(repo, marker, pending_since[idx]) if idx in pending_since else None
+            if found is not None:
+                number = found
             else:
                 with store.lock():
                     store.append_line(REL, {"type": "issue_pending", "run_id": run_id, "idx": idx, "date": date_iso})
