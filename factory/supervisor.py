@@ -27,6 +27,10 @@ STALE_UPDATE_DAYS = 3
 STUCK_MIN = 10  # silent running turn before flagging stuck (distinct from t3.SILENT = 2 h)
 STUCK_TOOL_MIN = 30  # running tool call with no result yet is exempted until 30 min
 LOOP_MIN = 5  # identical consecutive tool calls in a row before flagging looping
+# Waiting and polling repeat the same call on purpose (t3_thread_wait, `answers --wait`, `sleep 60; gh ...`).
+# ponytail: name and text patterns; a tool that polls under another name still reads as a loop.
+_POLL_NAME_RE = re.compile(r"wait|sleep|poll", re.IGNORECASE)
+_POLL_INPUT_RE = re.compile(r"--wait\b|(?:^|[\s;&|(])(?:sleep|watch)\s", re.IGNORECASE)
 STUCK_MAX_AGE = timedelta(hours=48)
 DEFER_MAX = timedelta(days=3)  # a relaunch deferred longer than this goes to the owner
 CLAIM_AGE = timedelta(days=7)
@@ -612,7 +616,7 @@ def _looping_tool_call(items):
             count += 1
         else:
             break
-    if count < LOOP_MIN:
+    if count < LOOP_MIN or _POLL_NAME_RE.search(target[0]) or _POLL_INPUT_RE.search(target[1]):
         return None
     digest = hashlib.sha256(target[1].encode("utf-8", errors="replace")).hexdigest()[:8]
     return target[0], count, loop_run, digest

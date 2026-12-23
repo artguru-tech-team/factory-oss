@@ -1742,6 +1742,22 @@ class PaperclipChecksTest(Base):
         self.assertIn("Read", rec["title"])
         self.assertIn("5 times in a row", rec["evidence"])
 
+    def test_repeated_wait_and_poll_calls_are_not_looping(self):
+        polls = {
+            "t-wait": ("dynamic_tool", {"toolName": "mcp__t3-code__t3_thread_wait",
+                                        "input": {"threadId": "t-child", "timeoutMs": 45000}}),
+            "t-answers": ("command_execution", {"input": "factory --json answers --wait 590"}),
+            "t-sleep": ("command_execution", {"input": "sleep 60; gh pr checks 7"}),
+        }
+        for n, (tid, (typ, payload)) in enumerate(polls.items()):
+            self._seed_thread(tid, f"poller {tid}", NOW - timedelta(minutes=1), created=NOW - timedelta(minutes=10))
+            self._seed_run(tid, f"r{n}", "running", NOW - timedelta(minutes=10))
+            for i in range(6):
+                self._seed_turn_item(tid, f"r{n}", i + 1, typ, "completed", payload)
+
+        out = supervisor.run(live=True, now=NOW, only="stuck")
+        self.assertEqual([f["signature"] for f in out["findings"] if f["signature"].endswith(":looping")], [])
+
     def test_supervise_only_stuck_preserves_other_checks_and_dedupes_5min_runs(self):
         t0 = NOW - timedelta(minutes=15)
         full = supervisor.run(live=True, now=t0, ctx=vps_ctx(85, now=t0))
