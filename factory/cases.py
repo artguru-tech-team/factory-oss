@@ -692,12 +692,9 @@ def spec_review_missing(repo, pr, sha):
     keys = {version_key(p["id"], v["v"]) for p, v in linked}
     since = max([str(v.get("cases_approved") or "") for _, v in linked]
                 + [str(c.get("text_at") or "") for _, v in linked for c in v.get("cases") or [] if isinstance(c, dict)])
-    for r in store.read_lines("reviews.jsonl") if sha else []:
-        if (isinstance(r, dict) and r.get("lens") == "spec" and r.get("sha") == sha
-                and str(r.get("repo") or "").lower() == repo.lower() and r.get("pr") == pr
-                and (r.get("review") or {}).get("verdict") == "clean"
-                and keys <= set(r.get("cases_for") or []) and str(r.get("at") or "") >= since):
-            return None
+    if ((latest.get("review") or {}).get("verdict") == "clean"  # the newest spec review: a later not-clean one wins
+            and keys <= set(latest.get("cases_for") or []) and str(latest.get("at") or "") >= since):
+        return None
     names = ", ".join(sorted(keys))
     return (f"{repo}#{pr} is linked to the acceptance cases of {names}: it needs a clean spec review of "
             f"{(sha or 'its head')[:7]} that judged them as they stand now")
