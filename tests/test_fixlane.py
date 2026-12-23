@@ -1608,6 +1608,19 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertEqual(res_dry["open_prs"], 9)
         self.assertEqual([p["number"] for p in res_live["picked"]], [501])
 
+    def test_started_task_without_a_pr_holds_a_slot(self):
+        config.set_value("fixlane.pr_author", "app/acme-fix-agent")
+        fixlane.save_state({"tasks": {"old": {"id": "old", "repo": "r", "github": "acme/r", "number": 400,
+                                              "state": "running", "startedAt": "2026-11-01T08:00:00Z"}}})
+        prs = [{"number": i, "title": f"PR {i}"} for i in range(1, 10)]
+        with mock.patch.object(board, "_search", return_value=prs), \
+             mock.patch.object(board, "search_issues") as issues_mock:
+            res, text = fixlane.run(dry=True, now=NOW)
+        self.assertEqual(res["picked"], [])
+        self.assertEqual(res["open_prs"], 10)
+        self.assertIn("limit 10: no new task", text)
+        issues_mock.assert_not_called()
+
     def test_author_empty_falls_back_to_task_state(self):
         open_by_closed = self._seed_pushed(8, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=7)
         open_by_closed.update(self._seed_pushed(3, repo="acme/r2", gate="r2", start_pr=200, start_issue=50, open_count=3))

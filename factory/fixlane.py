@@ -479,6 +479,10 @@ def _run_locked(dry=False, now=None):
     except Exception as e:
         open_error = board._err(e)
         scan_failed = not author and candidates is None
+    if open_count is not None:
+        # A started task opens its PR later: it holds a slot already, or a few days of starts overshoot the limit.
+        open_count += sum(1 for t in state.get("tasks", {}).values()
+                          if t.get("state") == "running" and t.get("pr") is None and not t.get("pr_url"))
 
     if open_limit > 0:
         if open_count is None:
