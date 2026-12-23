@@ -372,6 +372,12 @@ def get_ready_issues(rules, now=None):
     return candidates
 
 
+def _count_building(state):
+    """Started tasks with no PR yet: each holds a slot already, or a few days of starts overshoot the limit."""
+    return sum(1 for t in state.get("tasks", {}).values()
+               if t.get("state") == "running" and t.get("pr") is None and not t.get("pr_url"))
+
+
 def _has_task_prs(state):
     """True when any task, in any state, has a PR: the same tasks the task-state count looks at."""
     return any(t.get("pr") is not None or t.get("pr_url") for t in state.get("tasks", {}).values())
@@ -480,9 +486,7 @@ def _run_locked(dry=False, now=None):
         open_error = board._err(e)
         scan_failed = not author and candidates is None
     if open_count is not None:
-        # A started task opens its PR later: it holds a slot already, or a few days of starts overshoot the limit.
-        open_count += sum(1 for t in state.get("tasks", {}).values()
-                          if t.get("state") == "running" and t.get("pr") is None and not t.get("pr_url"))
+        open_count += _count_building(state)
 
     if open_limit > 0:
         if open_count is None:
@@ -1270,6 +1274,8 @@ def status(now=None):
                 )
         except Exception as e:
             open_count, open_error = None, board._err(e)
+    if open_count is not None:
+        open_count += _count_building(state)
 
     src_note = "" if from_github else " (from task state)"
     limit_note = f"limit {limit}" + (" (no limit)" if limit == 0 else "")

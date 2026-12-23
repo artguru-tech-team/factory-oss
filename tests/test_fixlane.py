@@ -1620,6 +1620,9 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         self.assertEqual(res["open_prs"], 10)
         self.assertIn("limit 10: no new task", text)
         issues_mock.assert_not_called()
+        with mock.patch.object(board, "_search", return_value=prs):
+            _, status_text = fixlane.status()
+        self.assertIn("open fix PRs: 10", status_text)  # status and run count the same slots
 
     def test_author_empty_falls_back_to_task_state(self):
         open_by_closed = self._seed_pushed(8, repo="acme/r", gate="r", start_pr=100, start_issue=10, open_count=7)
