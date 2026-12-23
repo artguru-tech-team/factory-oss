@@ -238,6 +238,11 @@ def apply_validate(latest, patch):
         if isinstance(q, dict):
             return (f"case {cid} has an open wrong question (inbox item {q.get('ask')}): answer it and let the "
                     f"builder run `factory proto cases settle` before editing the cases")
+    open_ids = {x.get("id") for x in store.inbox().get("items", [])}
+    for cid, c in existing_by_id.items():  # a pending manual-check question would lose its case the same way
+        ask = (c.get("check_ask") or {}).get("ask")
+        if ask in open_ids:
+            return f"case {cid} waits for your answer on its manual check (inbox item {ask}): answer it first"
     now = store.now_iso()
     if len(raw) == 0:
         if patch.get("no_cases") is not True:

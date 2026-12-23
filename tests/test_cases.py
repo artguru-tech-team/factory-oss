@@ -563,6 +563,10 @@ class AcceptanceCasesTest(unittest.TestCase):
         ask = self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")["ask"]
         self.assertIn("- [ ] app-pay-link c5 (#12):", release.plan_message("app", verdict, prs))
         self.assertIn("already waits for the owner", self.fails("proto", "cases", "check", pid, "c5"))
+        with store.lock():
+            latest = store.protos()[0]["versions"][0]
+            self.assertIn("manual check", cases.apply_validate(
+                latest, {"cases": [{"id": c["id"], "text": c["text"]} for c in latest["cases"]]}) or "")
         pm = serve.team.Who(id="p1", name="Sam", pm=frozenset({"p1"}))
         with mock.patch.object(serve.team, "answer_refusal", return_value=None):
             self.assertEqual(serve.save_answers({ask: {"choice": "a", "note": ""}}, who=pm)[0], 403)
