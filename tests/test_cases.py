@@ -687,6 +687,21 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(store.protos()[0]["versions"][0]["cases"][0]["text"], stored[0]["text"])
         self.assertEqual(store.read("answers.json", {}), {})
 
+    def test_answer_is_recorded_before_the_case_is_saved(self):
+        pid, stored = self._add_and_approve()
+        ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r1",
+                      "--proposed", "Given updated 1, when action 1 runs, then outcome 1 holds.")["ask"]
+        real = store.save_protos
+        with mock.patch.object(store, "save_protos", side_effect=OSError("disk full")), \
+             mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            with self.assertRaises(OSError):
+                serve.save_answers({ask: {"choice": "a", "note": ""}})
+        self.assertEqual(store.read("answers.json", {})[ask]["choice"], "a")  # on record
+        self.assertEqual(store.protos()[0]["versions"][0]["cases"][0]["text"], stored[0]["text"])
+        self.assertEqual(real, store.save_protos)
+        res = self.ok("proto", "cases", "settle", pid, "c1")  # the recorded answer still lands
+        self.assertEqual(res["case"]["text"], "Given updated 1, when action 1 runs, then outcome 1 holds.")
+
     def test_save_answers_applies_wrong_at_once_and_settle_still_succeeds(self):
         pid, stored = self._add_and_approve()
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
@@ -745,9 +760,9 @@ class AcceptanceCasesTest(unittest.TestCase):
         # Note-only / non-a-b answer leaves wrong open and case untouched
         with store.lock():
             item3 = next(it for it in store.inbox()["items"] if it["id"] == ask3)
-            cases.apply_answers([(item3, "")])
+            cases.apply_answers([(item3, "")])[1]()
             with mock.patch.object(store, "protos", side_effect=AssertionError("read for an unrelated item")):
-                cases.apply_answers([({"id": "d99"}, "a")])
+                cases.apply_answers([({"id": "d99"}, "a")])[1]()
         c3 = store.protos()[0]["versions"][0]["cases"][2]
         self.assertEqual(c3["text"], stored[2]["text"])
         self.assertEqual(c3["test"], "tests/test_pay.py:3")

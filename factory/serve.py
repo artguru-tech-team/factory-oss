@@ -135,11 +135,12 @@ def save_answers(patch, who=team.OWNER):
             else:
                 close_threadless.append(k)
         # first, all at once: a protos.json that cannot be read, or a bad case, must not leave a half-saved answer
-        signed = [k for k in cases.apply_answers([(items[k], v["choice"]) for k, v in patch.items()])
-                  if not items[k].get("thread")]
+        signed, save_cases = cases.apply_answers([(items[k], v["choice"]) for k, v in patch.items()])
+        signed = [k for k in signed if not items[k].get("thread")]
         store.write("answers.json", data)
         if touched:
             store.write("inbox.json", box)
+        save_cases()  # after the answers: if it fails, the answer is on record and `settle` applies it
         for k in signed:  # a manual-check sign-off with no builder thread: the answer is all it needed
             store.close_item(k)
         for cid in close_threadless:

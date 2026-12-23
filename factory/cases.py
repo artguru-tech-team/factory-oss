@@ -392,13 +392,14 @@ def _apply_choice(case, choice):
 
 
 def apply_answers(pairs):
-    """Apply owner answers [(item, choice), ...] to the cases they ask about (caller holds store.lock()), in memory
-    first and with one save: an answer that raises leaves protos.json as it was. Leaves the inbox items open so the
+    """Apply owner answers [(item, choice), ...] to the cases they ask about (caller holds store.lock()), in memory:
+    an answer that raises leaves protos.json as it was. Leaves the inbox items open so the
     builder's thread still receives the answer. Other items: nothing is read.
-    Returns the ids of manual-check sign-offs, which nothing else needs to act on."""
+    Returns (ids of manual-check sign-offs, which nothing else needs to act on; save()). The caller records the
+    answers first, then calls save(): a failed save leaves the answer on record, which `settle` applies later."""
     pairs = [(it, ch) for it, ch in pairs if it.get("case") and ch in ("a", "b")]
     if not pairs:
-        return []
+        return [], lambda: None
     protos = store.protos()
     cases_ = [c for proto in protos for ver in proto.get("versions") or [] for c in ver.get("cases") or []]
     changed, signed = False, []
@@ -422,14 +423,12 @@ def apply_answers(pairs):
                 signed.append(item["id"])
                 break
             q = case.get("wrong") or case.get("wrong_done") or {}
-            if q.get("ask") == item["id"]:
+            if isinstance(q, dict) and q.get("ask") == item["id"]:  # an old string `wrong` is not answered here
                 if q.get("choice") != choice:
                     _apply_choice(case, choice)
                     changed = True
                 break
-    if changed:
-        store.save_protos(protos)
-    return signed
+    return signed, (lambda: store.save_protos(protos)) if changed else (lambda: None)
 
 
 def settle_wrong(pid, case_id):
