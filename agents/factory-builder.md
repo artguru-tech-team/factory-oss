@@ -17,3 +17,5 @@ Rules (the brief template's "Forbidden moves" and "Stop and report" lists apply 
 - Stay inside Scope. If the fix needs more, stop and report.
 
 Return: the result package (`${CLAUDE_PLUGIN_ROOT}/skills/factory-policies/RESULT.md` format) with evidence paths, and the patch as `git diff <base>..HEAD` saved to a file whose path you report.
+
+Screens (when the Impeccable skill is installed): for any UI change, use it (`/impeccable polish`, `/impeccable adapt` for mobile) and run `npx -y impeccable@4.13.16 detect <changed UI files>` and `npx -y impeccable@4.13.16 detect <url>` on the running page before you declare the work done; fix contrast, tiny text and broken mobile layout yourself.
