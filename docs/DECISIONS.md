@@ -142,3 +142,14 @@ Chosen while building, not part of the validation:
 - A session whose only open question sleeps can still file a new one from chat, from a message written after the snooze.
 - Only an owner snoozes.
 - Agents of a project with a sleeping question remain held, since nobody answered it.
+
+## Videos and images: the remaining fields (validated 2026-12-10)
+Prototype: v1 on the Prototypes tab. Limits and types as above.
+- Nine more places: session message, steering message, message about an inbox item, Ask panel, PM talk, feature card send-back, PR card send-back, autopilot "Ask again" and changing a default choice.
+- In the five chat fields a paperclip sits beside Send; they have no full attach row.
+- Files alone, without words, make a valid chat message. A send-back still needs words.
+
+Chosen while building, not part of the validation:
+- A PR card send-back is a PR comment, so it names files by upload id only.
+- A suggested question in the PM talk goes without the files in the box; they stay for the typed message.
+- A paste outside any field goes to the form field on screen, not to a chat field beside it.
