@@ -144,6 +144,7 @@ def save_answers(patch, who=team.OWNER):
             save_cases()
         except Exception as e:
             sys.stderr.write(f"case update failed, the answer is saved and settle applies it: {e}\n")
+            signed = []  # a check sign-off lives only in the case: its question stays open to be answered again
         for k in signed:  # a manual-check sign-off with no builder thread: the answer is all it needed
             store.close_item(k)
         for cid in close_threadless:

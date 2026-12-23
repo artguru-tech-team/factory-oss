@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from . import budget, config, levels, questions, review, review_trust, runner, sources, store, uploads
+from . import budget, cases, config, levels, questions, review, review_trust, runner, sources, store, uploads
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -297,7 +297,10 @@ def _trusted_reviewers():
 
 
 def _review_clean(repo, sha, pr_num=None, base=None):
-    """Return True iff the newest factory/review commit status on sha is success from a trusted creator."""
+    """Return True iff the newest factory/review commit status on sha is success from a trusted creator, and a PR
+    linked to acceptance cases has a spec review of sha that judged them (no other lens checks the cases)."""
+    if pr_num is not None and cases.spec_review_missing(repo, pr_num, sha):
+        return False
     statuses = _gh_json("api", f"repos/{repo}/commits/{sha}/statuses")
     if not isinstance(statuses, list):
         return False

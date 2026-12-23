@@ -622,6 +622,20 @@ def _require_declared_prototype(repo, pr, validated_review):
                        f"or \"prototype\": \"none\"" + (f" (got {said!r})" if said else ""))
 
 
+def spec_review_missing(repo, pr, sha):
+    """Why a PR linked to approved cases is not review-clean at sha: no spec review of that exact commit judged
+    its cases. None when the PR is not linked, its cases are empty, or such a review exists. Local reads only."""
+    linked = [(p, v) for p, v in linked_versions(repo, pr) if v.get("cases")]
+    if not linked:
+        return None
+    for r in store.read_lines("reviews.jsonl"):
+        if (isinstance(r, dict) and r.get("lens") == "spec" and r.get("sha") == sha and r.get("cases_for")
+                and str(r.get("repo") or "").lower() == repo.lower() and r.get("pr") == pr):
+            return None
+    names = ", ".join(f"{p['id']} v{v['v']}" for p, v in linked)
+    return f"{repo}#{pr} is linked to the acceptance cases of {names}: it needs a spec review of {sha[:7]} with them"
+
+
 def check_review(repo, pr, validated_review, branch=None):
     """Enforce acceptance-case rules for lens='spec' reviews when a prototype version links this PR.
     Returns the versions it checked as ["<proto>@v<n>", ...] (empty when there is nothing to check)."""

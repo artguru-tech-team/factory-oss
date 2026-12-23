@@ -454,6 +454,25 @@ class AcceptanceCasesTest(unittest.TestCase):
         store.mark_proto_built(pid)
         self.ok(*args, self._write_json("p4.json", base))  # built: no longer waiting for a PR
 
+    def test_a_linked_pr_is_not_review_clean_without_a_spec_review_of_that_commit(self):
+        pid, _ = self._add_and_approve(manual_last=True)
+        for i in range(1, 5):
+            self.ok("proto", "cases", "test", pid, f"c{i}", f"tests/test_pay.py:{i}")
+        self.ok("proto", "cases", "link", pid, "acme/app#42")
+        trusted = [{"context": "factory/review", "state": "success", "creator": {"login": "lead"},
+                    "updated_at": "2026-12-01T00:00:00Z"}]
+        with mock.patch.object(feature, "_gh_json", return_value=trusted), \
+             mock.patch.object(feature, "_trusted_reviewers", return_value={"lead"}), \
+             mock.patch.object(feature.config, "review_creators", return_value=None):
+            self.assertFalse(feature._review_clean("acme/app", SHA, pr_num=42))  # an adversarial-only loop
+            self.assertTrue(feature._review_clean("acme/app", SHA, pr_num=43))  # not linked: status alone
+            spec = {"verdict": "clean", "findings": [], "rules_wanted": [], "cases": [
+                {"id": f"c{i}", "result": "passed", "evidence": "e"} for i in range(1, 6)]}
+            self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                    "--file", self._write_json("spec.json", spec))
+            self.assertTrue(feature._review_clean("acme/app", SHA, pr_num=42))
+            self.assertFalse(feature._review_clean("acme/app", "b" * 40, pr_num=42))  # a newer head needs its own
+
     def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
         import copy
         pid, _ = self._add_and_approve()
