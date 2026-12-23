@@ -330,6 +330,27 @@ class InboxTidyTest(Base):
         self.assertEqual(summary["reminded"], ["r1"])
         self.assertEqual(again["reminded"], [])  # the stamp was rewritten, even though delivery failed
 
+    def test_reminder_that_never_reached_the_agent_is_sent_again(self):
+        it = item("r2", kind="action", title="Lost reminder", sender="agent1", thread="t-r2")
+        it["reminded_at"] = _iso(NOW - timedelta(days=4))
+        self._seed([it], {"r2": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=5))}},
+                   outbox=[{"id": "r2-remind", "itemId": "r2", "thread": "t-r2", "state": "stale",
+                            "at": _iso(NOW - timedelta(days=4))}])
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], ["r2"])
+        self.assertEqual(summary["stale"], [])
+
+    def test_reminder_stuck_in_the_queue_is_reported_not_waited_on_forever(self):
+        it = item("r3", kind="action", title="Queued reminder", sender="agent1", thread="t-r3")
+        it["reminded_at"] = _iso(NOW - timedelta(days=4))
+        self._seed([it], {"r3": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=5))}},
+                   outbox=[{"id": "r3-remind", "itemId": "r3", "thread": "t-r3", "state": "queued",
+                            "at": _iso(NOW - timedelta(days=4))}])
+        summary, text = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], [])
+        self.assertEqual(summary["stale"], ["r3"])
+        self.assertIn("reminder not delivered", text)
+
     def test_due_answer_without_thread_is_listed_not_reminded(self):
         it = item("n1", kind="action", title="Threadless ask", sender="agent1", thread=None)
         self._seed([it], {"n1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})

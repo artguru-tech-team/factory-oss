@@ -333,7 +333,16 @@ def _is_seen_ack(item, ans):
     return str(label).strip().casefold() == "seen"
 
 
-def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None, relaying=frozenset()):
+_REMIND_LOST = ("stale", "failed", "undelivered")  # the reminder never reached the agent
+
+
+def _reminder_states():
+    """{item id: state of its newest reminder entry in the relay outbox}."""
+    return {relay._extract_item_id(e): e.get("state") for e in relay.load_outbox() if "-remind" in str(e.get("id"))}
+
+
+def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None, relaying=frozenset(),
+               remind_states=None):
     to_resolve, to_remind, stale, skipped, no_thread = [], [], [], [], []
     live_cache = dict(live_threads or {})
     for it in box.get("items", []):
@@ -352,7 +361,13 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threa
             continue
         rem_raw = it.get("reminded_at")
         rem_dt = _try_ts(rem_raw)  # an unreadable stamp counts as never reminded, not as skipped forever
-        if rem_dt is not None:
+        rem_state = (remind_states or {}).get(iid)
+        if rem_dt is not None and rem_state in ("queued", "sending"):
+            if rem_dt <= cutoff:  # a queue that never drains: report it rather than wait forever
+                stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                              "answered_at": ans.get("at"), "reason": f"reminder not delivered since {rem_raw}"})
+            continue
+        if rem_dt is not None and rem_state not in _REMIND_LOST:
             if rem_dt <= cutoff:
                 stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
                               "reminded_at": rem_raw})
@@ -390,12 +405,13 @@ def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
     relaying = {relay._extract_item_id(e) for e in relay.load_outbox()
                 if e.get("state") in ("queued", "sending") and (_try_ts(e.get("at")) or cutoff) > cutoff}
     return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads,
-                               relaying=relaying)
+                               relaying=relaying, remind_states=_reminder_states())
 
 
 def tidy(dry=False, now=None):
     """Resolve answered acknowledgement ('seen') items, remind live asking threads once when a real answer
-    stays unresolved between 3 and 14 days, and list stale items (unresolved 3+ days after a reminder,
+    stays unresolved between 3 and 14 days (again if that reminder never reached the agent), and list stale items
+    (unresolved 3+ days after a reminder, a reminder still undelivered after 3 days,
     answered over 14 days ago, or with no live thread). Protected gates (urgent / merge items) are skipped."""
     now_dt = _now(now)
     now_str = store.iso(now_dt)
@@ -419,10 +435,12 @@ def tidy(dry=False, now=None):
                 box = store.inbox()
                 by_id = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
                 reminded_actual = []
+                remind_states = _reminder_states()
                 for iid in to_remind:
                     it = by_id.get(iid)
                     ans = answers.get(iid)
-                    if not it or not isinstance(ans, dict) or _try_ts(it.get("reminded_at")) is not None:
+                    if not it or not isinstance(ans, dict) or (
+                            _try_ts(it.get("reminded_at")) is not None and remind_states.get(iid) not in _REMIND_LOST):
                         continue
                     relay.enqueue(it, ans["choice"], ans.get("note") or "", ans["at"],
                                   by=ans.get("by"), files=ans.get("files"), remind=True, now=now_dt)
