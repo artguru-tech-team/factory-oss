@@ -983,7 +983,7 @@ class UnattendedSendsAreGated(LevelsBase):
         }
         rules = {"repos": {"web": {"product": "acme-web", "github": "acme/web", "path": self.tmp.name}}}
         with mock.patch.object(fixlane, "load_rules", return_value=rules), \
-             mock.patch.object(fixlane, "get_ready_issues", return_value=[cand]), \
+             mock.patch.object(fixlane, "_scan_ready_issues", return_value=([cand], {})), \
              mock.patch.object(fixlane, "resolve_base", return_value=None):
             res, _ = fixlane.run(dry=False, now=NOW)
         self.assertEqual(res["picked"], [])

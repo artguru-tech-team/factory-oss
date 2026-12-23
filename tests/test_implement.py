@@ -657,10 +657,13 @@ class RecordTest(unittest.TestCase):
         return patch
 
     def deliver(self, pos, patch):
+        """Deliver as the ticket's current builder: a fresh builder adds the attempt token from its brief."""
         res = os.path.join(self.tmp.name, "RESULT.md")
         with open(res, "w", encoding="utf-8") as f:
             f.write("proof")
-        code, out, err = cli_run("implement", "result", "i1", str(pos), "--patch", patch, "--result", res)
+        token = self.show("i1")["tickets"][pos - 1].get("fresh_attempt")
+        extra = ["--attempt", token] if token else []
+        code, out, err = cli_run("implement", "result", "i1", str(pos), "--patch", patch, "--result", res, *extra)
         self.assertEqual((code, out, err), (0, f"ok: i1 t{pos} built\n", ""))
 
     def merge(self, pos):
@@ -767,16 +770,203 @@ class RecordTest(unittest.TestCase):
         cli_run("implement", "advance", "i1")
         self.assertEqual(len(self.runs.sent), 1)  # sent once
 
-    def test_merge_second_conflict_files_owner_ask(self):
+    def test_merge_fresh_builder_after_send_back_then_owner_ask(self):
         self.conflicted()
-        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))  # not rebased
+        old_run = self.show("i1")["tickets"][1]["run_id"]
+        launches_before = len(self.runs.launched)
+        # Second conflict: launches one fresh builder with a handoff brief, no owner ask yet.
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        out = self.merge(2)
+        self.assertEqual(out, "t2 conflict on app.txt: launched fresh builder")
+        self.assertEqual(len(self.runs.launched), launches_before + 1)
+        fresh = self.runs.launched[-1]
+        self.assertEqual(fresh["title"], "implement i1 t2: fresh")
+        tip = self.tip()
+        for text in ("factory-builder", "gh issue view 102 -R o/r", "factory implement result i1 2 --patch ",
+                     "t2 (#102 Ticket 2)", "factory/impl/i1", tip, "attempt 1: conflict on app.txt",
+                     "attempt 2: conflict on app.txt",
+                     "the previous builder's thread is not available; start from the branch"):
+            self.assertIn(text, fresh["brief"])
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], len(t2["conflicts"]), len(self.runs.sent)), ("building", 2, 1))
+        self.assertEqual((t2["run_id"], t2["fresh_run_id"]), (fresh["id"], fresh["id"]))
+        self.assertNotEqual(t2["run_id"], old_run)
+        self.assertEqual(store.inbox()["items"], [])
+        # Advancing again does not launch a second fresh builder while it is building (t3 launches because t1 merged).
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), 1)
+
+        # Third conflict (fresh builder fails too): files one owner item.
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo by fresh builder\nthree\n"}, at=self.base))
         out = self.merge(2)
         self.assertRegex(out, r"^t2 conflict on app.txt again: ask a[0-9]+ filed$")
         t2 = self.show("i1")["tickets"][1]
-        self.assertEqual((t2["status"], len(t2["conflicts"]), len(self.runs.sent)), ("conflict", 2, 1))
+        self.assertEqual((t2["status"], len(t2["conflicts"]), len(self.runs.sent)), ("conflict", 3, 1))
+        self.assertEqual(sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), 1)
+        self.assertEqual(len(store.inbox()["items"]), 1)
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(len(store.inbox()["items"]), 1)
         item = next(x for x in store.inbox()["items"] if x["id"] == t2["ask_id"])
         self.assertEqual(item["title"], "Resolve the merge conflict of i1 t2: Ticket 2")
+        self.assertIn("and a fresh builder tried too.", item["context"])
+        self.assertIn(f"factory implement result i1 2 --attempt {t2['fresh_attempt']}", item["context"])
         self.assert_no_clone_left()
+
+    def test_old_builder_result_is_refused_once_a_fresh_builder_owns_the_ticket(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        self.assertEqual(self.merge(2), "t2 conflict on app.txt: launched fresh builder")
+        token = self.show("i1")["tickets"][1]["fresh_attempt"]
+        self.assertIn(f"--attempt {token}", self.runs.launched[-1]["brief"])
+
+        res = os.path.join(self.tmp.name, "RESULT.md")
+        with open(res, "w", encoding="utf-8") as f:
+            f.write("late proof")
+        late = self.patch_for({"app.txt": "one\nlate old builder\nthree\n"}, at=self.base)
+        for extra in ([], ["--attempt", "wrong"]):
+            code, out, err = cli_run("implement", "result", "i1", "2", "--patch", late, "--result", res, *extra)
+            self.assertEqual(code, 1)
+            self.assertIn("fresh builder", err)
+            self.assertNotIn("implement show", err)  # the refusal must not tell the old builder how to get past it
+        self.assertEqual(self.show("i1")["tickets"][1]["status"], "building")
+        code, out, _ = cli_run("implement", "show", "i1")
+        self.assertIn("result needs its --attempt token", out)
+        self.assertNotIn(token, out)  # the text view an old builder would read does not hand it the token
+
+        self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then fresh t2\nthree\n"}))
+        self.assertEqual(self.show("i1")["tickets"][1]["status"], "built")
+
+    def test_send_back_to_a_fresh_builder_names_its_attempt_token(self):
+        rec = {"id": "i1", "repo": "o/r"}
+        t = {"position": 2, "status": "invalid", "issue": 102, "run_id": "run-fresh", "fresh_attempt": "ab12cd34",
+             "invalid": [{"tip": "f" * 40, "reason": "empty patch"}]}
+        with mock.patch.object(implement, "_gated_send") as send, mock.patch.object(implement, "_event"), \
+             mock.patch.object(implement.feature, "_write_feature"):
+            implement._send_back(rec, t)
+        self.assertIn("--attempt ab12cd34", send.call_args.args[-1])
+
+    def test_merge_fresh_builder_patch_succeeds(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        self.assertEqual(self.merge(2), "t2 conflict on app.txt: launched fresh builder")
+        # Fresh builder delivers a rebased patch: result and advance merge it cleanly.
+        self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then fresh t2\nthree\n"}))
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t2 merged at ", out)
+        self.assertEqual(self.statuses()[:2], ["merged", "merged"])
+        self.assertEqual(self.git(self.remote, "show", "factory/impl/i1:app.txt"), "one\nTWO by t1, then fresh t2\nthree")
+
+    def test_merge_fresh_builder_blocked_launch_retries_on_advance(self):
+        self.conflicted()
+        old_run = self.show("i1")["tickets"][1]["run_id"]
+        launches_before = len(self.runs.launched)
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        out = self.merge(2)
+        self.assertEqual(out, "t2 conflict fresh builder not launched: send-agent is off for implement:i1:t2:conflict:2:fresh")
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], t2["run_id"], t2.get("fresh_run_id"), t2.get("unsent")),
+                         ("conflict", old_run, None, True))
+        self.assertNotIn("ask_id", t2)
+        self.assertEqual((store.inbox()["items"], len(self.runs.launched)), ([], launches_before))
+        self.assertIn("t2 conflict fresh builder not launched: send-agent is off", self.show("i1")["events"][-1]["event"])
+        # Repeated advance with the same block does not duplicate the event or file an owner ask.
+        cli_run("implement", "advance", "i1")
+        n = len(self.show("i1")["events"])
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(len(self.show("i1")["events"]), n)
+        self.assertEqual((store.inbox()["items"], len(self.runs.launched)), ([], launches_before))
+
+        # Blocked by ask level: files only the send-agent approval ask, not an owner resolution ask.
+        levels.set_level("send-agent", "ask", project="p", by="owner")
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t2 conflict fresh builder not launched: send-agent requires approval (ask ", out)
+        [level_ask] = [x for x in store.inbox()["items"] if x.get("level_key") == "send-agent:implement:i1:t2:conflict:2:fresh"]
+        self.assertNotIn("ask_id", self.show("i1")["tickets"][1])
+
+        # Once approved, the next advance consumes the approval and launches the fresh builder once.
+        answers = store.read("answers.json", {})
+        answers[level_ask["id"]] = {"choice": "approve", "note": "", "at": store.now_iso()}
+        store.write("answers.json", answers)
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t2 conflict on app.txt: launched fresh builder", out)
+        self.assertEqual(sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), 1)
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], t2["run_id"], t2.get("unsent")), ("building", t2["fresh_run_id"], None))
+        cli_run("implement", "advance", "i1")
+        self.assertEqual(sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), 1)
+
+    def test_merge_fresh_builder_launch_exception_retries_on_advance(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        with mock.patch.object(implement.feature, "_launch", side_effect=FactoryError("runner down")):
+            out = self.merge(2)
+        self.assertEqual(out, "t2 conflict fresh builder not launched: runner down")
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], t2.get("unsent"), store.inbox()["items"]), ("conflict", True, []))
+        self.assertIn("t2 conflict fresh builder not launched: runner down", self.show("i1")["events"][-1]["event"])
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t2 conflict on app.txt: launched fresh builder", out)
+        self.assertEqual((sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), self.statuses()[1]),
+                         (1, "building"))
+
+    def test_merge_fresh_builder_any_launch_error_keeps_the_retry_marker(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        with mock.patch.object(implement.feature, "_launch", side_effect=OSError("disk full")):
+            out = self.merge(2)
+        self.assertEqual(out, "t2 conflict fresh builder not launched: disk full")
+        self.assertEqual(self.show("i1")["tickets"][1].get("unsent"), True)
+
+    def test_merge_fresh_builder_bad_config_recovers_after_fix(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        config.set_value("implement.max_builders", "0")
+        self.assertIn("fresh builder not launched", self.merge(2))
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], t2.get("unsent")), ("conflict", True))
+        config.set_value("implement.max_builders", "3")
+        self.assertIn("t2 conflict on app.txt: launched fresh builder", cli_run("implement", "advance", "i1")[1])
+
+    def test_merge_fresh_builder_waits_for_free_builder_slot(self):
+        self.conflicted()
+        config.set_value("implement.max_builders", "1")
+        self.assertEqual(self.advance_out(), "launched t3")  # takes the single slot
+        launches_before = len(self.runs.launched)
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        out = self.advance_out()
+        self.assertIn("t2 conflict fresh builder not launched: no free builder slot", out)
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual((t2["status"], t2.get("unsent"), t2.get("fresh_run_id")), ("conflict", True, None))
+        self.assertEqual((self.statuses().count("building"), len(self.runs.launched)), (1, launches_before))
+        # Repeated advance while t3 is still building does not launch or duplicate the event.
+        n = len(self.show("i1")["events"])
+        self.assertIn("t2 conflict fresh builder not launched: no free builder slot", self.advance_out())
+        self.assertEqual((len(self.show("i1")["events"]), len(self.runs.launched)), (n, launches_before))
+        # Once t3 finishes, advance merges t3 (making t5 ready) and launches t2's fresh builder into the freed slot,
+        # without also launching t5 in the same pass.
+        self.deliver(3, self.patch_for({"t3.txt": "t3\n"}))
+        out = self.advance_out()
+        self.assertIn("t2 conflict on app.txt: launched fresh builder", out)
+        self.assertIn("t3 merged at ", out)
+        self.assertTrue(out.startswith("launched none\n"))
+        t2 = self.show("i1")["tickets"][1]
+        self.assertEqual(self.statuses()[:5], ["merged", "building", "merged", "waiting", "waiting"])
+        self.assertEqual((t2.get("unsent"), t2["run_id"], len(self.runs.launched)),
+                         (None, t2["fresh_run_id"], launches_before + 1))
+
+    def test_merge_fresh_builder_not_launched_owner_ask_omits_fresh_builder_claim(self):
+        self.conflicted()
+        levels.set_level("send-agent", "off", project="p", by="owner")
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        self.assertEqual(self.merge(2), "t2 conflict fresh builder not launched: send-agent is off for "
+                                        "implement:i1:t2:conflict:2:fresh")
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo a third time by t2\nthree\n"}, at=self.base))
+        self.assertRegex(self.merge(2), r"^t2 conflict on app.txt again: ask a[0-9]+ filed$")
+        t2 = self.show("i1")["tickets"][1]
+        item = next(x for x in store.inbox()["items"] if x["id"] == t2["ask_id"])
+        self.assertIn("Its builder already sent a new patch once.", item["context"])
+        self.assertNotIn("fresh builder tried", item["context"])
 
     def test_merge_after_rebased_patch_succeeds(self):
         self.conflicted()
@@ -908,12 +1098,18 @@ class RecordTest(unittest.TestCase):
         patch = self.patch_for({"a.txt": "a\n"})
         self.deliver(1, patch)
         self.merge(1)
+        launches_before = len(self.runs.launched)
         self.deliver(2, patch)
         self.assertEqual(self.merge(2), "t2 invalid patch (the branch already has every change of the patch): "
                                         "sent back to its builder")
         self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
         self.assert_no_clone_left()
-        self.deliver(2, patch)  # the same patch again: the owner gets it
+        self.deliver(2, patch)  # second invalid patch: fresh builder gets one try with handoff
+        self.assertEqual(self.merge(2), "t2 invalid patch (the branch already has every change of the patch): "
+                                        "launched fresh builder")
+        self.assertEqual(len(self.runs.launched), launches_before + 1)
+        self.assertIn("the branch already has every change of the patch", self.runs.launched[-1]["brief"])
+        self.deliver(2, patch)  # third invalid patch: the owner gets it
         self.assertRegex(self.merge(2), r"^t2 invalid patch \(.*\) again: ask a[0-9]+ filed$")
 
     def test_merge_rerun_after_push_skips_only_the_factory_commit(self):

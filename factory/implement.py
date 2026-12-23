@@ -2,6 +2,7 @@
 implementation record per spec in implement/<id>.json."""
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -261,7 +262,9 @@ def show(iid):
     if rec.get("spec_check"):
         c = rec["spec_check"]
         lines.append(f"spec check: {c['verdict']} on {c['sha'][:12]}: {c['note']}")
-    lines += [f"  {t['position']}. [{t['status']}] {t['title']}" for t in rec.get("tickets") or []]
+    lines += [f"  {t['position']}. [{t['status']}] {t['title']}"
+              + (" (fresh builder: result needs its --attempt token)" if t.get("fresh_attempt") else "")
+              for t in rec.get("tickets") or []]
     lines += [f"  {e.get('at', '')} [{e.get('stage', '')}] {e.get('event', '')}" for e in rec.get("events") or []]
     return rec, "\n".join(lines)
 
@@ -407,6 +410,13 @@ BUILD_TICKET_BRIEF = (
 )
 
 
+def _ticket_brief(rec, t):
+    """Build the normal ticket brief for t."""
+    iid, pos = rec["id"], t["position"]
+    return BUILD_TICKET_BRIEF.format(id=iid, pos=pos, project=rec["project"], repo=rec["repo"],
+                                     issue=t["issue"], base=_branch(iid), branch=f"agent/impl-{iid}-t{pos}")
+
+
 def _ready(rec):
     status = {t["position"]: t["status"] for t in rec["tickets"]}
     return [t for t in rec["tickets"] if t["status"] == "waiting" and all(status[d] == "merged" for d in t["depends_on"])]
@@ -421,6 +431,10 @@ def _max_builders():
     return n
 
 
+def _free_slots(rec):
+    return _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
+
+
 def _advance_one(iid):
     """Launch builders for ready tickets of one record; return (rec, message). Launch errors leave the ticket
     waiting and end the message with the reason."""
@@ -432,22 +446,21 @@ def _advance_one(iid):
             return rec, _review_step(rec)
         if rec["stage"] not in ("filed", "building"):
             raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed, building, reviewing or done")
-        free = _max_builders() - sum(t["status"] == "building" for t in rec["tickets"])
+        _max_builders()  # fail fast on bad config before merging or retrying
         launched, reasons, merged = [], [], []
         for t in [t for t in rec["tickets"] if t["status"] in ("built", "conflict", "invalid")]:
             try:  # merged in position order, one at a time under the record lock
                 if t["status"] == "built":
                     merged.append(_merge_one(rec, t))
                 elif t.get("unsent"):
-                    merged.append(_send_back(rec, t))
+                    merged.append(_retry_hold(rec, t))
             except FactoryError as e:
                 reasons.append(f"t{t['position']} not merged: {e}")
                 break
-        todo = _ready(rec)[:max(free, 0)]
+        todo = _ready(rec)[:max(_free_slots(rec), 0)]
         for t in todo:
             pos = t["position"]
-            brief = BUILD_TICKET_BRIEF.format(id=iid, pos=pos, project=rec["project"], repo=rec["repo"],
-                                              issue=t["issue"], base=_branch(iid), branch=f"agent/impl-{iid}-t{pos}")
+            brief = _ticket_brief(rec, t)
             try:
                 t["run_id"] = _gated_launch(rec, f"t{pos}", f"Launch a builder for {iid} t{pos}",
                                             f"{rec['repo']}#{t['issue']} {t['title']}", brief,
@@ -494,8 +507,10 @@ def advance(iid=None, every=False):
     return out, "\n".join(lines) or "no implementation to advance"
 
 
-def result(iid, pos, patch, result_md):
-    """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts."""
+def result(iid, pos, patch, result_md, attempt=None):
+    """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts.
+    Once a fresh builder owns the ticket, only a result with its attempt token is taken: the old builder has
+    no way to be stopped, and a late patch from it must not count as the fresh one."""
     for path, what in ((patch, "patch"), (result_md, "result")):
         if not os.path.isfile(path):
             raise FactoryError(f"{what} file not found: {path}")
@@ -508,6 +523,11 @@ def result(iid, pos, patch, result_md):
             raise FactoryError(f"implementation {iid} has no ticket t{pos}")
         if t["status"] not in ("building", "conflict", "invalid"):  # sent back: the builder returns a new patch
             raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building, conflict or invalid")
+        token = t.get("fresh_attempt")
+        if token and attempt != token:
+            # Never say here how to get the token: the most likely caller is the old builder this fence stops.
+            raise FactoryError(f"{iid} t{pos} was handed to a fresh builder: this result is refused. If your brief "
+                               "gave you no --attempt token, stop working on this ticket.")
         # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
         # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
         work = store.path("work", f"{iid}-t{pos}", "result")
@@ -544,7 +564,7 @@ GIT_CFG = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c",
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
            "GIT_NO_REPLACE_OBJECTS": "1", "GIT_GRAFT_FILE": os.devnull, "GIT_ATTR_NOSYSTEM": "1"}
 FACTORY_AUTHOR = "factory <factory@localhost>"
-MAX_SEND_BACKS = 1  # per kind: the next conflict or invalid patch goes to the owner
+MAX_SEND_BACKS = 1  # per kind: 1 send-back to the builder; then 1 fresh builder per ticket before asking the owner
 SEND_BACK_MSG = {
     "conflict": "Implementation {id} t{pos}: your patch no longer applies to the integration branch `{base}` of "
                 "{repo}. Conflicting files: {files}.\nThe branch is now at {tip}. Fetch it (`git fetch origin {base}`), "
@@ -592,6 +612,18 @@ def _what(kind, entry):
         else f"invalid patch ({entry['reason']})"
 
 
+def _record_unsent(rec, t, prefix, msg):
+    """Mark t unsent and persist the event once per distinct error so advance retries on the next run."""
+    was_unsent = t.get("unsent")
+    t["unsent"] = True
+    if _last_event(rec, prefix) != msg:
+        _event(rec, msg)
+        feature._write_feature(rec, _rel)
+    elif not was_unsent:
+        feature._write_feature(rec, _rel)
+    return msg
+
+
 def _send_back(rec, t):
     """Ask the ticket's builder for a new patch, through the send-agent gate (one key per kind and attempt). A
     blocked or failed send leaves the ticket conflict or invalid with the reason, and advance sends it again later."""
@@ -601,25 +633,87 @@ def _send_back(rec, t):
     fields = dict(id=iid, pos=pos, repo=rec["repo"], base=_branch(iid), tip=last["tip"],
                   files=", ".join(last.get("files", [])) or "unknown", reason=last.get("reason"))
     text = (SEND_BACK_MSG[kind] + SEND_BACK_TAIL).format(**fields)
+    if t.get("fresh_attempt"):
+        text += f" Add `--attempt {t['fresh_attempt']}` to that command."
     what = _what(kind, last)
     try:
         _gated_send(rec, f"t{pos}:{kind}:{len(hist)}", f"Send {iid} t{pos} back to its builder",
                     f"{rec['repo']}#{t['issue']} {what}", t["run_id"], text)
     except FactoryError as e:
-        t["unsent"] = True
-        msg = f"t{pos} {kind} message not sent: {e}"
-        if _last_event(rec, f"t{pos} {kind} message not sent:") != msg:
-            _event(rec, msg)
-            feature._write_feature(rec, _rel)
-        return msg
+        return _record_unsent(rec, t, f"t{pos} {kind} message not sent:", f"t{pos} {kind} message not sent: {e}")
     t.pop("unsent", None)
     _event(rec, f"t{pos} sent back to its builder ({t['run_id']}) for a new patch on {last['tip'][:12]}")
     feature._write_feature(rec, _rel)
     return f"t{pos} {what}: sent back to its builder"
 
 
+def _handoff_block(rec, t, kind):
+    """Short handoff block for a fresh builder: ticket, branch, tip, failure history, and no old thread note."""
+    iid, pos = rec["id"], t["position"]
+    last = t[HISTORY[kind]][-1]
+    entries = []
+    for k, key in HISTORY.items():
+        for idx, e in enumerate(t.get(key) or []):
+            entries.append((e.get("at", ""), idx, k, e))
+    entries.sort(key=lambda x: (x[0], x[1]))
+    failures = [f"- attempt {n}: {_what(k, e)} (at {e['tip'][:12]})" for n, (_, _, k, e) in enumerate(entries, 1)]
+    return "\n".join([
+        "",
+        f"Handoff for ticket t{pos} (#{t['issue']} {t['title']}):",
+        f"- Integration branch: `{_branch(iid)}`",
+        f"- Base tip: {last['tip']}",
+        "- Previous failures:",
+        *failures,
+        "Note: the previous builder's thread is not available; start from the branch.",
+    ])
+
+
+def _launch_fresh_builder(rec, t):
+    """Launch one fresh builder for a ticket that failed its send-back, through the send-agent gate. A blocked or
+    failed launch, or no free builder slot, leaves the ticket conflict or invalid with the reason, and advance
+    retries on the next run."""
+    iid, pos, kind = rec["id"], t["position"], t["status"]
+    hist = t[HISTORY[kind]]
+    last = hist[-1]
+    what = _what(kind, last)
+    # The ticket is already saved as held: every failure here (bad config, no slot, gate, launcher) must leave the
+    # unsent retry marker, or no later advance would ever pick it up again.
+    try:
+        if _free_slots(rec) <= 0:
+            raise FactoryError("no free builder slot")
+        token = secrets.token_hex(4)
+        brief = (_ticket_brief(rec, t) + _handoff_block(rec, t, kind)
+                 + f"\nAdd `--attempt {token}` to every `factory implement result` command you run for this ticket: "
+                 "a result without it is refused.")
+        run_id = _gated_launch(rec, f"t{pos}:{kind}:{len(hist)}:fresh",
+                               f"Launch a fresh builder for {iid} t{pos}",
+                               f"{rec['repo']}#{t['issue']} {what}", brief,
+                               f"implement {iid} t{pos}: fresh", f"{iid}-t{pos}-fresh")
+    except Exception as e:
+        return _record_unsent(rec, t, f"t{pos} {kind} fresh builder not launched:",
+                              f"t{pos} {kind} fresh builder not launched: {e}")
+    t["run_id"] = run_id
+    t["fresh_run_id"] = run_id
+    t["fresh_attempt"] = token
+    t["status"] = "building"
+    rec["stage"] = "building"
+    t.pop("unsent", None)
+    _event(rec, f"t{pos} launched fresh builder ({run_id}) on {last['tip'][:12]}")
+    feature._write_feature(rec, _rel)
+    return f"t{pos} {what}: launched fresh builder"
+
+
+def _retry_hold(rec, t):
+    """Retry a previously blocked send-back or fresh builder launch for a held ticket."""
+    hist = t.get(HISTORY[t["status"]], [])
+    if len(hist) <= MAX_SEND_BACKS:
+        return _send_back(rec, t)
+    return _launch_fresh_builder(rec, t)
+
+
 def _hold(rec, t, kind, tip, **entry):
-    """Mark the ticket conflict or invalid, then send it back to its builder, or to the owner after MAX_SEND_BACKS."""
+    """Mark the ticket conflict or invalid, then send it back to its builder, launch one fresh builder after
+    MAX_SEND_BACKS, or ask the owner after that."""
     iid, pos = rec["id"], t["position"]
     t["status"] = kind
     hist = t.setdefault(HISTORY[kind], [])
@@ -629,14 +723,19 @@ def _hold(rec, t, kind, tip, **entry):
     feature._write_feature(rec, _rel)
     if len(hist) <= MAX_SEND_BACKS:
         return _send_back(rec, t)
+    if len(hist) == MAX_SEND_BACKS + 1 and not t.get("fresh_run_id"):
+        return _launch_fresh_builder(rec, t)
+    t.pop("unsent", None)
     title, label, why = (("Resolve the merge conflict", "Resolve conflict", f"conflicted {len(hist)} times with")
                          if kind == "conflict" else
                          ("Fix the invalid patch", "Fix patch", f"was invalid {len(hist)} times on"))
+    fresh_note = ", and a fresh builder tried too" if t.get("fresh_run_id") else ""
     item = store.add_ask_item(
         rec["project"], "action", f"{title} of {iid} t{pos}: {t['title']}", label,
         f"Ticket t{pos} (#{t['issue']} on {rec['repo']}) {why} the integration branch {_branch(iid)} at "
-        f"{tip[:12]}: {what}. Its builder already sent a new patch once.\n"
-        f"Fix the patch by hand and return it with `factory implement result {iid} {pos}`, or drop the ticket.",
+        f"{tip[:12]}: {what}. Its builder already sent a new patch once{fresh_note}.\n"
+        f"Fix the patch by hand and return it with `factory implement result {iid} {pos}"
+        + (f" --attempt {t['fresh_attempt']}" if t.get("fresh_attempt") else "") + "`, or drop the ticket.",
         [["rebase", "Fix by hand"], ["drop", "Drop the ticket"]],
         "rebase", f"The builder's new patch hit the same problem: {what}", sender="implement", thread=None,
     )

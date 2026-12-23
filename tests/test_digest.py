@@ -294,8 +294,25 @@ class NoLogTest(Base):
 
         with mock.patch.object(digest, "_json", side_effect=capture):
             digest.call_model(digest.digest(), "test prompt", "sk_test_key")
+            digest.call_model(digest.digest(), "test prompt", "sk_test_key", max_tokens=32000)
         self.assertTrue(bodies[0].get("no-log"))
         self.assertEqual(bodies[0]["metadata"]["job"], "factory-support-digest")
+        self.assertEqual(bodies[0]["max_tokens"], 8000)
+        self.assertEqual(bodies[1]["max_tokens"], 32000)
+
+    def test_finish_reason_length_raises_model_error(self):
+        self.set_config()
+
+        def cut_off(method, url, headers=None, body=None, source="source", **kw):
+            return 200, {}, {
+                "choices": [{"finish_reason": "length", "message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 8000},
+            }
+
+        with mock.patch.object(digest, "_json", side_effect=cut_off):
+            with self.assertRaises(digest.ModelError) as cm:
+                digest.call_model(digest.digest(), "test prompt", "sk_test_key")
+        self.assertIn("max_tokens", str(cm.exception))
 
 
 # ---------- model reply validation tests ----------
