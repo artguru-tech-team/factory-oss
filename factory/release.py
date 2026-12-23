@@ -464,7 +464,7 @@ def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | 
         seen.add(cur_sha)
         steps += 1
         try:
-            if ci_green(product, cur_sha):
+            if ci_green(product, cur_sha, require_checks=True):
                 return (cur_sha, tip_sha)
         except Exception:
             return (None, tip_sha)
@@ -1091,7 +1091,9 @@ def _red_check_runs(runs: list, suite_key: dict) -> list:
     return red
 
 
-def ci_green(product: dict, sha: str | None = None) -> bool:
+def ci_green(product: dict, sha: str | None = None, require_checks: bool = False) -> bool:
+    """require_checks: a commit where no status or check ran is not green (a docs-only commit
+    under paths-ignore must not stand in for the red code below it)."""
     repo = product["repo"]
     target_sha = sha or product.get("base", "develop")
     status_res = sources.gh_json("api", f"repos/{repo}/commits/{target_sha}/status") or {}
@@ -1136,6 +1138,8 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
                              if w.get("check_suite_id") and w.get("event") == "dynamic"
                              and str(w.get("path", "")).startswith("dynamic/dependabot/")}
         bad = [r for r in bad if (r.get("check_suite") or {}).get("id") not in dependabot_suites]
+    if require_checks and not runs and not status_res.get("total_count"):
+        return False
     return not bad
 
 
@@ -1344,7 +1348,7 @@ def plan_message(product: str, verdict: dict, prs: list[dict], queue_today: dict
     else:
         lines.append("  (none)")
 
-    if any(pr_by_num.get(n, {}).get("color") == "red" for n in ship_nums):
+    if ship_nums and (verdict.get("score") == "red" or any(pr_by_num.get(n, {}).get("color") == "red" for n in ship_nums)):
         lines.append("Watch: 60 minutes")
 
     lines.append(f"Follow the release-manager skill for {product}.")
@@ -1432,6 +1436,10 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
     return False
 
 
+ROUTINE_WAITS = ("nothing to release", "paused", "rolled back under 24h ago", "already released today",
+                 "today's earlier release is still open", "weekend", "Friday: no green bug/fix PR")
+
+
 def _waiting_message(product: str, prs: list[dict], reason: str, today) -> str | None:
     """The release thread's notice when the plan waits and a PR has waited more than 3 working days, else None."""
     days = [m.astimezone(TUNIS).date() for p in prs if "no-release" not in (p.get("labels") or [])
@@ -1456,7 +1464,7 @@ def _close_ship_or_hold_items() -> None:
     answers = store.read("answers.json", {})
     for it in store.inbox()["items"]:
         if it.get("from") == "release" and it["id"] not in answers and (it.get("title") or "").startswith("Ship or hold "):
-            store.close_item(it["id"])
+            store.close_item(it["id"], superseded=True)
 
 
 CUT_FINISHED = ("shipped", "rolled-back", "rollback-failed")
@@ -1552,7 +1560,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                 shipped_set = set(state.get("shipped_prs", {}).get(name, []))
                 prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
                 cut_at_green = bool(green) and green != tip
-                if cut_at_green and all(p["number"] in shipped_set for p in prs):
+                if cut_at_green and all(p["number"] in shipped_set or "no-release" in (p.get("labels") or [])
+                                        for p in prs):
                     cut_at_green = False  # nothing new at the green commit: judge the tip itself
                     green = None
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
@@ -1620,7 +1629,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         if not dry and mode == "live" and v.get("verdict") == "wait":
             wait_reason = store.strip_links("; ".join(v.get("reasons", [])))  # check details quote outside servers
             paused = state.get("paused") or {}  # a pause or hold is already known: no daily notice for it
-            if thread and not (paused.get(name) or paused.get("*") or name in (state.get("holds") or {})):
+            routine = (v.get("reasons") or [""])[0] in ROUTINE_WAITS  # the wait ends by itself: nothing to fix
+            if thread and not routine and not (paused.get(name) or paused.get("*") or name in (state.get("holds") or {})):
                 notice = _waiting_message(name, prs, wait_reason, today_date)
                 if notice:
                     to_notify.append((name, thread, notice))

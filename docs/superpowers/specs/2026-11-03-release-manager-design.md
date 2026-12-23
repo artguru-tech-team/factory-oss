@@ -120,7 +120,8 @@ relay. The dashboard shows the verdicts and the pause state.
 A release carries at most 10 PRs, the oldest first. The rest wait for the next day, so a failed watch
 points at 10 PRs at most.
 
-A release's score is its worst PR's score. If a release carries 4 or more yellow PRs, it counts as red.
+A release's score is its worst PR's score. If a release carries 4 or more yellow PRs, it counts as red:
+it still ships, with the 60-minute watch.
 Path patterns live per product in config, so each repo lists its own money and auth paths.
 App's `risk-review` result counts as an extra input: a critical match there makes the PR red.
 
@@ -158,8 +159,9 @@ After a cherry-pick release, `develop` still holds the held PRs. The agent merge
 
 ### 5. Watch window
 
-30 minutes for green and yellow releases, 60 minutes for a release with a red PR. It checks every 5 minutes
-and compares against the same window the day before:
+30 minutes for green and yellow releases, 60 minutes for a red release (a red PR, or 4+ yellows). It checks every 5 minutes
+and compares against the same window the day before. With `FACTORY_WATCH_MERGED` set, the error baseline is at
+least the errors of the hour before the merge, so errors already there before the release are not blamed on it:
 
 - Health endpoints return 200 (e.g. `https://app.example.com/payments/api/health`, home pages).
 - The error count (`vercel logs --level error`, or pod logs and restarts via `kubectl`) is under 2x the baseline.
@@ -202,8 +204,9 @@ Claude's call, not the owner's. It exists because a code rollback cannot undo a 
 - One `factory update` per release and per rollback.
 - One daily line per product on the dashboard: the verdict and its reasons, including `wait` days.
 - Inbox items (`urgent`) only for a rollback, a failed migration, a review blocker, or a failed rollback.
-- An unreleased PR older than 3 working days with a `wait` verdict raises one `applied` inbox item
-  naming the reason. That covers the original "we forgot" problem when automation is not enough.
+- An unreleased PR older than 3 working days with a `wait` verdict that will not end by itself (CI not green,
+  production failing, a stall; not a weekend, a pause or today's release) sends one notice a day to the product's
+  release thread naming the reason, so its agent fixes the blocker. It never asks the owner to ship or hold.
 
 ### 9. Factory's own release
 

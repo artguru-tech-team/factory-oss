@@ -1224,6 +1224,8 @@ def count(source, target, baseline=False, now=None, minutes=60, since=None, befo
         return mean
     try:
         before = before if before.tzinfo else before.replace(tzinfo=timezone.utc)
+        if before > now - window:  # a merge time inside the judged window would count the release's own errors
+            return mean
         return max(mean, total(before, 1) * seconds // 3600)
     except Exception:  # an unreadable hour leaves the 24 h mean
         return mean

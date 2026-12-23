@@ -547,6 +547,24 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(release.newest_green_sha(product), ("mid_green", "tip_red"))
 
     @mock.patch.object(sources, "gh_json")
+    def test_newest_green_sha_skips_a_commit_where_no_ci_ran(self, mock_gh):
+        # a docs-only commit under paths-ignore sits on top of red code: it must not count as green
+        product = {"repo": "org/repo", "base": "develop"}
+        def fake_gh(cmd, path):
+            if path == "repos/org/repo/commits?sha=develop&per_page=100":
+                return [{"sha": "docs", "parents": [{"sha": "red"}]},
+                        {"sha": "red", "parents": [{"sha": "green"}]},
+                        {"sha": "green", "parents": []}]
+            if path.endswith("/status"):
+                return {"total_count": 0}
+            if "/check-runs" in path:
+                runs = {"docs": [], "red": [{"conclusion": "failure"}], "green": [{"conclusion": "success"}]}
+                return {"check_runs": runs[path.split("/")[4]]}
+            raise AssertionError(f"unexpected path: {path}")
+        mock_gh.side_effect = fake_gh
+        self.assertEqual(release.newest_green_sha(product), ("green", "docs"))
+
+    @mock.patch.object(sources, "gh_json")
     def test_newest_green_sha_returns_none_when_none_green(self, mock_gh):
         product = {"repo": "org/repo", "base": "develop"}
         def fake_gh(cmd, path):
@@ -2300,6 +2318,9 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertNotIn("Watch:", release.plan_message("c2e", verdict, [green, make_pr(2, color="yellow")]))
         held = {**verdict, "ship": [1]}  # a held red does not count
         self.assertNotIn("Watch:", release.plan_message("c2e", held, [green, red]))
+        yellows = [make_pr(n, color="yellow") for n in (1, 2, 3, 4)]  # 4 yellows score the release red
+        four = {"verdict": "ship-all", "ship": [1, 2, 3, 4], "held": [], "reasons": [], "score": "red"}
+        self.assertIn("\nWatch: 60 minutes\n", release.plan_message("acme", four, yellows))
 
     def test_plan_queue_error_does_not_change_verdict(self):
         self.ok(
@@ -2435,6 +2456,12 @@ class ReleasePlanTest(unittest.TestCase):
         state["products"]["acme"]["mode"] = "shadow"
         release.save_release(state)
         self.assertEqual(self._plan_red_ci(old, self.mon + timedelta(days=2)), [])
+
+    def test_no_notice_for_a_wait_that_ends_by_itself(self):
+        self._waiting_setup()
+        old = [make_pr(42, "2026-10-27T10:00:00Z")]
+        self.assertEqual(self._plan_red_ci(old, self.mon + timedelta(days=5)), [])  # Saturday: "weekend"
+        self.assertEqual(len(self._plan_red_ci(old, self.mon + timedelta(days=7))), 1)  # Monday, CI red
 
     def test_a_failed_notice_does_not_stop_the_plan(self):
         self._waiting_setup()
@@ -3464,6 +3491,21 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertIn("CI is not green", v["reasons"])
         self.assertEqual(v["baseSha"], "redtip9876543")
 
+    def test_plan_cut_with_only_no_release_prs_falls_back_to_tip(self):
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        parked = make_pr(5, "2026-11-01T09:00:00Z", color="green", labels=["no-release"])
+        pr = make_pr(7, "2026-11-01T10:00:00Z", color="green")
+        def fake_unreleased(cfg, **kw):
+            if kw.get("base_sha") == "green1234567":
+                return ([parked], "green1234567", [])
+            return ([parked, pr], "redtip9876543", [])
+        with mock.patch("factory.release.newest_green_sha", return_value=("green1234567", "redtip9876543")), \
+             mock.patch("factory.release.unreleased_prs", side_effect=fake_unreleased), \
+             mock.patch("factory.release.ci_green", return_value=False):
+            v = release.plan(now=self.mon)["app"]
+        self.assertIn("CI is not green", v["reasons"])
+        self.assertEqual(v["baseSha"], "redtip9876543")
+
     def test_plan_factory_flow_never_calls_newest_green_sha(self):
         self.ok("release", "product", "add", "myfactory", "--repo", "acme/factory", "--flow", "factory", "--project", "p")
         pr = make_pr(7, "2026-11-01T10:00:00Z", color="green")
@@ -4442,6 +4484,13 @@ class WatchBaselineTest(unittest.TestCase):
     def test_a_failed_count_before_the_merge_keeps_the_day_mean(self):
         with self._totals(24 * 40, FactoryError("HTTP 500")):
             self.assertEqual(self._baseline(before=self.MERGED), 40)
+
+    def test_a_merge_time_inside_the_judged_window_is_ignored(self):
+        # a skewed or local-time FACTORY_WATCH_MERGED must not let the release's own errors raise the baseline
+        total = lambda base, key, service, end, hours, cfg: 24 * 40 if hours == 24 else 92
+        with mock.patch.object(sweep, "_signoz_total", side_effect=total):
+            self.assertEqual(self._baseline(before=self.NOW - timedelta(minutes=30)), 40)
+            self.assertEqual(self._baseline(before=self.MERGED), 92)
 
     def test_sweep_count_reads_the_merge_time_from_the_env(self):
         for env, want in (("2026-11-06T11:00:00Z", self.MERGED), ("not a time", None), ("", None)):
