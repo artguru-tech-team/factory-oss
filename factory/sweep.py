@@ -1155,6 +1155,7 @@ def _record_history(cfg, now, summary):
 
 COUNT_PAGES_MAX = 10
 WATCH_SINCE_ENV = "FACTORY_WATCH_SINCE"  # set by `release watch`: count only errors after it started
+WATCH_MERGED_ENV = "FACTORY_WATCH_MERGED"  # set by whoever starts the watch: when the release was merged
 
 
 def _sentry_total(base, org, token, project, end, hours, cfg):
@@ -1190,9 +1191,11 @@ def _signoz_total(base, key, service, end, hours, cfg):
     raise FactoryError(f"signoz {service}: more than {COUNT_PAGES_MAX * 1000} error groups, count is unreliable")
 
 
-def count(source, target, baseline=False, now=None, minutes=60, since=None):
+def count(source, target, baseline=False, now=None, minutes=60, since=None, before=None):
     """Errors in the last `minutes` (or since `since`, if later), or with baseline=True the
-    mean for a window of that length over the 24 hours before it, rounded down.
+    mean for a window of that length over the 24 hours before it, rounded down. A baseline with
+    before= (the merge time) is at least the hour ending then, scaled to the window: a release must
+    not be blamed for errors that were already there.
     The release `errors` judge adds a Poisson margin, so short windows stay quiet.
     `target` is a Sentry project slug or a SigNoz service name."""
     now = now or datetime.now(timezone.utc)
@@ -1215,7 +1218,15 @@ def count(source, target, baseline=False, now=None, minutes=60, since=None):
         total = lambda end, hours: _signoz_total(base, key, target, end, hours, cfg)
     if not baseline:
         return total(now, window / timedelta(hours=1))
-    return total(now - window, 24) * int(window.total_seconds()) // 86400
+    seconds = int(window.total_seconds())
+    mean = total(now - window, 24) * seconds // 86400
+    if before is None:
+        return mean
+    try:
+        before = before if before.tzinfo else before.replace(tzinfo=timezone.utc)
+        return max(mean, total(before, 1) * seconds // 3600)
+    except Exception:  # an unreadable hour leaves the 24 h mean
+        return mean
 
 
 # ---------- doctor ----------

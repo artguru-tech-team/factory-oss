@@ -1,6 +1,6 @@
 ---
 name: release-manager
-description: Follow the daily release manager plan for a product. Triggers on a message starting "Release manager (factory release plan", "Release manager (factory release queue" or "Release manager (factory release comms", or when asked to run a release-manager release. Covers branch cutting, release-risk review, status gates, merging, migrations, deploy verification, the health and signal watch, rollback and reporting for every product registered with `factory release product add`.
+description: Follow the daily release manager plan for a product. Triggers on a message starting "Release manager (factory release plan", "Release manager (factory release queue", "Release manager (factory release waiting" or "Release manager (factory release comms", or when asked to run a release-manager release. Covers branch cutting, release-risk review, status gates, merging, migrations, deploy verification, the health and signal watch, rollback and reporting for every product registered with `factory release product add`.
 ---
 
 # Release manager
@@ -47,7 +47,7 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
 10. **Cut from `baseSha` only on `ship-all`.** The release branch is cut from the plan's
     `Cut from: <baseSha>` line (not `origin/develop`) only when the verdict is `ship-all`, which
     means nothing is held. If any PR is held (no-release label, PR cap, Friday filter,
-    cherry-pick conflict), the shape is `cherry-pick` or `solo-red`.
+    cherry-pick conflict), the shape is `cherry-pick`.
 11. **Every `factory ask` takes `--project <project-id>`**, read from the `project` field of
     `factory --json release status <product>`.
 
@@ -63,12 +63,16 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
    `factory ask --project <project-id> --kind action` asking the owner to add one, and stop.
    Record nothing, cut nothing (a `started` with no end blocks the factory's own release all day).
 
+A `Release manager (factory release waiting, <date>):` message is not a plan: PRs have waited more
+than 3 working days and it names why (at most one a product a day). Fix what blocks the release (for
+example a red base branch) and reply with what you did. Do not cut or merge from it, and do not ask
+the owner to ship or hold.
+
 ### Step 1: Record started and cut the release branch
 1. `factory release record <product> started --pr <numbers...>`.
 2. Run the pre-cut checks from `RELEASE.md` (for example: staging migrations already applied).
 3. Shape from the verdict:
    - `ship-all`: every unreleased PR, cut from `baseSha`, then merge `origin/main` into it.
-   - `solo-red`: that one PR, cherry-picked onto `origin/main` (same recipe as cherry-pick).
    - `cherry-pick`: new branch from `origin/main`, `git cherry-pick -m 1 <merge sha>` per approved
      PR in mergedAt order. On a conflict: `git cherry-pick --abort`, drop the PR, record
      `factory release record <product> held --pr <num> --note "cherry-pick conflict"`, continue.
@@ -113,10 +117,12 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
 
 ### Step 6: Watch window
 1. Run the watch as a BACKGROUND command (section "Watch window"):
-   `factory --json release watch <product> --minutes 30` (`--minutes 60` for `solo-red`).
+   `FACTORY_WATCH_MERGED=<merged-at> factory --json release watch <product> --minutes 30`
+   (`--minutes 60` when the plan says `Watch: 60 minutes`). `<merged-at>` is when Step 3 merged:
+   `gh pr view <pr-number> -R <owner>/<repo> --json mergedAt -q .mergedAt`.
 2. On exit:
    - **0:** `factory release record <product> shipped --pr <numbers...> --sha <merge-sha>`. After a
-     cherry-pick or solo-red release, merge `main` back into `develop` without force:
+     cherry-pick release, merge `main` back into `develop` without force:
      ```bash
      W=${CLAUDE_JOB_DIR:-/tmp}/tmp/dev-sync-$(date +%m%d)
      git -C <repo> fetch -q origin develop
@@ -215,12 +221,15 @@ changelog uses the PR titles.
 
 ## Watch window
 
-`factory --json release watch <product> --minutes 30` (60 for `solo-red`), as a BACKGROUND
+`FACTORY_WATCH_MERGED=<merged-at> factory --json release watch <product> --minutes 30` (60 when the
+plan says `Watch: 60 minutes`), as a BACKGROUND
 command. The Bash background timeout must be at least window + 15 minutes (30 min: 2700000 ms;
 60 min: 4500000 ms; max 7200000 ms). The harness notifies on exit: never sleep, never poll.
 
 - Samples `factory release check <product>` (default every 300 s) and logs each sample to
   `$FACTORY_HOME/release-watch-<product>.log`.
+- `FACTORY_WATCH_MERGED` (ISO time) raises an `errors` baseline to the errors of the hour before the
+  merge when that is over the 24 h mean. Without it the baseline is the 24 h mean alone.
 - Two streaks: `http` checks, and `errors` + `business` signal checks. A streak resets when its
   group passes.
 - Exit 3 (rollback): 3 consecutive `http` failures, or 2 consecutive signal failures. After the
@@ -266,7 +275,7 @@ When the watch exits 3:
    ```
 6. **Record:** `factory release record <product> rolled-back --pr <the release's PRs> --note "<issue url>"`.
    Those PRs count as done; a reland is a new PR, unless the owner calls the rollback a false alarm:
-   after a cherry-pick or solo-red rollback, `factory release reland <product> --pr <n>...` puts them
+   after a cherry-pick rollback, `factory release reland <product> --pr <n>...` puts them
    back in the next plan; after a ship-all or factory rollback the revert reached the base branch, so
    the reland is a PR that reverts the revert. `rolled-back` sets a 24-hour hold.
 7. **If the rollback itself fails:** `factory release record <product> rollback-failed --note "<details>"`
@@ -305,12 +314,12 @@ steps 1 to 3 do not apply.
   7. `~/factory-live/bin/factory cron sync` installs the cron lines of `deploy/crontab.txt` (skip it when
      `factory cron --help` fails: an older SHA). List its added, changed and removed lines in the report.
      A failed sync does not roll back the deploy: post an urgent `factory ask` with its error.
-- **Watch** (30 minutes; 60 when the verdict is `solo-red`: use `--minutes 60` and a background
+- **Watch** (30 minutes; 60 when the verdict is `solo-red` or the plan says `Watch: 60 minutes`: use `--minutes 60` and a background
   timeout of 4500000 ms): it must not run the code it just deployed. Read the previous SHA from the
   latest `started` note (`prev=<sha>`) in `factory --json release status factory`, then in ONE
   background command:
   ```bash
-  W=${CLAUDE_JOB_DIR:-/tmp}/tmp/factory-prev-<prev-sha>; git -C <dev clone> fetch origin <prev-sha> && git -C <dev clone> worktree add --detach $W <prev-sha> && FACTORY_HOME=~/.factory python3 $W/bin/factory --json release watch factory --minutes <30, or 60 on solo-red>; rc=$?; git -C <dev clone> worktree remove --force $W; exit $rc
+  W=${CLAUDE_JOB_DIR:-/tmp}/tmp/factory-prev-<prev-sha>; git -C <dev clone> fetch origin <prev-sha> && git -C <dev clone> worktree add --detach $W <prev-sha> && FACTORY_HOME=~/.factory FACTORY_WATCH_MERGED=<lastStarted.at> python3 $W/bin/factory --json release watch factory --minutes <30, or 60>; rc=$?; git -C <dev clone> worktree remove --force $W; exit $rc
   ```
   Exit 0: `factory release record factory shipped --sha <new-sha>`. Exit 1: record `held --sha <new-sha> --note "watch could not run: <error>"`, urgent ask, no rollback. Other: urgent ask, no rollback.
 - **Rollback (exit 3 only):**

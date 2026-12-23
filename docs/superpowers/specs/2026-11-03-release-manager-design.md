@@ -126,14 +126,13 @@ App's `risk-review` result counts as an extra input: a critical match there make
 
 ### 3. Verdict and pacing
 
-- **wait:** no unreleased PRs, CI red on `develop`, the product is paused, a release already went out
+- **wait:** no unreleased PRs, no CI-green commit among the newest 30 of `develop`, the product is paused, a release already went out
   today, it is Saturday or Sunday, or a rollback happened in the last 24 hours.
-- **ship-all:** every PR is green or yellow, and the release counts as yellow at worst.
-- **solo-red:** one red PR, shipped alone. Allowed Monday to Thursday only, and it starts at the morning
-  run, not later in the day. With 2 or more red PRs, it ships the oldest one alone and holds the rest.
-- **cherry-pick:** red PRs are present and cannot ship today (Friday, or another red already chosen).
-  It cuts a release branch from `main` and cherry-picks the green and yellow PRs. A PR whose
-  cherry-pick conflicts is dropped from the release and waits for the next one.
+- **ship-all:** every unreleased PR ships, whatever its colour.
+- **cherry-pick:** only part ships (PR cap, Friday, `no-release`, a commit without a PR). It cuts a
+  release branch from `main` and cherry-picks those PRs. A PR whose cherry-pick conflicts is dropped
+  from the release and waits for the next one.
+- **solo-red:** the factory's own flow only, for a lone red PR.
 - **`no-release` label:** the PR is left out of every verdict until the label is removed.
 - **Friday:** only PRs labelled `bug`/`fix` that score green. Everything else waits until Monday.
 
@@ -144,7 +143,7 @@ plan into it through the existing relay. Per the workhorse policy, this agent is
 prod, merges and migrations. It follows a new `release-manager` skill, generalised from
 `release-skill` with one section per product:
 
-1. Cut the release branch: the full release, the cherry-pick set, or the solo red PR.
+1. Cut the release branch: the full release or the cherry-pick set.
 2. Run the release-risk review (the `release-skill` checklist). Add a whole-release pass for PRs that
    break each other. A blocker means no `factory/review` status and no ship: report it and stop.
 3. Merge the release PR, pinned to the reviewed head SHA.
@@ -159,7 +158,7 @@ After a cherry-pick release, `develop` still holds the held PRs. The agent merge
 
 ### 5. Watch window
 
-30 minutes for green and yellow releases, 60 minutes for a solo red release. It checks every 5 minutes
+30 minutes for green and yellow releases, 60 minutes for a release with a red PR. It checks every 5 minutes
 and compares against the same window the day before:
 
 - Health endpoints return 200 (e.g. `https://app.example.com/payments/api/health`, home pages).
