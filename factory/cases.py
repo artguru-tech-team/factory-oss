@@ -668,19 +668,26 @@ def spec_review_missing(repo, pr, sha):
     """Why a PR linked to approved cases is not review-clean at sha: no clean spec review of that exact commit
     judged every linked version after its cases last changed. None when the PR is not linked or its cases are
     empty. Fails closed: an empty sha never matches. Local reads only."""
-    key = f"{repo}#{pr}".lower()
-    nones = [r for r in store.read_lines("reviews.jsonl")
-             if isinstance(r, dict) and r.get("none_for") == key and r.get("sha") == sha and r.get("none_ask")]
-    if nones:  # the reviewer said "none" at this head: only the owner's yes makes that count
-        ask = nones[-1]["none_ask"]
+    specs = [r for r in store.read_lines("reviews.jsonl") if sha
+             if isinstance(r, dict) and r.get("lens") == "spec" and r.get("sha") == sha
+             and str(r.get("repo") or "").lower() == repo.lower() and r.get("pr") == pr]
+    latest = specs[-1] if specs else {}  # a newer spec review of the same head (after a link) replaces a "none"
+    none_ok = False
+    if latest.get("none_ask"):  # the reviewer said "none" at this head: only the owner's yes makes that count
+        ask = latest["none_ask"]
         choice = _owner_choice(ask)
         if choice == "b":
             return (f"{repo}#{pr}: the owner says it builds a waiting prototype (inbox item {ask}): link it with "
                     f"`factory proto cases link <proto> {repo}#{pr}` and run the spec review again")
         if choice != "a":
             return f"{repo}#{pr}: its spec review says it builds no waiting prototype; the owner has not confirmed it yet (inbox item {ask})"
+        none_ok = True
     linked = [(p, v) for p, v in linked_versions(repo, pr) if v.get("cases")]
     if not linked:
+        pending = [] if none_ok else _unlinked_protos(repo)
+        if pending:  # no spec review of this head said which prototype it builds: the cases may be skipped
+            return (f"{repo}#{pr} is unlinked in a repo where prototype(s) {', '.join(pending)} wait for their PR: it "
+                    f"needs a spec review of {(sha or 'its head')[:7]} that links it or says \"none\" (the owner confirms)")
         return None
     keys = {version_key(p["id"], v["v"]) for p, v in linked}
     since = max([str(v.get("cases_approved") or "") for _, v in linked]

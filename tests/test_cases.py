@@ -469,6 +469,18 @@ class AcceptanceCasesTest(unittest.TestCase):
             self.assertEqual(serve.save_answers({ask58: {"choice": "a", "note": ""}}, who=pm)[0], 403)
         self._owner_says(ask58, "b")
         self.assertIn("link it", cases.spec_review_missing("acme/app", 58, SHA))
+        # A new head, or no spec review at all: the gate does not pass an unlinked PR while a prototype waits
+        self.assertIn("needs a spec review", cases.spec_review_missing("acme/app", 57, "e" * 40))
+        self.assertIn("needs a spec review", cases.spec_review_missing("acme/app", 59, SHA))
+        self.assertIsNone(cases.spec_review_missing("other/repo", 5, SHA))  # nothing waits there
+        # After the owner's No, linking and a new spec review of the same head clear the block
+        self.ok("proto", "cases", "link", pid, "acme/app#58")
+        for i in range(1, 6):
+            self.ok("proto", "cases", "test", pid, f"c{i}", f"tests/test_pay.py:{i}")
+        spec = {**base, "cases": [{"id": f"c{i}", "result": "passed", "evidence": "e"} for i in range(1, 6)]}
+        self.ok("review", "record", "acme/app#58", SHA, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p2d.json", spec))
+        self.assertIsNone(cases.spec_review_missing("acme/app", 58, SHA))
         self.ok("review", "record", "other/repo#5", SHA, "--lens", "spec", "--model", "opus", "--file",
                 self._write_json("p3.json", base))  # no prototype waits in that repo
         store.mark_proto_built(pid)
