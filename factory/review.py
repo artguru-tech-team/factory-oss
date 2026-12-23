@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
-import shlex
 import statistics
 from urllib.parse import quote
 
@@ -236,42 +235,26 @@ def _load_review_file(file_path):
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
 _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s+)*\S+\s+"
            r"|(?:uv|poetry|pipenv)\s+run\s+)*(?:\S*/)?")
-_DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(diff|show|diff-tree)(?![\w-])"
-                       r"|gh(?:\s+(?:-R|--repo)\s+\S+)*\s+pr\s+diff(?![\w-]))")
-_NON_PATCH_FLAGS = frozenset({"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--quiet",
-                              "-s", "--no-patch", "--raw", "--summary", "--dirstat", "--check",
-                              "--compact-summary"})
-_REDIR_TOK = re.compile(r"^(?:\d+)?[<>]")
+# A patch the reviewer saw: a git header or a hunk header at a line start, also inside Read's numbered output.
+_PATCH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)", re.MULTILINE)
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
                        r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
                        r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
 
 
-def _is_diff_segment(seg):
-    """Return True when one shell segment reads an actual diff rather than stats, file names, or one blob."""
-    m = _DIFF_CMD.match(seg)
-    if not m:
-        return False
-    subcmd = m.group(1)
-    rest = seg[m.end():]
-    try:
-        tokens = shlex.split(rest)
-    except ValueError:
-        tokens = rest.split()
-    pre_dash = tokens[:tokens.index("--")] if "--" in tokens else tokens
-    if any(t in _NON_PATCH_FLAGS or t.startswith(("--stat=", "--dirstat=")) for t in pre_dash):
-        return False
-    if subcmd == "show":
-        for t in pre_dash:
-            if not t.startswith("-") and not _REDIR_TOK.match(t) and ":" in t:
-                return False
-    return True
+def _runs_tests(cmd):
+    """True when one Bash tool command string runs a test suite."""
+    return any(_TEST_CMD.match(x) for x in _SEGMENT_SPLIT.split(cmd))
 
 
-def _analyze_bash_command(cmd):
-    """Return (reads_diff, runs_tests) for one Bash tool command string."""
-    segs = _SEGMENT_SPLIT.split(cmd)
-    return any(_is_diff_segment(x) for x in segs), any(_TEST_CMD.match(x) for x in segs)
+def _result_text(block):
+    """The text of one tool_result block (a string, or a list of text parts)."""
+    c = block.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return ""
 
 
 def _parse_event_timestamp(raw_ts):
@@ -323,10 +306,17 @@ def _read_transcript_evidence(transcript_path):
                 msg = obj.get("message")
                 if not isinstance(msg, dict):
                     continue
-                if obj.get("type") not in (None, "assistant") or msg.get("role") not in (None, "assistant"):
-                    continue
                 content = msg.get("content")
                 if not isinstance(content, list):
+                    continue
+                if obj.get("type") == "user" or msg.get("role") == "user":
+                    # The diff counts as read when a tool's output showed a patch, whatever command produced it:
+                    # `git diff > /dev/null` or `| wc -l` show none, `git diff --stat -p` or `cat pr.diff` do.
+                    diff_read = diff_read or any(
+                        isinstance(b, dict) and b.get("type") == "tool_result" and _PATCH_RE.search(_result_text(b))
+                        for b in content)
+                    continue
+                if obj.get("type") not in (None, "assistant") or msg.get("role") not in (None, "assistant"):
                     continue
                 for block in content:
                     if not isinstance(block, dict) or block.get("type") != "tool_use":
@@ -338,13 +328,7 @@ def _read_transcript_evidence(transcript_path):
                         commands += 1
                         cmd = inp.get("command")
                         if isinstance(cmd, str) and cmd.strip():
-                            rd, tr = _analyze_bash_command(cmd)
-                            diff_read = diff_read or rd
-                            tests_run = tests_run or tr
-                    elif name == "Read":
-                        fp = inp.get("file_path") or inp.get("path")
-                        if isinstance(fp, str) and fp.lower().endswith((".diff", ".patch")):
-                            diff_read = True
+                            tests_run = tests_run or _runs_tests(cmd)
     except UnicodeDecodeError as e:
         raise FactoryError(f"transcript: invalid UTF-8 in {transcript_path!r}: {e}")
 

@@ -249,6 +249,14 @@ class ReviewCliTest(unittest.TestCase):
                 self.assertFalse(os.path.exists(store.path("events.jsonl")))
 
 
+PATCH_OUT = "diff --git a/app.py b/app.py\nindex 1..2 100644\n@@ -1,2 +1,2 @@\n-old\n+new\n"
+
+
+def _result_event(ts, text):
+    return {"type": "user", "timestamp": ts,
+            "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": text}]}}
+
+
 def _assistant_event(ts, tool_uses):
     return {
         "type": "assistant",
@@ -290,6 +298,7 @@ class ReviewEvidenceTest(unittest.TestCase):
             _assistant_event("2026-12-01T10:00:10.000Z", [
                 {"name": "Bash", "input": {"command": "git diff origin/main..HEAD"}},
             ]),
+            _result_event("2026-12-01T10:00:11.000Z", PATCH_OUT),
             _assistant_event("2026-12-01T10:00:45.500Z", [
                 {"name": "Bash", "input": {"command": "python3 -m pytest -q tests/test_app.py"}},
             ]),
@@ -315,19 +324,32 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn("flags", list_out)
 
-    def test_read_counts_as_diff_only_for_a_diff_or_patch_file(self):
-        for path, exp in [
-            ("/tmp/pr-42.diff", True),
-            ("/tmp/pr-42.PATCH", True),
-            ("/repo/src/diff_utils.py", False),
-            ("/repo/docs/differences.md", False),
-            ("/repo/difflib_wrapper.py", False),
+    def test_diff_counts_as_read_only_when_a_tool_output_showed_a_patch(self):
+        numbered = "".join(f"{n:>6}\t{line}\n" for n, line in enumerate(PATCH_OUT.splitlines(), 1))
+        for label, tool, output, exp in [
+            ("git diff", {"name": "Bash", "input": {"command": "git diff origin/main...HEAD"}}, PATCH_OUT, True),
+            ("hunk only", {"name": "Bash", "input": {"command": "git show HEAD"}}, "@@ -10 +10,3 @@ def f():\n", True),
+            ("stat then patch", {"name": "Bash", "input": {"command": "git diff --stat -p"}},
+             " app.py | 2 +-\n" + PATCH_OUT, True),
+            ("Read of a patch", {"name": "Read", "input": {"file_path": "/tmp/pr-42.diff"}}, numbered, True),
+            ("to /dev/null", {"name": "Bash", "input": {"command": "git diff > /dev/null"}}, "", False),
+            ("counted", {"name": "Bash", "input": {"command": "git diff | wc -l"}}, "12\n", False),
+            ("to a file", {"name": "Bash", "input": {"command": "git diff --output=/tmp/x"}}, "", False),
+            ("stat only", {"name": "Bash", "input": {"command": "git diff --stat"}}, " app.py | 2 +-\n", False),
+            ("quoted in prose", {"name": "Read", "input": {"file_path": "/repo/README.md"}},
+             "     1\tRun git diff and look for diff --git headers.\n", False),
         ]:
-            with self.subTest(path=path):
+            with self.subTest(label=label):
                 tr = self._write_transcript([
-                    _assistant_event("2026-12-01T10:00:00.000Z", [{"name": "Read", "input": {"file_path": path}}]),
-                ], "read_only.jsonl")
+                    _assistant_event("2026-12-01T10:00:00.000Z", [tool]),
+                    _result_event("2026-12-01T10:00:01.000Z", output),
+                ], "out.jsonl")
                 self.assertEqual(review._read_transcript_evidence(tr)["diff_read"], exp)
+        list_result = {"type": "user", "timestamp": "2026-12-01T10:00:01.000Z", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t", "content": [{"type": "text", "text": PATCH_OUT}]}]}}
+        tr = self._write_transcript([_assistant_event("2026-12-01T10:00:00.000Z", [
+            {"name": "Bash", "input": {"command": "gh pr diff 7"}}]), list_result], "list.jsonl")
+        self.assertTrue(review._read_transcript_evidence(tr)["diff_read"])
 
     def test_clean_without_tests_is_flagged_unless_exempt_lens(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
@@ -335,6 +357,7 @@ class ReviewEvidenceTest(unittest.TestCase):
             _assistant_event("2026-12-01T10:00:00.000Z", [
                 {"name": "Read", "input": {"file_path": "/tmp/pr-42.diff"}},
             ]),
+            _result_event("2026-12-01T10:00:01.000Z", PATCH_OUT),
             _assistant_event("2026-12-01T10:00:12.000Z", [
                 {"name": "Read", "input": {"file_path": "/repo/app.py"}},
             ]),
@@ -413,20 +436,20 @@ class ReviewEvidenceTest(unittest.TestCase):
         self.assertEqual(rec["flags"], [])
 
     def test_command_detection_and_malformed_lines(self):
-        for cmd, exp_diff, exp_test in [
-            ("git -C /tmp/repo show abc123", True, False),
-            ("gh -R acme/app pr diff 7", True, False),
-            ("python3 -m unittest discover", False, True),
-            ("npx vitest run", False, True),
-            ("jest --runInBand", False, True),
-            ("npm test", False, True),
-            ("npm run test -- --watch=false", False, True),
-            ("node --test tests/unit.mjs", False, True),
-            ("go test ./...", False, True),
-            ("cargo test", False, True),
-            ("grep -rn pytest factory/", False, False),
-            ("cd repo && timeout 600 python3 -m pytest -q", False, True),
-            ("echo git diff", False, False),
+        for cmd, exp_test in [
+            ("git -C /tmp/repo show abc123", False),
+            ("gh -R acme/app pr diff 7", False),
+            ("python3 -m unittest discover", True),
+            ("npx vitest run", True),
+            ("jest --runInBand", True),
+            ("npm test", True),
+            ("npm run test -- --watch=false", True),
+            ("node --test tests/unit.mjs", True),
+            ("go test ./...", True),
+            ("cargo test", True),
+            ("grep -rn pytest factory/", False),
+            ("cd repo && timeout 600 python3 -m pytest -q", True),
+            ("echo git diff", False),
         ]:
             with self.subTest(cmd=cmd):
                 tr = self._write_transcript([
@@ -434,7 +457,7 @@ class ReviewEvidenceTest(unittest.TestCase):
                     _assistant_event("2026-12-01T10:00:00.000Z", [{"name": "Bash", "input": {"command": cmd}}]),
                 ], "cmd.jsonl")
                 ev = review._read_transcript_evidence(tr)
-                self.assertEqual(ev["diff_read"], exp_diff)
+                self.assertFalse(ev["diff_read"])  # a command alone, with no patch in any output
                 self.assertEqual(ev["tests_run"], exp_test)
                 self.assertEqual(ev["commands"], 1)
                 self.assertEqual(ev["duration_s"], 0.0)
@@ -460,33 +483,6 @@ class ReviewEvidenceTest(unittest.TestCase):
                 rec = json.loads(out)
                 self.assertIsNone(rec["evidence"])
                 self.assertEqual(rec["flags"], ["no_evidence"])
-
-    def test_analyze_bash_command_diff_read_rules(self):
-        for cmd, exp_diff in [
-            ("git show origin/main:GLOSSARY.md", False),
-            ("git diff --stat origin/main...HEAD", False),
-            ("git diff --name-only", False),
-            ("git diff --name-status origin/main..HEAD", False),
-            ("git show HEAD --stat", False),
-            ("git diff origin/main...HEAD", True),
-            ("git diff a1b2c3d..e4f5a6b -- factory/review.py", True),
-            ("git show a1b2c3d", True),
-            ("gh pr diff", True),
-            ("git diff-index HEAD", False),
-            ("git show-branch", False),
-            ("git show-ref", False),
-            ("git diff --quiet", False),
-            ("git diff --exit-code origin/main", True),
-            ("git show -s HEAD", False),
-            ("git show --no-patch HEAD", False),
-            ("git diff --raw", False),
-            ("git diff --dirstat=files", False),
-            ("git diff --check", False),
-            ("git diff-tree -p HEAD", True),
-        ]:
-            with self.subTest(cmd=cmd):
-                reads_diff, _ = review._analyze_bash_command(cmd)
-                self.assertEqual(reads_diff, exp_diff)
 
     def test_unreadable_transcript_fails_one_line_and_writes_nothing(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
