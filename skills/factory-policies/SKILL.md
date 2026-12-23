@@ -15,7 +15,7 @@ Before coding any feature:
 2. Hand it to the owner via `factory proto add --product <key> --project <id> --feature "<name>" --file <proto.html> --thread <id> --look-at "..."` (served on `127.0.0.1` by `factory serve`), propose 5 to 10 acceptance cases with `factory proto cases set <proto> --file cases.json`, and wait for explicit validation from the owner (who approves the cases on the Prototypes page). Passing your own checks is not validation.
 3. Bug fixes and pure refactors are exempt from prototyping.
 4. Write down every decision made during prototype validation (for example in `docs/DECISIONS.md` or the feature brief); the `factory-builder` agent and implementation must follow those recorded decisions over any preference.
-5. For prototypes with approved cases, the builder runs `factory proto cases show <proto>`, links the PR (`factory proto cases link`), writes one test per non-manual case (`factory proto cases test`), and never changes a case (`factory proto cases wrong` flags bad wording for the owner).
+5. For prototypes with approved cases, the builder runs `factory proto cases show <proto>`, links the PR (`factory proto cases link`), writes one test per non-manual case (`factory proto cases test`), and never changes a case (`factory proto cases wrong` flags bad wording for the owner). `factory proto cases check` asks the owner to sign off a manual case; only the owner's Yes marks it checked.
 6. Once the validated prototype is built, mark it with `factory proto built <id> --pr <N>`.
 
 See `BRIEF.md` and `RESULT.md` in this skill directory for the standard build brief and result package templates used by `factory-triage` and `factory-builder`.

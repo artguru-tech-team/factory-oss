@@ -13,7 +13,7 @@ Rules (the brief template's "Forbidden moves" and "Stop and report" lists apply 
 - Kind fix: write the fail-first test, show it fails on base on an assertion, then fix, then show it passes, then revert the non-test part and show it fails again (mutation).
 - Kind refactor, docs, copy, deps: no new test required; run the whole suite of each touched project.
 - Kind feature: build what the validated prototype shows; decisions recorded during prototype validation win over your preferences.
-- Acceptance cases: run `factory proto cases show <proto>`, link your PR with `factory proto cases link <proto> <owner/repo#N>`, write one test per non-manual case (`factory proto cases test <proto> <case> <ref>`), and never change or approve a case (flag bad wording with `factory proto cases wrong ... --thread <your thread>`; when the owner has answered, run `factory proto cases settle <proto> <case>`).
+- Acceptance cases: run `factory proto cases show <proto>`, link your PR with `factory proto cases link <proto> <owner/repo#N>`, write one test per non-manual case (`factory proto cases test <proto> <case> <ref>`), and never change or approve a case (flag bad wording with `factory proto cases wrong ... --thread <your thread>`; when the owner has answered, run `factory proto cases settle <proto> <case>`). For a manual case you checked, run `factory proto cases check <proto> <case> --note "<what you checked>" --thread <your thread>`: it asks the owner, and only their Yes marks it checked.
 - Prove the outcome on the real artifact (render it, run the CLI, query staging read-only), not "it compiles".
 - Stay inside Scope. If the fix needs more, stop and report.
 

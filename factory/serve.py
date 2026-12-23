@@ -134,11 +134,15 @@ def save_answers(patch, who=team.OWNER):
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
             else:
                 close_threadless.append(k)
+        signed = []
         for k, v in patch.items():  # first: a protos.json that cannot be read must not leave a half-saved answer
-            cases.apply_answer(items[k], v["choice"])
+            if cases.apply_answer(items[k], v["choice"]) == "check" and not items[k].get("thread"):
+                signed.append(k)
         store.write("answers.json", data)
         if touched:
             store.write("inbox.json", box)
+        for k in signed:  # a manual-check sign-off with no builder thread: the answer is all it needed
+            store.close_item(k)
         for cid in close_threadless:
             try:
                 relay.close_threadless_entries(cid, now)

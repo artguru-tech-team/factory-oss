@@ -388,13 +388,22 @@ def _apply_choice(case, choice):
 
 def apply_answer(item, choice):
     """Apply an owner answer to the flagged case that `item` asks about (caller holds store.lock()).
-    Leaves the inbox item open so the builder's thread still receives the answer. Other items: nothing is read."""
+    Leaves the inbox item open so the builder's thread still receives the answer. Other items: nothing is read.
+    Returns "check" for a manual-check sign-off, which nothing else needs to act on."""
     if not item.get("case") or choice not in ("a", "b"):
         return
     protos = store.protos()
     for proto in protos:
         for ver in proto.get("versions") or []:
             for case in ver.get("cases") or []:
+                chk = case.get("check_ask") or {}
+                if chk.get("ask") == item["id"]:  # the owner's sign-off of a manual case; the latest answer wins
+                    if choice == "a":
+                        case["checked"] = {"at": store.now_iso(), "note": chk.get("note") or "", "ask": item["id"]}
+                    else:
+                        case.pop("checked", None)
+                    store.save_protos(protos)
+                    return "check"
                 q = case.get("wrong") or case.get("wrong_done") or {}
                 if q.get("ask") == item["id"] and q.get("choice") != choice:
                     _apply_choice(case, choice)
@@ -442,9 +451,11 @@ def settle_wrong(pid, case_id):
     return {"id": pid, "v": target["v"], "ask": ask_id, "choice": choice, "case": case}
 
 
-def check_manual(pid, case_id, note=""):
-    """Mark a manual acceptance case as checked on the latest validated/built version."""
+def check_manual(pid, case_id, note="", thread=None):
+    """Ask the owner to confirm that a manual acceptance case was checked on the latest validated/built version.
+    The case is marked checked only by the owner's Yes (apply_answer): a builder cannot sign off its own work."""
     clean_note = _require_str(note, "--note", max_len=MAX_NOTE_LEN, allow_empty=True, single_line=True) if note else ""
+    clean_thread = _require_str(thread, "--thread", max_len=128, single_line=True) if thread else None
     with store.lock():
         protos = store.protos()
         proto = _find_proto_or_raise(protos, pid)
@@ -452,9 +463,27 @@ def check_manual(pid, case_id, note=""):
         case = _find_case(target, case_id)
         if not case.get("manual"):
             raise FactoryError(f"case {case_id} on {pid} v{target['v']} is not a manual case")
-        case["checked"] = {"at": store.now_iso(), "note": clean_note}
+        open_ask = (case.get("check_ask") or {}).get("ask")
+        if open_ask and any(x.get("id") == open_ask for x in store.inbox().get("items", [])):
+            raise FactoryError(f"case {case_id} on {pid} v{target['v']} already waits for the owner ({open_ask})")
+        now = store.now_iso()
+        item = store.insert_ask_item(
+            project=proto.get("project") or "",
+            kind="urgent",
+            title=f"Manual acceptance case {case_id} on {pid} v{target['v']} checked?",
+            short="Confirm a manual check",
+            context=f"Prototype {pid} v{target['v']}, case {case_id}:\n{case['text']}\nBuilder's note: {clean_note or '(none)'}",
+            options=[["a", "Yes, it was checked"], ["b", "No, not checked"]],
+            reco="a",
+            why="Only the owner signs off a manual acceptance case for the release.",
+            sender=SENDER,
+            thread=clean_thread,
+            at=now,
+            extra={"case": f"{pid} v{target['v']} {case_id}"},
+        )
+        case["check_ask"] = {"ask": item["id"], "note": clean_note, "at": now}
         store.save_protos(protos)
-    return {"id": pid, "v": target["v"], "case": case}
+    return {"id": pid, "v": target["v"], "ask": item["id"], "case": case}
 
 
 def linked_versions(repo, pr):

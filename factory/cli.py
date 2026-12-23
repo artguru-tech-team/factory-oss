@@ -2201,8 +2201,8 @@ def proto_cases_settle(a):
 
 
 def proto_cases_check(a):
-    res = cases.check_manual(a.id, a.case, note=a.note)
-    return res, f"ok: {a.id} v{res['v']} {a.case} checked"
+    res = cases.check_manual(a.id, a.case, note=a.note, thread=a.thread)
+    return res, f"ok: {a.id} v{res['v']} {a.case}: asked the owner to confirm the check ({res['ask']})"
 
 
 # ---------- features ----------
@@ -4111,10 +4111,11 @@ def parser():
     p = cmd(gc, "settle", proto_cases_settle, "apply the owner's answer to a flagged case", write=True)
     p.add_argument("id")
     p.add_argument("case", help="case id (e.g. c1)")
-    p = cmd(gc, "check", proto_cases_check, "mark a manual acceptance case checked for release", write=True)
+    p = cmd(gc, "check", proto_cases_check, "ask the owner to confirm a manual acceptance case was checked (their Yes marks it)", write=True)
     p.add_argument("id")
     p.add_argument("case", help="case id (e.g. c1)")
     p.add_argument("--note", default="", help="what was checked")
+    p.add_argument("--thread", default=None, help="the builder's thread, told the owner's answer")
 
     fc = Parser(prog="factory feature", parents=[common], add_help=False)
     fc.add_argument("idea", help="feature idea")

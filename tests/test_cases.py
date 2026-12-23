@@ -62,6 +62,11 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(out, None)
         return err
 
+    def _owner_says(self, ask, choice):
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            code, body = serve.save_answers({ask: {"choice": choice, "note": ""}})
+        self.assertEqual(code, 200, body)
+
     def _write_json(self, name, data):
         p = os.path.join(self.tmp.name, name)
         with open(p, "w", encoding="utf-8") as f:
@@ -193,7 +198,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         pid, stored = self._add_and_approve(manual_last=True)
         self.ok("proto", "cases", "link", pid, "acme/app#7")
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_a.py:10")
-        self.ok("proto", "cases", "check", pid, "c5", "--note", "checked in v1")
+        self._owner_says(self.ok("proto", "cases", "check", pid, "c5", "--note", "checked in v1")["ask"], "a")
         self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "clarity",
                 "--proposed", "Given revised 2, when action 2 runs, then outcome 2 holds.", "--thread", "t1")
 
@@ -537,8 +542,17 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn("- [ ] app-pay-link c5 (#12):", msg1)
         self.assertNotIn("c1", msg1)
 
-        # Check manual case -> shows as done
-        self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")
+        # The builder's check alone is not a sign-off: it asks the owner
+        ask = self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")["ask"]
+        self.assertIn("- [ ] app-pay-link c5 (#12):", release.plan_message("app", verdict, prs))
+        self.assertIn("already waits for the owner", self.fails("proto", "cases", "check", pid, "c5"))
+        pm = serve.team.Who(id="p1", name="Sam", pm=frozenset({"p1"}))
+        with mock.patch.object(serve.team, "answer_refusal", return_value=None):
+            self.assertEqual(serve.save_answers({ask: {"choice": "a", "note": ""}}, who=pm)[0], 403)
+        self.assertIn("- [ ] app-pay-link c5 (#12):", release.plan_message("app", verdict, prs))
+        # The owner's Yes marks it done and closes the threadless question; a later No would clear it
+        self._owner_says(ask, "a")
+        self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))
         msg2 = release.plan_message("app", verdict, prs)
         self.assertIn("- [x] app-pay-link c5 (#12):", msg2)
         self.assertIn("verified on staging", msg2)
