@@ -3518,9 +3518,11 @@ def implement_list(a):
 
 def review_record(a):
     from . import review as review_mod
-    entry = review_mod.record(a.target, a.sha, a.lens, a.model, a.file)
+    entry = review_mod.record(a.target, a.sha, a.lens, a.model, a.file, transcript_path=a.transcript)
     rev = entry["review"]
-    return entry, f"ok: review recorded ({entry['lens']}, {rev['verdict']}, {len(rev['findings'])} findings)"
+    flags = entry.get("flags") or []
+    flag_part = f" [flags: {', '.join(flags)}]" if flags else ""
+    return entry, f"ok: review recorded ({entry['lens']}, {rev['verdict']}, {len(rev['findings'])} findings){flag_part}"
 
 
 def review_list(a):
@@ -3528,11 +3530,14 @@ def review_list(a):
     rows = review_mod.list_reviews(repo=a.repo, pr=a.pr)
     if not rows:
         return rows, "no reviews"
-    lines = [
-        f"{r['at']}\t{r['repo']}#{r['pr']}\t{r['sha'][:7]}\t{r['lens']}\t{r['model']}\t"
-        f"{r['review']['verdict']}\t{len(r['review']['findings'])} findings"
-        for r in rows
-    ]
+    lines = []
+    for r in rows:
+        flags = r.get("flags") or []
+        flag_col = f"\tflags: {','.join(flags)}" if flags else ""
+        lines.append(
+            f"{r['at']}\t{r['repo']}#{r['pr']}\t{r['sha'][:7]}\t{r['lens']}\t{r['model']}\t"
+            f"{r['review']['verdict']}\t{len(r['review']['findings'])} findings{flag_col}"
+        )
     return rows, "\n".join(lines)
 
 
@@ -4721,6 +4726,7 @@ def parser():
     p.add_argument("--lens", required=True, help=f"review lens ({', '.join(review_mod.LENSES)})")
     p.add_argument("--model", required=True, help="reviewer model name")
     p.add_argument("--file", required=True, help="path to review JSON file")
+    p.add_argument("--transcript", help="path to reviewer subagent JSONL transcript")
     p = cmd(g, "list", review_list, "list recorded PR reviews, newest last")
     p.add_argument("--repo", help="filter by owner/repo")
     p.add_argument("--pr", type=int, help="filter by PR number")
