@@ -473,6 +473,33 @@ class AcceptanceCasesTest(unittest.TestCase):
             self.assertTrue(feature._review_clean("acme/app", SHA, pr_num=42))
             self.assertFalse(feature._review_clean("acme/app", "b" * 40, pr_num=42))  # a newer head needs its own
 
+    def test_the_merge_batch_and_queue_wait_for_a_spec_review_of_a_linked_pr(self):
+        from factory import merges, queue
+        from datetime import datetime, timezone
+        pid, _ = self._add_and_approve(manual_last=True)
+        self.ok("proto", "cases", "link", pid, "acme/app#42")
+        batch_pr = {"state": "OPEN", "is_draft": False, "head": SHA, "base": "develop", "head_ref": "feat/x",
+                    "title": "feat: pay link", "failing": 0, "pending": False, "review_state": "SUCCESS",
+                    "labels": [], "number": 42}
+        queue_pr = {"number": 42, "title": "feat: pay link", "baseRefName": "develop", "is_bot": False,
+                    "mergeable": "MERGEABLE", "failing_contexts": 0, "updatedAt": "2026-11-01T10:00:00Z",
+                    "review_state": "SUCCESS", "head": SHA}
+        product = {"repo": "acme/app", "flow": "release-branch", "base": "develop"}
+        now = datetime(2026, 11, 2, tzinfo=timezone.utc)
+        with mock.patch.object(merges.config, "review_creators", return_value=None):
+            ok, why = merges._check(batch_pr, False, "develop", "acme/app")
+            self.assertFalse(ok)
+            self.assertIn("spec review", why)
+            self.assertIn("spec review", queue.classify(queue_pr, product, False, {}, now)["why"])
+            spec = {"verdict": "clean", "findings": [], "rules_wanted": [], "cases": [
+                {"id": f"c{i}", "result": "passed" if i < 5 else "not-tested", "evidence": "e"} for i in range(1, 6)]}
+            for i in range(1, 5):
+                self.ok("proto", "cases", "test", pid, f"c{i}", f"tests/test_pay.py:{i}")
+            self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                    "--file", self._write_json("spec.json", spec))
+            self.assertEqual(merges._check(batch_pr, False, "develop", "acme/app"), (True, "ok"))
+            self.assertNotIn("spec review", queue.classify(queue_pr, product, False, {}, now)["why"])
+
     def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
         import copy
         pid, _ = self._add_and_approve()

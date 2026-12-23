@@ -19,7 +19,7 @@ queue merges needs no ask either); the batch asks."""
 import re
 import sys
 
-from . import config, release, review_trust, sources, store
+from . import cases, config, release, review_trust, sources, store
 from .queue import (BAD_CONCLUSIONS, RELEASE_HEAD_RE, _split_repo,
                     paused_or_held, wanted_base)
 from .store import FactoryError
@@ -193,6 +193,8 @@ def _check(pr: dict, held: bool, base: str, repo: str = "") -> tuple[bool, str]:
     if pr["review_state"] != "SUCCESS":
         return False, f"factory/review is {pr['review_state'] or 'missing'}, needs SUCCESS"
     if why := review_trust.base_mismatch_reason(pr.get("review_description"), pr.get("base")):
+        return False, why
+    if repo and (why := cases.spec_review_missing(repo, pr.get("number"), pr["head"])):
         return False, why
     if repo and config.review_creators(repo) is not None:
         if not review_trust.ci_review_ok(
