@@ -78,6 +78,7 @@ stop the jobs it measures.
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
 | `notify` | `*/5` | 10 min | email the digests and urgent gates each person chose | `notify.log` |
 | `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
+| `supervise-stuck` | `*/5` | 10 min | check running agent threads for silent or looping sessions (`--only stuck`) | `supervisor.log` |
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
 | `pm-fit` | Mon 08:15 | 7.5 d | weekly fit check for overlapping open PRs | `pm.log` |
 | `retro` | Mon 08:30 | 7.5 d | weekly retro over the last 100 agent runs | `retro.log` |
