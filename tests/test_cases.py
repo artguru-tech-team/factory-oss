@@ -415,12 +415,22 @@ class AcceptanceCasesTest(unittest.TestCase):
         clean_plain = self._write_json("plain.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
         for branch, refused in [("factory/feat/f1", True), ("someone/else", False), (None, False)]:
             info = store.FactoryError("offline") if branch is None else {"headRefName": branch}
-            with self.subTest(branch=branch), mock.patch.object(feature, "_gh_json", side_effect=[info]):
+            free = []
+
+            def gh(*_a, info=info, free=free):
+                with store.lock(wait=False) as ok:  # GitHub is read before the global lock, never under it
+                    free.append(ok)
+                if isinstance(info, Exception):
+                    raise info
+                return info
+
+            with self.subTest(branch=branch), mock.patch.object(feature, "_gh_json", side_effect=gh):
                 args = ("review", "record", "acme/app#56", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
                 if refused:
                     self.assertIn(f"factory proto cases link {pid} acme/app#56", self.fails(*args))
                 else:
                     self.ok(*args)
+                self.assertEqual(free, [True])
 
     def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
         import copy

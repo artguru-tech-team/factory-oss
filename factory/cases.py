@@ -488,26 +488,29 @@ def validate_review_cases(raw_cases, require_non_empty_str):
     return out
 
 
-def _refuse_unlinked_feature_pr(repo, pr):
-    """A feature-lane PR whose prototype has approved cases must be linked before its spec review counts:
-    forgetting `link` would otherwise skip the whole case gate."""
+def lane_branch(repo, pr):
+    """The PR's head branch when some feature in repo has a prototype but no PR yet (the lane opens it on
+    factory/feat/<id>), else None. Reads GitHub: call it before store.lock(). Best effort: None when gh fails."""
     from . import feature  # here, not at the top: feature imports review, which imports this module
-    branch = ...  # read once, only when a record has no PR yet: the lane opens it on factory/feat/<id>
+    if not any(str(r.get("repo") or "").lower() == repo.lower() and r.get("proto_id") and not r.get("pr")
+               for r in feature._list_features()):
+        return None
+    try:
+        info = feature._gh_json("pr", "view", str(pr), "-R", repo, "--json", "headRefName")
+    except Exception:  # GitHub down leaves only the PR-number match
+        return None
+    return info.get("headRefName") if isinstance(info, dict) else None
+
+
+def _refuse_unlinked_feature_pr(repo, pr, branch=None):
+    """A feature-lane PR whose prototype has approved cases must be linked before its spec review counts:
+    forgetting `link` would otherwise skip the whole case gate. branch: from lane_branch()."""
+    from . import feature
     for rec in feature._list_features():
         if str(rec.get("repo") or "").lower() != repo.lower() or not rec.get("proto_id"):
             continue
-        if rec.get("pr"):
-            if str(rec["pr"]) != str(pr):
-                continue
-        else:
-            if branch is ...:
-                try:
-                    info = feature._gh_json("pr", "view", str(pr), "-R", repo, "--json", "headRefName")
-                    branch = info.get("headRefName") if isinstance(info, dict) else None
-                except Exception:  # best effort: GitHub down leaves only the PR-number match
-                    branch = None
-            if branch != f"factory/feat/{rec.get('id')}":
-                continue
+        if str(rec.get("pr") or "") != str(pr) and (rec.get("pr") or branch != f"factory/feat/{rec.get('id')}"):
+            continue
         proto = next((p for p in store.protos() if p.get("id") == rec["proto_id"]), None)
         if not proto:
             continue
@@ -520,12 +523,12 @@ def _refuse_unlinked_feature_pr(repo, pr):
                                f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first")
 
 
-def check_review(repo, pr, validated_review):
+def check_review(repo, pr, validated_review, branch=None):
     """Enforce acceptance-case rules for lens='spec' reviews when a prototype version links this PR.
     Returns the versions it checked as ["<proto>@v<n>", ...] (empty when there is nothing to check)."""
     linked = linked_versions(repo, pr)
     if not linked:
-        _refuse_unlinked_feature_pr(repo, pr)
+        _refuse_unlinked_feature_pr(repo, pr, branch)
         return []
     by_id = {}
     for proto, v in linked:

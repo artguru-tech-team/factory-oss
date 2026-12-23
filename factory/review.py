@@ -252,9 +252,10 @@ def record(target, sha, lens, model, file_path):
         "model": model,
         "review": validated,
     }
+    branch = cases.lane_branch(repo, pr) if lens == "spec" else None  # network: before the lock
     with store.lock():
         if lens == "spec":
-            checked = cases.check_review(repo, pr, validated)
+            checked = cases.check_review(repo, pr, validated, branch)
             if checked:
                 entry["cases_for"] = checked  # which prototype versions these case results judged
         store.append_line(REL, entry)
