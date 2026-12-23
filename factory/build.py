@@ -213,8 +213,9 @@ def skills_data(now, warnings):
         return []
 
 
-def protos_data(warnings):
-    """The prototype list, or ([], error) when protos.json is corrupt: the page shows its error banner."""
+def protos_data(warnings, heads=None):
+    """The prototype list, or ([], error) when protos.json is corrupt: the page shows its error banner.
+    heads: {"owner/repo#n": head sha} of open PRs; a spec review of an older commit is not shown as the PR's result."""
     try:
         protos = store.protos()
     except FactoryError as e:
@@ -241,6 +242,7 @@ def protos_data(warnings):
                 "for": r.get("cases_for") or [],
                 "at": r.get("at"),
                 "sha": str(r.get("sha") or "")[:7],
+                "full_sha": str(r.get("sha") or ""),
                 "verdict": rev.get("verdict"),
                 "cases": {
                     rc["id"]: {"result": rc["result"], "evidence": rc["evidence"]}
@@ -254,9 +256,13 @@ def protos_data(warnings):
             cpr = (v.get("cases_pr") or "").lower()
             rev = latest_spec.get(cpr) if cpr else None
             # Only a review that judged this very version (not an older one the PR was linked to) counts.
+            head = (heads or {}).get(cpr)
+            if rev and head and rev["full_sha"] != head:
+                rev = None  # new commits since that review: its case results may no longer hold
             if rev and cases.version_key(p["id"], v.get("v")) in rev["for"]:
                 reworded = {c["id"] for c in v.get("cases") or [] if (c.get("text_at") or "") >= (rev["at"] or "~")}
-                v["cases_review"] = {**rev, "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
+                v["cases_review"] = {**{k: x for k, x in rev.items() if k != "full_sha"},
+                                     "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
     return protos, None
 
 
@@ -885,7 +891,9 @@ def collect(now=None):
     open_ids = {lv["id"] for lv in levers}
     answers = {k: v for k, v in store.read("answers.json", {}).items() if k in open_ids}
     pr_keys = sorted({k for p in projects for k in p["prs"]})
-    protos, proto_error = protos_data(warnings)
+    routing_block = review_routing_data(products, warnings)
+    heads = {f"{r['repo']}#{r['number']}".lower(): r["sha"] for r in routing_block["prs"] if r.get("sha")}
+    protos, proto_error = protos_data(warnings, heads=heads)
     autopilot_rows = autopilot_data(products, raw, now, warnings)
     board_rows = board_data(products, now, warnings)
     digest_block = digest_data(now, warnings)
@@ -946,7 +954,7 @@ def collect(now=None):
         "autopilot": autopilot_rows,
         "board": board_rows,
         "supervisor": supervisor_data(now, warnings),
-        "reviewRouting": review_routing_data(products, warnings),
+        "reviewRouting": routing_block,
         "uptime": uptime_data(warnings),
         "effort": effort_block,
         "levels": levels.data(warnings),

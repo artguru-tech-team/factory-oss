@@ -694,6 +694,10 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(cr["verdict"], "clean")
         self.assertEqual(cr["cases"]["c1"], {"result": "passed", "evidence": "r2 c1"})
         self.assertEqual(cr["cases"]["c5"], {"result": "not-tested", "evidence": "r2 c5"})
+        self.assertNotIn("full_sha", cr)
+        # The PR's head moved on since that review: its case results are not shown as the PR's
+        self.assertIsNone(build.protos_data([], heads={"acme/app#42": "4" * 40})[0][0]["versions"][0].get("cases_review"))
+        self.assertIsNotNone(build.protos_data([], heads={"acme/app#42": "2" * 40})[0][0]["versions"][0].get("cases_review"))
 
         # A new wording accepted after that review: its "passed" was about the old one, so it is not shown
         ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r", "--proposed",
