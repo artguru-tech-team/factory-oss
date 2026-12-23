@@ -503,7 +503,7 @@ def _parse_index_list(raw: str, max_idx: int, flag: str) -> list[int]:
         part = tok.strip()
         if not part:
             continue
-        if not re.fullmatch(r"[0-9]+", part):
+        if not re.fullmatch(r"[0-9]{1,6}", part):
             raise FactoryError(f"bad {flag} index {part!r}: expected 1..{max_idx}")
         idx = int(part)
         if idx < 1 or idx > max_idx:

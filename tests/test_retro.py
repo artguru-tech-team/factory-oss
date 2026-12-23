@@ -719,6 +719,12 @@ class RetroApplyAnsweredTest(RetroBase):
         self.assertNotIn("Enforce lint in CI", rejected)
         self.assertNotIn("Keep functions short", rejected)
 
+    def test_huge_index_on_the_command_line_is_a_one_line_error(self):
+        run_id, _ = self._seed_live_run()
+        code, _, err = run_cli("retro", "apply", run_id, "--accept", "9" * 5000)
+        self.assertEqual(code, 1)
+        self.assertIn("bad --accept index", err)
+
     def test_huge_index_in_note_is_not_understood_and_does_not_crash(self):
         run_id, ask_id = self._seed_live_run()
         self._answer(ask_id, "a", "accept " + "9" * 5000)
