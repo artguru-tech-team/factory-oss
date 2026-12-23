@@ -2498,6 +2498,7 @@ class ReleasePlanTest(unittest.TestCase):
              contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(release.plan(now=self.mon, only="acme")["acme"]["verdict"], "wait")
         self.assertIn("waiting notice for acme failed: relay down", err.getvalue())
+        self.assertEqual(len(self._plan_red_ci(prs, self.mon + timedelta(hours=5))), 1)  # retried the same day
 
     def test_plan_closes_unanswered_ship_or_hold_items(self):
         self._waiting_setup()
@@ -3491,7 +3492,7 @@ class ReleasePlanTest(unittest.TestCase):
              mock.patch("factory.release.ci_green", return_value=False) as mock_ci:
             verdicts = release.plan(now=self.mon)
         self.assertEqual(mock_unreleased.call_count, 2)
-        mock_ci.assert_called_once_with(mock.ANY, "redtip9876543", require_checks=True)
+        mock_ci.assert_not_called()  # the walk already judged the tip: not green
         v = verdicts["app"]
         self.assertEqual(v["verdict"], "wait")
         self.assertIn("CI is not green", v["reasons"])
@@ -3544,6 +3545,23 @@ class ReleasePlanTest(unittest.TestCase):
         with mock.patch("factory.release.newest_green_sha", return_value=(None, "docstip1234567")), \
              mock.patch("factory.release.unreleased_prs", return_value=([pr], "docstip1234567", [])), \
              mock.patch.object(sources, "gh_json", side_effect=fake_gh):
+            v = release.plan(now=self.mon)["app"]
+        self.assertEqual(v["verdict"], "wait")
+        self.assertIn("CI is not green", v["reasons"])
+
+    def test_plan_fallback_does_not_rejudge_a_tip_the_walk_rejected(self):
+        # B shipped yesterday; C (red) and D (docs-only, path filter passes) since: the walk returns B,
+        # everything at B is shipped, and the tip D must not pass on its own
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        data = release.release()
+        data.setdefault("shipped_prs", {})["app"] = [5]
+        release.save_release(data)
+        shipped, red = make_pr(5, "2026-11-01T09:00:00Z"), make_pr(7, "2026-11-01T10:00:00Z")
+        def fake_unreleased(cfg, **kw):
+            return ([shipped], "B", []) if kw.get("base_sha") == "B" else ([shipped, red], "D", [])
+        with mock.patch("factory.release.newest_green_sha", return_value=("B", "D")), \
+             mock.patch("factory.release.unreleased_prs", side_effect=fake_unreleased), \
+             mock.patch("factory.release.ci_green", return_value=True):
             v = release.plan(now=self.mon)["app"]
         self.assertEqual(v["verdict"], "wait")
         self.assertIn("CI is not green", v["reasons"])
