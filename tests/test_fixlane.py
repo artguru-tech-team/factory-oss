@@ -1654,6 +1654,16 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
         count, from_github = fixlane.count_open_fix_prs(self.rules, open_by_closed=open_by_closed, pr_author="")
         self.assertEqual((count, from_github), (2, False))
 
+    def test_status_counts_open_pr_of_a_retired_task_like_run_does(self):
+        open_by_closed = self._seed_pushed(1, repo="acme/r", gate="r", start_pr=100, start_issue=10)
+        state = fixlane.load_state()
+        next(iter(state["tasks"].values()))["state"] = "retired"
+        fixlane.save_state(state)
+        with mock.patch.object(board, "_collect_pr_index", return_value=(open_by_closed, {})):
+            obj, text = fixlane.status(now=NOW)
+        self.assertEqual(obj["open_prs"], 1)
+        self.assertIn("open fix PRs: 1 (from task state)", text)
+
     def test_no_author_and_failing_scan_starts_nothing(self):
         with mock.patch.object(fixlane, "_scan_ready_issues", side_effect=store.FactoryError("gh down")):
             res, text = fixlane.run(dry=True, now=NOW)

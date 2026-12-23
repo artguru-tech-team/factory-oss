@@ -372,8 +372,9 @@ def get_ready_issues(rules, now=None):
     return candidates
 
 
-def _has_pushed_tasks(state):
-    return any(t.get("state") == "pushed" for t in state.get("tasks", {}).values())
+def _has_task_prs(state):
+    """True when any task, in any state, has a PR: the same tasks the task-state count looks at."""
+    return any(t.get("pr") is not None or t.get("pr_url") for t in state.get("tasks", {}).values())
 
 
 def _lane_repo_errors(rules, repo_errors):
@@ -1248,7 +1249,7 @@ def status(now=None):
     limit = max_open_prs()
     author = str(config.get("fixlane.pr_author") or "").strip()
     open_count, from_github, open_error = 0, bool(author), None
-    if author or _has_pushed_tasks(state):
+    if author or _has_task_prs(state):
         try:
             rules = load_rules()
             if author:
