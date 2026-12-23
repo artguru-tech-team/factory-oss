@@ -2072,6 +2072,10 @@ def watch(
     checks = prod.get("checks", [])
     if not checks:
         raise FactoryError(f"no checks configured for {product}")
+    today = (data.get("verdicts") or {}).get(_now_utc().astimezone(TUNIS).strftime("%Y-%m-%d")) or {}
+    verdict = today.get(product) or {}
+    if verdict.get("ship") and verdict.get("score") == "red" and minutes < 60:
+        minutes = 60  # a red release (a red PR, or 4+ yellows) is watched 60 minutes whatever was asked
 
     # error-count checks (`sweep count`) read this so they count only errors since the watch began
     from .sweep import WATCH_SINCE_ENV

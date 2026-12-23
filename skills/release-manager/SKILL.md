@@ -118,7 +118,7 @@ the owner to ship or hold.
 ### Step 6: Watch window
 1. Run the watch as a BACKGROUND command (section "Watch window"):
    `FACTORY_WATCH_MERGED=<merged-at> factory --json release watch <product> --minutes 30`
-   (`--minutes 60` when the plan says `Watch: 60 minutes`). `<merged-at>` is when Step 3 merged:
+   (`--minutes 60` when the plan says `Watch: 60 minutes`; the watch also enforces it from today's verdict). `<merged-at>` is when Step 3 merged:
    `gh pr view <pr-number> -R <owner>/<repo> --json mergedAt -q .mergedAt`.
 2. On exit:
    - **0:** `factory release record <product> shipped --pr <numbers...> --sha <merge-sha>`. After a

@@ -4159,6 +4159,24 @@ class ReleaseCheckTest(unittest.TestCase):
         self.assertEqual(lines[-1]["sample"], 6)
         self.assertTrue(lines[-1]["ok"])
 
+    def test_watch_runs_60_minutes_for_todays_red_release(self):
+        cmd = f'{sys.executable} -c "print(10)"'
+        self.ok("release", "check-add", "c2e", "--name", "orders", "--kind", "business",
+                "--cmd", cmd, "--baseline-cmd", cmd)
+        state = release.release()
+        today = release._now_utc().astimezone(release.TUNIS).strftime("%Y-%m-%d")
+        state.setdefault("verdicts", {})[today] = {"c2e": {"verdict": "ship-all", "ship": [1, 2], "score": "red"}}
+        release.save_release(state)
+        sim_time = 0.0
+        def fake_sleep(secs):
+            nonlocal sim_time
+            sim_time += secs
+        with mock.patch("factory.release._monotonic", side_effect=lambda: sim_time), \
+             mock.patch("factory.release._sleep", side_effect=fake_sleep):
+            code, obj, err = run("release", "watch", "c2e", "--minutes", "30", "--every", "300")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(obj, {"result": "pass", "samples": 12})  # 60 minutes, not the 30 asked
+
     def test_watch_exports_its_start_to_check_commands(self):
         self.addCleanup(os.environ.pop, "FACTORY_WATCH_SINCE", None)
         os.environ.pop("FACTORY_WATCH_SINCE", None)
