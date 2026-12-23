@@ -573,6 +573,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         store.save_protos(protos)
         self._owner_says(ask, "a")
         self.assertNotIn("checked", store.protos()[0]["versions"][0]["cases"][4])
+        self.assertTrue(any(x["id"] == ask for x in store.inbox()["items"]))  # not closed silently
         ask = self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")["ask"]
         self._owner_says(ask, "a")
         self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))

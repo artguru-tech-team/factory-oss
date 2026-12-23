@@ -402,8 +402,12 @@ def apply_answers(pairs):
             chk = case.get("check_ask") or {}
             if chk.get("ask") == item["id"]:  # the owner's sign-off of a manual case; the latest answer wins
                 if choice == "a" and chk.get("text", case["text"]) != case["text"]:
-                    pass  # the owner was shown older wording: a Yes does not sign off the new one
-                elif choice == "a":
+                    # The owner was shown older wording: a Yes does not sign off the new one. The question stays
+                    # open (its thread hears the answer) and the builder may ask again with the new wording.
+                    case.pop("check_ask", None)
+                    changed = True
+                    break
+                if choice == "a":
                     case["checked"] = {"at": store.now_iso(), "note": chk.get("note") or "", "ask": item["id"]}
                 else:
                     case.pop("checked", None)
