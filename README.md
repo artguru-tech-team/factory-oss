@@ -165,7 +165,7 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `uptime.dispatch_after` | Minutes an unanswered down inbox item waits before `factory uptime escalate` dispatches a diagnostic agent (non-int or `< 1` falls back to `10`) | `10` |
 | `fixlane.max_per_day` | Maximum number of fix-lane tasks started per day across all repos (`0` starts nothing) | `3` |
 | `fixlane.max_open_prs` | Maximum number of the fix lane's own open PRs across all lane repos (including `needs-human` PRs) before `factory fixlane run` stops starting new tasks (`0` means no limit) | `10` |
-| `fixlane.pr_author` | GitHub login of the agent/app that opens fix-lane PRs (e.g. `app/acme-fix-agent`), counted via one GitHub PR search across lane repos; when unset/empty, falls back to task state, which counts only PRs that close their issue | Unset |
+| `fixlane.pr_author` | GitHub login of the agent/app that opens fix-lane PRs (e.g. `app/acme-fix-agent`), counted via GitHub PR search across lane repos (5 repos per query); when unset/empty, falls back to task state, which counts only PRs that close their issue | Unset |
 
 Users without the T3 app can run sessions with headless Claude Code (`claude -p` on `PATH`) by setting `factory config set runner.backend claude`. Each run lives under `$FACTORY_HOME/runs/<run_id>/`, with status derived from its exit code and `out.jsonl` transcript and follow-ups resumed via `--resume`. Override the binary or extra CLI flags with `runner.claude.bin` and `runner.claude.args` (`--as-json`).
 

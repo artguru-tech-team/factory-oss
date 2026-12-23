@@ -1687,6 +1687,16 @@ class FixLaneOpenPrLimitTest(FixLaneTestBase):
             self.assertEqual(fixlane.count_open_fix_prs(self.rules, pr_author="app/acme-fix-agent"), (0, True))
         search_mock.assert_not_called()
 
+    def test_author_search_splits_many_lane_repos_into_short_queries(self):
+        repos = [f"acme/repo-{i}" for i in range(12)]
+        with mock.patch.object(board, "_repo_product", return_value=repos), \
+             mock.patch.object(fixlane, "lane_repo", return_value=True), \
+             mock.patch.object(board, "_search", return_value=[{"number": 1}]) as search_mock:
+            self.assertEqual(fixlane.count_open_fix_prs(self.rules, pr_author="app/acme-fix-agent"), (3, True))
+        queries = [c.args[0] for c in search_mock.call_args_list]
+        self.assertEqual([q.count("repo:") for q in queries], [5, 5, 2])
+        self.assertEqual(sorted(r for q in queries for r in q.split() if r.startswith("repo:")), sorted(f"repo:{r}" for r in repos))
+
     def test_author_with_spaces_is_refused_and_starts_nothing(self):
         config.set_value("fixlane.pr_author", "app/acme-fix-agent is:merged")
         with mock.patch.object(board, "_search") as search_mock:

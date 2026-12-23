@@ -407,7 +407,7 @@ def _count_open_from_state(state, rules, open_by_closed, repo_errors=None):
 
 def count_open_fix_prs(rules, state=None, open_by_closed=None, pr_author=None, repo_errors=None):
     """Count open fix-lane PRs across all lane repos.
-    Uses one GitHub search query when fixlane.pr_author (or pr_author) is set;
+    Uses GitHub search (5 repos per query) when fixlane.pr_author (or pr_author) is set;
     otherwise falls back to matching pushed tasks in state against open_by_closed.
     Returns (count, from_github); raises FactoryError if the count cannot be read."""
     raw_author = config.get("fixlane.pr_author") if pr_author is None else pr_author
@@ -418,8 +418,9 @@ def count_open_fix_prs(rules, state=None, open_by_closed=None, pr_author=None, r
         repos = [r for r in board._repo_product(_lane_products(rules)) if lane_repo(r, rules)]
         if not repos:
             return 0, True
-        q = f"is:pr is:open author:{author} " + " ".join(f"repo:{r}" for r in repos)
-        return len(board._search(q)), True
+        # GitHub search caps query length, so a few repos per query.
+        return sum(len(board._search(f"is:pr is:open author:{author} " + " ".join(f"repo:{r}" for r in repos[i:i + 5])))
+                   for i in range(0, len(repos), 5)), True
     return _count_open_from_state(state or load_state(), rules, open_by_closed, repo_errors=repo_errors), False
 
 
