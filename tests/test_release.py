@@ -1989,7 +1989,7 @@ class ReleasePlanTest(unittest.TestCase):
             "--flow", "release-branch",
             "--project", "p2",
         )
-        def mock_unreleased(prod):
+        def mock_unreleased(prod, **kw):
             if prod["repo"] == "org/prod1":
                 raise FactoryError("GitHub rate limit exceeded")
             return ([make_pr(201, "2026-11-01T10:00:00Z", color="green")], "basesha", [])
@@ -2573,7 +2573,7 @@ class ReleasePlanTest(unittest.TestCase):
         prA = make_pr(101, "2026-11-01T10:00:00Z", color="green")
         prB = make_pr(201, "2026-11-01T10:00:00Z", color="green")
 
-        def mock_unreleased(prod):
+        def mock_unreleased(prod, **kw):
             if prod["repo"] == "org/prodA":
                 return ([prA], "basesha", [])
             return ([prB], "basesha", [])
@@ -2640,7 +2640,7 @@ class ReleasePlanTest(unittest.TestCase):
                 raise ValueError("JSON decode error: line 1 column 1")
             return []
 
-        def mock_unreleased(prod):
+        def mock_unreleased(prod, **kw):
             if prod["repo"] == "org/prod1":
                 return sources.gh_json("api", f"repos/{prod['repo']}/pulls")
             return ([pr2], "basesha", [])

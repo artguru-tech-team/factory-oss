@@ -1434,15 +1434,19 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
 
 def _waiting_message(product: str, prs: list[dict], reason: str, today) -> str | None:
     """The release thread's notice when the plan waits and a PR has waited more than 3 working days, else None."""
-    merged = [_try_parse_utc(p.get("mergedAt") or "") for p in prs if "no-release" not in (p.get("labels") or [])]
-    days = [m.astimezone(TUNIS).date() for m in merged if m is not None]
-    if not days or _working_days_between(min(days), today) <= 3:
+    days = [m.astimezone(TUNIS).date() for p in prs if "no-release" not in (p.get("labels") or [])
+            if (m := _try_parse_utc(p.get("mergedAt") or "")) is not None]
+    if not days:
+        return None
+    oldest = min(days)
+    waited = _working_days_between(oldest, today)
+    if waited <= 3:
         return None
     return "\n".join([
         f"Release manager (factory release waiting, {today.isoformat()}):",
         f"Product: {product}",
-        f"{len(days)} waiting PR{'s' if len(days) > 1 else ''}, the oldest since {min(days)} "
-        f"({_working_days_between(min(days), today)} working days). Why: {reason}",
+        f"{len(days)} waiting PR{'s' if len(days) > 1 else ''}, the oldest since {oldest} "
+        f"({waited} working days). Why: {reason}",
         "Fix what blocks the release. Do not cut or merge from this message, and do not ask the owner to ship or hold.",
     ])
 
@@ -1544,25 +1548,15 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             prs = []
         else:
             try:
-                if prod_cfg.get("flow") != "factory":
-                    green, tip = newest_green_sha(prod_cfg)
-                else:
-                    green, tip = None, None
+                green, tip = (None, None) if prod_cfg.get("flow") == "factory" else newest_green_sha(prod_cfg)
                 shipped_set = set(state.get("shipped_prs", {}).get(name, []))
-                if green and green != tip:
-                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
-                    if not [p for p in prs if p["number"] not in shipped_set]:
-                        prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
-                        ci = ci_green(prod_cfg, base_sha)
-                    else:
-                        ci = True
-                        cut_at_green = True
-                elif green is not None:
-                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
-                    ci = True
-                else:
+                prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
+                cut_at_green = bool(green) and green != tip
+                if cut_at_green and all(p["number"] in shipped_set for p in prs):
+                    cut_at_green = False  # nothing new at the green commit: judge the tip itself
+                    green = None
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
-                    ci = ci_green(prod_cfg, base_sha)
+                ci = True if green else ci_green(prod_cfg, base_sha)
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
                 yellow_paths = prod_cfg.get("yellow_paths", [])
@@ -1571,10 +1565,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     pr["color"] = color
                     pr["scoreReasons"] = score_reasons
                 v = decide(prs, state, name, ci, now, unmapped=unmapped_commits, base_sha=base_sha)
-                if cut_at_green and isinstance(v, dict) and isinstance(v.get("reasons"), list):
-                    base_name = prod_cfg.get("base", "develop")
-                    tip_short = tip[:7] if tip else ""
-                    v["reasons"].append(f"{base_name} tip {tip_short} not green; cut from {green[:7]}")
+                if cut_at_green:
+                    v["reasons"].append(f'{prod_cfg.get("base", "develop")} tip {tip[:7]} not green; cut from {green[:7]}')
             except Exception as err:
                 cut_at_green = False
                 v = {

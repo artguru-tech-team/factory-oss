@@ -260,7 +260,7 @@ def setup_temp_factory():
             return factory_prs
         return []
 
-    def mock_unreleased(prod_cfg):
+    def mock_unreleased(prod_cfg, **kw):
         repo = prod_cfg.get("repo", "")
         if "web" in repo:
             return (
