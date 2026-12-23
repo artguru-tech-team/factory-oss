@@ -398,8 +398,10 @@ def apply_answers(pairs):
     Returns (ids of manual-check sign-offs, which nothing else needs to act on; save()). The caller records the
     answers first, then calls save(): a failed save leaves the answer on record, which `settle` applies later."""
     pairs = [(it, ch) for it, ch in pairs if it.get("case") and ch in ("a", "b")]
+    none_ids = [it["id"] for it, _ in pairs if str(it.get("case")).startswith("none ")]  # read by the gate itself
+    pairs = [(it, ch) for it, ch in pairs if it["id"] not in none_ids]
     if not pairs:
-        return [], lambda: None
+        return none_ids, lambda: None
     protos = store.protos()
     cases_ = [c for proto in protos for ver in proto.get("versions") or [] for c in ver.get("cases") or []]
     changed, signed = False, []
@@ -428,7 +430,7 @@ def apply_answers(pairs):
                     _apply_choice(case, choice)
                     changed = True
                 break
-    return signed, (lambda: store.save_protos(protos)) if changed else (lambda: None)
+    return signed + none_ids, (lambda: store.save_protos(protos)) if changed else (lambda: None)
 
 
 def settle_wrong(pid, case_id):
@@ -622,10 +624,61 @@ def _require_declared_prototype(repo, pr, validated_review):
                        f"or \"prototype\": \"none\"" + (f" (got {said!r})" if said else ""))
 
 
+def _owner_choice(ask_id):
+    """The owner's choice on inbox item ask_id (open or resolved), or None: an answer with `by` is not the owner's."""
+    ans = store.read("answers.json", {}).get(ask_id) or next(
+        (x.get("answer") for x in store.inbox().get("resolved", []) if x.get("id") == ask_id), None)
+    return ans.get("choice") if isinstance(ans, dict) and not ans.get("by") else None
+
+
+def none_ask(repo, pr):
+    """A spec review says repo#pr builds none of the prototypes waiting for their PR in repo: the owner confirms it
+    (decision a3309). Returns the inbox item holding that confirmation, reused for the PR while it is open or
+    once the owner said yes; None when no prototype waits. Caller holds store.lock()."""
+    pending = _unlinked_protos(repo)
+    if not pending:
+        return None
+    key = f"{repo}#{pr}".lower()
+    open_ids = {x.get("id") for x in store.inbox().get("items", [])}
+    prev = next((r["none_ask"] for r in reversed(store.read_lines("reviews.jsonl"))
+                 if isinstance(r, dict) and r.get("none_for") == key and r.get("none_ask")), None)
+    if prev and (prev in open_ids or _owner_choice(prev) == "a"):
+        return prev
+    protos = {p.get("id"): p for p in store.protos()}
+    item = store.insert_ask_item(
+        project=(protos.get(pending[0]) or {}).get("project") or "",
+        kind="urgent",
+        title=f"Does {repo}#{pr} build none of the waiting prototypes ({', '.join(pending)})?",
+        short="Confirm a reviewer's \"none\"",
+        context=(f"The spec reviewer of {repo}#{pr} says this PR builds none of the prototypes waiting for their PR "
+                 f"in {repo}: {', '.join(pending)}. If it does build one, its acceptance cases must be checked: "
+                 f"answer No and the builder links it (`factory proto cases link <proto> {repo}#{pr}`)."),
+        options=[["a", "Right, it builds none of them"], ["b", "No, it builds one of them"]],
+        reco="a",
+        why="A reviewer's \"none\" skips the acceptance-case check, so only you confirm it.",
+        sender=SENDER,
+        thread=None,
+        at=store.now_iso(),
+        extra={"case": f"none {key}"},
+    )
+    return item["id"]
+
+
 def spec_review_missing(repo, pr, sha):
     """Why a PR linked to approved cases is not review-clean at sha: no clean spec review of that exact commit
     judged every linked version after its cases last changed. None when the PR is not linked or its cases are
     empty. Fails closed: an empty sha never matches. Local reads only."""
+    key = f"{repo}#{pr}".lower()
+    nones = [r for r in store.read_lines("reviews.jsonl")
+             if isinstance(r, dict) and r.get("none_for") == key and r.get("sha") == sha and r.get("none_ask")]
+    if nones:  # the reviewer said "none" at this head: only the owner's yes makes that count
+        ask = nones[-1]["none_ask"]
+        choice = _owner_choice(ask)
+        if choice == "b":
+            return (f"{repo}#{pr}: the owner says it builds a waiting prototype (inbox item {ask}): link it with "
+                    f"`factory proto cases link <proto> {repo}#{pr}` and run the spec review again")
+        if choice != "a":
+            return f"{repo}#{pr}: its spec review says it builds no waiting prototype; the owner has not confirmed it yet (inbox item {ask})"
     linked = [(p, v) for p, v in linked_versions(repo, pr) if v.get("cases")]
     if not linked:
         return None

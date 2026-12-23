@@ -440,6 +440,8 @@ def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=No
             checked = cases.check_review(repo, pr, validated, branch)
             if checked:
                 entry["cases_for"] = checked  # which prototype versions these case results judged
+            elif validated.get("prototype") == "none" and (ask := cases.none_ask(repo, pr)):
+                entry["none_ask"], entry["none_for"] = ask, f"{repo}#{pr}".lower()  # the owner confirms it
         store.append_line(REL, entry)
     return entry
 

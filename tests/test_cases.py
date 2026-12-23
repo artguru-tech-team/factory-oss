@@ -449,6 +449,26 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn(f"factory proto cases link {pid} acme/app#57",
                       self.fails(*args, self._write_json("p1.json", {**base, "prototype": pid})))
         self.ok(*args, self._write_json("p2.json", {**base, "prototype": "none"}))
+        # The owner confirms a reviewer's "none" (a3309): the PR is not review-clean until they say yes
+        ask = next(x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57")
+        self.assertIn("not confirmed", cases.spec_review_missing("acme/app", 57, SHA))
+        self._owner_says(ask, "a")
+        self.assertIsNone(cases.spec_review_missing("acme/app", 57, SHA))
+        self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))  # answered: nothing left to do
+        n_items = len(store.inbox()["items"])
+        self.ok("review", "record", "acme/app#57", "d" * 40, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p2b.json", {**base, "prototype": "none"}))
+        self.assertEqual(len(store.inbox()["items"]), n_items)  # one confirmation per PR, not per round
+        self.assertIsNone(cases.spec_review_missing("acme/app", 57, "d" * 40))
+        # The owner says No on another PR: it must be linked
+        self.ok("review", "record", "acme/app#58", SHA, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p2c.json", {**base, "prototype": "none"}))
+        ask58 = next(x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#58")
+        pm = serve.team.Who(id="p1", name="Sam", pm=frozenset({"p1"}))
+        with mock.patch.object(serve.team, "answer_refusal", return_value=None):
+            self.assertEqual(serve.save_answers({ask58: {"choice": "a", "note": ""}}, who=pm)[0], 403)
+        self._owner_says(ask58, "b")
+        self.assertIn("link it", cases.spec_review_missing("acme/app", 58, SHA))
         self.ok("review", "record", "other/repo#5", SHA, "--lens", "spec", "--model", "opus", "--file",
                 self._write_json("p3.json", base))  # no prototype waits in that repo
         store.mark_proto_built(pid)
