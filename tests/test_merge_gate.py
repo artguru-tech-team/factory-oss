@@ -50,12 +50,17 @@ class MergeGateTest(unittest.TestCase):
         cases_ = [
             (mock.Mock(returncode=0, stdout="ok", stderr=""), None),
             (mock.Mock(returncode=3, stdout="blocked: needs a spec review\n", stderr=""), "needs a spec review"),
-            (mock.Mock(returncode=2, stdout="", stderr="invalid choice: 'gate'"), None),  # older CLI
+            (mock.Mock(returncode=2, stdout="", stderr="invalid choice: 'gate'"),  # an older CLI: blocks too
+             "could not check the acceptance cases (invalid choice: 'gate')"),
             (mock.Mock(returncode=1, stdout="", stderr="boom"), "could not check the acceptance cases (boom)"),
-            (FileNotFoundError(), None),  # no factory CLI
+            (FileNotFoundError(), None),  # no factory on this machine at all
         ]
+        with mock.patch.dict(os.environ, {"FACTORY_HOME": "/tmp/fh"}), mock.patch("subprocess.run", side_effect=[FileNotFoundError()]):
+            self.assertIn("no factory CLI", real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20))
+        env = {k: v for k, v in os.environ.items() if k != "FACTORY_HOME"}
         for res, want in cases_:
-            with self.subTest(res=res), mock.patch("subprocess.run", side_effect=[res]) as m:
+            with self.subTest(res=res), mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch("subprocess.run", side_effect=[res]) as m:
                 self.assertEqual(real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20), want)
                 self.assertEqual(m.call_args.args[0][:4], ["factory", "proto", "cases", "gate"])
         self.assertIs(merge_gate.subprocess.run, run)
