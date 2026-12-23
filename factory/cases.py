@@ -497,7 +497,13 @@ def _refuse_unlinked_feature_pr(repo, pr):
                 or not rec.get("proto_id")):
             continue
         proto = next((p for p in store.protos() if p.get("id") == rec["proto_id"]), None)
-        if proto and any(v.get("cases_approved") is not None and v.get("cases") for v in proto.get("versions") or []):
+        if not proto:
+            continue
+        try:
+            target = _approved_version(proto)  # the version `link` would link: refuse only when that would succeed
+        except FactoryError:
+            continue
+        if target.get("cases"):
             raise FactoryError(f"cases: {repo}#{pr} builds prototype {proto['id']} (feature {rec['id']}) but is not "
                                f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first")
 

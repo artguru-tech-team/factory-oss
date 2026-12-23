@@ -409,6 +409,19 @@ class AcceptanceCasesTest(unittest.TestCase):
         err = self.fails("review", "record", "acme/app#55", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
         self.assertIn("requires 'cases'", err)
 
+    def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
+        import copy
+        pid, _ = self._add_and_approve()
+        protos = store.protos()
+        p = next(x for x in protos if x["id"] == pid)
+        v2 = copy.deepcopy(p["versions"][0])
+        v2.update(v=v2["v"] + 1, cases_approved=None, cases_pr=None, status="validated")  # newer cases not approved yet
+        p["versions"].insert(0, v2)
+        store.save_protos(protos)
+        store.write("features/f1.json", {"id": "f1", "repo": "acme/app", "pr": 55, "proto_id": pid, "at": 6, "cur": "run"})
+        clean_plain = self._write_json("plain.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
+        self.ok("review", "record", "acme/app#55", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
+
     def test_review_record_enforces_cases_for_linked_spec_only(self):
         pid, stored = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
         self.ok("proto", "cases", "link", pid, "acme/app#42")
