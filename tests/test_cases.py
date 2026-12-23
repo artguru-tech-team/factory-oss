@@ -601,6 +601,33 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertEqual(store.protos()[0]["versions"][0]["cases"][0]["text"], stored[0]["text"])
         self.assertNotIn(ask, store.read("answers.json", {}))
 
+    def test_an_answered_but_unsettled_case_question_stays_open(self):
+        pid, _ = self._add_and_approve()
+        for i in range(1, 6):
+            self.ok("proto", "cases", "test", pid, f"c{i}", f"tests/test_pay.py:{i}")
+        self.ok("proto", "cases", "link", pid, "acme/app#42")
+        ask1 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r1",
+                       "--proposed", "Given updated 1, when action 1 runs, then outcome 1 holds.")["ask"]
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            self.assertEqual(serve.save_answers({ask1: {"choice": "b", "note": ""}})[0], 200)
+        self.assertIn("wrong_done", store.protos()[0]["versions"][0]["cases"][0])
+        clean = {"verdict": "clean", "findings": [], "rules_wanted": [],
+                 "cases": [{"id": f"c{i}", "result": "passed", "evidence": "e"} for i in range(1, 6)]}
+        with self.assertRaisesRegex(FactoryError, "open wrong question"):
+            cases.check_review("acme/app", 42, clean)
+        # The owner's Validate would rebuild the cases and strand the question: refused until it is settled
+        latest = store.protos()[0]["versions"][0]
+        err = cases.apply_validate(latest, {"cases": [{"id": c["id"], "text": c["text"]} for c in latest["cases"]]})
+        self.assertIn("open wrong question", err or "")
+        # A stored answer that is not the owner's does not change a case at settle
+        ask2 = self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "r2",
+                       "--proposed", "Given updated 2, when action 2 runs, then outcome 2 holds.")["ask"]
+        answers = store.read("answers.json", {})
+        answers[ask2] = {"choice": "a", "note": "", "at": store.now_iso(), "by": {"id": "p1", "name": "Sam"}}
+        store.write("answers.json", answers)
+        self.assertIn("not the owner", self.fails("proto", "cases", "settle", pid, "c2"))
+        self.assertIn("wrong", store.protos()[0]["versions"][0]["cases"][1])
+
     def test_save_answers_applies_wrong_at_once_and_settle_still_succeeds(self):
         pid, stored = self._add_and_approve()
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
@@ -734,6 +761,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         # The PR's head moved on since that review: its case results are not shown as the PR's
         self.assertIsNone(build.protos_data([], heads={"acme/app#42": "4" * 40})[0][0]["versions"][0].get("cases_review"))
         self.assertIsNotNone(build.protos_data([], heads={"acme/app#42": "2" * 40})[0][0]["versions"][0].get("cases_review"))
+        self.assertIsNone(build.protos_data([], heads={})[0][0]["versions"][0].get("cases_review"))  # head unknown
 
         # A new wording accepted after that review: its "passed" was about the old one, so it is not shown
         ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r", "--proposed",

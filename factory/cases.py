@@ -242,6 +242,11 @@ def apply_validate(latest, patch):
         c["id"]: c for c in (latest.get("cases") or [])
         if isinstance(c, dict) and isinstance(c.get("id"), str)
     }
+    for cid, c in existing_by_id.items():  # rebuilding the cases would drop the question and strand its inbox item
+        q = c.get("wrong") or c.get("wrong_done")
+        if isinstance(q, dict):
+            return (f"case {cid} has an open wrong question (inbox item {q.get('ask')}): answer it and let the "
+                    f"builder run `factory proto cases settle` before editing the cases")
     seq = _max_case_seq(latest)
     seen_ids = set()
     validated = []
@@ -412,6 +417,9 @@ def settle_wrong(pid, case_id):
             is_open = any(x.get("id") == ask_id for x in box["items"])
             ans = store.read("answers.json", {}).get(ask_id) or next(
                 (x.get("answer") for x in box["resolved"] if x.get("id") == ask_id), None)
+            if ans and ans.get("by"):  # only the owner's answer changes a case (serve refuses others; old data too)
+                raise FactoryError(f"inbox item {ask_id} was answered by {(ans['by'].get('name') if isinstance(ans['by'], dict) else None) or 'someone else'}, "
+                                   "not the owner: the owner must answer it")
             if ans:
                 choice = ans.get("choice")
             elif is_open:
@@ -558,7 +566,7 @@ def check_review(repo, pr, validated_review, branch=None):
 
     if validated_review["verdict"] == "clean":
         for cid, c in by_id.items():
-            if c.get("wrong"):
+            if c.get("wrong") or c.get("wrong_done"):  # answered but not settled is still open
                 raise FactoryError(f"verdict: cannot be 'clean' while case {cid} has an open wrong question")
         for rc in submitted:
             cid = rc["id"]
