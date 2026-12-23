@@ -1565,7 +1565,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     cut_at_green = False  # nothing new at the green commit: judge the tip itself
                     green = None
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
-                ci = True if green else ci_green(prod_cfg, base_sha)
+                ci = True if green else ci_green(prod_cfg, base_sha, require_checks=True)
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
                 yellow_paths = prod_cfg.get("yellow_paths", [])

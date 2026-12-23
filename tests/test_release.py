@@ -3466,7 +3466,7 @@ class ReleasePlanTest(unittest.TestCase):
              mock.patch("factory.release.ci_green", return_value=False) as mock_ci:
             verdicts = release.plan(now=self.mon)
         self.assertEqual(mock_unreleased.call_count, 2)
-        mock_ci.assert_called_once_with(mock.ANY, "redtip9876543")
+        mock_ci.assert_called_once_with(mock.ANY, "redtip9876543", require_checks=True)
         v = verdicts["app"]
         self.assertEqual(v["verdict"], "wait")
         self.assertIn("CI is not green", v["reasons"])
@@ -3505,6 +3505,23 @@ class ReleasePlanTest(unittest.TestCase):
             v = release.plan(now=self.mon)["app"]
         self.assertIn("CI is not green", v["reasons"])
         self.assertEqual(v["baseSha"], "redtip9876543")
+
+    def test_plan_waits_when_no_ci_ran_on_the_tip(self):
+        # no green commit found and the tip is a docs-only commit with no CI: it must not count as green
+        self.ok("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch", "--project", "p")
+        pr = make_pr(7, "2026-11-01T10:00:00Z", color="green")
+        def fake_gh(cmd, path):
+            if path.endswith("/status"):
+                return {"total_count": 0}
+            if "/check-runs" in path:
+                return {"check_runs": []}
+            raise AssertionError(f"unexpected path: {path}")
+        with mock.patch("factory.release.newest_green_sha", return_value=(None, "docstip1234567")), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr], "docstip1234567", [])), \
+             mock.patch.object(sources, "gh_json", side_effect=fake_gh):
+            v = release.plan(now=self.mon)["app"]
+        self.assertEqual(v["verdict"], "wait")
+        self.assertIn("CI is not green", v["reasons"])
 
     def test_plan_factory_flow_never_calls_newest_green_sha(self):
         self.ok("release", "product", "add", "myfactory", "--repo", "acme/factory", "--flow", "factory", "--project", "p")
