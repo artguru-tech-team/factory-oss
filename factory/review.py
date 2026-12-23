@@ -239,7 +239,7 @@ _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s
 _DIFF_CMD = re.compile(_PREFIX + r"(?:git(?:\s+-[Cc]\s+\S+|\s+--\S+)*\s+(diff|show|diff-tree)(?![\w-])"
                        r"|gh(?:\s+(?:-R|--repo)\s+\S+)*\s+pr\s+diff(?![\w-]))")
 _NON_PATCH_FLAGS = frozenset({"--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--quiet",
-                              "--exit-code", "-s", "--no-patch", "--raw", "--summary", "--dirstat", "--check",
+                              "-s", "--no-patch", "--raw", "--summary", "--dirstat", "--check",
                               "--compact-summary"})
 _REDIR_TOK = re.compile(r"^(?:\d+)?[<>]")
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"

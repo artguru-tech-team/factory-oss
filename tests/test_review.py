@@ -476,7 +476,7 @@ class ReviewEvidenceTest(unittest.TestCase):
             ("git show-branch", False),
             ("git show-ref", False),
             ("git diff --quiet", False),
-            ("git diff --exit-code origin/main", False),
+            ("git diff --exit-code origin/main", True),
             ("git show -s HEAD", False),
             ("git show --no-patch HEAD", False),
             ("git diff --raw", False),
