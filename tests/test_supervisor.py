@@ -1748,6 +1748,7 @@ class PaperclipChecksTest(Base):
                                         "input": {"threadId": "t-child", "timeoutMs": 45000}}),
             "t-answers": ("command_execution", {"input": "factory --json answers --wait 590"}),
             "t-sleep": ("command_execution", {"input": "sleep 60; gh pr checks 7"}),
+            "t-task": ("dynamic_tool", {"toolName": "Run manage_task", "input": {"Action": "status", "TaskId": "task-198"}}),
         }
         for n, (tid, (typ, payload)) in enumerate(polls.items()):
             self._seed_thread(tid, f"poller {tid}", NOW - timedelta(minutes=1), created=NOW - timedelta(minutes=10))
