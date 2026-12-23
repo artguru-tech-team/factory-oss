@@ -42,7 +42,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   const base = new URL(info.url);
   const at = hash => `${base.origin}/${base.search}${hash}`;
   const p = await browser.newPage({ viewport: { width: w, height: h }, hasTouch: w < 720, isMobile: w < 720 });
-  p.setDefaultTimeout(8000);
+  p.setDefaultTimeout(Number(process.env.STEP_TIMEOUT) || 8000);
   const ok = (c, m) => { checks++; if (!c) problems.push(`${w}: ${m}`); };
   p.on("pageerror", e => problems.push(`${w}: page error: ${e.message}`));
   p.on("console", m => { if (m.type() === "error" && m.text().includes("Content Security Policy")) problems.push(`${w}: ${m.text()}`); });
@@ -220,6 +220,9 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await p.locator(`${box("pm:talk")} [data-vundo]`).click();
   release();
   await emptied("PM talk, undo during the send", "pm:talk");
+  // an unsent file holds the reload only while its box can still be reached
+  const held = key => p.evaluate(k => { vbLists[k] = Object.assign([{ file: {}, state: "ok" }], { key: k }); const h = hasMsgDraft(); delete vbLists[k]; return h; }, key);
+  ok(await held("ms:AG1") && !await held("ms:GONE"), "a session box holds the reload while its session is listed, and lets go once it is gone");
 
   // ---------- feature card send-back ----------
   await open("#/acme/projects/cards/disputes");
@@ -278,13 +281,15 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   // ---------- changing a default choice ----------
   await open("#/all/settings/policies/levels");
   await p.waitForFunction(() => DATA.levels?.actions);  // the page draws the levels once they are loaded
-  // a redraw from the levels poll can land after ours and drop the row, so put it back until it shows
+  // a redraw from the levels poll can drop the row between two steps, so draw it and press Change in one
   await p.waitForFunction(() => {
+    pending409.add("a90");  // the inbox poll keeps a lever it is told about; the fixture server does not know this one
     if (!DATA.levers.some(l => l.id === "a90")) DATA.levers.push({ id: "a90", project: "healthy", kind: "applied", applied: true, title: "Where should the button sit?", options: [["a", "In the toolbar"], ["b", "In the row menu"]], reco: "a", why: "", from: "claude", thread: "t-agent", at: new Date().toISOString() });
     render();
-    return Boolean(document.querySelector('[data-lv-default="a90"]'));
+    const b = document.querySelector('[data-lv-default="a90"] [data-lever="a90"]');
+    if (b) b.click();
+    return Boolean(b);
   });
-  await p.click('[data-lv-default="a90"] [data-lever="a90"]');
   await attach("ib:a90", false);
   await look("default-change");
   let answered = null;
