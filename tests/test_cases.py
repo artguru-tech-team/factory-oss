@@ -551,6 +551,12 @@ class AcceptanceCasesTest(unittest.TestCase):
             self.assertEqual(serve.save_answers({ask: {"choice": "a", "note": ""}}, who=pm)[0], 403)
         self.assertIn("- [ ] app-pay-link c5 (#12):", release.plan_message("app", verdict, prs))
         # The owner's Yes marks it done and closes the threadless question; a later No would clear it
+        protos = store.protos()  # the wording changed while the question was open: a Yes does not sign it off
+        protos[0]["versions"][0]["cases"][4]["text"] = "Given new wording, when it runs, then it holds."
+        store.save_protos(protos)
+        self._owner_says(ask, "a")
+        self.assertNotIn("checked", store.protos()[0]["versions"][0]["cases"][4])
+        ask = self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")["ask"]
         self._owner_says(ask, "a")
         self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))
         msg2 = release.plan_message("app", verdict, prs)
@@ -642,6 +648,21 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIn("not the owner", self.fails("proto", "cases", "settle", pid, "c2"))
         self.assertIn("wrong", store.protos()[0]["versions"][0]["cases"][1])
 
+    def test_a_failing_case_answer_saves_no_other_case_answer(self):
+        pid, stored = self._add_and_approve()
+        ask1 = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r1",
+                       "--proposed", "Given updated 1, when action 1 runs, then outcome 1 holds.")["ask"]
+        ask2 = self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "r2",
+                       "--proposed", "Given updated 2, when action 2 runs, then outcome 2 holds.")["ask"]
+        protos = store.protos()
+        protos[0]["versions"][0]["cases"][1]["wrong"] = {"ask": ask2}  # malformed: no proposed wording
+        store.save_protos(protos)
+        with mock.patch("factory.relay.enqueue"), mock.patch("factory.relay.trigger_delivery_async"):
+            with self.assertRaises(Exception):
+                serve.save_answers({ask1: {"choice": "a", "note": ""}, ask2: {"choice": "a", "note": ""}})
+        self.assertEqual(store.protos()[0]["versions"][0]["cases"][0]["text"], stored[0]["text"])
+        self.assertEqual(store.read("answers.json", {}), {})
+
     def test_save_answers_applies_wrong_at_once_and_settle_still_succeeds(self):
         pid, stored = self._add_and_approve()
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
@@ -700,9 +721,9 @@ class AcceptanceCasesTest(unittest.TestCase):
         # Note-only / non-a-b answer leaves wrong open and case untouched
         with store.lock():
             item3 = next(it for it in store.inbox()["items"] if it["id"] == ask3)
-            cases.apply_answer(item3, "")
+            cases.apply_answers([(item3, "")])
             with mock.patch.object(store, "protos", side_effect=AssertionError("read for an unrelated item")):
-                cases.apply_answer({"id": "d99"}, "a")
+                cases.apply_answers([({"id": "d99"}, "a")])
         c3 = store.protos()[0]["versions"][0]["cases"][2]
         self.assertEqual(c3["text"], stored[2]["text"])
         self.assertEqual(c3["test"], "tests/test_pay.py:3")

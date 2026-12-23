@@ -134,10 +134,9 @@ def save_answers(patch, who=team.OWNER):
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
             else:
                 close_threadless.append(k)
-        signed = []
-        for k, v in patch.items():  # first: a protos.json that cannot be read must not leave a half-saved answer
-            if cases.apply_answer(items[k], v["choice"]) == "check" and not items[k].get("thread"):
-                signed.append(k)
+        # first, all at once: a protos.json that cannot be read, or a bad case, must not leave a half-saved answer
+        signed = [k for k in cases.apply_answers([(items[k], v["choice"]) for k, v in patch.items()])
+                  if not items[k].get("thread")]
         store.write("answers.json", data)
         if touched:
             store.write("inbox.json", box)

@@ -386,29 +386,39 @@ def _apply_choice(case, choice):
     case.update(text=text, test=test, wrong_done={**q, **before, "choice": choice})
 
 
-def apply_answer(item, choice):
-    """Apply an owner answer to the flagged case that `item` asks about (caller holds store.lock()).
-    Leaves the inbox item open so the builder's thread still receives the answer. Other items: nothing is read.
-    Returns "check" for a manual-check sign-off, which nothing else needs to act on."""
-    if not item.get("case") or choice not in ("a", "b"):
-        return
+def apply_answers(pairs):
+    """Apply owner answers [(item, choice), ...] to the cases they ask about (caller holds store.lock()), in memory
+    first and with one save: an answer that raises leaves protos.json as it was. Leaves the inbox items open so the
+    builder's thread still receives the answer. Other items: nothing is read.
+    Returns the ids of manual-check sign-offs, which nothing else needs to act on."""
+    pairs = [(it, ch) for it, ch in pairs if it.get("case") and ch in ("a", "b")]
+    if not pairs:
+        return []
     protos = store.protos()
-    for proto in protos:
-        for ver in proto.get("versions") or []:
-            for case in ver.get("cases") or []:
-                chk = case.get("check_ask") or {}
-                if chk.get("ask") == item["id"]:  # the owner's sign-off of a manual case; the latest answer wins
-                    if choice == "a":
-                        case["checked"] = {"at": store.now_iso(), "note": chk.get("note") or "", "ask": item["id"]}
-                    else:
-                        case.pop("checked", None)
-                    store.save_protos(protos)
-                    return "check"
-                q = case.get("wrong") or case.get("wrong_done") or {}
-                if q.get("ask") == item["id"] and q.get("choice") != choice:
+    cases_ = [c for proto in protos for ver in proto.get("versions") or [] for c in ver.get("cases") or []]
+    changed, signed = False, []
+    for item, choice in pairs:
+        for case in cases_:
+            chk = case.get("check_ask") or {}
+            if chk.get("ask") == item["id"]:  # the owner's sign-off of a manual case; the latest answer wins
+                if choice == "a" and chk.get("text", case["text"]) != case["text"]:
+                    pass  # the owner was shown older wording: a Yes does not sign off the new one
+                elif choice == "a":
+                    case["checked"] = {"at": store.now_iso(), "note": chk.get("note") or "", "ask": item["id"]}
+                else:
+                    case.pop("checked", None)
+                changed = True
+                signed.append(item["id"])
+                break
+            q = case.get("wrong") or case.get("wrong_done") or {}
+            if q.get("ask") == item["id"]:
+                if q.get("choice") != choice:
                     _apply_choice(case, choice)
-                    store.save_protos(protos)
-                    return
+                    changed = True
+                break
+    if changed:
+        store.save_protos(protos)
+    return signed
 
 
 def settle_wrong(pid, case_id):
@@ -453,7 +463,7 @@ def settle_wrong(pid, case_id):
 
 def check_manual(pid, case_id, note="", thread=None):
     """Ask the owner to confirm that a manual acceptance case was checked on the latest validated/built version.
-    The case is marked checked only by the owner's Yes (apply_answer): a builder cannot sign off its own work."""
+    The case is marked checked only by the owner's Yes (apply_answers): a builder cannot sign off its own work."""
     clean_note = _require_str(note, "--note", max_len=MAX_NOTE_LEN, allow_empty=True, single_line=True) if note else ""
     clean_thread = _require_str(thread, "--thread", max_len=128, single_line=True) if thread else None
     with store.lock():
@@ -481,7 +491,7 @@ def check_manual(pid, case_id, note="", thread=None):
             at=now,
             extra={"case": f"{pid} v{target['v']} {case_id}"},
         )
-        case["check_ask"] = {"ask": item["id"], "note": clean_note, "at": now}
+        case["check_ask"] = {"ask": item["id"], "note": clean_note, "at": now, "text": case["text"]}
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "ask": item["id"], "case": case}
 
