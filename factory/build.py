@@ -261,7 +261,7 @@ def protos_data(warnings, heads=None):
             if rev and heads is not None and rev["full_sha"] != heads.get(cpr):
                 rev = None  # new commits since that review: its case results may no longer hold
             if rev and cases.version_key(p["id"], v.get("v")) in rev["for"]:
-                reworded = {c["id"] for c in v.get("cases") or [] if (c.get("text_at") or "") >= (rev["at"] or "~")}
+                reworded = {c["id"] for c in v.get("cases") or [] if max(c.get("text_at") or "", c.get("test_at") or "") >= (rev["at"] or "~")}
                 v["cases_review"] = {**{k: x for k, x in rev.items() if k != "full_sha"},
                                      "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
     return protos, None

@@ -456,13 +456,25 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIsNone(cases.spec_review_missing("acme/app", 57, SHA))
         self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))  # answered: nothing left to do
         n_items = len(store.inbox()["items"])
+        self.ok(*args, self._write_json("p2r.json", {**base, "prototype": "none"}))  # the same head again
+        self.assertEqual(len(store.inbox()["items"]), n_items)  # the yes on this head still holds
+        self.assertIsNone(cases.spec_review_missing("acme/app", 57, SHA))
+        # A later push is code the owner has not seen: its "none" is confirmed again
+        self.ok("review", "record", "acme/app#57", "9" * 40, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p2n.json", {**base, "prototype": "none"}))
+        self.assertIn("not confirmed", cases.spec_review_missing("acme/app", 57, "9" * 40))
+        stale = next(x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57")
         self.ok("review", "record", "acme/app#57", "d" * 40, "--lens", "spec", "--model", "opus", "--file",
                 self._write_json("p2b.json", {**base, "prototype": "none"}))
-        self.assertEqual(len(store.inbox()["items"]), n_items)  # one confirmation per PR, not per round
+        open_57 = [x["id"] for x in store.inbox()["items"] if x.get("case") == "none acme/app#57"]
+        self.assertEqual(len(open_57), 1)  # the older head's open question is closed, not left for the owner
+        self.assertNotIn(stale, open_57)
+        self._owner_says(open_57[0], "a")
         self.assertIsNone(cases.spec_review_missing("acme/app", 57, "d" * 40))
         # A prototype that starts waiting after the yes was never shown: the owner is asked again
         pid2, _ = self._add_and_approve(feature_name="Refund link")
         store.write("features/f3.json", {"id": "f3", "repo": "acme/app", "pr": 71, "proto_id": pid2, "at": 6, "cur": "run"})
+        self.assertIn("started waiting", cases.spec_review_missing("acme/app", 57, "d" * 40))  # at merge time too
         self.ok("review", "record", "acme/app#57", "f" * 40, "--lens", "spec", "--model", "opus", "--file",
                 self._write_json("p2e.json", {**base, "prototype": "none"}))
         self.assertIn("not confirmed", cases.spec_review_missing("acme/app", 57, "f" * 40))
@@ -968,6 +980,11 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.assertIsNone(build.protos_data([], heads={"acme/app#42": "4" * 40})[0][0]["versions"][0].get("cases_review"))
         self.assertIsNotNone(build.protos_data([], heads={"acme/app#42": "2" * 40})[0][0]["versions"][0].get("cases_review"))
         self.assertIsNone(build.protos_data([], heads={})[0][0]["versions"][0].get("cases_review"))  # head unknown
+        # A test re-pointed after the review: that case's result is no longer shown as current
+        ps = store.protos()
+        ps[0]["versions"][0]["cases"][0]["test_at"] = "2999-01-01T00:00:00Z"
+        store.save_protos(ps)
+        self.assertNotIn("c1", build.protos_data([])[0][0]["versions"][0]["cases_review"]["cases"])
 
         # A new wording accepted after that review: its "passed" was about the old one, so it is not shown
         ask = self.ok("proto", "cases", "wrong", pid, "c1", "--reason", "r", "--proposed",
