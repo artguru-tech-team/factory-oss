@@ -162,7 +162,7 @@ def validate_review(data):
     """Pure validator for a reviewer JSON verdict. Returns a clean copy or raises FactoryError."""
     if not isinstance(data, dict):
         raise FactoryError("review: must be a JSON object")
-    _check_keys({k: v for k, v in data.items() if k != "cases"}, REVIEW_KEYS)
+    _check_keys({k: v for k, v in data.items() if k not in ("cases", "prototype")}, REVIEW_KEYS)
 
     verdict = data["verdict"]
     if not isinstance(verdict, str) or verdict not in VERDICTS:
@@ -194,6 +194,8 @@ def validate_review(data):
     }
     if "cases" in data:
         out["cases"] = cases.validate_review_cases(data["cases"], _require_non_empty_str)
+    if "prototype" in data:  # a spec review's answer to "which prototype does this PR build?" (an id or "none")
+        out["prototype"] = _require_non_empty_str(data["prototype"], "prototype").strip()
     return out
 
 

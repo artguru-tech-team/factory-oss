@@ -570,12 +570,55 @@ def _refuse_unlinked_feature_pr(repo, pr, branch=None):
                                f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first")
 
 
+def _unlinked_protos(repo):
+    """Ids of prototypes built in repo (their release product's repo, or a feature record's) whose approved,
+    not yet built version has cases and no linked PR: one of them may be what an unlinked PR builds."""
+    from . import feature, release  # here, not at the top: both import modules that import this one
+    try:
+        prods = release.release().get("products") or {}
+    except Exception:  # an unreadable release.json still leaves the feature records
+        prods = {}
+    recs = feature._list_features()
+    out = []
+    for proto in store.protos():
+        prod = prods.get(proto.get("product")) if isinstance(prods, dict) else None
+        repos = {str(r.get("repo") or "").lower() for r in recs if r.get("proto_id") == proto.get("id")}
+        repos.add(str((prod or {}).get("repo") or "").lower())
+        if repo.lower() not in repos:
+            continue
+        try:
+            target = _approved_version(proto)
+        except FactoryError:
+            continue
+        if target.get("cases") and target.get("status") != "built" and not target.get("cases_pr"):
+            out.append(proto["id"])
+    return out
+
+
+def _require_declared_prototype(repo, pr, validated_review):
+    """An unlinked PR in a repo with a prototype waiting for its PR: the spec reviewer, not the builder, says which
+    prototype the PR builds ("none" when it builds none of them). A named one must be linked first."""
+    pending = _unlinked_protos(repo)
+    if not pending:
+        return
+    said = validated_review.get("prototype")
+    if said == "none":
+        return
+    if said in pending:
+        raise FactoryError(f"cases: {repo}#{pr} builds prototype {said} but is not linked: run "
+                           f"`factory proto cases link {said} {repo}#{pr}` first")
+    raise FactoryError(f"cases: {repo}#{pr} is not linked, and prototype(s) {', '.join(pending)} wait for their PR "
+                       f"in {repo}: the spec review must say \"prototype\": \"<id>\" for the one this PR builds, "
+                       f"or \"prototype\": \"none\"" + (f" (got {said!r})" if said else ""))
+
+
 def check_review(repo, pr, validated_review, branch=None):
     """Enforce acceptance-case rules for lens='spec' reviews when a prototype version links this PR.
     Returns the versions it checked as ["<proto>@v<n>", ...] (empty when there is nothing to check)."""
     linked = linked_versions(repo, pr)
     if not linked:
         _refuse_unlinked_feature_pr(repo, pr, branch)
+        _require_declared_prototype(repo, pr, validated_review)
         return []
     by_id = {}
     for proto, v in linked:

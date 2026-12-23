@@ -433,9 +433,26 @@ class AcceptanceCasesTest(unittest.TestCase):
                 args = ("review", "record", "acme/app#56", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
                 if refused:
                     self.assertIn(f"factory proto cases link {pid} acme/app#56", self.fails(*args))
-                else:
-                    self.ok(*args)
-                self.assertEqual(free, [True])
+                else:  # not found as the lane PR: the reviewer still has to say which prototype, if any
+                    self.assertIn('"prototype": "none"', self.fails(*args))
+                    self.ok(*args[:-1], self._write_json("none.json", {"verdict": "clean", "findings": [],
+                                                                       "rules_wanted": [], "prototype": "none"}))
+                self.assertTrue(free and all(free))
+
+    def test_unlinked_pr_in_a_repo_with_a_waiting_prototype_needs_the_reviewer_to_name_it(self):
+        pid, _ = self._add_and_approve()
+        store.write("features/f2.json", {"id": "f2", "repo": "acme/app", "pr": 70, "proto_id": pid, "at": 6, "cur": "run"})
+        args = ("review", "record", "acme/app#57", SHA, "--lens", "spec", "--model", "opus", "--file")
+        base = {"verdict": "clean", "findings": [], "rules_wanted": []}
+        err = self.fails(*args, self._write_json("p0.json", base))  # a hand-opened PR on another branch
+        self.assertIn('"prototype": "none"', err)
+        self.assertIn(f"factory proto cases link {pid} acme/app#57",
+                      self.fails(*args, self._write_json("p1.json", {**base, "prototype": pid})))
+        self.ok(*args, self._write_json("p2.json", {**base, "prototype": "none"}))
+        self.ok("review", "record", "other/repo#5", SHA, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p3.json", base))  # no prototype waits in that repo
+        store.mark_proto_built(pid)
+        self.ok(*args, self._write_json("p4.json", base))  # built: no longer waiting for a PR
 
     def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
         import copy
