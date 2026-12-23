@@ -554,8 +554,9 @@ class ReleaseTest(unittest.TestCase):
     def test_newest_green_sha_skips_a_green_commit_over_a_failed_parent(self, mock_gh):
         # path-filtered CI skips every test job on a docs-only commit over red code: green, but proves nothing
         product = {"repo": "org/repo", "base": "develop"}
-        conclusions = {"docs": ["success", "skipped", "skipped"], "red": ["failure"],
-                       "green": ["success"], "base": ["success"]}
+        conclusions = {"docs": {"filter": "success", "test": "skipped", "e2e": "skipped"},
+                       "red": {"filter": "success", "test": "failure"},
+                       "green": {"filter": "success", "test": "success"}, "base": {"test": "success"}}
         def fake_gh(cmd, path):
             if path == "repos/org/repo/commits?sha=develop&per_page=100":
                 return [{"sha": "docs", "parents": [{"sha": "red"}]},
@@ -566,10 +567,13 @@ class ReleaseTest(unittest.TestCase):
             if path.endswith("/status"):
                 return {"total_count": 0}
             if "/check-runs" in path:
-                return {"check_runs": [{"name": f"job{i}", "conclusion": c} for i, c in enumerate(conclusions[sha])]}
+                return {"check_runs": [{"name": k, "conclusion": c} for k, c in conclusions[sha].items()]}
             raise AssertionError(f"unexpected path: {path}")
         mock_gh.side_effect = fake_gh
         self.assertEqual(release.newest_green_sha(product), ("green", "docs"))
+        # a fix whose own run of the failed check passed is cuttable at once
+        conclusions["docs"] = {"filter": "success", "test": "success"}
+        self.assertEqual(release.newest_green_sha(product), ("docs", "docs"))
 
     @mock.patch.object(sources, "gh_json")
     def test_newest_green_sha_skips_a_commit_where_no_ci_ran(self, mock_gh):

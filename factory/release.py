@@ -472,7 +472,7 @@ def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | 
         try:
             # A green commit over a failed parent may only have skipped the tests (a path filter):
             # it does not prove the parent's code, so the walk goes on below.
-            if ci_green(product, cur_sha, require_checks=True) and not (parent and _ci_failed(product, parent)):
+            if ci_green(product, cur_sha, require_checks=True) and _proves_parent(product, cur_sha, parent):
                 return (cur_sha, tip_sha)
         except Exception:
             return (None, tip_sha)
@@ -482,15 +482,28 @@ def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | 
     return (None, tip_sha)
 
 
-def _ci_failed(product: dict, sha: str) -> bool:
-    """A commit whose CI finished red: a failed status or check run that ci_green does not excuse
-    (a rerun that passed, a Dependabot update job). Pending or cancelled is not failed."""
+def _ci_results(product: dict, sha: str) -> tuple[set[str], set[str]]:
+    """(failed, passed) status contexts and check names of one commit. A name that both failed
+    and passed (a rerun) counts as passed. Pending, cancelled and skipped are neither."""
     repo = product["repo"]
     status = sources.gh_json("api", f"repos/{repo}/commits/{sha}/status") or {}
     runs = (sources.gh_json("api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []
-    failed = status.get("state") in ("failure", "error") or any(
-        r.get("conclusion") in ("failure", "timed_out") for r in runs)
-    return failed and not ci_green(product, sha)
+    results = [(s.get("context"), s.get("state")) for s in status.get("statuses") or []]
+    results += [(r.get("name"), r.get("conclusion")) for r in runs]
+    passed = {n for n, c in results if c == "success"}
+    failed = {n for n, c in results if c in ("failure", "error", "timed_out")} - passed
+    return failed, passed
+
+
+def _proves_parent(product: dict, sha: str, parent: str | None) -> bool:
+    """A green commit over a red parent proves the parent's code only when every check that failed
+    on the parent passed here: a fix. A docs-only commit whose path filter skipped them proves nothing."""
+    if not parent:
+        return True
+    failed, _ = _ci_results(product, parent)
+    if not failed or ci_green(product, parent):  # ci_green excuses a Dependabot update job
+        return True
+    return failed <= _ci_results(product, sha)[1]
 
 
 def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = None) -> tuple[list[dict], str | None, list[str]]:
@@ -1732,10 +1745,13 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             relay.enqueue_message(thread, notice, kind="release")
         except Exception as e:  # the notice is extra: never stop the plans below over it
             print(f"waiting notice for {name} failed: {e}", file=sys.stderr)
-            with store.lock():  # give back today's claim so the next plan run sends it
-                cur_state = release()
-                cur_state["stale_asked"].pop(f"{name}:waiting", None)
-                save_release(cur_state)
+            try:
+                with store.lock():  # give back today's claim so the next plan run sends it
+                    cur_state = release()
+                    cur_state["stale_asked"].pop(f"{name}:waiting", None)
+                    save_release(cur_state)
+            except Exception as e2:
+                print(f"waiting notice for {name}: could not give back the claim: {e2}", file=sys.stderr)
 
     for item in to_ask:
         if item["ask_key"] in marked_ask_keys:
