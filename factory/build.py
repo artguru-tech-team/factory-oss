@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import ask, assign, autopilot, board, budget, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
+from . import ask, assign, autopilot, board, budget, cases, config, delegate, ds_kit, effort, feature, fit, fixlane, flow, intake, jobs, levels, office, office_public, org, pm, relay, release, review, roadmap, skills, sources, store, supervisor, t3, tokens, uploads, uptime
 from .store import FactoryError, iso, now_iso
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "template", "factory.html")
@@ -213,16 +213,57 @@ def skills_data(now, warnings):
         return []
 
 
-def protos_data(warnings):
-    """The prototype list, or ([], error) when protos.json is corrupt: the page shows its error banner."""
+def protos_data(warnings, heads=None):
+    """The prototype list, or ([], error) when protos.json is corrupt: the page shows its error banner.
+    heads: {"owner/repo#n": head sha} of open PRs; a spec review of an older commit is not shown as the PR's result."""
     try:
         protos = store.protos()
     except FactoryError as e:
         warnings.append(f"protos.json: {e}")
         return [], str(e)
+    try:
+        reviews = review.list_reviews()
+    except FactoryError as e:
+        warnings.append(f"reviews.jsonl: {e}")
+        reviews = []
+    latest_spec = {}
+    for r in reversed(reviews):
+        if not isinstance(r, dict) or r.get("lens") != "spec":
+            continue
+        rev = r.get("review")
+        if not isinstance(rev, dict) or not isinstance(rev.get("cases"), list):
+            continue
+        repo, pr = r.get("repo"), r.get("pr")
+        if not isinstance(repo, str) or type(pr) is not int:
+            continue
+        key = f"{repo}#{pr}".lower()
+        if key not in latest_spec:
+            latest_spec[key] = {
+                "for": r.get("cases_for") or [],
+                "at": r.get("at"),
+                "sha": str(r.get("sha") or "")[:7],
+                "full_sha": str(r.get("sha") or ""),
+                "verdict": rev.get("verdict"),
+                "cases": {
+                    rc["id"]: {"result": rc.get("result"), "evidence": rc.get("evidence")}
+                    for rc in rev["cases"]
+                    if isinstance(rc, dict) and isinstance(rc.get("id"), str)
+                },
+            }
     for p in protos:
         for v in p["versions"]:
             v["token"] = store.proto_token(f"protos/{p['id']}/v{v.get('v')}.html")
+            cpr = (v.get("cases_pr") or "").lower()
+            rev = latest_spec.get(cpr) if cpr else None
+            # Only a review that judged this very version (not an older one the PR was linked to) counts.
+            # heads=None: no head list to check against. With one, a PR missing from it (closed, or its routing row
+            # had no sha) has an unknown head, and a result that may be stale is not shown as the PR's.
+            if rev and heads is not None and rev["full_sha"] != heads.get(cpr):
+                rev = None  # new commits since that review: its case results may no longer hold
+            if rev and cases.version_key(p["id"], v.get("v")) in rev["for"]:
+                reworded = {c["id"] for c in v.get("cases") or [] if max(c.get("text_at") or "", c.get("test_at") or "") >= (rev["at"] or "~")}
+                v["cases_review"] = {**{k: x for k, x in rev.items() if k != "full_sha"},
+                                     "cases": {k: x for k, x in rev["cases"].items() if k not in reworded}}
     return protos, None
 
 
@@ -851,7 +892,9 @@ def collect(now=None):
     open_ids = {lv["id"] for lv in levers}
     answers = {k: v for k, v in store.read("answers.json", {}).items() if k in open_ids}
     pr_keys = sorted({k for p in projects for k in p["prs"]})
-    protos, proto_error = protos_data(warnings)
+    routing_block = review_routing_data(products, warnings)
+    heads = {f"{r['repo']}#{r['number']}".lower(): r["sha"] for r in routing_block["prs"] if r.get("sha")}
+    protos, proto_error = protos_data(warnings, heads=heads)
     autopilot_rows = autopilot_data(products, raw, now, warnings)
     board_rows = board_data(products, now, warnings)
     digest_block = digest_data(now, warnings)
@@ -912,7 +955,7 @@ def collect(now=None):
         "autopilot": autopilot_rows,
         "board": board_rows,
         "supervisor": supervisor_data(now, warnings),
-        "reviewRouting": review_routing_data(products, warnings),
+        "reviewRouting": routing_block,
         "uptime": uptime_data(warnings),
         "effort": effort_block,
         "levels": levels.data(warnings),

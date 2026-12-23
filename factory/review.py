@@ -7,7 +7,7 @@ import re
 import statistics
 from urllib.parse import quote
 
-from . import board, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
+from . import board, cases, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
 from .store import FactoryError
 
 REL = "reviews.jsonl"
@@ -162,7 +162,7 @@ def validate_review(data):
     """Pure validator for a reviewer JSON verdict. Returns a clean copy or raises FactoryError."""
     if not isinstance(data, dict):
         raise FactoryError("review: must be a JSON object")
-    _check_keys(data, REVIEW_KEYS)
+    _check_keys({k: v for k, v in data.items() if k not in ("cases", "prototype")}, REVIEW_KEYS)
 
     verdict = data["verdict"]
     if not isinstance(verdict, str) or verdict not in VERDICTS:
@@ -187,11 +187,16 @@ def validate_review(data):
                     f"verdict: cannot be 'clean' with findings[{i}].severity={item['severity']!r}"
                 )
 
-    return {
+    out = {
         "verdict": verdict,
         "findings": findings,
         "rules_wanted": rules_wanted,
     }
+    if "cases" in data:
+        out["cases"] = cases.validate_review_cases(data["cases"], _require_non_empty_str)
+    if "prototype" in data:  # a spec review's answer to "which prototype does this PR build?" (an id or "none")
+        out["prototype"] = _require_non_empty_str(data["prototype"], "prototype").strip()
+    return out
 
 
 def parse_repo_pr(target):
@@ -429,7 +434,14 @@ def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=No
         "evidence": evidence,
         "flags": flags,
     }
+    branch = cases.lane_branch(repo, pr) if lens == "spec" else None  # network: before the lock
     with store.lock():
+        if lens == "spec":
+            checked = cases.check_review(repo, pr, validated, branch)
+            if checked:
+                entry["cases_for"] = checked  # which prototype versions these case results judged
+            elif validated.get("prototype") == "none" and (ask := cases.none_ask(repo, pr, sha)):
+                entry["none_ask"], entry["none_for"] = ask, f"{repo}#{pr}".lower()  # the owner confirms it
         store.append_line(REL, entry)
     return entry
 

@@ -101,6 +101,24 @@ def trusted_accounts():
     return {login}
 
 
+def case_gate(repo, url, sha, cwd=None):
+    """The reason a PR linked to acceptance cases may not merge yet (`factory proto cases gate`), or None.
+    Fails closed: only a machine with no factory at all (no CLI on PATH, no FACTORY_HOME, no ~/.factory) has no cases to check."""
+    pr = url.rstrip('/').rsplit('/', 1)[-1]
+    try:
+        r = subprocess.run(['factory', 'proto', 'cases', 'gate', f'{repo}#{pr}', sha],
+                           capture_output=True, text=True, timeout=30, cwd=cwd)
+    except FileNotFoundError:  # the live CLI reads ~/.factory when FACTORY_HOME is unset
+        if os.environ.get('FACTORY_HOME') or os.path.isdir(os.path.expanduser('~/.factory')):
+            return 'could not check the acceptance cases: a factory home exists but no factory CLI is on PATH'
+        return None
+    if r.returncode == 0:
+        return None
+    if r.returncode == 3:
+        return (r.stdout or r.stderr).strip().removeprefix('blocked: ')[:400]
+    return f'could not check the acceptance cases ({(r.stderr or r.stdout).strip()[:200]})'
+
+
 def targets(cmd):
     """Yield (repo or None, pr or None) for every merge found in the command."""
     for seg in re.split(r'&&|\|\||;|\||\n', cmd):
@@ -174,6 +192,10 @@ def main():
                         'Every PR gets the review loop in skills/factory-policies/SKILL.md; post '
                         f'{CONTEXT}=success on the exact head SHA when the loop is clean. A push after '
                         'the review needs a new round.')
+        gate = case_gate(full, url, sha, cwd)
+        if gate:
+            out('deny', f'Merge blocked: {gate}. Run the spec lens of the review loop on {sha[:8]} and record it '
+                        'with `factory review record ... --lens spec`.')
         rev_base = reviewed_base(newest.get('description'))
         if rev_base and rev_base != base:
             out('deny', f'Merge blocked: {url} head {sha[:8]} was reviewed against base {rev_base!r}, '

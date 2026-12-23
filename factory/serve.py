@@ -37,7 +37,7 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -101,6 +101,8 @@ def save_answers(patch, who=team.OWNER):
                 return 404, {"error": f"no open inbox item {k!r}"}
             if why := team.answer_refusal(who, it, data.get(k)):
                 return 403, {"error": why, "refused": "role"}
+            if it.get("case") and not who.owner:  # a case answer changes the approved acceptance cases
+                return 403, {"error": "Only the owner can answer an acceptance case.", "refused": "role"}
             if not isinstance(v, dict) or not isinstance(v.get("choice"), str) or v["choice"] not in {o[0] for o in it["options"]}:
                 return 400, {"error": f"{k}: choice must be one of the item's options"}
             note = v.get("note") or ""
@@ -132,9 +134,19 @@ def save_answers(patch, who=team.OWNER):
                     relay_queue.append((it, v["choice"], note, now, target_thread, route_reason))
             else:
                 close_threadless.append(k)
+        # first, all at once: a protos.json that cannot be read, or a bad case, must not leave a half-saved answer
+        signed, save_cases = cases.apply_answers([(items[k], v["choice"]) for k, v in patch.items()])
+        signed = [k for k in signed if not items[k].get("thread")]
         store.write("answers.json", data)
         if touched:
             store.write("inbox.json", box)
+        try:  # after the answers: if it fails, the answer is on record and `settle` applies it; the relay still runs
+            save_cases()
+        except Exception as e:
+            sys.stderr.write(f"case update failed, the answer is saved and settle applies it: {e}\n")
+            signed = []  # a check sign-off lives only in the case: its question stays open to be answered again
+        for k in signed:  # a manual-check sign-off with no builder thread: the answer is all it needed
+            store.close_item(k)
         for cid in close_threadless:
             try:
                 relay.close_threadless_entries(cid, now)
@@ -455,6 +467,8 @@ def save_proto(patch):
             return 409, {"error": f"v{latest.get('v')} is already {latest.get('status')}", "version": latest}
         date = datetime.now(timezone.utc).strftime("%d %b %Y")
         if action == "validate":
+            if err := cases.apply_validate(latest, patch):
+                return 400, {"error": err}
             latest["status"] = "validated"
             latest["decisions"] = [f"Validated on {date}"]
         else:

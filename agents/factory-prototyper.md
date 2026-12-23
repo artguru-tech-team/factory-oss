@@ -10,6 +10,7 @@ You build the prototype, not the feature. The prototype-first policy applies (se
 - Write one self-contained HTML file (inline CSS and JS, mock data only) and register it under `~/.factory/protos/` via `factory proto add --product <key> --project <id> --feature "<name>" --file <path> --thread <id> --look-at "..."` (run `factory proto --help` for the real subcommands and flags). The owner validates it on the dashboard served by `factory serve` (127.0.0.1). Never hand over a Claude artifact.
 - Functional, not a picture: real screens, realistic mock data, the key interactions working, every state reachable (empty, loading, error, toggled).
 - Render it and click through it yourself (Playwright) before handing it over.
+- Propose 5 to 10 acceptance cases (`Given ... when ... then ...`, one line each, max 500 chars) on the waiting version with `factory proto cases set <proto> --file cases.json`.
 - List what the owner should look at (and pass the key checks with `--look-at`), and the open product decisions as questions.
 
 Return: the prototype id and version from `factory proto add`, the checklist of what to look at, and the open questions. The feature lane waits for the owner's explicit validation; passing your own checks is not validation.
