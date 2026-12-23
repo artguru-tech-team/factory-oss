@@ -335,12 +335,13 @@ def _sentry_issues(base, org, project, token):
     return issues
 
 
-def _sentry_event(base, org, issue_id, token):
+def _sentry_event(base, org, issue_id, token, which="latest"):
+    """The issue's latest (or oldest) event."""
     status, _, data = _json(
-        "GET", f"{base}/api/0/organizations/{urllib.parse.quote(org)}/issues/{issue_id}/events/latest/",
+        "GET", f"{base}/api/0/organizations/{urllib.parse.quote(org)}/issues/{issue_id}/events/{which}/",
         headers={"Authorization": f"Bearer {token}"}, source="sentry")
     if status != 200:
-        raise FactoryError(f"GET latest event -> HTTP {status}")
+        raise FactoryError(f"GET {which} event -> HTTP {status}")
     return data or {}
 
 
@@ -533,6 +534,52 @@ def foreign_reason(trace_json, span_id):
     if src.lower().startswith(EXTENSION_PREFIXES) or name.lower() in EXTENSION_SCRIPTS:
         return f"extension script {name or src}"
     return None
+
+
+# Scripts the browser itself injects (Chrome on iOS, in-app browsers), not ours
+INJECTED_PREFIXES = EXTENSION_PREFIXES + ("app:///executors/",)
+
+
+def sentry_page_path(event):
+    """The path of the page the event happened on (lowercase, no trailing slash), or None."""
+    url = next((((e.get("data") or {}).get("url")) for e in event.get("entries") or []
+                if e.get("type") == "request"), None)
+    if not url:  # tags come as {"key", "value"} objects or as [key, value] pairs
+        pairs = [(t.get("key"), t.get("value")) if isinstance(t, dict) else tuple(t)[:2] for t in event.get("tags") or []]
+        url = next((v for k, v in pairs if k == "url"), None)
+    if not isinstance(url, str) or not url:
+        return None
+    return urllib.parse.urlparse(url).path.rstrip("/").lower()
+
+
+def _foreign_frame(filename, page_path):
+    """True only for a frame we can positively place outside our code: `<anonymous>`, an
+    extension or browser-injected script, or the page document itself as the file (a script
+    the browser or a third party ran inline: `app:///en/products` on the page `/en/products`).
+    Anything else, a blank name or an extensionless bundle included, may be ours.
+    ponytail: an inline script we ship ourselves would also be judged foreign; skipped keys stay
+    in the run history, and `foreign_filter false` turns the filter off."""
+    name = re.split(r"[?#]", filename or "", maxsplit=1)[0].lower()
+    if name == "<anonymous>" or name.startswith(INJECTED_PREFIXES):
+        return True
+    return name.startswith("app:///") and name[6:].rstrip("/") == page_path
+
+
+def sentry_foreign_reason(event):
+    """Return a reason when every in-app frame of a Sentry event, across all its chained
+    exceptions, is foreign (see `_foreign_frame`), or None. An event with no frames, or one
+    of an unexpected shape, proves nothing."""
+    try:
+        names = [f.get("filename") or "" for e in event.get("entries") or [] if e.get("type") == "exception"
+                 for v in (e.get("data") or {}).get("values") or []
+                 for f in (v.get("stacktrace") or {}).get("frames") or [] if f.get("inApp")]
+        page = sentry_page_path(event)
+        if not names or not all(_foreign_frame(n, page) for n in names):
+            return None
+    except (AttributeError, TypeError, ValueError):
+        return None
+    names = ", ".join(sorted({n or "?" for n in names}))[:200]
+    return "no stack frame in our scripts (" + re.sub(r"[\x00-\x1f\x7f]", "?", names) + ")"
 
 
 def signoz_frames(stacktrace):
@@ -807,9 +854,10 @@ def candidate_body(c, cfg):
     if c["source"] == "sentry":
         try:
             base, org = _sentry_conf(cfg)
-            frames = sentry_frames(_sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token")))
+            c["event"] = _sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token"))
+            frames = sentry_frames(c["event"])
         except Exception:
-            frames = []
+            c["event"] = {}
         return sentry_body(c["raw"], frames)
     if c["source"] == "planetscale":
         return planetscale_body(c["raw"])
@@ -972,6 +1020,22 @@ def run(source="all", dry=False, now=None):
 
         body = candidate_body(c, cfg)  # detail fetch only for issues that will be filed
         title = _format_title(src, c["title"])
+
+        if src == "sentry" and cfg.get("foreign_filter", True):
+            reason = sentry_foreign_reason(c.get("event"))
+            if reason:  # anyone can send the latest event: the issue's first event must be foreign too
+                try:
+                    base, org = _sentry_conf(cfg)
+                    oldest = _sentry_event(base, org, c["raw"].get("id"), secrets.get_secret("sentry-token"), "oldest")
+                except Exception:
+                    oldest = {}
+                if not sentry_foreign_reason(oldest):
+                    reason = None
+            if reason:
+                seen_markers.add(m)
+                skipped.setdefault("foreign", []).append(f"{src} {repo} {key}")
+                lines[i] = f"{src} {repo} {key}: skipped (foreign source: {reason}): {title}"
+                return "foreign"
 
         if src == "signoz" and cfg.get("foreign_filter", True):
             detail = c.get("detail") or {}

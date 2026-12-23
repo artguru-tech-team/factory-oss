@@ -1099,3 +1099,30 @@ def control_meta(con, thread_ids, brief=False):
             elif text:
                 meta[tid]["brief"] = text[:4000]
     return meta
+
+
+TOOL_ITEM_TYPES = frozenset((
+    "command_execution",
+    "dynamic_tool",
+    "file_change",
+    "file_search",
+    "web_search",
+    "mcp_tool_call",
+    "tool_call",
+))
+
+
+def recent_turn_items(con, thread_id, limit=40, ti_cols=None):
+    """Newest turn items of thread_id as [(run_id, ordinal, type, status, updated_dt, payload)]."""
+    cols = ti_cols if ti_cols is not None else _cols(con, "orchestration_v2_projection_turn_items")
+    upd_col = "updated_at" if "updated_at" in cols else "null"
+    rows = con.execute(
+        f"select run_id, ordinal, type, status, {upd_col}, payload_json "
+        "from orchestration_v2_projection_turn_items "
+        "where thread_id = ? order by ordinal desc, rowid desc limit ?",
+        (thread_id, limit),
+    ).fetchall()
+    return [
+        (run_id, ordinal, typ, status, utc_ts(upd), _json_dict(payload))
+        for run_id, ordinal, typ, status, upd, payload in rows
+    ]
