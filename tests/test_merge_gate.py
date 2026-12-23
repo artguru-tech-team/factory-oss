@@ -58,8 +58,12 @@ class MergeGateTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FACTORY_HOME": "/tmp/fh"}), mock.patch("subprocess.run", side_effect=[FileNotFoundError()]):
             self.assertIn("no factory CLI", real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20))
         env = {k: v for k, v in os.environ.items() if k != "FACTORY_HOME"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("os.path.isdir", return_value=True), \
+             mock.patch("subprocess.run", side_effect=[FileNotFoundError()]):  # the live host: ~/.factory, no env var
+            self.assertIn("no factory CLI", real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20))
         for res, want in cases_:
             with self.subTest(res=res), mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch("os.path.isdir", return_value=False), \
                  mock.patch("subprocess.run", side_effect=[res]) as m:
                 self.assertEqual(real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20), want)
                 self.assertEqual(m.call_args.args[0][:4], ["factory", "proto", "cases", "gate"])

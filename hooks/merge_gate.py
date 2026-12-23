@@ -103,14 +103,14 @@ def trusted_accounts():
 
 def case_gate(repo, url, sha, cwd=None):
     """The reason a PR linked to acceptance cases may not merge yet (`factory proto cases gate`), or None.
-    Fails closed: only a machine with no factory at all (no CLI on PATH and no FACTORY_HOME) has no cases to check."""
+    Fails closed: only a machine with no factory at all (no CLI on PATH, no FACTORY_HOME, no ~/.factory) has no cases to check."""
     pr = url.rstrip('/').rsplit('/', 1)[-1]
     try:
         r = subprocess.run(['factory', 'proto', 'cases', 'gate', f'{repo}#{pr}', sha],
                            capture_output=True, text=True, timeout=30, cwd=cwd)
-    except FileNotFoundError:
-        if os.environ.get('FACTORY_HOME'):
-            return 'could not check the acceptance cases: FACTORY_HOME is set but no factory CLI is on PATH'
+    except FileNotFoundError:  # the live CLI reads ~/.factory when FACTORY_HOME is unset
+        if os.environ.get('FACTORY_HOME') or os.path.isdir(os.path.expanduser('~/.factory')):
+            return 'could not check the acceptance cases: a factory home exists but no factory CLI is on PATH'
         return None
     if r.returncode == 0:
         return None
