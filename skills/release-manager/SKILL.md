@@ -229,7 +229,8 @@ command. The Bash background timeout must be at least window + 15 minutes (30 mi
 - Samples `factory release check <product>` (default every 300 s) and logs each sample to
   `$FACTORY_HOME/release-watch-<product>.log`.
 - `FACTORY_WATCH_MERGED` (ISO time) raises an `errors` baseline to the errors of the hour before the
-  merge when that is over the 24 h mean. Without it the baseline is the 24 h mean alone.
+  merge when that is over the 24 h mean. Pass the merge time in UTC (`Z`): a time inside the judged
+  window is ignored. Without it the baseline is the 24 h mean alone.
 - Two streaks: `http` checks, and `errors` + `business` signal checks. A streak resets when its
   group passes.
 - Exit 3 (rollback): 3 consecutive `http` failures, or 2 consecutive signal failures. After the
