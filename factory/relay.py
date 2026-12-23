@@ -134,7 +134,8 @@ def prune_outbox(items, now=None):
     return [
         it for it in items
         if it.get("state") in ("queued", "sending") or _waits_for_agent(it)
-        or (it.get("sentAt") or it.get("deliveredAt") or it.get("staleAt") or it.get("undeliveredAt") or it.get("at") or "") >= cutoff
+        or (it.get("sentAt") or it.get("deliveredAt") or it.get("staleAt") or it.get("undeliveredAt")
+            or it.get("remindedAt") or it.get("at") or "") >= cutoff
     ]
 
 
@@ -239,6 +240,21 @@ def close_threadless_entries(item_id, at):
         _save_outbox(items)
 
 
+def close_item_entries(item_id, at, now=None):
+    """Mark any pending (queued, sending, or threadless-undelivered) relay entry for item_id stale (under store.lock())."""
+    items = load_outbox()
+    changed = False
+    for it in items:
+        if _extract_item_id(it) == item_id and (
+            it.get("state") in ("queued", "sending")
+            or (it.get("state") == "undelivered" and not it.get("thread"))
+        ):
+            _mark_stale(it, at)
+            changed = True
+    if changed:
+        _save_outbox(items, now=now)
+
+
 def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
     """The message an agent gets for a saved answer. by: the project PM who gave it, when it was not the owner."""
     choice_label = next((opt[1] for opt in item.get("options", []) if opt[0] == choice), choice)
@@ -290,18 +306,30 @@ def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
             f'{uploads.agent_text(files)}')
 
 
-def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, files=None):
+def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, files=None, remind=False, now=None):
     """Append a relay outbox entry for a saved answer (under store.lock())."""
     target_thread = thread if (thread is not None or route_reason is not None) else item.get("thread")
     files = files or []
     seed = f"{choice}\x00{note or ''}" + "".join("\x00" + f["id"] for f in files)
     h = hashlib.sha256(seed.encode("utf-8")).hexdigest()[:8]
-    relay_id = f"{item['id']}-{at}-{h}"
+    base_id = f"{item['id']}-{at}-{h}"
+    items = load_outbox()
+    if remind:
+        ids = {x.get("id") for x in items}
+        relay_id = f"{base_id}-remind"
+        n = 2
+        while relay_id in ids:
+            relay_id = f"{base_id}-remind-{n}"
+            n += 1
+    else:
+        relay_id = base_id
     entry = {
         "id": relay_id,
         "itemId": item["id"],
         "thread": target_thread,
-        "text": _answer_text(item, choice, note, route_reason, by, files),
+        "text": (f"Reminder: this answer was first sent on {at[:10]} and item {item['id']} is still open. If you "
+                 f"already applied it, only run `factory resolve {item['id']}`; do not do the work twice. "
+                 if remind else "") + _answer_text(item, choice, note, route_reason, by, files),
         "kind": "answer",
         "choice": choice,
         "note": note or "",
@@ -310,13 +338,15 @@ def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, fil
         "tries": 0,
         "at": at,
     }
+    if remind:  # `at` stays the answer's (it marks the current answer); remindedAt keeps a lost reminder from pruning
+        entry["remind"] = True
+        entry["remindedAt"] = store.iso(now or datetime.now(timezone.utc))
     if target_thread is None:
         entry["state"] = "undelivered"
-        entry["undeliveredAt"] = at
+        entry["undeliveredAt"] = entry.get("remindedAt") or at
         entry["lastError"] = "no live target thread (PM, autopilot, or dispatcher)"
     if by:
         entry["pm"] = by["name"]
-    items = load_outbox()
     for idx, x in enumerate(items):
         if x.get("itemId") == item["id"] and (
             x.get("state") == "queued"
@@ -326,7 +356,7 @@ def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, fil
             break
     else:
         items.append(entry)
-    _save_outbox(items)
+    _save_outbox(items, now=now)
     if target_thread is None:
         store.emit("relay.undelivered", item=relay_id, thread=None, error=entry["lastError"])
     return entry

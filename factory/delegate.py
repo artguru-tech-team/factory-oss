@@ -12,14 +12,20 @@ Only the owner sends, nudges, changes the timeout and takes back. The holder ans
 team.answer_refusal) or hands back. `sweep` is the only thing that returns an item on a timeout; the page never does.
 A worker moves its items with `factory inbox pick|done|return`.
 """
+import re
+import sys
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 
-from . import config, relay, store, t3, team
+from . import config, merges, relay, store, t3, team
 from .store import FactoryError
 
 TIMEOUTS = (24, 48, 72, 168)
 DEFAULT_TIMEOUT = 24
+TIDY_DAYS = 3
+TIDY_REMIND_MAX_AGE_DAYS = 14
+TIDY_REMIND_MAX = 5  # per run: the first run would otherwise wake every old asking thread at once
+MERGE_ASK_RE = re.compile(r"Merge (PR )?#\d+\b")
 MAX_NOTE = 4000
 VIEW_KEYS = ("delegation", "returned", "history", "notes")
 
@@ -291,6 +297,230 @@ def sweep(now=None):
         if out:
             store.write("inbox.json", box)
     return out
+
+
+# ---------- answered-item tidy ----------
+
+def _try_ts(s):
+    if not isinstance(s, str) or not s.strip():
+        return None
+    try:
+        return _ts(s)
+    except ValueError:
+        return None
+
+
+def _is_protected(item, merge_batch_ids=()):
+    """True for urgent items (kind == 'urgent'), merge batch items (from == 'merges' or id in merge_batch_ids),
+    and per-PR merge asks (title matching MERGE_ASK_RE or starting with 'Merge ')."""
+    if item.get("kind") == "urgent":
+        return True
+    if item.get("from") == merges.SENDER or item.get("id") in merge_batch_ids:
+        return True
+    title = str(item.get("title") or "")
+    return bool(MERGE_ASK_RE.search(title) or title.startswith("Merge "))
+
+
+def _is_seen_ack(item, ans):
+    """True when the saved answer is only an acknowledgement (option label 'Seen', no note or files)."""
+    if (ans.get("note") or "").strip() or ans.get("files"):
+        return False
+    choice = ans.get("choice")
+    if not isinstance(choice, str) or not choice:
+        return False
+    options = item.get("options") or []
+    label = next((o[1] for o in options if isinstance(o, (list, tuple)) and len(o) >= 2 and o[0] == choice), "")
+    return str(label).strip().casefold() == "seen"
+
+
+_REMIND_LOST = ("stale", "failed", "undelivered")  # the reminder never reached the agent
+_REMIND_ID_RE = re.compile(r"-remind(-\d+)?$")  # entries queued before the remind flag existed
+
+
+def _is_reminder(e):
+    return e.get("remind") is True or bool(_REMIND_ID_RE.search(str(e.get("id"))))
+
+
+def _reminder_states():
+    """{item id: state of its newest reminder entry in the relay outbox}. An undelivered entry `relay retry` will still
+    reroute counts as queued: sending another reminder now would reach the agent twice."""
+    return {relay._extract_item_id(e): "queued" if relay._is_pending_reroute(e) else e.get("state")
+            for e in relay.load_outbox() if _is_reminder(e)}
+
+
+def _answers_in_flight():
+    """Item ids whose answer entry has not reached the agent yet: a reminder would replace it in the outbox
+    (relay.enqueue swaps a queued or threadless entry) and tell the agent it was sent before."""
+    return {relay._extract_item_id(e) for e in relay.load_outbox()
+            if not _is_reminder(e) and (
+                e.get("state") in ("queued", "sending") or relay._is_pending_reroute(e)
+                or (e.get("state") == "undelivered" and not e.get("thread")))}
+
+
+def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None, relaying=frozenset(),
+               remind_states=None, in_flight=frozenset()):
+    to_resolve, to_remind, stale, skipped, no_thread = [], [], [], [], []
+    live_cache = dict(live_threads or {})
+    for it in box.get("items", []):
+        if not isinstance(it, dict) or not it.get("id"):
+            continue
+        iid = it["id"]
+        ans = answers.get(iid)
+        if not isinstance(ans, dict) or not ans.get("choice"):
+            continue
+        if _is_protected(it, merge_batch_ids):
+            skipped.append(iid)
+            continue
+        if _is_seen_ack(it, ans):
+            if iid not in relaying:  # its answer is still on the way to the agent: close it on a later run
+                to_resolve.append(iid)
+            continue
+        rem_raw = it.get("reminded_at")
+        rem_dt = _try_ts(rem_raw)  # an unreadable stamp counts as never reminded, not as skipped forever
+        rem_state = (remind_states or {}).get(iid)
+        if rem_dt is not None and rem_state in ("queued", "sending"):
+            if rem_dt <= cutoff:  # a queue that never drains: report it rather than wait forever
+                stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                              "answered_at": ans.get("at"), "reason": f"reminder not delivered since {rem_raw}"})
+            continue
+        if rem_dt is not None and rem_state not in _REMIND_LOST:
+            if rem_dt <= cutoff:
+                stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                              "reminded_at": rem_raw})
+            continue
+        ans_dt = _try_ts(ans.get("at"))
+        if ans_dt is None or ans_dt > cutoff:
+            continue
+        if ans_dt < max_age_cutoff:
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"),
+                          "reason": f"answered {ans.get('at')}, >{TIDY_REMIND_MAX_AGE_DAYS}d old"})
+            continue
+        tid = it.get("thread")
+        if not tid:
+            no_thread.append(iid)
+            continue
+        if iid in in_flight:  # the answer itself is still on its way: report it, a reminder would replace it
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"), "reason": "answer not delivered yet"})
+            continue
+        if tid not in live_cache:
+            live_cache[tid] = relay.is_thread_live(tid)
+        if live_cache[tid] is not True:
+            reason = "no live thread" if live_cache[tid] is False else "no live thread (T3 unreadable)"
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"), "reason": reason})
+            continue
+        to_remind.append(iid)
+    return to_resolve, to_remind[:TIDY_REMIND_MAX], stale, skipped, no_thread, live_cache
+
+
+def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
+    box = store.inbox()
+    answers = store.read("answers.json", {})
+    answers = answers if isinstance(answers, dict) else {}
+    batches = store.read(merges.MERGES_REL, {})
+    batch_ids = set(batches) if isinstance(batches, dict) else set()
+    # Waits at most TIDY_DAYS: a queue that never drains (no webhook, endless retries) must not hold the item forever.
+    relaying = {relay._extract_item_id(e) for e in relay.load_outbox()
+                if (e.get("state") in ("queued", "sending") or relay._is_pending_reroute(e))
+                and (_try_ts(e.get("at")) or cutoff) > cutoff}
+    return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads,
+                               relaying=relaying, remind_states=_reminder_states(), in_flight=_answers_in_flight())
+
+
+def tidy(dry=False, now=None):
+    """Resolve answered acknowledgement ('seen') items, remind live asking threads once when a real answer
+    stays unresolved between 3 and 14 days (again if that reminder never reached the agent), and list stale items
+    (unresolved 3+ days after a reminder, a reminder still undelivered after 3 days,
+    answered over 14 days ago, or with no live thread). Protected gates (urgent / merge items) are skipped."""
+    now_dt = _now(now)
+    now_str = store.iso(now_dt)
+    delivery_error = None
+    cutoff = now_dt - timedelta(days=TIDY_DAYS)
+    max_age_cutoff = now_dt - timedelta(days=TIDY_REMIND_MAX_AGE_DAYS)
+
+    if dry:
+        _, (to_resolve, to_remind, stale, skipped, no_thread, _) = _load_and_plan_tidy(cutoff, max_age_cutoff)
+    else:
+        _, (_, _, _, _, _, live_cache) = _load_and_plan_tidy(cutoff, max_age_cutoff)
+        with store.lock():
+            answers, (to_resolve, to_remind, stale, skipped, no_thread, _) = _load_and_plan_tidy(
+                cutoff, max_age_cutoff, live_threads=live_cache
+            )
+
+            for iid in to_resolve:
+                store.close_item(iid, at=now_str)
+                relay.close_item_entries(iid, now_str, now=now_dt)
+
+            if to_remind:
+                box = store.inbox()
+                by_id = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
+                reminded_actual = []
+                remind_states = _reminder_states()
+                for iid in to_remind:
+                    it = by_id.get(iid)
+                    ans = answers.get(iid)
+                    if not it or not isinstance(ans, dict) or (
+                            _try_ts(it.get("reminded_at")) is not None and remind_states.get(iid) not in _REMIND_LOST):
+                        continue
+                    relay.enqueue(it, ans["choice"], ans.get("note") or "", ans["at"],
+                                  by=ans.get("by"), files=ans.get("files"), remind=True, now=now_dt)
+                    it["reminded_at"] = now_str
+                    reminded_actual.append(iid)
+                to_remind = reminded_actual
+                if to_remind:
+                    store.write("inbox.json", box)
+
+        if to_remind:
+            try:
+                relay.send_queued(now=now_dt)
+            except Exception as e:  # the reminders stay queued and the relay cron retries; the run still fails
+                delivery_error = f"reminders queued, delivery failed (the relay retries): {e}"
+
+    summary = {
+        "dry_run": dry,
+        "resolved": to_resolve,
+        "reminded": to_remind,
+        "stale": [s["id"] for s in stale],
+        "stale_items": stale,
+        "skipped": skipped,
+        "no_thread": no_thread,
+    }
+    if delivery_error:
+        summary["delivery_error"] = delivery_error
+    prefix = "dry run: would " if dry else "ok: "
+    r_verb = "resolve" if dry else "resolved"
+    m_verb = "remind" if dry else "reminded"
+    lines = [
+        f"{prefix}{r_verb} {len(to_resolve)}, {m_verb} {len(to_remind)}, stale {len(stale)}, skipped {len(skipped)}"
+        + (f", no_thread {len(no_thread)}" if no_thread else "")
+    ]
+    if to_resolve:
+        lines.append(f"{'would resolve' if dry else 'resolved'}: {', '.join(to_resolve)}")
+    if to_remind:
+        lines.append(f"{'would remind' if dry else 'reminded'}: {', '.join(to_remind)}")
+    for heading, group, detail in (
+        ("stale (unresolved 3+ days after reminder):",
+         [s for s in stale if s.get("reminded_at")],
+         lambda s: f"reminded {s['reminded_at']}"),
+        ("stale (not reminded):",
+         [s for s in stale if not s.get("reminded_at")],
+         lambda s: s["reason"]),
+    ):
+        if group:
+            lines.append(heading)
+            for s in group:
+                proj = f" [{s['project']}]" if s.get("project") else ""
+                title = " ".join(str(s.get("title") or "").split())
+                lines.append(f"  {s['id']}{proj} {title} ({detail(s)})")
+    if skipped:
+        lines.append(f"skipped (protected): {', '.join(skipped)}")
+    if no_thread:
+        lines.append(f"skipped (no thread): {', '.join(no_thread)}")
+    if delivery_error:
+        lines.append(f"error: {delivery_error}")
+    return summary, "\n".join(lines)
 
 
 # ---------- workers ----------
