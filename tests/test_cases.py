@@ -460,6 +460,15 @@ class AcceptanceCasesTest(unittest.TestCase):
                 self._write_json("p2b.json", {**base, "prototype": "none"}))
         self.assertEqual(len(store.inbox()["items"]), n_items)  # one confirmation per PR, not per round
         self.assertIsNone(cases.spec_review_missing("acme/app", 57, "d" * 40))
+        # A prototype that starts waiting after the yes was never shown: the owner is asked again
+        pid2, _ = self._add_and_approve(feature_name="Refund link")
+        store.write("features/f3.json", {"id": "f3", "repo": "acme/app", "pr": 71, "proto_id": pid2, "at": 6, "cur": "run"})
+        self.ok("review", "record", "acme/app#57", "f" * 40, "--lens", "spec", "--model", "opus", "--file",
+                self._write_json("p2e.json", {**base, "prototype": "none"}))
+        self.assertIn("not confirmed", cases.spec_review_missing("acme/app", 57, "f" * 40))
+        ask2 = next(x for x in store.inbox()["items"] if x.get("case") == "none acme/app#57")
+        self.assertEqual(sorted(ask2["none_of"]), sorted([pid, pid2]))
+        store.mark_proto_built(pid2)
         # The owner says No on another PR: it must be linked
         self.ok("review", "record", "acme/app#58", SHA, "--lens", "spec", "--model", "opus", "--file",
                 self._write_json("p2c.json", {**base, "prototype": "none"}))
@@ -540,6 +549,21 @@ class AcceptanceCasesTest(unittest.TestCase):
             self.assertFalse(merges._check(batch_pr, False, "develop", "acme/app")[0])
             self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
                     "--file", self._write_json("spec2.json", spec))
+            self.assertEqual(merges._check(batch_pr, False, "develop", "acme/app"), (True, "ok"))
+            # A wrong question filed after the clean review blocks until it is settled
+            flagged = self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "r", "--proposed",
+                              "Given a link, when it is paid, then the owner is told.")
+            self.assertIn("wrong question", merges._check(batch_pr, False, "develop", "acme/app")[1])
+            self.assertIn("wrong question", queue.classify(queue_pr, product, False, {}, now)["why"])
+            self._owner_says(flagged["ask"], "b")
+            self.ok("proto", "cases", "settle", pid, "c2")
+            self.assertEqual(merges._check(batch_pr, False, "develop", "acme/app"), (True, "ok"))  # wording kept
+            # A test ref swapped after the clean review: that review did not judge it
+            import time; time.sleep(1.1)  # store.now_iso has 1-second steps
+            self.ok("proto", "cases", "test", pid, "c1", "x")
+            self.assertFalse(merges._check(batch_pr, False, "develop", "acme/app")[0])
+            self.ok("review", "record", "acme/app#42", SHA, "--lens", "spec", "--model", "opus",
+                    "--file", self._write_json("spec3.json", spec))
             self.assertEqual(merges._check(batch_pr, False, "develop", "acme/app"), (True, "ok"))
             # No head on the queue row: fails closed
             self.assertIn("spec review", queue.classify({**queue_pr, "head": ""}, product, False, {}, now)["why"])

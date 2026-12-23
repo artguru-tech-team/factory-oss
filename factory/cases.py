@@ -326,6 +326,8 @@ def set_test(pid, case_id, test_ref):
         proto = _find_proto_or_raise(protos, pid)
         target = _approved_version(proto)
         case = _find_case(target, case_id)
+        if case.get("test") != clean_ref:
+            case["test_at"] = store.now_iso()  # a spec review recorded before this did not judge this test
         case["test"] = clean_ref
         store.save_protos(protos)
     return {"id": pid, "v": target["v"], "case": case}
@@ -642,7 +644,11 @@ def none_ask(repo, pr):
     open_ids = {x.get("id") for x in store.inbox().get("items", [])}
     prev = next((r["none_ask"] for r in reversed(store.read_lines("reviews.jsonl"))
                  if isinstance(r, dict) and r.get("none_for") == key and r.get("none_ask")), None)
-    if prev and (prev in open_ids or _owner_choice(prev) == "a"):
+    inbox = store.inbox()
+    asked = next((x.get("none_of") for x in inbox.get("items", []) + inbox.get("resolved", [])
+                  if x.get("id") == prev), None) if prev else None
+    # Reused only while it named every prototype waiting now: one that started waiting later was never shown
+    if prev and set(pending) <= set(asked or ()) and (prev in open_ids or _owner_choice(prev) == "a"):
         return prev
     protos = {p.get("id"): p for p in store.protos()}
     item = store.insert_ask_item(
@@ -659,7 +665,7 @@ def none_ask(repo, pr):
         sender=SENDER,
         thread=None,
         at=store.now_iso(),
-        extra={"case": f"none {key}"},
+        extra={"case": f"none {key}", "none_of": list(pending)},
     )
     return item["id"]
 
@@ -690,8 +696,13 @@ def spec_review_missing(repo, pr, sha):
                     f"needs a spec review of {(sha or 'its head')[:7]} that links it or says \"none\" (the owner confirms)")
         return None
     keys = {version_key(p["id"], v["v"]) for p, v in linked}
+    for p, v in linked:  # a question filed after the review: no review judged the case as it will stand
+        for c in v.get("cases") or []:
+            if isinstance(c, dict) and (c.get("wrong") or c.get("wrong_done")):
+                return f"{repo}#{pr}: case {c.get('id')} of {p['id']} has an open wrong question: settle it first"
     since = max([str(v.get("cases_approved") or "") for _, v in linked]
-                + [str(c.get("text_at") or "") for _, v in linked for c in v.get("cases") or [] if isinstance(c, dict)])
+                + [str(c.get(k) or "") for _, v in linked for c in v.get("cases") or [] if isinstance(c, dict)
+                   for k in ("text_at", "test_at")])
     if ((latest.get("review") or {}).get("verdict") == "clean"  # the newest spec review: a later not-clean one wins
             and keys <= set(latest.get("cases_for") or []) and str(latest.get("at") or "") >= since):
         return None
