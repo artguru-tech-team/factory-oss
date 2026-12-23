@@ -229,6 +229,15 @@ def apply_validate(latest, patch):
     if not isinstance(raw, list):
         return "cases must be a list"
 
+    existing_by_id = {
+        c["id"]: c for c in (latest.get("cases") or [])
+        if isinstance(c, dict) and isinstance(c.get("id"), str)
+    }
+    for cid, c in existing_by_id.items():  # rebuilding or clearing the cases would drop the question and strand its inbox item
+        q = c.get("wrong") or c.get("wrong_done")
+        if isinstance(q, dict):
+            return (f"case {cid} has an open wrong question (inbox item {q.get('ask')}): answer it and let the "
+                    f"builder run `factory proto cases settle` before editing the cases")
     now = store.now_iso()
     if len(raw) == 0:
         if patch.get("no_cases") is not True:
@@ -238,15 +247,6 @@ def apply_validate(latest, patch):
         latest.setdefault("cases_pr", None)
         return None
 
-    existing_by_id = {
-        c["id"]: c for c in (latest.get("cases") or [])
-        if isinstance(c, dict) and isinstance(c.get("id"), str)
-    }
-    for cid, c in existing_by_id.items():  # rebuilding the cases would drop the question and strand its inbox item
-        q = c.get("wrong") or c.get("wrong_done")
-        if isinstance(q, dict):
-            return (f"case {cid} has an open wrong question (inbox item {q.get('ask')}): answer it and let the "
-                    f"builder run `factory proto cases settle` before editing the cases")
     seq = _max_case_seq(latest)
     seen_ids = set()
     validated = []
@@ -402,10 +402,12 @@ def apply_answers(pairs):
             chk = case.get("check_ask") or {}
             if chk.get("ask") == item["id"]:  # the owner's sign-off of a manual case; the latest answer wins
                 if choice == "a" and chk.get("text", case["text"]) != case["text"]:
-                    # The owner was shown older wording: a Yes does not sign off the new one. The question stays
-                    # open (its thread hears the answer) and the builder may ask again with the new wording.
+                    # The owner was shown older wording: a Yes does not sign off the new one. The builder may ask
+                    # again with the new wording; serve keeps a question with a thread open (the thread hears the
+                    # answer) and closes a threadless one, which nobody else would close.
                     case.pop("check_ask", None)
                     changed = True
+                    signed.append(item["id"])
                     break
                 if choice == "a":
                     case["checked"] = {"at": store.now_iso(), "note": chk.get("note") or "", "ask": item["id"]}

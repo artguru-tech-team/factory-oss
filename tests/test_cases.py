@@ -573,7 +573,7 @@ class AcceptanceCasesTest(unittest.TestCase):
         store.save_protos(protos)
         self._owner_says(ask, "a")
         self.assertNotIn("checked", store.protos()[0]["versions"][0]["cases"][4])
-        self.assertTrue(any(x["id"] == ask for x in store.inbox()["items"]))  # not closed silently
+        self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))  # threadless: nobody else closes it
         ask = self.ok("proto", "cases", "check", pid, "c5", "--note", "verified on staging")["ask"]
         self._owner_says(ask, "a")
         self.assertFalse(any(x["id"] == ask for x in store.inbox()["items"]))
@@ -656,6 +656,8 @@ class AcceptanceCasesTest(unittest.TestCase):
         # The owner's Validate would rebuild the cases and strand the question: refused until it is settled
         latest = store.protos()[0]["versions"][0]
         err = cases.apply_validate(latest, {"cases": [{"id": c["id"], "text": c["text"]} for c in latest["cases"]]})
+        self.assertIn("open wrong question", err or "")
+        err = cases.apply_validate(latest, {"cases": [], "no_cases": True})  # clearing them would strand it too
         self.assertIn("open wrong question", err or "")
         # A stored answer that is not the owner's does not change a case at settle
         ask2 = self.ok("proto", "cases", "wrong", pid, "c2", "--reason", "r2",
