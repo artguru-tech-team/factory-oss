@@ -827,10 +827,22 @@ class RecordTest(unittest.TestCase):
             code, out, err = cli_run("implement", "result", "i1", "2", "--patch", late, "--result", res, *extra)
             self.assertEqual(code, 1)
             self.assertIn("fresh builder", err)
+            self.assertIn("factory implement show i1", err)
         self.assertEqual(self.show("i1")["tickets"][1]["status"], "building")
+        code, out, _ = cli_run("implement", "show", "i1")
+        self.assertIn(f"--attempt {token}", out)  # the owner's way to the token when the fresh builder died
 
         self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then fresh t2\nthree\n"}))
         self.assertEqual(self.show("i1")["tickets"][1]["status"], "built")
+
+    def test_send_back_to_a_fresh_builder_names_its_attempt_token(self):
+        rec = {"id": "i1", "repo": "o/r"}
+        t = {"position": 2, "status": "invalid", "issue": 102, "run_id": "run-fresh", "fresh_attempt": "ab12cd34",
+             "invalid": [{"tip": "f" * 40, "reason": "empty patch"}]}
+        with mock.patch.object(implement, "_gated_send") as send, mock.patch.object(implement, "_event"), \
+             mock.patch.object(implement.feature, "_write_feature"):
+            implement._send_back(rec, t)
+        self.assertIn("--attempt ab12cd34", send.call_args.args[-1])
 
     def test_merge_fresh_builder_patch_succeeds(self):
         self.conflicted()

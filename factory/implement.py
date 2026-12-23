@@ -262,7 +262,9 @@ def show(iid):
     if rec.get("spec_check"):
         c = rec["spec_check"]
         lines.append(f"spec check: {c['verdict']} on {c['sha'][:12]}: {c['note']}")
-    lines += [f"  {t['position']}. [{t['status']}] {t['title']}" for t in rec.get("tickets") or []]
+    lines += [f"  {t['position']}. [{t['status']}] {t['title']}"
+              + (f" (fresh builder: result needs --attempt {t['fresh_attempt']})" if t.get("fresh_attempt") else "")
+              for t in rec.get("tickets") or []]
     lines += [f"  {e.get('at', '')} [{e.get('stage', '')}] {e.get('event', '')}" for e in rec.get("events") or []]
     return rec, "\n".join(lines)
 
@@ -524,7 +526,7 @@ def result(iid, pos, patch, result_md, attempt=None):
         token = t.get("fresh_attempt")
         if token and attempt != token:
             raise FactoryError(f"{iid} t{pos} belongs to a fresh builder now: its result needs `--attempt` with the "
-                               "token from that builder's brief")
+                               f"token from that builder's brief (`factory implement show {iid}` prints it)")
         # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
         # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
         work = store.path("work", f"{iid}-t{pos}", "result")
@@ -630,6 +632,8 @@ def _send_back(rec, t):
     fields = dict(id=iid, pos=pos, repo=rec["repo"], base=_branch(iid), tip=last["tip"],
                   files=", ".join(last.get("files", [])) or "unknown", reason=last.get("reason"))
     text = (SEND_BACK_MSG[kind] + SEND_BACK_TAIL).format(**fields)
+    if t.get("fresh_attempt"):
+        text += f" Add `--attempt {t['fresh_attempt']}` to that command."
     what = _what(kind, last)
     try:
         _gated_send(rec, f"t{pos}:{kind}:{len(hist)}", f"Send {iid} t{pos} back to its builder",
