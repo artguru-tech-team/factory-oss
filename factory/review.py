@@ -235,8 +235,10 @@ def _load_review_file(file_path):
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
 _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s+)*\S+\s+"
            r"|(?:uv|poetry|pipenv)\s+run\s+)*(?:\S*/)?")
-# A patch the reviewer saw: a git header or a hunk header at a line start, also inside Read's numbered output.
-_PATCH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:diff --git |@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@)", re.MULTILINE)
+# A patch the reviewer saw: a git header or a hunk header at a line start, also inside Read's numbered output,
+# colored output (--color=always) and merge diffs (diff --cc, @@@ hunks).
+_PATCH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:\x1b\[[0-9;]*m)*"
+                       r"(?:diff --(?:git|cc|combined) |@@@? (?:-\d+(?:,\d+)? )+\+\d+(?:,\d+)? @@)", re.MULTILINE)
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
                        r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
                        r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
