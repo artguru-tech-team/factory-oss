@@ -391,13 +391,13 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threa
                           "answered_at": ans.get("at"),
                           "reason": f"answered {ans.get('at')}, >{TIDY_REMIND_MAX_AGE_DAYS}d old"})
             continue
-        if iid in in_flight:  # the answer itself is still on its way: report it, a reminder would replace it
-            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
-                          "answered_at": ans.get("at"), "reason": "answer not delivered yet"})
-            continue
         tid = it.get("thread")
         if not tid:
             no_thread.append(iid)
+            continue
+        if iid in in_flight:  # the answer itself is still on its way: report it, a reminder would replace it
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"), "reason": "answer not delivered yet"})
             continue
         if tid not in live_cache:
             live_cache[tid] = relay.is_thread_live(tid)
@@ -418,7 +418,8 @@ def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
     batch_ids = set(batches) if isinstance(batches, dict) else set()
     # Waits at most TIDY_DAYS: a queue that never drains (no webhook, endless retries) must not hold the item forever.
     relaying = {relay._extract_item_id(e) for e in relay.load_outbox()
-                if e.get("state") in ("queued", "sending") and (_try_ts(e.get("at")) or cutoff) > cutoff}
+                if (e.get("state") in ("queued", "sending") or relay._is_pending_reroute(e))
+                and (_try_ts(e.get("at")) or cutoff) > cutoff}
     return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads,
                                relaying=relaying, remind_states=_reminder_states(), in_flight=_answers_in_flight())
 
@@ -430,6 +431,7 @@ def tidy(dry=False, now=None):
     answered over 14 days ago, or with no live thread). Protected gates (urgent / merge items) are skipped."""
     now_dt = _now(now)
     now_str = store.iso(now_dt)
+    delivery_error = None
     cutoff = now_dt - timedelta(days=TIDY_DAYS)
     max_age_cutoff = now_dt - timedelta(days=TIDY_REMIND_MAX_AGE_DAYS)
 
@@ -468,8 +470,8 @@ def tidy(dry=False, now=None):
         if to_remind:
             try:
                 relay.send_queued(now=now_dt)
-            except Exception as e:
-                sys.stderr.write(f"queued; delivery will retry: {e}\n")
+            except Exception as e:  # the reminders stay queued and the relay cron retries; the run still fails
+                delivery_error = f"reminders queued, delivery failed (the relay retries): {e}"
 
     summary = {
         "dry_run": dry,
@@ -480,6 +482,8 @@ def tidy(dry=False, now=None):
         "skipped": skipped,
         "no_thread": no_thread,
     }
+    if delivery_error:
+        summary["delivery_error"] = delivery_error
     prefix = "dry run: would " if dry else "ok: "
     r_verb = "resolve" if dry else "resolved"
     m_verb = "remind" if dry else "reminded"
@@ -509,6 +513,8 @@ def tidy(dry=False, now=None):
         lines.append(f"skipped (protected): {', '.join(skipped)}")
     if no_thread:
         lines.append(f"skipped (no thread): {', '.join(no_thread)}")
+    if delivery_error:
+        lines.append(f"error: {delivery_error}")
     return summary, "\n".join(lines)
 
 

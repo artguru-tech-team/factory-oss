@@ -371,6 +371,34 @@ class InboxTidyTest(Base):
         self.assertIn("answer not delivered yet", text)
         self.assertEqual([e["id"] for e in relay.load_outbox()], ["q1-a"])  # the original entry is untouched
 
+    def test_seen_item_waits_while_its_answer_awaits_a_reroute(self):
+        seen_item = item("d5", kind="applied", title="Digest", sender="support-digest",
+                         thread="t-5", options=[["seen", "Seen"]], reco="seen")
+        self._seed([seen_item], {"d5": {"choice": "seen", "note": "", "at": _iso(NOW - timedelta(hours=1))}},
+                   outbox=[{"id": "d5-a", "itemId": "d5", "thread": "t-5", "kind": "answer", "state": "undelivered",
+                            "at": _iso(NOW - timedelta(hours=1))}])
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], [])
+
+    def test_threadless_due_answer_is_listed_as_no_thread_even_with_its_undelivered_entry(self):
+        it = item("n2", kind="action", title="Threadless", sender="agent1", thread=None)
+        self._seed([it], {"n2": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}},
+                   outbox=[{"id": "n2-a", "itemId": "n2", "thread": None, "kind": "answer", "state": "undelivered",
+                            "at": _iso(NOW - timedelta(days=4))}])
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["no_thread"], ["n2"])
+        self.assertEqual(summary["stale"], [])
+
+    def test_failed_reminder_delivery_makes_the_run_fail(self):
+        it = item("e1", kind="action", title="Due", sender="agent1", thread="t-e1")
+        self._seed([it], {"e1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})
+        with mock.patch.object(relay, "send_queued", side_effect=RuntimeError("webhook down")), \
+             mock.patch.object(delegate, "_now", return_value=NOW):
+            code, out, _ = _run("inbox", "tidy")
+        self.assertEqual(code, 1)
+        self.assertIn("delivery failed", out)
+        self.assertIsNotNone(store.inbox()["items"][0].get("reminded_at"))
+
     def test_due_answer_without_thread_is_listed_not_reminded(self):
         it = item("n1", kind="action", title="Threadless ask", sender="agent1", thread=None)
         self._seed([it], {"n1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})
