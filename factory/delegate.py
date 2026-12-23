@@ -343,8 +343,17 @@ def _reminder_states():
             for e in relay.load_outbox() if "-remind" in str(e.get("id"))}
 
 
+def _answers_in_flight():
+    """Item ids whose answer entry has not reached the agent yet: a reminder would replace it in the outbox
+    (relay.enqueue swaps a queued or threadless entry) and tell the agent it was sent before."""
+    return {relay._extract_item_id(e) for e in relay.load_outbox()
+            if "-remind" not in str(e.get("id")) and (
+                e.get("state") in ("queued", "sending") or relay._is_pending_reroute(e)
+                or (e.get("state") == "undelivered" and not e.get("thread")))}
+
+
 def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None, relaying=frozenset(),
-               remind_states=None):
+               remind_states=None, in_flight=frozenset()):
     to_resolve, to_remind, stale, skipped, no_thread = [], [], [], [], []
     live_cache = dict(live_threads or {})
     for it in box.get("items", []):
@@ -382,6 +391,10 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threa
                           "answered_at": ans.get("at"),
                           "reason": f"answered {ans.get('at')}, >{TIDY_REMIND_MAX_AGE_DAYS}d old"})
             continue
+        if iid in in_flight:  # the answer itself is still on its way: report it, a reminder would replace it
+            stale.append({"id": iid, "project": it.get("project"), "title": it.get("title"),
+                          "answered_at": ans.get("at"), "reason": "answer not delivered yet"})
+            continue
         tid = it.get("thread")
         if not tid:
             no_thread.append(iid)
@@ -407,7 +420,7 @@ def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
     relaying = {relay._extract_item_id(e) for e in relay.load_outbox()
                 if e.get("state") in ("queued", "sending") and (_try_ts(e.get("at")) or cutoff) > cutoff}
     return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads,
-                               relaying=relaying, remind_states=_reminder_states())
+                               relaying=relaying, remind_states=_reminder_states(), in_flight=_answers_in_flight())
 
 
 def tidy(dry=False, now=None):

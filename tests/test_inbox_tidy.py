@@ -360,6 +360,17 @@ class InboxTidyTest(Base):
         self.assertEqual(summary["stale"], ["r3"])
         self.assertIn("reminder not delivered", text)
 
+    def test_answer_still_queued_is_reported_not_replaced_by_a_reminder(self):
+        it = item("q1", kind="action", title="Queued answer", sender="agent1", thread="t-q1")
+        self._seed([it], {"q1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}},
+                   outbox=[{"id": "q1-a", "itemId": "q1", "thread": "t-q1", "kind": "answer", "state": "queued",
+                            "at": _iso(NOW - timedelta(days=4))}])
+        summary, text = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], [])
+        self.assertEqual(summary["stale"], ["q1"])
+        self.assertIn("answer not delivered yet", text)
+        self.assertEqual([e["id"] for e in relay.load_outbox()], ["q1-a"])  # the original entry is untouched
+
     def test_due_answer_without_thread_is_listed_not_reminded(self):
         it = item("n1", kind="action", title="Threadless ask", sender="agent1", thread=None)
         self._seed([it], {"n1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}})
