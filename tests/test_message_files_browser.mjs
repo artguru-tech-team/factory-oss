@@ -188,7 +188,13 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   await open("#/all/agents/pm");
   await p.evaluate(() => askOpen({ kind: "pm", id: "factory" }));  // the talk box is the Ask panel with the factory PM context
   await p.waitForSelector('#askPm [data-vclip="pm:talk"]', { state: "attached" });
+  ok(await p.evaluate(() => !hasMsgDraft()), "PM talk: nothing unsent before a file is added");
   await attach("pm:talk", true);
+  // files and no words, panel closed: the 5-minute reload must still wait for them
+  await p.evaluate(() => askClose());
+  ok(await p.evaluate(() => hasMsgDraft()), "PM talk: a file with no words holds the reload after the panel closes");
+  await p.evaluate(() => askOpen({ kind: "pm", id: "factory" }));
+  await p.waitForSelector('#askPm [data-vclip="pm:talk"]', { state: "attached" });
   await look("pm-talk");
   await p.click("[data-pm-askf] .pm-send");
   await check("PM talk", "/api/pm/talk");
@@ -272,9 +278,11 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
   // ---------- changing a default choice ----------
   await open("#/all/settings/policies/levels");
   await p.waitForFunction(() => DATA.levels?.actions);  // the page draws the levels once they are loaded
-  await p.evaluate(() => {
-    DATA.levers.push({ id: "a90", project: "healthy", kind: "applied", applied: true, title: "Where should the button sit?", options: [["a", "In the toolbar"], ["b", "In the row menu"]], reco: "a", why: "", from: "claude", thread: "t-agent", at: new Date().toISOString() });
+  // a redraw from the levels poll can land after ours and drop the row, so put it back until it shows
+  await p.waitForFunction(() => {
+    if (!DATA.levers.some(l => l.id === "a90")) DATA.levers.push({ id: "a90", project: "healthy", kind: "applied", applied: true, title: "Where should the button sit?", options: [["a", "In the toolbar"], ["b", "In the row menu"]], reco: "a", why: "", from: "claude", thread: "t-agent", at: new Date().toISOString() });
     render();
+    return Boolean(document.querySelector('[data-lv-default="a90"]'));
   });
   await p.click('[data-lv-default="a90"] [data-lever="a90"]');
   await attach("ib:a90", false);
