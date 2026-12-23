@@ -333,7 +333,7 @@ def _is_seen_ack(item, ans):
     return str(label).strip().casefold() == "seen"
 
 
-def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None):
+def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None, relaying=frozenset()):
     to_resolve, to_remind, stale, skipped, no_thread = [], [], [], [], []
     live_cache = dict(live_threads or {})
     for it in box.get("items", []):
@@ -347,7 +347,8 @@ def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threa
             skipped.append(iid)
             continue
         if _is_seen_ack(it, ans):
-            to_resolve.append(iid)
+            if iid not in relaying:  # its answer is still on the way to the agent: close it on a later run
+                to_resolve.append(iid)
             continue
         rem_raw = it.get("reminded_at")
         rem_dt = _try_ts(rem_raw)  # an unreadable stamp counts as never reminded, not as skipped forever
@@ -385,7 +386,9 @@ def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
     answers = answers if isinstance(answers, dict) else {}
     batches = store.read(merges.MERGES_REL, {})
     batch_ids = set(batches) if isinstance(batches, dict) else set()
-    return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads)
+    relaying = {relay._extract_item_id(e) for e in relay.load_outbox() if e.get("state") in ("queued", "sending")}
+    return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads,
+                               relaying=relaying)
 
 
 def tidy(dry=False, now=None):

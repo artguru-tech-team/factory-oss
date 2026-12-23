@@ -68,6 +68,23 @@ class InboxTidyTest(Base):
         self.assertEqual(box["resolved"][0]["answer"]["choice"], "seen")
         self.assertEqual(relay.load_outbox()[0]["state"], "stale")
 
+    def test_seen_item_waits_while_its_answer_is_still_being_relayed(self):
+        seen_item = item("d1", kind="applied", title="Daily digest", sender="support-digest",
+                         thread="t-1", options=[["seen", "Seen"]], reco="seen")
+        self._seed([seen_item], {"d1": {"choice": "seen", "note": "", "at": _iso(NOW - timedelta(minutes=10))}},
+                   outbox=[{"id": "d1-q", "itemId": "d1", "thread": "t-1", "state": "queued", "at": _iso(NOW)}])
+
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], [])
+        self.assertEqual([x["id"] for x in store.inbox()["items"]], ["d1"])
+        self.assertEqual(relay.load_outbox()[0]["state"], "queued")
+
+        outbox = relay.load_outbox()
+        outbox[0]["state"] = "sent"
+        store.write("relay.json", outbox)
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], ["d1"])
+
     def test_real_answer_four_days_old_reminded_once_not_twice(self):
         asked = item("a1", kind="action", title="Pick cache TTL", sender="agent1", thread="t-ask-1")
         recent = item("a2", kind="action", title="Recent question", sender="agent1", thread="t-ask-2")
