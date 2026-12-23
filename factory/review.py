@@ -239,6 +239,9 @@ _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s
 # colored output (--color=always) and merge diffs (diff --cc, @@@ hunks).
 _PATCH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:\x1b\[[0-9;]*m)*"
                        r"(?:diff --(?:git|cc|combined) |@@@? (?:-\d+(?:,\d+)? )+\+\d+(?:,\d+)? @@)", re.MULTILINE)
+# The file names a patch header shows: `diff --git a/X b/Y`, `--- a/X`, `+++ b/Y` (also after Read's line numbers).
+_PATCH_PATH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:\x1b\[[0-9;]*m)*"
+                            r"(?:diff --git a/(\S+) b/(\S+)|(?:---|\+\+\+) [ab]/(\S+))", re.MULTILINE)
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
                        r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
                        r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
@@ -280,6 +283,7 @@ def _read_transcript_evidence(transcript_path):
         raise FactoryError(f"transcript: could not read {transcript_path!r}: {e.strerror or e}")
 
     diff_read = False
+    patch_paths = set()
     commands = 0
     tool_uses = 0
     tests_run = False
@@ -314,9 +318,12 @@ def _read_transcript_evidence(transcript_path):
                 if obj.get("type") == "user" or msg.get("role") == "user":
                     # The diff counts as read when a tool's output showed a patch, whatever command produced it:
                     # `git diff > /dev/null` or `| wc -l` show none, `git diff --stat -p` or `cat pr.diff` do.
-                    diff_read = diff_read or any(
-                        isinstance(b, dict) and b.get("type") == "tool_result" and _PATCH_RE.search(_result_text(b))
-                        for b in content)
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "tool_result":
+                            text = _result_text(b)
+                            if _PATCH_RE.search(text):
+                                diff_read = True
+                                patch_paths.update(x for m in _PATCH_PATH_RE.finditer(text) for x in m.groups() if x)
                     continue
                 if obj.get("type") not in (None, "assistant") or msg.get("role") not in (None, "assistant"):
                     continue
@@ -338,6 +345,7 @@ def _read_transcript_evidence(transcript_path):
         return None
     duration_s = round(max(0.0, (last_ts - first_ts).total_seconds()), 3) if first_ts and last_ts else None
     return {
+        "_patch_paths": patch_paths,  # record() checks them against the PR's files, then drops them
         "diff_read": diff_read,
         "commands": commands,
         "tests_run": tests_run,
@@ -357,7 +365,22 @@ def _review_flags(verdict, lens, evidence):
     return flags
 
 
-def record(target, sha, lens, model, file_path, transcript_path=None):
+def _diff_of_this_pr(evidence, repo, pr, gh):
+    """Narrow diff_read to a patch that names one of the PR's files. Best effort: when the file list cannot be
+    read, any patch counts, as the flags are a hint."""
+    paths = evidence.pop("_patch_paths", set())
+    if not evidence["diff_read"]:
+        return
+    try:
+        files = _pr_files(gh, repo, pr)
+    except Exception:
+        return
+    names = {f.get(k) for f in files if isinstance(f, dict) for k in ("filename", "previous_filename")} - {None}
+    if names:
+        evidence["diff_read"] = bool(paths & names)
+
+
+def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=None):
     """Validate inputs and review JSON, then append one record to reviews.jsonl under store.lock()."""
     repo, pr = parse_repo_pr(target)
     if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
@@ -369,6 +392,8 @@ def record(target, sha, lens, model, file_path, transcript_path=None):
     raw = _load_review_file(file_path)
     validated = validate_review(raw)
     evidence = _read_transcript_evidence(transcript_path) if transcript_path is not None else None
+    if evidence is not None:
+        _diff_of_this_pr(evidence, repo, pr, gh_json or sources.gh_json)
     flags = _review_flags(validated["verdict"], lens, evidence)
 
     entry = {

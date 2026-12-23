@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from factory import cli, review, store
 
@@ -270,6 +271,9 @@ def _assistant_event(ts, tool_uses):
 
 class ReviewEvidenceTest(unittest.TestCase):
     def setUp(self):
+        files = mock.patch.object(review, "_pr_files", side_effect=store.FactoryError("offline"))  # no GitHub in tests
+        files.start()
+        self.addCleanup(files.stop)
         self.tmp = tempfile.TemporaryDirectory()
         os.environ["FACTORY_HOME"] = self.tmp.name
         self.addCleanup(self.tmp.cleanup)
@@ -354,6 +358,21 @@ class ReviewEvidenceTest(unittest.TestCase):
         tr = self._write_transcript([_assistant_event("2026-12-01T10:00:00.000Z", [
             {"name": "Bash", "input": {"command": "gh pr diff 7"}}]), list_result], "list.jsonl")
         self.assertTrue(review._read_transcript_evidence(tr)["diff_read"])
+
+    def test_a_patch_counts_only_when_it_names_a_file_of_this_pr(self):
+        rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        tr = self._write_transcript([
+            _assistant_event("2026-12-01T10:00:00.000Z", [{"name": "Bash", "input": {"command": "cat old.patch"}}]),
+            _result_event("2026-12-01T10:00:01.000Z", PATCH_OUT),  # a patch of app.py
+        ])
+        for files, exp in [([{"filename": "app.py"}], True),
+                           ([{"filename": "src/new.py", "previous_filename": "app.py"}], True),
+                           ([{"filename": "other.py"}], False)]:
+            with self.subTest(files=files), mock.patch.object(review, "_pr_files", return_value=files):
+                entry = review.record("acme/app#42", VALID_SHA, "adversarial", "opus", rev, transcript_path=tr)
+                self.assertEqual(entry["evidence"]["diff_read"], exp)
+                self.assertNotIn("_patch_paths", entry["evidence"])
+                self.assertEqual("no_diff_read" in entry["flags"], not exp)
 
     def test_clean_without_tests_is_flagged_unless_exempt_lens(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
