@@ -488,11 +488,26 @@ def validate_review_cases(raw_cases, require_non_empty_str):
     return out
 
 
+def _refuse_unlinked_feature_pr(repo, pr):
+    """A feature-lane PR whose prototype has approved cases must be linked before its spec review counts:
+    forgetting `link` would otherwise skip the whole case gate."""
+    from . import feature  # here, not at the top: feature imports review, which imports this module
+    for rec in feature._list_features():
+        if (str(rec.get("repo") or "").lower() != repo.lower() or str(rec.get("pr") or "") != str(pr)
+                or not rec.get("proto_id")):
+            continue
+        proto = next((p for p in store.protos() if p.get("id") == rec["proto_id"]), None)
+        if proto and any(v.get("cases_approved") is not None and v.get("cases") for v in proto.get("versions") or []):
+            raise FactoryError(f"cases: {repo}#{pr} builds prototype {proto['id']} (feature {rec['id']}) but is not "
+                               f"linked: run `factory proto cases link {proto['id']} {repo}#{pr}` first")
+
+
 def check_review(repo, pr, validated_review):
     """Enforce acceptance-case rules for lens='spec' reviews when a prototype version links this PR.
     Returns the versions it checked as ["<proto>@v<n>", ...] (empty when there is nothing to check)."""
     linked = linked_versions(repo, pr)
     if not linked:
+        _refuse_unlinked_feature_pr(repo, pr)
         return []
     by_id = {}
     for proto, v in linked:

@@ -397,6 +397,18 @@ class AcceptanceCasesTest(unittest.TestCase):
         self.ok("proto", "cases", "link", pid, "acme/app#7")
         self.ok("proto", "cases", "test", pid, "c1", "tests/test_pay.py:1")
 
+    def test_spec_review_of_an_unlinked_feature_pr_is_refused(self):
+        pid, _ = self._add_and_approve()
+        store.write("features/f1.json", {"id": "f1", "repo": "acme/app", "pr": 55, "proto_id": pid, "at": 6, "cur": "run"})
+        clean_plain = self._write_json("plain.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
+        err = self.fails("review", "record", "acme/app#55", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
+        self.assertIn("not linked", err)
+        self.assertIn(f"factory proto cases link {pid} acme/app#55", err)
+        # once linked, the normal case rules apply
+        self.ok("proto", "cases", "link", pid, "acme/app#55")
+        err = self.fails("review", "record", "acme/app#55", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
+        self.assertIn("requires 'cases'", err)
+
     def test_review_record_enforces_cases_for_linked_spec_only(self):
         pid, stored = self._add_and_approve(manual_last=True)  # c1..c4 auto, c5 manual
         self.ok("proto", "cases", "link", pid, "acme/app#42")
