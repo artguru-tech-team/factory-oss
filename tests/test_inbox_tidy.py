@@ -85,6 +85,16 @@ class InboxTidyTest(Base):
         summary, _ = delegate.tidy(now=NOW)
         self.assertEqual(summary["resolved"], ["d1"])
 
+    def test_seen_item_closes_once_its_relay_has_been_stuck_past_the_tidy_window(self):
+        seen_item = item("d1", kind="applied", title="Daily digest", sender="support-digest",
+                         thread="t-1", options=[["seen", "Seen"]], reco="seen")
+        old = _iso(NOW - timedelta(days=delegate.TIDY_DAYS + 1))
+        self._seed([seen_item], {"d1": {"choice": "seen", "note": "", "at": old}},
+                   outbox=[{"id": "d1-q", "itemId": "d1", "thread": "t-1", "state": "queued", "at": old}])
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["resolved"], ["d1"])
+        self.assertEqual(relay.load_outbox()[0]["state"], "stale")
+
     def test_real_answer_four_days_old_reminded_once_not_twice(self):
         asked = item("a1", kind="action", title="Pick cache TTL", sender="agent1", thread="t-ask-1")
         recent = item("a2", kind="action", title="Recent question", sender="agent1", thread="t-ask-2")

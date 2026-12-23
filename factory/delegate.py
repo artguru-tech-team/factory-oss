@@ -386,7 +386,9 @@ def _load_and_plan_tidy(cutoff, max_age_cutoff, live_threads=None):
     answers = answers if isinstance(answers, dict) else {}
     batches = store.read(merges.MERGES_REL, {})
     batch_ids = set(batches) if isinstance(batches, dict) else set()
-    relaying = {relay._extract_item_id(e) for e in relay.load_outbox() if e.get("state") in ("queued", "sending")}
+    # Waits at most TIDY_DAYS: a queue that never drains (no webhook, endless retries) must not hold the item forever.
+    relaying = {relay._extract_item_id(e) for e in relay.load_outbox()
+                if e.get("state") in ("queued", "sending") and (_try_ts(e.get("at")) or cutoff) > cutoff}
     return answers, _plan_tidy(box, answers, batch_ids, cutoff, max_age_cutoff, live_threads=live_threads,
                                relaying=relaying)
 
