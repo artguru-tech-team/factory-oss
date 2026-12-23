@@ -1597,8 +1597,9 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     green = None
                     prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
                 # After a walk the tip is already judged: green only when the walk stopped on it. Without a walk
-                # (the factory flow, or no commit list) judge the tip itself.
-                ci = True if green else (ci_green(prod_cfg, base_sha, require_checks=True) if tip is None else False)
+                # (the factory flow, or no commit list) judge the tip itself; the factory keeps its old rule.
+                factory_flow = prod_cfg.get("flow") == "factory"
+                ci = True if green else (ci_green(prod_cfg, base_sha, require_checks=not factory_flow) if tip is None else False)
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
                 yellow_paths = prod_cfg.get("yellow_paths", [])

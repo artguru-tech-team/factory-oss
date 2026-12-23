@@ -3575,10 +3575,11 @@ class ReleasePlanTest(unittest.TestCase):
         pr = make_pr(7, "2026-11-01T10:00:00Z", color="green")
         with mock.patch("factory.release.newest_green_sha", side_effect=AssertionError("must not call newest_green_sha")), \
              mock.patch("factory.release.unreleased_prs", return_value=([pr], "main_sha", [])), \
-             mock.patch("factory.release.ci_green", return_value=True):
+             mock.patch("factory.release.ci_green", return_value=True) as mock_ci:
             verdicts = release.plan(now=self.mon)
         self.assertEqual(verdicts["myfactory"]["verdict"], "ship-all")
         self.assertEqual(verdicts["myfactory"]["baseSha"], "main_sha")
+        mock_ci.assert_called_once_with(mock.ANY, "main_sha", require_checks=False)  # the factory keeps its old rule
 
     def test_plan_relay_claims_stored_verdict(self):
         self.ok(
