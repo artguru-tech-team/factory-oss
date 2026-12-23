@@ -1741,6 +1741,9 @@ class ReleaseDecideTest(unittest.TestCase):
         state = self._cuts_state([("2026-11-02T08:00:00Z", "shipped"), ("2026-11-02T09:00:00Z", "shipped")])
         res = release.decide([make_pr(1, "2026-11-01T01:00:00Z")], state, "c2e", True, later)
         self.assertEqual(res["reasons"], ["already released today"])
+        self.assertTrue(res["routine"])  # ends by itself: no waiting notice
+        red_ci = release.decide([make_pr(1, "2026-11-01T01:00:00Z")], self.empty_state, "c2e", False, self.mon)
+        self.assertEqual((red_ci["reasons"], red_ci.get("routine")), (["CI is not green"], None))
 
     def test_second_cut_waits_while_the_first_is_open(self):
         later = datetime(2026, 11, 2, 13, 30, tzinfo=self.tz)

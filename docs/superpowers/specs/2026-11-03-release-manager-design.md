@@ -122,6 +122,11 @@ points at 10 PRs at most.
 
 A release's score is its worst PR's score. If a release carries 4 or more yellow PRs, it counts as red:
 it still ships, with the 60-minute watch.
+
+Outside the factory flow, red PRs ship in the daily batch with the others (up to the PR cap), in any cut of
+the day, with the 60-minute watch and automatic rollback. An earlier rule shipped one red PR alone and held
+the rest; with a steady flow of migration, money and auth PRs it held a backlog of 100+ PRs for weeks, so the
+owner chose mixed batches. A failed watch then rolls back the whole cut. The factory flow keeps its own rules.
 Path patterns live per product in config, so each repo lists its own money and auth paths.
 App's `risk-review` result counts as an extra input: a critical match there makes the PR red.
 

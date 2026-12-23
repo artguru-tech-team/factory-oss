@@ -653,8 +653,9 @@ def decide(
 
     candidate_score = _score(candidate_prs)
 
-    def _wait(reason: str) -> dict:
-        return {
+    def _wait(reason: str, routine: bool = False) -> dict:
+        """routine: the wait ends by itself (a weekend, today's release), so the release thread gets no notice."""
+        v = {
             "verdict": "wait",
             "ship": [],
             "held": list(no_release_held),
@@ -662,15 +663,18 @@ def decide(
             "score": candidate_score,
             "baseSha": base_sha,
         }
+        if routine:
+            v["routine"] = True
+        return v
 
     # 1. wait if no PRs left after dropping no-release
     if not candidate_prs:
-        return _wait("nothing to release")
+        return _wait("nothing to release", routine=True)
 
     # 2. wait if paused[product] or paused["*"]
     paused = state.get("paused") or {}
     if paused.get(product) or paused.get("*"):
-        return _wait("paused")
+        return _wait("paused", routine=True)
 
     # 3. wait if a hold exists for product (reason names the hold's issue)
     holds = state.get("holds") or {}
@@ -689,7 +693,7 @@ def decide(
                     continue
                 delta = now_utc - at_dt
                 if timedelta(0) <= delta < timedelta(hours=24):
-                    return _wait("rolled back under 24h ago")
+                    return _wait("rolled back under 24h ago", routine=True)
 
     # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
     # With cuts_per_day > 1: wait once that many cuts started or shipped today, or while today's last cut is open.
@@ -697,16 +701,16 @@ def decide(
     cuts_today = max(sum(1 for _, ev in today_events if ev == ev_name) for ev_name in ("started", "shipped"))
     if cuts_per_day == 1:
         if any(ev in ("shipped", "started") for _, ev in today_events):
-            return _wait("already released today")
+            return _wait("already released today", routine=True)
     else:
         if cuts_today >= cuts_per_day:
-            return _wait("already released today")
+            return _wait("already released today", routine=True)
         if cuts_today and today_events[-1][1] not in CUT_FINISHED:
-            return _wait("today's earlier release is still open")
+            return _wait("today's earlier release is still open", routine=True)
 
     # 6. wait if Saturday or Sunday (Africa/Tunis)
     if weekday_tunis in (5, 6):
-        return _wait("weekend")
+        return _wait("weekend", routine=True)
 
     # 7. wait if not ci_green
     if not ci_green:
@@ -731,7 +735,7 @@ def decide(
             else:
                 held_reasons[p["number"]] = "Friday: only green bug/fix PRs"
         if not friday_kept:
-            return _wait("Friday: no green bug/fix PR")
+            return _wait("Friday: no green bug/fix PR", routine=True)
         kept = friday_kept
 
     # Determine verdict & ship
@@ -1467,10 +1471,6 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
     return False
 
 
-ROUTINE_WAITS = ("nothing to release", "paused", "rolled back under 24h ago", "already released today",
-                 "today's earlier release is still open", "weekend", "Friday: no green bug/fix PR")
-
-
 def _waiting_message(product: str, prs: list[dict], reason: str, today) -> str | None:
     """The release thread's notice when the plan waits and a PR has waited more than 3 working days, else None."""
     days = [m.astimezone(TUNIS).date() for p in prs if "no-release" not in (p.get("labels") or [])
@@ -1663,7 +1663,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         if not dry and mode == "live" and v.get("verdict") == "wait":
             wait_reason = store.strip_links("; ".join(v.get("reasons", [])))  # check details quote outside servers
             paused = state.get("paused") or {}  # a pause or hold is already known: no daily notice for it
-            routine = (v.get("reasons") or [""])[0] in ROUTINE_WAITS  # the wait ends by itself: nothing to fix
+            routine = v.get("routine")  # the wait ends by itself: nothing to fix
             if thread and not routine and not (paused.get(name) or paused.get("*") or name in (state.get("holds") or {})):
                 notice = _waiting_message(name, prs, wait_reason, today_date)
                 if notice:
