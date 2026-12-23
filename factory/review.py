@@ -239,9 +239,31 @@ _PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s
 # colored output (--color=always) and merge diffs (diff --cc, @@@ hunks).
 _PATCH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:\x1b\[[0-9;]*m)*"
                        r"(?:diff --(?:git|cc|combined) |@@@? (?:-\d+(?:,\d+)? )+\+\d+(?:,\d+)? @@)", re.MULTILINE)
-# The file names a patch header shows: `diff --git a/X b/Y`, `--- a/X`, `+++ b/Y` (also after Read's line numbers).
-_PATCH_PATH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:\x1b\[[0-9;]*m)*"
-                            r"(?:diff --git a/(\S+) b/(\S+)|(?:---|\+\+\+) [ab]/(\S+))", re.MULTILINE)
+# The file names a patch header shows (also after Read's line numbers): `--- a/X` and `+++ b/Y` up to a tab or the
+# line end, so names with spaces survive; `rename from/to X` for a pure rename; `diff --git a/X b/Y` without spaces.
+_PATCH_PATH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:(?:---|\+\+\+) ([^\t\n]+)|rename (?:from|to) ([^\n]+)"
+                            r"|diff --git (\S+) (\S+)$)", re.MULTILINE)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_PREFIX_RE = re.compile(r"^[abciwo12]/")  # git's a/ b/, --mnemonic-prefix c/ i/ w/ o/, and 1/ 2/
+
+
+def _patch_paths(text):
+    """The repo paths a patch names. Handles C-quoted names ("a/caf\\303\\251.py") and --no-prefix output."""
+    paths = set()
+    for m in _PATCH_PATH_RE.finditer(_ANSI_RE.sub("", text)):
+        for raw in m.groups():
+            name = (raw or "").rstrip("\r")
+            if not name or name == "/dev/null":
+                continue
+            if len(name) >= 2 and name[0] == name[-1] == '"':
+                try:
+                    name = name[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape") \
+                        .encode("latin-1").decode("utf-8")
+                except (UnicodeError, ValueError):
+                    continue
+            paths.add(name)
+            paths.add(_PREFIX_RE.sub("", name))  # a --no-prefix name like `b/x.py` stays as it was too
+    return paths
 _TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
                        r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
                        r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
@@ -323,7 +345,7 @@ def _read_transcript_evidence(transcript_path):
                             text = _result_text(b)
                             if _PATCH_RE.search(text):
                                 diff_read = True
-                                patch_paths.update(x for m in _PATCH_PATH_RE.finditer(text) for x in m.groups() if x)
+                                patch_paths.update(_patch_paths(text))
                     continue
                 if obj.get("type") not in (None, "assistant") or msg.get("role") not in (None, "assistant"):
                     continue
@@ -376,7 +398,7 @@ def _diff_of_this_pr(evidence, repo, pr, gh):
     except Exception:
         return
     names = {f.get(k) for f in files if isinstance(f, dict) for k in ("filename", "previous_filename")} - {None}
-    if names:
+    if names and paths:  # a hunk-only patch (no header) names no file: it still counts
         evidence["diff_read"] = bool(paths & names)
 
 

@@ -374,6 +374,25 @@ class ReviewEvidenceTest(unittest.TestCase):
                 self.assertNotIn("_patch_paths", entry["evidence"])
                 self.assertEqual("no_diff_read" in entry["flags"], not exp)
 
+    def test_patch_names_with_spaces_quotes_or_other_prefixes_match_the_pr_files(self):
+        rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
+        outs = {
+            "space": "diff --git a/my app.py b/my app.py\n--- a/my app.py\n+++ b/my app.py\n@@ -1 +1 @@\n-a\n+b\n",
+            "quoted": 'diff --git "a/my\\303\\251 app.py" "b/my\\303\\251 app.py"\n--- "a/my\\303\\251 app.py"\n'
+                      '+++ "b/my\\303\\251 app.py"\n@@ -1 +1 @@\n-a\n+b\n',
+            "mnemonic": "diff --git i/my app.py w/my app.py\n--- i/my app.py\n+++ w/my app.py\n@@ -1 +1 @@\n-a\n+b\n",
+            "hunk-only": "@@ -1 +1 @@\n-a\n+b\n",
+        }
+        names = {"space": "my app.py", "quoted": "my\u00e9 app.py", "mnemonic": "my app.py", "hunk-only": "my app.py"}
+        for key, out in outs.items():
+            tr = self._write_transcript([
+                _assistant_event("2026-12-01T10:00:00.000Z", [{"name": "Bash", "input": {"command": "gh pr diff 42"}}]),
+                _result_event("2026-12-01T10:00:01.000Z", out),
+            ], f"{key}.jsonl")
+            with self.subTest(key), mock.patch.object(review, "_pr_files", return_value=[{"filename": names[key]}]):
+                entry = review.record("acme/app#42", VALID_SHA, "adversarial", "opus", rev, transcript_path=tr)
+                self.assertTrue(entry["evidence"]["diff_read"])
+
     def test_clean_without_tests_is_flagged_unless_exempt_lens(self):
         rev = self._write_json({"verdict": "clean", "findings": [], "rules_wanted": []}, "clean.json")
         tr_diff_read = self._write_transcript([
