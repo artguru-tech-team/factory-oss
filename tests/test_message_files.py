@@ -2,6 +2,7 @@
 import json
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 from factory import ask, autopilot, board, pm, relay, serve, sources, store, uploads
@@ -93,6 +94,26 @@ class MessageFilesTest(unittest.TestCase):
             self.assertIn(kept, seen)
         for private in (a, "demo.mp4", uploads.file_path(a), "example.com/x"):
             self.assertNotIn(private, seen)
+
+    def test_links_with_a_video_stay_in_the_words_and_need_words(self):
+        self.live()
+        a = self.upload()
+        files = [{"id": a}, {"url": "https://example.com/x"}]
+        code, entry = serve.save_message({"thread": "t-1", "text": "and this", "files": files})
+        self.assertEqual(code, 200, entry)
+        self.assertTrue(entry["raw"].startswith("and this"))
+        self.assertIn("https://example.com/x", entry["raw"])  # the link goes in the words, which is where the history prints it
+        n = len(relay.load_outbox())
+        code, body = serve.save_message({"thread": "t-1", "text": "", "files": files})
+        self.assertEqual((code, len(relay.load_outbox())), (400, n), body)  # nothing to say about a link: nothing queued
+
+    def test_a_held_do_it_keeps_its_files_for_the_whole_wait(self):
+        self.live()
+        a = self.upload()
+        serve.save_ask({"text": "merge this one", "mode": "do", "kind": "project", "id": self.pid, "files": [{"id": a}]})
+        later = datetime.now(timezone.utc) + timedelta(days=uploads.KEEP_LOOSE_DAYS - 1)
+        uploads.sweep(later)
+        self.assertTrue(os.path.isdir(uploads.file_path(a).rsplit("/", 1)[0]))  # held, so used: past the unused day
 
     def test_pm_talk_sends_files_and_shows_them(self):
         self.live()
