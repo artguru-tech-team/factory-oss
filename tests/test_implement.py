@@ -827,7 +827,7 @@ class RecordTest(unittest.TestCase):
             code, out, err = cli_run("implement", "result", "i1", "2", "--patch", late, "--result", res, *extra)
             self.assertEqual(code, 1)
             self.assertIn("fresh builder", err)
-            self.assertIn("factory implement show i1", err)
+            self.assertNotIn("implement show", err)  # the refusal must not tell the old builder how to get past it
         self.assertEqual(self.show("i1")["tickets"][1]["status"], "building")
         code, out, _ = cli_run("implement", "show", "i1")
         self.assertIn(f"--attempt {token}", out)  # the owner's way to the token when the fresh builder died

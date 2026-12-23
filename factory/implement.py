@@ -525,8 +525,9 @@ def result(iid, pos, patch, result_md, attempt=None):
             raise FactoryError(f"{iid} t{pos} is {t['status']}, result needs building, conflict or invalid")
         token = t.get("fresh_attempt")
         if token and attempt != token:
-            raise FactoryError(f"{iid} t{pos} belongs to a fresh builder now: its result needs `--attempt` with the "
-                               f"token from that builder's brief (`factory implement show {iid}` prints it)")
+            # Never say here how to get the token: the most likely caller is the old builder this fence stops.
+            raise FactoryError(f"{iid} t{pos} was handed to a fresh builder: this result is refused. If your brief "
+                               "gave you no --attempt token, stop working on this ticket.")
         # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
         # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
         work = store.path("work", f"{iid}-t{pos}", "result")
