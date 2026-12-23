@@ -409,6 +409,19 @@ class AcceptanceCasesTest(unittest.TestCase):
         err = self.fails("review", "record", "acme/app#55", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
         self.assertIn("requires 'cases'", err)
 
+    def test_feature_pr_not_yet_on_its_record_is_found_by_its_lane_branch(self):
+        pid, _ = self._add_and_approve()
+        store.write("features/f1.json", {"id": "f1", "repo": "acme/app", "pr": None, "proto_id": pid, "at": 3, "cur": "run"})
+        clean_plain = self._write_json("plain.json", {"verdict": "clean", "findings": [], "rules_wanted": []})
+        for branch, refused in [("factory/feat/f1", True), ("someone/else", False), (None, False)]:
+            info = store.FactoryError("offline") if branch is None else {"headRefName": branch}
+            with self.subTest(branch=branch), mock.patch.object(feature, "_gh_json", side_effect=[info]):
+                args = ("review", "record", "acme/app#56", SHA, "--lens", "spec", "--model", "opus", "--file", clean_plain)
+                if refused:
+                    self.assertIn(f"factory proto cases link {pid} acme/app#56", self.fails(*args))
+                else:
+                    self.ok(*args)
+
     def test_unlinked_feature_pr_is_not_refused_while_link_would_fail(self):
         import copy
         pid, _ = self._add_and_approve()

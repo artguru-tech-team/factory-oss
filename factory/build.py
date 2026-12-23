@@ -245,7 +245,7 @@ def protos_data(warnings, heads=None):
                 "full_sha": str(r.get("sha") or ""),
                 "verdict": rev.get("verdict"),
                 "cases": {
-                    rc["id"]: {"result": rc["result"], "evidence": rc["evidence"]}
+                    rc["id"]: {"result": rc.get("result"), "evidence": rc.get("evidence")}
                     for rc in rev["cases"]
                     if isinstance(rc, dict) and isinstance(rc.get("id"), str)
                 },

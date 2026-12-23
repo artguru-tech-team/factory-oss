@@ -492,10 +492,22 @@ def _refuse_unlinked_feature_pr(repo, pr):
     """A feature-lane PR whose prototype has approved cases must be linked before its spec review counts:
     forgetting `link` would otherwise skip the whole case gate."""
     from . import feature  # here, not at the top: feature imports review, which imports this module
+    branch = ...  # read once, only when a record has no PR yet: the lane opens it on factory/feat/<id>
     for rec in feature._list_features():
-        if (str(rec.get("repo") or "").lower() != repo.lower() or str(rec.get("pr") or "") != str(pr)
-                or not rec.get("proto_id")):
+        if str(rec.get("repo") or "").lower() != repo.lower() or not rec.get("proto_id"):
             continue
+        if rec.get("pr"):
+            if str(rec["pr"]) != str(pr):
+                continue
+        else:
+            if branch is ...:
+                try:
+                    info = feature._gh_json("pr", "view", str(pr), "-R", repo, "--json", "headRefName")
+                    branch = info.get("headRefName") if isinstance(info, dict) else None
+                except Exception:  # best effort: GitHub down leaves only the PR-number match
+                    branch = None
+            if branch != f"factory/feat/{rec.get('id')}":
+                continue
         proto = next((p for p in store.protos() if p.get("id") == rec["proto_id"]), None)
         if not proto:
             continue
