@@ -736,6 +736,23 @@ class RetroApplyAnsweredTest(RetroBase):
         titles = [it["title"] for it in store.inbox()["items"]]
         self.assertIn(f"Retro note not understood ({run_id})", titles)
 
+    def test_manual_apply_waits_while_the_apply_answered_cron_holds_its_lock(self):
+        import threading
+        run_id, _ = self._seed_live_run()
+        result = {}
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[701]) as m_issue:
+            with store.lock(".retro-apply.lock"):
+                t = threading.Thread(target=lambda: result.update(
+                    out=run_cli("retro", "apply", run_id, "--accept", "1", "--reject", "2,3,4,5")))
+                t.start()
+                t.join(0.5)
+                self.assertTrue(t.is_alive())  # blocked on the cron's lock
+                m_issue.assert_not_called()
+            t.join(10)
+        self.assertEqual(result["out"][0], 0, result["out"][2])
+        self.assertEqual(m_issue.call_count, 1)
+
     def test_manual_apply_resolves_open_ask_and_note_error_items(self):
         run_id, ask_id = self._seed_live_run()
         self._answer(ask_id, "a", note="only 1")

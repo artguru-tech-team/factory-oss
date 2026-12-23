@@ -3571,7 +3571,10 @@ def retro_run(a):
 
 def retro_apply(a):
     from . import retro as retro_mod
-    return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
+    # The apply-answered cron holds this lock: waiting for it means apply reads the rows the cron wrote, so the
+    # two never open the same issues. apply itself cannot take it (the cron calls apply while holding it).
+    with store.lock(".retro-apply.lock"):
+        return retro_mod.apply(a.run_id, accept=a.accept, reject=a.reject)
 
 
 def retro_apply_answered(a):
