@@ -340,6 +340,15 @@ class InboxTidyTest(Base):
         self.assertEqual(summary["reminded"], ["r2"])
         self.assertEqual(summary["stale"], [])
 
+    def test_undelivered_reminder_waiting_for_reroute_is_not_sent_twice(self):
+        it = item("r4", kind="action", title="Reroute pending", sender="agent1", thread="t-r4")
+        it["reminded_at"] = _iso(NOW - timedelta(hours=2))
+        self._seed([it], {"r4": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=5))}},
+                   outbox=[{"id": "r4-remind", "itemId": "r4", "thread": "t-r4", "kind": "answer",
+                            "state": "undelivered", "at": _iso(NOW - timedelta(hours=2))}])
+        summary, _ = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], [])
+
     def test_reminder_stuck_in_the_queue_is_reported_not_waited_on_forever(self):
         it = item("r3", kind="action", title="Queued reminder", sender="agent1", thread="t-r3")
         it["reminded_at"] = _iso(NOW - timedelta(days=4))

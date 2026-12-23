@@ -337,8 +337,10 @@ _REMIND_LOST = ("stale", "failed", "undelivered")  # the reminder never reached 
 
 
 def _reminder_states():
-    """{item id: state of its newest reminder entry in the relay outbox}."""
-    return {relay._extract_item_id(e): e.get("state") for e in relay.load_outbox() if "-remind" in str(e.get("id"))}
+    """{item id: state of its newest reminder entry in the relay outbox}. An undelivered entry `relay retry` will still
+    reroute counts as queued: sending another reminder now would reach the agent twice."""
+    return {relay._extract_item_id(e): "queued" if relay._is_pending_reroute(e) else e.get("state")
+            for e in relay.load_outbox() if "-remind" in str(e.get("id"))}
 
 
 def _plan_tidy(box, answers, merge_batch_ids, cutoff, max_age_cutoff, live_threads=None, relaying=frozenset(),
