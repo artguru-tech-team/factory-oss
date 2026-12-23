@@ -706,6 +706,7 @@ class RetroApplyAnsweredTest(RetroBase):
         # The owner changes the answer: candidate 2 already has issue #802.
         self._answer(ask_id, "c")
         with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=[]), \
              mock.patch.object(sweep, "create_issue") as m_issue:
             code2, out2, err2 = run_cli("retro", "apply-answered")
         self.assertEqual(code2, 0, err2)
@@ -894,6 +895,21 @@ class RetroApplyAnsweredTest(RetroBase):
             retro.apply(run_id, accept="1", reject="2,3,4,5")
         self.assertEqual(m_issue.call_count, 1)
         self.assertIn(f"<sub>retro-{run_id}-item-1</sub>", m_issue.call_args.args[2])
+
+    def test_orphan_issue_stays_accepted_when_the_answer_changed_to_reject(self):
+        run_id, _ = self._seed_live_run()
+        with store.lock():
+            store.append_line(retro.REL, {"type": "issue_pending", "run_id": run_id, "idx": 1, "date": "2026-11-05T09:00:00Z"})
+        listed = [{"number": 31, "body": f"<sub>retro-{run_id}-item-1</sub>"}]
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sources, "gh_json", return_value=listed) as m_list, \
+             mock.patch.object(sweep, "create_issue", return_value=40) as m_issue:
+            res, out = retro.apply(run_id, accept="2", reject="1,3,4,5")
+        m_issue.assert_called_once()  # only candidate 2; candidate 1 is the orphan #31
+        self.assertIn("since=2026-11-05T08:50:00Z", m_list.call_args.args[1])  # 10 minutes early
+        self.assertEqual(sorted(c["number"] for c in res["issues"] if c["index"] == 1), [31])
+        self.assertEqual(sorted(r["index"] for r in res["rejected"]), [3, 4, 5])
+        self.assertIn("kept 1", out)
 
     def test_a_failed_issue_list_opens_no_duplicate(self):
         run_id, _ = self._seed_live_run()

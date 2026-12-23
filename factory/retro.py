@@ -541,6 +541,11 @@ def _find_orphan_issue(repo, marker, since):
     Reads the REST issue list (search lags behind new issues) updated since the pending row; raises on a gh
     failure, so the run fails closed instead of opening a duplicate."""
     tag = f"<sub>{marker}</sub>"
+    if since:  # a few minutes early: the local clock may run ahead of GitHub's
+        try:
+            since = store.iso(datetime.fromisoformat(since.replace("Z", "+00:00")) - timedelta(minutes=10))
+        except ValueError:
+            since = None
     query = "state=all&per_page=100" + (f"&since={since}" if since else "")
     for page in range(1, 11):
         batch = sources.gh_json("api", f"repos/{repo}/issues?{query}&page={page}")
@@ -591,6 +596,15 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
     for idx, r in existing_issues.items():  # a malformed record: look on GitHub too
         if r.get("number") is None:
             pending_since.setdefault(idx, r.get("date"))
+    # The answer changed since a run died: if that run's issue is on GitHub, it stays accepted like any other.
+    for idx in sorted(set(pending_since) - set(existing_issues) - set(accept_idxs)):
+        orphan_repo = _issue_repo()
+        found = _find_orphan_issue(orphan_repo, f"retro-{run_id}-item-{idx}", pending_since[idx])
+        if found is not None:
+            with store.lock():
+                store.append_line(REL, {"type": "issue", "run_id": run_id, "idx": idx, "repo": orphan_repo,
+                                        "number": found, "date": store.iso(now)})
+            existing_issues[idx] = {"idx": idx, "repo": orphan_repo, "number": found}
     kept = sorted(idx for idx in existing_issues if idx not in accept_idxs)
     if kept:
         accept_idxs = sorted(set(accept_idxs) | set(kept))
