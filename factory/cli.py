@@ -3541,7 +3541,7 @@ def implement_advance(a):
 
 def implement_result(a):
     from . import implement
-    return implement.result(a.id, a.pos, a.patch, a.result, attempt=a.attempt)
+    return implement.result(a.id, a.pos, a.patch, a.result, attempt=a.attempt, model=a.model)
 
 
 def implement_merge(a):
@@ -3568,7 +3568,8 @@ def implement_list(a):
 
 def review_record(a):
     from . import review as review_mod
-    entry = review_mod.record(a.target, a.sha, a.lens, a.model, a.file, transcript_path=a.transcript)
+    entry = review_mod.record(a.target, a.sha, a.lens, a.model, a.file, transcript_path=a.transcript,
+                              skill=a.skill, agent=a.agent_file)
     rev = entry["review"]
     flags = entry.get("flags") or []
     flag_part = f" [flags: {', '.join(flags)}]" if flags else ""
@@ -3589,6 +3590,15 @@ def review_list(a):
             f"{r['review']['verdict']}\t{len(r['review']['findings'])} findings{flag_col}"
         )
     return rows, "\n".join(lines)
+
+
+def review_versions(a):
+    from . import review as review_mod, versions
+    groups = versions.compare([r for r in review_mod.list_reviews(repo=a.repo) if a.lens in (None, r.get("lens"))])
+    lines = [f"{g['fingerprint']}\t{(g['first'] or '')[:10]}..{(g['last'] or '')[:10]}\t{g['reviews']} reviews\t"
+             f"{g['clean']} clean\t{g['flagged']} clean flagged\t{g['skill'] or '-'} {g['agent'] or '-'} {g['model']}"
+             for g in groups]
+    return groups, "\n".join(lines) or "no reviews"
 
 
 def review_plan(a):
@@ -4788,6 +4798,7 @@ def parser():
     p.add_argument("--patch", required=True, help="path to the builder's patch file")
     p.add_argument("--result", required=True, help="path to the builder's RESULT.md")
     p.add_argument("--attempt", help="the token a fresh builder's brief gives it (required once one owns the ticket)")
+    p.add_argument("--model", default="unknown", help="the model the builder runs on (stored in its fingerprint)")
     p = cmd(g, "merge", implement_merge, "apply a built ticket onto the integration branch and push it", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("pos", type=int, help="ticket position")
@@ -4809,9 +4820,16 @@ def parser():
     p.add_argument("--model", required=True, help="reviewer model name")
     p.add_argument("--file", required=True, help="path to review JSON file")
     p.add_argument("--transcript", help="path to reviewer subagent JSONL transcript")
+    p.add_argument("--skill", default=review_mod.REVIEW_SKILL,
+                   help="skill name or path the review ran under (default: %(default)s)")
+    p.add_argument("--agent-file", default=review_mod.REVIEW_AGENT,
+                   help="agent name or path of the reviewer's agent file (default: %(default)s)")
     p = cmd(g, "list", review_list, "list recorded PR reviews, newest last")
     p.add_argument("--repo", help="filter by owner/repo")
     p.add_argument("--pr", type=int, help="filter by PR number")
+    p = cmd(g, "versions", review_versions, "compare reviews by instruction fingerprint (skill, agent file, model)")
+    p.add_argument("--repo", help="filter by owner/repo")
+    p.add_argument("--lens", help="filter by lens")
     p = cmd(g, "plan", review_plan, "print the risk-routed review plan for a PR")
     p.add_argument("target", help="owner/repo#number")
     p = cmd(g, "override", review_override, "override or clear a PR's review routing tier", write=True)

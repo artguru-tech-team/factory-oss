@@ -1,0 +1,89 @@
+"""Instruction versions: a short fingerprint of the skill, the agent file and the model behind a review or a
+build, so the metrics can compare the work done before and after an instruction change."""
+import hashlib
+import os
+import re
+
+from .store import FactoryError
+
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}")
+BARE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the name without its plugin prefix: never '..' or empty
+
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _by_name(name, kind):
+    """The installed copy under ~/.claude, else this repo's own (a plugin install reads it from here)."""
+    rel = ("skills", name) if kind == "skill" else ("agents", name + ".md")
+    home = os.path.join(os.path.expanduser("~/.claude"), *rel)
+    return home if os.path.exists(home) else os.path.join(REPO, *rel)
+
+
+def _digest(path):
+    """sha256 of a file, or of every file under a folder (relative path and bytes, in sorted order).
+    None when the path does not exist."""
+    h = hashlib.sha256()
+    if os.path.isfile(path):
+        files = [(os.path.basename(path), path)]
+    elif os.path.isdir(path):
+        files = sorted((os.path.relpath(os.path.join(d, f), path), os.path.join(d, f))
+                       for d, _, names in os.walk(path) for f in names)
+    else:
+        return None
+    for rel, full in files:
+        h.update(rel.encode() + b"\0")
+        try:
+            with open(full, "rb") as f:
+                h.update(f.read())
+        except OSError:  # a dangling link or an unreadable file: counted as such, never fails the record
+            h.update(b"\1unreadable")
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def _part(value, kind):
+    """'<name>@<8 hex>' for a skill (a folder) or an agent file, given by name or by path; '@missing' when the
+    file is not there, so a lost file shows as its own version instead of failing the record."""
+    if not isinstance(value, str) or not value.strip():
+        raise FactoryError(f"{kind}: must be a name or a path")
+    value = value.strip()
+    if os.sep in value:
+        path = os.path.abspath(os.path.expanduser(value))
+        if kind == "skill" and os.path.basename(path) == "SKILL.md":
+            path = os.path.dirname(path)  # the skill is its whole folder, references included
+        name = os.path.basename(path)
+        name = name[:-3] if name.endswith(".md") else name
+    elif NAME_RE.fullmatch(value) and BARE_RE.fullmatch(name := value.rsplit(":", 1)[-1].removesuffix(".md")):
+        path = _by_name(name, kind)  # 'plugin:name' and 'name.md' are that name
+    else:
+        raise FactoryError(f"{kind}: {value!r} is neither a name nor a path")
+    digest = _digest(path)
+    return f"{name}@{digest[:8] if digest else 'missing'}"
+
+
+def fingerprint(skill, agent, model):
+    """Return {skill, agent, model, fingerprint}: the parts and a 12-hex hash over all three."""
+    if not isinstance(model, str) or not model.strip():
+        raise FactoryError("model: must be a non-empty string")
+    parts = {"skill": _part(skill, "skill"), "agent": _part(agent, "agent"), "model": model.strip()}
+    joined = "\n".join(parts.values())
+    return {**parts, "fingerprint": hashlib.sha256(joined.encode()).hexdigest()[:12]}
+
+
+def compare(rows):
+    """Group review rows by fingerprint, oldest first: count, clean share and flagged share of clean verdicts.
+    Rows recorded before versions existed group under 'none'."""
+    groups = {}
+    for r in rows:
+        v = r.get("versions") or {}
+        g = groups.setdefault(v.get("fingerprint", "none"), {
+            "fingerprint": v.get("fingerprint", "none"), "skill": v.get("skill"), "agent": v.get("agent"),
+            "model": v.get("model", r.get("model")), "first": r.get("at"), "last": r.get("at"),
+            "reviews": 0, "clean": 0, "flagged": 0})
+        g["last"] = r.get("at")
+        g["reviews"] += 1
+        if (r.get("review") or {}).get("verdict") == "clean":
+            g["clean"] += 1
+            g["flagged"] += bool(r.get("flags"))
+    return sorted(groups.values(), key=lambda g: g["first"] or "")

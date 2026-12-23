@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 
-from . import config, feature, levels, runner, store
+from . import config, feature, levels, runner, store, versions
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
 from .store import FactoryError
 
@@ -405,7 +405,8 @@ BUILD_TICKET_BRIEF = (
     "Base: the integration branch `{base}` of {repo} (`git fetch origin {base}`). Work on branch `{branch}` "
     "made from it. Never push, open a PR or merge.\n"
     "Return the work with `git format-patch origin/{base} --stdout > <patch file>`, a RESULT.md with the proof, and "
-    "`factory implement result {id} {pos} --patch <absolute patch path> --result <absolute RESULT.md path>`. If it "
+    "`factory implement result {id} {pos} --patch <absolute patch path> --result <absolute RESULT.md path> "
+    "--model <your model id>`. If it "
     "says the implementation is busy, wait a few seconds and rerun it unchanged."
 )
 
@@ -507,13 +508,18 @@ def advance(iid=None, every=False):
     return out, "\n".join(lines) or "no implementation to advance"
 
 
-def result(iid, pos, patch, result_md, attempt=None):
+# Builders follow the factory-builder agent, which reads its brief and RESULT.md rules from factory-policies.
+BUILD_SKILL, BUILD_AGENT = "factory-policies", "factory-builder"
+
+
+def result(iid, pos, patch, result_md, attempt=None, model="unknown"):
     """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts.
     Once a fresh builder owns the ticket, only a result with its attempt token is taken: the old builder has
     no way to be stopped, and a late patch from it must not count as the fresh one."""
     for path, what in ((patch, "patch"), (result_md, "result")):
         if not os.path.isfile(path):
             raise FactoryError(f"{what} file not found: {path}")
+    used = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model)
     with _lock(iid) as got:
         if not got:
             raise _busy(iid)
@@ -537,6 +543,7 @@ def result(iid, pos, patch, result_md, attempt=None):
             if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
                 shutil.copyfile(src, dst)
         t["status"] = "built"
+        t["versions"] = used
         t.pop("unsent", None)
         _event(rec, f"t{pos} built: {t['patch']}")
         feature._write_feature(rec, _rel)
@@ -577,7 +584,7 @@ SEND_BACK_MSG = {
 SEND_BACK_TAIL = (
     " Never push, open a PR or merge.\nReturn the work with `git format-patch origin/{base} --stdout > <patch file>`, "
     "an updated RESULT.md and `factory implement result {id} {pos} --patch <absolute patch path> --result <absolute "
-    "RESULT.md path>`."
+    "RESULT.md path> --model <your model id>`."
 )
 HISTORY = {"conflict": "conflicts", "invalid": "invalid"}  # the ticket list that keeps each send-back
 
@@ -735,7 +742,8 @@ def _hold(rec, t, kind, tip, **entry):
         f"Ticket t{pos} (#{t['issue']} on {rec['repo']}) {why} the integration branch {_branch(iid)} at "
         f"{tip[:12]}: {what}. Its builder already sent a new patch once{fresh_note}.\n"
         f"Fix the patch by hand and return it with `factory implement result {iid} {pos}"
-        + (f" --attempt {t['fresh_attempt']}" if t.get("fresh_attempt") else "") + "`, or drop the ticket.",
+        + (f" --attempt {t['fresh_attempt']}" if t.get("fresh_attempt") else "")
+        + " --model <your model id>`, or drop the ticket.",
         [["rebase", "Fix by hand"], ["drop", "Drop the ticket"]],
         "rebase", f"The builder's new patch hit the same problem: {what}", sender="implement", thread=None,
     )

@@ -507,9 +507,11 @@ class RecordTest(unittest.TestCase):
         missing = os.path.join(self.tmp.name, "none.patch")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
         self.assertEqual((code, err), (1, f"factory: error: patch file not found: {missing}\n"))
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res, "--model", "sonnet")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         t1 = self.show("i1")["tickets"][0]
+        self.assertEqual((t1["versions"]["model"], t1["versions"]["agent"].split("@")[0],
+                          t1["versions"]["skill"].split("@")[0]), ("sonnet", "factory-builder", "factory-policies"))
         work = os.path.join(self.tmp.name, "work", "i1-t1", "result")
         self.assertEqual((t1["status"], t1["patch"], t1["result"]),
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
