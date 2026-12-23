@@ -334,20 +334,25 @@ def _is_seen_ack(item, ans):
 
 
 _REMIND_LOST = ("stale", "failed", "undelivered")  # the reminder never reached the agent
+_REMIND_ID_RE = re.compile(r"-remind(-\d+)?$")  # entries queued before the remind flag existed
+
+
+def _is_reminder(e):
+    return e.get("remind") is True or bool(_REMIND_ID_RE.search(str(e.get("id"))))
 
 
 def _reminder_states():
     """{item id: state of its newest reminder entry in the relay outbox}. An undelivered entry `relay retry` will still
     reroute counts as queued: sending another reminder now would reach the agent twice."""
     return {relay._extract_item_id(e): "queued" if relay._is_pending_reroute(e) else e.get("state")
-            for e in relay.load_outbox() if "-remind" in str(e.get("id"))}
+            for e in relay.load_outbox() if _is_reminder(e)}
 
 
 def _answers_in_flight():
     """Item ids whose answer entry has not reached the agent yet: a reminder would replace it in the outbox
     (relay.enqueue swaps a queued or threadless entry) and tell the agent it was sent before."""
     return {relay._extract_item_id(e) for e in relay.load_outbox()
-            if "-remind" not in str(e.get("id")) and (
+            if not _is_reminder(e) and (
                 e.get("state") in ("queued", "sending") or relay._is_pending_reroute(e)
                 or (e.get("state") == "undelivered" and not e.get("thread")))}
 

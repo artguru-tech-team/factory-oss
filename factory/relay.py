@@ -134,7 +134,8 @@ def prune_outbox(items, now=None):
     return [
         it for it in items
         if it.get("state") in ("queued", "sending") or _waits_for_agent(it)
-        or (it.get("sentAt") or it.get("deliveredAt") or it.get("staleAt") or it.get("undeliveredAt") or it.get("at") or "") >= cutoff
+        or (it.get("sentAt") or it.get("deliveredAt") or it.get("staleAt") or it.get("undeliveredAt")
+            or it.get("remindedAt") or it.get("at") or "") >= cutoff
     ]
 
 
@@ -337,9 +338,12 @@ def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, fil
         "tries": 0,
         "at": at,
     }
+    if remind:  # `at` stays the answer's (it marks the current answer); remindedAt keeps a lost reminder from pruning
+        entry["remind"] = True
+        entry["remindedAt"] = store.iso(now or datetime.now(timezone.utc))
     if target_thread is None:
         entry["state"] = "undelivered"
-        entry["undeliveredAt"] = at
+        entry["undeliveredAt"] = entry.get("remindedAt") or at
         entry["lastError"] = "no live target thread (PM, autopilot, or dispatcher)"
     if by:
         entry["pm"] = by["name"]

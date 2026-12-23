@@ -360,6 +360,29 @@ class InboxTidyTest(Base):
         self.assertEqual(summary["stale"], ["r3"])
         self.assertIn("reminder not delivered", text)
 
+    def test_item_id_containing_remind_is_still_an_answer_in_flight(self):
+        it = item("x-reminder-1", kind="action", title="Queued answer", sender="agent1", thread="t-x")
+        ans_at = _iso(NOW - timedelta(days=4))
+        self._seed([it], {"x-reminder-1": {"choice": "a", "note": "", "at": ans_at}},
+                   outbox=[{"id": f"x-reminder-1-{ans_at}-abcd1234", "itemId": "x-reminder-1", "thread": "t-x",
+                            "kind": "answer", "state": "queued", "at": ans_at}])
+        summary, text = delegate.tidy(now=NOW)
+        self.assertEqual(summary["reminded"], [])
+        self.assertIn("answer not delivered yet", text)
+
+    def test_a_lost_reminder_on_an_old_answer_is_not_pruned_as_if_delivered(self):
+        it = item("r5", kind="action", title="Old answer", sender="agent1", thread="t-r5")
+        ans_at = _iso(NOW - timedelta(days=10))
+        self._seed([it], {"r5": {"choice": "a", "note": "", "at": ans_at}}, outbox=[])
+        with store.lock():
+            entry = relay.enqueue(it, "a", "", ans_at, remind=True, now=NOW)
+        self.assertTrue(entry["remind"])
+        self.assertEqual(entry["at"], ans_at)  # still matches the current answer
+        entry["state"] = "failed"
+        kept = relay.prune_outbox([entry], now=NOW + timedelta(days=1))
+        self.assertEqual(kept, [entry])
+        self.assertEqual(delegate._reminder_states(), {"r5": "queued"})
+
     def test_answer_still_queued_is_reported_not_replaced_by_a_reminder(self):
         it = item("q1", kind="action", title="Queued answer", sender="agent1", thread="t-q1")
         self._seed([it], {"q1": {"choice": "a", "note": "", "at": _iso(NOW - timedelta(days=4))}},
