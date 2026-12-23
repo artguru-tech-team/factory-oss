@@ -7,7 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from unittest import mock
 
-from factory import cli, config, digest, jobs, retro, review, secrets, store, sweep
+from factory import board, cli, config, digest, jobs, retro, review, secrets, store, sweep
 
 
 def run_cli(*argv):
@@ -655,6 +655,7 @@ class RetroApplyAnsweredTest(RetroBase):
             return 500 + len(created_titles)
 
         with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(board, "_search", return_value=[]), \
              mock.patch.object(sweep, "create_issue", side_effect=flaky_create_issue):
             code1, out1, _ = run_cli("retro", "apply-answered")
             code2, out2, err2 = run_cli("retro", "apply-answered")
@@ -858,6 +859,45 @@ class RetroApplyAnsweredTest(RetroBase):
         open_ids = [it["id"] for it in store.inbox()["items"]]
         self.assertEqual(open_ids, [ask1])
         self.assertEqual([it["id"] for it in store.inbox()["resolved"]], [ask2])
+
+    def test_retry_after_a_crash_finds_the_orphan_issue_instead_of_opening_another(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a")
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(sweep, "create_issue", side_effect=[11, KeyboardInterrupt()]):
+            with self.assertRaises(KeyboardInterrupt):  # the process dies right after GitHub opened issue 2
+                retro.apply(run_id, accept="1,2", reject="3,4,5")
+        rows = store.read_lines(retro.REL)
+        self.assertEqual(sum(1 for r in rows if r.get("type") == "issue_pending"), 2)
+        self.assertEqual(sum(1 for r in rows if r.get("type") == "issue"), 1)
+
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(board, "_search", return_value=[{"number": 12}]) as m_search, \
+             mock.patch.object(sweep, "create_issue") as m_issue:
+            res, _ = retro.apply(run_id, accept="1,2", reject="3,4,5")
+        m_issue.assert_not_called()
+        m_search.assert_called_once()
+        self.assertIn(f"retro-{run_id}-item-2", m_search.call_args.args[0])
+        self.assertEqual(sorted(c["number"] for c in res["issues"]), [11, 12])
+
+    def test_retry_with_no_orphan_on_github_opens_the_issue_once(self):
+        run_id, _ = self._seed_live_run()
+        with store.lock():
+            store.append_line(retro.REL, {"type": "issue_pending", "run_id": run_id, "idx": 1, "date": "2026-11-05"})
+        with mock.patch.object(sweep, "ensure_labels"), \
+             mock.patch.object(board, "_search", return_value=[]), \
+             mock.patch.object(sweep, "create_issue", return_value=21) as m_issue:
+            retro.apply(run_id, accept="1", reject="2,3,4,5")
+        self.assertEqual(m_issue.call_count, 1)
+        self.assertIn(f"<sub>retro-{run_id}-item-1</sub>", m_issue.call_args.args[2])
+
+    def test_unexpected_error_in_one_run_is_recorded_and_others_still_apply(self):
+        run_id, ask_id = self._seed_live_run()
+        self._answer(ask_id, "a")
+        with mock.patch.object(retro, "apply", side_effect=OSError("disk full")):
+            code, out, _ = run_cli("retro", "apply-answered")
+        self.assertEqual(code, 1)
+        self.assertIn("OSError: disk full", out)
 
     def test_cron_and_jobs_registration(self):
         self.assertIn("retro-apply", jobs.MOVABLE)

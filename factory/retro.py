@@ -13,7 +13,7 @@ import re
 import secrets as _secrets
 from datetime import datetime, timedelta, timezone
 
-from . import config, digest, intake, review, secrets, store, sweep
+from . import board, config, digest, intake, review, secrets, store, sweep
 from .store import FactoryError
 
 REL = "retro.jsonl"
@@ -566,6 +566,11 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
     }
     # A candidate that already has an issue (an earlier attempt failed part way) stays accepted, even when
     # the answer changed since: rejecting it would leave a live issue behind a rejection fingerprint.
+    # An "issue_pending" row is written before each create_issue: one with no "issue" row means a run died between
+    # the two, so the issue may exist on GitHub without a record. The retry looks for it before opening another.
+    pending_idxs = {r["idx"] for r in rows if isinstance(r, dict) and r.get("type") == "issue_pending"
+                    and r.get("run_id") == run_id and type(r.get("idx")) is int}
+    pending_idxs |= {idx for idx, r in existing_issues.items() if r.get("number") is None}  # a malformed record
     kept = sorted(idx for idx in existing_issues if idx not in accept_idxs)
     if kept:
         accept_idxs = sorted(set(accept_idxs) | set(kept))
@@ -580,7 +585,7 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
         for idx in accept_idxs:
             cand = candidates[idx - 1]
             prev = existing_issues.get(idx)
-            if prev is not None:
+            if prev is not None and prev.get("number") is not None:
                 created.append({
                     "index": idx,
                     "repo": prev.get("repo") or repo,
@@ -589,8 +594,15 @@ def apply(run_id: str, accept: str = "", reject: str = "", now: datetime | None 
                 })
                 continue
             title = intake._safe_title(cand["title"])
-            body = _issue_body(cand, run_id, run_rec.get("run_count"))
-            number = sweep.create_issue(repo, title, body, "retro")
+            marker = f"retro-{run_id}-item-{idx}"
+            body = _issue_body(cand, run_id, run_rec.get("run_count")) + f"\n\n<sub>{marker}</sub>"
+            found = board._search(f'repo:{repo} is:issue in:body "{marker}"') if idx in pending_idxs else []
+            if found:
+                number = found[0]["number"]
+            else:
+                with store.lock():
+                    store.append_line(REL, {"type": "issue_pending", "run_id": run_id, "idx": idx, "date": date_iso})
+                number = sweep.create_issue(repo, title, body, "retro")
             with store.lock():
                 store.append_line(REL, {
                     "type": "issue",
@@ -849,8 +861,8 @@ def _apply_answered(dry: bool, now: datetime | None) -> tuple[dict, str]:
 
         try:
             res, _ = apply(run_id, accept=accept_str, reject=reject_str, now=now)
-        except FactoryError as e:
-            err_msg = str(e)
+        except Exception as e:  # any failure stays on this run: the other answered runs still apply
+            err_msg = str(e) if isinstance(e, FactoryError) else f"{type(e).__name__}: {e}"
             errors.append({"run_id": run_id, "ask_id": ask_id, "error": err_msg})
             lines.append(f"error: {run_id} ({ask_id}): {err_msg}")
             continue
