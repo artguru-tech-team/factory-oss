@@ -27,8 +27,8 @@ BUSY = 75  # EX_TEMPFAIL: the job was already running, so this run started nothi
 # hung watchdog run must never hold back the next one.
 MOVABLE = frozenset("""
     autopilot build chatscan comms-relay digest fixlane-collect fixlane-run fixlane-triage implement merges-apply
-    inbox-sweep merges-ask notify pm-fill pm-fit pm-memo relay release release-2 release-self release-self-2 retro suggest-digest
-    supervise support support-outputs support-weekly sweep uptime-escalate""".split())
+    inbox-sweep inbox-tidy merges-ask notify pm-fill pm-fit pm-memo relay release release-2 release-self release-self-2 retro retro-apply suggest-digest
+    supervise supervise-stuck support support-outputs support-weekly sweep uptime-escalate""".split())
 
 
 def moved():
