@@ -71,7 +71,7 @@ conflict of i<n> t<pos>" or "Fix the invalid patch ..."). To fix it by hand: fet
 `factory/impl/i<n>`, rebase the ticket's branch on it, make the patch with
 `git format-patch origin/factory/impl/i<n> --stdout > <file>`, then return it with
 `factory implement result i<n> <pos> --patch <file> --result <RESULT.md>`, adding `--attempt <token>` when
-`factory implement show i<n>` shows the ticket had a fresh builder. The next `advance` merges it.
+the ticket had a fresh builder (the token is `fresh_attempt` in `factory --json implement show i<n>`). The next `advance` merges it.
 The item's "Drop the ticket" answer has no command behind it, and no command stops an implementation:
 returning a patch is the only way forward. Until then the cron keeps checking the record.
 
@@ -79,7 +79,7 @@ returning a patch is the only way forward. Until then the cron keeps checking th
 time it out, and each stuck ticket holds one of the builder slots. Read the run id with
 `factory --json implement show i<n>` and look at that run. If it is alive, message it to finish and
 run `result`. If it died, build the ticket yourself from the issue on a branch of `factory/impl/i<n>`
-and return it with `factory implement result i<n> <pos> ...` (with `--attempt <token>` if `show` lists one).
+and return it with `factory implement result i<n> <pos> ...` (with `--attempt <fresh_attempt>` if the JSON lists one).
 
 **A stalled review.** When the reviewer run ends on the PR head without a clean review and a passing
 spec check, or the spec check fails, the pipeline files one owner item per head ("Review of PR #N

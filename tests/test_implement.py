@@ -830,7 +830,8 @@ class RecordTest(unittest.TestCase):
             self.assertNotIn("implement show", err)  # the refusal must not tell the old builder how to get past it
         self.assertEqual(self.show("i1")["tickets"][1]["status"], "building")
         code, out, _ = cli_run("implement", "show", "i1")
-        self.assertIn(f"--attempt {token}", out)  # the owner's way to the token when the fresh builder died
+        self.assertIn("result needs its --attempt token", out)
+        self.assertNotIn(token, out)  # the text view an old builder would read does not hand it the token
 
         self.deliver(2, self.patch_for({"app.txt": "one\nTWO by t1, then fresh t2\nthree\n"}))
         self.assertEqual(self.show("i1")["tickets"][1]["status"], "built")

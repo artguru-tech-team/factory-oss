@@ -263,7 +263,7 @@ def show(iid):
         c = rec["spec_check"]
         lines.append(f"spec check: {c['verdict']} on {c['sha'][:12]}: {c['note']}")
     lines += [f"  {t['position']}. [{t['status']}] {t['title']}"
-              + (f" (fresh builder: result needs --attempt {t['fresh_attempt']})" if t.get("fresh_attempt") else "")
+              + (" (fresh builder: result needs its --attempt token)" if t.get("fresh_attempt") else "")
               for t in rec.get("tickets") or []]
     lines += [f"  {e.get('at', '')} [{e.get('stage', '')}] {e.get('event', '')}" for e in rec.get("events") or []]
     return rec, "\n".join(lines)
