@@ -2736,7 +2736,8 @@ def sweep_count(a):
     from . import sweep as sweep_mod
     since = os.environ.get(sweep_mod.WATCH_SINCE_ENV)
     n = sweep_mod.count(a.source, a.target, baseline=a.baseline, minutes=a.minutes,
-                        since=datetime.fromisoformat(since) if since else None)
+                        since=datetime.fromisoformat(since) if since else None,
+                        before=release._try_parse_utc(os.environ.get(sweep_mod.WATCH_MERGED_ENV) or ""))
     return n, str(n)
 
 
@@ -4299,7 +4300,7 @@ def parser():
     p.add_argument("source", choices=["sentry", "signoz"])
     p.add_argument("target", help="Sentry project slug, or SigNoz service name")
     p.add_argument("--minutes", type=int, default=60, help="window length (default 60); inside `release watch` the window starts no earlier than the watch")
-    p.add_argument("--baseline", action="store_true", help="mean errors per window over the 24 h before the window")
+    p.add_argument("--baseline", action="store_true", help="mean errors per window over the 24 h before the window, at least the hour before FACTORY_WATCH_MERGED")
 
     g = group("release", "daily release manager")
     gp = g.add_parser("product", parents=[common], help="product release configuration").add_subparsers(
@@ -4324,7 +4325,7 @@ def parser():
                    help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
     p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
-    p.add_argument("--cuts-per-day", type=int, help="release cuts a day; later cuts ship no red PR (default 1)")
+    p.add_argument("--cuts-per-day", type=int, help="release cuts a day (default 1)")
 
     p = cmd(gp, "set", release_product_set, "update a product release configuration", write=True)
     p.add_argument("name", help="product name")
@@ -4344,7 +4345,7 @@ def parser():
                    help="off: big PRs get no email of their own, they go in the Friday digest (default on)")
     p.add_argument("--ci-workflow", help="specific GitHub Actions workflow name to check for CI (e.g. CI)")
     p.add_argument("--pr-cap", type=int, help="most PRs in one release cut (default 10)")
-    p.add_argument("--cuts-per-day", type=int, help="release cuts a day; later cuts ship no red PR (default 1)")
+    p.add_argument("--cuts-per-day", type=int, help="release cuts a day (default 1)")
 
     p = cmd(g, "record", release_record, "record a release lifecycle event", write=True)
     p.add_argument("product", help="product name")

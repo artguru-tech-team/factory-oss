@@ -120,20 +120,25 @@ relay. The dashboard shows the verdicts and the pause state.
 A release carries at most 10 PRs, the oldest first. The rest wait for the next day, so a failed watch
 points at 10 PRs at most.
 
-A release's score is its worst PR's score. If a release carries 4 or more yellow PRs, it counts as red.
+A release's score is its worst PR's score. If a release carries 4 or more yellow PRs, it counts as red:
+it still ships, with the 60-minute watch.
+
+Outside the factory flow, red PRs ship in the daily batch with the others (up to the PR cap), in any cut of
+the day, with the 60-minute watch and automatic rollback. An earlier rule shipped one red PR alone and held
+the rest; with a steady flow of migration, money and auth PRs it held a backlog of 100+ PRs for weeks, so the
+owner chose mixed batches. A failed watch then rolls back the whole cut. The factory flow keeps its own rules.
 Path patterns live per product in config, so each repo lists its own money and auth paths.
 App's `risk-review` result counts as an extra input: a critical match there makes the PR red.
 
 ### 3. Verdict and pacing
 
-- **wait:** no unreleased PRs, CI red on `develop`, the product is paused, a release already went out
+- **wait:** no unreleased PRs, no CI-green commit among the newest 30 of `develop`, the product is paused, a release already went out
   today, it is Saturday or Sunday, or a rollback happened in the last 24 hours.
-- **ship-all:** every PR is green or yellow, and the release counts as yellow at worst.
-- **solo-red:** one red PR, shipped alone. Allowed Monday to Thursday only, and it starts at the morning
-  run, not later in the day. With 2 or more red PRs, it ships the oldest one alone and holds the rest.
-- **cherry-pick:** red PRs are present and cannot ship today (Friday, or another red already chosen).
-  It cuts a release branch from `main` and cherry-picks the green and yellow PRs. A PR whose
-  cherry-pick conflicts is dropped from the release and waits for the next one.
+- **ship-all:** every unreleased PR ships, whatever its colour.
+- **cherry-pick:** only part ships (PR cap, Friday, `no-release`, a commit without a PR). It cuts a
+  release branch from `main` and cherry-picks those PRs. A PR whose cherry-pick conflicts is dropped
+  from the release and waits for the next one.
+- **solo-red:** the factory's own flow only, for a lone red PR.
 - **`no-release` label:** the PR is left out of every verdict until the label is removed.
 - **Friday:** only PRs labelled `bug`/`fix` that score green. Everything else waits until Monday.
 
@@ -144,7 +149,7 @@ plan into it through the existing relay. Per the workhorse policy, this agent is
 prod, merges and migrations. It follows a new `release-manager` skill, generalised from
 `release-skill` with one section per product:
 
-1. Cut the release branch: the full release, the cherry-pick set, or the solo red PR.
+1. Cut the release branch: the full release or the cherry-pick set.
 2. Run the release-risk review (the `release-skill` checklist). Add a whole-release pass for PRs that
    break each other. A blocker means no `factory/review` status and no ship: report it and stop.
 3. Merge the release PR, pinned to the reviewed head SHA.
@@ -159,8 +164,9 @@ After a cherry-pick release, `develop` still holds the held PRs. The agent merge
 
 ### 5. Watch window
 
-30 minutes for green and yellow releases, 60 minutes for a solo red release. It checks every 5 minutes
-and compares against the same window the day before:
+30 minutes for green and yellow releases, 60 minutes for a red release (a red PR, or 4+ yellows). It checks every 5 minutes
+and compares against the same window the day before. With `FACTORY_WATCH_MERGED` set, the error baseline is at
+least the errors of the hour before the merge, so errors already there before the release are not blamed on it:
 
 - Health endpoints return 200 (e.g. `https://app.example.com/payments/api/health`, home pages).
 - The error count (`vercel logs --level error`, or pod logs and restarts via `kubectl`) is under 2x the baseline.
@@ -203,8 +209,9 @@ Claude's call, not the owner's. It exists because a code rollback cannot undo a 
 - One `factory update` per release and per rollback.
 - One daily line per product on the dashboard: the verdict and its reasons, including `wait` days.
 - Inbox items (`urgent`) only for a rollback, a failed migration, a review blocker, or a failed rollback.
-- An unreleased PR older than 3 working days with a `wait` verdict raises one `applied` inbox item
-  naming the reason. That covers the original "we forgot" problem when automation is not enough.
+- An unreleased PR older than 3 working days with a `wait` verdict that will not end by itself (CI not green,
+  production failing, a stall; not a weekend, a pause or today's release) sends one notice a day to the product's
+  release thread naming the reason, so its agent fixes the blocker. It never asks the owner to ship or hold.
 
 ### 9. Factory's own release
 

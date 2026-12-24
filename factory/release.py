@@ -440,7 +440,73 @@ def par(fn, items):
         return list(ex.map(fn, items))
 
 
-def unreleased_prs(product: dict, details: bool = True) -> tuple[list[dict], str | None, list[str]]:
+def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | None]:
+    """Return (newest_green_sha, tip_sha) along product's base branch first-parent line.
+
+    limit is a ceiling: the walk also stops where the first-parent line leaves the
+    100-commit list, and at the first commit whose CI cannot be read (an unread commit
+    is never reported as not green, so the caller falls back to the tip)."""
+    repo = product["repo"]
+    base = product.get("base", "develop")
+    # The dated list mixes in PR-branch commits; the walk below keeps first parents only.
+    commits = sources.gh_json("api", f"repos/{repo}/commits?sha={base}&per_page=100") or []
+    if not isinstance(commits, list) or not commits:
+        return (None, None)
+    first = commits[0]
+    tip_sha = first.get("sha") if isinstance(first, dict) else None
+    if not tip_sha:
+        return (None, None)
+    by_sha = {c["sha"]: c for c in commits if isinstance(c, dict) and c.get("sha")}
+
+    def parent_of(sha):
+        parents = by_sha[sha].get("parents") or []
+        return parents[0].get("sha") if isinstance(parents, list) and parents and isinstance(parents[0], dict) else None
+
+    cur_sha: str | None = tip_sha
+    seen: set[str] = set()
+    steps = 0
+    while cur_sha and cur_sha in by_sha and cur_sha not in seen and steps < limit:
+        seen.add(cur_sha)
+        steps += 1
+        parent = parent_of(cur_sha)
+        try:
+            # A green commit over a failed parent may only have skipped the tests (a path filter):
+            # it does not prove the parent's code, so the walk goes on below.
+            if ci_green(product, cur_sha, require_checks=True) and _proves_parent(product, cur_sha, parent):
+                return (cur_sha, tip_sha)
+        except Exception:
+            return (None, tip_sha)
+        if not parent:
+            break
+        cur_sha = parent
+    return (None, tip_sha)
+
+
+def _ci_results(product: dict, sha: str) -> tuple[set[str], set[str]]:
+    """(failed, passed) status contexts and check names of one commit. A name that both failed
+    and passed (a rerun) counts as passed. Pending, cancelled and skipped are neither."""
+    repo = product["repo"]
+    status = sources.gh_json("api", f"repos/{repo}/commits/{sha}/status") or {}
+    runs = (sources.gh_json("api", f"repos/{repo}/commits/{sha}/check-runs?per_page=100") or {}).get("check_runs") or []
+    results = [(s.get("context"), s.get("state")) for s in status.get("statuses") or []]
+    results += [(r.get("name"), r.get("conclusion")) for r in runs]
+    passed = {n for n, c in results if c == "success"}
+    failed = {n for n, c in results if c in ("failure", "error", "timed_out")} - passed
+    return failed, passed
+
+
+def _proves_parent(product: dict, sha: str, parent: str | None) -> bool:
+    """A green commit over a red parent proves the parent's code only when every check that failed
+    on the parent passed here: a fix. A docs-only commit whose path filter skipped them proves nothing."""
+    if not parent:
+        return True
+    failed, _ = _ci_results(product, parent)
+    if not failed or ci_green(product, parent):  # ci_green excuses a Dependabot update job
+        return True
+    return failed <= _ci_results(product, sha)[1]
+
+
+def unreleased_prs(product: dict, details: bool = True, base_sha: str | None = None) -> tuple[list[dict], str | None, list[str]]:
     """details=False builds each PR from the commit lookup alone: number, title and mergedAt, no labels, files or patch."""
     repo = product["repo"]
     base = product.get("base", "develop")
@@ -451,8 +517,9 @@ def unreleased_prs(product: dict, details: bool = True) -> tuple[list[dict], str
     else:
         head = product.get("head", "main")
 
-    base_commit = sources.gh_json("api", f"repos/{repo}/commits/{base}") or {}
-    base_sha = base_commit.get("sha")
+    if base_sha is None:
+        base_commit = sources.gh_json("api", f"repos/{repo}/commits/{base}") or {}
+        base_sha = base_commit.get("sha")
     compare = sources.gh_json("api", f"repos/{repo}/compare/{head}...{base_sha}")
     commits = compare.get("commits") or []
     total_commits = compare.get("total_commits", 0)
@@ -565,7 +632,7 @@ def decide(
             unmapped_reason = f"{unmapped_count} commit(s) on develop without a PR: not shipped"
 
     # Oldest first, except PRs the owner moved to the front (`factory release queue-action <repo>#<n> front`):
-    # they come first, so they make the PR cap and are the red that ships solo.
+    # they come first, so they make the PR cap (and, on the factory, are the red that ships solo).
     repo = ((state.get("products", {}) or {}).get(product, {}).get("repo") or "").lower()
     fronted = {k.lower() for k, v in (state.get("queue_actions") or {}).items() if isinstance(v, dict) and "front" in v}
     prs_sorted = sorted(prs, key=lambda p: (f"{repo}#{p['number']}" not in fronted, p.get("mergedAt", "")))
@@ -586,8 +653,9 @@ def decide(
 
     candidate_score = _score(candidate_prs)
 
-    def _wait(reason: str) -> dict:
-        return {
+    def _wait(reason: str, routine: bool = False) -> dict:
+        """routine: the wait ends by itself (a weekend, today's release), so the release thread gets no notice."""
+        v = {
             "verdict": "wait",
             "ship": [],
             "held": list(no_release_held),
@@ -595,15 +663,18 @@ def decide(
             "score": candidate_score,
             "baseSha": base_sha,
         }
+        if routine:
+            v["routine"] = True
+        return v
 
     # 1. wait if no PRs left after dropping no-release
     if not candidate_prs:
-        return _wait("nothing to release")
+        return _wait("nothing to release", routine=True)
 
     # 2. wait if paused[product] or paused["*"]
     paused = state.get("paused") or {}
     if paused.get(product) or paused.get("*"):
-        return _wait("paused")
+        return _wait("paused", routine=True)
 
     # 3. wait if a hold exists for product (reason names the hold's issue)
     holds = state.get("holds") or {}
@@ -622,7 +693,7 @@ def decide(
                     continue
                 delta = now_utc - at_dt
                 if timedelta(0) <= delta < timedelta(hours=24):
-                    return _wait("rolled back under 24h ago")
+                    return _wait("rolled back under 24h ago", routine=True)
 
     # 5. one cut a day by default: wait if a journal "shipped" or "started" has today's Africa/Tunis date.
     # With cuts_per_day > 1: wait once that many cuts started or shipped today, or while today's last cut is open.
@@ -630,36 +701,27 @@ def decide(
     cuts_today = max(sum(1 for _, ev in today_events if ev == ev_name) for ev_name in ("started", "shipped"))
     if cuts_per_day == 1:
         if any(ev in ("shipped", "started") for _, ev in today_events):
-            return _wait("already released today")
+            return _wait("already released today", routine=True)
     else:
         if cuts_today >= cuts_per_day:
-            return _wait("already released today")
+            return _wait("already released today", routine=True)
         if cuts_today and today_events[-1][1] not in CUT_FINISHED:
-            return _wait("today's earlier release is still open")
+            return _wait("today's earlier release is still open", routine=True)
 
     # 6. wait if Saturday or Sunday (Africa/Tunis)
     if weekday_tunis in (5, 6):
-        return _wait("weekend")
+        return _wait("weekend", routine=True)
 
     # 7. wait if not ci_green
     if not ci_green:
         return _wait("CI is not green")
 
-    # 8. take the oldest `cap` PRs (default 10, the rest held: "over the N-PR cap").
-    # A later cut of the day ships no red PR: reds go solo, in the day's first cut.
+    # 8. take the oldest `cap` PRs (default 10, the rest held: "over the N-PR cap"), whatever their colour
     held_reasons: dict[int, str] = {}
     for p in no_release_prs:
         held_reasons[p["number"]] = "no-release label"
-    shippable = candidate_prs
-    if cuts_today and flow != "factory":
-        shippable = [p for p in candidate_prs if p.get("color") != "red"]
-        for p in candidate_prs:
-            if p.get("color") == "red":
-                held_reasons[p["number"]] = "a red PR ships only in the day's first cut"
-        if not shippable:
-            return _wait("only red PRs left: they ship in tomorrow's first cut")
-    kept = shippable[:cap]
-    for p in shippable[cap:]:
+    kept = candidate_prs[:cap]
+    for p in candidate_prs[cap:]:
         held_reasons[p["number"]] = f"over the {cap}-PR cap"
 
     # 9. Friday: keep only green PRs labelled bug/fix; none -> wait
@@ -673,55 +735,27 @@ def decide(
             else:
                 held_reasons[p["number"]] = "Friday: only green bug/fix PRs"
         if not friday_kept:
-            return _wait("Friday: no green bug/fix PR")
+            return _wait("Friday: no green bug/fix PR", routine=True)
         kept = friday_kept
 
     # Determine verdict & ship
-    red_prs = [p for p in kept if p.get("color") == "red"]
-    yellow_prs = [p for p in kept if p.get("color") == "yellow"]
-    green_prs = [p for p in kept if p.get("color") == "green"]
-
-    kept_score = _score(kept)
-
-    if not red_prs and kept_score != "red":
-        ship_prs = sorted(kept, key=lambda p: p.get("mergedAt", ""))  # cherry-pick in merge order
-        count = len(ship_prs)
-        if len(ship_prs) == len(prs) and unmapped_count == 0:
-            verdict = "ship-all"
-        else:
-            verdict = "cherry-pick"
-        if not yellow_prs:
-            reasons = [f"{count} PR{'s' if count != 1 else ''}, all green"]
-        else:
-            reasons = [f"{count} PR{'s' if count != 1 else ''}, green/yellow"]
-
-    elif not red_prs and kept_score == "red":
-        # Four yellows case: cherry-pick 3 oldest yellows + every green
-        verdict = "cherry-pick"
-        shipped_yellows = yellow_prs[:3]
-        for p in yellow_prs[3:]:
-            held_reasons[p["number"]] = "4 yellows make the release red; held for tomorrow"
-        ship_prs = sorted(shipped_yellows + green_prs, key=lambda p: p.get("mergedAt", ""))
-        reasons = [f"cherry-pick 3 yellows and {len(green_prs)} green; 4 yellows make release red"]
-
+    ship_prs = sorted(kept, key=lambda p: p.get("mergedAt", ""))  # cherry-pick in merge order
+    verdict = "ship-all" if len(ship_prs) == len(prs) and unmapped_count == 0 else "cherry-pick"
+    count = len(ship_prs)
+    reds = sum(1 for p in ship_prs if p.get("color") == "red")
+    if reds:
+        colours = f"{reds} red"
+    elif any(p.get("color") == "yellow" for p in ship_prs):
+        colours = "green/yellow"
     else:
-        # Solo-red on Mon-Thu: ship oldest red
-        verdict = "solo-red"
-        oldest_red = red_prs[0]
-        ship_prs = [oldest_red]
-        for p in red_prs[1:]:
-            held_reasons[p["number"]] = "second red: only the oldest red ships solo"
-        for p in kept:
-            if p.get("color") != "red":
-                held_reasons[p["number"]] = "solo-red day: the red PR ships alone"
-        cause = oldest_red.get("scoreReasons")[0] if oldest_red.get("scoreReasons") else "red"
-        reasons = [f"solo red: #{oldest_red['number']} ({cause})"]
+        colours = "all green"
+    reasons = [f"{count} PR{'s' if count != 1 else ''}, {colours}"]
 
     if unmapped_reason:
         reasons.append(unmapped_reason)
 
     stall = None
-    if flow == "factory" and verdict != "ship-all":
+    if flow == "factory" and (verdict != "ship-all" or _score(kept) == "red"):
         # Factory deploys all of main: it cannot cherry-pick or leave a PR behind.
         all_reds = [p for p in candidate_prs if p.get("color") == "red"]
         friday_held = [
@@ -919,8 +953,8 @@ def reland(product: str, prs: list[int], note: str = "", now: datetime | None = 
     A rollback counts its PRs as done so the plan does not ship them again by itself. When the
     rollback was a false alarm, the owner can reland them instead of opening new PRs.
     Only a PR whose latest shipped/rolled-back event is "rolled-back" can be relanded, and only while
-    the base branch still has its code, i.e. the plan would see it as unreleased (a cherry-pick or
-    solo-red rollback). After a ship-all or factory rollback the revert sits on the base branch:
+    the base branch still has its code, i.e. the plan would see it as unreleased (a cherry-pick
+    rollback). After a ship-all or factory rollback the revert sits on the base branch:
     reland it with a PR that reverts the revert instead.
     """
     prs = list(dict.fromkeys(int(p) for p in prs or []))
@@ -1092,7 +1126,9 @@ def _red_check_runs(runs: list, suite_key: dict) -> list:
     return red
 
 
-def ci_green(product: dict, sha: str | None = None) -> bool:
+def ci_green(product: dict, sha: str | None = None, require_checks: bool = False) -> bool:
+    """require_checks: a commit where no status or check ran is not green (a docs-only commit
+    under paths-ignore must not stand in for the red code below it)."""
     repo = product["repo"]
     target_sha = sha or product.get("base", "develop")
     status_res = sources.gh_json("api", f"repos/{repo}/commits/{target_sha}/status") or {}
@@ -1137,6 +1173,8 @@ def ci_green(product: dict, sha: str | None = None) -> bool:
                              if w.get("check_suite_id") and w.get("event") == "dynamic"
                              and str(w.get("path", "")).startswith("dynamic/dependabot/")}
         bad = [r for r in bad if (r.get("check_suite") or {}).get("id") not in dependabot_suites]
+    if require_checks and not runs and not status_res.get("total_count"):
+        return False
     return not bad
 
 
@@ -1345,6 +1383,8 @@ def plan_message(product: str, verdict: dict, prs: list[dict], queue_today: dict
     else:
         lines.append("  (none)")
 
+    if ship_nums and (verdict.get("score") == "red" or any(pr_by_num.get(n, {}).get("color") == "red" for n in ship_nums)):
+        lines.append("Watch: 60 minutes")
     repo = (release().get("products", {}).get(product) or {}).get("repo")
     if not repo:
         repos = (store.products().get(product) or {}).get("repos") or []
@@ -1439,80 +1479,31 @@ def _has_release_in_flight(journal: list[dict], today_date, verdicts: dict | Non
     return False
 
 
-def _sync_waiting_item(state: dict, name: str, prs: list[dict] | None, verdict: str, today) -> None:
-    """The product's one "waiting PRs" item (#78): closed when nothing waits or the release is paused, held or not
-    live. A changed PR list files it again under a new id, so an answer given on the older list is refused.
-    prs None = GitHub was not read. The caller holds store.lock() and saves state."""
-    prod = state["products"][name]
-    paused = state.get("paused") or {}
-    halted = bool(prod.get("mode") != "live" or paused.get(name) or paused.get("*") or name in (state.get("holds") or {}))
-    if prs is None and not halted:
-        return
-    stale = []
-    for pr in prs or []:
-        merged = _try_parse_utc(pr.get("mergedAt") or "")
-        if merged is None or "no-release" in (pr.get("labels") or []):
-            continue
-        day = merged.astimezone(TUNIS).date()
-        d = _working_days_between(day, today)
-        if d > 3:
-            stale.append((day, d, pr))
-    stale.sort(key=lambda x: (x[0], x[2]["number"]))  # the same PRs in another order are the same item
-    box, answers, asked = store.inbox(), store.read("answers.json", {}), state["stale_asked"]
-    per_pr = rf"Ship or hold PR #(\d+) on {re.escape(name)}: waiting \d+ days"  # the items filed before #78
-    old = {it["id"]: int(m[1]) for it in box["items"]
-           if it.get("from") == "release" and it["id"] not in answers
-           and (m := re.fullmatch(per_pr, it.get("title") or ""))}
-    mine = next((it for it in box["items"] if it.get("waiting_product") == name), None)
-    if halted:
-        if mine and mine["id"] not in answers:
-            old[mine["id"]] = None
-        for iid in old:
-            store.close_item(iid)
-        if old:  # nobody answered: ask again once the release resumes
-            for k in [k for k in asked if re.fullmatch(rf"{re.escape(name)}#\d+", k)]:
-                del asked[k]
-        return
-    if stale and verdict["verdict"] != "wait":
-        return
-    for iid in old:
-        store.close_item(iid)
-    if not stale:
-        if mine:
-            store.close_item(mine["id"])
-        return
-    keys = [f"{name}#{pr['number']}" for _, _, pr in stale]
-    if mine and mine["id"] in answers:
-        return  # the owner answered about the listed PRs: the list stays until the answer is applied
-    if not (mine or old) and all(k in asked for k in keys):
-        return
-    count = f"{len(stale)} waiting PR{'s' if len(stale) > 1 else ''}"
-    since, longest = min((day, -d) for day, d, _ in stale)
-    reason = store.strip_links("; ".join(verdict.get("reasons", [])))  # check details quote outside servers
-    lines = [f"{count} on {name}, the oldest since {since} ({-longest} working days). Why: {reason}"]
-    for _, d, pr in stale:
-        ref = f"{prod['repo']}#{pr['number']}"
-        link = f"[{ref}](https://github.com/{prod['repo']}/pull/{pr['number']})"
-        title = " ".join(store.strip_links(pr.get("title") or "").split())[:70]
-        lines.append(f"{link} {title} ({d} days)")
-    title, context = f"Ship or hold {count} on {name}", "\n".join(lines)
-    nums = ", ".join(f"#{pr['number']}" for _, _, pr in stale)  # in the labels: the relayed answer carries one
-    options = [["wait", f"Keep them all waiting for the next release window: {nums}"],
-               ["hold", f"Hold some: add the no-release label to the PRs my note names (no note: all of {nums})"]]
-    if mine and mine["options"] != options:  # never rewrite the options under the owner: "hold" means the listed PRs
-        store.close_item(mine["id"], superseded=True)
-    if mine and mine["options"] == options:
-        box = store.inbox()  # close_item rewrote it
-        next(it for it in box["items"] if it["id"] == mine["id"]).update(title=title, context=context)
-        store.write("inbox.json", box)
-    else:
-        store.insert_ask_item(
-            prod.get("project", ""), "applied", title, "Applied by default", context,
-            options,
-            "wait", "Release manager keeps waiting by default", "release", prod.get("thread"),
-            extra={"waiting_product": name})
-    for k in keys:
-        asked.setdefault(k, today.isoformat())
+def _waiting_message(product: str, prs: list[dict], reason: str, today) -> str | None:
+    """The release thread's notice when the plan waits and a PR has waited more than 3 working days, else None."""
+    days = [m.astimezone(TUNIS).date() for p in prs if "no-release" not in (p.get("labels") or [])
+            if (m := _try_parse_utc(p.get("mergedAt") or "")) is not None]
+    if not days:
+        return None
+    oldest = min(days)
+    waited = _working_days_between(oldest, today)
+    if waited <= 3:
+        return None
+    return "\n".join([
+        f"Release manager (factory release waiting, {today.isoformat()}):",
+        f"Product: {product}",
+        f"{len(days)} waiting PR{'s' if len(days) > 1 else ''}, the oldest since {oldest} "
+        f"({waited} working days). Why: {reason}",
+        "Fix what blocks the release. Do not cut or merge from this message, and do not ask the owner to ship or hold.",
+    ])
+
+
+def _close_ship_or_hold_items() -> None:
+    """Close the unanswered "Ship or hold" inbox items an older plan filed. The caller holds store.lock()."""
+    answers = store.read("answers.json", {})
+    for it in store.inbox()["items"]:
+        if it.get("from") == "release" and it["id"] not in answers and (it.get("title") or "").startswith("Ship or hold "):
+            store.close_item(it["id"], superseded=True)
 
 
 CUT_FINISHED = ("shipped", "rolled-back", "rollback-failed")
@@ -1570,7 +1561,7 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
     to_relay: list[str] = []
     to_queue_relay: list[str] = []
     to_ask: list[dict] = []
-    waiting: dict[str, tuple] = {}
+    to_notify: list[tuple[str, str, str]] = []  # (product, release thread, message)
     new_stale_asked: dict[str, str] = {}
 
     for name in products_to_process:
@@ -1578,10 +1569,9 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         today_stored = state.get("verdicts", {}).get(today_tunis, {}).get(name)
         if _keep_stored(state, name, today_stored, today_date):
             computed_verdicts[name] = today_stored
-            if not dry:
-                waiting[name] = (None, today_stored)  # a pause, hold or shadow set since the relay still closes the item
             continue
 
+        cut_at_green = False
         factory_events = _events_on(state.get("journal", []), "factory", today_date)
         factory_open = (factory_events and factory_events[-1][1] not in CUT_FINISHED) or _has_release_in_flight(
             state.get("journal", []), today_date, verdicts=state.get("verdicts", {}), product="factory")
@@ -1605,8 +1595,19 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             prs = []
         else:
             try:
-                prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
+                green, tip = (None, None) if prod_cfg.get("flow") == "factory" else newest_green_sha(prod_cfg)
                 shipped_set = set(state.get("shipped_prs", {}).get(name, []))
+                prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg, base_sha=green)
+                cut_at_green = bool(green) and green != tip
+                if cut_at_green and all(p["number"] in shipped_set or "no-release" in (p.get("labels") or [])
+                                        for p in prs):
+                    cut_at_green = False  # nothing new at the green commit: judge the tip itself
+                    green = None
+                    prs, base_sha, unmapped_commits = unreleased_prs(prod_cfg)
+                # After a walk the tip is already judged: green only when the walk stopped on it. Without a walk
+                # (the factory flow, or no commit list) judge the tip itself; the factory keeps its old rule.
+                factory_flow = prod_cfg.get("flow") == "factory"
+                ci = True if green else (ci_green(prod_cfg, base_sha, require_checks=not factory_flow) if tip is None else False)
                 prs = [p for p in prs if p["number"] not in shipped_set]
                 red_paths = prod_cfg.get("red_paths", [])
                 yellow_paths = prod_cfg.get("yellow_paths", [])
@@ -1614,9 +1615,11 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
                     color, score_reasons = score_pr(pr, red_paths, yellow_paths)
                     pr["color"] = color
                     pr["scoreReasons"] = score_reasons
-                ci = ci_green(prod_cfg, base_sha)
                 v = decide(prs, state, name, ci, now, unmapped=unmapped_commits, base_sha=base_sha)
+                if cut_at_green:
+                    v["reasons"].append(f'{prod_cfg.get("base", "develop")} tip {tip[:7]} not green; cut from {green[:7]}')
             except Exception as err:
+                cut_at_green = False
                 v = {
                     "verdict": "wait",
                     "ship": [],
@@ -1642,9 +1645,12 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         if not dry:
             try:
                 from . import queue as queue_mod
-                queue_mod.queue(product=name, now=now,
-                                dev_by_product={name: [{"number": p["number"], "title": p.get("title", ""),
-                                                        "mergedAt": p.get("mergedAt")} for p in prs]} if read_ok else None)
+                queue_dev = (
+                    {name: [{"number": p["number"], "title": p.get("title", ""),
+                             "mergedAt": p.get("mergedAt")} for p in prs]}
+                    if read_ok and not cut_at_green else None
+                )
+                queue_mod.queue(product=name, now=now, dev_by_product=queue_dev)
             except Exception as err:
                 v["queue_error"] = str(err)
 
@@ -1655,8 +1661,6 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
 
         mode = prod_cfg.get("mode")
         thread = prod_cfg.get("thread")
-        if not dry:
-            waiting[name] = (prs if read_ok else None, v)
         if not dry and mode == "live" and thread:
             if v.get("ship"):
                 to_relay.append(name)
@@ -1666,6 +1670,12 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
 
         if not dry and mode == "live" and v.get("verdict") == "wait":
             wait_reason = store.strip_links("; ".join(v.get("reasons", [])))  # check details quote outside servers
+            paused = state.get("paused") or {}  # a pause or hold is already known: no daily notice for it
+            routine = v.get("routine")  # the wait ends by itself: nothing to fix
+            if thread and not routine and not (paused.get(name) or paused.get("*") or name in (state.get("holds") or {})):
+                notice = _waiting_message(name, prs, wait_reason, today_date)
+                if notice:
+                    to_notify.append((name, thread, notice))
             stall_key = f"{name}:stall#{v['stall']}" if v.get("stall") else None
             if stall_key and stall_key not in state.get("stale_asked", {}):
                 to_ask.append({
@@ -1732,9 +1742,25 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
             if k not in cur_state["stale_asked"]:
                 cur_state["stale_asked"][k] = val
                 marked_ask_keys.add(k)
-        for name, (prs, v) in waiting.items():
-            _sync_waiting_item(cur_state, name, prs, v, today_date)
+        _close_ship_or_hold_items()
+        # one notice a product a day, claimed under the lock so two plan runs cannot both send it
+        to_notify = [n for n in to_notify if cur_state["stale_asked"].get(f"{n[0]}:waiting") != today_tunis]
+        for name, _, _ in to_notify:
+            cur_state["stale_asked"][f"{name}:waiting"] = today_tunis
         save_release(cur_state)
+
+    for name, thread, notice in to_notify:
+        try:
+            relay.enqueue_message(thread, notice, kind="release")
+        except Exception as e:  # the notice is extra: never stop the plans below over it
+            print(f"waiting notice for {name} failed: {e}", file=sys.stderr)
+            try:
+                with store.lock():  # give back today's claim so the next plan run sends it
+                    cur_state = release()
+                    cur_state["stale_asked"].pop(f"{name}:waiting", None)
+                    save_release(cur_state)
+            except Exception as e2:
+                print(f"waiting notice for {name}: could not give back the claim: {e2}", file=sys.stderr)
 
     for item in to_ask:
         if item["ask_key"] in marked_ask_keys:
@@ -2054,6 +2080,10 @@ def watch(
     checks = prod.get("checks", [])
     if not checks:
         raise FactoryError(f"no checks configured for {product}")
+    today = (data.get("verdicts") or {}).get(_now_utc().astimezone(TUNIS).strftime("%Y-%m-%d")) or {}
+    verdict = today.get(product) or {}
+    if verdict.get("ship") and verdict.get("score") == "red" and minutes < 60:
+        minutes = 60  # a red release (a red PR, or 4+ yellows) is watched 60 minutes whatever was asked
 
     # error-count checks (`sweep count`) read this so they count only errors since the watch began
     from .sweep import WATCH_SINCE_ENV
