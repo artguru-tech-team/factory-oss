@@ -788,6 +788,7 @@ class RecordTest(unittest.TestCase):
         out = self.merge(2)
         self.assertEqual(out, "t2 conflict on app.txt: launched fresh builder")
         self.assertEqual(len(self.runs.launched), launches_before + 1)
+        self.assertIn("factory-builder@", self.show("i1")["tickets"][1]["instructions"]["agent"])  # hashed anew
         fresh = self.runs.launched[-1]
         self.assertEqual(fresh["title"], "implement i1 t2: fresh")
         tip = self.tip()
@@ -918,6 +919,22 @@ class RecordTest(unittest.TestCase):
         self.assertIn("t2 conflict on app.txt: launched fresh builder", out)
         self.assertEqual((sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), self.statuses()[1]),
                          (1, "building"))
+
+    def test_a_hashing_failure_launches_no_builder(self):
+        # The instructions are hashed before the launch: a failure must not leave a builder running unrecorded.
+        self.filed()
+        before = len(self.runs.launched)
+        with mock.patch.object(implement.versions, "instructions", side_effect=FactoryError("too many files")):
+            self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
+        self.assertEqual((len(self.runs.launched), self.statuses()[:2]), (before, ["waiting", "waiting"]))
+
+    def test_a_hashing_failure_launches_no_fresh_builder(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        before = len(self.runs.launched)
+        with mock.patch.object(implement.versions, "instructions", side_effect=FactoryError("too many files")):
+            self.assertEqual(self.merge(2), "t2 conflict fresh builder not launched: too many files")
+        self.assertEqual((len(self.runs.launched), self.show("i1")["tickets"][1].get("unsent")), (before, True))
 
     def test_merge_fresh_builder_any_launch_error_keeps_the_retry_marker(self):
         self.conflicted()

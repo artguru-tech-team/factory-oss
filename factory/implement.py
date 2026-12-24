@@ -463,6 +463,7 @@ def _advance_one(iid):
             pos = t["position"]
             brief = _ticket_brief(rec, t)
             try:
+                held = versions.instructions(BUILD_SKILL, BUILD_AGENT)  # before the launch: a failure launches nothing
                 t["run_id"] = _gated_launch(rec, f"t{pos}", f"Launch a builder for {iid} t{pos}",
                                             f"{rec['repo']}#{t['issue']} {t['title']}", brief,
                                             f"implement {iid} t{pos}", f"{iid}-t{pos}")
@@ -472,7 +473,7 @@ def _advance_one(iid):
                     continue  # one ask per ticket, all filed in this run
                 break
             t["status"], rec["stage"] = "building", "building"
-            t["instructions"] = versions.instructions(BUILD_SKILL, BUILD_AGENT)
+            t["instructions"] = held
             launched.append(f"t{pos}")
             _event(rec, f"launched builder for t{pos} ({t['run_id']})")
             feature._write_feature(rec, _rel)
@@ -692,6 +693,7 @@ def _launch_fresh_builder(rec, t):
         if _free_slots(rec) <= 0:
             raise FactoryError("no free builder slot")
         token = secrets.token_hex(4)
+        held = versions.instructions(BUILD_SKILL, BUILD_AGENT)  # before the launch: a failure launches nothing
         brief = (_ticket_brief(rec, t) + _handoff_block(rec, t, kind)
                  + f"\nAdd `--attempt {token}` to every `factory implement result` command you run for this ticket: "
                  "a result without it is refused.")
@@ -706,7 +708,7 @@ def _launch_fresh_builder(rec, t):
     t["fresh_run_id"] = run_id
     t["fresh_attempt"] = token
     t["status"] = "building"
-    t["instructions"] = versions.instructions(BUILD_SKILL, BUILD_AGENT)
+    t["instructions"] = held
     rec["stage"] = "building"
     t.pop("unsent", None)
     _event(rec, f"t{pos} launched fresh builder ({run_id}) on {last['tip'][:12]}")

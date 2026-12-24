@@ -27,35 +27,45 @@ def _usable(path, kind):
 
 def _digest(path):
     """sha256 of a file, or of every file under a folder (relative path and bytes, in sorted order).
-    None when the path does not exist. A link out of the folder is hashed as such, never read."""
+    None when the path does not exist. A link out of the folder, to a file or a folder, is hashed by its
+    target, never read."""
     h = hashlib.sha256()
     if os.path.isfile(path):
         root, files = os.path.dirname(os.path.realpath(path)), [(os.path.basename(path), path)]
     elif os.path.isdir(path):
         root = os.path.realpath(path)
         files = sorted((os.path.relpath(os.path.join(d, f), path), os.path.join(d, f))
-                       for d, _, names in os.walk(path) for f in names)
+                       for d, dirs, names in os.walk(path)
+                       for f in names + [x for x in dirs if os.path.islink(os.path.join(d, x))])
     else:
         return None
     if len(files) > MAX_FILES:
         raise FactoryError(f"{path}: more than {MAX_FILES} files, not a skill folder")
     total = 0
     for rel, full in files:
-        h.update(rel.encode() + b"\0")
+        h.update(os.fsencode(rel) + b"\0")
         real = os.path.realpath(full)
-        try:
-            if os.path.commonpath([root, real]) != root:
-                h.update(b"\1outside")
-            else:
-                total += os.path.getsize(real)
-                if total > MAX_BYTES:
-                    raise FactoryError(f"{path}: more than {MAX_BYTES >> 20} MB, not a skill or agent file")
+        if not _inside(root, real) or os.path.isdir(real):  # a folder link inside is walked under its own name
+            h.update(b"\1link " + os.fsencode(real))
+        else:
+            try:
                 with open(real, "rb") as f:
-                    h.update(f.read())
-        except OSError:  # a dangling link or an unreadable file: counted as such, never fails the record
-            h.update(b"\1unreadable")
+                    data = f.read(MAX_BYTES - total + 1)  # the cap holds even if the file grows meanwhile
+            except OSError:  # a dangling link or an unreadable file: counted as such, never fails the record
+                data = b"\1unreadable"
+            total += len(data)
+            if total > MAX_BYTES:
+                raise FactoryError(f"{path}: more than {MAX_BYTES >> 20} MB, not a skill or agent file")
+            h.update(data)
         h.update(b"\0")
     return h.hexdigest()
+
+
+def _inside(root, real):
+    try:
+        return os.path.commonpath([root, real]) == root
+    except ValueError:  # another drive
+        return False
 
 
 def _part(value, kind):

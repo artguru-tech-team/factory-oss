@@ -88,6 +88,15 @@ class VersionsTest(unittest.TestCase):
         linked = self.record()
         self.write(outside, "secret v2")
         self.assertEqual(self.record(), linked)  # a link out of the folder is never read
+        shared = [os.path.join(self.tmp.name, n) for n in ("shared1", "shared2")]
+        for d in shared:
+            os.makedirs(d)
+        os.symlink(shared[0], os.path.join(self.skill, "shared"))
+        folder_linked = self.record()
+        self.assertNotEqual(folder_linked, linked)  # a folder link is listed, not skipped
+        os.remove(os.path.join(self.skill, "shared"))
+        os.symlink(shared[1], os.path.join(self.skill, "shared"))
+        self.assertNotEqual(self.record(), folder_linked)  # re-pointed: a new version
         big = os.path.join(self.tmp.name, "big")
         os.makedirs(big)
         self.write(os.path.join(big, "SKILL.md"), "x")
