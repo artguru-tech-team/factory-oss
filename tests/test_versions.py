@@ -78,6 +78,33 @@ class VersionsTest(unittest.TestCase):
             with self.assertRaises(FactoryError):
                 versions.fingerprint(bad, "factory-reviewer", "opus")
 
+    def test_paths_are_bounded_to_skill_folders_and_agent_files(self):
+        agent = os.path.join(os.path.expanduser("~"), ".claude", "agents", "factory-reviewer.md")
+        self.assertEqual(self.record("--agent-file", agent), self.record())  # an agent file by path
+        self.assertEqual(self.record("--skill", self.skill), self.record())  # a skill folder by path
+        outside = os.path.join(self.tmp.name, "outside.txt")
+        self.write(outside, "secret v1")
+        os.symlink(outside, os.path.join(self.skill, "link"))
+        linked = self.record()
+        self.write(outside, "secret v2")
+        self.assertEqual(self.record(), linked)  # a link out of the folder is never read
+        big = os.path.join(self.tmp.name, "big")
+        os.makedirs(big)
+        self.write(os.path.join(big, "SKILL.md"), "x")
+        for i in range(versions.MAX_FILES):
+            self.write(os.path.join(big, f"f{i}"), "x")
+        bad = (self.tmp.name,  # a folder with no SKILL.md, such as a home folder
+               big)  # too many files
+        for value in bad:
+            with self.assertRaises(FactoryError):
+                versions.fingerprint(value, "factory-reviewer", "opus")
+        with mock.patch.object(versions, "MAX_BYTES", 4):
+            with self.assertRaises(FactoryError):
+                versions.fingerprint("factory-policies", "factory-reviewer", "opus")
+        for value in (outside, self.skill):  # not an agent .md file
+            with self.assertRaises(FactoryError):
+                versions.fingerprint("factory-policies", value, "opus")
+
     def test_rows_without_versions_group_as_none(self):
         rows = [{"at": "2026-12-01T00:00:00Z", "model": "opus", "review": CLEAN, "flags": ["no_tests"]}]
         self.assertEqual(versions.compare(rows)[0]["fingerprint"], "none")

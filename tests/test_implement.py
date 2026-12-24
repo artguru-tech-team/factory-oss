@@ -507,17 +507,24 @@ class RecordTest(unittest.TestCase):
         missing = os.path.join(self.tmp.name, "none.patch")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
         self.assertEqual((code, err), (1, f"factory: error: patch file not found: {missing}\n"))
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res, "--model", "sonnet")
+        held = self.show("i1")["tickets"][0]["instructions"]  # hashed at launch, not when the result comes back
+        self.assertEqual((held["agent"].split("@")[0], held["skill"].split("@")[0]),
+                         ("factory-builder", "factory-policies"))
+        with mock.patch.object(implement.versions, "instructions", side_effect=AssertionError("rehashed")):
+            code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
+                                     "--model", "sonnet")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         t1 = self.show("i1")["tickets"][0]
-        self.assertEqual((t1["versions"]["model"], t1["versions"]["agent"].split("@")[0],
-                          t1["versions"]["skill"].split("@")[0]), ("sonnet", "factory-builder", "factory-policies"))
+        self.assertEqual(t1["versions"], {**held, "model": "sonnet", "fingerprint": t1["versions"]["fingerprint"]})
         work = os.path.join(self.tmp.name, "work", "i1-t1", "result")
         self.assertEqual((t1["status"], t1["patch"], t1["result"]),
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
         self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building, conflict or invalid\n"))
+        code, out, _ = cli_run("implement", "result", "i1", "2", "--patch", patch, "--result", res)
+        self.assertEqual((code, out), (0, "ok: i1 t2 built\n"))
+        self.assertNotIn("versions", self.show("i1")["tickets"][1])  # no 'unknown' model in the metrics
         os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), json.dumps("diff"))
@@ -557,12 +564,12 @@ class RecordTest(unittest.TestCase):
             paths.append(os.path.join(cwd, name))
             with open(paths[-1], "w", encoding="utf-8") as f:
                 f.write(name)
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1])
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1], "--model", "m")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         # A retried builder after a conflict hands back the factory's own copies: no copy onto itself.
         self.set_statuses("conflict")
         t1 = self.show("i1")["tickets"][0]
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", t1["patch"], "--result", t1["result"])
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", t1["patch"], "--result", t1["result"], "--model", "m")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), "ticket.patch")

@@ -4798,7 +4798,7 @@ def parser():
     p.add_argument("--patch", required=True, help="path to the builder's patch file")
     p.add_argument("--result", required=True, help="path to the builder's RESULT.md")
     p.add_argument("--attempt", help="the token a fresh builder's brief gives it (required once one owns the ticket)")
-    p.add_argument("--model", default="unknown", help="the model the builder runs on (stored in its fingerprint)")
+    p.add_argument("--model", help="the model the builder runs on (without it no version fingerprint is stored)")
     p = cmd(g, "merge", implement_merge, "apply a built ticket onto the integration branch and push it", write=True)
     p.add_argument("id", help="implementation id (i<n>)")
     p.add_argument("pos", type=int, help="ticket position")

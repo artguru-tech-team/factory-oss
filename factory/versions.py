@@ -11,31 +11,47 @@ BARE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")  # the name without its plug
 
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+MAX_FILES, MAX_BYTES = 200, 5 << 20  # a skill folder is a few files: more means a wrong path, never a skill
 
 
 def _by_name(name, kind):
     """The installed copy under ~/.claude, else this repo's own (a plugin install reads it from here)."""
     rel = ("skills", name) if kind == "skill" else ("agents", name + ".md")
     home = os.path.join(os.path.expanduser("~/.claude"), *rel)
-    return home if os.path.exists(home) else os.path.join(REPO, *rel)
+    return home if _usable(home, kind) else os.path.join(REPO, *rel)
+
+
+def _usable(path, kind):
+    return os.path.isfile(os.path.join(path, "SKILL.md")) if kind == "skill" else os.path.isfile(path)
 
 
 def _digest(path):
     """sha256 of a file, or of every file under a folder (relative path and bytes, in sorted order).
-    None when the path does not exist."""
+    None when the path does not exist. A link out of the folder is hashed as such, never read."""
     h = hashlib.sha256()
     if os.path.isfile(path):
-        files = [(os.path.basename(path), path)]
+        root, files = os.path.dirname(os.path.realpath(path)), [(os.path.basename(path), path)]
     elif os.path.isdir(path):
+        root = os.path.realpath(path)
         files = sorted((os.path.relpath(os.path.join(d, f), path), os.path.join(d, f))
                        for d, _, names in os.walk(path) for f in names)
     else:
         return None
+    if len(files) > MAX_FILES:
+        raise FactoryError(f"{path}: more than {MAX_FILES} files, not a skill folder")
+    total = 0
     for rel, full in files:
         h.update(rel.encode() + b"\0")
+        real = os.path.realpath(full)
         try:
-            with open(full, "rb") as f:
-                h.update(f.read())
+            if os.path.commonpath([root, real]) != root:
+                h.update(b"\1outside")
+            else:
+                total += os.path.getsize(real)
+                if total > MAX_BYTES:
+                    raise FactoryError(f"{path}: more than {MAX_BYTES >> 20} MB, not a skill or agent file")
+                with open(real, "rb") as f:
+                    h.update(f.read())
         except OSError:  # a dangling link or an unreadable file: counted as such, never fails the record
             h.update(b"\1unreadable")
         h.update(b"\0")
@@ -52,6 +68,11 @@ def _part(value, kind):
         path = os.path.abspath(os.path.expanduser(value))
         if kind == "skill" and os.path.basename(path) == "SKILL.md":
             path = os.path.dirname(path)  # the skill is its whole folder, references included
+        if os.path.exists(path) and not _usable(path, kind):
+            raise FactoryError(f"{kind}: {value!r} is not a skill folder with a SKILL.md" if kind == "skill"
+                               else f"{kind}: {value!r} is not an agent .md file")
+        if kind == "agent" and not path.endswith(".md"):
+            raise FactoryError(f"{kind}: {value!r} is not an agent .md file")
         name = os.path.basename(path)
         name = name[:-3] if name.endswith(".md") else name
     elif NAME_RE.fullmatch(value) and BARE_RE.fullmatch(name := value.rsplit(":", 1)[-1].removesuffix(".md")):
@@ -62,11 +83,18 @@ def _part(value, kind):
     return f"{name}@{digest[:8] if digest else 'missing'}"
 
 
-def fingerprint(skill, agent, model):
-    """Return {skill, agent, model, fingerprint}: the parts and a 12-hex hash over all three."""
+def instructions(skill, agent):
+    """The skill and agent parts alone: taken when an agent starts, so an edit made while it runs is not
+    credited to it."""
+    return {"skill": _part(skill, "skill"), "agent": _part(agent, "agent")}
+
+
+def fingerprint(skill, agent, model, held=None):
+    """Return {skill, agent, model, fingerprint}: the parts and a 12-hex hash over all three. `held` is the
+    instructions() taken at the agent's start; without it the files are hashed now."""
     if not isinstance(model, str) or not model.strip():
         raise FactoryError("model: must be a non-empty string")
-    parts = {"skill": _part(skill, "skill"), "agent": _part(agent, "agent"), "model": model.strip()}
+    parts = {**(held or instructions(skill, agent)), "model": model.strip()}
     joined = "\n".join(parts.values())
     return {**parts, "fingerprint": hashlib.sha256(joined.encode()).hexdigest()[:12]}
 

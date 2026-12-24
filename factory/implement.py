@@ -472,6 +472,7 @@ def _advance_one(iid):
                     continue  # one ask per ticket, all filed in this run
                 break
             t["status"], rec["stage"] = "building", "building"
+            t["instructions"] = versions.instructions(BUILD_SKILL, BUILD_AGENT)
             launched.append(f"t{pos}")
             _event(rec, f"launched builder for t{pos} ({t['run_id']})")
             feature._write_feature(rec, _rel)
@@ -512,14 +513,15 @@ def advance(iid=None, every=False):
 BUILD_SKILL, BUILD_AGENT = "factory-policies", "factory-builder"
 
 
-def result(iid, pos, patch, result_md, attempt=None, model="unknown"):
+def result(iid, pos, patch, result_md, attempt=None, model=None):
     """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts.
     Once a fresh builder owns the ticket, only a result with its attempt token is taken: the old builder has
-    no way to be stopped, and a late patch from it must not count as the fresh one."""
+    no way to be stopped, and a late patch from it must not count as the fresh one.
+    The fingerprint joins the model to the instructions held at launch; without a model none is stored, so a
+    builder briefed before versions existed adds no false row to the metrics."""
     for path, what in ((patch, "patch"), (result_md, "result")):
         if not os.path.isfile(path):
             raise FactoryError(f"{what} file not found: {path}")
-    used = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model)
     with _lock(iid) as got:
         if not got:
             raise _busy(iid)
@@ -543,7 +545,8 @@ def result(iid, pos, patch, result_md, attempt=None, model="unknown"):
             if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
                 shutil.copyfile(src, dst)
         t["status"] = "built"
-        t["versions"] = used
+        if model:
+            t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t.get("instructions"))
         t.pop("unsent", None)
         _event(rec, f"t{pos} built: {t['patch']}")
         feature._write_feature(rec, _rel)
@@ -703,6 +706,7 @@ def _launch_fresh_builder(rec, t):
     t["fresh_run_id"] = run_id
     t["fresh_attempt"] = token
     t["status"] = "building"
+    t["instructions"] = versions.instructions(BUILD_SKILL, BUILD_AGENT)
     rec["stage"] = "building"
     t.pop("unsent", None)
     _event(rec, f"t{pos} launched fresh builder ({run_id}) on {last['tip'][:12]}")
