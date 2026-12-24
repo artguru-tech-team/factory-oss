@@ -7,7 +7,7 @@ import re
 import statistics
 from urllib.parse import quote
 
-from . import board, cases, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
+from . import board, cases, config, explore, fixlane, org, quota, release, sources, store, t3, tokens, versions
 from .store import FactoryError
 
 REL = "reviews.jsonl"
@@ -407,7 +407,12 @@ def _diff_of_this_pr(evidence, repo, pr, gh):
         evidence["diff_read"] = bool(paths & names)
 
 
-def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=None):
+# The review rounds run factory-reviewer agents under the factory-policies review loop.
+REVIEW_SKILL, REVIEW_AGENT = "factory-policies", "factory-reviewer"
+
+
+def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=None,
+           skill=REVIEW_SKILL, agent=REVIEW_AGENT):
     """Validate inputs and review JSON, then append one record to reviews.jsonl under store.lock()."""
     repo, pr = parse_repo_pr(target)
     if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
@@ -415,6 +420,7 @@ def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=No
     if not isinstance(lens, str) or lens not in LENSES:
         raise FactoryError(f"lens: must be one of {', '.join(LENSES)}")
     model = _require_non_empty_str(model, "model").strip()
+    used = versions.fingerprint(skill, agent, model)
 
     raw = _load_review_file(file_path)
     validated = validate_review(raw)
@@ -433,6 +439,7 @@ def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=No
         "review": validated,
         "evidence": evidence,
         "flags": flags,
+        "versions": used,
     }
     branch = cases.lane_branch(repo, pr) if lens == "spec" else None  # network: before the lock
     with store.lock():

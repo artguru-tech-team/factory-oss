@@ -507,15 +507,37 @@ class RecordTest(unittest.TestCase):
         missing = os.path.join(self.tmp.name, "none.patch")
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", missing, "--result", res)
         self.assertEqual((code, err), (1, f"factory: error: patch file not found: {missing}\n"))
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
+        held = self.show("i1")["tickets"][0]["instructions"]  # hashed at launch, not when the result comes back
+        self.assertEqual((held["agent"].split("@")[0], held["skill"].split("@")[0]),
+                         ("factory-builder", "factory-policies"))
+        with mock.patch.object(implement.versions, "instructions", side_effect=AssertionError("rehashed")):
+            code, out, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
+                                     "--model", "sonnet")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         t1 = self.show("i1")["tickets"][0]
+        self.assertEqual(t1["versions"], {**held, "model": "sonnet", "fingerprint": t1["versions"]["fingerprint"]})
         work = os.path.join(self.tmp.name, "work", "i1-t1", "result")
         self.assertEqual((t1["status"], t1["patch"], t1["result"]),
                          ("built", os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")))
         self.assertEqual(self.phase()[0]["inPR"], 1)
         code, _, err = cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)
         self.assertEqual((code, err), (1, "factory: error: i1 t1 is built, result needs building, conflict or invalid\n"))
+        code, out, _ = cli_run("implement", "result", "i1", "2", "--patch", patch, "--result", res)
+        self.assertEqual((code, out), (0, "ok: i1 t2 built\n"))
+        self.assertNotIn("versions", self.show("i1")["tickets"][1])  # no 'unknown' model in the metrics
+        self.set_statuses("building")  # t1 retried, and the builder leaves out --model: the old fingerprint goes
+        self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)[0], 0)
+        self.assertNotIn("versions", self.show("i1")["tickets"][0])
+        self.set_statuses("building")  # t1 again, as if launched before versions existed: no instructions held
+        rec = implement._read("i1")
+        rec["tickets"][0].pop("instructions")
+        implement.feature._write_feature(rec, implement._rel)
+        self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
+                                 "--model", "sonnet")[0], 0)
+        self.assertNotIn("versions", self.show("i1")["tickets"][0])
+        self.set_statuses("building")
+        self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
+                                 "--model", "  ")[:2], (0, "ok: i1 t1 built\n"))  # blank: no model, no error
         os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), json.dumps("diff"))
@@ -555,12 +577,12 @@ class RecordTest(unittest.TestCase):
             paths.append(os.path.join(cwd, name))
             with open(paths[-1], "w", encoding="utf-8") as f:
                 f.write(name)
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1])
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", paths[0], "--result", paths[1], "--model", "m")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         # A retried builder after a conflict hands back the factory's own copies: no copy onto itself.
         self.set_statuses("conflict")
         t1 = self.show("i1")["tickets"][0]
-        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", t1["patch"], "--result", t1["result"])
+        code, out, err = cli_run("implement", "result", "i1", "1", "--patch", t1["patch"], "--result", t1["result"], "--model", "m")
         self.assertEqual((code, out, err), (0, "ok: i1 t1 built\n", ""))
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), "ticket.patch")
@@ -779,6 +801,7 @@ class RecordTest(unittest.TestCase):
         out = self.merge(2)
         self.assertEqual(out, "t2 conflict on app.txt: launched fresh builder")
         self.assertEqual(len(self.runs.launched), launches_before + 1)
+        self.assertIn("factory-builder@", self.show("i1")["tickets"][1]["instructions"]["agent"])  # hashed anew
         fresh = self.runs.launched[-1]
         self.assertEqual(fresh["title"], "implement i1 t2: fresh")
         tip = self.tip()
@@ -909,6 +932,22 @@ class RecordTest(unittest.TestCase):
         self.assertIn("t2 conflict on app.txt: launched fresh builder", out)
         self.assertEqual((sum(r["title"] == "implement i1 t2: fresh" for r in self.runs.launched), self.statuses()[1]),
                          (1, "building"))
+
+    def test_a_hashing_failure_launches_no_builder(self):
+        # The instructions are hashed before the launch: a failure must not leave a builder running unrecorded.
+        self.filed()
+        before = len(self.runs.launched)
+        with mock.patch.object(implement.versions, "instructions", side_effect=FactoryError("too many files")):
+            self.assertEqual(cli_run("implement", "advance", "i1")[0], 0)
+        self.assertEqual((len(self.runs.launched), self.statuses()[:2]), (before, ["waiting", "waiting"]))
+
+    def test_a_hashing_failure_launches_no_fresh_builder(self):
+        self.conflicted()
+        self.deliver(2, self.patch_for({"app.txt": "one\ntwo again by t2\nthree\n"}, at=self.base))
+        before = len(self.runs.launched)
+        with mock.patch.object(implement.versions, "instructions", side_effect=FactoryError("too many files")):
+            self.assertEqual(self.merge(2), "t2 conflict fresh builder not launched: too many files")
+        self.assertEqual((len(self.runs.launched), self.show("i1")["tickets"][1].get("unsent")), (before, True))
 
     def test_merge_fresh_builder_any_launch_error_keeps_the_retry_marker(self):
         self.conflicted()
