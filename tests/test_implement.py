@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -1184,6 +1185,96 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(len(self.subjects()), 3)  # applied once
         self.assert_no_clone_left()
 
+
+    # ---------- isolated builders (DF-10) ----------
+
+    def isolated_setup(self):
+        """i1 filed, origin a local bare repo, o/r built in the fix lane's sandbox through a spool under the test folder."""
+        self.filed()
+        self.make_remote()
+        rec = implement._read("i1")
+        rec["branch_sha"] = self.base
+        feature._write_feature(rec, implement._rel)
+        self.spool = os.path.join(self.tmp.name, "spool")
+        env = mock.patch.dict(os.environ, {"FIXLANE_SPOOL": self.spool, "FIXLANE_TASKS": os.path.join(self.spool, "tasks")})
+        env.start()
+        self.addCleanup(env.stop)
+        config.set_value("fixlane.rules", self.write("rules.json", {"bases": ["develop"], "repos": {"r": {"github": "o/r"}}}))
+        config.set_value("fixlane.group", str(os.getgid()))
+        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        self.launched = len(self.runs.launched)
+
+    def task(self, pos):
+        t = self.show("i1")["tickets"][pos - 1]
+        with open(os.path.join(self.spool, "tasks", t["spool_task"], "task.json"), encoding="utf-8") as f:
+            return t, json.load(f)
+
+    def verdict(self, pos, **res):
+        """The gate's check-mode verdict on ticket pos's current spool task, written where only the gate writes."""
+        t = self.show("i1")["tickets"][pos - 1]
+        out = os.path.join(self.spool, "out", "implement")
+        os.makedirs(out, exist_ok=True)
+        res = {"task": t["spool_task"], "decision": "pr", "stats": {"base_sha": t["spool_base"]}, "model": "m1",
+               "result_md": "proof", **res}
+        with open(os.path.join(out, f"{t['spool_task']}.json.result.json"), "w", encoding="utf-8") as f:
+            json.dump(res, f)
+
+    def test_isolated_repo_gets_a_spool_task_and_no_builder(self):
+        self.isolated_setup()
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched t1, t2\n")
+        self.assertEqual(len(self.runs.launched), self.launched)  # no T3 builder: nothing with the owner's login
+        t1, task = self.task(1)
+        self.assertEqual((t1["status"], t1["run_id"]), ("building", f"spool:{t1['spool_task']}"))
+        self.assertEqual((task["kind"], task["repo"], task["number"], task["base"], task["base_sha"]),
+                         ("implement", "r", 101, "factory/impl/i1", self.base))
+        self.assertIn("## Done when", task["body"])
+        self.assertNotIn("factory implement", task["body"])  # the isolated builder cannot run the factory
+        with tarfile.open(os.path.join(self.spool, "tasks", t1["spool_task"], "src.tar")) as tar:
+            self.assertEqual(tar.getnames(), ["app.txt"])
+        config.set_value("implement.isolated", "o/r")  # not a list: an error, never a silent T3 launch
+        self.set_statuses("waiting", "waiting")
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("implement.isolated must be a JSON list", out)
+        self.assertEqual(len(self.runs.launched), self.launched)
+
+    def test_isolated_patch_counts_only_through_the_gate_verdict(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        t1, _ = self.task(1)
+        with open(self.patch_for({"a.txt": "a\n"}), encoding="utf-8") as f:
+            patch = f.read()
+        with open(os.path.join(self.spool, "tasks", t1["spool_task"], "ticket.patch"), "w", encoding="utf-8") as f:
+            f.write(patch)  # a patch the agent leaves in its own task folder is never read
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched none\n")
+        self.assertEqual(self.statuses()[0], "building")
+        self.verdict(1, patch=patch)
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t1 built by the isolated builder\nt1 merged at ", out)
+        self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
+        t1 = self.show("i1")["tickets"][0]
+        self.assertNotIn("spool_task", t1)
+        with open(t1["result"], encoding="utf-8") as f:
+            self.assertEqual(f.read(), "proof")
+        self.assertEqual(len(self.runs.launched), self.launched)
+
+    def test_isolated_refusal_or_other_base_sends_the_ticket_back_as_a_new_task(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        first = self.task(1)[0]["spool_task"]
+        self.verdict(1, decision="refuse", reasons=["more than 10 non-test files"])
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t1 invalid patch (the gate refused the patch: more than 10 non-test files): sent back to its "
+                      "builder", out)
+        t1, task = self.task(1)
+        self.assertNotEqual(t1["spool_task"], first)
+        self.assertEqual(t1["status"], "invalid")
+        self.assertIn("more than 10 non-test files", task["body"])
+        self.verdict(1, patch="diff", stats={"base_sha": "0" * 40})  # checked against a base the task never had
+        out = cli_run("implement", "advance", "i1")[1]
+        self.assertIn("t1 invalid patch (the gate checked the patch against another base than the task's): launched "
+                      "fresh builder", out)
+        self.assertEqual(self.statuses()[0], "building")
+        self.assertEqual(len(self.runs.launched), self.launched)
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
     def reviewing(self):

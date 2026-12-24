@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 
-from . import config, feature, levels, runner, store, versions
+from . import config, feature, fixlane, levels, runner, store, versions
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
 from .store import FactoryError
 
@@ -449,6 +449,12 @@ def _advance_one(iid):
             raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed, building, reviewing or done")
         _max_builders()  # fail fast on bad config before merging or retrying
         launched, reasons, merged = [], [], []
+        for t in [t for t in rec["tickets"] if t.get("spool_task")]:  # isolated builds the gate has judged
+            try:
+                if (msg := _pickup(rec, t)):
+                    merged.append(msg)
+            except FactoryError as e:
+                reasons.append(f"t{t['position']} not picked up: {e}")
         for t in [t for t in rec["tickets"] if t["status"] in ("built", "conflict", "invalid")]:
             try:  # merged in position order, one at a time under the record lock
                 if t["status"] == "built":
@@ -461,12 +467,14 @@ def _advance_one(iid):
         todo = _ready(rec)[:max(_free_slots(rec), 0)]
         for t in todo:
             pos = t["position"]
-            brief = _ticket_brief(rec, t)
             try:
-                held = versions.instructions(BUILD_SKILL, BUILD_AGENT)  # before the launch: a failure launches nothing
-                t["run_id"] = _gated_launch(rec, f"t{pos}", f"Launch a builder for {iid} t{pos}",
-                                            f"{rec['repo']}#{t['issue']} {t['title']}", brief,
-                                            f"implement {iid} t{pos}", f"{iid}-t{pos}")
+                title, context = f"Launch a builder for {iid} t{pos}", f"{rec['repo']}#{t['issue']} {t['title']}"
+                if _isolated(rec):
+                    held, t["run_id"] = None, _gated(rec, f"t{pos}", title, context, lambda: _spool_task(rec, t))
+                else:
+                    held = versions.instructions(BUILD_SKILL, BUILD_AGENT)  # before the launch: a failure launches nothing
+                    t["run_id"] = _gated_launch(rec, f"t{pos}", title, context, _ticket_brief(rec, t),
+                                                f"implement {iid} t{pos}", f"{iid}-t{pos}")
             except Exception as e:
                 reasons.append(f"t{pos} not launched: {e}")
                 if isinstance(e, levels.ActionBlocked) and e.level == "ask":
@@ -538,23 +546,123 @@ def result(iid, pos, patch, result_md, attempt=None, model=None):
             # Never say here how to get the token: the most likely caller is the old builder this fence stops.
             raise FactoryError(f"{iid} t{pos} was handed to a fresh builder: this result is refused. If your brief "
                                "gave you no --attempt token, stop working on this ticket.")
-        # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
-        # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
-        work = store.path("work", f"{iid}-t{pos}", "result")
-        store.mkdir(work)
-        t["patch"], t["result"] = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
-        for src, dst in ((patch, t["patch"]), (result_md, t["result"])):
-            if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
-                shutil.copyfile(src, dst)
-        t["status"] = "built"
-        t.pop("versions", None)  # an earlier attempt's fingerprint never stands for this one
-        if model and t.get("instructions"):  # launched before versions existed: nothing true to record
-            t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
-        t.pop("unsent", None)
-        _event(rec, f"t{pos} built: {t['patch']}")
-        feature._write_feature(rec, _rel)
+        def copy(dst_patch, dst_result):
+            for src, dst in ((patch, dst_patch), (result_md, dst_result)):
+                if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
+                    shutil.copyfile(src, dst)
+        _built(rec, t, copy, model)
     sync_plan(rec)
     return rec, f"ok: {iid} t{pos} built"
+
+
+def _built(rec, t, put, model):
+    """Mark t built with its patch and RESULT.md, which put(patch_path, result_path) writes into the factory home.
+    The caller holds the record lock."""
+    # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
+    # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
+    work = store.path("work", f"{rec['id']}-t{t['position']}", "result")
+    store.mkdir(work)
+    t["patch"], t["result"] = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
+    put(t["patch"], t["result"])
+    t["status"] = "built"
+    t.pop("versions", None)  # an earlier attempt's fingerprint never stands for this one
+    if model and t.get("instructions"):  # launched before versions existed: nothing true to record
+        t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
+    t.pop("unsent", None)
+    t.pop("spool_task", None)  # a result by hand ends the wait for an isolated build
+    _event(rec, f"t{t['position']} built: {t['patch']}")
+    feature._write_feature(rec, _rel)
+
+
+# ---------- isolated builders (DF-10): the fix lane's sandboxed runner builds the ticket ----------
+# For a repo in implement.isolated, no T3 builder is launched. The ticket becomes a spool task of the fix lane
+# (fixlane.write_task) with kind "implement": the fix agent builds it as its own Unix user, with no network but the
+# model, no GitHub credential and no other repo on disk, and hands its patch to the gate. The gate's check mode
+# judges the patch with no push and writes its verdict, the checked patch included, to
+# <spool>/out/implement/<task>.json.result.json, a folder only the gate can write. The factory reads nothing else:
+# a patch the agent leaves anywhere else never reaches the merge.
+
+VERDICT_DIR = ("out", "implement")
+MAX_VERDICT_BYTES = 1024 * 1024  # the gate refuses patches over 200 kB; the RESULT.md rides along
+
+
+def _isolated(rec):
+    repos = config.get("implement.isolated", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) for r in repos):
+        raise FactoryError('config implement.isolated must be a JSON list of owner/repo names, like ["o/r"]')
+    return rec["repo"].lower() in {r.strip().lower() for r in repos}
+
+
+def _spool_task(rec, t, note=""):
+    """Write ticket t as a spool task for the isolated builder: the ticket text (it cannot run gh) and src.tar of the
+    integration branch tip from a fresh clone. Stores the task on t and returns its run id."""
+    gate_repo, _ = fixlane.match_repo_rule(rec["repo"], fixlane.load_rules())
+    if not gate_repo:
+        raise FactoryError(f"{rec['repo']} is not in the fix lane rules, so the gate cannot check its patches")
+    n = t.get("spool_n", 0) + 1
+    task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
+    tmp = tempfile.mkdtemp(prefix="factory-spool-")
+    try:
+        repo_dir = os.path.join(tmp, "repo")
+        tip = _fresh_clone(rec, repo_dir)
+        task = {"id": task_id, "kind": "implement", "repo": gate_repo, "number": t["issue"], "title": t["title"],
+                "body": t["body"].rstrip() + note, "labels": [], "base": _branch(rec["id"]), "base_sha": tip,
+                "url": f"https://github.com/{rec['repo']}/issues/{t['issue']}"}
+        fixlane.write_task(fixlane.get_tasks_dir(), task,
+                           lambda tar: _git(repo_dir, "archive", "--format=tar", "-o", tar, tip))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
+    return f"spool:{task_id}"
+
+
+def _verdict_problem(res, task_id, base_sha):
+    """Why a gate verdict cannot be used for this task, or None."""
+    if not isinstance(res, dict):
+        return "unreadable gate verdict"
+    if res.get("task") != task_id:
+        return "the gate verdict is for another task"
+    if res.get("decision") not in ("pr", "refuse"):
+        return f"unknown gate decision {res.get('decision')!r}"
+    if res["decision"] == "pr":
+        if (res.get("stats") or {}).get("base_sha") != base_sha:
+            return "the gate checked the patch against another base than the task's"
+        if not isinstance(res.get("patch"), str) or not res["patch"].strip():
+            return "the gate verdict holds no patch"
+    return None
+
+
+def _pickup(rec, t):
+    """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, a failed builder or no
+    result in fixlane.TIMEOUT_HOURS holds it invalid, which sends it back as a new spool task (then a fresh one,
+    then the owner). Returns a line for advance, or None while the build runs. The caller holds the record lock."""
+    task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
+    verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
+    failed = os.path.join(fixlane.get_tasks_dir(), task_id, "failed.txt")
+    if os.path.lexists(verdict):
+        res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES)
+        why = _verdict_problem(res, task_id, base)
+        if why is None and res["decision"] == "pr":
+            def put(dst_patch, dst_result):
+                for dst, text in ((dst_patch, res["patch"]), (dst_result, str(res.get("result_md") or ""))):
+                    with open(dst, "w", encoding="utf-8") as f:
+                        f.write(text)
+            model = res.get("model") if isinstance(res.get("model"), str) else ""
+            _built(rec, t, put, model.strip())
+            return f"t{pos} built by the isolated builder"
+        if why is None:
+            reasons = res.get("reasons") if isinstance(res.get("reasons"), list) else []
+            why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
+    elif os.path.lexists(failed):
+        _, text = fixlane.read_failed_txt(failed)
+        why = f"the isolated builder failed: {text[:200] or 'no reason given'}"
+    else:
+        started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
+        if datetime.now(timezone.utc) - started < timedelta(hours=fixlane.TIMEOUT_HOURS):
+            return None
+        why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
+    t.pop("spool_task")
+    return _hold(rec, t, "invalid", base, reason=why)
 
 
 # ---------- merge: apply each built ticket onto the integration branch ----------
@@ -649,9 +757,13 @@ def _send_back(rec, t):
     if t.get("fresh_attempt"):
         text += f" Add `--attempt {t['fresh_attempt']}` to that command."
     what = _what(kind, last)
+    key, title, context = f"t{pos}:{kind}:{len(hist)}", f"Send {iid} t{pos} back to its builder", f"{rec['repo']}#{t['issue']} {what}"
     try:
-        _gated_send(rec, f"t{pos}:{kind}:{len(hist)}", f"Send {iid} t{pos} back to its builder",
-                    f"{rec['repo']}#{t['issue']} {what}", t["run_id"], text)
+        if _isolated(rec):  # the isolated builder keeps nothing between tasks: a new task carries the failure
+            note = f"\n\nA previous build of this ticket failed: {what}. Your source tree is the integration branch now."
+            t["run_id"] = _gated(rec, key, title, context, lambda: _spool_task(rec, t, note))
+        else:
+            _gated_send(rec, key, title, context, t["run_id"], text)
     except FactoryError as e:
         return _record_unsent(rec, t, f"t{pos} {kind} message not sent:", f"t{pos} {kind} message not sent: {e}")
     t.pop("unsent", None)
@@ -695,14 +807,18 @@ def _launch_fresh_builder(rec, t):
         if _free_slots(rec) <= 0:
             raise FactoryError("no free builder slot")
         token = secrets.token_hex(4)
-        held = versions.instructions(BUILD_SKILL, BUILD_AGENT)  # before the launch: a failure launches nothing
-        brief = (_ticket_brief(rec, t) + _handoff_block(rec, t, kind)
-                 + f"\nAdd `--attempt {token}` to every `factory implement result` command you run for this ticket: "
-                 "a result without it is refused.")
-        run_id = _gated_launch(rec, f"t{pos}:{kind}:{len(hist)}:fresh",
-                               f"Launch a fresh builder for {iid} t{pos}",
-                               f"{rec['repo']}#{t['issue']} {what}", brief,
-                               f"implement {iid} t{pos}: fresh", f"{iid}-t{pos}-fresh")
+        key, title, context = (f"t{pos}:{kind}:{len(hist)}:fresh", f"Launch a fresh builder for {iid} t{pos}",
+                               f"{rec['repo']}#{t['issue']} {what}")
+        if _isolated(rec):  # every isolated build starts fresh: this one also carries the failure history
+            held = None
+            run_id = _gated(rec, key, title, context, lambda: _spool_task(rec, t, "\n" + _handoff_block(rec, t, kind)))
+        else:
+            held = versions.instructions(BUILD_SKILL, BUILD_AGENT)  # before the launch: a failure launches nothing
+            brief = (_ticket_brief(rec, t) + _handoff_block(rec, t, kind)
+                     + f"\nAdd `--attempt {token}` to every `factory implement result` command you run for this "
+                     "ticket: a result without it is refused.")
+            run_id = _gated_launch(rec, key, title, context, brief, f"implement {iid} t{pos}: fresh",
+                                   f"{iid}-t{pos}-fresh")
     except Exception as e:
         return _record_unsent(rec, t, f"t{pos} {kind} fresh builder not launched:",
                               f"t{pos} {kind} fresh builder not launched: {e}")

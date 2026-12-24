@@ -158,7 +158,8 @@ def fetch_base_sha(clone_path, base):
     return sources.run("git", "-C", clone_path, "rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}").strip()
 
 
-def _safe_read_task_json(task_json_path):
+def _safe_read_task_json(task_json_path, limit=65536):
+    """The JSON object in a regular file of at most limit bytes, opened without following a link; None otherwise."""
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -174,7 +175,14 @@ def _safe_read_task_json(task_json_path):
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
             return None
-        raw = os.read(fd, 65536)
+        raw = b""
+        while len(raw) <= limit:
+            chunk = os.read(fd, limit + 1 - len(raw))
+            if not chunk:
+                break
+            raw += chunk
+        if len(raw) > limit:
+            return None
         return json.loads(raw.decode("utf-8", errors="replace"))
     except Exception:
         return None
@@ -213,6 +221,41 @@ def _require_group_member(gid, group_name):
         raise FactoryError(
             f"this process is not in group {group_name!r} (joined after this shell started? use: sg {group_name} -c ...)"
         )
+
+
+def write_task(tasks_dir, task_json, write_tar):
+    """Publish tasks/<task_json["id"]>/ for the fix agent: task.json, and src.tar written by write_tar(path). The
+    one writer of spool tasks, for fixes and for isolated implement tickets. The folder appears under its final
+    name only once both files are in place; on any failure nothing is left behind."""
+    tmp_dir = os.path.join(tasks_dir, f".{task_json['id']}")
+    final_dir = os.path.join(tasks_dir, task_json["id"])
+    os.makedirs(tasks_dir, exist_ok=True)
+    # Private (0700) while it is filled: the agent can list tasks/ and must not get a window to plant a
+    # symlink the factory would write through. Group access is granted only once both files exist.
+    group_name = config.get("fixlane.group", "fixspool")
+    gid = _resolve_group_gid(group_name)
+    if gid is None:
+        raise FactoryError(f"group {group_name!r} does not exist")
+    _require_group_member(gid, group_name)
+    try:
+        os.mkdir(tmp_dir, 0o700)
+        task_json_path = os.path.join(tmp_dir, "task.json")
+        fd = os.open(task_json_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
+        with open(fd, "w", encoding="utf-8") as f:
+            json.dump(task_json, f, indent=2)
+            f.write("\n")
+        tar_path = os.path.join(tmp_dir, "src.tar")
+        write_tar(tar_path)
+        for path in (task_json_path, tar_path):
+            os.chown(path, -1, gid)
+            os.chmod(path, 0o640)
+        os.chown(tmp_dir, -1, gid)
+        os.chmod(tmp_dir, 0o3770)  # sticky: the agent may add failed.txt, never replace the two files
+        os.replace(tmp_dir, final_dir)
+    except BaseException:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+        raise
+    return final_dir
 
 
 def has_task_dir(tasks_dir, repo, number, state=None):
@@ -543,24 +586,12 @@ def _run_locked(dry=False, now=None):
         repo_slug = c["gate_repo"].replace("/", "-")
         task_id = f"{repo_slug}-{c['number']}-{utc_stamp}"
 
-        tmp_dir = os.path.join(tasks_dir, f".{task_id}")
-        final_dir = os.path.join(tasks_dir, task_id)
         try:
             with levels.gate("send-agent", f"fixlane:{c['repo']}#{c['number']}", product=product_of(c["repo"], products),
                              now=now, title=f"Fix {c['repo']}#{c['number']}",
                              context=f"The fix lane wants to build issue (title from the tracker, data): {c['title'][:200]!r}"):
                 clone_path = os.path.expanduser(rcfg.get("path", ""))
                 base_sha = fetch_base_sha(clone_path, base)
-
-                os.makedirs(tasks_dir, exist_ok=True)
-                # Private (0700) while it is filled: the agent can list tasks/ and must not get a window to plant a
-                # symlink the factory would write through. Group access is granted only once both files exist.
-                group_name = config.get("fixlane.group", "fixspool")
-                gid = _resolve_group_gid(group_name)
-                if gid is None:
-                    raise FactoryError(f"group {group_name!r} does not exist")
-                _require_group_member(gid, group_name)
-                os.mkdir(tmp_dir, 0o700)
 
                 task_json = {
                     "id": task_id,
@@ -573,21 +604,8 @@ def _run_locked(dry=False, now=None):
                     "base_sha": base_sha,
                     "url": c["url"],
                 }
-                task_json_path = os.path.join(tmp_dir, "task.json")
-                fd = os.open(task_json_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640)
-                with open(fd, "w", encoding="utf-8") as f:
-                    json.dump(task_json, f, indent=2)
-                    f.write("\n")
-
-                tar_path = os.path.join(tmp_dir, "src.tar")
-                sources.run("git", "-C", clone_path, "archive", "--format=tar", "-o", tar_path, base_sha)
-
-                for path in (task_json_path, tar_path):
-                    os.chown(path, -1, gid)
-                    os.chmod(path, 0o640)
-                os.chown(tmp_dir, -1, gid)
-                os.chmod(tmp_dir, 0o3770)  # sticky: the agent may add failed.txt, never replace the two files
-                os.replace(tmp_dir, final_dir)
+                write_task(tasks_dir, task_json, lambda tar_path: sources.run(
+                    "git", "-C", clone_path, "archive", "--format=tar", "-o", tar_path, base_sha))
 
                 with store.lock():
                     st = load_state()
@@ -638,8 +656,6 @@ def _run_locked(dry=False, now=None):
                 asks.append(f"{c['repo']}#{c['number']}: waiting on ask {e.ask_id}")
             continue
         except Exception as e:
-            if os.path.exists(tmp_dir):
-                shutil.rmtree(tmp_dir, ignore_errors=True)
             sys.stderr.write(f"fixlane: {c['repo']}#{c['number']}: {e}\n")
             continue
 
