@@ -1967,6 +1967,7 @@ def _growth_result(p):
 
 GROWTH_ACTIONS = {
     "pin": lambda p: growth.pin(_str(p, "id"), _flag(p)),
+    "allow": lambda p: growth.allow(_str(p, "id"), _flag(p)),
     "edit": _growth_edit,
     "snooze": lambda p: growth.snooze(_str(p, "id"), p.get("days")),
     "reject": lambda p: growth.reject(_str(p, "id"), _str(p, "rule", True)),
