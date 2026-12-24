@@ -189,6 +189,18 @@ class OpenCodeRunnerTest(unittest.TestCase):
         self.assertEqual(meta["killed"], "idle")
         self.assertEqual(meta["exit_code"], 124)
 
+    def test_default_idle_follows_bg_wait_ceiling(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "2700000"}):
+            self.assertEqual(runner._default_idle_seconds(), 3300)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "3600000"}):
+            self.assertEqual(runner._default_idle_seconds(), 4200)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS": "junk"}):
+            self.assertEqual(runner._default_idle_seconds(), 3300)
+        env = dict(os.environ)
+        env.pop("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", None)
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(runner._default_idle_seconds(), 3300)
+
     def test_timeout_watchdog_kills_long_run(self):
         config.set_value("runner.opencode.model", "opencode-go/glm-5.3")
         config.set_value("runner.idle_seconds", 999)

@@ -19,8 +19,10 @@ STATES = ("running", "waiting", "done", "failed")
 _MIN_DT = datetime.min.replace(tzinfo=timezone.utc)
 DEFAULT_CLAUDE_BIN = "claude"
 DEFAULT_OPENCODE_BIN = "opencode"
-# Claude stream-json is silent while a tool runs (a long factory-test suite): keep the idle bound loose
-DEFAULT_IDLE_SECONDS = 1800
+# Claude stream-json is silent while a tool runs (a long factory-test batch) or while it waits for a background
+# sub-agent (up to CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS): the idle bound must sit above both
+DEFAULT_IDLE_SECONDS = 3300
+_IDLE_MARGIN_SECONDS = 600
 DEFAULT_MAX_MINUTES = 240
 _LIMIT_RE = re.compile(
     r"usage limit|quota|rate limit|insufficient credit|no capacity|(?<!\d)(?:429|402)(?!\d)",
@@ -258,6 +260,17 @@ def _positive_config_number(key, default):
     return val if math.isfinite(val) and val > 0 else default
 
 
+def _default_idle_seconds():
+    """3300 s, or the Claude background-wait ceiling plus a margin when that is higher."""
+    try:
+        ceiling = float(os.environ.get("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", "")) / 1000
+    except ValueError:
+        ceiling = 0
+    if not math.isfinite(ceiling) or ceiling <= 0:
+        return DEFAULT_IDLE_SECONDS
+    return max(DEFAULT_IDLE_SECONDS, ceiling + _IDLE_MARGIN_SECONDS)
+
+
 def _iso_epoch(value):
     if not isinstance(value, str) or not value.strip():
         return None
@@ -313,7 +326,7 @@ def _check_watchdog(run_dir, run_id):
     if initialized:
         _write_meta(run_id, meta)
 
-    idle_seconds = _positive_config_number("runner.idle_seconds", DEFAULT_IDLE_SECONDS)
+    idle_seconds = _positive_config_number("runner.idle_seconds", _default_idle_seconds())
     max_minutes = _positive_config_number("runner.max_minutes", DEFAULT_MAX_MINUTES)
     reason = None
     if now - started_ts > max_minutes * 60:
