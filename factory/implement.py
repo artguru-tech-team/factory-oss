@@ -523,6 +523,7 @@ def result(iid, pos, patch, result_md, attempt=None, model=None):
     for path, what in ((patch, "patch"), (result_md, "result")):
         if not os.path.isfile(path):
             raise FactoryError(f"{what} file not found: {path}")
+    model = (model or "").strip()  # a blank --model is no model
     with _lock(iid) as got:
         if not got:
             raise _busy(iid)

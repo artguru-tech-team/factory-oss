@@ -49,11 +49,13 @@ def _digest(path):
             h.update(b"\1link " + os.fsencode(real))
         elif os.path.isdir(real):  # a folder link inside: its folder is walked under its own name
             h.update(b"\1link " + os.fsencode(os.path.relpath(real, root)))  # the same in every checkout
+        elif not os.path.isfile(real):  # a dangling link, a pipe or a device: never opened, a read could block
+            h.update(b"\1unreadable")
         else:
             try:
                 with open(real, "rb") as f:
                     data = f.read(MAX_BYTES - total + 1)  # the cap holds even if the file grows meanwhile
-            except OSError:  # a dangling link or an unreadable file: counted as such, never fails the record
+            except OSError:  # an unreadable file: counted as such, never fails the record
                 data = b"\1unreadable"
             total += len(data)
             if total > MAX_BYTES:

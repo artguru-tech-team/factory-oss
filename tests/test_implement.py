@@ -533,6 +533,9 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
                                  "--model", "sonnet")[0], 0)
         self.assertNotIn("versions", self.show("i1")["tickets"][0])
+        self.set_statuses("building")
+        self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
+                                 "--model", "  ")[:2], (0, "ok: i1 t1 built\n"))  # blank: no model, no error
         os.remove(patch)  # the builder's worktree is gone: the factory keeps its own copy
         with open(t1["patch"], encoding="utf-8") as f:
             self.assertEqual(f.read(), json.dumps("diff"))

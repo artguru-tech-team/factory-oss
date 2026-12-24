@@ -97,6 +97,8 @@ class VersionsTest(unittest.TestCase):
         os.remove(os.path.join(self.skill, "shared"))
         os.symlink(shared[1], os.path.join(self.skill, "shared"))
         self.assertNotEqual(self.record(), folder_linked)  # re-pointed: a new version
+        os.mkfifo(os.path.join(self.skill, "pipe"))  # opening it would block forever
+        self.assertNotEqual(self.record(), linked)  # listed, never opened
         big = os.path.join(self.tmp.name, "big")
         os.makedirs(big)
         self.write(os.path.join(big, "SKILL.md"), "x")
