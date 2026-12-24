@@ -1186,7 +1186,7 @@ class RecordTest(unittest.TestCase):
         self.assert_no_clone_left()
 
 
-    # ---------- isolated builders (DF-10) ----------
+    # ---------- isolated builders ----------
 
     def isolated_setup(self):
         """i1 filed, origin a local bare repo, o/r built in the fix lane's sandbox through a spool under the test folder."""
@@ -1201,6 +1201,7 @@ class RecordTest(unittest.TestCase):
         self.addCleanup(env.stop)
         config.set_value("fixlane.rules", self.write("rules.json", {"bases": ["develop"], "repos": {"r": {"github": "o/r"}}}))
         config.set_value("fixlane.group", str(os.getgid()))
+        config.set_value("fixlane.gate_user", str(os.getuid()))  # the test plays the gate
         config.set_value("implement.isolated", '["o/r"]', as_json=True)
         self.launched = len(self.runs.launched)
 
@@ -1267,6 +1268,7 @@ class RecordTest(unittest.TestCase):
                       "builder", out)
         t1, task = self.task(1)
         self.assertNotEqual(t1["spool_task"], first)
+        self.assertFalse(os.path.lexists(os.path.join(self.spool, "tasks", first)))  # judged: never built again
         self.assertEqual(t1["status"], "invalid")
         self.assertIn("more than 10 non-test files", task["body"])
         self.verdict(1, patch="diff", stats={"base_sha": "0" * 40})  # checked against a base the task never had
@@ -1275,6 +1277,24 @@ class RecordTest(unittest.TestCase):
                       "fresh builder", out)
         self.assertEqual(self.statuses()[0], "building")
         self.assertEqual(len(self.runs.launched), self.launched)
+        self.assertNotIn("fresh_attempt", self.show("i1")["tickets"][0])  # only the factory hands in the result
+
+    def test_isolated_verdict_not_owned_by_the_gate_or_a_failed_write_never_strands_the_ticket(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        config.set_value("fixlane.gate_user", str(os.getuid() + 1))  # a verdict the agent could have planted
+        self.verdict(1, patch="diff")
+        with mock.patch.object(implement.fixlane, "write_task", side_effect=PermissionError("chown refused")):
+            code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out, "launched none\nt1 invalid message not sent: spool task not written: chown refused\n")
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual(t1["invalid"][-1]["reason"], "unreadable gate verdict")
+        self.assertEqual((t1["status"], t1.get("unsent"), t1.get("spool_task")), ("invalid", True, None))
+        self.assertIn("t1 invalid patch (unreadable gate verdict): sent back to its builder",
+                      cli_run("implement", "advance", "i1")[1])  # the next run retries it
+        self.assertEqual(self.statuses()[0], "invalid")
+        self.assertTrue(self.show("i1")["tickets"][0]["spool_task"])
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
     def reviewing(self):

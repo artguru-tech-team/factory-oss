@@ -448,18 +448,19 @@ def _advance_one(iid):
         if rec["stage"] not in ("filed", "building"):
             raise FactoryError(f"implementation {iid} is {rec['stage']}, advance needs filed, building, reviewing or done")
         _max_builders()  # fail fast on bad config before merging or retrying
-        launched, reasons, merged = [], [], []
+        launched, reasons, merged, picked = [], [], [], set()
         for t in [t for t in rec["tickets"] if t.get("spool_task")]:  # isolated builds the gate has judged
             try:
                 if (msg := _pickup(rec, t)):
                     merged.append(msg)
+                    picked.add(t["position"])
             except FactoryError as e:
                 reasons.append(f"t{t['position']} not picked up: {e}")
         for t in [t for t in rec["tickets"] if t["status"] in ("built", "conflict", "invalid")]:
             try:  # merged in position order, one at a time under the record lock
                 if t["status"] == "built":
                     merged.append(_merge_one(rec, t))
-                elif t.get("unsent"):
+                elif t.get("unsent") and t["position"] not in picked:  # a send-back just tried waits for the next run
                     merged.append(_retry_hold(rec, t))
             except FactoryError as e:
                 reasons.append(f"t{t['position']} not merged: {e}")
@@ -574,7 +575,7 @@ def _built(rec, t, put, model):
     feature._write_feature(rec, _rel)
 
 
-# ---------- isolated builders (DF-10): the fix lane's sandboxed runner builds the ticket ----------
+# ---------- isolated builders: the fix lane's sandboxed runner builds the ticket ----------
 # For a repo in implement.isolated, no T3 builder is launched. The ticket becomes a spool task of the fix lane
 # (fixlane.write_task) with kind "implement": the fix agent builds it as its own Unix user, with no network but the
 # model, no GitHub credential and no other repo on disk, and hands its patch to the gate. The gate's check mode
@@ -601,8 +602,9 @@ def _spool_task(rec, t, note=""):
         raise FactoryError(f"{rec['repo']} is not in the fix lane rules, so the gate cannot check its patches")
     n = t.get("spool_n", 0) + 1
     task_id = f"impl-{rec['id']}-t{t['position']}-{n}-{secrets.token_hex(3)}"  # ids restart in another factory home
-    tmp = tempfile.mkdtemp(prefix="factory-spool-")
-    try:
+    tmp = None
+    try:  # a full disk or a refused chown is a FactoryError: callers leave the ticket for a retry, never stranded
+        tmp = tempfile.mkdtemp(prefix="factory-spool-")
         repo_dir = os.path.join(tmp, "repo")
         tip = _fresh_clone(rec, repo_dir)
         task = {"id": task_id, "kind": "implement", "repo": gate_repo, "number": t["issue"], "title": t["title"],
@@ -610,8 +612,11 @@ def _spool_task(rec, t, note=""):
                 "url": f"https://github.com/{rec['repo']}/issues/{t['issue']}"}
         fixlane.write_task(fixlane.get_tasks_dir(), task,
                            lambda tar: _git(repo_dir, "archive", "--format=tar", "-o", tar, tip))
+    except OSError as e:
+        raise FactoryError(f"spool task not written: {e}") from e
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
     t.update(spool_task=task_id, spool_n=n, spool_base=tip, spool_at=store.now_iso())
     return f"spool:{task_id}"
 
@@ -625,11 +630,17 @@ def _verdict_problem(res, task_id, base_sha):
     if res.get("decision") not in ("pr", "refuse"):
         return f"unknown gate decision {res.get('decision')!r}"
     if res["decision"] == "pr":
-        if (res.get("stats") or {}).get("base_sha") != base_sha:
+        stats = res.get("stats")
+        if not isinstance(stats, dict) or stats.get("base_sha") != base_sha:
             return "the gate checked the patch against another base than the task's"
         if not isinstance(res.get("patch"), str) or not res["patch"].strip():
             return "the gate verdict holds no patch"
     return None
+
+
+def _drop_task(task_id):
+    """Remove a judged spool task, best effort: the factory owns the folder, so the sticky bit does not stop it."""
+    shutil.rmtree(os.path.join(fixlane.get_tasks_dir(), task_id), ignore_errors=True)
 
 
 def _pickup(rec, t):
@@ -640,8 +651,15 @@ def _pickup(rec, t):
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
     failed = os.path.join(fixlane.get_tasks_dir(), task_id, "failed.txt")
     if os.path.lexists(verdict):
-        res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES)
+        # Only the gate writes there; its uid on the file still guards against a deploy that left the folder
+        # writable for the agent. ponytail: lstat then open, a swap in between needs that same write access.
+        st = os.lstat(verdict)
+        if st.st_uid != fixlane.user_uid("fixlane.gate_user", "fixgate") or st.st_nlink != 1:
+            res = None
+        else:
+            res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES)
         why = _verdict_problem(res, task_id, base)
+        _drop_task(task_id)
         if why is None and res["decision"] == "pr":
             def put(dst_patch, dst_result):
                 for dst, text in ((dst_patch, res["patch"]), (dst_result, str(res.get("result_md") or ""))):
@@ -655,12 +673,14 @@ def _pickup(rec, t):
             why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
     elif os.path.lexists(failed):
         _, text = fixlane.read_failed_txt(failed)
+        _drop_task(task_id)
         why = f"the isolated builder failed: {text[:200] or 'no reason given'}"
     else:
         started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
         if datetime.now(timezone.utc) - started < timedelta(hours=fixlane.TIMEOUT_HOURS):
             return None
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
+        _drop_task(task_id)  # a runner that has not started it yet must not build it next to the new task
     t.pop("spool_task")
     return _hold(rec, t, "invalid", base, reason=why)
 
@@ -759,7 +779,10 @@ def _send_back(rec, t):
     what = _what(kind, last)
     key, title, context = f"t{pos}:{kind}:{len(hist)}", f"Send {iid} t{pos} back to its builder", f"{rec['repo']}#{t['issue']} {what}"
     try:
-        if _isolated(rec):  # the isolated builder keeps nothing between tasks: a new task carries the failure
+        # The way the ticket was built, not the config now: a repo taken out of implement.isolated has no thread to
+        # message for a ticket built in the sandbox. The isolated builder keeps nothing between tasks: a new task
+        # carries the failure.
+        if str(t.get("run_id") or "").startswith("spool:"):
             note = f"\n\nA previous build of this ticket failed: {what}. Your source tree is the integration branch now."
             t["run_id"] = _gated(rec, key, title, context, lambda: _spool_task(rec, t, note))
         else:
@@ -809,7 +832,8 @@ def _launch_fresh_builder(rec, t):
         token = secrets.token_hex(4)
         key, title, context = (f"t{pos}:{kind}:{len(hist)}:fresh", f"Launch a fresh builder for {iid} t{pos}",
                                f"{rec['repo']}#{t['issue']} {what}")
-        if _isolated(rec):  # every isolated build starts fresh: this one also carries the failure history
+        iso = _isolated(rec)
+        if iso:  # every isolated build starts fresh: this one also carries the failure history
             held = None
             run_id = _gated(rec, key, title, context, lambda: _spool_task(rec, t, "\n" + _handoff_block(rec, t, kind)))
         else:
@@ -824,7 +848,10 @@ def _launch_fresh_builder(rec, t):
                               f"t{pos} {kind} fresh builder not launched: {e}")
     t["run_id"] = run_id
     t["fresh_run_id"] = run_id
-    t["fresh_attempt"] = token
+    if iso:  # only the factory hands in an isolated build's result, so no token fences an old builder
+        t.pop("fresh_attempt", None)
+    else:
+        t["fresh_attempt"] = token
     t["status"] = "building"
     t["instructions"] = held
     rec["stage"] = "building"

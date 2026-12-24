@@ -702,14 +702,19 @@ def _record(task_id, now, **fields):
 
 
 def _get_agent_uid():
-    agent_user = config.get("fixlane.agent_user", "fixagent")
+    return user_uid("fixlane.agent_user", "fixagent")
+
+
+def user_uid(key, default):
+    """The uid of the Unix user named (or numbered) in config key, or None when there is no such user."""
+    who = config.get(key, default)
     try:
-        return int(agent_user)
+        return int(who)
     except (ValueError, TypeError):
         pass
     try:
         import pwd
-        return pwd.getpwnam(str(agent_user)).pw_uid
+        return pwd.getpwnam(str(who)).pw_uid
     except (KeyError, ImportError, OverflowError):
         return None
 
