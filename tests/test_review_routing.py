@@ -570,6 +570,7 @@ class ReviewRoutingTest(unittest.TestCase):
             stderr="",
         )
         with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(hook, "case_gate", return_value=None), \
              mock.patch.object(hook.subprocess, "run", side_effect=[pr_view, stale_status]):
             stdin = io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}}))
             stdout = io.StringIO()
@@ -590,6 +591,7 @@ class ReviewRoutingTest(unittest.TestCase):
             stderr="",
         )
         with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(hook, "case_gate", return_value=None), \
              mock.patch.object(hook.subprocess, "run", side_effect=[pr_view, fresh_status]):
             stdin = io.StringIO(json.dumps({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}}))
             stdout = io.StringIO()

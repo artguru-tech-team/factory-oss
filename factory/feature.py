@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-from . import budget, config, levels, questions, review, review_trust, runner, sources, store, uploads
+from . import budget, cases, config, levels, questions, review, review_trust, runner, sources, store, uploads
 from .store import FactoryError
 
 STAGES = ["idea", "proto", "validated", "built", "reviewed", "pr", "released"]
@@ -38,6 +38,10 @@ BUILD_BRIEF = (
     "{idea}{answers}{material}\n\n"
     "Implement what the validated prototype {proto_id} shows (read `factory proto show {proto_id}` "
     "and its decisions), on branch factory/feat/{id} from the repo's default branch, with tests.\n"
+    "Run `factory proto cases show {proto_id}`: write one test per non-manual case (`factory proto cases test {proto_id} <case> <ref>`), "
+    "never change a case (flag bad wording with `factory proto cases wrong {proto_id} <case> ... --thread <your thread>`, "
+    "then `factory proto cases settle {proto_id} <case>` once the owner has answered), "
+    "and after opening the PR link it with `factory proto cases link {proto_id} {repo}#<pr>`.\n"
     "Push the branch and open a PR to the repo's default branch with `gh pr create -R {repo}`; never merge."
 )
 
@@ -45,6 +49,10 @@ REVIEW_BRIEF = (
     "Follow the factory-reviewer agent and the factory-policies skill.\n"
     "Work in a clone of https://github.com/{repo} at {work_repo} (clone it there if missing).\n\n"
     "Feature {id} (project: {project}, product: {product}): PR #{pr} on {repo}.\n"
+    "Check acceptance cases with `factory proto cases show {proto_id}` (and ensure PR #{pr} is linked via "
+    "`factory proto cases link {proto_id} {repo}#{pr}`): verify one test per non-manual case, never change a case, "
+    "and in the `spec` review JSON include every case id in `cases` (never `clean` with a failed case, an untested "
+    "non-manual case, or an open `wrong`).\n"
     "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; "
     "when a round is clean, post the `factory/review=success` status on the exact head SHA; never merge.{builder_note}"
 )
@@ -289,7 +297,10 @@ def _trusted_reviewers():
 
 
 def _review_clean(repo, sha, pr_num=None, base=None):
-    """Return True iff the newest factory/review commit status on sha is success from a trusted creator."""
+    """Return True iff the newest factory/review commit status on sha is success from a trusted creator, and a PR
+    linked to acceptance cases has a spec review of sha that judged them (no other lens checks the cases)."""
+    if pr_num is not None and cases.spec_review_missing(repo, pr_num, sha):
+        return False
     statuses = _gh_json("api", f"repos/{repo}/commits/{sha}/statuses")
     if not isinstance(statuses, list):
         return False

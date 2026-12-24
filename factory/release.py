@@ -16,7 +16,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from . import config, relay, screens, sources, store
+from . import cases, config, relay, screens, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -1385,6 +1385,14 @@ def plan_message(product: str, verdict: dict, prs: list[dict], queue_today: dict
 
     if ship_nums and (verdict.get("score") == "red" or any(pr_by_num.get(n, {}).get("color") == "red" for n in ship_nums)):
         lines.append("Watch: 60 minutes")
+    repo = (release().get("products", {}).get(product) or {}).get("repo")
+    if not repo:
+        repos = (store.products().get(product) or {}).get("repos") or []
+        repo = repos[0] if repos else None
+    checklist = cases.release_checklist_lines(repo, ship_nums)
+    if checklist:
+        lines.append("Manual checks:")
+        lines.extend(checklist)
 
     lines.append(f"Follow the release-manager skill for {product}.")
 
@@ -1788,8 +1796,8 @@ def plan(now: datetime | None = None, only: str | None = None, dry: bool = False
         prod_cfg = products_cfg[name]
         thread = prod_cfg["thread"]
         prs = computed_prs.get(name, [])
-        msg = plan_message(name, claimed_v, prs, queue_today=None if already_queue_relayed else q_today)
         try:
+            msg = plan_message(name, claimed_v, prs, queue_today=None if already_queue_relayed else q_today)
             relay.enqueue_message(thread, msg, kind="release")
             actually_relayed.add(name)
             if q_today and not already_queue_relayed and q_today.get("asks_new"):

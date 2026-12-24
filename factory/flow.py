@@ -359,6 +359,8 @@ def _action(row, now, warnings):
             rel = str(v.get("file") or f"protos/{x['id']}/v{v['v']}.html")
             return {"kind": "validate", "proto": x["id"], "v": v["v"], "name": x.get("feature") or x["id"],
                     "url": f"{rel}?t={store.proto_token(rel)}" if rel.startswith("protos/") else None,
+                    "hasCases": bool(v.get("cases")),
+                    **({"cases": v["cases"]} if v.get("cases") else {}),
                     **({"undo": True} if note else {})}
     if note:
         return {"kind": "nudged", "at": store.iso(note), "undo": True}  # the note Undo removes; a sent agent stays

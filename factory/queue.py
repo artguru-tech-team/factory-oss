@@ -4,7 +4,7 @@ import time
 from datetime import datetime
 from urllib.parse import quote, urlsplit
 
-from . import config, release, review_trust, sources, store
+from . import cases, config, release, review_trust, sources, store
 from .store import FactoryError
 
 _sleep = time.sleep
@@ -337,6 +337,7 @@ def open_prs(product: dict) -> list[dict]:
                 "failing_contexts": failing_contexts,
                 "has_pending": has_pending,
                 "review_state": review_state,
+                "head": head_ref_oid,
             })
 
         page_info = pr_data.get("pageInfo") or {}
@@ -498,6 +499,10 @@ def classify(
             "why": "needs factory/review success",
             "does": "review loop agent",
         }
+
+    # 9b. Linked to acceptance cases: the clean status needs a spec review of this head that judged them
+    if why := cases.spec_review_missing(repo, pr["number"], pr.get("head") or ""):  # no head: fails closed
+        return {"group": "review", "status": "review", "why": why, "does": "review loop agent (spec lens)"}
 
     # 10. Feature, ready: title starts with feat, CI green, review clean
     if FEAT_RE.match(title):

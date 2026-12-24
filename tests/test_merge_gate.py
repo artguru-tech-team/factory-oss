@@ -25,6 +25,50 @@ merge_gate = load_merge_gate()
 
 
 class MergeGateTest(unittest.TestCase):
+    def setUp(self):
+        gate = mock.patch.object(merge_gate, "case_gate", return_value=None)  # tested on its own below
+        self.case_gate = gate.start()
+        self.addCleanup(gate.stop)
+
+    def test_a_pr_linked_to_acceptance_cases_needs_their_spec_review(self):
+        sha = "ab" * 20
+        pr_view = mock.Mock(returncode=0, stdout=json.dumps({"headRefOid": sha, "url": "https://github.com/acme/app/pull/12"}), stderr="")
+        st = mock.Mock(returncode=0, stdout=json.dumps([
+            {"context": "factory/review", "state": "success", "creator": {"login": "alice"}}]), stderr="")
+        self.case_gate.return_value = "acme/app#12 is linked to the acceptance cases of p@v1: it needs a clean spec review"
+        with mock.patch.dict(os.environ, {"FACTORY_REVIEW_TRUSTED": "alice"}, clear=False), \
+             mock.patch.object(merge_gate.subprocess, "run", side_effect=[pr_view, st]):
+            out = self._run_main({"tool_name": "Bash", "tool_input": {"command": "gh pr merge 12 -R acme/app"}})
+        hook_out = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(hook_out["permissionDecision"], "deny")
+        self.assertIn("acceptance cases", hook_out["permissionDecisionReason"])
+        self.case_gate.assert_called_once_with("acme/app", "https://github.com/acme/app/pull/12", sha, None)
+
+    def test_case_gate_reads_the_factory_cli_and_fails_closed(self):
+        real = load_merge_gate().case_gate
+        run = merge_gate.subprocess.run
+        cases_ = [
+            (mock.Mock(returncode=0, stdout="ok", stderr=""), None),
+            (mock.Mock(returncode=3, stdout="blocked: needs a spec review\n", stderr=""), "needs a spec review"),
+            (mock.Mock(returncode=2, stdout="", stderr="invalid choice: 'gate'"),  # an older CLI: blocks too
+             "could not check the acceptance cases (invalid choice: 'gate')"),
+            (mock.Mock(returncode=1, stdout="", stderr="boom"), "could not check the acceptance cases (boom)"),
+            (FileNotFoundError(), None),  # no factory on this machine at all
+        ]
+        with mock.patch.dict(os.environ, {"FACTORY_HOME": "/tmp/fh"}), mock.patch("subprocess.run", side_effect=[FileNotFoundError()]):
+            self.assertIn("no factory CLI", real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20))
+        env = {k: v for k, v in os.environ.items() if k != "FACTORY_HOME"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("os.path.isdir", return_value=True), \
+             mock.patch("subprocess.run", side_effect=[FileNotFoundError()]):  # the live host: ~/.factory, no env var
+            self.assertIn("no factory CLI", real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20))
+        for res, want in cases_:
+            with self.subTest(res=res), mock.patch.dict(os.environ, env, clear=True), \
+                 mock.patch("os.path.isdir", return_value=False), \
+                 mock.patch("subprocess.run", side_effect=[res]) as m:
+                self.assertEqual(real("acme/app", "https://github.com/acme/app/pull/12", "ab" * 20), want)
+                self.assertEqual(m.call_args.args[0][:4], ["factory", "proto", "cases", "gate"])
+        self.assertIs(merge_gate.subprocess.run, run)
+
     def _run_main(self, payload):
         stdin = io.StringIO(json.dumps(payload))
         stdout = io.StringIO()

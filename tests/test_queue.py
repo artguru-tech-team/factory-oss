@@ -589,6 +589,12 @@ class QueueTest(unittest.TestCase):
 
 
 class QueueFixesTest(unittest.TestCase):
+    def setUp(self):  # classify reads the acceptance-case links from the factory home
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+
     def _pr(self, **kw):
         base = {"number": 1, "title": "fix x", "baseRefName": "develop", "is_bot": False, "mergeable": "MERGEABLE",
                 "failing_contexts": 0, "has_pending": False, "updatedAt": "2026-11-08T10:00:00Z", "review_state": "SUCCESS"}

@@ -7,13 +7,15 @@ import re
 import statistics
 from urllib.parse import quote
 
-from . import board, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
+from . import board, cases, config, explore, fixlane, org, quota, release, sources, store, t3, tokens
 from .store import FactoryError
 
 REL = "reviews.jsonl"
 LENSES = ("adversarial", "coupling", "spec", "security", "money", "privacy", "hygiene")
 SIMPLIFY_LENS = "simplify"
 PLAN_LENSES = (SIMPLIFY_LENS,) + LENSES
+# Pure reading lenses need not run tests to record a clean verdict.
+NO_TESTS_EXEMPT_LENSES = frozenset({"privacy", "security", "hygiene", "coupling", "spec"})
 TIERS = ("low", "medium", "high", "money")
 TIER_RANK = {tier: idx for idx, tier in enumerate(TIERS)}
 DEFAULT_ROUNDS = 3
@@ -160,7 +162,7 @@ def validate_review(data):
     """Pure validator for a reviewer JSON verdict. Returns a clean copy or raises FactoryError."""
     if not isinstance(data, dict):
         raise FactoryError("review: must be a JSON object")
-    _check_keys(data, REVIEW_KEYS)
+    _check_keys({k: v for k, v in data.items() if k not in ("cases", "prototype")}, REVIEW_KEYS)
 
     verdict = data["verdict"]
     if not isinstance(verdict, str) or verdict not in VERDICTS:
@@ -185,11 +187,16 @@ def validate_review(data):
                     f"verdict: cannot be 'clean' with findings[{i}].severity={item['severity']!r}"
                 )
 
-    return {
+    out = {
         "verdict": verdict,
         "findings": findings,
         "rules_wanted": rules_wanted,
     }
+    if "cases" in data:
+        out["cases"] = cases.validate_review_cases(data["cases"], _require_non_empty_str)
+    if "prototype" in data:  # a spec review's answer to "which prototype does this PR build?" (an id or "none")
+        out["prototype"] = _require_non_empty_str(data["prototype"], "prototype").strip()
+    return out
 
 
 def parse_repo_pr(target):
@@ -228,7 +235,179 @@ def _load_review_file(file_path):
         raise FactoryError(f"file: invalid JSON ({e})")
 
 
-def record(target, sha, lens, model, file_path):
+# A command counts only at the start of a shell segment, after env assignments and wrappers, so
+# `grep pytest` is not a test run. ponytail: splits on ;&| even inside quotes; a real shell parser if that misleads.
+_SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
+_PREFIX = (r"^\s*(?:\w+=\S*\s+|(?:env|nohup|nice|command)\s+|timeout\s+(?:-\S+\s+)*\S+\s+"
+           r"|(?:uv|poetry|pipenv)\s+run\s+)*(?:\S*/)?")
+# A patch the reviewer saw: a git header or a hunk header at a line start, also inside Read's numbered output,
+# colored output (--color=always) and merge diffs (diff --cc, @@@ hunks).
+_PATCH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:\x1b\[[0-9;]*m)*"
+                       r"(?:diff --(?:git|cc|combined) |@@@? (?:-\d+(?:,\d+)? )+\+\d+(?:,\d+)? @@)", re.MULTILINE)
+# The file names a patch header shows (also after Read's line numbers): `--- a/X` and `+++ b/Y` up to a tab or the
+# line end, so names with spaces survive; `rename from/to X` for a pure rename; `diff --git a/X b/Y` without spaces.
+_PATCH_PATH_RE = re.compile(r"^(?:\s*\d+[\t\u2192])?(?:(?:---|\+\+\+) ([^\t\n]+)|rename (?:from|to) ([^\n]+)"
+                            r"|diff --git (\S+) (\S+)$)", re.MULTILINE)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+_PREFIX_RE = re.compile(r"^[abciwo12]/")  # git's a/ b/, --mnemonic-prefix c/ i/ w/ o/, and 1/ 2/
+
+
+def _patch_paths(text):
+    """The repo paths a patch names. Handles C-quoted names ("a/caf\\303\\251.py") and --no-prefix output."""
+    paths = set()
+    for m in _PATCH_PATH_RE.finditer(_ANSI_RE.sub("", text)):
+        for raw in m.groups():
+            name = (raw or "").rstrip("\r")
+            if not name or name == "/dev/null":
+                continue
+            if len(name) >= 2 and name[0] == name[-1] == '"':
+                try:
+                    name = name[1:-1].encode("latin-1", "backslashreplace").decode("unicode_escape") \
+                        .encode("latin-1").decode("utf-8")
+                except (UnicodeError, ValueError):
+                    continue
+            paths.add(name)
+            paths.add(_PREFIX_RE.sub("", name))  # a --no-prefix name like `b/x.py` stays as it was too
+    return paths
+_TEST_CMD = re.compile(_PREFIX + r"(?:pytest|py\.test|vitest|jest|(?:npx|bunx)\s+(?:vitest|jest)"
+                       r"|python[\d.]*\s+(?:-\S+\s+)*-m\s*(?:pytest|unittest)|(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test"
+                       r"|node\s+(?:-\S+\s+)*--test|go\s+test|cargo\s+test)\b")
+
+
+def _runs_tests(cmd):
+    """True when one Bash tool command string runs a test suite."""
+    return any(_TEST_CMD.match(x) for x in _SEGMENT_SPLIT.split(cmd))
+
+
+def _result_text(block):
+    """The text of one tool_result block (a string, or a list of text parts)."""
+    c = block.get("content")
+    if isinstance(c, str):
+        return c
+    if isinstance(c, list):
+        return "\n".join(p.get("text", "") for p in c if isinstance(p, dict) and isinstance(p.get("text"), str))
+    return ""
+
+
+def _parse_event_timestamp(raw_ts):
+    if not isinstance(raw_ts, str) or not raw_ts.strip():
+        return None
+    try:
+        dt = datetime.fromisoformat(raw_ts.strip())
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _read_transcript_evidence(transcript_path):
+    """Extract evidence summary from a Claude Code subagent JSONL transcript, or None if unrecognised."""
+    transcript_path = _require_non_empty_str(transcript_path, "transcript")
+    try:
+        f = open(transcript_path, encoding="utf-8")
+    except OSError as e:
+        raise FactoryError(f"transcript: could not read {transcript_path!r}: {e.strerror or e}")
+
+    diff_read = False
+    patch_paths = set()
+    commands = 0
+    tool_uses = 0
+    tests_run = False
+    first_ts = None
+    last_ts = None
+
+    try:
+        with f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(obj, dict):
+                    continue
+
+                ts = _parse_event_timestamp(obj.get("timestamp"))
+                if ts is not None:
+                    if first_ts is None:
+                        first_ts = ts
+                    last_ts = ts
+
+                msg = obj.get("message")
+                if not isinstance(msg, dict):
+                    continue
+                content = msg.get("content")
+                if not isinstance(content, list):
+                    continue
+                if obj.get("type") == "user" or msg.get("role") == "user":
+                    # The diff counts as read when a tool's output showed a patch, whatever command produced it:
+                    # `git diff > /dev/null` or `| wc -l` show none, `git diff --stat -p` or `cat pr.diff` do.
+                    for b in content:
+                        if isinstance(b, dict) and b.get("type") == "tool_result":
+                            text = _result_text(b)
+                            if _PATCH_RE.search(text):
+                                diff_read = True
+                                patch_paths.update(_patch_paths(text))
+                    continue
+                if obj.get("type") not in (None, "assistant") or msg.get("role") not in (None, "assistant"):
+                    continue
+                for block in content:
+                    if not isinstance(block, dict) or block.get("type") != "tool_use":
+                        continue
+                    tool_uses += 1
+                    name = block.get("name")
+                    inp = block.get("input") if isinstance(block.get("input"), dict) else {}
+                    if name == "Bash":
+                        commands += 1
+                        cmd = inp.get("command")
+                        if isinstance(cmd, str) and cmd.strip():
+                            tests_run = tests_run or _runs_tests(cmd)
+    except UnicodeDecodeError as e:
+        raise FactoryError(f"transcript: invalid UTF-8 in {transcript_path!r}: {e}")
+
+    if tool_uses == 0:
+        return None
+    duration_s = round(max(0.0, (last_ts - first_ts).total_seconds()), 3) if first_ts and last_ts else None
+    return {
+        "_patch_paths": patch_paths,  # record() checks them against the PR's files, then drops them
+        "diff_read": diff_read,
+        "commands": commands,
+        "tests_run": tests_run,
+        "duration_s": duration_s,
+    }
+
+
+def _review_flags(verdict, lens, evidence):
+    """Compute quality flags for a recorded review (flag-only, never refuses)."""
+    if verdict != "clean":
+        return []
+    if evidence is None:  # no transcript given: say so, without blaming the reviewer
+        return ["no_evidence"]
+    flags = [] if evidence["diff_read"] else ["no_diff_read"]
+    if not evidence["tests_run"] and lens not in NO_TESTS_EXEMPT_LENSES:
+        flags.append("no_tests")
+    return flags
+
+
+def _diff_of_this_pr(evidence, repo, pr, gh):
+    """Narrow diff_read to a patch that names one of the PR's files. Best effort: when the file list cannot be
+    read, any patch counts, as the flags are a hint."""
+    paths = evidence.pop("_patch_paths", set())
+    if not evidence["diff_read"]:
+        return
+    try:
+        files = _pr_files(gh, repo, pr)
+    except Exception:
+        return
+    names = {f.get(k) for f in files if isinstance(f, dict) for k in ("filename", "previous_filename")} - {None}
+    if names and paths:  # a hunk-only patch (no header) names no file: it still counts
+        evidence["diff_read"] = bool(paths & names)
+
+
+def record(target, sha, lens, model, file_path, transcript_path=None, gh_json=None):
     """Validate inputs and review JSON, then append one record to reviews.jsonl under store.lock()."""
     repo, pr = parse_repo_pr(target)
     if not isinstance(sha, str) or not SHA_RE.fullmatch(sha):
@@ -239,6 +418,10 @@ def record(target, sha, lens, model, file_path):
 
     raw = _load_review_file(file_path)
     validated = validate_review(raw)
+    evidence = _read_transcript_evidence(transcript_path) if transcript_path is not None else None
+    if evidence is not None:
+        _diff_of_this_pr(evidence, repo, pr, gh_json or sources.gh_json)
+    flags = _review_flags(validated["verdict"], lens, evidence)
 
     entry = {
         "at": store.now_iso(),
@@ -248,8 +431,17 @@ def record(target, sha, lens, model, file_path):
         "lens": lens,
         "model": model,
         "review": validated,
+        "evidence": evidence,
+        "flags": flags,
     }
+    branch = cases.lane_branch(repo, pr) if lens == "spec" else None  # network: before the lock
     with store.lock():
+        if lens == "spec":
+            checked = cases.check_review(repo, pr, validated, branch)
+            if checked:
+                entry["cases_for"] = checked  # which prototype versions these case results judged
+            elif validated.get("prototype") == "none" and (ask := cases.none_ask(repo, pr, sha)):
+                entry["none_ask"], entry["none_for"] = ask, f"{repo}#{pr}".lower()  # the owner confirms it
         store.append_line(REL, entry)
     return entry
 

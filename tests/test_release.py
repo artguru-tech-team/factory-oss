@@ -3637,6 +3637,47 @@ class ReleasePlanTest(unittest.TestCase):
         self.assertIn("Verdict: solo-red", enqueued_msgs[0])
         self.assertIn("#102", enqueued_msgs[0])
 
+    def test_plan_handles_bad_protos_json_and_plan_message_error(self):
+        self.ok(
+            "release", "product", "add", "app",
+            "--repo", "acme/app",
+            "--flow", "release-branch",
+            "--project", "app-proj",
+            "--thread", "t-app-thread",
+        )
+        self.ok("release", "product", "set", "app", "--mode", "live")
+        pr101 = make_pr(101, "2026-11-01T10:00:00Z", color="green", title="Feature A")
+
+        # Corrupt protos.json (valid JSON, wrong shape -> store.protos() raises FactoryError)
+        store.write(store.PROTOS_REL, {"bad": "shape"})
+
+        verdict = {"verdict": "ship-all", "ship": [101], "held": [], "at": "2026-11-02T07:00:00Z"}
+        msg = release.plan_message("app", verdict, [pr101])
+        self.assertIn("Manual checks:\n  - could not read prototypes:", msg)
+        self.assertEqual(msg.count("Manual checks:"), 1)
+
+        enqueued_msgs = []
+        with mock.patch("factory.release.newest_green_sha", return_value=(None, None)), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr101], "basesha", [])), \
+             mock.patch("factory.release.ci_green", return_value=True), \
+             mock.patch("factory.relay.enqueue_message", side_effect=lambda t, m, kind="release": enqueued_msgs.append(m)):
+            verdicts = release.plan(now=self.mon)
+
+        self.assertEqual(len(enqueued_msgs), 1)
+        self.assertIn("Manual checks:\n  - could not read prototypes:", enqueued_msgs[0])
+        self.assertTrue(verdicts["app"]["relayed"])
+
+        # If plan_message raises unexpectedly on a new day, relayed is rolled back to False
+        next_day = self.mon + timedelta(days=1)
+        with mock.patch("factory.release.newest_green_sha", return_value=(None, None)), \
+             mock.patch("factory.release.unreleased_prs", return_value=([pr101], "basesha", [])), \
+             mock.patch("factory.release.ci_green", return_value=True), \
+             mock.patch("factory.release.plan_message", side_effect=RuntimeError("boom")):
+            verdicts2 = release.plan(now=next_day)
+
+        self.assertFalse(verdicts2["app"]["relayed"])
+        self.assertEqual(verdicts2["app"]["relayError"], "boom")
+
     def test_has_release_in_flight_relayed_verdict(self):
         self.ok(
             "release", "product", "add", "c2e",

@@ -865,6 +865,65 @@ dialog.drawer[open]::backdrop{background:rgba(8,9,10,.55)}
 @media (min-width:900px){.older-row{padding-left:38px}}
 @media (max-width:899px){.older-row{padding-left:26px}}
 .sb-box{background:rgba(235,87,87,.06);border:.5px solid rgba(235,87,87,.35);border-radius:6px;padding:10px 12px;margin:0;line-height:1.55}
+#protoDrawer .prop{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.ac-hd{display:flex;align-items:center;justify-content:space-between;gap:8px 12px;flex-wrap:wrap;margin-bottom:10px}
+.ac-hd h2{margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ac-list{display:flex;flex-direction:column;gap:8px}
+.ac-row{background:var(--obsidian);border-radius:8px;box-shadow:inset 0 0 0 1px var(--graphite);padding:11px 13px;display:flex;flex-direction:column;gap:8px}
+.ac-row.is-failed{box-shadow:inset 0 0 0 1px rgba(235,87,87,.42);border-left:3px solid var(--red)}
+.ac-row.is-untested,.ac-row.is-flagged{box-shadow:inset 0 0 0 1px rgba(242,153,74,.4);border-left:3px solid var(--orange)}
+.ac-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.ac-main{display:flex;align-items:flex-start;gap:10px;min-width:0;flex:1}
+.ac-num{font:400 12px var(--mono);color:var(--ash);min-width:22px;padding-top:1px;flex:none}
+.ac-text{font-size:13.5px;line-height:1.5;color:var(--paper);min-width:0;overflow-wrap:anywhere}
+.ac-kw{color:var(--fog);font-weight:510}
+.ac-acts{display:flex;align-items:center;gap:6px;flex:none;flex-wrap:wrap}
+.ac-meta{display:flex;align-items:center;gap:6px 8px;flex-wrap:wrap;padding-left:32px;font-size:12px}
+.ac-ev{padding-left:32px;font-size:12px;color:var(--fog);line-height:1.45;overflow-wrap:anywhere}
+.ac-ev.bad{color:#f29c9c}
+.ac-ev.warn{color:#f6b478}
+.ac-badge{height:22px;padding:0 8px;border:1px solid transparent}
+.ac-badge.ok{background:rgba(39,166,68,.12);color:#5bd176;border-color:rgba(39,166,68,.28)}
+.ac-badge.bad{background:rgba(235,87,87,.12);color:#f28080;border-color:rgba(235,87,87,.3)}
+.ac-badge.warn{background:rgba(242,153,74,.12);color:#f6b478;border-color:rgba(242,153,74,.3)}
+.ac-badge.manual{background:rgba(99,102,241,.14);color:#a5a8f8;border-color:rgba(99,102,241,.28)}
+.ac-badge.muted{background:var(--wash2);color:var(--ash);border-color:var(--line)}
+.ac-chk{display:inline-flex;align-items:center;gap:6px;min-height:26px;padding:0 9px;border-radius:9999px;border:1px solid var(--graphite);background:var(--wash2);color:var(--fog);font-size:12px;cursor:pointer;user-select:none}
+.ac-chk:hover{background:var(--wash);color:var(--mist)}
+.ac-chk input{appearance:none;width:13px;height:13px;border-radius:3px;border:1.5px solid var(--fog);background:transparent;margin:0;display:grid;place-items:center;cursor:pointer;flex:none}
+.ac-chk input:checked{background:var(--iris);border-color:var(--iris)}
+.ac-chk input:checked::after{content:"";width:7px;height:4px;border-left:1.6px solid #fff;border-bottom:1.6px solid #fff;transform:rotate(-45deg) translate(.5px,-.5px)}
+.ac-chk:has(input:checked){background:rgba(99,102,241,.14);border-color:rgba(99,102,241,.35);color:#c2c4fb}
+.ac-edit{display:flex;flex-direction:column;gap:8px;padding-left:32px}
+.ac-edit textarea,.ac-add textarea{min-height:64px;background:var(--carbon);color:var(--paper)}
+.ac-edit-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.ac-edit-acts{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ac-err{font-size:12px;color:var(--red)}
+.ac-add{margin-top:10px;padding:12px 14px;border-radius:8px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--smoke);display:flex;flex-direction:column;gap:8px}
+.ac-add-bar{margin-top:10px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.ac-empty{padding:22px 16px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:8px;background:var(--obsidian);border-radius:8px;border:1px dashed var(--smoke)}
+.ac-empty h3{font-size:14px;color:var(--paper);margin:0}
+.ac-empty p{font-size:13px;color:var(--fog);margin:0;max-width:48ch;line-height:1.5}
+.ac-banner{display:flex;align-items:flex-start;gap:10px;padding:10px 13px;border-radius:8px;margin-bottom:12px;background:var(--obsidian);box-shadow:inset 0 0 0 1px var(--graphite);font-size:13px;line-height:1.45;color:var(--mist)}
+.ac-banner b{color:var(--paper);font-weight:510}
+.ac-banner.warn{background:rgba(242,153,74,.08);box-shadow:inset 0 0 0 1px rgba(242,153,74,.38)}
+.ac-banner.bad{background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.42)}
+.ac-banner.ok{background:rgba(39,166,68,.08);box-shadow:inset 0 0 0 1px rgba(39,166,68,.38)}
+.ac-banner-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.ac-q{margin-top:4px;margin-left:32px;padding:11px 13px;border-radius:8px;background:rgba(242,153,74,.06);border:1px solid rgba(242,153,74,.35);display:flex;flex-direction:column;gap:8px}
+.ac-q-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px}
+.ac-q-reason{font-size:12.5px;color:var(--mist);line-height:1.45;margin:0;overflow-wrap:anywhere}
+.ac-q-diff{background:var(--carbon);border:1px solid var(--graphite);border-radius:6px;padding:8px 10px;display:flex;flex-direction:column;gap:3px;font-size:12.5px;line-height:1.45;overflow-wrap:anywhere}
+.ac-q-lbl{font-size:11px;color:var(--fog);font-weight:510}
+.ac-q-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+@media (max-width:720px){
+  .ac-top{flex-direction:column;gap:8px}
+  .ac-acts,.ac-meta,.ac-ev,.ac-edit{padding-left:0}
+  .ac-q{margin-left:0}
+  #protoDrawer .btn:not(.sm){min-height:36px}
+  #protoDrawer .btn.sm,#protoDrawer .ac-chk{min-height:32px}
+  #protoDrawer .icon-btn{width:34px;height:34px}
+}
 /* --- End Prototypes View --- */
 
 
@@ -5785,8 +5844,188 @@ function renderProtoRow(proto){
   return mainRow+olderRows;
 }
 
+const protoCaseDrafts={};
+let protoCaseSeq=0;
+const protoCaseKey=(pid,vnum)=>pid+":"+vnum;
+function validateProtoCaseText(raw){
+  const s=String(raw??"").trim();
+  if(!s)return{ok:false,error:"Write the case as Given ... when ... then ..."};
+  if(/[\r\n]/.test(s))return{ok:false,error:"Case text must be a single line."};
+  if(s.length>500)return{ok:false,error:"Case text must be at most 500 characters."};
+  if(!/\bgiven\b.*\bwhen\b.*\bthen\b/i.test(s))return{ok:false,error:"Must contain Given, when, and then in order."};
+  return{ok:true,text:s};
+}
+function formatProtoGwt(text){
+  return esc(text).replace(/\b(Given|when|then)\b/gi,m=>`<span class="ac-kw">${m}</span>`);
+}
+function getProtoCaseState(proto,v){
+  const k=protoCaseKey(proto.id,v.v);
+  if(!protoCaseDrafts[k]){
+    protoCaseDrafts[k]={
+      cases:(Array.isArray(v.cases)?v.cases:[]).map(c=>({_k:c.id||("n"+(++protoCaseSeq)),id:c.id||null,text:String(c.text||""),manual:Boolean(c.manual),from_v:c.from_v??null})),
+      editingKey:null,editDraft:"",editErr:"",adding:false,addDraft:"",addManual:false,addErr:"",confirmZero:false,dirty:false
+    };
+  }
+  return protoCaseDrafts[k];
+}
+function protoCaseOrigin(proto,v,c){
+  if(c.from_v!=null){
+    const prev=(proto.versions||[]).find(x=>x.v===c.from_v);
+    if(prev&&prev.cases_approved!=null)return{cls:"warn",label:`Approved on v${c.from_v}, confirm for v${v.v}`,approvedCopy:true};
+    return{cls:"",label:`Proposed on v${c.from_v}`,approvedCopy:false};
+  }
+  return{cls:"",label:`Proposed on v${v.v}`,approvedCopy:false};
+}
+function protoHasDraft(){
+  const dw=$("#protoDrawer");
+  if(!dw||!dw.open||!dw.dataset.id)return false;
+  const st=protoCaseDrafts[protoCaseKey(dw.dataset.id,dw.dataset.ver)];
+  return Boolean(st&&(st.dirty||st.editingKey!=null||st.adding||st.confirmZero));
+}
+function renderProtoCasesWaiting(proto,v){
+  const st=getProtoCaseState(proto,v),list=st.cases;
+  const manualCount=list.filter(c=>c.manual).length;
+  const countWarn=list.length>0&&(list.length<5||list.length>10);
+  const approvedFromVs=[];
+  for(const c of list){
+    const org=protoCaseOrigin(proto,v,c);
+    if(org.approvedCopy&&!approvedFromVs.includes(c.from_v))approvedFromVs.push(c.from_v);
+  }
+  const copyBanner=approvedFromVs.length?`<div class="ac-banner warn" role="status"><div><b>Copied from v${esc(approvedFromVs.join(", v"))}</b><div>These cases were approved on v${esc(approvedFromVs.join(", v"))}. Review them against v${v.v} and confirm before building.</div></div></div>`:"";
+  const countBanner=countWarn?`<div class="ac-banner warn" role="status" style="margin-bottom:10px"><div>Target is 5 to 10 cases (currently ${list.length}). You can still validate.</div></div>`:"";
+  const rowsHtml=list.length===0?`<div class="ac-empty">
+    <h3>No acceptance cases yet</h3>
+    <p>Add 5 to 10 plain test cases written as "Given ... when ... then ..." before starting the build, or validate without cases.</p>
+    ${st.adding?"":`<div><button type="button" class="btn primary" data-pc-open-add>Add first case</button></div>`}
+  </div>`:`<div class="ac-list">${list.map((c,idx)=>{
+    const editing=st.editingKey===c._k;
+    const org=protoCaseOrigin(proto,v,c);
+    return `<div class="ac-row" data-pc-row="${esc(c._k)}">
+      <div class="ac-top">
+        <div class="ac-main"><span class="ac-num">#${idx+1}</span>${editing?"":`<div class="ac-text">${formatProtoGwt(c.text)}</div>`}</div>
+        ${editing?"":`<div class="ac-acts">
+          <label class="ac-chk"><input type="checkbox" data-pc-manual="${esc(c._k)}" ${c.manual?"checked":""}> Manual check</label>
+          <button type="button" class="btn sm" data-pc-edit="${esc(c._k)}" aria-label="Edit case ${idx+1}">Edit</button>
+          <button type="button" class="icon-btn danger" data-pc-del="${esc(c._k)}" aria-label="Delete case ${idx+1}" title="Delete case"><svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3.5 4.5h9M6 4.5V3h4v1.5M5 4.5l.6 8.5h4.8l.6-8.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        </div>`}
+      </div>
+      ${editing?`<div class="ac-edit">
+        <label class="sr-only" for="protoCaseEditIn">Edit case ${idx+1}</label>
+        <textarea id="protoCaseEditIn" data-pc-edit-in rows="2"${st.editErr?' aria-invalid="true" aria-describedby="protoCaseEditErr"':""}>${esc(st.editDraft)}</textarea>
+        ${st.editErr?`<div class="ac-err" id="protoCaseEditErr" role="alert">${esc(st.editErr)}</div>`:""}
+        <div class="ac-edit-foot"><span class="fog" style="font-size:12px">Format: Given ... when ... then ...</span>
+          <div class="ac-edit-acts"><button type="button" class="btn sm primary" data-pc-save-edit="${esc(c._k)}">Save</button><button type="button" class="btn sm" data-pc-cancel-edit="${esc(c._k)}">Cancel</button></div>
+        </div>
+      </div>`:`<div class="ac-meta">
+        <span class="badge ac-badge ${org.cls}">${esc(org.label)}</span>
+        ${c.manual?`<span class="badge ac-badge manual">Manual check</span>`:`<span class="badge ac-badge muted">Automated test</span>`}
+      </div>`}
+    </div>`;
+  }).join("")}</div>`;
+  const addHtml=st.adding?`<div class="ac-add">
+    <label for="protoCaseAddIn" style="font-size:12px;color:var(--fog)">New acceptance case (Given ... when ... then ...)</label>
+    <textarea id="protoCaseAddIn" data-pc-add-in placeholder="Given ..., when ..., then ..."${st.addErr?' aria-invalid="true" aria-describedby="protoCaseAddErr"':""}>${esc(st.addDraft)}</textarea>
+    ${st.addErr?`<div class="ac-err" id="protoCaseAddErr" role="alert">${esc(st.addErr)}</div>`:""}
+    <div class="ac-edit-foot">
+      <label class="ac-chk"><input type="checkbox" data-pc-add-manual ${st.addManual?"checked":""}> Manual check</label>
+      <div class="ac-edit-acts"><button type="button" class="btn sm primary" data-pc-save-add>Add case</button><button type="button" class="btn sm" data-pc-cancel-add>Cancel</button></div>
+    </div>
+  </div>`:(list.length>0?`<div class="ac-add-bar"><button type="button" class="btn" data-pc-open-add>+ Add case</button></div>`:"");
+  return `${copyBanner}<div class="box" id="protoCasesBox">
+    <div class="ac-hd">
+      <h2>Acceptance cases <span class="ct">${list.length} / 5 to 10</span>${manualCount>0?`<span class="badge ac-badge manual">${manualCount} manual check</span>`:""}</h2>
+      <span class="fog" style="font-size:12px">Plain Given / when / then rules</span>
+    </div>
+    ${countBanner}${rowsHtml}${addHtml}
+  </div>`;
+}
+function renderProtoCaseWrong(proto,v,c,idx){
+  if(!c.wrong||typeof c.wrong!=="object"||!c.wrong.ask)return"";
+  return `<div class="ac-q" role="region" aria-label="Builder question on case ${idx+1}">
+    <div class="ac-q-head"><span style="display:inline-flex;align-items:center;gap:6px;color:var(--paper);font-weight:510"><span class="badge ac-badge warn">Wrong case</span><span>Question from builder</span></span><span class="fog">Builder cannot edit cases</span></div>
+    <p class="ac-q-reason">${esc(c.wrong.reason)}</p>
+    <div class="ac-q-diff"><span class="ac-q-lbl">Current wording</span><div>${formatProtoGwt(c.text)}</div></div>
+    <div class="ac-q-diff"><span class="ac-q-lbl">Proposed wording</span><div style="color:var(--paper)">${formatProtoGwt(c.wrong.proposed)}</div></div>
+    <div class="ac-q-acts">
+      <button type="button" class="btn sm primary" data-pc-wrong-ans="a" data-ask="${esc(c.wrong.ask)}" data-pid="${esc(proto.id)}" data-ver="${v.v}" data-cid="${esc(c.id)}">Accept new wording</button>
+      <button type="button" class="btn sm" data-pc-wrong-ans="b" data-ask="${esc(c.wrong.ask)}" data-pid="${esc(proto.id)}" data-ver="${v.v}" data-cid="${esc(c.id)}">Keep the case</button>
+    </div>
+    <div class="ac-err" role="alert" style="display:none" data-pc-wrong-err="${esc(c.id)}"></div>
+  </div>`;
+}
+function renderProtoCasesReadonly(proto,v){
+  if(!Array.isArray(v.cases))return"";
+  const list=v.cases,isApproved=v.cases_approved!=null;
+  if(!list.length){
+    return `<div class="box" id="protoCasesBox"><div class="ac-hd"><h2>Acceptance cases <span class="ct">0</span></h2></div><p class="fog" style="font-size:13px;margin:0">${isApproved?"Approved with no acceptance cases.":"No acceptance cases proposed."}</p></div>`;
+  }
+  const rev=isApproved?(v.cases_review||null):null;
+  let passed=0,failed=0,notTested=0,missing=0,blocked=false;
+  if(rev&&rev.cases){
+    for(const c of list){
+      const rc=rev.cases[c.id];
+      if(!rc){missing++;continue}
+      if(rc.result==="passed")passed++;
+      else if(rc.result==="failed"){failed++;blocked=true}
+      else if(rc.result==="not-tested"){notTested++;if(!c.manual)blocked=true}
+    }
+  }
+  const bad=blocked||rev?.verdict!=="clean";
+  const revBanner=rev?`<div class="ac-banner ${bad?"bad":missing?"warn":"ok"}" role="status" style="margin-bottom:10px"><div><b>${bad?"Spec review blocked":missing?"Needs a new spec review":"Spec review passed"}${rev.sha?` (${esc(rev.sha)})`:""}</b><div>${passed} passed, ${failed} failed, ${notTested} not tested${missing?`, ${missing} reworded or added since`:""}</div></div></div>`:"";
+  const headBadges=`${v.cases_pr?`<span class="badge mono">${esc(v.cases_pr)}</span>`:""}${isApproved?(rev?`<span class="badge mono">spec ${esc(rev.sha||"?")}</span><span class="badge ac-badge ok">${passed} passed</span>${failed?`<span class="badge ac-badge bad">${failed} failed</span>`:""}${notTested?`<span class="badge ac-badge warn">${notTested} not tested</span>`:""}`:`<span class="badge ac-badge muted">Not reviewed yet</span>`):""}`;
+  return `<div class="box" id="protoCasesBox">
+    <div class="ac-hd"><h2>Acceptance cases <span class="ct">${list.length}</span></h2><div style="display:flex;gap:6px;flex-wrap:wrap">${headBadges}</div></div>
+    ${revBanner}
+    <div class="ac-list">${list.map((c,idx)=>{
+      const rc=rev&&rev.cases?rev.cases[c.id]:null;
+      const hasWrong=Boolean(c.wrong&&typeof c.wrong==="object"&&c.wrong.ask);
+      const isFailed=rc&&rc.result==="failed",isUntested=rc&&rc.result==="not-tested";
+      const rowCls=isFailed?"is-failed":isUntested?"is-untested":hasWrong?"is-flagged":"";
+      let kindBadge="",testLine="";
+      if(c.manual){
+        kindBadge=`<span class="badge ac-badge manual">Manual check</span>`;
+        if(c.checked&&c.checked.at){
+          kindBadge+=`<span class="badge ac-badge ok">Checked</span>`;
+          if(c.checked.note)testLine=`<div class="ac-ev">Checked: ${esc(c.checked.note)}</div>`;
+        }
+      }else if(c.test){
+        kindBadge=`<span class="badge ac-badge ok">Test written</span>`;
+        testLine=`<div class="ac-ev"><span class="mono">${esc(c.test)}</span></div>`;
+      }else if(isApproved){
+        kindBadge=`<span class="badge ac-badge warn">No test yet</span>`;
+      }else{
+        kindBadge=`<span class="badge ac-badge muted">Automated test</span>`;
+      }
+      let revBadge="",evLine="";
+      if(isApproved){
+        if(!rev){
+          revBadge=`<span class="badge ac-badge muted">Not reviewed yet</span>`;
+        }else if(!rc){
+          revBadge=`<span class="badge ac-badge muted">Not in latest review</span>`;
+        }else if(rc.result==="passed"){
+          revBadge=`<span class="badge ac-badge ok">Passed</span>`;
+          evLine=`<div class="ac-ev">${esc(rc.evidence)}</div>`;
+        }else if(rc.result==="failed"){
+          revBadge=`<span class="badge ac-badge bad">Failed</span><span class="badge ac-badge bad">Blocks the review</span>`;
+          evLine=`<div class="ac-ev bad">${esc(rc.evidence)}</div>`;
+        }else{
+          revBadge=`<span class="badge ac-badge warn">Not tested</span>`+(c.manual?`<span class="badge ac-badge manual">Goes to the release checklist</span>`:`<span class="badge ac-badge bad">Blocks the review</span>`);
+          evLine=`<div class="ac-ev warn">${esc(rc.evidence)}</div>`;
+        }
+      }
+      return `<div class="ac-row ${rowCls}" data-pc-row="${esc(c.id||String(idx+1))}">
+        <div class="ac-top">
+          <div class="ac-main"><span class="ac-num">${esc(c.id||("#"+(idx+1)))}</span><div class="ac-text">${formatProtoGwt(c.text)}</div></div>
+          <div class="ac-acts">${kindBadge}${revBadge}</div>
+        </div>
+        ${testLine}${evLine}${renderProtoCaseWrong(proto,v,c,idx)}
+      </div>`;
+    }).join("")}</div>
+  </div>`;
+}
 function renderProtoDrawer(proto,v,prod){
   const isWaiting=v.status==="waiting";
+  const caseState=isWaiting?getProtoCaseState(proto,v):null;
   return `<h3 class="pp-title">${esc(proto.feature)}</h3>
   <div class="props">
     <span class="prop"><span class="k">Project</span>${esc(prod.name)}</span>
@@ -5810,11 +6049,22 @@ function renderProtoDrawer(proto,v,prod){
     <a class="btn" href="${esc(v.file||"")}?t=${esc(v.token||"")}" target="_blank" rel="noopener"><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M5 2H2v8h8V7M7 2h3v3M10 2L5.5 6.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>Open prototype</a>
     ${v.pr?`<span class="badge mono" ${Tf("Linked GitHub pull request number.")}>PR #${esc(v.pr)}</span>`:""}
   </div></div>
+  ${isWaiting?renderProtoCasesWaiting(proto,v):renderProtoCasesReadonly(proto,v)}
   ${isWaiting?`<div class="box" id="protoActions">
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <button type="button" class="btn primary" data-pvalidate="${esc(proto.id)}">Validate</button>
       <button type="button" class="btn" data-psbtoggle>Send back</button>
     </div>
+    ${caseState&&caseState.confirmZero?`<div class="ac-banner warn" role="alertdialog" aria-labelledby="protoZeroWarnTitle" style="margin-top:12px;margin-bottom:0">
+      <div>
+        <b id="protoZeroWarnTitle">Approve v${v.v} with 0 acceptance cases?</b>
+        <div>All cases were removed. The builder will have no owner-approved test cases to verify against.</div>
+        <div class="ac-banner-acts">
+          <button type="button" class="btn primary sm" data-pvalidate-zero="${esc(proto.id)}">Confirm approve without cases</button>
+          <button type="button" class="btn sm" data-pc-cancel-zero>Cancel</button>
+        </div>
+      </div>
+    </div>`:""}
     <div id="protoSbArea" style="display:none;margin-top:12px">
       <div style="display:grid;gap:6px;margin:0 0 8px">
         <label for="protoSbReason" style="font-size:12px;color:var(--fog)">Describe what to change (required)</label>
@@ -5831,8 +6081,12 @@ function renderProtoDrawer(proto,v,prod){
 
 function openProtoDrawer(id,ver){openProto=id;openProtoVer=ver!=null?Number(ver):null;syncProtoDrawer();}
 const vbProtoKey=()=>{const d=$("#protoDrawer").dataset;return`pr:${d.id}:${d.ver}`};
-function closeProtoDrawer(){if(openProto)vbForget(vbProtoKey());openProto=null;openProtoVer=null;const t=$("#protoSbReason");if(t)t.value="";const dw=$("#protoDrawer");if(dw&&dw.open)dw.close();}
-function syncProtoDrawer(){
+function closeProtoDrawer(){
+  const dw=$("#protoDrawer");
+  if(openProto){vbForget(vbProtoKey());if(dw&&dw.dataset.id)delete protoCaseDrafts[protoCaseKey(dw.dataset.id,dw.dataset.ver)]}
+  openProto=null;openProtoVer=null;const t=$("#protoSbReason");if(t)t.value="";if(dw&&dw.open)dw.close();
+}
+function syncProtoDrawer(focusSel){
   const dw=$("#protoDrawer");
   if(!dw)return;
   if(!openProto){if(dw.open)dw.close();return}
@@ -5840,14 +6094,50 @@ function syncProtoDrawer(){
   if(!proto||!proto.versions.length){if(dw.open)dw.close();return}
   const v=(openProtoVer!=null?proto.versions.find(x=>x.v===openProtoVer):null)||proto.versions[0];
   const prod=DATA.products[proto.product]||{name:proto.product||"?"};
-  // a re-render (inbox poll, filter click) must not drop a send-back reason being typed
-  const ta=$("#protoSbReason"),keep=ta&&dw.open&&dw.dataset.id===proto.id&&dw.dataset.ver==v.v?{text:ta.value,shown:$("#protoSbArea").style.display==="block"}:null;
+  // a re-render (inbox poll, filter click) must not drop a send-back reason or case draft being typed
+  const sameVer=dw.open&&dw.dataset.id===proto.id&&String(dw.dataset.ver)===String(v.v);
+  const ta=$("#protoSbReason"),keep=ta&&sameVer?{text:ta.value,shown:$("#protoSbArea").style.display==="block"}:null;
+  let savedFocus=null;
+  if(sameVer&&!focusSel){
+    const editIn=$("#protoCaseEditIn"),addIn=$("#protoCaseAddIn");
+    if((editIn||addIn)&&v.status==="waiting"){
+      const st=getProtoCaseState(proto,v);
+      if(editIn)st.editDraft=editIn.value;
+      if(addIn)st.addDraft=addIn.value;
+    }
+    const act=document.activeElement;
+    if(act&&$("#protoDwSlide")?.contains(act)){
+      let sel=null;
+      if(act.id)sel="#"+CSS.escape(act.id);
+      else if(act.dataset?.pcEdit)sel=`[data-pc-edit="${CSS.escape(act.dataset.pcEdit)}"]`;
+      else if(act.dataset?.pcManual)sel=`[data-pc-manual="${CSS.escape(act.dataset.pcManual)}"]`;
+      else if(act.dataset?.pcDel)sel=`[data-pc-del="${CSS.escape(act.dataset.pcDel)}"]`;
+      else if(act.dataset?.pcWrongAns)sel=`[data-pc-wrong-ans="${CSS.escape(act.dataset.pcWrongAns)}"][data-cid="${CSS.escape(act.dataset.cid||"")}"]`;
+      if(sel){
+        let s0=null,s1=null;
+        try{s0=act.selectionStart;s1=act.selectionEnd}catch(_){}
+        savedFocus={sel,s0,s1};
+      }
+    }
+  }
   $("#protoDwTitle").innerHTML=`${esc(prod.name)} › <b>${esc(proto.feature)}</b>`;
   $("#protoDwSlide").innerHTML=renderProtoDrawer(proto,v,prod);
   dw.dataset.id=proto.id;
   dw.dataset.ver=v.v;
   if(keep&&$("#protoSbReason")){$("#protoSbReason").value=keep.text;if(keep.shown)$("#protoSbArea").style.display="block"}
   if(!dw.open)dw.showModal();
+  if(focusSel){
+    const el=dw.querySelector(focusSel);
+    if(el)el.focus();
+  }else if(savedFocus){
+    const el=dw.querySelector(savedFocus.sel);
+    if(el){
+      el.focus();
+      if(savedFocus.s0!=null&&savedFocus.s1!=null&&typeof el.setSelectionRange==="function"){
+        try{el.setSelectionRange(savedFocus.s0,savedFocus.s1)}catch(_){}
+      }
+    }
+  }
 }
 function toggleProtoSb(){
   const a=$("#protoSbArea");
@@ -5857,7 +6147,47 @@ function toggleProtoSb(){
   if(!show){const t=$("#protoSbReason");if(t)t.value="";const k=vbProtoKey();vbForget(k);vbDraw(k)}
   if(show){const t=$("#protoSbReason");if(t)t.focus()}
 }
-function doProtoAction(id,action){
+function syncProtoWrongFromAnswer(askId,choice){
+  if(choice!=="a"&&choice!=="b")return;
+  for(const p of DATA.protos||[]){
+    for(const v of p.versions||[]){
+      for(const c of v.cases||[]){
+        const q=c&&(c.wrong||c.wrong_done);
+        if(q&&q.ask===askId){  // same rule as cases._apply_choice: the latest answer wins
+          if(q.choice===choice)return;
+          const before={text:q.text??c.text,test:"test" in q?q.test:c.test},text=choice==="a"?q.proposed:before.text;
+          if(text!==c.text){delete c.checked;if(v.cases_review)delete v.cases_review.cases[c.id]}
+          c.text=text;c.test=choice==="a"?null:before.test;
+          delete c.wrong;c.wrong_done={...q,...before,choice};
+          return;
+        }
+      }
+    }
+  }
+}
+function answerProtoCaseWrong(btn){
+  const choice=btn.dataset.pcWrongAns,askId=btn.dataset.ask,cid=btn.dataset.cid||"";
+  const box=btn.closest(".ac-q"),btns=box?[...box.querySelectorAll("[data-pc-wrong-ans]")]:[btn];
+  const errEl=box?.querySelector(`[data-pc-wrong-err="${CSS.escape(cid)}"]`);
+  if(errEl){errEl.style.display="none";errEl.textContent=""}
+  btns.forEach(b=>b.disabled=true);
+  fetch("api/answers"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[askId]:{choice,note:""}})})
+    .then(r=>r.json().catch(()=>({})).then(b=>{
+      if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;renderPreservingDraft();throw new Error(b.error||"Signed out")}
+      if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
+      for(const k in answers)delete answers[k];
+      Object.assign(answers,b);
+      syncProtoWrongFromAnswer(askId,choice);
+      render();
+      ffToast(choice==="a"?"Accepted new wording":"Kept original case wording");
+    }))
+    .catch(err=>{
+      btns.forEach(b=>b.disabled=false);
+      if(errEl){errEl.textContent="Not saved: "+err.message;errEl.style.display="block"}
+      ffToast("Not saved: "+err.message,false,true);
+    });
+}
+function doProtoAction(id,action,confirmZero=false){
   let reason="",files=[];
   const vk=vbProtoKey();
   if(action==="sendback"){
@@ -5867,18 +6197,45 @@ function doProtoAction(id,action){
     if(!vbReady(vk))return;
     files=vbSend(vk);
   }
-  fetch("api/protos"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,v:Number(($("#protoDrawer")||{dataset:{}}).dataset.ver)||(DATA.protos.find(p=>p.id===id)||{versions:[{}]}).versions[0].v,action,reason,...(files.length?{files}:{})})})
+  const protoObj=DATA.protos.find(p=>p.id===id);
+  const ver=Number(($("#protoDrawer")||{dataset:{}}).dataset.ver)||(protoObj||{versions:[{}]}).versions[0].v;
+  const vObj=protoObj&&(protoObj.versions||[]).find(x=>x.v===ver);
+  const body={id,v:ver,action,reason,...(files.length?{files}:{})};
+  if(action==="validate"&&vObj){
+    const st=getProtoCaseState(protoObj,vObj);
+    const hasCasesKey=Array.isArray(vObj.cases);
+    const open=st.editingKey!=null?"edit":st.adding&&st.addDraft.trim()?"add":"";
+    if(open){  // Validate must not drop the text of an open editor
+      st[open+"Err"]="Save or cancel this case before you validate.";
+      syncProtoDrawer(open==="edit"?"#protoCaseEditIn":"#protoCaseAddIn");
+      return;
+    }
+    if(st.cases.length===0&&hasCasesKey&&!confirmZero){
+      st.confirmZero=true;
+      syncProtoDrawer('[data-pvalidate-zero]');
+      return;
+    }
+    if(st.cases.length>0){
+      body.cases=st.cases.map(c=>({id:c.id,text:c.text,manual:Boolean(c.manual)}));
+    }else if(hasCasesKey){
+      body.cases=[];
+      body.no_cases=true;
+    }
+  }
+  fetch("api/protos"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)})
     .then(r=>r.json().catch(()=>({})).then(b=>{
       const proto=DATA.protos.find(p=>p.id===id);
-      const same=b.version&&proto&&b.version.v===proto.versions[0].v;
-      if(same)proto.versions[0]={...b.version,token:proto.versions[0].token};
+      const idx=proto&&b.version?(proto.versions||[]).findIndex(x=>x.v===b.version.v):-1;
+      const same=idx>=0;
+      if(same)proto.versions[idx]={...b.version,token:proto.versions[idx].token};
       if(r.status===409){render();ffToast(same?"Already decided: "+b.error:`Not saved: ${b.error}. It shows here after the next build (up to 10 min).`);return}
       if(!r.ok)throw new Error(b.error||("HTTP "+r.status));
+      delete protoCaseDrafts[protoCaseKey(id,ver)];
       vbForget(vk);
       render();
       ffToast(b.delivered?`Sent to ${b.to||"the agent"}${action==="validate"?": validated":" with your note"}`:`Saved (${b.why||"no message sent"})`);
     }))
-    .catch(err=>{alert("Not saved: "+err.message)});
+    .catch(err=>{ffToast("Not saved: "+err.message,false,true)});
 }
 /* --- End Prototypes View --- */
 
@@ -12857,7 +13214,7 @@ const LM_FAIL_HOLD=300e3;
 const lmDraft=()=>{const m=openLever&&DATA.levers.some(l=>l.id===openLever)&&LM[openLever];return Boolean(m&&(m.text.trim()||m.busy||m.sent.some(e=>(e.state==="failed"||e.state==="undelivered")&&Date.now()-(e.failedAt||0)<LM_FAIL_HOLD)))};
 const qaDraft={}; // action -> its form, closed without Cancel: the next open starts where it stopped
 let qaFeature=()=>{}; // open New feature on one project; set by the + New block
-const hasMsgDraft=()=>askHasDraft()||lmDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
+const hasMsgDraft=()=>askHasDraft()||lmDraft()||protoHasDraft()||[...document.querySelectorAll("[data-vb]")].some(b=>vbLists[b.dataset.vb]?.some(f=>f.file))||[...document.querySelectorAll("textarea[data-agent-input],#protoSbReason,textarea[data-pm-draft],#pm-askq,textarea[data-so-draft],textarea[data-ctrl-steer-input]")].some(t=>t.value.trim().length>0)||apGoalDirty()||assignOpen()||teamDirty()||Object.keys(qaDraft).length>0||!!document.querySelector("[data-pm-agent-panel],[data-pm-talk-confirm-panel]")||!!document.querySelector("textarea[data-so-draft]")||ffHasDraft()||[ctrlSteerDrafts,agentDrafts].some(m=>Object.values(m).some(v=>String(v||"").trim()));  // every Control draft counts, also one whose row is closed or filtered out; an open edit panel holds the reload even when its text was emptied
 function tick(){const el=document.getElementById("refresh");if(!el)return;const draft=hasMsgDraft();el.className="meta-line"+(dirty||draft?" paused":"");if(typeof el.setAttribute==="function")el.setAttribute("data-tip","Current UTC clock, snapshot build time, and countdown to next automatic page reload.");const t=new Date().toISOString();el.textContent=dirty?"Auto-refresh paused: unsaved answer":draft?"Auto-refresh paused: unsent draft":`${t.slice(0,10)} ${hm(t)} UTC · data built ${hm(DATA.builtAt)} · refresh in ${Math.floor(refreshIn/60)}:${String(refreshIn%60).padStart(2,"0")}`}
 
 // ---- assign an agent (sheet) ----
@@ -13229,9 +13586,46 @@ document.addEventListener("click",e=>{
   if(e.target.closest("#protoClearFilters")){protoSearch="";protoStatus="all";render();return}
   const vt=e.target.closest("[data-vtoggle]");if(vt){const id=vt.dataset.vtoggle;protoExpanded.has(id)?protoExpanded.delete(id):protoExpanded.add(id);render();return}
   const pv=e.target.closest("[data-pvalidate]");if(pv){doProtoAction(pv.dataset.pvalidate,"validate");return}
+  const pvz=e.target.closest("[data-pvalidate-zero]");if(pvz){doProtoAction(pvz.dataset.pvalidateZero,"validate",true);return}
   const sb=e.target.closest("[data-psbtoggle]");if(sb){toggleProtoSb();return}
   const sc=e.target.closest("[data-psendback]");if(sc){doProtoAction(sc.dataset.psendback,"sendback");return}
   const op=e.target.closest("[data-popen]");if(op){openProtoDrawer(op.dataset.popen,op.dataset.pver);return}
+  const pcDw=$("#protoDrawer");
+  if(pcDw&&pcDw.open&&pcDw.contains(e.target)){
+    const pObj=DATA.protos.find(p=>p.id===pcDw.dataset.id),vObj=pObj&&(pObj.versions||[]).find(x=>String(x.v)===String(pcDw.dataset.ver));
+    const wa=e.target.closest("[data-pc-wrong-ans]");if(wa){answerProtoCaseWrong(wa);return}
+    if(!pObj||!vObj||vObj.status!=="waiting")return;
+    const st=getProtoCaseState(pObj,vObj);
+    const cz=e.target.closest("[data-pc-cancel-zero]");if(cz){st.confirmZero=false;syncProtoDrawer("[data-pvalidate]");return}
+    const ed=e.target.closest("[data-pc-edit]");if(ed){const k=ed.dataset.pcEdit,c=st.cases.find(x=>x._k===k);if(c){st.editingKey=k;st.editDraft=c.text;st.editErr="";syncProtoDrawer("#protoCaseEditIn")}return}
+    const ce=e.target.closest("[data-pc-cancel-edit]");if(ce){const k=ce.dataset.pcCancelEdit;st.editingKey=null;st.editDraft="";st.editErr="";syncProtoDrawer(`[data-pc-edit="${CSS.escape(k)}"]`);return}
+    const se=e.target.closest("[data-pc-save-edit]");if(se){
+      const k=se.dataset.pcSaveEdit,ta=$("#protoCaseEditIn"),res=validateProtoCaseText(ta?ta.value:st.editDraft);
+      if(!res.ok){st.editDraft=ta?ta.value:st.editDraft;st.editErr=res.error;syncProtoDrawer("#protoCaseEditIn");return}
+      const c=st.cases.find(x=>x._k===k);if(c){c.text=res.text;st.dirty=true}
+      st.editingKey=null;st.editDraft="";st.editErr="";
+      syncProtoDrawer(`[data-pc-edit="${CSS.escape(k)}"]`);ffToast("Case updated");return;
+    }
+    const dl=e.target.closest("[data-pc-del]");if(dl){
+      const k=dl.dataset.pcDel,i=st.cases.findIndex(x=>x._k===k);
+      if(i>=0){
+        st.cases.splice(i,1);st.dirty=true;
+        if(st.editingKey===k){st.editingKey=null;st.editDraft="";st.editErr=""}
+        const nextSel=st.cases.length?`[data-pc-edit="${CSS.escape(st.cases[Math.min(i,st.cases.length-1)]._k)}"]`:"[data-pc-open-add]";
+        syncProtoDrawer(nextSel);ffToast("Case deleted");
+      }
+      return;
+    }
+    const oa=e.target.closest("[data-pc-open-add]");if(oa){st.adding=true;st.addDraft="";st.addManual=false;st.addErr="";syncProtoDrawer("#protoCaseAddIn");return}
+    const ca=e.target.closest("[data-pc-cancel-add]");if(ca){st.adding=false;st.addDraft="";st.addManual=false;st.addErr="";syncProtoDrawer("[data-pc-open-add]");return}
+    const sa=e.target.closest("[data-pc-save-add]");if(sa){
+      const ta=$("#protoCaseAddIn"),res=validateProtoCaseText(ta?ta.value:st.addDraft);
+      if(!res.ok){st.addDraft=ta?ta.value:st.addDraft;st.addErr=res.error;syncProtoDrawer("#protoCaseAddIn");return}
+      st.cases.push({_k:"n"+(++protoCaseSeq),id:null,text:res.text,manual:Boolean(st.addManual),from_v:null});
+      st.adding=false;st.addDraft="";st.addManual=false;st.addErr="";st.confirmZero=false;st.dirty=true;
+      syncProtoDrawer("[data-pc-open-add]");ffToast("Case added");return;
+    }
+  }
 });
 document.addEventListener("click",e=>{
   const add=e.target.closest("[data-ap-add]");if(add){openApAdd();return}
@@ -13344,6 +13738,27 @@ document.addEventListener("input",e=>{
     return;
   }
   if(e.target.id==="protoSbReason"){e.target.style.borderColor="";const err=$("#protoSbErr");if(err)err.style.display="none"}
+  if(e.target.id==="protoCaseEditIn"||e.target.id==="protoCaseAddIn"){
+    const dw=$("#protoDrawer"),pObj=dw&&DATA.protos.find(p=>p.id===dw.dataset.id),vObj=pObj&&(pObj.versions||[]).find(x=>String(x.v)===String(dw.dataset.ver));
+    if(pObj&&vObj){
+      const st=getProtoCaseState(pObj,vObj);
+      if(e.target.id==="protoCaseEditIn"){st.editDraft=e.target.value;st.editErr="";const err=$("#protoCaseEditErr");if(err)err.style.display="none";e.target.removeAttribute("aria-invalid")}
+      else{st.addDraft=e.target.value;st.addErr="";const err=$("#protoCaseAddErr");if(err)err.style.display="none";e.target.removeAttribute("aria-invalid")}
+    }
+  }
+});
+document.addEventListener("change",e=>{
+  const dw=$("#protoDrawer");
+  if(!dw||!dw.open||!dw.contains(e.target))return;
+  const pObj=DATA.protos.find(p=>p.id===dw.dataset.id),vObj=pObj&&(pObj.versions||[]).find(x=>String(x.v)===String(dw.dataset.ver));
+  if(!pObj||!vObj||vObj.status!=="waiting")return;
+  const st=getProtoCaseState(pObj,vObj);
+  if(e.target.matches("[data-pc-manual]")){
+    const k=e.target.dataset.pcManual,c=st.cases.find(x=>x._k===k);
+    if(c){c.manual=e.target.checked;st.dirty=true;syncProtoDrawer(`[data-pc-manual="${CSS.escape(k)}"]`);ffToast(c.manual?"Marked as manual check":"Marked as automated test")}
+  }else if(e.target.matches("[data-pc-add-manual]")){
+    st.addManual=e.target.checked;
+  }
 });
 document.addEventListener("keydown",e=>{
   if((e.metaKey||e.ctrlKey)&&e.key==="Enter"){
@@ -13397,6 +13812,7 @@ document.addEventListener("submit",e=>{
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
      const {held,...saved}=b;
      for(const k in answers)delete answers[k];Object.assign(answers,saved);delete lvDrafts[id];vbForget(vk);openLever=null;dirty=false;
+     syncProtoWrongFromAnswer(id,choice);
      askDecided(id,choice,held);render()
    }),()=>fail("the server did not answer"));
 });
@@ -13715,6 +14131,7 @@ function ffPostJson(url,body,keepalive=false){
 function ffDecideProto(raw,action,reason,msg){
  const proto=ffProtoOf(raw),pv=proto?protoLatest(proto):null;
  if(!proto||!pv||pv.status!=="waiting"){ffToast("Cannot save: no waiting prototype found for this feature.",false,true);return}
+ if(action==="validate"&&Array.isArray(pv.cases)&&pv.cases.length>0){openProtoDrawer(proto.id,pv.v);return}
  const snap=JSON.parse(JSON.stringify(pv));
  const rollback=()=>{Object.keys(pv).forEach(k=>delete pv[k]);Object.assign(pv,snap)};
  if(action==="validate"){pv.status="validated";pv.validatedAt=new Date().toISOString()}

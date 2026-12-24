@@ -82,11 +82,13 @@ stop the jobs it measures.
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |
 | `pm-fit` | Mon 08:15 | 7.5 d | weekly fit check for overlapping open PRs | `pm.log` |
 | `retro` | Mon 08:30 | 7.5 d | weekly retro over the last 100 agent runs | `retro.log` |
+| `retro-apply` | `*/15` | 30 min | apply the owner's retro answers | `retro.log` |
 | `pm-fill` | `*/30` | 60 min | keep the busy target agents working | `pm.log` |
 | `comms-relay` | Mon-Fri 09-19 | 74 h | release comms relay | `comms.log` |
 | `merges-ask` | Mon-Fri 08:30 | 74 h | the daily merge batch question | `merges.log` |
 | `merges-apply` | `*/15` | 30 min | apply the owner's merge answers | `merges.log` |
 | `inbox-sweep` | `*/15` | 30 min | return the inbox items sent to a person or worker that nobody answered, picked up or finished in time | `inbox.log` |
+| `inbox-tidy` | daily 07:15 | 25 h | resolve acknowledgement-only items, remind live asking threads once when answered 3 to 14 days ago, and list stale answered items | `inbox.log` |
 | `dispatch-watchdog` | `*/5` | 10 min | the dispatch route watchdog | `dispatch.log` |
 | `dispatch-boot` | `@reboot` | — | boot the dispatch route | `dispatch.log` |
 | `watchdog` | `*/5` | 10 min | the dashboard watchdog | cron mail / script |
