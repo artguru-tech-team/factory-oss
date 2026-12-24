@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="56" height="56" alt="">
+<img src="gtm/web/img/monkey-head-rim.svg" width="72" height="72" alt="MonkeyGTM">
 
 # MonkeyGTM
 
