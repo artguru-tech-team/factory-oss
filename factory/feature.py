@@ -994,17 +994,44 @@ def advance(fid, now=None, by="pm"):
         return _advance_result(rec, "none", f"no transition at stage {at} ({cur})")
 
 
-def advance_all(now=None, project=None):
-    """Advance every non-released feature (at < 7). Turns stage errors into feature failures."""
+# Actions that end the settle loop: no transition, a wait, a failure, or a launched/followed agent.
+_SETTLE_STOP = frozenset({
+    "none", "busy", "skipped", "ask", "error", "failed", "asked", "snoozed", "unsnoozed",
+    "released", "sent-back", "re-review",
+})
+
+
+def _advance_settle(fid, now, settle, by="pm"):
+    """Call advance up to settle times, stopping on any wait or agent launch (cur == run)."""
+    results = []
+    lines = []
+    for _ in range(settle):
+        res, line = advance(fid, now=now, by=by)
+        results.append(res)
+        lines.append(line)
+        if res.get("action") in _SETTLE_STOP or res.get("cur") == "run":
+            break
+    return results, lines
+
+
+def advance_one(fid, now=None, settle=1, by="pm"):
+    """Advance one feature up to settle transitions, returning the last result and every line."""
+    results, lines = _advance_settle(fid, now, settle, by)
+    return results[-1], "\n".join(lines)
+
+
+def advance_all(now=None, project=None, settle=1):
+    """Advance every non-released feature (at < 7), up to settle transitions each. Turns stage errors into
+    feature failures."""
     features = [r for r in _list_features(project=project) if (r.get("at") or 0) < 7]
     results = []
     lines = []
     for rec in features:
         fid = rec["id"]
         try:
-            res, line = advance(fid, now=now)
-            results.append(res)
-            lines.append(line)
+            feat_results, feat_lines = _advance_settle(fid, now, settle)
+            results.extend(feat_results)
+            lines.extend(feat_lines)
         except Exception as e:
             err = str(e).splitlines()[0] if str(e) else type(e).__name__
             now_iso = store.iso(now) if now else store.now_iso()

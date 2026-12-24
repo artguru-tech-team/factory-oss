@@ -8,9 +8,10 @@ systemd user timers.
 
 ## What the audit found
 
-- **38 factory lines**: 34 installed (30 timed jobs and the 4 `@reboot` lines) plus 4 `#off`
-  lines: the 3 support lines and the implement pipeline's `implement advance --all` (added
-  2026-12-09), which wait for the owner's go. The dispatch route added two lines on 2026-12-05
+- **39 factory lines**: 34 installed (30 timed jobs and the 4 `@reboot` lines) plus 5 `#off`
+  lines: the 3 support lines, the implement pipeline's `implement advance --all` (added
+  2026-12-09), and `feature advance --all --settle 4` (added 2026-12-24), which wait for the
+  owner's go. The dispatch route added two lines on 2026-12-05
   (its watchdog and boot line), turned on after the owner's go (d2736). Every installed line runs
   through `factory job run`, which records start, end and exit code in the factory state
   (`jobs.json`); the `#off` lines carry the wrapper too, so they turn on already recording.
@@ -73,6 +74,7 @@ stop the jobs it measures.
 | `fixlane-run` | daily 07:00 | 25 h | start fix tasks for ready issues, hand blocked agent PRs to the review agent (owner item after 3 days), collect results | `fixlane.log` |
 | `fixlane-collect` | `*/15` | 30 min | collect fix-lane task results | `fixlane.log` |
 | `implement` | `*/10` (`#off`) | 20 min | advance every filed, building or reviewing implementation: merge built tickets, launch builders, open and follow the integration PR | `implement.log` |
+| `feature-advance` | `*/2` (`#off`) | 4 min | advance every non-released feature up to 4 transitions per call: pure Python, no model, holds each feature's own lock, safe beside supervise and the bridge | `feature-advance.log` |
 | `digest` | daily 18:00 | 25 h | the customer support digest | `digest.log` |
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |

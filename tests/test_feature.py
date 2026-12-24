@@ -838,6 +838,123 @@ class FeatureTest(unittest.TestCase):
         self.assertIn("runner unreachable", f2_rec["msg"])
         self.assertTrue(any("runner unreachable" in h["event"] for h in f2_rec["history"]))
 
+    def _seed_reviewed_clean(self, idea, pr, sha, run_id):
+        rec = self.ok("feature", idea, "--repo", "acme/app", "--project", "p1")
+        fid = rec["id"]
+        with store.lock():
+            r = store.read(f"features/{fid}.json", {})
+            r.update(at=4, cur="run", pr=pr, run_id=run_id)
+            store.write(f"features/{fid}.json", r)
+        self.runner_state.statuses[run_id] = "done"
+        return fid
+
+    def _merge_gh(self, *args):
+        if args[:2] == ("pr", "view") and any("state,isDraft" in str(a) for a in args):
+            return json.dumps({
+                "state": "OPEN", "isDraft": False, "headRefOid": "sha-reviewed",
+                "baseRefName": "main", "headRepositoryOwner": {"login": "acme"},
+                "statusCheckRollup": [], "mergeCommit": None,
+            })
+        if args[:2] == ("pr", "view") and any("mergeCommit,title,body" in str(a) for a in args):
+            return json.dumps({"mergeCommit": {"oid": "merge-sha"}, "title": "Ship feature", "body": ""})
+        if args[:2] == ("repo", "view"):
+            return json.dumps({"defaultBranchRef": {"name": "main"}})
+        if args[:2] == ("pr", "merge"):
+            return ""
+        if args[:2] == ("release", "view"):
+            raise FactoryError("release not found")
+        if args[:2] == ("release", "create"):
+            return "https://github.com/acme/app/releases/tag/feature\n"
+        raise AssertionError(f"unexpected gh {args}")
+
+    def _pre_answered_merge_ask(self):
+        orig = feature._file_merge_ask
+
+        def answered(rec):
+            item = orig(rec)
+            with store.lock():
+                answers = store.read("answers.json", {})
+                answers[item["id"]] = {"choice": "merge", "at": store.now_iso()}
+                store.write("answers.json", answers)
+            return item
+
+        return mock.patch.object(feature, "_file_merge_ask", side_effect=answered)
+
+    def test_settle_default_one_makes_one_transition(self):
+        fid = self._seed_reviewed_clean("One step", 21, "sha-reviewed", "rev-one")
+        with mock.patch.object(feature, "_head_sha", return_value="sha-reviewed"), \
+             mock.patch.object(feature, "_review_clean", return_value=True), \
+             self._pre_answered_merge_ask(), \
+             mock.patch.object(feature, "_gh", side_effect=self._merge_gh):
+            res = self.ok("feature", "advance", "--all")
+        self.assertEqual(len(res["results"]), 1)
+        self.assertEqual(res["results"][0]["action"], "advanced")
+        rec = self.ok("feature", "show", fid)
+        self.assertEqual((rec["at"], rec["cur"]), (6, "wait"))
+
+    def test_settle_four_chains_pure_transitions_in_one_call(self):
+        fid = self._seed_reviewed_clean("Chain steps", 22, "sha-reviewed", "rev-chain")
+        launched = len(self.runner_state.launched)
+        with mock.patch.object(feature, "_head_sha", return_value="sha-reviewed"), \
+             mock.patch.object(feature, "_review_clean", return_value=True), \
+             self._pre_answered_merge_ask(), \
+             mock.patch.object(feature, "_gh", side_effect=self._merge_gh):
+            res = self.ok("feature", "advance", "--all", "--settle", "4")
+        self.assertEqual([x["action"] for x in res["results"]], ["advanced", "released"])
+        rec = self.ok("feature", "show", fid)
+        self.assertEqual((rec["at"], rec["cur"]), (7, "done"))
+        self.assertEqual(len(self.runner_state.launched), launched)
+
+    def test_settle_with_single_feature_id(self):
+        fid = self._seed_reviewed_clean("Single settle", 23, "sha-reviewed", "rev-single")
+        with mock.patch.object(feature, "_head_sha", return_value="sha-reviewed"), \
+             mock.patch.object(feature, "_review_clean", return_value=True), \
+             self._pre_answered_merge_ask(), \
+             mock.patch.object(feature, "_gh", side_effect=self._merge_gh):
+            res = self.ok("feature", "advance", fid, "--settle", "4")
+        self.assertEqual(res["action"], "released")
+        self.assertEqual(self.ok("feature", "show", fid)["at"], 7)
+
+    def test_settle_stops_after_launching_an_agent(self):
+        rec = self.ok("feature", "Launch stop", "--repo", "acme/app", "--project", "p1")
+        fid = rec["id"]
+        self._add_proto(f"{fid} Launch stop")
+        self.assertEqual(self.ok("feature", "advance", fid)["at"], 2)
+        with store.lock():
+            protos = store.protos()
+            store.find_proto(protos, self.ok("feature", "show", fid)["proto_id"])["versions"][0]["status"] = "validated"
+            store.save_protos(protos)
+        launched = len(self.runner_state.launched)
+        res, _ = feature.advance_all(settle=4)
+        self.assertEqual(len(res["results"]), 1)
+        self.assertEqual(res["results"][0]["action"], "advanced")
+        self.assertEqual(len(self.runner_state.launched), launched + 1)
+        self.assertEqual(self.ok("feature", "show", fid)["run_id"], self.runner_state.launched[-1]["id"])
+
+    def test_settle_stops_on_busy(self):
+        rec = self.ok("feature", "Busy settle", "--repo", "acme/app", "--project", "p1")
+        fid = rec["id"]
+        lock_path = store.path("features", f"{fid}.lock")
+        os.makedirs(os.path.dirname(lock_path), exist_ok=True)
+        with open(lock_path, "w") as lock_file:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            try:
+                res, _ = feature.advance_all(settle=4)
+            finally:
+                fcntl.flock(lock_file, fcntl.LOCK_UN)
+        self.assertEqual(len(res["results"]), 1)
+        self.assertEqual(res["results"][0]["action"], "busy")
+
+    def test_settle_stops_on_error_and_counts_it_once(self):
+        rec = self.ok("feature", "Error settle", "--repo", "acme/app", "--project", "p1")
+        fid = rec["id"]
+        with mock.patch.object(runner.BACKENDS["fake"], "status", side_effect=RuntimeError("boom")):
+            res, _ = feature.advance_all(settle=4)
+        self.assertEqual(len(res["results"]), 1)
+        self.assertEqual(res["results"][0]["action"], "error")
+        rec = self.ok("feature", "show", fid)
+        self.assertEqual((rec["cur"], rec["errors"]), ("run", 1))
+
     def test_autopilot_run_advances_unless_dry_run(self):
         rec = self.ok("feature", "Autopilot feature", "--repo", "acme/app", "--project", "p1")
         fid = rec["id"]
@@ -905,6 +1022,8 @@ class FeatureTest(unittest.TestCase):
 
         self.assertIn("pass a feature id or --all", self.fails("feature", "advance"))
         self.assertIn("not both", self.fails("feature", "advance", "f1", "--all"))
+        self.assertIn("--settle must be between 1 and 7", self.fails("feature", "advance", "--all", "--settle", "0"))
+        self.assertIn("--settle must be between 1 and 7", self.fails("feature", "advance", "--all", "--settle", "8"))
 
     def _seed_at_stage6(self, idea="Ship feature", pr=21, review_sha="sha-reviewed", choice="merge", ans_at=None):
         rec = self.ok("feature", idea, "--repo", "acme/app", "--project", "p1")
