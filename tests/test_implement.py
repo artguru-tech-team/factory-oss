@@ -1277,21 +1277,36 @@ class RecordTest(unittest.TestCase):
                       "fresh builder", out)
         self.assertEqual(self.statuses()[0], "building")
         self.assertEqual(len(self.runs.launched), self.launched)
-        self.assertNotIn("fresh_attempt", self.show("i1")["tickets"][0])  # only the factory hands in the result
+        token = self.show("i1")["tickets"][0]["fresh_attempt"]  # still fences a builder from before the repo went isolated
+        code, _, err = cli_run("implement", "result", "i1", "1", "--patch", self.write("p", "diff"),
+                               "--result", self.write("r", "proof"))
+        self.assertEqual(code, 1, err)
+        self.assertTrue(token)
+        task = self.show("i1")["tickets"][0]["spool_task"]
+        with open(os.path.join(self.spool, "tasks", task, "failed.txt"), "w", encoding="utf-8") as f:
+            f.write("model quota")  # the fresh build fails too: the owner is asked, and its folder goes
+        self.assertIn(") again: ask a1 filed", cli_run("implement", "advance", "i1")[1])
+        self.assertFalse(os.path.lexists(os.path.join(self.spool, "tasks", task)))
+        self.assertEqual(self.show("i1")["tickets"][0]["invalid"][-1]["reason"][:31], "the isolated builder failed: fa")
 
     def test_isolated_verdict_not_owned_by_the_gate_or_a_failed_write_never_strands_the_ticket(self):
         self.isolated_setup()
         cli_run("implement", "advance", "i1")
-        config.set_value("fixlane.gate_user", str(os.getuid() + 1))  # a verdict the agent could have planted
         self.verdict(1, patch="diff")
+        config.set_value("fixlane.gate_user", "no-such-user-xyz")  # a config mistake waits, spending no attempt
+        self.assertIn("t1 not picked up: fixlane.gate_user 'no-such-user-xyz' is no user",
+                      cli_run("implement", "advance", "i1")[1])
+        self.assertEqual(self.statuses()[0], "building")
+        config.set_value("fixlane.gate_user", str(os.getuid() + 1))  # a verdict the agent could have planted
         with mock.patch.object(implement.fixlane, "write_task", side_effect=PermissionError("chown refused")):
             code, out, err = cli_run("implement", "advance", "i1")
         self.assertEqual((code, err), (0, ""))
         self.assertEqual(out, "launched none\nt1 invalid message not sent: spool task not written: chown refused\n")
         t1 = self.show("i1")["tickets"][0]
-        self.assertEqual(t1["invalid"][-1]["reason"], "unreadable gate verdict")
+        self.assertEqual(t1["invalid"][-1]["reason"],
+                         f"the gate verdict file is not the gate user's (uid {os.getuid()}, expected {os.getuid() + 1})")
         self.assertEqual((t1["status"], t1.get("unsent"), t1.get("spool_task")), ("invalid", True, None))
-        self.assertIn("t1 invalid patch (unreadable gate verdict): sent back to its builder",
+        self.assertIn("t1 invalid patch (the gate verdict file is not the gate user's (uid ",
                       cli_run("implement", "advance", "i1")[1])  # the next run retries it
         self.assertEqual(self.statuses()[0], "invalid")
         self.assertTrue(self.show("i1")["tickets"][0]["spool_task"])

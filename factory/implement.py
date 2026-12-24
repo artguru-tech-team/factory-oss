@@ -646,43 +646,51 @@ def _drop_task(task_id):
 def _pickup(rec, t):
     """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, a failed builder or no
     result in fixlane.TIMEOUT_HOURS holds it invalid, which sends it back as a new spool task (then a fresh one,
-    then the owner). Returns a line for advance, or None while the build runs. The caller holds the record lock."""
+    then the owner). The judged task folder is removed. Returns a line for advance, or None while the build runs;
+    raises FactoryError, leaving the ticket waiting, when the verdict cannot be looked at. The caller holds the
+    record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
     failed = os.path.join(fixlane.get_tasks_dir(), task_id, "failed.txt")
     if os.path.lexists(verdict):
+        gate_uid = fixlane.user_uid("fixlane.gate_user", "fixgate")
+        if gate_uid is None:  # a config mistake: wait, never spend the ticket's attempts on it
+            raise FactoryError(f"fixlane.gate_user {config.get('fixlane.gate_user', 'fixgate')!r} is no user")
         # Only the gate writes there; its uid on the file still guards against a deploy that left the folder
         # writable for the agent. ponytail: lstat then open, a swap in between needs that same write access.
-        st = os.lstat(verdict)
-        if st.st_uid != fixlane.user_uid("fixlane.gate_user", "fixgate") or st.st_nlink != 1:
-            res = None
+        try:
+            st = os.lstat(verdict)
+        except OSError as e:
+            raise FactoryError(f"cannot read the gate verdict: {e}") from e
+        if st.st_uid != gate_uid or st.st_nlink != 1:
+            why = f"the gate verdict file is not the gate user's (uid {st.st_uid}, expected {gate_uid})"
         else:
             res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES)
-        why = _verdict_problem(res, task_id, base)
-        _drop_task(task_id)
-        if why is None and res["decision"] == "pr":
-            def put(dst_patch, dst_result):
-                for dst, text in ((dst_patch, res["patch"]), (dst_result, str(res.get("result_md") or ""))):
-                    with open(dst, "w", encoding="utf-8") as f:
-                        f.write(text)
-            model = res.get("model") if isinstance(res.get("model"), str) else ""
-            _built(rec, t, put, model.strip())
-            return f"t{pos} built by the isolated builder"
-        if why is None:
-            reasons = res.get("reasons") if isinstance(res.get("reasons"), list) else []
-            why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
+            why = _verdict_problem(res, task_id, base)
+            if why is None and res["decision"] == "pr":
+                def put(dst_patch, dst_result):
+                    for dst, text in ((dst_patch, res["patch"]), (dst_result, str(res.get("result_md") or ""))):
+                        with open(dst, "w", encoding="utf-8") as f:
+                            f.write(text)
+                model = res.get("model") if isinstance(res.get("model"), str) else ""
+                _built(rec, t, put, model.strip())
+                _drop_task(task_id)
+                return f"t{pos} built by the isolated builder"
+            if why is None:
+                reasons = res.get("reasons") if isinstance(res.get("reasons"), list) else []
+                why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
     elif os.path.lexists(failed):
         _, text = fixlane.read_failed_txt(failed)
-        _drop_task(task_id)
         why = f"the isolated builder failed: {text[:200] or 'no reason given'}"
     else:
         started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
         if datetime.now(timezone.utc) - started < timedelta(hours=fixlane.TIMEOUT_HOURS):
             return None
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
-        _drop_task(task_id)  # a runner that has not started it yet must not build it next to the new task
     t.pop("spool_task")
-    return _hold(rec, t, "invalid", base, reason=why)
+    msg = _hold(rec, t, "invalid", base, reason=why)
+    _drop_task(task_id)  # after the record is saved; a runner that has not started it never builds it now
+    return msg
 
 
 # ---------- merge: apply each built ticket onto the integration branch ----------
@@ -832,8 +840,7 @@ def _launch_fresh_builder(rec, t):
         token = secrets.token_hex(4)
         key, title, context = (f"t{pos}:{kind}:{len(hist)}:fresh", f"Launch a fresh builder for {iid} t{pos}",
                                f"{rec['repo']}#{t['issue']} {what}")
-        iso = _isolated(rec)
-        if iso:  # every isolated build starts fresh: this one also carries the failure history
+        if _isolated(rec):  # every isolated build starts fresh: this one also carries the failure history
             held = None
             run_id = _gated(rec, key, title, context, lambda: _spool_task(rec, t, "\n" + _handoff_block(rec, t, kind)))
         else:
@@ -848,10 +855,7 @@ def _launch_fresh_builder(rec, t):
                               f"t{pos} {kind} fresh builder not launched: {e}")
     t["run_id"] = run_id
     t["fresh_run_id"] = run_id
-    if iso:  # only the factory hands in an isolated build's result, so no token fences an old builder
-        t.pop("fresh_attempt", None)
-    else:
-        t["fresh_attempt"] = token
+    t["fresh_attempt"] = token  # isolated too: a T3 builder from before the repo went isolated must stay fenced
     t["status"] = "building"
     t["instructions"] = held
     rec["stage"] = "building"
