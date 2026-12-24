@@ -518,8 +518,8 @@ def result(iid, pos, patch, result_md, attempt=None, model=None):
     """Store a builder's patch and result paths on its ticket, mark it built and update the plan counts.
     Once a fresh builder owns the ticket, only a result with its attempt token is taken: the old builder has
     no way to be stopped, and a late patch from it must not count as the fresh one.
-    The fingerprint joins the model to the instructions held at launch; without a model none is stored, so a
-    builder briefed before versions existed adds no false row to the metrics."""
+    The fingerprint joins the model to the instructions held at launch; without a model, or for a ticket
+    launched before versions existed, none is stored, so no false row reaches the metrics."""
     for path, what in ((patch, "patch"), (result_md, "result")):
         if not os.path.isfile(path):
             raise FactoryError(f"{what} file not found: {path}")
@@ -546,8 +546,8 @@ def result(iid, pos, patch, result_md, attempt=None, model=None):
             if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
                 shutil.copyfile(src, dst)
         t["status"] = "built"
-        if model:
-            t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t.get("instructions"))
+        if model and t.get("instructions"):  # launched before versions existed: nothing true to record
+            t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
         t.pop("unsent", None)
         _event(rec, f"t{pos} built: {t['patch']}")
         feature._write_feature(rec, _rel)

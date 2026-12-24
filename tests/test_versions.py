@@ -126,6 +126,8 @@ class VersionsTest(unittest.TestCase):
         rows = [{"at": "2026-12-01T00:00:00Z", "model": "opus", "review": CLEAN, "flags": ["no_tests"]}]
         self.assertEqual(versions.compare(rows)[0]["fingerprint"], "none")
         self.assertEqual(versions.compare(rows)[0]["flagged"], 1)
+        rows.append({"at": "2026-12-02T00:00:00Z", "model": "sonnet", "review": CLEAN})
+        self.assertEqual(versions.compare(rows)[0]["model"], "mixed")
 
 
 if __name__ == "__main__":

@@ -126,6 +126,8 @@ def compare(rows):
             "fingerprint": v.get("fingerprint", "none"), "skill": v.get("skill"), "agent": v.get("agent"),
             "model": v.get("model", r.get("model")), "first": r.get("at"), "last": r.get("at"),
             "reviews": 0, "clean": 0, "flagged": 0})
+        if g["model"] != v.get("model", r.get("model")):
+            g["model"] = "mixed"  # only the 'none' group of old rows can mix models
         g["last"] = r.get("at")
         g["reviews"] += 1
         if (r.get("review") or {}).get("verdict") == "clean":
