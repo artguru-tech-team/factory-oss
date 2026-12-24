@@ -27,8 +27,8 @@ def _usable(path, kind):
 
 def _digest(path):
     """sha256 of a file, or of every file under a folder (relative path and bytes, in sorted order).
-    None when the path does not exist. A link out of the folder, to a file or a folder, is hashed by its
-    target, never read."""
+    None when the path does not exist. A file link is read wherever it points, within the caps; a folder link
+    out of the folder is hashed by its target path, never walked."""
     h = hashlib.sha256()
     if os.path.isfile(path):
         root, files = os.path.dirname(os.path.realpath(path)), [(os.path.basename(path), path)]
@@ -45,10 +45,8 @@ def _digest(path):
     for rel, full in files:
         h.update(os.fsencode(rel) + b"\0")
         real = os.path.realpath(full)
-        if not _inside(root, real):
-            h.update(b"\1link " + os.fsencode(real))
-        elif os.path.isdir(real):  # a folder link inside: its folder is walked under its own name
-            h.update(b"\1link " + os.fsencode(os.path.relpath(real, root)))  # the same in every checkout
+        if os.path.isdir(real):  # a folder link inside is walked under its own name
+            h.update(b"\1link " + os.fsencode(os.path.relpath(real, root) if _inside(root, real) else real))
         elif not os.path.isfile(real):  # a dangling link, a pipe or a device: never opened, a read could block
             h.update(b"\1unreadable")
         else:

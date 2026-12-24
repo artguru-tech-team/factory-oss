@@ -547,6 +547,7 @@ def result(iid, pos, patch, result_md, attempt=None, model=None):
             if os.path.realpath(src) != os.path.realpath(dst):  # a retried builder may hand back these very files
                 shutil.copyfile(src, dst)
         t["status"] = "built"
+        t.pop("versions", None)  # an earlier attempt's fingerprint never stands for this one
         if model and t.get("instructions"):  # launched before versions existed: nothing true to record
             t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
         t.pop("unsent", None)

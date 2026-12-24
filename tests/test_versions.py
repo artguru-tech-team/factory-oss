@@ -63,6 +63,11 @@ class VersionsTest(unittest.TestCase):
         self.assertEqual([(g["fingerprint"], g["reviews"], g["clean"]) for g in groups],
                          [(before["fingerprint"], 2, 2), (after["fingerprint"], 1, 1)])
         self.assertEqual(cli_run("--json", "review", "versions", "--lens", "spec")[1].strip(), "[]")
+        self.assertEqual(cli_run("review", "versions", "--lens", "spec")[1], "no reviews\n")
+        lines = cli_run("review", "versions")[1].splitlines()
+        self.assertEqual(lines[0].split("\t")[:5], [before["fingerprint"], f"{groups[0]['first'][:10]}.."
+                         f"{groups[0]['last'][:10]}", "2 reviews", "2 clean", f"{groups[0]['flagged']} clean flagged"])
+        self.assertTrue(lines[1].endswith(f"{after['skill']} {after['agent']} opus"))
 
     def test_paths_models_and_missing_files(self):
         by_path = self.record("--skill", os.path.join(self.skill, "SKILL.md"), "--agent-file", "factory-reviewer")
@@ -87,7 +92,16 @@ class VersionsTest(unittest.TestCase):
         os.symlink(outside, os.path.join(self.skill, "link"))
         linked = self.record()
         self.write(outside, "secret v2")
-        self.assertEqual(self.record(), linked)  # a link out of the folder is never read
+        self.assertNotEqual(self.record(), linked)  # a file link is read where it points: the edit shows
+        linked = self.record()
+        shared_agent = os.path.join(self.tmp.name, "plugin", "factory-reviewer.md")  # an install linked elsewhere
+        os.makedirs(os.path.dirname(shared_agent))
+        self.write(shared_agent, "reviewer v1")
+        link = os.path.join(self.tmp.name, "agent-link.md")
+        os.symlink(shared_agent, link)
+        before = self.record("--agent-file", link)["agent"]
+        self.write(shared_agent, "reviewer v2")
+        self.assertNotEqual(self.record("--agent-file", link)["agent"], before)
         shared = [os.path.join(self.tmp.name, n) for n in ("shared1", "shared2")]
         for d in shared:
             os.makedirs(d)

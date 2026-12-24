@@ -525,10 +525,12 @@ class RecordTest(unittest.TestCase):
         code, out, _ = cli_run("implement", "result", "i1", "2", "--patch", patch, "--result", res)
         self.assertEqual((code, out), (0, "ok: i1 t2 built\n"))
         self.assertNotIn("versions", self.show("i1")["tickets"][1])  # no 'unknown' model in the metrics
+        self.set_statuses("building")  # t1 retried, and the builder leaves out --model: the old fingerprint goes
+        self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res)[0], 0)
+        self.assertNotIn("versions", self.show("i1")["tickets"][0])
         self.set_statuses("building")  # t1 again, as if launched before versions existed: no instructions held
         rec = implement._read("i1")
         rec["tickets"][0].pop("instructions")
-        rec["tickets"][0].pop("versions")
         implement.feature._write_feature(rec, implement._rel)
         self.assertEqual(cli_run("implement", "result", "i1", "1", "--patch", patch, "--result", res,
                                  "--model", "sonnet")[0], 0)
