@@ -144,6 +144,9 @@ jobs:
           # The job token (scoped to the permissions above) instead of the Claude GitHub App's OIDC exchange,
           # which needs id-token: write and fails without it. The action still refuses actors without write access.
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Team members without write access (repo variable, comma-separated logins; empty keeps the default refusal).
+          # Safe here: the tool list above denies shell and network, and the job token only has the permissions above.
+          allowed_non_write_users: ${{ vars.CI_REVIEW_ALLOWED_USERS }}
           # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
           # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
           # /proc (the session's environment) and the root .git/ (where the action writes the job token as origin) cannot be read.
@@ -191,6 +194,9 @@ jobs:
           # The job token (scoped to the permissions above) instead of the Claude GitHub App's OIDC exchange,
           # which needs id-token: write and fails without it. The action still refuses actors without write access.
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          # Team members without write access (repo variable, comma-separated logins; empty keeps the default refusal).
+          # Safe here: the tool list above denies shell and network, and the job token only has the permissions above.
+          allowed_non_write_users: ${{ vars.CI_REVIEW_ALLOWED_USERS }}
           # default mode denies every call the list does not allow (auto mode would let a classifier pass it):
           # no shell, writes reach only the output file (the CLI matches Edit(path) rules for Write too), and
           # /proc (the session's environment) and the root .git/ (where the action writes the job token as origin) cannot be read.
