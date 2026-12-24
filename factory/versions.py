@@ -3,6 +3,7 @@ build, so the metrics can compare the work done before and after an instruction 
 import hashlib
 import os
 import re
+import stat
 
 from .store import FactoryError
 
@@ -47,20 +48,30 @@ def _digest(path):
         real = os.path.realpath(full)
         if os.path.isdir(real):  # a folder link inside is walked under its own name
             h.update(b"\1link " + os.fsencode(os.path.relpath(real, root) if _inside(root, real) else real))
-        elif not os.path.isfile(real):  # a dangling link, a pipe or a device: never opened, a read could block
-            h.update(b"\1unreadable")
         else:
-            try:
-                with open(real, "rb") as f:
-                    data = f.read(MAX_BYTES - total + 1)  # the cap holds even if the file grows meanwhile
-            except OSError:  # an unreadable file: counted as such, never fails the record
-                data = b"\1unreadable"
+            data = _read_regular(real, MAX_BYTES - total + 1)  # the cap holds even if the file grows meanwhile
             total += len(data)
             if total > MAX_BYTES:
                 raise FactoryError(f"{path}: more than {MAX_BYTES >> 20} MB, not a skill or agent file")
             h.update(data)
         h.update(b"\0")
     return h.hexdigest()
+
+
+def _read_regular(path, limit):
+    """At most `limit` bytes of a regular file. A dangling link, a pipe, a device or an unreadable file gives a
+    marker: opened non-blocking and checked on the open file, so a swap after any earlier check cannot block."""
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return b"\1unreadable"
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return b"\1unreadable"
+        try:
+            return f.read(limit)
+        except OSError:
+            return b"\1unreadable"
 
 
 def _inside(root, real):
