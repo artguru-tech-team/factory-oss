@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# GTM factory CLI. Usage: bin/gtm <command> ...   (see: bin/gtm --help)
+PY=python; command -v python >/dev/null 2>&1 || PY=python3
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PYTHONPATH="$ROOT${PYTHONPATH:+:$PYTHONPATH}" exec "$PY" -m gtm "$@"

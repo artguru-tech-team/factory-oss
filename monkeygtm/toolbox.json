@@ -1,0 +1,102 @@
+{
+  "_about": "What the agents use and why. The Toolbox page reads this file plus what it finds on the machine (skills, MCP servers) and counts real use in the agents' logs. When you adopt a new skill, MCP or service, add a pack or a note here.",
+  "packs": [],
+  "notes": {},
+  "services": [
+    {
+      "id": "composio",
+      "name": "Composio",
+      "kind": "service",
+      "desc": "Your connected accounts: socials, Gmail, Search Console, GA4",
+      "patterns": [
+        "composio"
+      ]
+    },
+    {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "kind": "service",
+      "desc": "AI images for posts (through T3)",
+      "patterns": [
+        "antigravity"
+      ]
+    },
+    {
+      "id": "buffer",
+      "name": "Buffer",
+      "kind": "service",
+      "desc": "Posting to TikTok, X, LinkedIn, Threads",
+      "patterns": [
+        "buffer"
+      ]
+    },
+    {
+      "id": "t3",
+      "name": "T3 Code",
+      "kind": "tool",
+      "desc": "Where agent runs happen",
+      "patterns": [
+        "t3 thread",
+        "delegate_task"
+      ]
+    },
+    {
+      "id": "chrome",
+      "name": "Headless Chrome",
+      "kind": "tool",
+      "desc": "Renders posts and proof screenshots",
+      "patterns": [
+        "headless",
+        "screenshot"
+      ]
+    },
+    {
+      "id": "gh",
+      "name": "GitHub CLI",
+      "kind": "tool",
+      "desc": "PRs, checks and merges in product repos",
+      "patterns": [
+        "pull request",
+        "PR #",
+        "merged"
+      ]
+    },
+    {
+      "id": "websearch",
+      "name": "Web search",
+      "kind": "tool",
+      "desc": "Live search results and public pages",
+      "patterns": [
+        "websearch",
+        "web search"
+      ]
+    },
+    {
+      "id": "kokoro",
+      "name": "Kokoro TTS",
+      "kind": "tool",
+      "desc": "Local, free voiceovers for reels (am_michael)",
+      "patterns": [
+        "kokoro"
+      ]
+    },
+    {
+      "id": "hyperframes",
+      "name": "HyperFrames",
+      "kind": "tool",
+      "desc": "HTML + GSAP to MP4: renders the reels",
+      "patterns": [
+        "hyperframes"
+      ]
+    },
+    {
+      "id": "gsap",
+      "name": "GSAP",
+      "kind": "tool",
+      "desc": "The animation engine inside every reel",
+      "patterns": [
+        "gsap"
+      ]
+    }
+  ]
+}
