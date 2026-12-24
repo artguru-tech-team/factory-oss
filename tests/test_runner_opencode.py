@@ -56,6 +56,10 @@ if "EXIT:" in prompt:
     code = int(prompt.split("EXIT:", 1)[1].split()[0])
     sys.exit(code)
 
+if "QUOTE_FAIL" in prompt:
+    print(json.dumps({{"type": "tool_use", "sessionID": sid, "part": {{"text": "def route(): # quota 429"}}}}), flush=True)
+    sys.exit(1)
+
 if "NO_TEXT" in prompt:
     sys.exit(0)
 
@@ -231,6 +235,17 @@ class OpenCodeRunnerTest(unittest.TestCase):
             run_id = r.launch("LIMIT_OUT", "Limit Out", cwd=self.workdir)
             self.assertEqual(self._poll_until_settled(run_id), "failed")
             self.assertIn("no capacity available", self._meta(run_id)["limit"])
+            m_mark.assert_not_called()
+
+    def test_limit_words_in_tool_output_are_ignored(self):
+        config.set_value("runner.opencode.model", "opencode-go/glm-5.3")
+        config.set_value("runner.opencode.account", "acct-1")
+        config.set_value("runner.opencode.family", "gemini")
+        r = runner.get()
+        with mock.patch("factory.quota.set_mark") as m_mark:
+            run_id = r.launch("QUOTE_FAIL", "Quote Fail", cwd=self.workdir)
+            self.assertEqual(self._poll_until_settled(run_id), "failed")
+            self.assertNotIn("limit", self._meta(run_id))
             m_mark.assert_not_called()
 
     def test_quota_mark_error_never_crashes_status(self):
