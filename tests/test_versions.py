@@ -109,7 +109,15 @@ class VersionsTest(unittest.TestCase):
                 versions.fingerprint(value, "factory-reviewer", "opus")
         with mock.patch.object(versions, "MAX_BYTES", 4):
             with self.assertRaises(FactoryError):
-                versions.fingerprint("factory-policies", "factory-reviewer", "opus")
+                versions.fingerprint(self.skill, "factory-reviewer", "opus")  # a path given by hand
+            self.assertEqual(versions.instructions("factory-policies", "factory-reviewer")["skill"],
+                             "factory-policies@toolarge")  # by name: recorded, never blocks a launch
+        for root in (os.path.join(self.tmp.name, "c1"), os.path.join(self.tmp.name, "c2")):  # two checkouts
+            os.makedirs(os.path.join(root, "sub"))
+            self.write(os.path.join(root, "SKILL.md"), "same")
+            os.symlink(os.path.join(root, "sub"), os.path.join(root, "inner"))
+        self.assertEqual(*(versions.instructions(os.path.join(self.tmp.name, c), "factory-reviewer")["skill"]
+                           .split("@")[1] for c in ("c1", "c2")))
         for value in (outside, self.skill):  # not an agent .md file
             with self.assertRaises(FactoryError):
                 versions.fingerprint("factory-policies", value, "opus")

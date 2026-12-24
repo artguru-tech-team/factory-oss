@@ -45,8 +45,10 @@ def _digest(path):
     for rel, full in files:
         h.update(os.fsencode(rel) + b"\0")
         real = os.path.realpath(full)
-        if not _inside(root, real) or os.path.isdir(real):  # a folder link inside is walked under its own name
+        if not _inside(root, real):
             h.update(b"\1link " + os.fsencode(real))
+        elif os.path.isdir(real):  # a folder link inside: its folder is walked under its own name
+            h.update(b"\1link " + os.fsencode(os.path.relpath(real, root)))  # the same in every checkout
         else:
             try:
                 with open(real, "rb") as f:
@@ -89,7 +91,12 @@ def _part(value, kind):
         path = _by_name(name, kind)  # 'plugin:name' and 'name.md' are that name
     else:
         raise FactoryError(f"{kind}: {value!r} is neither a name nor a path")
-    digest = _digest(path)
+    try:
+        digest = _digest(path)
+    except FactoryError:
+        if os.sep in value:
+            raise  # a wrong path given by hand
+        digest = "toolarge"  # an installed skill past the caps: recorded as such, never blocks a launch or a record
     return f"{name}@{digest[:8] if digest else 'missing'}"
 
 
