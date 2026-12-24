@@ -19,8 +19,9 @@ STATES = ("running", "waiting", "done", "failed")
 _MIN_DT = datetime.min.replace(tzinfo=timezone.utc)
 DEFAULT_CLAUDE_BIN = "claude"
 DEFAULT_OPENCODE_BIN = "opencode"
-DEFAULT_IDLE_SECONDS = 600
-DEFAULT_MAX_MINUTES = 90
+# Claude stream-json is silent while a tool runs (a long factory-test suite): keep the idle bound loose
+DEFAULT_IDLE_SECONDS = 1800
+DEFAULT_MAX_MINUTES = 240
 _LIMIT_RE = re.compile(
     r"usage limit|quota|rate limit|insufficient credit|no capacity|(?<!\d)(?:429|402)(?!\d)",
     re.IGNORECASE,
@@ -354,12 +355,26 @@ def _tail_lines(path, max_bytes=65536):
     return data.decode("utf-8", errors="replace").splitlines()
 
 
+def _is_error_event(line):
+    """Only error events of out.jsonl count: tool output may quote code that says 'quota' or '429'."""
+    try:
+        obj = json.loads(line)
+    except ValueError:
+        return False
+    if not isinstance(obj, dict):
+        return False
+    return obj.get("type") == "error" or (obj.get("type") == "result" and obj.get("is_error") is True)
+
+
 def _find_limit_line(run_dir):
     for name in ("err.log", "out.jsonl"):
         for line in _tail_lines(os.path.join(run_dir, name)):
             stripped = line.strip()
-            if stripped and _LIMIT_RE.search(stripped):
-                return stripped[:200]
+            if not stripped or not _LIMIT_RE.search(stripped):
+                continue
+            if name == "out.jsonl" and not _is_error_event(stripped):
+                continue
+            return stripped[:200]
     return None
 
 

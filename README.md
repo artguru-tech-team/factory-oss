@@ -135,9 +135,9 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `runner.opencode.bin` | Executable name or path for the `opencode` runner backend | `opencode` |
 | `runner.opencode.model` | Model passed to `opencode run -m` (required for the `opencode` backend, e.g. `provider/model`) | Unset |
 | `runner.opencode.variant` | Optional model variant passed as `--variant` (e.g. a reasoning-effort level) | Unset |
-| `runner.idle_seconds` | Headless-run watchdog: kill a live run whose `out.jsonl` has not grown for this many seconds (exit 124, failed) | `600` |
-| `runner.max_minutes` | Headless-run watchdog: kill a live run after this many minutes total (exit 124, failed) | `90` |
-| `runner.<backend>.account` / `runner.<backend>.family` | When both are set for the `claude` or `opencode` backend, a failed run whose logs mention a quota/rate limit marks that account and family out via `quota.set_mark` (the matched line is always kept in `meta.json` as `limit`) | Unset |
+| `runner.idle_seconds` | Headless-run watchdog: kill a live run whose `out.jsonl` has not grown for this many seconds (exit 124, failed) | `1800` |
+| `runner.max_minutes` | Headless-run watchdog: kill a live run after this many minutes total (exit 124, failed) | `240` |
+| `runner.<backend>.account` / `runner.<backend>.family` | When both are set for the `claude` or `opencode` backend, a failed run whose stderr or error events mention a quota/rate limit marks that account and family out via `quota.set_mark` (the matched line is always kept in `meta.json` as `limit`) | Unset |
 | `kit.repo` | Path to local git clone of the DS migration kit repo | Unset (kit source disabled: a `ds-kit` project shows empty, the build warns and `factory doctor` fails) |
 | `kit.ref` | Git ref or branch to read kit documents from | `main` |
 | `kit.gh` | GitHub `owner/repo` for migration kit PRs | Unset |
