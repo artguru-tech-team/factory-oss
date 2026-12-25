@@ -1,0 +1,10 @@
+# your data stays on your machine
+state/
+products/
+parked/
+signals/
+
+__pycache__/
+*.pyc
+*.tmp
+node_modules/
