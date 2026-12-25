@@ -1098,6 +1098,7 @@ class MultiInstance(unittest.TestCase):
         "/", "/factory.html", "/office", "/office/", "/api/answers", "/api/doctor", "/api/ask", "/api/ask/route",
         "/api/flow", "/api/flow/item?id=x", "/api/inbox/open", "/api/messages?thread=t", "/api/events",
         "/api/board/timeline", "/api/roadmap", "/api/effort", "/api/board", "/api/quota", "/api/queue", "/api/levels",
+        "/api/instances",
         "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/support-outputs", "/api/release",
         "/api/supervisor", "/api/review-routing", "/api/comms", "/api/changelog", "/api/team", "/api/office",
         "/api/threads/t1/messages", "/nope")
@@ -1219,6 +1220,32 @@ class MultiInstance(unittest.TestCase):
         self.assert_refused(self.req("/", email="stranger@example.com"), self.marks["main"], "in no instance")
         self.assert_refused(self.req("/i/acme-studio/", email="stranger@example.com"), self.marks["acme-studio"], "in no instance")
 
+    def instances_of(self, path, **kw):
+        code, body = self.req(path, **kw)
+        return code, json.loads(body)
+
+    def test_api_instances_lists_only_the_instances_of_the_caller(self):
+        with store.bind(self.homes["acme-studio"]):  # olive is in both instances: owner of main, member of Acme Studio
+            cfg = store.read("config.json", {})
+            cfg["team"]["people"]["oli"] = {"name": "Olive", "email": "olive@example.com"}
+            store.write("config.json", cfg)
+        main, acme = {"id": "main", "name": "Demo instance", "role": "owner"}, {"id": "acme-studio", "name": "Acme Studio", "role": "member"}
+        self.assertEqual(self.instances_of("/i/main/api/instances", email="olive@example.com"),
+                         (200, {"instances": [main, acme], "current": "main"}))
+        self.assertEqual(self.instances_of("/api/instances", email="olive@example.com")[1]["current"], "main")  # no prefix: instance #1
+        self.assertEqual(self.instances_of("/i/acme-studio/api/instances", email="olive@example.com"),
+                         (200, {"instances": [main, acme], "current": "acme-studio"}))
+        self.assertEqual(self.instances_of("/i/acme-studio/api/instances", email="pat@example.com"),  # pat is in one: no other id or name
+                         (200, {"instances": [acme], "current": "acme-studio"}))
+        self.assertEqual(self.instances_of("/i/main/api/instances", email="dan@example.com")[1]["instances"], [{**main, "role": "member"}])
+        self.assert_refused(self.req("/i/main/api/instances", email="pat@example.com"), ["Demo instance"], "pat is not in main")
+        self.assertEqual(self.instances_of(f"/i/acme-studio/api/instances?k={self.key}"),  # the machine key is the owner of each
+                         (200, {"instances": [main, {**acme, "role": "owner"}], "current": "acme-studio"}))
+
+    def test_api_instances_is_empty_with_one_instance(self):
+        os.remove(os.path.join(self.tmp.name, "instances.json"))
+        self.assertEqual(self.instances_of("/api/instances?k=" + self.key), (200, {"instances": [], "current": None}))
+
     def test_a_person_outside_instance_1_is_sent_to_theirs(self):
         host, port = self.base[len("http://"):].split(":")
         conn = http.client.HTTPConnection(host, int(port), timeout=5)
@@ -1314,7 +1341,7 @@ class MultiInstance(unittest.TestCase):
     # The routes a person on an instance other than #1 may use, and the machine's, written out so that a route
     # added to serve without a decision, or moved between the lists, fails here.
     LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
-                 "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels",
+                 "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/instances", "/api/levels",
                  "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",

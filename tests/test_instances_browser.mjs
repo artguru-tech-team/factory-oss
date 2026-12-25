@@ -1,0 +1,184 @@
+// Playwright browser test for the instance switcher (case c1): a person who belongs to two instances switches with
+// the picker at the top left, and Products, Projects, Today, Decisions and Policies show only that instance's data,
+// not just a new header.
+// Covers:
+// - Olive (owner of Bakery HQ, member of Gallery Studio) sees the picker with both instances, the open one selected;
+//   Ann (one instance) and Dan (one instance) see none
+// - Each screen shows that instance's rows and none of the other's: DATA.products, Today > Waiting on me, Today >
+//   Decisions, Pipeline > Burn-up and its product pills, Settings > Policies (the override chips)
+// - Choosing the other instance opens /i/<id>/, and every API call after it stays on that prefix
+// - At 390 px the picker sits in the top bar and switches too
+// - No console error and no failed API call, except the machine-wide routes an added instance refuses by design
+//
+// Usage: PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_instances_browser.mjs
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const repoRoot = path.resolve(__dirname, "..");
+const playwrightPath = process.env.PLAYWRIGHT;
+if (!playwrightPath) {
+  console.error("Set PLAYWRIGHT to the path of playwright/index.mjs");
+  process.exit(2);
+}
+const { chromium } = await import(playwrightPath.endsWith(".mjs") || playwrightPath.endsWith(".js") ? playwrightPath : path.join(playwrightPath, "index.mjs"));
+const outDir = process.env.SHOTS_DIR || fs.mkdtempSync(path.join(os.tmpdir(), "instances-shots-"));
+fs.mkdirSync(outDir, { recursive: true });
+
+const serverProc = spawn("python3", [path.join(__dirname, "setup_instances_browser.py")], {
+  cwd: repoRoot, env: { ...process.env, PYTHONPATH: repoRoot }, stdio: ["ignore", "pipe", "inherit"],
+});
+const info = await new Promise((resolve, reject) => {
+  let buf = "";
+  serverProc.stdout.on("data", chunk => {
+    buf += chunk.toString();
+    const idx = buf.indexOf("\n");
+    if (idx !== -1) { try { resolve(JSON.parse(buf.slice(0, idx))); } catch (err) { reject(err); } }
+  });
+  serverProc.on("error", reject);
+  serverProc.on("exit", code => { if (code !== 0 && code !== null) reject(new Error(`setup exited ${code}`)); });
+}).catch(err => { console.error("Failed to start test environment:", err); serverProc.kill("SIGTERM"); process.exit(1); });
+const cleanup = () => { try { serverProc.kill("SIGTERM"); } catch (_) {} };
+process.on("exit", cleanup);
+process.on("SIGINT", () => { cleanup(); process.exit(1); });
+process.on("SIGTERM", () => { cleanup(); process.exit(1); });
+console.log(`Test environment ready at ${info.url}`);
+
+const C = info.content;  // each instance's own words
+const browser = await chromium.launch({ args: ["--no-sandbox"] });
+const problems = [];
+let checks = 0;
+const check = (msg, ok, extra = "") => { checks++; if (!ok) problems.push(extra ? `${msg}: ${extra}` : msg); };
+
+// the routes an added instance refuses on purpose: T3 threads, quota and agents are the machine's (instance #1)
+const MACHINE = /\/api\/(quota|messages|control|ask|flow|pm|doctor|review-routing|office)\b|\/office\/?$/;
+const login = async (who, width = 1280, height = 900) => {
+  const ctx = await browser.newContext({
+    viewport: { width, height },
+    extraHTTPHeaders: { "Cf-Ray": "x", "Cf-Access-Jwt-Assertion": info.tokens[who] },
+  });
+  const page = await ctx.newPage();
+  const errors = [], calls = [];
+  // a refused machine route logs "Failed to load resource" with no address; the response check below names real failures
+  page.on("console", m => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text()); });
+  page.on("pageerror", e => errors.push(e.message));
+  page.on("request", r => { const p = new URL(r.url()).pathname; if (p.includes("/api/")) calls.push(p); });
+  page.on("response", r => {
+    const p = new URL(r.url()).pathname;
+    if (p.includes("/api/") && r.status() >= 400 && !MACHINE.test(p)) errors.push(`${r.status()} ${p}`);
+  });
+  return { ctx, page, errors, calls };
+};
+const go = async (page, hash) => {
+  await page.evaluate(h => { location.hash = h; }, hash);
+  await page.waitForTimeout(250);
+};
+const text = page => page.innerText("#main");
+const picker = page => page.$$eval(".inst-pick", els => els.filter(e => e.offsetParent).map(e => ({ value: e.value, options: [...e.options].map(o => o.textContent) })));
+const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+
+// what the page shows for one instance: its data on each screen, and nothing of the other's
+async function checkInstance(page, mine, other, label) {
+  const products = await page.evaluate(() => Object.keys(DATA.products));
+  check(`${label}: DATA.products is its own`, products.join() === mine.product, products.join());
+  const projects = await page.evaluate(() => DATA.projects.map(p => p.id));
+  check(`${label}: DATA.projects is its own`, projects.join() === mine.project, projects.join());
+  await go(page, "#/all/inbox/waiting");
+  let t = await text(page);
+  check(`${label}: Today shows its item`, t.includes(mine.item), t.slice(0, 200));
+  check(`${label}: Today shows nothing of the other instance`, !t.includes(other.item) && !t.includes(other.pname), t.slice(0, 200));
+  await page.click('[data-gtab="decisions"]');
+  await page.waitForTimeout(250);
+  t = await text(page);
+  check(`${label}: Decisions shows its decision`, t.includes(mine.decision), t.slice(0, 200));
+  check(`${label}: Decisions shows nothing of the other instance`, !t.includes(other.decision), t.slice(0, 200));
+  await go(page, "#/all/projects/cards");
+  t = await text(page);
+  const pills = await page.$$eval("#ptabs .ptab", els => els.map(e => e.textContent.trim()));
+  check(`${label}: Projects shows its project`, t.includes(mine.pname), t.slice(0, 200));
+  check(`${label}: Projects shows nothing of the other instance`, !t.includes(other.pname) && !pills.includes(other.name), `${pills} ${t.slice(0, 200)}`);
+  check(`${label}: the product pills are its own`, pills.slice().sort().join() === `All,${mine.name}`, pills.join());
+  await go(page, "#/all/settings/policies/levels");
+  await page.waitForSelector(".lvl-jump-chip", { timeout: 5000 }).catch(() => {});
+  t = await text(page);
+  const chips = await page.$$eval(".lvl-jump-chip", els => els.map(e => e.textContent));
+  check(`${label}: Policies lists its own override`, chips.some(c => c.includes(mine.name)), `${chips}`);
+  check(`${label}: Policies lists none of the other's`, !chips.some(c => c.includes(other.name)) && !t.includes(other.name), `${chips}`);
+}
+
+try {
+  const olive = await login("olive");
+  const [main, acme] = [C.main, C["acme-studio"]];
+  await olive.page.goto(`${info.url}/#/all/inbox/waiting`, { waitUntil: "networkidle" });
+  await olive.page.waitForSelector(".side .inst-pick");
+  let pk = await picker(olive.page);
+  check("the picker lists both instances", pk.length === 1 && pk[0].options.join() === "Bakery HQ,Gallery Studio", JSON.stringify(pk));
+  check("the open instance (no prefix is instance #1) is selected", pk[0]?.value === "main", pk[0]?.value);
+  const side = await olive.page.$eval(".side .inst-pick", e => { const r = e.getBoundingClientRect(); return { x: r.x, y: r.y }; });
+  check("the picker is at the top left", side.x < 240 && side.y < 120, JSON.stringify(side));
+  await olive.page.screenshot({ path: path.join(outDir, "01-main-today.png") });
+  await checkInstance(olive.page, main, acme, "Bakery HQ");
+
+  // switch: the same login, the other instance
+  olive.calls.length = 0;
+  await olive.page.selectOption(".side .inst-pick", "acme-studio");
+  await olive.page.waitForURL(/\/i\/acme-studio\/$/);
+  await olive.page.waitForSelector(".side .inst-pick");
+  pk = await picker(olive.page);
+  check("after the switch the picker shows the new instance", pk[0]?.value === "acme-studio", pk[0]?.value);
+  await olive.page.waitForTimeout(400);
+  check("every API call after the switch stays on /i/acme-studio/", olive.calls.length > 0 && olive.calls.every(p => p.startsWith("/i/acme-studio/api/")), olive.calls.join());
+  await go(olive.page, "#/all/inbox/waiting");
+  await olive.page.screenshot({ path: path.join(outDir, "02-acme-today.png") });
+  await checkInstance(olive.page, acme, main, "Gallery Studio");
+  await olive.page.screenshot({ path: path.join(outDir, "03-acme-policies.png") });
+
+  await olive.page.selectOption(".side .inst-pick", "main");  // and back
+  await olive.page.waitForURL(/\/i\/main\/$/);
+  await olive.page.waitForSelector(".side .inst-pick");
+  await checkInstance(olive.page, main, acme, "Bakery HQ again");
+  check("no console error or failed API call (olive)", olive.errors.length === 0, olive.errors.slice(0, 5).join(" | "));
+  await olive.ctx.close();
+
+  // a person in one instance gets no picker
+  for (const [who, mine] of [["ann", acme], ["dan", main]]) {
+    const p = await login(who);
+    await p.page.goto(`${info.url}/${who === "ann" ? "i/acme-studio/" : ""}#/all/inbox/waiting`, { waitUntil: "networkidle" });
+    await p.page.waitForSelector("#side .brand");
+    await p.page.waitForTimeout(300);
+    check(`${who} is in one instance: no picker`, (await p.page.$$(".inst-pick")).length === 0);
+    check(`${who} sees only their instance's item`, (await text(p.page)).includes(mine.item));
+    await p.ctx.close();
+  }
+
+  // the phone: the picker is in the top bar
+  const phone = await login("olive", 390, 800);
+  await phone.page.goto(`${info.url}/#/all/inbox/waiting`, { waitUntil: "networkidle" });
+  await phone.page.waitForSelector("#instTop .inst-pick");
+  pk = await picker(phone.page);
+  check("390 px: one visible picker, in the top bar", pk.length === 1 && (await phone.page.$("#instTop .inst-pick")) !== null, JSON.stringify(pk));
+  check("390 px: no horizontal scroll", (await overflow(phone.page)) <= 0, String(await overflow(phone.page)));
+  await phone.page.screenshot({ path: path.join(outDir, "04-phone-main.png") });
+  await phone.page.selectOption("#instTop .inst-pick", "acme-studio");
+  await phone.page.waitForURL(/\/i\/acme-studio\/$/);
+  await phone.page.waitForSelector("#instTop .inst-pick");
+  await go(phone.page, "#/all/inbox/waiting");
+  check("390 px: the switch shows the other instance's item", (await text(phone.page)).includes(acme.item) && !(await text(phone.page)).includes(main.item));
+  await phone.page.screenshot({ path: path.join(outDir, "05-phone-acme.png") });
+  check("no console error or failed API call (phone)", phone.errors.length === 0, phone.errors.slice(0, 5).join(" | "));
+  await phone.ctx.close();
+} catch (err) {
+  problems.push(`test crashed: ${err.stack || err}`);
+}
+await browser.close();
+cleanup();
+console.log(`${checks} checks, shots in ${outDir}`);
+if (problems.length) {
+  console.error(`${problems.length} problem(s):\n- ${problems.join("\n- ")}`);
+  process.exit(1);
+}
+console.log("OK");

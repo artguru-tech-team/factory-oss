@@ -59,6 +59,10 @@ button[data-tip],a[data-tip],label[data-tip],input[data-tip],select[data-tip],su
 .topbar-in{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px}
 .topbar h1{font-size:14px;white-space:nowrap;flex:none}
 .topbar .sub{font-size:12px;color:var(--fog);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#instTop{flex:none}
+.topbar-in:has(#instTop .inst-pick) .brand-m{display:none}  /* the picker takes the logo's place */
+#instTop .select{height:28px;width:auto;max-width:112px;min-width:0;padding:0 24px 0 8px;font-size:12px;background-position:calc(100% - 12px) 12px,calc(100% - 8px) 12px}
+.side .inst-wrap{padding:0 8px 10px}
 .topbar .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
 @media(max-width:480px){.how-restore{font-size:0;padding:6px}.how-restore::after{content:"?";font-size:13px}.topbar-in{gap:6px;padding:0 12px}}
 .ptabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:0 16px 10px}
@@ -107,7 +111,7 @@ main{padding:0 16px 96px;min-width:0}
   .nav svg{color:var(--fog);flex:none}
   .side .sp{flex:1}
   .side .foot{font-size:11px;color:var(--ash);padding:8px}
-  .bottombar,.topbar .brand-m{display:none}
+  .bottombar,.topbar .brand-m,#instTop{display:none}
   main{padding:0 32px 48px}
   .topbar-in{padding:0 32px}
   .tabs-wrap{margin:0 -32px;padding:0 32px}
@@ -2851,6 +2855,7 @@ dialog.ask-p.big{width:min(900px,100vw)}
   <div style="min-width:0">
     <header class="topbar"><div class="topbar-in">
       <svg class="brand-m" width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>
+      <span id="instTop"></span>
       <h1 id="title"></h1><span class="sub" id="subtitle"></span>
       <div class="right"><button class="linkbtn how-restore" type="button" id="howRestoreBtn" hidden data-tip="Show the how-to-read help banner for this page.">How to read this page</button><a class="btn" id="officeBtn" aria-disabled="true" data-tip="Habblaud is not wired to the factory yet" tabindex="0" style="opacity:.45;cursor:not-allowed"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V4l6-2 6 2v10" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7h2M9 7h2M5 10h2M9 10h2" stroke="currentColor" stroke-width="1.3"/></svg>Office</a><button class="btn" type="button" id="askBtn" aria-haspopup="dialog" data-tip="Ask an agent about this page. Keys: / or Ctrl/Cmd-K">Ask<kbd>/</kbd></button><button class="btn primary" type="button" id="qaBtn" popovertarget="qaMenu" aria-haspopup="menu" aria-expanded="false" data-tip="Add a feature, bug, roadmap idea or project, or put an agent to work. Key: N">+ Idea<kbd>N</kbd></button></div>
     </div><nav class="ptabs" id="ptabs" aria-label="Products"></nav></header>
@@ -13111,6 +13116,7 @@ function render(){
   const navCnt=k=>k==="today"?badge:k==="pipeline"?shipBadge:"";
   const sideBtn=k=>`<button class="nav" data-group="${k}" aria-current="${ng===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${navCnt(k)}</button>`;
   $("#side").innerHTML=`<div class="brand"><svg width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>Factory</div>
+   ${instPick("side")}
    ${Object.keys(GROUPS).filter(k=>k!=="settings").map(sideBtn).join("")}
    <div class="sp"></div>
    ${sideBtn("settings")}
@@ -13119,6 +13125,7 @@ function render(){
   $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${navHref(k,ng,nt,ns)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
   $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:""}</button>`).join("");
   const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
+  $("#instTop").innerHTML=instPick("top");
   $("#title").textContent=G.label;
   $("#subtitle").textContent=td[1]+(here.label&&!onePage?` · ${here.label}`:"");
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:""}</button>`).join("")}</div></div>`;

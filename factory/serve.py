@@ -2473,6 +2473,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/events",  # none
     "/api/growth",  # none
     "/api/inbox/open",  # none
+    "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
     "/api/queue",  # none
     "/api/roadmap",  # none
@@ -2508,6 +2509,25 @@ def instance_allowed(method, path):
     if method == "POST":
         return path in INSTANCE_LOCAL_POST
     return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
+
+
+def member_of(reg, email):
+    """(instance id, role) for each instance, in registry order, that the login email belongs to."""
+    for iid in reg:
+        with store.bind(store.instance_dir(iid, reg)):
+            w = team.person(email)
+        if w.id or w.owner:
+            yield iid, "owner" if w.owner else "member"
+
+
+def instances_data(who, current):
+    """The instances the caller is in, for the page's instance picker. The machine key is in all of them."""
+    reg = store.instances()
+    if reg is None:
+        return {"instances": [], "current": None}
+    mine = {iid: "owner" for iid in reg} if who is team.OWNER else dict(member_of(reg, who.email))
+    return {"instances": [{"id": iid, "name": reg[iid].get("name") or iid, "role": role} for iid, role in mine.items()],
+            "current": current}
 
 
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
@@ -2718,6 +2738,7 @@ POST_ROUTES = {
 class Handler(BaseHTTPRequestHandler):
     server_version = "factory"
     timeout = 15  # a client that sends less than its Content-Length cannot hold a thread
+    instance = None  # the id of the instance this request is for; _gate sets it when there is a registry
 
     def _send(self, code, body, ctype, headers=()):
         self.send_response(code)
@@ -2786,6 +2807,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "post to /i/<id>/api/..., not /i/<id>"})
                 return None
             iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(reg), path)
+            self.instance = iid
             if iid not in reg:
                 if service and (why := team.refusal(team.SERVICE, self._service_route(path))):
                     self._json(403, {"error": why, "refused": "role"})  # the answer a known instance gives for that route
@@ -2847,10 +2869,7 @@ class Handler(BaseHTTPRequestHandler):
     @staticmethod
     def _first_instance(reg, email):
         """The first instance (registry order) that email belongs to, or None."""
-        for iid in reg:
-            with store.bind(store.instance_dir(iid, reg)):
-                if (w := team.person(email)).id or w.owner:
-                    return iid
+        return next((iid for iid, _ in member_of(reg, email)), None)
 
     def do_GET(self):
         self._safe(self._get)
@@ -2952,6 +2971,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, changelog_data())
         if p == "/api/team":
             return self._json(200, team.view(self.who))
+        if p == "/api/instances":
+            return self._json(200, instances_data(self.who, self.instance))
         if p == "/api/office":
             office_file = store.path("site", "office.json")
             try:
