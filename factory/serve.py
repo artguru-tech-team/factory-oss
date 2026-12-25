@@ -33,7 +33,7 @@ import sys
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
-from contextlib import closing
+from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -2301,8 +2301,9 @@ def save_pm(patch):
     return 200, {"ok": True}
 
 
-def save_queue(patch):
-    """POST /api/queue: {repo_pr, action}. Returns (status, body)."""
+def save_queue(patch, machine=True):
+    """POST /api/queue: {repo_pr, action}. Returns (status, body). The agent action relays work to the machine's
+    agents, so an instance other than #1 (machine=False) may not ask for it; the other actions stay in its own files."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
     repo_pr = patch.get("repo_pr")
@@ -2316,6 +2317,8 @@ def save_queue(patch):
     repo_pr_clean = repo_pr.strip()
 
     if action_clean == "agent":
+        if not machine:
+            return 403, INSTANCE_REFUSAL
         rel = release.release()
         try:
             repo, num = queue._parse_repo_pr(repo_pr_clean)
@@ -2452,6 +2455,62 @@ def events_data(q):
 
 
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
+# What a person on an instance other than #1 may reach. Every other route reads or drives the whole machine (T3
+# threads and agents, quota and token accounts, the machine's model and GitHub logins, host files, its own
+# services), so it answers at instance #1 only, for people, the machine key and the service token alike. A route that is not named here is closed, so a
+# new one stays closed until someone decides it is instance-local; test_serve pins both lists.
+# Each entry says which credential it uses; "none" means none. The machine's GitHub login (gh) and model
+# account are not for instances other than #1: who may use them there is an open owner question, so every
+# route that uses them is closed. An instance's own secrets/ files are its own.
+INSTANCE_LOCAL_GET = frozenset({
+    "/",  # none: the page built for this instance
+    "/factory.html",  # none
+    "/api/answers",  # none
+    "/api/board",  # none: reads the board cache file
+    "/api/board/timeline",  # none
+    "/api/changelog",  # none
+    "/api/effort",  # none
+    "/api/events",  # none
+    "/api/growth",  # none
+    "/api/inbox/open",  # none
+    "/api/levels",  # none
+    "/api/queue",  # none
+    "/api/roadmap",  # none
+    "/api/supervisor",  # the instance's own push token in its secrets/
+    "/api/support-outputs",  # none
+    "/api/team",  # none
+})
+INSTANCE_LOCAL_POST = frozenset({
+    "/api/answers",  # none; the answer is recorded and never relayed to a thread (see relay.enqueue)
+    "/api/effort",  # none
+    "/api/growth",  # none
+    "/api/inbox/answer",  # none
+    "/api/inbox/handback",  # none
+    "/api/inbox/snooze",  # none
+    "/api/inbox/takeback",  # none
+    "/api/inbox/timeout",  # none
+    "/api/levels",  # none
+    "/api/projects",  # none: reads the local design-kit git repo named in the instance's config
+    "/api/protos",  # none
+    "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
+    "/api/roadmap",  # the instance's own roadmap token in its secrets/
+    "/api/supervisor",  # the instance's own push token in its secrets/
+    "/api/support-outputs",  # none
+    "/api/team",  # none
+    "/api/team/notify",  # none
+    "/api/uploads",  # none
+})
+INSTANCE_REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
+
+
+def instance_allowed(method, path):
+    """True for a route a person on an instance other than #1 may use."""
+    if method == "POST":
+        return path in INSTANCE_LOCAL_POST
+    return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
+
+
+INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
 MACHINE_AGENTS_PATH = re.compile(r"^/api/machines/([a-z0-9-]{1,32})/agents$")
@@ -2641,7 +2700,7 @@ POST_ROUTES = {
     "/api/projects": lambda h, b: create_project(b),
     "/api/protos": lambda h, b: save_proto(b),
     "/api/questions": lambda h, b: ask_questions(b),
-    "/api/queue": lambda h, b: save_queue(b),
+    "/api/queue": lambda h, b: save_queue(b, machine=not h.other_instance),
     "/api/quota": lambda h, b: save_quota(b),
     "/api/release": lambda h, b: save_release(b),
     "/api/review-routing": lambda h, b: save_review_routing(b),
@@ -2675,39 +2734,123 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+    other_instance = False  # a person on an instance other than #1: the machine's agents are not theirs
+
+    def _refuse_instance(self):
+        # one answer for an instance that does not exist and one the caller is not in: it never says which exist
+        self._json(403, INSTANCE_REFUSAL)
+
+    def _missing_key(self, path):
+        if path.startswith("/api/") or self.command != "GET":
+            self._json(403, {"error": "missing or wrong key"})
+        else:
+            self._send(401, MISSING_KEY, "text/html; charset=utf-8", [("Content-Security-Policy", csp(MISSING_KEY))])
+
     def _gate(self):
         """Returns the URL path when the request may go on, with self.who set to the caller, else answers it
-        and returns None."""
-        if not access_jwt.allowed(self.headers):
-            self._json(403, {"error": "Cloudflare Access login required"})
-            return None
+        and returns None. With several instances (instances.json), /i/<id>/ names the instance, a path without
+        it is instance #1, and the request is bound to that instance's home for the rest of its life."""
         url = urlparse(self.path)
-        # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
-        # From this machine (no Cloudflare headers, so no JWT) the key is still required.
-        if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"):
-            if access_jwt.is_person(self.headers):
-                self.who = team.person(access_jwt.person_email(self.headers))
-            elif self.command == "POST":
-                self.who = team.SERVICE  # team.refusal limits what it may post
-            else:
-                self._json(403, {"error": team.SERVICE_REFUSAL})
-                return None
-            return url.path
         q = parse_qs(url.query)
         given = q.get("k", [""])[0].encode()
-        token = q.get("t", [""])[0].encode()
-        if token and PROTO_PATH.fullmatch(url.path) and hmac.compare_digest(
-                token, store.proto_token(url.path.lstrip("/")).encode()):
-            self.who = team.NOBODY  # the token opens one prototype file, nothing else
-            return url.path
-        if not given or not hmac.compare_digest(given, store.key().encode()):
-            if url.path.startswith("/api/") or self.command != "GET":
-                self._json(403, {"error": "missing or wrong key"})
-            else:
-                self._send(401, MISSING_KEY, "text/html; charset=utf-8", [("Content-Security-Policy", csp(MISSING_KEY))])
+        with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
+            if not access_jwt.allowed(self.headers):
+                self._json(403, {"error": "Cloudflare Access login required"})
+                return None
+            via_tunnel = bool(self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"))
+            person = via_tunnel and access_jwt.is_person(self.headers)
+            email = access_jwt.person_email(self.headers) if person else None
+            key_ok = not via_tunnel and bool(given) and hmac.compare_digest(given, store.key().encode())
+        path = url.path
+        try:
+            reg = store.instances()
+        except store.FactoryError as e:  # the ids in a broken registry stay in the log, out of the answer
+            sys.stderr.write(f"factory serve: {e}\n")
+            self._json(500, {"error": "the instance registry is invalid; see the server log"})
             return None
-        self.who = team.OWNER
-        return url.path
+        if reg is not None:
+            store.REQUIRE_BOUND = True  # one-way: from now on a read with no instance bound fails, never falls back to #1
+        elif store.REQUIRE_BOUND:  # never reset, so concurrent requests cannot flip it
+            self._json(500, {"error": "instances.json was removed while the server runs: restart `factory serve`"})
+            return None
+        service = via_tunnel and not person  # an Access service token: a machine, not a person
+        if service and self.command != "POST":
+            self._json(403, {"error": team.SERVICE_REFUSAL})
+            return None
+        if reg is not None:
+            m = INSTANCE_PREFIX.fullmatch(path)
+            if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
+                self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
+                return None
+            if m and m.group(2) is None:  # a POST must name a route under /i/<id>/
+                self._json(404, {"error": "post to /i/<id>/api/..., not /i/<id>"})
+                return None
+            iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(reg), path)
+            if iid not in reg:
+                if service and (why := team.refusal(team.SERVICE, self._service_route(path))):
+                    self._json(403, {"error": why, "refused": "role"})  # the answer a known instance gives for that route
+                elif via_tunnel or key_ok:
+                    self._refuse_instance()
+                else:  # what a known instance answers without a key, so the answers do not say which ids exist
+                    self._missing_key(path)
+                return None
+            self.path = path + ("?" + url.query if url.query else "")
+            self._scope.enter_context(store.bind(store.instance_dir(iid, reg)))
+            self.other_instance = not reg[iid].get("primary")  # for everyone: people, the key and the service token
+        # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
+        # From this machine (no Cloudflare headers, so no JWT) the key is still required.
+        if via_tunnel:
+            if person:
+                self.who = team.person(email)
+                if reg is not None and not (self.who.id or self.who.owner):
+                    if m is None and path == "/" and self.command == "GET" and (first := self._first_instance(reg, email)):
+                        self._send(302, b"", "text/plain; charset=utf-8", [("Location", f"/i/{first}/")])
+                    else:
+                        self._refuse_instance()
+                    return None
+                if self._closed_here(path):
+                    return None
+            else:
+                # A service token is a machine credential (uptime alerts, machine agent push): it counts as the
+                # machine operator, so it skips the membership check. team.refusal still limits it to those routes,
+                # and on an instance other than #1 it gets the instance-local ones only (a route it may not use
+                # answers the role refusal first, as on an id that does not exist).
+                self.who = team.SERVICE
+                if team.refusal(team.SERVICE, self._service_route(path)) is None and self._closed_here(path):
+                    return None
+            return path
+        token = q.get("t", [""])[0].encode()
+        if token and PROTO_PATH.fullmatch(path) and hmac.compare_digest(
+                token, store.proto_token(path.lstrip("/")).encode()):
+            self.who = team.NOBODY  # the token opens one prototype file of this instance, nothing else
+            return path
+        if not key_ok:
+            self._missing_key(path)
+            return None
+        self.who = team.OWNER  # the machine key: the operator, on every instance
+        if self._closed_here(path):  # but the machine's routes answer at the root, not through another instance's home
+            return None
+        return path
+
+    @staticmethod
+    def _service_route(path):
+        return team.MACHINE_ROUTE if MACHINE_AGENTS_PATH.fullmatch(path) else path
+
+    def _closed_here(self, path):
+        """True (after answering 403) when this instance is not #1 and the route is not instance-local: threads,
+        quota, agents and the machine's logins belong to the machine, so they answer at instance #1 only."""
+        if self.other_instance and not instance_allowed(self.command, path):
+            self._refuse_instance()
+            return True
+        return False
+
+    @staticmethod
+    def _first_instance(reg, email):
+        """The first instance (registry order) that email belongs to, or None."""
+        for iid in reg:
+            with store.bind(store.instance_dir(iid, reg)):
+                if (w := team.person(email)).id or w.owner:
+                    return iid
 
     def do_GET(self):
         self._safe(self._get)
@@ -2717,7 +2860,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _safe(self, fn):
         try:
-            fn()
+            with ExitStack() as self._scope:  # _gate binds the request to its instance in here
+                fn()
         except store.FactoryError as e:  # e.g. a corrupt state file: say so instead of dropping the connection
             self._json(500, {"error": str(e)})
         except Exception as e:  # hand-edited state with a missing field: still an answer, never a dropped request
@@ -2968,14 +3112,17 @@ class Handler(BaseHTTPRequestHandler):
 def warm_pm():
     """Fill the Product manager's GitHub caches, so the first page open after a start is fast."""
     try:
-        pm.overview()
+        with store.bind(store.root()):  # instance #1: the machine's own home
+            pm.overview()
     except Exception:
         traceback.print_exc()
 
 
 def run(port=3045):
     store.key()
+    if store.instances() is not None:
+        store.REQUIRE_BOUND = True
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {store.path('.key')}>", file=sys.stderr)
+    print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {os.path.join(store.root(), '.key')}>", file=sys.stderr)
     threading.Thread(target=warm_pm, daemon=True).start()
     srv.serve_forever()

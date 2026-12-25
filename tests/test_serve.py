@@ -1,10 +1,14 @@
+import ast
 import base64
 import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
+import inspect
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -14,7 +18,9 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor
+from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor, t3, team
+from tests.test_team import KEY, token, tunnel
+from tests.test_instances import tree, write_registry
 
 
 class ServerTest(unittest.TestCase):
@@ -1078,6 +1084,553 @@ class RenderConcurrencyTest(unittest.TestCase):
             list(ex.map(lambda t: build.render({"builtAt": t, "pad": "x" * 200000}), stamps))
         self.assertEqual(self.page()["builtAt"], stamps[-1])  # parses: no mixed write; the newest wins
         self.assertEqual([f for f in os.listdir(store.path("site")) if f.endswith(".tmp")], [])
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class MultiInstance(unittest.TestCase):
+    """Two instances on one machine. `main` is the existing home (instance #1), `acme-studio` lives under it.
+    Case c2: a person who belongs only to one instance is refused by the server on the other one."""
+    GET_PATHS = (
+        "/", "/factory.html", "/office", "/office/", "/api/answers", "/api/doctor", "/api/ask", "/api/ask/route",
+        "/api/flow", "/api/flow/item?id=x", "/api/inbox/open", "/api/messages?thread=t", "/api/events",
+        "/api/board/timeline", "/api/roadmap", "/api/effort", "/api/board", "/api/quota", "/api/queue", "/api/levels",
+        "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/support-outputs", "/api/release",
+        "/api/supervisor", "/api/review-routing", "/api/comms", "/api/changelog", "/api/team", "/api/office",
+        "/api/threads/t1/messages", "/nope")
+    UPLOAD = "0123456789abcdef01234567"
+    PROTO = "protos/feat-x/v1.html"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        signing = mock.MagicMock()
+        signing.get_signing_key_from_jwt.return_value.key = KEY.public_key()
+        for patch in (mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name,
+                                                   "FACTORY_T3_DB": os.path.join(self.tmp.name, "no-t3.sqlite")}),
+                      mock.patch.object(store, "REQUIRE_BOUND", False),
+                      mock.patch.object(access_jwt, "_get_jwks", return_value=signing)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        root = self.tmp.name
+        write_registry(root)
+        self.homes = {"main": root, "acme-studio": os.path.join(root, "instances", "acme-studio")}
+        self.marks = {iid: [f"MARK-{iid}-{what}" for what in ("page", "inbox", "proto", "upload", "event", "team")]
+                      for iid in self.homes}
+        people = {"main": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"},
+                           "dan": {"name": "MARK-main-team", "email": "dan@example.com"}},
+                  "acme-studio": {"ann": {"name": "Ann", "email": "ann@example.com", "role": "owner"},
+                                  "pat": {"name": "MARK-acme-studio-team", "email": "pat@example.com"}}}
+        for iid, home in self.homes.items():
+            with store.bind(home):
+                page, inbox, proto, upload, event, _ = self.marks[iid]
+                store.mkdir(home)
+                cfg = {"team": {"people": people[iid]}}
+                if iid == "main":  # the Access settings are the machine's: they live in instance #1's config
+                    cfg["access"] = {"team": "https://team.cloudflareaccess.com", "aud": "aud-1"}
+                store.write("config.json", cfg)
+                store.write("inbox.json", {"seq": 1, "resolved": [], "items": [
+                    {"id": "d1", "project": "ds", "kind": "urgent", "title": inbox, "options": [["a", "A"], ["b", "B"]]}]})
+                store.write_text("site/factory.html", f"<p>{page}</p>")
+                store.write_text(self.PROTO, f"<p>{proto}</p>")
+                store.write_text(f"uploads/{self.UPLOAD}/file.png", upload)
+                store.write(f"uploads/{self.UPLOAD}/meta.json", {
+                    "id": self.UPLOAD, "name": "n.png", "ext": ".png", "size": len(upload), "at": "2026-01-01T00:00:00Z", "used": True})
+                store.emit("cli", cmd=event, project=None, ok=True)
+                self.key = store.key() if iid == "main" else self.key
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def req(self, path, body=None, email=None, raw=None, headers=None):
+        """One request as a signed-in person (email), or from this machine with no login."""
+        h = dict(tunnel(token(email, aud="aud-1")) if email else {})
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        r = urllib.request.Request(self.base + path, data=data, headers={**h, **(headers or {})})
+        try:
+            with urllib.request.build_opener(NoRedirect).open(r, timeout=5) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
+
+    def assert_refused(self, code_body, hidden, what):
+        code, body = code_body
+        self.assertEqual((code, json.loads(body)), (403, self.REFUSAL), what)
+        for mark in hidden:
+            self.assertNotIn(mark.encode(), body, what)
+
+    def test_c2_a_person_of_one_instance_is_refused_on_the_other(self):
+        """pat belongs only to Acme Studio: every read and write on Demo (main) is 403 with none of its data,
+        and nothing on disk changes. dan is the mirror case, a member of main only."""
+        posts = [r if r != team.MACHINE_ROUTE else "/api/machines/m1/agents" for r in serve.POST_ROUTES]
+        for email, other, prefix in (("pat@example.com", "main", "/i/main"), ("dan@example.com", "acme-studio", "/i/acme-studio")):
+            before = tree(self.tmp.name)
+            for path in self.GET_PATHS + (f"/{self.PROTO}", f"/api/uploads/{self.UPLOAD}"):
+                self.assert_refused(self.req(prefix + path, email=email), self.marks[other], f"GET {prefix}{path} as {email}")
+            for route in posts:
+                body = {"d1": {"choice": "a"}} if route == "/api/answers" else {"action": "add", "email": "x@example.com"}
+                self.assert_refused(self.req(prefix + route, body, email=email), self.marks[other], f"POST {prefix}{route}")
+            self.assert_refused(self.req(prefix + "/api/uploads?name=a.png&size=3&type=image/png", raw=b"abc", email=email,
+                                         headers={"Content-Type": "application/octet-stream"}), self.marks[other], "upload")
+            self.assertEqual(tree(self.tmp.name), before, f"{email} changed a file on {other}")
+        # no prefix means instance #1: pat is refused there too, and the bare page only points them to their own
+        for path in ("/api/team", "/api/events", f"/{self.PROTO}", f"/api/uploads/{self.UPLOAD}"):
+            self.assert_refused(self.req(path, email="pat@example.com"), self.marks["main"], f"GET {path}")
+        self.assert_refused(self.req("/api/answers", {"d1": {"choice": "a"}}, email="pat@example.com"), self.marks["main"], "POST")
+        self.assertEqual(self.req("/", email="pat@example.com"), (302, b""))
+
+    def test_the_same_person_is_served_on_their_own_instance(self):
+        code, body = self.req("/i/acme-studio/", email="pat@example.com")
+        self.assertEqual((code, body), (200, b"<p>MARK-acme-studio-page</p>"))
+        code, body = self.req("/i/acme-studio/api/events", email="pat@example.com")
+        self.assertEqual(code, 200)
+        self.assertIn(b"MARK-acme-studio-event", body)
+        self.assertNotIn(b"MARK-main", body)
+        code, body = self.req("/i/acme-studio/api/team", email="pat@example.com")  # the team of that instance only
+        self.assertEqual(code, 200)
+        self.assertIn(b"MARK-acme-studio-team", body)
+        self.assertNotIn(b"MARK-main", body)
+        self.assertEqual(self.req(f"/i/acme-studio/api/uploads/{self.UPLOAD}", email="pat@example.com"), (200, b"MARK-acme-studio-upload"))
+        self.assertEqual(self.req(f"/i/acme-studio/{self.PROTO}", email="pat@example.com")[0], 200)
+        code, body = self.req("/", email="dan@example.com")  # no prefix is instance #1
+        self.assertEqual((code, body), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/main/", email="dan@example.com"), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/main/nope", email="dan@example.com")[0], 404)  # a real route lookup, after the gate
+        code, body = self.req("/i/acme-studio/api/answers", {"d1": {"choice": "a"}}, email="ann@example.com")
+        self.assertEqual(code, 200)
+        with store.bind(self.homes["acme-studio"]):
+            self.assertEqual(store.read("answers.json", {})["d1"]["choice"], "a")
+        with store.bind(self.homes["main"]):
+            self.assertEqual(store.read("answers.json", {}), {})  # the answer went to Acme Studio only
+
+    def test_an_unknown_instance_gets_the_same_403_and_a_stranger_is_in_none(self):
+        self.assert_refused(self.req("/i/nope/api/team", email="pat@example.com"), [], "unknown id")
+        self.assert_refused(self.req("/i/nope/api/team", email="olive@example.com"), [], "unknown id, an owner elsewhere")
+        self.assert_refused(self.req("/i/acme-studio/api/team", email="olive@example.com"), self.marks["acme-studio"], "owner of main only")
+        self.assert_refused(self.req("/", email="stranger@example.com"), self.marks["main"], "in no instance")
+        self.assert_refused(self.req("/i/acme-studio/", email="stranger@example.com"), self.marks["acme-studio"], "in no instance")
+
+    def test_a_person_outside_instance_1_is_sent_to_theirs(self):
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("GET", "/?x=1", headers=tunnel(token("pat@example.com", aud="aud-1")))
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual((resp.status, resp.getheader("Location")), (302, "/i/acme-studio/"))
+        conn.request("GET", "/api/team", headers=tunnel(token("pat@example.com", aud="aud-1")))  # only the page redirects
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 403)
+
+    def test_an_instance_with_no_team_grants_no_login_anything(self):
+        with store.bind(self.homes["acme-studio"]):
+            cfg = store.read("config.json", {})
+            del cfg["team"]
+            store.write("config.json", cfg)
+        self.assert_refused(self.req("/i/acme-studio/", email="pat@example.com"), self.marks["acme-studio"], "no team")
+        self.assertEqual(self.req("/i/acme-studio/?k=" + self.key)[0], 200)  # the machine operator still gets in
+
+    def test_the_machine_key_reads_both_instances_and_a_prototype_token_only_its_own(self):
+        for iid in self.homes:
+            code, body = self.req(f"/i/{iid}/api/events?k={self.key}")
+            self.assertEqual(code, 200)
+            self.assertIn(f"MARK-{iid}-event".encode(), body)
+        self.assertEqual(self.req("/?k=" + self.key), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/nope/?k=" + self.key)[0], 403)  # still no instance with that id
+        with store.bind(self.homes["acme-studio"]):
+            tok = store.proto_token(self.PROTO)
+        self.assertEqual(self.req(f"/i/acme-studio/{self.PROTO}?t={tok}"), (200, b"<p>MARK-acme-studio-proto</p>"))
+        self.assertEqual(self.req(f"/i/main/{self.PROTO}?t={tok}")[0], 401)  # the other instance has its own key
+        self.assertEqual(self.req(f"/i/acme-studio/api/team?t={tok}")[0], 403)  # the token opens one file, nothing else
+
+    def test_a_request_with_no_instance_bound_fails_instead_of_reading_instance_1(self):
+        raised = []
+
+        def open_inbox():
+            def helper():  # a thread started inside the request: it starts with no binding
+                try:
+                    store.path("inbox.json")
+                except store.FactoryError as e:
+                    raised.append(str(e))
+            t = threading.Thread(target=helper)
+            t.start()
+            t.join()
+            return {"ok": True}
+
+        with mock.patch.object(serve, "open_inbox", open_inbox):
+            self.assertEqual(self.req("/i/acme-studio/api/inbox/open", email="pat@example.com"), (200, b'{"ok": true}'))
+        self.assertEqual(len(raised), 1)  # the helper raised instead of reading instance #1
+        self.assertIn("no instance is bound", raised[0])
+        with mock.patch.object(serve, "open_inbox", lambda: (_ for _ in ()).throw(store.FactoryError("boom"))):
+            self.assertEqual(self.req("/i/acme-studio/api/inbox/open", email="pat@example.com")[0], 500)
+
+    def t3_db(self):
+        """A machine T3 database with one thread of instance #1 in it."""
+        db = os.path.join(self.tmp.name, "t3.sqlite")
+        con = sqlite3.connect(db)
+        for table, cols in t3.COLUMNS.items():
+            con.execute(f"create table {table} ({', '.join(cols)})")
+        con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("main-thread", "p", "t", "2026-01-01", "2026-01-01", None, None, "{}"))
+        con.execute("insert into orchestration_v2_projection_messages values (?,?,?,?)",
+                    ("main-thread", "assistant", "2026-01-01", json.dumps({"text": "SECRET-OF-INSTANCE-1"})))
+        con.commit()
+        con.close()
+        return db
+
+    def test_machine_wide_routes_answer_instance_1_and_the_machine_key_only(self):
+        """The T3 database, the quota board and the agents are the machine's: an owner of Acme Studio gets 403
+        on each of those routes, with none of instance #1's data."""
+        thread = "/api/threads/main-thread/messages"
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.t3_db()}):
+            gets = [p.split("?")[0] for p in self.GET_PATHS if not serve.instance_allowed("GET", p.split("?")[0])] + [thread]
+            self.assertGreaterEqual(len(gets), 14)
+            for path in gets:
+                self.assert_refused(self.req("/i/acme-studio" + path, email="ann@example.com"),
+                                    [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"GET {path}")
+            for route in sorted(self.MACHINE_POST) + ["/api/machines/m1/agents"]:
+                self.assert_refused(self.req("/i/acme-studio" + route, {"thread": "main-thread", "text": "hi", "action": "x"},
+                                             email="ann@example.com"), [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"POST {route}")
+            self.assert_refused(self.req(f"/i/acme-studio{thread}?k={self.key}"), ["SECRET-OF-INSTANCE-1"], "key on acme")
+            self.assertEqual(self.req(f"{thread}?k={self.key}")[0], 200)  # the machine operator, at the root
+            self.assertEqual(self.req(f"/i/main{thread}?k={self.key}")[0], 200)
+            code, body = self.req("/i/main" + thread, email="olive@example.com")  # instance #1's own owner
+            self.assertEqual(code, 200)
+            self.assertIn(b"SECRET-OF-INSTANCE-1", body)
+            code, body = self.req(thread, email="olive@example.com")
+            self.assertEqual(code, 200)
+            self.assertEqual(self.req("/i/acme-studio/api/messages", {"thread": "main-thread", "text": "hi"}, email="ann@example.com")[0], 403)
+        self.assertEqual(self.req("/i/main/api/quota", email="olive@example.com")[0], 200)
+
+    # The routes a person on an instance other than #1 may use, and the machine's, written out so that a route
+    # added to serve without a decision, or moved between the lists, fails here.
+    LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
+                 "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels",
+                 "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
+    MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
+                   "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
+                   "/api/review-routing", "/api/comms", "/api/release"}
+    LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
+                  "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
+                  "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
+                  "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
+    MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
+                    "/api/budget", "/api/control", "/api/release",
+                    "/api/doctor", "/api/features", "/api/inbox/nudge", "/api/inbox/send", "/api/messages",
+                    "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+
+    def test_every_post_route_is_named_machine_wide_or_instance_local(self):
+        self.assertEqual(set(serve.POST_ROUTES) - {team.MACHINE_ROUTE}, self.LOCAL_POST | self.MACHINE_POST)
+        self.assertFalse(self.LOCAL_POST & self.MACHINE_POST)
+        self.assertEqual(set(serve.INSTANCE_LOCAL_POST), self.LOCAL_POST)
+
+    def test_every_get_route_is_named_machine_wide_or_instance_local(self):
+        """The routes are read from the source of Handler._get, so a new or dropped GET route fails."""
+        regexes = {"THREAD_MSGS_PATH", "UPLOAD_PATH", "PROTO_PATH"}  # the thread transcript is the machine's, the others are not
+        fn = next(n for n in ast.walk(ast.parse(inspect.getsource(serve)))
+                  if isinstance(n, ast.FunctionDef) and n.name == "_get")
+        found, found_re = set(), set()
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Compare) and isinstance(n.left, ast.Name) and n.left.id == "p":
+                found |= {c.value for c in ast.walk(n.comparators[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "fullmatch"
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id.endswith("_PATH")):
+                found_re.add(n.func.value.id)
+        self.assertEqual(found, self.LOCAL_GET | self.MACHINE_GET)
+        self.assertEqual(found_re, regexes)
+        self.assertEqual(set(serve.INSTANCE_LOCAL_GET), self.LOCAL_GET)
+        self.assertEqual({r for r in found if serve.instance_allowed("GET", r)}, self.LOCAL_GET)
+        self.assertFalse(serve.instance_allowed("GET", "/api/threads/t1/messages"))
+        self.assertTrue(serve.instance_allowed("GET", "/protos/feat-x/v1.html"))
+
+    def test_the_routes_a_service_token_may_post_to_are_named(self):
+        """A service token skips the membership and the instance-local checks and is limited by team.refusal only,
+        so the routes team.RULES opens to it must be named here and be machine routes, closed to people on a
+        secondary instance."""
+        may = {r for r in serve.POST_ROUTES if team.refusal(team.SERVICE, r) is None}
+        self.assertEqual(may, {"/api/alerts", team.MACHINE_ROUTE})
+        self.assertEqual(may - serve.INSTANCE_LOCAL_POST, may)  # none of them is open to a person on a secondary instance
+
+    def test_routes_that_use_the_machines_github_login_are_instance_1s_only(self):
+        """release, bugs, the board actions and the comms sweep run `gh` as the machine: closed on a second
+        instance until the owner decides who may use GitHub there."""
+        for method, route in (("GET", "/api/release"), ("POST", "/api/release"), ("POST", "/api/bugs"),
+                              ("POST", "/api/board"), ("GET", "/api/comms")):
+            self.assertFalse(serve.instance_allowed(method, route), route)
+            out = self.req("/i/acme-studio" + route, {"title": "x"} if method == "POST" else None, email="ann@example.com")
+            self.assert_refused(out, self.marks["main"], f"{method} {route}")
+        self.assertNotEqual(self.req("/i/main/api/release", email="olive@example.com")[0], 403)  # instance #1 keeps them
+
+    def test_every_allow_list_entry_names_its_credential(self):
+        lines = inspect.getsource(serve).splitlines()
+        entries = 0
+        for name in ("INSTANCE_LOCAL_GET", "INSTANCE_LOCAL_POST"):
+            start = next(i for i, l in enumerate(lines) if l.startswith(f"{name} = frozenset"))
+            for line in lines[start + 1:]:
+                if line.startswith("})"):
+                    break
+                entries += 1
+                self.assertIn("  # ", line, f"{name}: say which credential this route uses (none means none)")
+        self.assertEqual(entries, len(serve.INSTANCE_LOCAL_GET) + len(serve.INSTANCE_LOCAL_POST))
+
+    def test_the_machine_key_and_the_service_token_get_machine_routes_at_the_root_only(self):
+        for route in ("/api/quota", "/api/pm", "/api/threads/t1/messages"):
+            self.assert_refused(self.req(f"/i/acme-studio{route}?k={self.key}"), self.marks["main"], f"key {route}")
+            self.assertNotEqual(self.req(f"{route}?k={self.key}")[1][:40], json.dumps(serve.INSTANCE_REFUSAL).encode()[:40])
+        self.assert_refused(self.req(f"/i/acme-studio/api/assign?k={self.key}", {"x": 1}), self.marks["main"], "key POST")
+        self.assertEqual(self.req(f"/i/acme-studio/api/team?k={self.key}")[0], 200)  # instance-local routes still work
+        for route in ("/api/alerts", "/api/machines/m1/agents"):  # the token, on an instance that exists or not
+            self.assertEqual(self.service(f"/i/acme-studio{route}", {"agents": []}), self.service(f"/i/nope{route}", {"agents": []}))
+
+    def test_serve_requires_a_binding_from_its_start_when_instances_exist(self):
+        """Not only once a request has read the registry: a thread that lost its binding fails from the first moment."""
+        def start():
+            seen = {}
+            fake = mock.Mock()
+            fake.serve_forever.side_effect = lambda: seen.update(
+                lost=_try(store.home))  # a bare thread, no request, no binding
+            with mock.patch.object(serve, "ThreadingHTTPServer", return_value=fake), \
+                    mock.patch.object(serve, "warm_pm"), mock.patch.object(store, "REQUIRE_BOUND", False):
+                serve.run(0)
+                seen["flag"] = store.REQUIRE_BOUND
+            return seen
+
+        def _try(fn):
+            out = []
+            t = threading.Thread(target=lambda: out.append(_catch(fn)))
+            t.start()
+            t.join()
+            return out[0]
+
+        def _catch(fn):
+            try:
+                return fn()
+            except store.FactoryError as e:
+                return e
+        got = start()  # instances.json is in place (setUp)
+        self.assertTrue(got["flag"])
+        self.assertIsInstance(got["lost"], store.FactoryError)
+        os.remove(os.path.join(self.homes["main"], "instances.json"))
+        got = start()  # single-instance mode: nothing changes
+        self.assertFalse(got["flag"])
+        self.assertEqual(got["lost"], self.homes["main"])
+
+    def test_a_route_nobody_decided_on_is_closed_to_a_secondary_instance(self):
+        for method, route in (("GET", "/api/brand-new"), ("POST", "/api/brand-new")):
+            self.assertFalse(serve.instance_allowed(method, route))
+        self.assert_refused(self.req("/i/acme-studio/api/brand-new", email="ann@example.com"), self.marks["main"], "unknown route")
+        self.assertEqual(self.req("/i/main/api/brand-new", email="olive@example.com")[0], 404)  # instance #1: a normal 404
+
+    def test_the_questions_route_is_instance_1s_only(self):
+        """POST /api/questions calls the machine's model account and GitHub login."""
+        with mock.patch.object(serve, "ask_questions", side_effect=AssertionError("must not run")):
+            self.assert_refused(self.req("/i/acme-studio/api/questions", {"idea": "x"}, email="ann@example.com"),
+                                self.marks["main"], "questions")
+        with mock.patch.object(serve, "ask_questions", return_value=(200, {"ok": True})) as ask:
+            self.assertEqual(self.req("/i/main/api/questions", {"idea": "x"}, email="olive@example.com")[0], 200)
+            self.assertEqual(self.req(f"/api/questions?k={self.key}", {"idea": "x"})[0], 200)  # the operator, at the root
+        self.assertEqual(ask.call_count, 2)
+
+    def test_the_queue_agent_action_is_instance_1s_only(self):
+        """save_queue relays an agent job to the machine's agents: another instance's owner may not ask for it,
+        while the rest of /api/queue stays in that instance's own files."""
+        body = {"repo_pr": "acme/app#1", "action": "agent"}
+        self.assertEqual(self.req("/i/acme-studio/api/queue", body, email="ann@example.com"), (403, json.dumps(serve.INSTANCE_REFUSAL).encode()))
+        code, out = self.req("/i/acme-studio/api/queue", {"repo_pr": "acme/app#1", "action": "skip"}, email="ann@example.com")
+        self.assertNotEqual((code, json.loads(out).get("refused")), (403, "instance"))
+        code, out = self.req("/i/main/api/queue", body, email="olive@example.com")  # instance #1 goes on to its own checks
+        self.assertNotEqual(json.loads(out).get("refused"), "instance")
+        code, out = self.req("/api/queue?k=" + self.key, body)  # the machine operator, at the root
+        self.assertNotEqual(json.loads(out).get("refused"), "instance")
+        self.assertEqual(self.req("/i/acme-studio/api/queue?k=" + self.key, body)[0], 403)  # not through another instance's home
+        with mock.patch.object(release, "release", side_effect=AssertionError("must not run")):
+            self.assertEqual(serve.save_queue(body, machine=False), (403, serve.INSTANCE_REFUSAL))
+
+    def test_a_second_instance_records_an_answer_and_never_relays_it(self):
+        """An inbox item of a second instance may name any thread id (it is a file in that instance's home). The
+        answer is saved and shown as recorded; relay, T3 and the delivery thread are never touched. Instance #1 relays."""
+        for iid, thread in (("acme-studio", "t-of-instance-1"), ("main", "t-of-instance-1")):
+            with store.bind(self.homes[iid]):
+                box = store.inbox()
+                box["items"][0]["thread"] = thread
+                box["items"].append({"id": "d2", "project": "ds", "kind": "urgent", "title": "no thread", "from": "agent-x",
+                                     "options": [["a", "A"]]})
+                store.write("inbox.json", box)
+        body = {"d1": {"choice": "a", "note": "go"}}
+        note = {"d2": {"choice": "a", "note": "a note on an item with no thread"}}
+        calls = mock.Mock()
+        with mock.patch.object(serve.relay, "trigger_delivery_async", calls.trigger), \
+                mock.patch.object(serve.relay, "is_thread_live", calls.live), \
+                mock.patch.object(serve.relay, "send_queued", calls.send), \
+                mock.patch.object(serve.relay, "urlopen", calls.urlopen), \
+                mock.patch.object(serve.assign, "dispatcher", calls.dispatcher), \
+                mock.patch.object(t3, "connect", calls.t3):
+            for route in ("/api/answers", "/api/inbox/answer"):
+                for what in (body, note):
+                    code, out = self.req(f"/i/acme-studio{route}", what, email="ann@example.com")
+                    self.assertEqual(code, 200, out)
+            self.assertEqual(calls.mock_calls, [])  # nothing reached a thread, T3 or the dispatcher
+        with store.bind(self.homes["acme-studio"]):
+            saved = store.read("answers.json", {})
+            self.assertEqual((saved["d1"]["choice"], saved["d1"]["note"]), ("a", "go"))
+            self.assertEqual(saved["d2"]["choice"], "a")  # the answer is on record, which is what the item shows
+            self.assertEqual(store.read("relay.json", []), [])
+        with mock.patch.object(serve.relay, "trigger_delivery_async") as trigger:
+            self.assertEqual(self.req("/i/main/api/answers", body, email="olive@example.com")[0], 200)
+        with store.bind(self.homes["main"]):
+            self.assertEqual([e["thread"] for e in store.read("relay.json", [])], ["t-of-instance-1"])  # instance #1 still relays
+        trigger.assert_called_once()
+
+    def test_relay_does_nothing_off_instance_1(self):
+        with store.bind(self.homes["acme-studio"]):
+            item = {"id": "d1", "thread": "t-of-instance-1"}
+            self.assertEqual(serve.relay.enqueue(item, "a", "", store.now_iso())["state"], "recorded")
+            with self.assertRaises(store.FactoryError):
+                serve.relay.enqueue_message("t-of-instance-1", "hi")
+            with mock.patch.object(serve.relay, "confirm_sent", side_effect=AssertionError("must not run")):
+                self.assertEqual(serve.relay.send_queued()["sent"], 0)
+            self.assertEqual(serve.relay.threadless_route({"id": "d1", "from": "agent-x"})[0], "skip")
+            self.assertEqual(store.read("relay.json", []), [])
+        with store.bind(self.homes["main"]):
+            self.assertEqual(serve.relay.enqueue({"id": "d1", "thread": "t1"}, "a", "", store.now_iso())["state"], "queued")
+
+    def test_instance_1_is_primary_however_its_home_is_spelled(self):
+        main = self.homes["main"]
+        parent, name = os.path.split(main)
+        for spelled in (main + "/", main + "//", os.path.join(main, "..", name)):
+            with store.bind(spelled):
+                self.assertTrue(store.is_primary(), spelled)  # relay must keep working on instance #1
+        with store.bind(self.homes["acme-studio"] + "/"):
+            self.assertFalse(store.is_primary())
+
+    def test_a_post_to_an_instance_without_a_slash_is_refused_plainly(self):
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("POST", "/i/acme-studio", body=b"{}", headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        body = resp.read()
+        self.assertEqual(resp.status, 404)
+        self.assertIn(b"/i/<id>/api/", body)
+
+    def test_one_request_reads_the_registry_once(self):
+        real = store.instances
+        with mock.patch.object(store, "instances", side_effect=real) as read:
+            self.assertEqual(self.req("/i/acme-studio/api/team", email="ann@example.com")[0], 200)
+            self.assertEqual(self.req("/", email="pat@example.com")[0], 302)  # walks every instance for the first one
+        self.assertEqual(read.call_count, 2)  # one read per request, the page walk included
+
+    def test_the_redirects_keep_only_what_the_request_sent(self):
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        for path, want in (("/i/acme-studio", "/i/acme-studio/"), ("/i/acme-studio?x=1", "/i/acme-studio/?x=1"),
+                           ("/i/acme-studio?k=abc", "/i/acme-studio/?k=abc")):
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            resp.read()
+            self.assertEqual((resp.status, resp.getheader("Location")), (302, want), path)  # relative, never another host
+        conn.request("GET", f"/?k={self.key}")  # the root with the key serves the page, as before: no redirect
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 200)
+
+    def test_an_instance_without_a_slash_redirects_to_the_page_url(self):
+        for who in ({"email": "pat@example.com"}, {"email": "stranger@example.com"}, {}):  # nothing to hide: same for all
+            self.assertEqual(self.req("/i/acme-studio", **who), (302, b""))
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("GET", "/i/acme-studio?k=abc&x=1")
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual((resp.status, resp.getheader("Location")), (302, "/i/acme-studio/?k=abc&x=1"))
+        conn.request("GET", "/i/nope")
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual((resp.status, resp.getheader("Location")), (302, "/i/nope/"))  # the same for an id that does not exist
+
+    def service(self, path, body=None):
+        """A request with an Access service token: a login with no email."""
+        h = tunnel(token(None, aud="aud-1"))
+        data = json.dumps(body).encode() if body is not None else None
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        try:
+            with urllib.request.build_opener(NoRedirect).open(urllib.request.Request(self.base + path, data=data, headers=h), timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_a_service_token_posts_to_machine_routes_only_and_cannot_enumerate_instances(self):
+        role = (403, {"error": team.SERVICE_REFUSAL, "refused": "role"})
+        for iid in ("acme-studio", "main", "nope"):  # a route it may not post to: the same answer on every id
+            self.assertEqual(self.service(f"/i/{iid}/api/answers", {"d1": {"choice": "a"}}), role, iid)
+            self.assertEqual(self.service(f"/i/{iid}/api/team", {"action": "add"}), role, iid)
+            self.assertEqual(self.service(f"/i/{iid}/api/team"), (403, {"error": team.SERVICE_REFUSAL}), iid)  # reads too
+        # the routes it may post to are the machine's: they run at instance #1, and on any other id the answer is
+        # the same, whether the instance exists or not
+        code, out = self.service("/i/main/api/machines/m1/agents", {"agents": []})
+        self.assertEqual((code, out["error"]), (403, "unknown machine or bad token"))
+        self.assertNotEqual(self.service("/api/alerts", {"heartbeat": None})[1].get("refused"), "instance")
+        for iid in ("acme-studio", "nope"):
+            for route in ("/api/machines/m1/agents", "/api/alerts"):
+                self.assertEqual(self.service(f"/i/{iid}{route}", {"agents": []}), (403, serve.INSTANCE_REFUSAL), (iid, route))
+            self.assertEqual(self.service(f"/i/{iid}/api/assign", {"x": 1}), role, iid)  # a route it may never use: the role answer
+        with store.bind(self.homes["main"]):
+            self.assertEqual(store.read("answers.json", {}), {})
+
+    def test_a_member_runs_every_route_of_their_own_instance(self):
+        """Routes run in multi-instance mode too: none fails with a 500 or shows instance #1's data."""
+        for path in self.GET_PATHS:
+            code, body = self.req("/i/acme-studio" + path, email="ann@example.com")
+            self.assertNotEqual(code, 500, f"{path}: {body[:200]}")
+            for mark in self.marks["main"]:
+                self.assertNotIn(mark.encode(), body, path)
+            if not serve.instance_allowed("GET", path.split("?")[0]):
+                self.assertEqual(code, 403, path)
+
+    def test_a_missing_key_does_not_say_which_instances_exist(self):
+        known, unknown = self.req("/i/acme-studio/api/team"), self.req("/i/nope/api/team")
+        self.assertEqual(known, unknown)
+        self.assertEqual(self.req("/i/acme-studio/")[0], self.req("/i/nope/")[0])
+        self.assertEqual(self.req("/i/nope/api/team?k=" + self.key)[0], 403)  # with the key, the real answer
+
+    def test_a_broken_registry_does_not_list_ids(self):
+        write_registry(self.tmp.name, {"evil": {"name": "x", "dir": "../x"}})
+        code, body = self.req("/i/acme-studio/", email="ann@example.com")
+        self.assertEqual(code, 500)
+        self.assertNotIn(b"evil", body)
+        self.assertNotIn(b"acme", body)
+
+    def test_deleting_the_registry_needs_a_restart(self):
+        self.assertEqual(self.req("/i/acme-studio/", email="ann@example.com")[0], 200)
+        self.assertTrue(store.REQUIRE_BOUND)
+        os.remove(os.path.join(self.tmp.name, "instances.json"))
+        code, body = self.req("/?k=" + self.key)
+        self.assertEqual(code, 500)  # never a silent fall back to instance #1
+        self.assertIn(b"restart", body)
+        self.assertTrue(store.REQUIRE_BOUND)  # one-way within the process
+
+    def test_run_starts_with_a_registry(self):
+        """serve.run() reads the key path from the machine home, not from an unbound request."""
+        with mock.patch.object(serve, "ThreadingHTTPServer") as srv, mock.patch.object(serve, "warm_pm"), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            serve.run(0)
+        srv.return_value.serve_forever.assert_called_once()
+        self.assertTrue(store.REQUIRE_BOUND)
+        self.assertIn(os.path.join(self.tmp.name, ".key"), err.getvalue())
+
+    def test_one_instance_mode_ignores_the_prefix(self):
+        os.remove(os.path.join(self.tmp.name, "instances.json"))
+        self.assertEqual(self.req("/?k=" + self.key), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/acme-studio/?k=" + self.key)[0], 404)
 
 
 if __name__ == "__main__":

@@ -4,7 +4,8 @@ People come from config `team.people`, one entry per person, so no name or email
   {"<id>": {"email": "...", "name": "...", "role": "owner" | "member",
             "projects": {"<project id>": "pm" | "reviewer" | "viewer"},
             "notify": "inbox" | "digest" | "instant", "digest_time": "08:00" | "09:00" | "17:00"}}
-With no `team` in the config the install has a single owner: whoever passes the login, as before. Once
+With no `team` in the config the install has a single owner: whoever passes the login, as before.
+With several instances (store.instances()), a home with no team grants no login anything. Once
 there is a team, no config command empties or removes it: that would hand every login the owner's rights.
 
 Identity is the email inside the verified Cloudflare Access JWT (access_jwt.py), never a plain request
@@ -128,6 +129,8 @@ def person(email):
     except store.FactoryError:
         return NOBODY
     raw, email = email, _email(email)
+    if people is None and store.instances() is not None:  # several instances: an instance with no team grants nobody anything
+        return Who(email=email)
     if people is None:
         # the email: whoever adds the first person is added too. One _email() refuses is kept, so that save is
         # refused rather than leaving its own login off the new team
@@ -139,6 +142,11 @@ def person(email):
         return Who(email=email)
     return Who(owner=hit["role"] == "owner", id=hit["id"], name=hit["name"], email=email,
                pm=frozenset(k for k, v in hit["projects"].items() if v == "pm"))
+
+
+def has_owner():
+    """True when this home's team has an owner."""
+    return any(p["role"] == "owner" for p in parse(config.get("team"))[0] or [])
 
 
 def reviewers(project_id):

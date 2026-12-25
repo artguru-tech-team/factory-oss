@@ -26,7 +26,13 @@ MAX_AGE = timedelta(days=7)
 MESSAGE_MAX_AGE = timedelta(hours=24)
 CLAIM_TIMEOUT = timedelta(minutes=2)
 
-_worker_lock = threading.Lock()
+_worker_locks = {}  # home -> Lock: one delivery worker per instance, so one instance's worker never drops another's
+_worker_locks_guard = threading.Lock()
+
+
+def _worker_lock():
+    with _worker_locks_guard:
+        return _worker_locks.setdefault(store.home(), threading.Lock())
 
 
 # outbox kinds addressed to a thread (not an inbox answer): expiry and liveness apply, no inbox item
@@ -200,7 +206,7 @@ def threadless_route(item):
     A sender the table does not know is an agent or a script outside this repo (a test holds every sender of this
     repo in the table): no code here reads its answer, so the note goes to an agent too.
     """
-    if code_read(item):
+    if code_read(item) or not store.is_primary():  # another instance never reads T3 to find a thread (NOT_RELAYED)
         return "skip", None, None
     sender = item.get("from")
 
@@ -307,8 +313,17 @@ def _answer_text(item, choice, note, route_reason=None, by=None, files=None):
             f'{uploads.agent_text(files)}')
 
 
+# Threads and agents belong to the machine, and nothing yet says which thread belongs to which instance
+# (P2 adds explicit thread links). Until then only instance #1 relays: another instance records its answers
+# and messages, and never hands them to a thread, whatever thread id its inbox items name.
+NOT_RELAYED = "this instance does not relay to threads"
+
+
 def enqueue(item, choice, note, at, thread=None, route_reason=None, by=None, files=None, remind=False, now=None):
-    """Append a relay outbox entry for a saved answer (under store.lock())."""
+    """Append a relay outbox entry for a saved answer (under store.lock()). On an instance other than #1 the
+    answer stays recorded and nothing is queued: the returned entry has state "recorded"."""
+    if not store.is_primary():
+        return {"itemId": item["id"], "state": "recorded", "reason": NOT_RELAYED}
     target_thread = thread if (thread is not None or route_reason is not None) else item.get("thread")
     files = files or []
     seed = f"{choice}\x00{note or ''}" + "".join("\x00" + f["id"] for f in files)
@@ -443,7 +458,10 @@ def enqueue_message(thread, text, kind="message", label=None, parts=None, suffix
     "pm-talk" and "pm-ping" also end with PM_REPLY_HINT in `text`; `raw` keeps the words the page shows.
     parts: optional [{text, cmd}] stored on the entry for the page (plain words, with the raw command behind a fold).
     suffix: text for the agent only, after the message: `raw` stays the sender's words.
-    before: called with the entry, under the same lock, before the outbox is saved. If it raises, nothing is queued."""
+    before: called with the entry, under the same lock, before the outbox is saved. If it raises, nothing is queued.
+    Raises on an instance other than #1 (see NOT_RELAYED)."""
+    if not store.is_primary():
+        raise store.FactoryError(NOT_RELAYED)
     with store.lock():
         items = load_outbox()
         entry, titles = _append_message_entry(items, thread, text, kind=kind, label=label, parts=parts, suffix=suffix)
@@ -815,6 +833,8 @@ def stamp(now):
 
 def send_queued(now=None):
     """Deliver all queued items to the webhook URL."""
+    if not store.is_primary():  # an outbox hand-edited into another instance still sends nothing
+        return {"sent": 0, "delivered": 0, "failed": 0, "queued": 0, "undelivered": 0, "webhook": False}
     confirm_sent(now=now)
     retry_threadless()
     url = get_webhook()
@@ -924,7 +944,8 @@ def send_queued(now=None):
 
 
 def _worker():
-    if not _worker_lock.acquire(blocking=False):
+    lock = _worker_lock()
+    if not lock.acquire(blocking=False):
         return
     try:
         while True:
@@ -932,17 +953,17 @@ def _worker():
             if not res.get("sent") or not res["queued"]:
                 break
     finally:
-        _worker_lock.release()
-    if _worker_lock.acquire(blocking=False):
+        lock.release()
+    if lock.acquire(blocking=False):
         try:
             send_queued()
         finally:
-            _worker_lock.release()
+            lock.release()
 
 
 def trigger_delivery_async():
     """Start background delivery in a daemon thread. Never delays caller."""
-    threading.Thread(target=_worker, name="factory-relay", daemon=True).start()
+    threading.Thread(target=store.carry(_worker), name="factory-relay", daemon=True).start()
 
 
 def doctor_status():

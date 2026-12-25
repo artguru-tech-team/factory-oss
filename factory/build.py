@@ -750,7 +750,7 @@ def review_routing_data(products, warnings):
     now = time.time()
     try:
         with ThreadPoolExecutor(max_workers=4) as pool:  # plan() never raises: a gh failure locks that PR
-            done = list(pool.map(lambda r: _routing_plan(r, cache.get(f"{r['repo']}#{r['number']}"), now), rows))
+            done = list(store.pmap(pool, lambda r: _routing_plan(r, cache.get(f"{r['repo']}#{r['number']}"), now), rows))
     except Exception as e:  # e.g. a damaged review.overrides: the table still shows
         out["error"] = out["error"] or f"plans: {board._err(e)}"
         warnings.append(f"review routing: {e}")

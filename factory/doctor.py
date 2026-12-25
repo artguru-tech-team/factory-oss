@@ -3,6 +3,7 @@
 Some checks call the network (gh) or scan disk, so the page never runs them per load: GET /api/doctor returns the
 last run, and the Refresh button (POST /api/doctor) runs them again. The last run is saved, so a restart keeps it.
 """
+import os
 import threading
 
 from . import store
@@ -28,7 +29,32 @@ FIX = (
 def checks():
     """(name, ok, detail) for every check, as `factory doctor` prints them."""
     from . import digest, sources, support
-    return [*sources.doctor_checks(), *digest.doctor_checks(), *support.doctor_checks()]
+    return [*sources.doctor_checks(), *digest.doctor_checks(), *support.doctor_checks(), *instances_checks()]
+
+
+def instances_checks():
+    """The registry parses, every instance home exists with mode 700, and every instance has an owner."""
+    from . import team
+    try:
+        reg = store.instances()
+        if reg is None:  # one instance: the output stays what it was
+            return []
+        if store.home() != store.root():  # the other instances' ids and paths are the machine operator's to see
+            return []
+        bad = []
+        for iid in reg:
+            d = store.instance_dir(iid)
+            if not os.path.isdir(d):
+                bad.append(f"{iid}: {d} does not exist")
+            elif (mode := os.stat(d).st_mode & 0o777) != 0o700:
+                bad.append(f"{iid}: {d} has mode {oct(mode)}, want 0o700")
+            else:
+                with store.bind(d):
+                    if not team.has_owner():
+                        bad.append(f"{iid}: no owner in team.people")
+        return [("instances", not bad, "; ".join(bad) or f"{len(reg)} instance(s)")]
+    except store.FactoryError as e:
+        return [("instances", False, str(e))]
 
 
 def row(name, ok, detail):
