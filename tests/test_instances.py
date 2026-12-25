@@ -240,6 +240,31 @@ class InitTest(Base):
                 self.assertEqual(code, 0, err)
                 self.assertEqual(seen[name], [self.root, acme], name)
 
+    def test_answers_and_resolve_under_an_instance_never_reach_a_thread(self):
+        """An item of a second instance may name any thread id. `answers` reads, `resolve` closes the item and
+        stales its queued entries; neither relays, and neither touches T3."""
+        from factory import relay, t3
+        write_registry(self.root)
+        acme = store.instance_dir("acme-studio")
+        store.mkdir(acme)
+        with store.bind(acme):
+            store.write("inbox.json", {"seq": 1, "resolved": [], "items": [
+                {"id": "d1", "project": "ds", "kind": "urgent", "title": "t", "thread": "t-of-instance-1",
+                 "options": [["a", "A"]]}]})
+            store.write("answers.json", {"d1": {"choice": "a", "note": "n", "at": "2026-01-01T00:00:00Z"}})
+        calls = mock.Mock()
+        with mock.patch.object(relay, "enqueue", calls.enqueue), mock.patch.object(relay, "enqueue_message", calls.message), \
+                mock.patch.object(relay, "send_queued", calls.send), mock.patch.object(relay, "is_thread_live", calls.live), \
+                mock.patch.object(t3, "connect", calls.t3):
+            code, out, err = self.run_cli("--instance", "acme-studio", "answers", "--id", "d1")
+            self.assertEqual(code, 0, err)
+            self.assertIn("d1\ta", out)
+            code, _, err = self.run_cli("--instance", "acme-studio", "resolve", "d1")
+            self.assertEqual(code, 0, err)
+        self.assertEqual(calls.mock_calls, [])
+        with store.bind(acme):
+            self.assertEqual([x["id"] for x in store.inbox()["resolved"]], ["d1"])
+
     def test_list_and_show(self):
         code, out, _ = self.run_cli("--json", "instances", "list")
         self.assertEqual((code, json.loads(out)), (0, {"instances": []}))

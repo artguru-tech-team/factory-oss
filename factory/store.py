@@ -121,13 +121,20 @@ def instances():
     return found
 
 
-def primary_id():
-    return next(i for i, e in (instances() or {}).items() if e.get("primary"))
+def primary_id(reg=None):
+    return next(i for i, e in (reg or instances() or {}).items() if e.get("primary"))
 
 
-def instance_dir(iid):
-    """The home of instance iid. Raises FactoryError when there is no such instance."""
+def is_primary():
+    """True in a one-instance factory and in instance #1's home; False in any other instance's home."""
     reg = instances()
+    return reg is None or home() == instance_dir(primary_id(reg), reg)
+
+
+def instance_dir(iid, reg=None):
+    """The home of instance iid. Raises FactoryError when there is no such instance. Pass reg (one request
+    reads the registry once) to look up in the registry already read."""
+    reg = reg if reg is not None else instances()
     if reg is None:
         raise FactoryError("this factory has one instance: run `factory instances init` to add more")
     if iid not in reg:

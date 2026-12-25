@@ -1455,6 +1455,75 @@ class MultiInstance(unittest.TestCase):
         with mock.patch.object(release, "release", side_effect=AssertionError("must not run")):
             self.assertEqual(serve.save_queue(body, machine=False), (403, serve.INSTANCE_REFUSAL))
 
+    def test_a_second_instance_records_an_answer_and_never_relays_it(self):
+        """An inbox item of a second instance may name any thread id (it is a file in that instance's home). The
+        answer is saved and shown as recorded; relay, T3 and the delivery thread are never touched. Instance #1 relays."""
+        for iid, thread in (("acme-studio", "t-of-instance-1"), ("main", "t-of-instance-1")):
+            with store.bind(self.homes[iid]):
+                box = store.inbox()
+                box["items"][0]["thread"] = thread
+                box["items"].append({"id": "d2", "project": "ds", "kind": "urgent", "title": "no thread", "from": "agent-x",
+                                     "options": [["a", "A"]]})
+                store.write("inbox.json", box)
+        body = {"d1": {"choice": "a", "note": "go"}}
+        note = {"d2": {"choice": "a", "note": "a note on an item with no thread"}}
+        calls = mock.Mock()
+        with mock.patch.object(serve.relay, "trigger_delivery_async", calls.trigger), \
+                mock.patch.object(serve.relay, "is_thread_live", calls.live), \
+                mock.patch.object(serve.relay, "send_queued", calls.send), \
+                mock.patch.object(serve.relay, "urlopen", calls.urlopen), \
+                mock.patch.object(serve.assign, "dispatcher", calls.dispatcher), \
+                mock.patch.object(t3, "connect", calls.t3):
+            for route in ("/api/answers", "/api/inbox/answer"):
+                for what in (body, note):
+                    code, out = self.req(f"/i/acme-studio{route}", what, email="ann@example.com")
+                    self.assertEqual(code, 200, out)
+            self.assertEqual(calls.mock_calls, [])  # nothing reached a thread, T3 or the dispatcher
+        with store.bind(self.homes["acme-studio"]):
+            saved = store.read("answers.json", {})
+            self.assertEqual((saved["d1"]["choice"], saved["d1"]["note"]), ("a", "go"))
+            self.assertEqual(saved["d2"]["choice"], "a")  # the answer is on record, which is what the item shows
+            self.assertEqual(store.read("relay.json", []), [])
+        with mock.patch.object(serve.relay, "trigger_delivery_async") as trigger:
+            self.assertEqual(self.req("/i/main/api/answers", body, email="olive@example.com")[0], 200)
+        with store.bind(self.homes["main"]):
+            self.assertEqual([e["thread"] for e in store.read("relay.json", [])], ["t-of-instance-1"])  # instance #1 still relays
+        trigger.assert_called_once()
+
+    def test_relay_does_nothing_off_instance_1(self):
+        with store.bind(self.homes["acme-studio"]):
+            item = {"id": "d1", "thread": "t-of-instance-1"}
+            self.assertEqual(serve.relay.enqueue(item, "a", "", store.now_iso())["state"], "recorded")
+            with self.assertRaises(store.FactoryError):
+                serve.relay.enqueue_message("t-of-instance-1", "hi")
+            with mock.patch.object(serve.relay, "confirm_sent", side_effect=AssertionError("must not run")):
+                self.assertEqual(serve.relay.send_queued()["sent"], 0)
+            self.assertEqual(serve.relay.threadless_route({"id": "d1", "from": "agent-x"})[0], "skip")
+            self.assertEqual(store.read("relay.json", []), [])
+        with store.bind(self.homes["main"]):
+            self.assertEqual(serve.relay.enqueue({"id": "d1", "thread": "t1"}, "a", "", store.now_iso())["state"], "queued")
+
+    def test_one_request_reads_the_registry_once(self):
+        real = store.instances
+        with mock.patch.object(store, "instances", side_effect=real) as read:
+            self.assertEqual(self.req("/i/acme-studio/api/team", email="ann@example.com")[0], 200)
+            self.assertEqual(self.req("/", email="pat@example.com")[0], 302)  # walks every instance for the first one
+        self.assertEqual(read.call_count, 2)  # one read per request, the page walk included
+
+    def test_the_redirects_keep_only_what_the_request_sent(self):
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        for path, want in (("/i/acme-studio", "/i/acme-studio/"), ("/i/acme-studio?x=1", "/i/acme-studio/?x=1"),
+                           ("/i/acme-studio?k=abc", "/i/acme-studio/?k=abc")):
+            conn.request("GET", path)
+            resp = conn.getresponse()
+            resp.read()
+            self.assertEqual((resp.status, resp.getheader("Location")), (302, want), path)  # relative, never another host
+        conn.request("GET", f"/?k={self.key}")  # the root with the key serves the page, as before: no redirect
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 200)
+
     def test_an_instance_without_a_slash_redirects_to_the_page_url(self):
         for who in ({"email": "pat@example.com"}, {"email": "stranger@example.com"}, {}):  # nothing to hide: same for all
             self.assertEqual(self.req("/i/acme-studio", **who), (302, b""))

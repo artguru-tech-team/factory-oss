@@ -2481,7 +2481,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/team",  # none
 })
 INSTANCE_LOCAL_POST = frozenset({
-    "/api/answers",  # none: hands the answer to the asking agent's thread
+    "/api/answers",  # none; the answer is recorded and never relayed to a thread (see relay.enqueue)
     "/api/effort",  # none
     "/api/growth",  # none
     "/api/inbox/answer",  # none
@@ -2782,7 +2782,7 @@ class Handler(BaseHTTPRequestHandler):
             if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
                 self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
                 return None
-            iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(), path)
+            iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(reg), path)
             if iid not in reg:
                 if service and (why := team.refusal(team.SERVICE, self._service_route(path))):
                     self._json(403, {"error": why, "refused": "role"})  # the answer a known instance gives for that route
@@ -2792,7 +2792,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._missing_key(path)
                 return None
             self.path = path + ("?" + url.query if url.query else "")
-            self._scope.enter_context(store.bind(store.instance_dir(iid)))
+            self._scope.enter_context(store.bind(store.instance_dir(iid, reg)))
             self.other_instance = not reg[iid].get("primary")  # for everyone: people, the key and the service token
         # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.
@@ -2845,7 +2845,7 @@ class Handler(BaseHTTPRequestHandler):
     def _first_instance(reg, email):
         """The first instance (registry order) that email belongs to, or None."""
         for iid in reg:
-            with store.bind(store.instance_dir(iid)):
+            with store.bind(store.instance_dir(iid, reg)):
                 if (w := team.person(email)).id or w.owner:
                     return iid
 
