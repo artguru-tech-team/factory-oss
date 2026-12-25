@@ -1,6 +1,7 @@
 """factory: the agents' only write path to the dashboard. See README.md."""
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import os
@@ -8,7 +9,9 @@ import re
 import signal
 import subprocess
 import sys
+import threading
 import time
+import traceback
 import unicodedata
 from datetime import datetime, timezone
 
@@ -1445,13 +1448,19 @@ INSTANCE_COMMANDS = frozenset({
 
 
 KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
+EACH_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+EACH_STATE = "each-state.json"  # in the machine home: per job, the added instance that ran last, so the next run starts after it
 
 
-class _Interrupted(BaseException):
-    """`each` itself was asked to stop (SIGTERM, SIGINT, SIGHUP): the run in progress is killed, the rest are not started."""
-    def __init__(self, signum):
-        super().__init__(signum)
-        self.signum = signum
+class _Each:
+    """What `each` shares with its signal handler: the signal that asked it to stop, and the run in progress.
+    The handler never raises, so no window of the main code can be cut in two by it."""
+    stop = None    # the first stop signal received
+    proc = None    # the run in progress, from just after Popen until it has been reaped
+    killed = False  # the handler killed that run
+
+
+_each = _Each()
 
 
 def _group_alive(pgid):
@@ -1466,78 +1475,151 @@ def _group_alive(pgid):
 
 def _kill_group(proc):
     """SIGTERM to the run's process group; after KILL_GRACE s, SIGKILL to whatever of it is still alive. The leader
-    leaving first does not end it: a child that ignores SIGTERM keeps the group alive. Nothing is sent for a leader
-    already reaped before this call. ponytail: the group id is only safe while a member lives, so a group that
-    emptied and whose id was reused inside the grace is still hit; narrow to this call, pidfd if it ever matters."""
+    leaving first does not end it: a child that ignores SIGTERM keeps the group alive. True when it sent anything;
+    nothing is sent for a leader already reaped before the call. ponytail: the group id is only safe while a member
+    lives, so a group that emptied and whose id was reused inside the grace is still hit; pidfd if it ever matters."""
     if proc.returncode is not None:
-        return
+        return False
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGTERM)
     end = time.monotonic() + KILL_GRACE
     while time.monotonic() < end:
         proc.poll()  # reaps the leader: a zombie still counts as a member of the group
         if not _group_alive(proc.pid):
-            return
+            return True
         time.sleep(0.05)
     if _group_alive(proc.pid):
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(proc.pid, signal.SIGKILL)
-    with contextlib.suppress(subprocess.TimeoutExpired):
-        proc.wait(timeout=KILL_GRACE)
+    end = time.monotonic() + KILL_GRACE
+    while proc.poll() is None and time.monotonic() < end:
+        time.sleep(0.05)
+    return True
 
 
-def _each_run(argv, env, timeout):
-    """One run: (status, exit code). status is ok, failed, cannot-start or timed-out; a command that itself exits
-    124 or 125 is "failed" with that code. A run that outlives timeout is killed with everything it started, and so
-    is one that `each` is interrupted in, or that raises here."""
+def _on_stop(signum, frame):
+    """Signal handler of `each`: note the signal, and kill the run in progress once. Never raises."""
+    if _each.stop is None:
+        _each.stop = signum
+    proc = _each.proc
+    if proc is not None and not _each.killed and _kill_group(proc):
+        _each.killed = True
+
+
+@contextlib.contextmanager
+def _signals_blocked(guard):
+    """Stop signals wait (they stay pending) inside the block; yields the mask to restore, None when guard is off."""
+    if not guard:
+        yield None
+        return
+    old = signal.pthread_sigmask(signal.SIG_BLOCK, EACH_SIGNALS)
     try:
-        proc = subprocess.Popen(argv, env=env, start_new_session=True)
-    except OSError as e:
-        print(f"factory: instances each: {e}", file=sys.stderr)
-        return "cannot-start", 127
+        yield old
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, old)
+
+
+def _each_run(argv, env, timeout, guard=True):
+    """One run: (status, exit code). status is ok, failed, cannot-start, timed-out or interrupted (the handler killed
+    it); a command that itself exits 124 or 125 is "failed" with that code. A run that outlives timeout is killed
+    with everything it started. Stop signals are held from before Popen until the run is registered with the
+    handler, and again while it is cleared, so the handler always sees a run either whole or not at all."""
+    with _signals_blocked(guard) as old:
+        try:  # the child must not inherit the held signals: it gets back the mask `each` had
+            proc = subprocess.Popen(argv, env=env, start_new_session=True,
+                                    preexec_fn=(lambda: signal.pthread_sigmask(signal.SIG_SETMASK, old)) if guard else None)
+        except OSError as e:
+            print(f"factory: instances each: {e}", file=sys.stderr)
+            return "cannot-start", 127
+        _each.proc, _each.killed = proc, False
+    status = code = None
     try:
         code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(proc)
-        return "timed-out", None
-    except BaseException:
+        status = "timed-out"
+    except BaseException:  # not a signal (the handler does not raise): anything else must not leave the run behind
         _kill_group(proc)
         raise
-    return ("ok" if code == 0 else "failed"), code
+    finally:
+        with _signals_blocked(guard):
+            killed, _each.proc, _each.killed = _each.killed, None, False
+    if killed:
+        return "interrupted", None
+    return status or ("ok" if code == 0 else "failed"), None if status else code
+
+
+def _each_key(argv):
+    return hashlib.sha1(json.dumps(argv).encode()).hexdigest()[:12]
+
+
+def _each_state():
+    try:
+        with open(os.path.join(store.root(), EACH_STATE), encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _each_order(argv, reg):
+    """Instance #1 first, always. The added ones start after the one that ran last for this command, so a budget that
+    only reaches a few of them does not starve the same ones every time."""
+    ids = sorted(reg, key=lambda i: not reg[i].get("primary"))
+    first, added = ids[:1], ids[1:]
+    last = _each_state().get(_each_key(argv))
+    if last in added:
+        k = added.index(last) + 1
+        added = added[k:] + added[:k]
+    return first + added
+
+
+def _each_remember(argv, last):
+    state = {**_each_state(), _each_key(argv): last}
+    path = os.path.join(store.root(), EACH_STATE)
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(state, f)
+        os.replace(path + ".tmp", path)
+    except OSError:  # the rotation is a courtesy: a job must not fail for it
+        pass
 
 
 def instances_each(a):
     """Run a command once per instance, each with that instance's home (cron's way to run a job on every instance).
-    Instance #1 goes first. --timeout is the budget of the whole job: a run gets what is left of it and is killed
-    when it runs out, and an instance that has no time left is skipped, so one stuck instance cannot starve the
-    rest or the next cron tick. If `each` gets SIGTERM, SIGINT or SIGHUP, the run in progress is killed, no other
-    starts, and it exits 128 + the signal. With no instances.json it runs once, on the home itself. A registry that
-    cannot be read runs it once on the machine home (instance #1 keeps working) and fails the job; no added home runs."""
+    Instance #1 goes first, the others in turn (see _each_order). --timeout is the budget of the whole job: a run gets
+    what is left of it and is killed when it runs out, and an instance that has no time left is skipped, so one stuck
+    instance cannot starve the rest or the next cron tick. If `each` gets SIGTERM, SIGINT or SIGHUP, the run in
+    progress is killed, no other starts, and it exits 128 + the signal. With no instances.json it runs once, on the
+    home itself. A registry that cannot be read runs it once on the machine home (instance #1 keeps working) and fails
+    the job; no added home runs."""
     if a.timeout <= 0:
         raise FactoryError("--timeout must be more than 0 seconds")
     deadline = time.monotonic() + a.timeout
     try:
         reg = store.instances()
-        ids = sorted(reg, key=lambda i: not reg[i].get("primary")) if reg else [None]
+        ids = _each_order(a.argv, reg) if reg else [None]
         envs = {i: store.instance_env(i) if i else {} for i in ids}
     except FactoryError as e:
         print(f"factory: instances each: {e}; running on the machine home only", file=sys.stderr)
-        ids, envs = ["main"], {"main": {"FACTORY_HOME": store.root(), "FACTORY_MACHINE_HOME": store.root()}}
+        ids, envs, reg = ["main"], {"main": {"FACTORY_HOME": store.root(), "FACTORY_MACHINE_HOME": store.root()}}, None
         broken = True
     else:
         broken = False
 
-    def stop(signum, frame):
-        raise _Interrupted(signum)
-
+    guard = threading.current_thread() is threading.main_thread()  # signals can only be handled there
+    _each.stop, _each.proc, _each.killed = None, None, False
     saved = {}
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        with contextlib.suppress(ValueError):  # not the main thread: no handlers, as before
-            saved[sig] = signal.signal(sig, stop)
-    runs, interrupted, running = [], None, None
+    runs, last = [], None
+    with _signals_blocked(guard):  # the handlers change with the signals held, and the old ones come back the same way
+        if guard:
+            saved = {sig: signal.signal(sig, _on_stop) for sig in EACH_SIGNALS}
     try:
         for iid in ids:
             name = iid or "main"
+            if _each.stop:
+                runs.append({"id": name, "status": "not-started", "exit": None})
+                continue
             left = deadline - time.monotonic()
             if left <= 0:
                 print(f"factory: instances each: {name}: skipped, out of time", file=sys.stderr)
@@ -1548,23 +1630,23 @@ def instances_each(a):
             env = {**os.environ, **envs[iid]}
             if broken:
                 env.pop(store.INSTANCE_ENV, None)  # a stale id must not name an instance the registry no longer vouches for
-            running = name
-            status, code = _each_run(a.argv, env, left)
-            running = None
+            status, code = _each_run(a.argv, env, left, guard)
+            if iid and not (reg or {}).get(iid, {}).get("primary"):
+                last = iid
             if status == "timed-out":
                 print(f"factory: instances each: {name}: timed out", file=sys.stderr)
             runs.append({"id": name, "status": status, "exit": code})
-    except _Interrupted as e:  # the run in progress was killed by _each_run; the ones after it never start
-        interrupted = e.signum
-        done = {r["id"] for r in runs}
-        runs += [{"id": (i or "main"), "status": "interrupted" if (i or "main") == running else "skipped", "exit": None}
-                 for i in ids if (i or "main") not in done]
-        print(f"factory: instances each: signal {interrupted}: {running or 'no run'} killed, the rest not started", file=sys.stderr)
     finally:
-        for sig, old in saved.items():
-            signal.signal(sig, old)
-    a.exit_code = 128 + interrupted if interrupted else 1 if broken or any(r["status"] != "ok" for r in runs) else 0
-    why = {"timed-out": "timed out", "skipped": "skipped, out of time", "interrupted": "interrupted"}
+        with _signals_blocked(guard):
+            for sig, old in saved.items():
+                signal.signal(sig, old)
+    if last and reg:
+        _each_remember(a.argv, last)
+    stop = _each.stop
+    if stop:
+        print(f"factory: instances each: signal {stop}: the run in progress was killed, the rest not started", file=sys.stderr)
+    a.exit_code = 128 + stop if stop else 1 if broken or any(r["status"] != "ok" for r in runs) else 0
+    why = {"timed-out": "timed out", "skipped": "skipped, out of time", "interrupted": "interrupted", "not-started": "not started"}
     return {"runs": runs}, "\n".join(f"{r['id']}: " + why.get(r["status"], f"exit {r['exit']}") for r in runs)
 
 
@@ -3588,7 +3670,7 @@ def inbox_sweep(a):
                 with store.bind(home, iid):
                     per[iid] = delegate.sweep()
             except Exception as e:  # any failure (a KeyError on a malformed file too): the other instances still sweep
-                sys.stderr.write(f"{iid}: {e}\n")
+                sys.stderr.write(f"{iid}: {e}\n{traceback.format_exc()}")  # the block is one instance's: the id first, then where it failed
                 a.exit_code = 1
         ids = [f"{iid}/{i}" if iid != store.primary_id(reg) else i for iid, got in per.items() for i in got]
     return {"returned": ids}, f"ok: returned {len(ids)} item{'s' if len(ids) != 1 else ''}" + (f": {', '.join(ids)}" if ids else "")

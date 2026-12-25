@@ -1778,6 +1778,20 @@ class MultiInstance(unittest.TestCase):
         self.assertEqual((code, returned), (1, ["acme-studio/d1"]))
         self.assertTrue(err.startswith("main: "), err)
 
+    def test_a_failed_sweep_prints_where_it_failed(self):
+        self.expire(self.homes["acme-studio"])
+
+        def boom():
+            raise TypeError("unsupported operand")
+
+        with mock.patch.object(delegate, "sweep", side_effect=boom):
+            code, _, err = self.sweep()
+        self.assertEqual(code, 1)
+        self.assertTrue(err.startswith("main: unsupported operand\nTraceback (most recent call last):"), err)
+        self.assertIn("TypeError: unsupported operand", err)
+        self.assertIn("in boom", err)
+        self.assertIn("acme-studio: unsupported operand\nTraceback", err)  # one block per instance
+
     def test_the_sweep_does_not_recreate_the_folder_of_a_deleted_instance(self):
         shutil.rmtree(self.homes["acme-studio"])
         code, returned, err = self.sweep()

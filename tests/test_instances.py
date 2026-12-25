@@ -466,26 +466,89 @@ class EachTest(Base):
                 os.kill(pid, 9)
                 self.fail(f"process {pid} outlived `each`")
 
-    def test_the_handlers_are_back_after_each_and_a_signal_between_runs_still_exits_cleanly(self):
+    SLEEPER = [sys.executable, "-c", "import time\ntime.sleep(60)"]
+
+    def test_a_signal_right_after_popen_still_kills_the_run(self):
+        """The window the old handler had: the child exists, `each` has not registered it yet. The signal is held until it has."""
         write_registry(self.root)
-        before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
-        self.run_each()
-        self.assertEqual({s: signal.getsignal(s) for s in before}, before)
-        real = cli._each_run
-        seen = []
+        made = []
 
-        def interrupt_the_second(argv, env, timeout):
-            seen.append(env["FACTORY_HOME"])
-            if len(seen) == 2:
-                raise cli._Interrupted(signal.SIGINT)
-            return real(argv, env, timeout)
+        class Popen(subprocess.Popen):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                made.append(self)
+                os.kill(os.getpid(), signal.SIGTERM)  # held: Popen runs with the stop signals blocked
 
-        with mock.patch.object(cli, "_each_run", side_effect=interrupt_the_second):
-            code, out, err = self.run_each()
-        self.assertEqual(code, 130)
-        self.assertIn("main: exit 0", out)
-        self.assertIn("acme-studio: interrupted", out)
+        before = {s: signal.getsignal(s) for s in cli.EACH_SIGNALS}
+        started = time.monotonic()
+        with mock.patch.object(cli.subprocess, "Popen", Popen), mock.patch.object(cli, "KILL_GRACE", 2):
+            code, out, err = self.run_each("--timeout", "60", cmd=self.SLEEPER)
+        self.assertEqual(code, 143)
+        self.assertLess(time.monotonic() - started, 10)
+        self.assertEqual(len(made), 1)  # instance #1 only: nothing else started
+        self.assertFalse(cli._group_alive(made[0].pid))
+        self.assertIn("main: interrupted", out)
+        self.assertIn("acme-studio: not started", out)
+        self.assertNotIn("Traceback", err)
         self.assertEqual({s: signal.getsignal(s) for s in before}, before)
+
+    def test_a_signal_just_after_a_run_finished_leaves_its_real_status(self):
+        write_registry(self.root)
+
+        class Popen(subprocess.Popen):
+            def wait(self, *a, **kw):
+                code = super().wait(*a, **kw)
+                os.kill(os.getpid(), signal.SIGTERM)  # the run is over and reaped: nothing is left to kill
+                return code
+
+        with mock.patch.object(cli.subprocess, "Popen", Popen):
+            code, out, err = self.run_each("--timeout", "60", cmd=[sys.executable, "-c", "raise SystemExit(0)"])
+        self.assertEqual(code, 143)  # stop all the same
+        self.assertIn("main: exit 0", out)  # not "interrupted": the handler killed nothing
+        self.assertIn("acme-studio: not started", out)
+        self.assertNotIn("Traceback", err)
+
+    def test_the_child_does_not_inherit_the_held_signals(self):
+        mask = os.path.join(self.root, "mask.txt")
+        child = ("import signal,sys\nopen(sys.argv[1],'w').write(','.join(sorted(s.name for s in signal.pthread_sigmask(signal.SIG_BLOCK, []))))")
+        self.run_each(cmd=[sys.executable, "-c", child, mask])
+        with open(mask) as f:
+            self.assertEqual(f.read(), "")
+
+    def test_a_run_over_budget_is_killed_by_the_timeout_and_not_called_interrupted(self):
+        write_registry(self.root)
+        with mock.patch.object(cli, "KILL_GRACE", 1):
+            code, out, _ = self.run_each("--timeout", "1", cmd=self.SLEEPER)
+        self.assertEqual(code, 1)
+        self.assertIn("main: timed out", out)
+
+    def test_the_added_instances_take_turns_when_the_budget_reaches_only_a_few(self):
+        """Instance #1 always runs; with room for one more, the added instances are reached in rotation."""
+        with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:
+            json.dump({"version": 1, "instances": {
+                "main": {"name": "Demo", "dir": ".", "primary": True},
+                "a1": {"name": "A1", "dir": "instances/a1"}, "a2": {"name": "A2", "dir": "instances/a2"},
+                "a3": {"name": "A3", "dir": "instances/a3"}}}, f)
+        record = ("import os,sys,time\nh=os.environ['FACTORY_HOME']\nopen(sys.argv[1],'a').write(os.path.basename(h)+'\\n')\n"
+                  "time.sleep(0 if os.environ['FACTORY_HOME']==os.environ['FACTORY_MACHINE_HOME'] else 60)")
+        reached = []
+        for _ in range(4):
+            open(self.out, "w").close()
+            with mock.patch.object(cli, "KILL_GRACE", 1):
+                self.run_each("--timeout", "2", cmd=[sys.executable, "-c", record, self.out])
+            with open(self.out) as f:
+                reached.append(f.read().split())
+        names = os.path.basename(self.root)
+        self.assertEqual([r[0] for r in reached], [names] * 4)  # instance #1 every time, first
+        self.assertEqual([r[1] for r in reached], ["a1", "a2", "a3", "a1"])
+        self.assertTrue(all(len(r) == 2 for r in reached))
+
+    def test_the_turns_are_kept_per_command(self):
+        write_registry(self.root, {"a2": {"name": "A2", "dir": "instances/a2"}})
+        cli._each_remember(["x"], "acme-studio")
+        reg = store.instances()
+        self.assertEqual(cli._each_order(["x"], reg), ["main", "a2", "acme-studio"])
+        self.assertEqual(cli._each_order(["other"], reg), ["main", "acme-studio", "a2"])
 
     def test_a_group_of_someone_elses_is_not_alive_and_not_ours_to_kill(self):
         with mock.patch.object(os, "killpg", side_effect=PermissionError):
@@ -679,6 +742,38 @@ class AddedInstanceTest(Base):
             self.assertFalse(store.added_instance())  # it is the primary now: the file changed, the cache did not answer
             os.remove(os.path.join(self.root, "instances.json"))
             self.assertTrue(store.added_instance())  # an id with no registry: added
+
+    def test_the_cache_is_emptied_when_the_registry_changes_and_does_not_grow(self):
+        write_registry(self.root)
+        homes = [os.path.join(self.root, "instances", f"i{n}") for n in range(30)]
+        with mock.patch.dict(os.environ, {"FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: "main"}):
+            for h in homes:
+                with store.bind(h, "main"):
+                    store.added_instance()
+            self.assertEqual(len(store._ADDED), 30)
+            write_registry(self.root, {"third": {"name": "Third", "dir": "instances/third"}})
+            store.added_instance()
+            self.assertEqual(len(store._ADDED), 1)  # one answer, for the new version of the file
+
+    def test_an_edit_in_place_that_keeps_size_and_mtime_is_still_seen(self):
+        """ctime moves with every write, and a program cannot set it back: a registry edited and `touch -r`-ed is a new one."""
+        reg = os.path.join(self.root, "instances.json")
+        write_registry(self.root)
+        with open(reg, encoding="utf-8") as f:
+            text = f.read()
+        before = os.stat(reg)
+        other = text.replace('"main"', '"mxin"', 1)
+        self.assertEqual(len(other), len(text))
+        with mock.patch.dict(os.environ, {"FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: "main"}):
+            self.assertFalse(store.added_instance())
+            time.sleep(0.05)  # past the filesystem's timestamp step
+            with open(reg, "r+", encoding="utf-8") as f:  # in place: same inode, same size
+                f.write(other)
+            os.utime(reg, ns=(before.st_atime_ns, before.st_mtime_ns))  # and the mtime put back
+            after = os.stat(reg)
+            self.assertEqual((after.st_size, after.st_mtime_ns, after.st_ino), (before.st_size, before.st_mtime_ns, before.st_ino))
+            self.assertNotEqual(after.st_ctime_ns, before.st_ctime_ns)
+            self.assertTrue(store.added_instance())  # "main" is no longer in the registry
 
     def test_each_hands_the_child_its_id(self):
         write_registry(self.root)

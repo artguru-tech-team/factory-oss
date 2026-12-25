@@ -150,12 +150,14 @@ def instance_env(iid):
     return {"FACTORY_HOME": instance_dir(iid), "FACTORY_MACHINE_HOME": root(), INSTANCE_ENV: iid}
 
 
-_ADDED = {}  # (home, machine home, id, registry stamp) -> answer: called for every gh call and T3 row, so no file is read twice
+_ADDED = {}  # (home, machine home, id) -> answer: called for every gh call and T3 row, so no file is read twice
+_ADDED_FOR = [None]  # the (machine home, registry stamp) the answers above were made for
 
 
 def forget_instances():
     """Drop the cached answers of added_instance()."""
     _ADDED.clear()
+    _ADDED_FOR[0] = None
 
 
 def _registry_stamp(r):
@@ -164,7 +166,7 @@ def _registry_stamp(r):
         st = os.stat(os.path.join(r, REGISTRY))
     except OSError:
         return None
-    return (st.st_mtime_ns, st.st_size, st.st_ino)
+    return (st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino)  # ctime: an in-place edit that kept size and mtime still moves it
 
 
 def added_instance():
@@ -176,7 +178,11 @@ def added_instance():
     An answer is cached until instances.json changes; the failure to read it is answered but never cached."""
     iid = _BOUND_ID.get() if _BOUND.get() is not None else os.environ.get(INSTANCE_ENV) or None
     h, r = home(), root()
-    key = (h, r, iid, _registry_stamp(r))
+    stamp = (r, _registry_stamp(r))
+    if _ADDED_FOR[0] != stamp:  # the registry changed (or another machine home): every old answer goes, so the cache cannot grow
+        _ADDED.clear()
+        _ADDED_FOR[0] = stamp
+    key = (h, r, iid)
     if key not in _ADDED:
         try:
             _ADDED[key] = _added(h, r, iid)
