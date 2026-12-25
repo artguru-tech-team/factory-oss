@@ -63,22 +63,38 @@ INVITE_STATE = "invite-mail.json"  # {address: [iso time of each invite mail]}, 
 INVITE_MAILS_PER_DAY = 3
 
 
-def _recent_invites(st, to, now):
-    return [t for t in st.get(to, []) if datetime.fromisoformat(t.replace("Z", "+00:00")) > now - timedelta(days=1)]
+def _rate_key(to):
+    """The address with the +tag of its local part dropped, so sam+1@x and sam+2@x share one limit."""
+    local, _, domain = to.partition("@")
+    return f"{local.split('+')[0]}@{domain}"
 
 
-def _invite_budget(to):
-    """Refuse a fourth invite mail to one address within a day: remove and invite again must not mail without end."""
-    if len(_recent_invites(store.read(INVITE_STATE, {}), to, datetime.now(timezone.utc))) >= INVITE_MAILS_PER_DAY:
-        raise FactoryError(f"{INVITE_MAILS_PER_DAY} invite mails already went to this address in the last 24 hours: share the link instead, or try tomorrow")
+def _recent_invites(times, now):
+    """The times in the last 24 hours. An entry that is not a readable time counts as absent."""
+    out = []
+    for t in times if isinstance(times, list) else []:
+        try:
+            if datetime.fromisoformat(t.replace("Z", "+00:00")) > now - timedelta(days=1):
+                out.append(t)
+        except (ValueError, AttributeError):
+            pass
+    return out
 
 
-def _invite_sent(to):
-    now = datetime.now(timezone.utc)
-    with store.lock():
-        st = {a: r for a, t in store.read(INVITE_STATE, {}).items() if (r := _recent_invites({a: t}, a, now))}
-        st[to] = [*st.get(to, []), store.iso(now)]
-        store.write(INVITE_STATE, st)
+def _reserve_invite(to):
+    """Take one of the day's invite mails for this address, under the lock, before anything is sent: parallel invites
+    cannot send a fourth. A mail that then fails keeps its slot. Remove and invite again must not mail without end."""
+    key, now = _rate_key(to), datetime.now(timezone.utc)
+    try:
+        with store.lock():
+            st = store.read(INVITE_STATE, {})
+            st = {a: r for a, t in (st.items() if isinstance(st, dict) else []) if (r := _recent_invites(t, now))}
+            if len(st.get(key, [])) >= INVITE_MAILS_PER_DAY:
+                raise FactoryError(f"{INVITE_MAILS_PER_DAY} invite mails already went to this address in the last 24 hours: share the link instead, or try tomorrow")
+            st[key] = [*st.get(key, []), store.iso(now)]
+            store.write(INVITE_STATE, st)
+    except OSError as e:  # not recorded, so not sent: the limit must hold
+        raise FactoryError(f"could not record the invite mail ({type(e).__name__}): share the link instead")
 
 
 def invite(to, role, path):
@@ -92,10 +108,9 @@ def invite(to, role, path):
         provider, sender, key = _settings()
     except FactoryError:  # no key: not set up
         return False
-    _invite_budget(to)
+    _reserve_invite(to)
     text = f"You were invited to the factory dashboard as a {role}.\n\nOpen {base.rstrip('/')}{path} and sign in with this address."
     _post(PROVIDERS[provider], key, _payload(provider, sender, to, "You are invited to the factory", text))
-    _invite_sent(to)
     return True
 
 

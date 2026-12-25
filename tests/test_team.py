@@ -1171,6 +1171,59 @@ class PeopleTest(Base):
             self.assertEqual(out["invite"], {"mailed": True})
         self.assertEqual(len(store.read("invite-mail.json", {})["spam@example.com"]), 3)
 
+    def invite_mailed(self, email):
+        with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                mock.patch.object(notify, "_post") as post:
+            code, out = self.edit({"action": "invite", "email": email, "name": "Sp"})
+        self.assertEqual(code, 200, out)
+        return out["invite"], post
+
+    def configure_mail(self):
+        config.set_value("notify.url", "https://dash.example.com")
+        config.set_value("notify.from", "factory@example.com")
+
+    def test_plus_addressing_does_not_get_around_the_invite_limit(self):
+        self.configure_mail()
+        for n in range(3):
+            self.assertEqual(self.invite_mailed(f"sp+{n}@example.com")[0], {"mailed": True})
+        invite, post = self.invite_mailed("sp+9@example.com")
+        self.assertFalse(invite["mailed"])
+        post.assert_not_called()
+        self.assertEqual(config.get("team.people.sp-4.email"), "sp+9@example.com")  # the invite keeps the literal address
+
+    def test_parallel_invites_cannot_send_a_fourth_mail(self):
+        gate, results = threading.Barrier(8), []
+
+        def reserve():
+            gate.wait()
+            try:
+                notify._reserve_invite("sp@example.com")
+                results.append(True)
+            except store.FactoryError:
+                results.append(False)
+
+        threads = [threading.Thread(target=reserve) for _ in range(8)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(results.count(True), 3)
+
+    def test_a_bad_entry_in_the_invite_record_counts_as_absent(self):
+        self.configure_mail()
+        store.write("invite-mail.json", {"sp@example.com": ["not a time", 5, None], "x@example.com": "junk"})
+        self.assertEqual(self.invite_mailed("sp@example.com")[0], {"mailed": True})
+        store.write("invite-mail.json", ["not", "a", "dict"])
+        self.assertEqual(self.invite_mailed("sp2@example.com")[0], {"mailed": True})
+
+    def test_a_record_that_cannot_be_written_sends_nothing_and_keeps_the_invite(self):
+        self.configure_mail()
+        real = store.write
+        with mock.patch.object(store, "write", side_effect=lambda rel, *a, **k: (_ for _ in ()).throw(OSError("disk full")) if rel == "invite-mail.json" else real(rel, *a, **k)):
+            invite, post = self.invite_mailed("sp@example.com")
+        self.assertFalse(invite["mailed"])
+        self.assertIn("could not record the invite mail", invite["error"])
+        post.assert_not_called()
+        self.assertEqual(config.get("team.people.sp.status"), "invited")
+
     def test_a_failed_take_back_does_not_turn_a_saved_removal_into_an_error(self):
         from factory import delegate
         with mock.patch.object(delegate, "take_back_all", side_effect=store.FactoryError("inbox.json is corrupt")):

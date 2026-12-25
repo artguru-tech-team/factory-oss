@@ -8,6 +8,7 @@ import inspect
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -1658,26 +1659,67 @@ class MultiInstance(unittest.TestCase):
         self.assert_refused(self.req("/i/main/api/inbox/send", {"item": "d1", "to": {"type": "person", "id": "dan"}}, email="pat@example.com"),
                             self.marks["main"], "send on Demo")
 
-    def test_the_sweep_returns_an_expired_send_on_an_added_instance_and_leaves_instance_1_alone(self):
-        sent = {"to": {"type": "person", "id": "pat"}, "by": "ann", "note": "", "sentAt": "2026-01-01T08:00:00Z",
-                "timeoutH": 24, "status": "waiting"}
-        with store.bind(self.homes["acme-studio"]):
+    SENT = {"to": {"type": "person", "id": "pat"}, "by": "ann", "note": "", "sentAt": "2026-01-01T08:00:00Z",
+            "timeoutH": 24, "status": "waiting"}
+
+    def expire(self, home):
+        with store.bind(home):
             box = store.inbox()
-            box["items"][0].update(kind="action", delegation=sent)
+            box["items"][0].update(kind="action", delegation=dict(self.SENT))
             store.write("inbox.json", box)
-        before = tree(self.homes["main"])
-        before_main = {k: v for k, v in before.items() if not k.startswith("instances")}
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"FACTORY_HOME": self.homes["main"]}):
-            self.assertEqual(cli.main(["--json", "inbox", "sweep"]), 0)
-        self.assertEqual(json.loads(out.getvalue())["returned"], ["acme-studio/d1"])
-        with store.bind(self.homes["acme-studio"]):
-            it = store.inbox()["items"][0]
-        self.assertNotIn("delegation", it)
-        self.assertEqual((it["returned"]["why"], it["returned"]["who"]), ("noanswer", {"type": "person", "id": "pat"}))
+
+    def sweep(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"FACTORY_HOME": self.homes["main"]}):
+            code = cli.main(["--json", "inbox", "sweep"])
+        return code, (json.loads(out.getvalue())["returned"] if out.getvalue().strip() else None), err.getvalue()
+
+    def test_the_sweep_returns_an_expired_send_on_every_instance_and_only_its_own_inbox(self):
+        self.expire(self.homes["main"])
+        self.expire(self.homes["acme-studio"])
+        code, returned, _ = self.sweep()
+        self.assertEqual((code, sorted(returned)), (0, ["acme-studio/d1", "d1"]))
+        for home in self.homes.values():
+            with store.bind(home):
+                it = store.inbox()["items"][0]
+            self.assertNotIn("delegation", it)
+            self.assertEqual((it["returned"]["why"], it["returned"]["who"]), ("noanswer", {"type": "person", "id": "pat"}))
+
+    def test_the_sweep_leaves_instance_1_alone_when_only_an_added_instance_has_an_expired_send(self):
+        self.expire(self.homes["acme-studio"])
+        before = {k: v for k, v in tree(self.homes["main"]).items() if not k.startswith("instances")}
+        code, returned, _ = self.sweep()
+        self.assertEqual((code, returned), (0, ["acme-studio/d1"]))
         after = {k: v for k, v in tree(self.homes["main"]).items() if not k.startswith("instances")}
-        self.assertEqual(after.keys(), before_main.keys())
-        self.assertEqual([k for k in after if after[k] != before_main[k]], ["events.jsonl"])  # only the CLI's own log line
+        self.assertEqual(after.keys(), before.keys())
+        self.assertEqual([k for k in after if after[k] != before[k]], ["events.jsonl"])  # only the CLI's own log line
+
+    def test_one_broken_instance_does_not_stop_the_sweep_of_the_others(self):
+        root = self.tmp.name
+        for iid in ("a-bad", "b-good"):
+            home = os.path.join(root, "instances", iid)
+            with store.bind(home):
+                store.mkdir(home)
+                store.write("config.json", {"team": {"people": {"ann": {"name": "Ann", "email": "ann@example.com", "role": "owner"}}}})
+                store.write("inbox.json", {"seq": 1, "resolved": [], "items": [{"id": "d1", "project": "ds", "kind": "action", "title": "t", "options": [["a", "A"]]}]})
+        reg = {"version": 1, "instances": {  # the broken one is listed before main
+            "a-bad": {"name": "A", "dir": "instances/a-bad"}, "main": {"name": "Demo", "dir": ".", "primary": True},
+            "b-good": {"name": "B", "dir": "instances/b-good"}}}
+        with open(os.path.join(root, "instances.json"), "w") as f:
+            json.dump(reg, f)
+        with open(os.path.join(root, "instances", "a-bad", "inbox.json"), "w") as f:
+            f.write("{not json")
+        self.expire(self.homes["main"])
+        self.expire(os.path.join(root, "instances", "b-good"))
+        code, returned, err = self.sweep()
+        self.assertEqual((code, sorted(returned)), (1, ["b-good/d1", "d1"]))
+        self.assertTrue(err.startswith("a-bad: "), err)
+
+    def test_the_sweep_does_not_recreate_the_folder_of_a_deleted_instance(self):
+        shutil.rmtree(self.homes["acme-studio"])
+        code, returned, err = self.sweep()
+        self.assertEqual((code, returned, err), (0, [], ""))
+        self.assertFalse(os.path.exists(self.homes["acme-studio"]))
 
     def test_an_invite_mail_links_to_the_instances_own_page(self):
         for iid, who, link in (("main", "olive@example.com", "https://dash.example.com/ "), ("acme-studio", "ann@example.com", "https://dash.example.com/i/acme-studio/ ")):
@@ -1690,6 +1732,9 @@ class MultiInstance(unittest.TestCase):
                 code, body = self.req(f"/i/{iid}/api/team", {"action": "invite", "email": f"new-{iid}@example.com", "name": "New"}, email=who)
             self.assertEqual((code, json.loads(body)["invite"]), (200, {"mailed": True}), iid)
             self.assertIn(link, post.call_args.args[2]["content"][0]["value"] + " ", iid)
+        for iid in self.homes:  # each instance keeps its own record, and only of its own invites
+            with store.bind(self.homes[iid]):
+                self.assertEqual(list(store.read("invite-mail.json", {})), [f"new-{iid}@example.com"])
 
     def test_c6_a_removed_person_loses_the_instance_and_what_was_sent_to_them(self):
         """ann removes pat from Acme Studio: pat is refused there, the instance leaves pat's list, the item that was with

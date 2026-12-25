@@ -2487,7 +2487,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
     "/api/inbox/nudge",  # none; a person's nudge is a history line, and a worker's is refused. Never relayed to a thread
-    "/api/inbox/send",  # none; a send to a worker queues it in the instance's own autopilot file and is never relayed
+    "/api/inbox/send",  # none; a send to a person only: a worker send is refused here, and nothing is relayed to a thread
     "/api/inbox/snooze",  # none
     "/api/inbox/takeback",  # none
     "/api/inbox/timeout",  # none
@@ -2528,7 +2528,7 @@ def save_team(h, patch):
     elif patch["action"] == "invite":
         try:
             mailed, error = notify.invite(team._email(patch["email"]), patch.get("role", "member"), h.prefix), ""
-        except store.FactoryError as e:  # the invite is saved: a failed mail only means the owner shares the link
+        except (store.FactoryError, OSError) as e:  # the invite is saved: a failed mail only means the owner shares the link
             mailed, error = False, str(e)
         body = {**body, "invite": {"mailed": mailed, **({"error": error} if error else {})}}
     return status, body
