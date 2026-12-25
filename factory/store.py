@@ -29,7 +29,13 @@ def _is_live_checkout():
 
 
 def root():
-    """The machine's factory home: instance #1, and where instances.json lives."""
+    """The machine's factory home: instance #1, and where instances.json lives. A command run with --instance
+    has FACTORY_HOME on that instance's home and FACTORY_MACHINE_HOME on this one, children included."""
+    m = os.environ.get("FACTORY_MACHINE_HOME")
+    return os.path.expanduser(m) if m else _env_home()
+
+
+def _env_home():
     h = os.environ.get("FACTORY_HOME")
     if h:
         return os.path.expanduser(h)
@@ -54,7 +60,7 @@ def home():
         return bound
     if REQUIRE_BOUND:
         raise FactoryError("no instance is bound to this request (a helper thread lost it): refusing to guess one")
-    return root()
+    return _env_home()
 
 
 @contextmanager

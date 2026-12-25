@@ -1349,6 +1349,14 @@ class MultiInstance(unittest.TestCase):
         self.assertFalse(serve.instance_allowed("GET", "/api/threads/t1/messages"))
         self.assertTrue(serve.instance_allowed("GET", "/protos/feat-x/v1.html"))
 
+    def test_the_routes_a_service_token_may_post_to_are_named(self):
+        """A service token skips the membership and the instance-local checks and is limited by team.refusal only,
+        so the routes team.RULES opens to it must be named here and be machine routes, closed to people on a
+        secondary instance."""
+        may = {r for r in serve.POST_ROUTES if team.refusal(team.SERVICE, r) is None}
+        self.assertEqual(may, {"/api/alerts", team.MACHINE_ROUTE})
+        self.assertEqual(may - serve.INSTANCE_LOCAL_POST, may)  # none of them is open to a person on a secondary instance
+
     def test_a_route_nobody_decided_on_is_closed_to_a_secondary_instance(self):
         for method, route in (("GET", "/api/brand-new"), ("POST", "/api/brand-new")):
             self.assertFalse(serve.instance_allowed(method, route))

@@ -1,10 +1,13 @@
 """The instance registry and the per-request binding of store.home()."""
+import ast
 import concurrent.futures
 import contextlib
 import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -181,6 +184,31 @@ class InitTest(Base):
         self.assertEqual(code, 0)
         self.assertEqual(self.run_cli("--instance", "acme-studio", "config", "get", "owner.name")[1].strip(), "Acme owner")
 
+    def test_a_secondary_instance_with_no_team_grants_nothing_under_the_flag(self):
+        """--instance moves FACTORY_HOME to the instance, so the registry must stay readable from the machine home
+        in the command and in its children; otherwise a home with no team would look like a single-owner install."""
+        write_registry(self.root)
+        acme = store.instance_dir("acme-studio")
+        store.mkdir(acme)  # no team in it
+        seen = {}
+        probe = ("from factory import store, team; "
+                 "print(store.instances() is not None, team.person('x@example.com').owner, store.root())")
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(cli.__file__)))
+
+        def whoami_probe(a):
+            seen["parent"] = (store.instances() is not None, team.person("x@example.com").owner, store.root(), store.home())
+            seen["child"] = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                                           env={**os.environ, "PYTHONPATH": repo}, cwd=repo).stdout.split()
+            return {}, "ok"
+        with mock.patch.object(cli, "config_get", whoami_probe):
+            code, _, err = self.run_cli("--instance", "acme-studio", "config", "get", "x")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(seen["parent"], (True, False, self.root, acme))  # registry seen, nobody is owner
+        self.assertEqual(seen["child"], ["True", "False", self.root])
+        self.assertNotIn("FACTORY_MACHINE_HOME", os.environ)  # restored afterwards
+        self.assertEqual(os.environ["FACTORY_HOME"], self.root)
+        self.assertTrue(team.person("x@example.com").owner is False)  # still multi-instance from instance #1's home
+
     def test_list_and_show(self):
         code, out, _ = self.run_cli("--json", "instances", "list")
         self.assertEqual((code, json.loads(out)), (0, {"instances": []}))
@@ -246,3 +274,36 @@ class RelayLockTest(Base):
                 self.assertTrue(send.called)
             finally:
                 lock_a.release()
+
+
+class CarryRuleTest(unittest.TestCase):
+    """A helper thread starts with no instance bound, so every thread or pool in factory/ must carry the caller's
+    context (store.carry, store.pmap), or be named here with the reason it never runs inside a request."""
+    ALLOWED = {
+        ("suggest_look.py", "_post"): "the separate public suggestions server: machine-level, no instance bound or needed",
+        ("serve.py", "run"): "starts warm_pm at process start, which binds the machine home itself",
+    }
+
+    def sites(self):
+        root = os.path.dirname(os.path.abspath(cli.__file__))
+        for name in sorted(os.listdir(root)):
+            if not name.endswith(".py"):
+                continue
+            src = open(os.path.join(root, name), encoding="utf-8").read()
+            tree = ast.parse(src)
+            for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+                body = ast.get_source_segment(src, fn)
+                for call in (c for c in ast.walk(fn) if isinstance(c, ast.Call)):
+                    f = call.func
+                    called = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+                    if called in ("Thread", "ThreadPoolExecutor", "submit"):
+                        yield name, fn.name, call.lineno, body
+
+    def test_every_thread_or_pool_carries_the_context(self):
+        found = list(self.sites())
+        self.assertGreaterEqual(len(found), 6)
+        bad = [f"{n}:{line} in {fn}()" for n, fn, line, body in found
+               if (n, fn) not in self.ALLOWED and "store.carry(" not in body and "store.pmap(" not in body]
+        self.assertEqual(bad, [], "start the thread through store.carry / store.pmap, or name it in ALLOWED with the reason")
+        used = {(n, fn) for n, fn, _, _ in found}
+        self.assertEqual({k for k in self.ALLOWED if k not in used}, set(), "an ALLOWED site no longer exists: remove it")
