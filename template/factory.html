@@ -11595,6 +11595,11 @@ function grStartBtn(i,d){
   if(i.money&&i.ask==="no")return `<span class="gr-chip r">The owner said no: edit it or reject it</span>`;
   return `<button class="btn primary" type="button" data-gr="start" data-id="${esc(i.id)}" ${busy||run?"disabled":""} ${run?T(`${run.id} is already running`):T("Start this growth test.")}>${i.status==="iterating"?"Run again":"Start"}</button>`;
 }
+// only the owner, here, lets the agent start an idea by itself: its own flags are the proposing agent's word
+function grAllowBtn(i,d){
+  if(i.status!=="proposed"||i.money||!i.reversible||d.products[i.product].autonomy!=="act")return "";
+  return `<button class="btn" type="button" data-gr="allow" data-id="${esc(i.id)}" data-u="${i.allowed?1:""}" ${grBusy.has(i.id)?"disabled":""} ${T(i.allowed?"The agent starts it by itself when it ranks first and no test is running. Click to take that back.":"Let the agent start it by itself when it ranks first and no test is running. An edit takes that back.")}>${i.allowed?"Agent may start it (undo)":"Let the agent start it"}</button>`;
+}
 function grEditPanel(i){
   if(!grEdit[i.id])return "";
   const f=(k,l,max)=>`${l} <input class="gr-in" type="number" min="${k==="effort"?0.5:1}" ${max?`max="${max}"`:""} step="${k==="effort"?0.5:1}" value="${esc(i[k])}" data-gr-f="${k}" data-id="${esc(i.id)}">`;
@@ -11605,7 +11610,7 @@ function grIdeaCard(i,rank,d,kind){
   const hold=i.heldBy;let acts="";
   if(i.status==="proposed"||i.status==="iterating"){
     acts=hold?`<span class="gr-chip r">held back by: ${esc(hold.label)}</span>`
-      :`${grStartBtn(i,d)}<button class="btn" type="button" data-gr="pin" data-id="${id}" data-u="${i.pin?1:""}" ${busy?"disabled":""} ${T(i.pin?"Remove manual #1 pin so formula ranking applies.":"Pin this idea at rank #1 ahead of computed score.")}>${i.pin?"Pinned #1 (unpin)":"Make #1"}</button><button class="btn" type="button" data-gr="edit" data-id="${id}">Edit</button><button class="btn" type="button" data-gr="snooze" data-id="${id}" ${busy?"disabled":""} ${T("Hide this idea from recommendations for 7 days.")}>Snooze 7 d</button><button class="btn" type="button" data-gr="reject" data-id="${id}" ${busy?"disabled":""}>Reject</button>${i.tags&&i.tags.length?`<button class="btn" type="button" data-gr="reject" data-id="${id}" data-rule="1" ${busy?"disabled":""} ${T("Adds a standing rule you can turn off")}>Reject and hold back ${esc(i.tags[0])}</button>`:""}`;
+      :`${grStartBtn(i,d)}${grAllowBtn(i,d)}<button class="btn" type="button" data-gr="pin" data-id="${id}" data-u="${i.pin?1:""}" ${busy?"disabled":""} ${T(i.pin?"Remove manual #1 pin so formula ranking applies.":"Pin this idea at rank #1 ahead of computed score.")}>${i.pin?"Pinned #1 (unpin)":"Make #1"}</button><button class="btn" type="button" data-gr="edit" data-id="${id}">Edit</button><button class="btn" type="button" data-gr="snooze" data-id="${id}" ${busy?"disabled":""} ${T("Hide this idea from recommendations for 7 days.")}>Snooze 7 d</button><button class="btn" type="button" data-gr="reject" data-id="${id}" ${busy?"disabled":""}>Reject</button>${i.tags&&i.tags.length?`<button class="btn" type="button" data-gr="reject" data-id="${id}" data-rule="1" ${busy?"disabled":""} ${T("Adds a standing rule you can turn off")}>Reject and hold back ${esc(i.tags[0])}</button>`:""}`;
   }
   if(i.status==="running")acts=`<span class="gr-chip g" ${Tf("Started on "+(i.startedAt||"").slice(0,10)+".")}>running since ${esc((i.startedAt||"").slice(0,10))}${i.auto?", started by the agent":""}</span><button class="btn" type="button" data-gr="stop" data-id="${id}" ${busy?"disabled":""} ${T("Stops the test and rejects the idea")}>Stop test</button>`;
   if(i.status==="verdict"||i.status==="paused")acts=["keep","iterate","rollback"].map(v=>`<button class="btn" type="button" data-gr="verdict" data-id="${id}" data-by="${v}" ${busy?"disabled":""}>${v[0].toUpperCase()+v.slice(1)}</button>`).join("");
@@ -11712,6 +11717,7 @@ document.addEventListener("click",e=>{
   else if(a==="save"){const f={};document.querySelectorAll(`[data-gr-f][data-id="${CSS.escape(id)}"]`).forEach(i=>{f[i.dataset.grF]=i.dataset.grF==="effort"?+i.value:Math.trunc(+i.value)});
     grDo(id,{action:"edit",id,fields:f},"Saved").then(ok=>{if(ok){delete grEdit[id];render()}})}
   else if(a==="pin")grDo(id,{action:"pin",id,undo:!!x.dataset.u},x.dataset.u?"Unpinned":"Pinned");
+  else if(a==="allow")grDo(id,{action:"allow",id,undo:!!x.dataset.u},x.dataset.u?"The agent waits for you":"The agent may start it");
   else if(a==="snooze")grDo(id,{action:"snooze",id,days:7},"Snoozed 7 days");
   else if(a==="reject"){const idea=grAll(id);grDo(id,{action:"reject",id,...(x.dataset.rule&&idea?{rule:`Not again: ${idea.tags[0]} ideas`}:{})},"Rejected")}
   else if(a==="stop"){if(confirm(`Stop ${id}? It is rejected and cannot be restarted.`))grDo(id,{action:"stop",id},"Test stopped")}
