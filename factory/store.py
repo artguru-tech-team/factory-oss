@@ -151,9 +151,13 @@ def added_instance():
     """True for work on an instance other than #1: a request bound to its home, or a process started with instance_env.
     Compares real paths, so a trailing slash or ".." changes nothing. A home that is <x>/instances/<id> with
     instances.json in <x> is an added instance even when FACTORY_MACHINE_HOME is missing (a hand-set FACTORY_HOME)."""
-    h = os.path.realpath(home())
-    if h != os.path.realpath(root()):
+    if os.path.realpath(home()) != os.path.realpath(root()):
         return True
+    # the path as spelled too: a symlinked <x>/instances/<id> resolves to somewhere else, and is still that instance
+    return any(_is_instance_path(h) for h in (os.path.realpath(home()), os.path.abspath(home())))
+
+
+def _is_instance_path(h):
     instances_dir = os.path.dirname(h)
     return os.path.basename(instances_dir) == "instances" and os.path.exists(os.path.join(os.path.dirname(instances_dir), REGISTRY))
 

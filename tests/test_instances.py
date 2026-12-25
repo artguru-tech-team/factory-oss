@@ -413,6 +413,18 @@ class AddedInstanceTest(Base):
             self.check(home, None, True)  # a hand-set FACTORY_HOME, no FACTORY_MACHINE_HOME: instances.json is two levels up
             self.check(home, home, True)  # the home named as its own machine home
 
+    def test_a_symlinked_instance_dir_is_still_that_instance(self):
+        """FACTORY_HOME=<root>/instances/acme-studio, a link to a folder elsewhere: its real path says nothing, its spelling does."""
+        write_registry(self.root)
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(elsewhere, ignore_errors=True))
+        os.makedirs(os.path.join(self.root, "instances"))
+        link = os.path.join(self.root, "instances", "acme-studio")
+        os.symlink(elsewhere, link)
+        for home in (link, link + "/"):
+            self.check(home, None, True)
+            self.check(home, self.root, True)
+
     def test_an_instances_folder_without_a_registry_is_not_an_added_instance(self):
         stray = os.path.join(self.root, "x", "instances", "y")
         os.makedirs(stray)

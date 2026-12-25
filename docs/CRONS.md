@@ -75,6 +75,7 @@ An added instance uses no machine credential, so these jobs do less there than o
 (`sources.run` refuses it, and the build skips its GitHub reads and shows no data, not an error: PR rows, the board,
 PR and issue cost history, review routing), no relay, no `claude` run, and autopilot does nothing. Which GitHub access
 a second instance gets is not decided.
+An added instance reads T3 and the usage caches only to show the threads the operator linked to its projects, and never acts on T3.
 
 ## The factory's own jobs
 

@@ -5,12 +5,14 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
 
-from factory import autopilot, build, cli, config, feature, levels, questions, runner, sources, store, tokens
+from factory import autopilot, build, cli, config, ds_kit, feature, levels, questions, runner, sources, store, tokens
 from tests import datasource_env
 from tests.test_instances import TEAM, write_registry
 
@@ -148,6 +150,57 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
             tokens.token_history_and_agents([], {}, now=None)  # instance #1
         with open(os.path.join(self.root, "tokens-cache.json")) as f:
             self.assertIn("MARK-machine-session", f.read())
+
+    def test_the_design_kit_checkout_is_the_machines_and_never_read_there(self):
+        """kit.repo and kit.notes name paths on the machine: an added instance that sets them reads nothing from them."""
+        kit = os.path.join(self.root, "machine-kit")
+        os.makedirs(os.path.join(kit, "docs", "ds-migration"))
+        with open(os.path.join(kit, "docs", "ds-migration", "UNITS.md"), "w") as f:
+            f.write("| ID | Phase | Week | Status |\n|---|---|---|---|\n| MARK-kit-unit | 1 | 2026-W44 | planned |\n")
+        notes = os.path.join(self.root, "machine-notes.json")
+        with open(notes, "w") as f:
+            json.dump({"status": {"MARK-kit-unit": "merged"}, "MARK": "MARK-kit-notes"}, f)
+        for args in (["init", "-q", "-b", "main"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "MARK-kit-commit"]):
+            subprocess.run(["git", "-C", kit, *args], check=True)
+        git_calls = []
+        real_run = sources.run
+        spy = lambda *cmd: (git_calls.append(cmd), real_run(*cmd))[1] if cmd[0] == "git" else real_run(*cmd)
+        with store.bind(self.acme):
+            config.set_value("kit.repo", kit)
+            config.set_value("kit.notes", notes)
+            config.set_value("kit.gh", REPO)
+            self.run_cli("project", "add", "acme-ds", "--product", "acme-prod", "--kind", "build", "--name", "Acme kit", "--source", "ds-kit")
+        with self.on_acme(), mock.patch.object(sources, "run", side_effect=spy):
+            self.assertEqual((ds_kit.kit_repo(), ds_kit.kit_notes(), ds_kit.kit_gh()), (None, None, None))
+            self.assertEqual(ds_kit.ds_kit(), {})
+            data = build.collect()
+            self.run_cli("build")
+        self.assertEqual(git_calls, [])
+        with open(os.path.join(self.acme, "site", "factory.html")) as f:
+            page = f.read()
+        for needle in ("MARK-kit", "machine-kit", "machine-notes"):
+            self.assertNotIn(needle, page + json.dumps(data), needle)
+        with mock.patch.object(sources, "run", side_effect=spy):  # the control: instance #1 with the same settings reads the repo
+            with store.bind(self.root):
+                config.set_value("kit.repo", kit)
+                self.assertEqual(ds_kit.kit_repo(), kit)
+                self.assertIn("MARK-kit-unit", sources.run("git", "-C", kit, "show", "main:docs/ds-migration/UNITS.md"))
+
+    def test_usage_cache_warnings_name_no_machine_path_there(self):
+        cache = os.environ["FACTORY_USAGE_CACHE"]
+        os.makedirs(os.path.dirname(cache), exist_ok=True)
+        for body in ({"sessions": 1}, {"sessions": [], "models": [], "files": {"a": 1}}, {"sessions": [], "models": [], "files": {}, "version": 999}):
+            with open(cache, "w") as f:
+                json.dump(body, f)
+            for iid, hidden in (("acme-studio", True), ("main", False)):
+                warnings = []
+                with mock.patch.dict(os.environ, store.instance_env(iid)):
+                    try:
+                        tokens.load(cache, warnings)
+                    except store.FactoryError as e:
+                        warnings.append(str(e))
+                self.assertTrue(warnings, body)
+                self.assertEqual(any(self.root in w for w in warnings), not hidden, (iid, warnings))
 
 
 if __name__ == "__main__":

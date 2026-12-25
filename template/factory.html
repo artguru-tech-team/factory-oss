@@ -60,7 +60,8 @@ button[data-tip],a[data-tip],label[data-tip],input[data-tip],select[data-tip],su
 .topbar h1{font-size:14px;white-space:nowrap;flex:none}
 .topbar .sub{font-size:12px;color:var(--fog);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #instTop{flex:none}
-.topbar-in:has(#instTop .inst-pick) .brand-m,.topbar-in:has(#instTop .inst-pick) #officeBtn{display:none}  /* on a phone the picker takes the logo's and the Office button's room, so the whole name shows */
+.topbar-in:has(#instTop .inst-pick) .brand-m{display:none}  /* the picker takes the logo's place */
+.topbar-in:has(#instTop .inst-pick) #officeBtn{padding:0 8px}  /* and the Office button steps aside: tighter, still there */
 #instTop .select{height:28px;width:auto;max-width:160px;min-width:0;padding:0 24px 0 8px;font-size:12px;background-position:calc(100% - 12px) 12px,calc(100% - 8px) 12px}
 .side .inst-wrap{padding:0 8px 10px}
 .topbar .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
@@ -112,7 +113,7 @@ main{padding:0 16px 96px;min-width:0}
   .side .sp{flex:1}
   .side .foot{font-size:11px;color:var(--ash);padding:8px}
   .bottombar,.topbar .brand-m,#instTop{display:none}
-  .topbar-in:has(#instTop .inst-pick) #officeBtn{display:inline-flex}
+  .topbar-in:has(#instTop .inst-pick) #officeBtn{padding:0 12px}
   main{padding:0 32px 48px}
   .topbar-in{padding:0 32px}
   .tabs-wrap{margin:0 -32px;padding:0 32px}
@@ -12752,7 +12753,7 @@ function viewCoverage(){
       for(const [s,label,view,mark] of pillsOf(t))rows+=`<tr><td class="mono fog"${s?' style="padding-left:24px"':""}>${path(view,g,t[0],s)}</td><td class="cov-page"${s?' style="padding-left:24px"':""}>${esc(label)}</td><td>${mkBadge(mark||"")||"built"}</td></tr>`;
     }
   }
-  const old=OLD_WAY.map(([n,w,view,gone])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view&&!gone?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">${esc(gone)}</span>`}</td></tr>`).join("");
+  const old=OLD_WAY.filter(r=>!r[2]||r[3]||ROUTES[viewOf(r[2])])  /* a screen the menu does not offer (an added instance) has no row */.map(([n,w,view,gone])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view&&!gone?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">${esc(gone)}</span>`}</td></tr>`).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
    <div style="padding:0 14px 10px;overflow:auto"><table class="tbl"><thead><tr><th>Route</th><th>Page</th><th>Mark</th></tr></thead><tbody>${rows}</tbody></table></div></div>
@@ -13025,7 +13026,9 @@ const HOW_TO_READ={
  "agents/team":"Open on Supervisor, Product manager, Growth or Support sweep shows what that role produced, and what it does. Below, every role and who it reports to, then the last 24 hours of actions in UTC. Green is working, amber late, red failing. Click any other role for its jobs, skills and failure rate.",
  "factory/spend":"Estimated spend and monthly budgets (orange at 80%, red at 100%, where dispatch stops), the quota left per account and the route the dispatcher would pick, then recorded tokens by day, by agent, by PR and by source. One time window applies to the token sections. A PR without a linked session shows cost unknown.",
  "factory/health":"Scheduled jobs and their last run (amber late, red failing), then uptime monitors per product and the alerts they filed. Infra and Incidents are marked: they show no number until it is real.",
- "settings/policies":"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
+ "settings/policies":DATA.machineRoutes===false
+  ?"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Then the intake rules and how the growth agent scores ideas. Each change saves at once."
+  :"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",

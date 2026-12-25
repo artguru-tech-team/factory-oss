@@ -128,11 +128,11 @@ def load(path=None, warnings=None):
         raise FactoryError(f"T3 usage cache not found: {store.machine_path(path)}")
     if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
             and isinstance(d.get("files"), dict)):
-        raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {path}")
+        raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {store.machine_path(path)}")
     bad = [k for k, f in d["files"].items() if not _entry_ok(f)]
     if bad:
         msg = (f"T3 usage cache format changed ({len(bad)} of {len(d['files'])} file entries skipped, "
-               f"unexpected shape): {path}")
+               f"unexpected shape): {store.machine_path(path)}")
         if len(bad) == len(d["files"]):
             raise FactoryError(msg)
         warnings.append(msg)
@@ -141,7 +141,7 @@ def load(path=None, warnings=None):
     version = d.get("version")
     if isinstance(version, int) and version > CLAUDE_LAYOUT_CHECKED:
         warnings.append(f"T3 usage cache v{version} is newer than v{CLAUDE_LAYOUT_CHECKED}, the last layout "
-                        f"checked by hand: check the Claude token numbers: {path}")
+                        f"checked by hand: check the Claude token numbers: {store.machine_path(path)}")
     return d, datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
 
 
@@ -473,7 +473,7 @@ def load_opencode_events(since_sec, warnings=None):
         con.close()
     except Exception as e:
         if warnings is not None:
-            warnings.append(f"OpenCode database read error ({path}): {e}")
+            warnings.append(f"OpenCode database read error ({store.machine_path(path)}): {e}")
     return events
 
 

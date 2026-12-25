@@ -62,7 +62,7 @@ const login = async (who, width = 1280, height = 900) => {
   const page = await ctx.newPage();
   const errors = [], calls = [];
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
-  page.on("pageerror", e => errors.push(e.message));
+  page.on("pageerror", e => errors.push(e.message + " " + String(e.stack).split("\n").slice(1, 4).join(" ")));
   page.on("request", r => { const p = new URL(r.url()).pathname; if (p.includes("/api/")) calls.push(p); });
   page.on("response", r => {
     const p = new URL(r.url()).pathname;
@@ -116,6 +116,15 @@ async function checkInstance(page, mine, other, label) {
   const secs = await page.$$eval("[id^='sec-']", els => els.map(e => e.id));
   check(`${label}: Policies ${mine.machine ? "has" : "has no"} Review routing and Comms rules sections`,
     mine.machine ? secs.includes("sec-review") && secs.includes("sec-comms") : !secs.includes("sec-review") && !secs.includes("sec-comms"), secs.join());
+  await go(page, "#/all/settings/policies/levels");
+  const how = await page.evaluate(() => (document.querySelector(".how-banner")?.innerText || "") + " " + (HOW_TO_READ["settings/policies"] || ""));
+  check(`${label}: the Policies how-to-read ${mine.machine ? "names" : "does not name"} review routing and comms rules`,
+    mine.machine ? /Review routing/.test(how) && /comms rules/.test(how) : !/review routing|comms rules/i.test(how), how.slice(0, 160));
+  await go(page, "#/all/settings/coverage");  // Where did it go? links to the screens the menu offers
+  const gone = await page.$$eval("a.cov-page", els => els.map(e => e.getAttribute("href")));
+  const goneMachine = gone.filter(h => /\/(pipeline\/launch\/(releases|comms|notes|email|video|approval)|pipeline\/flow\/unreleased|settings\/policies\/(review|comms))(\/|$)/.test(h));
+  check(`${label}: Where did it go? ${mine.machine ? "lists the release and comms screens" : "lists none of them"}`,
+    mine.machine ? goneMachine.length >= 5 : goneMachine.length === 0, goneMachine.join());
   await go(page, "#/all/ship/release/products");  // a typed address of a hidden screen opens nothing of it
   const rel = await text(page);
   check(`${label}: the Release plans address ${mine.machine ? "opens the plans" : "shows no plans and calls no route"}`,
@@ -136,6 +145,11 @@ try {
   await olive.page.screenshot({ path: path.join(outDir, "01-main-today.png") });
   await checkInstance(olive.page, main, acme, "Bakery HQ");
 
+  // the fetch guards: instance #1 reads the machine's routes for those screens (the control), an added one never does
+  const MACHINE_CALL = /\/api\/(comms|release|review-routing)\b/;
+  for (const name of ["comms", "release", "review-routing"])
+    check(`Bakery HQ calls api/${name} (the control for the guard below)`, olive.calls.some(p => p.endsWith(`/api/${name}`)), olive.calls.join());
+
   // switch: the same login, the other instance
   olive.calls.length = 0;
   await olive.page.selectOption(".side .inst-pick", "acme-studio");
@@ -144,12 +158,17 @@ try {
   check("the switch keeps the screen (the hash)", olive.page.url().endsWith("#/all/settings/policies/levels"), olive.page.url());
   pk = await picker(olive.page);
   check("after the switch the picker shows the new instance", pk[0]?.value === "acme-studio", pk[0]?.value);
-  await olive.page.waitForTimeout(400);
-  check("every API call after the switch stays on /i/acme-studio/", olive.calls.length > 0 && olive.calls.every(p => p.startsWith("/i/acme-studio/api/")), olive.calls.join());
+  // the new document's own fetches, from the browser's resource timing (the old page's in-flight calls are not in it);
+  // wait for the first one rather than a timer
+  await olive.page.waitForFunction(() => performance.getEntriesByType("resource").some(e => e.name.includes("/api/")));
+  const fresh = await olive.page.evaluate(() => performance.getEntriesByType("resource").filter(e => e.name.includes("/api/")).map(e => new URL(e.name).pathname));
+  check("every API call after the switch stays on /i/acme-studio/", fresh.length > 0 && fresh.every(p => p.startsWith("/i/acme-studio/api/")), fresh.join());
   await go(olive.page, "#/all/inbox/waiting");
   await olive.page.screenshot({ path: path.join(outDir, "02-acme-today.png") });
   await checkInstance(olive.page, acme, main, "Gallery Studio");
   await olive.page.screenshot({ path: path.join(outDir, "03-acme-policies.png") });
+  const acmeMachine = olive.calls.filter(p => p.startsWith("/i/acme-studio/") && MACHINE_CALL.test(p));
+  check("the added instance's page made no request to api/comms, api/release or api/review-routing", acmeMachine.length === 0, acmeMachine.join());
 
   await olive.page.selectOption(".side .inst-pick", "main");  // and back
   await olive.page.waitForURL(/\/i\/main\/(#.*)?$/);
