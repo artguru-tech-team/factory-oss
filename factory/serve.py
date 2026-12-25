@@ -2457,17 +2457,49 @@ def events_data(q):
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
 # What a person on an instance other than #1 may reach. Every other route reads or drives the whole machine (T3
 # threads and agents, quota and token accounts, the machine's model and GitHub logins, host files, its own
-# services), so it answers instance #1 and the machine key only. A route that is not named here is closed, so a
+# services), so it answers at instance #1 only, for people, the machine key and the service token alike. A route that is not named here is closed, so a
 # new one stays closed until someone decides it is instance-local; test_serve pins both lists.
+# Each entry says which credential it uses; "none" means none. The machine's GitHub login (gh) and model
+# account are not for instances other than #1: who may use them there is an open owner question, so every
+# route that uses them is closed. An instance's own secrets/ files are its own.
 INSTANCE_LOCAL_GET = frozenset({
-    "/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog", "/api/comms",
-    "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels", "/api/queue", "/api/release",
-    "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"})
+    "/",  # none: the page built for this instance
+    "/factory.html",  # none
+    "/api/answers",  # none
+    "/api/board",  # none: reads the board cache file
+    "/api/board/timeline",  # none
+    "/api/changelog",  # none
+    "/api/effort",  # none
+    "/api/events",  # none
+    "/api/growth",  # none
+    "/api/inbox/open",  # none
+    "/api/levels",  # none
+    "/api/queue",  # none
+    "/api/roadmap",  # none
+    "/api/supervisor",  # the instance's own push token in its secrets/
+    "/api/support-outputs",  # none
+    "/api/team",  # none
+})
 INSTANCE_LOCAL_POST = frozenset({
-    "/api/answers", "/api/board", "/api/bugs", "/api/effort", "/api/growth", "/api/inbox/answer",
-    "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout", "/api/levels",
-    "/api/projects", "/api/protos", "/api/queue", "/api/release", "/api/roadmap", "/api/supervisor",
-    "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"})
+    "/api/answers",  # none: hands the answer to the asking agent's thread
+    "/api/effort",  # none
+    "/api/growth",  # none
+    "/api/inbox/answer",  # none
+    "/api/inbox/handback",  # none
+    "/api/inbox/snooze",  # none
+    "/api/inbox/takeback",  # none
+    "/api/inbox/timeout",  # none
+    "/api/levels",  # none
+    "/api/projects",  # none: reads the local design-kit git repo named in the instance's config
+    "/api/protos",  # none
+    "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
+    "/api/roadmap",  # the instance's own roadmap token in its secrets/
+    "/api/supervisor",  # the instance's own push token in its secrets/
+    "/api/support-outputs",  # none
+    "/api/team",  # none
+    "/api/team/notify",  # none
+    "/api/uploads",  # none
+})
 INSTANCE_REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
 
 
@@ -2752,7 +2784,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(), path)
             if iid not in reg:
-                if service and (why := team.refusal(team.SERVICE, team.MACHINE_ROUTE if MACHINE_AGENTS_PATH.fullmatch(path) else path)):
+                if service and (why := team.refusal(team.SERVICE, self._service_route(path))):
                     self._json(403, {"error": why, "refused": "role"})  # the answer a known instance gives for that route
                 elif via_tunnel or key_ok:
                     self._refuse_instance()
@@ -2761,6 +2793,7 @@ class Handler(BaseHTTPRequestHandler):
                 return None
             self.path = path + ("?" + url.query if url.query else "")
             self._scope.enter_context(store.bind(store.instance_dir(iid)))
+            self.other_instance = not reg[iid].get("primary")  # for everyone: people, the key and the service token
         # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.
         if via_tunnel:
@@ -2772,15 +2805,16 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         self._refuse_instance()
                     return None
-                self.other_instance = reg is not None and not reg[iid].get("primary")
-                if self.other_instance and not instance_allowed(self.command, path):
-                    self._refuse_instance()  # threads, quota and agents belong to the machine: instance #1 and its operator
+                if self._closed_here(path):
                     return None
             else:
                 # A service token is a machine credential (uptime alerts, machine agent push): it counts as the
-                # machine operator, so it skips the membership check and may post to any instance that exists.
-                # team.refusal still limits it to those routes.
+                # machine operator, so it skips the membership check. team.refusal still limits it to those routes,
+                # and on an instance other than #1 it gets the instance-local ones only (a route it may not use
+                # answers the role refusal first, as on an id that does not exist).
                 self.who = team.SERVICE
+                if team.refusal(team.SERVICE, self._service_route(path)) is None and self._closed_here(path):
+                    return None
             return path
         token = q.get("t", [""])[0].encode()
         if token and PROTO_PATH.fullmatch(path) and hmac.compare_digest(
@@ -2791,7 +2825,21 @@ class Handler(BaseHTTPRequestHandler):
             self._missing_key(path)
             return None
         self.who = team.OWNER  # the machine key: the operator, on every instance
+        if self._closed_here(path):  # but the machine's routes answer at the root, not through another instance's home
+            return None
         return path
+
+    @staticmethod
+    def _service_route(path):
+        return team.MACHINE_ROUTE if MACHINE_AGENTS_PATH.fullmatch(path) else path
+
+    def _closed_here(self, path):
+        """True (after answering 403) when this instance is not #1 and the route is not instance-local: threads,
+        quota, agents and the machine's logins belong to the machine, so they answer at instance #1 only."""
+        if self.other_instance and not instance_allowed(self.command, path):
+            self._refuse_instance()
+            return True
+        return False
 
     @staticmethod
     def _first_instance(reg, email):

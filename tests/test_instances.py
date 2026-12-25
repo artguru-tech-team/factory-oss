@@ -209,6 +209,37 @@ class InitTest(Base):
         self.assertEqual(os.environ["FACTORY_HOME"], self.root)
         self.assertTrue(team.person("x@example.com").owner is False)  # still multi-instance from instance #1's home
 
+    def test_a_bad_instance_id_is_named_before_the_command_is_refused(self):
+        write_registry(self.root)
+        for cmd in (("loop", "record", "p", "c", "--value", "1", "--kept"), ("serve",)):
+            code, _, err = self.run_cli("--instance", "nope", *cmd)
+            self.assertEqual(code, 1)
+            self.assertIn("no instance", err)
+            self.assertNotIn("uses the machine", err)
+        code, _, err = self.run_cli("--instance", "acme-studio", "serve")  # a real id, a machine command
+        self.assertIn("uses the machine", err)
+
+    def test_loop_and_update_children_still_see_the_machine_home(self):
+        write_registry(self.root)
+        acme = store.instance_dir("acme-studio")
+        store.mkdir(acme)
+        probe = "import os; print(os.environ.get('FACTORY_MACHINE_HOME'), os.environ.get('FACTORY_HOME'))"
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(cli.__file__)))
+        seen = {}
+
+        def child(name):
+            def fn(a):
+                seen[name] = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                                            env={**os.environ, "PYTHONPATH": repo}, cwd=repo).stdout.split()
+                return {}, "ok"
+            return fn
+        with mock.patch.object(cli, "loop_record", child("loop")), mock.patch.object(cli, "update", child("update")):
+            for name, argv in (("loop", ("loop", "record", "p", "c", "--value", "1", "--kept")),
+                               ("update", ("update", "p", "--health", "on-track", "--agent", "a", "text"))):
+                code, _, err = self.run_cli("--instance", "acme-studio", *argv)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(seen[name], [self.root, acme], name)
+
     def test_list_and_show(self):
         code, out, _ = self.run_cli("--json", "instances", "list")
         self.assertEqual((code, json.loads(out)), (0, {"instances": []}))

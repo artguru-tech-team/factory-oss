@@ -1446,6 +1446,7 @@ def instance_home(a):
     """--instance <id> (or $FACTORY_INSTANCE) runs the command, and any process it starts, on that instance's home.
     With neither it is instance #1, as before. Children get FACTORY_HOME and FACTORY_MACHINE_HOME, not FACTORY_INSTANCE."""
     iid = a.instance or os.environ.get("FACTORY_INSTANCE")
+    home = store.instance_dir(iid) if iid else None  # a bad id says so before anything else
     if iid and a.cmd not in INSTANCE_COMMANDS:
         raise FactoryError(f"`factory {a.cmdname}` uses the machine, not one instance: drop --instance and unset "
                            f"FACTORY_INSTANCE (instance commands: {', '.join(sorted(INSTANCE_COMMANDS))})")
@@ -1454,7 +1455,7 @@ def instance_home(a):
         return
     saved = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_INSTANCE", "FACTORY_MACHINE_HOME")}
     machine = store.root()  # kept visible: the registry lives there, and a home with no team must grant nothing
-    os.environ["FACTORY_HOME"] = store.instance_dir(iid)
+    os.environ["FACTORY_HOME"] = home
     os.environ["FACTORY_MACHINE_HOME"] = machine
     os.environ.pop("FACTORY_INSTANCE", None)
     try:

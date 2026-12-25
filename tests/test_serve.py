@@ -1300,7 +1300,9 @@ class MultiInstance(unittest.TestCase):
             for route in sorted(self.MACHINE_POST) + ["/api/machines/m1/agents"]:
                 self.assert_refused(self.req("/i/acme-studio" + route, {"thread": "main-thread", "text": "hi", "action": "x"},
                                              email="ann@example.com"), [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"POST {route}")
-            self.assertEqual(self.req(f"/i/acme-studio{thread}?k={self.key}")[0], 200)  # the machine operator
+            self.assert_refused(self.req(f"/i/acme-studio{thread}?k={self.key}"), ["SECRET-OF-INSTANCE-1"], "key on acme")
+            self.assertEqual(self.req(f"{thread}?k={self.key}")[0], 200)  # the machine operator, at the root
+            self.assertEqual(self.req(f"/i/main{thread}?k={self.key}")[0], 200)
             code, body = self.req("/i/main" + thread, email="olive@example.com")  # instance #1's own owner
             self.assertEqual(code, 200)
             self.assertIn(b"SECRET-OF-INSTANCE-1", body)
@@ -1312,16 +1314,17 @@ class MultiInstance(unittest.TestCase):
     # The routes a person on an instance other than #1 may use, and the machine's, written out so that a route
     # added to serve without a decision, or moved between the lists, fails here.
     LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
-                 "/api/comms", "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels",
-                 "/api/queue", "/api/release", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
+                 "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels",
+                 "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
-                   "/api/review-routing"}
-    LOCAL_POST = {"/api/answers", "/api/board", "/api/bugs", "/api/effort", "/api/growth", "/api/inbox/answer",
+                   "/api/review-routing", "/api/comms", "/api/release"}
+    LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
-                  "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/release", "/api/roadmap",
+                  "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
                   "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
-    MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/budget", "/api/control",
+    MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
+                    "/api/budget", "/api/control", "/api/release",
                     "/api/doctor", "/api/features", "/api/inbox/nudge", "/api/inbox/send", "/api/messages",
                     "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
 
@@ -1357,6 +1360,70 @@ class MultiInstance(unittest.TestCase):
         self.assertEqual(may, {"/api/alerts", team.MACHINE_ROUTE})
         self.assertEqual(may - serve.INSTANCE_LOCAL_POST, may)  # none of them is open to a person on a secondary instance
 
+    def test_routes_that_use_the_machines_github_login_are_instance_1s_only(self):
+        """release, bugs, the board actions and the comms sweep run `gh` as the machine: closed on a second
+        instance until the owner decides who may use GitHub there."""
+        for method, route in (("GET", "/api/release"), ("POST", "/api/release"), ("POST", "/api/bugs"),
+                              ("POST", "/api/board"), ("GET", "/api/comms")):
+            self.assertFalse(serve.instance_allowed(method, route), route)
+            out = self.req("/i/acme-studio" + route, {"title": "x"} if method == "POST" else None, email="ann@example.com")
+            self.assert_refused(out, self.marks["main"], f"{method} {route}")
+        self.assertNotEqual(self.req("/i/main/api/release", email="olive@example.com")[0], 403)  # instance #1 keeps them
+
+    def test_every_allow_list_entry_names_its_credential(self):
+        lines = inspect.getsource(serve).splitlines()
+        entries = 0
+        for name in ("INSTANCE_LOCAL_GET", "INSTANCE_LOCAL_POST"):
+            start = next(i for i, l in enumerate(lines) if l.startswith(f"{name} = frozenset"))
+            for line in lines[start + 1:]:
+                if line.startswith("})"):
+                    break
+                entries += 1
+                self.assertIn("  # ", line, f"{name}: say which credential this route uses (none means none)")
+        self.assertEqual(entries, len(serve.INSTANCE_LOCAL_GET) + len(serve.INSTANCE_LOCAL_POST))
+
+    def test_the_machine_key_and_the_service_token_get_machine_routes_at_the_root_only(self):
+        for route in ("/api/quota", "/api/pm", "/api/threads/t1/messages"):
+            self.assert_refused(self.req(f"/i/acme-studio{route}?k={self.key}"), self.marks["main"], f"key {route}")
+            self.assertNotEqual(self.req(f"{route}?k={self.key}")[1][:40], json.dumps(serve.INSTANCE_REFUSAL).encode()[:40])
+        self.assert_refused(self.req(f"/i/acme-studio/api/assign?k={self.key}", {"x": 1}), self.marks["main"], "key POST")
+        self.assertEqual(self.req(f"/i/acme-studio/api/team?k={self.key}")[0], 200)  # instance-local routes still work
+        for route in ("/api/alerts", "/api/machines/m1/agents"):  # the token, on an instance that exists or not
+            self.assertEqual(self.service(f"/i/acme-studio{route}", {"agents": []}), self.service(f"/i/nope{route}", {"agents": []}))
+
+    def test_serve_requires_a_binding_from_its_start_when_instances_exist(self):
+        """Not only once a request has read the registry: a thread that lost its binding fails from the first moment."""
+        def start():
+            seen = {}
+            fake = mock.Mock()
+            fake.serve_forever.side_effect = lambda: seen.update(
+                lost=_try(store.home))  # a bare thread, no request, no binding
+            with mock.patch.object(serve, "ThreadingHTTPServer", return_value=fake), \
+                    mock.patch.object(serve, "warm_pm"), mock.patch.object(store, "REQUIRE_BOUND", False):
+                serve.run(0)
+                seen["flag"] = store.REQUIRE_BOUND
+            return seen
+
+        def _try(fn):
+            out = []
+            t = threading.Thread(target=lambda: out.append(_catch(fn)))
+            t.start()
+            t.join()
+            return out[0]
+
+        def _catch(fn):
+            try:
+                return fn()
+            except store.FactoryError as e:
+                return e
+        got = start()  # instances.json is in place (setUp)
+        self.assertTrue(got["flag"])
+        self.assertIsInstance(got["lost"], store.FactoryError)
+        os.remove(os.path.join(self.homes["main"], "instances.json"))
+        got = start()  # single-instance mode: nothing changes
+        self.assertFalse(got["flag"])
+        self.assertEqual(got["lost"], self.homes["main"])
+
     def test_a_route_nobody_decided_on_is_closed_to_a_secondary_instance(self):
         for method, route in (("GET", "/api/brand-new"), ("POST", "/api/brand-new")):
             self.assertFalse(serve.instance_allowed(method, route))
@@ -1370,7 +1437,7 @@ class MultiInstance(unittest.TestCase):
                                 self.marks["main"], "questions")
         with mock.patch.object(serve, "ask_questions", return_value=(200, {"ok": True})) as ask:
             self.assertEqual(self.req("/i/main/api/questions", {"idea": "x"}, email="olive@example.com")[0], 200)
-            self.assertEqual(self.req(f"/i/acme-studio/api/questions?k={self.key}", {"idea": "x"})[0], 200)  # the operator
+            self.assertEqual(self.req(f"/api/questions?k={self.key}", {"idea": "x"})[0], 200)  # the operator, at the root
         self.assertEqual(ask.call_count, 2)
 
     def test_the_queue_agent_action_is_instance_1s_only(self):
@@ -1382,8 +1449,9 @@ class MultiInstance(unittest.TestCase):
         self.assertNotEqual((code, json.loads(out).get("refused")), (403, "instance"))
         code, out = self.req("/i/main/api/queue", body, email="olive@example.com")  # instance #1 goes on to its own checks
         self.assertNotEqual(json.loads(out).get("refused"), "instance")
-        code, out = self.req("/i/acme-studio/api/queue?k=" + self.key, body)  # the machine operator too
+        code, out = self.req("/api/queue?k=" + self.key, body)  # the machine operator, at the root
         self.assertNotEqual(json.loads(out).get("refused"), "instance")
+        self.assertEqual(self.req("/i/acme-studio/api/queue?k=" + self.key, body)[0], 403)  # not through another instance's home
         with mock.patch.object(release, "release", side_effect=AssertionError("must not run")):
             self.assertEqual(serve.save_queue(body, machine=False), (403, serve.INSTANCE_REFUSAL))
 
@@ -1419,12 +1487,15 @@ class MultiInstance(unittest.TestCase):
             self.assertEqual(self.service(f"/i/{iid}/api/answers", {"d1": {"choice": "a"}}), role, iid)
             self.assertEqual(self.service(f"/i/{iid}/api/team", {"action": "add"}), role, iid)
             self.assertEqual(self.service(f"/i/{iid}/api/team"), (403, {"error": team.SERVICE_REFUSAL}), iid)  # reads too
-        # the routes it may post to run on a secondary instance, as on #1 (the token is the machine operator)
-        for iid in ("acme-studio", "main"):
-            code, out = self.service(f"/i/{iid}/api/machines/m1/agents", {"agents": []})
-            self.assertEqual((code, out["error"]), (403, "unknown machine or bad token"), iid)
-            self.assertNotEqual(self.service(f"/i/{iid}/api/alerts", {"heartbeat": None})[1].get("refused"), "instance")
-        self.assertEqual(self.service("/i/nope/api/alerts", {"heartbeat": None}), (403, serve.INSTANCE_REFUSAL))  # no home to post to
+        # the routes it may post to are the machine's: they run at instance #1, and on any other id the answer is
+        # the same, whether the instance exists or not
+        code, out = self.service("/i/main/api/machines/m1/agents", {"agents": []})
+        self.assertEqual((code, out["error"]), (403, "unknown machine or bad token"))
+        self.assertNotEqual(self.service("/api/alerts", {"heartbeat": None})[1].get("refused"), "instance")
+        for iid in ("acme-studio", "nope"):
+            for route in ("/api/machines/m1/agents", "/api/alerts"):
+                self.assertEqual(self.service(f"/i/{iid}{route}", {"agents": []}), (403, serve.INSTANCE_REFUSAL), (iid, route))
+            self.assertEqual(self.service(f"/i/{iid}/api/assign", {"x": 1}), role, iid)  # a route it may never use: the role answer
         with store.bind(self.homes["main"]):
             self.assertEqual(store.read("answers.json", {}), {})
 
