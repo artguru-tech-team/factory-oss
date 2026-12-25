@@ -58,10 +58,13 @@ stop the jobs it measures.
 With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
 Six jobs work on that data, so their cron lines run through `factory instances each -- <command>`, one
 run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`,
-`relay`, `inbox-sweep` and `inbox-tidy`. Runs go one after the other. Every instance runs even when
-one fails, and `each` exits 1 if any run failed, so the `factory job run` record shows it. A broken
-`instances.json` makes `each` fail before it runs anything, so the six wrapped jobs fail, instance #1's
-included, until the file is fixed. With no `instances.json`, `each` runs the command once on the home, so
+`relay`, `inbox-sweep` and `inbox-tidy`. Runs go one after the other, instance #1 first. Every instance
+runs even when one fails, and `each` exits 1 if any run failed, so the `factory job run` record shows it.
+Each run has a `--timeout` (the cron line sets it a little under the job's window; default 540 s): a run
+that outlives it is killed with everything it started, `each` prints `<id>: timed out`, and the next
+instance runs. A broken `instances.json` runs the command once on the machine home, so instance #1's jobs
+keep working, prints the error, and exits 1 so the job shows as failed until the file is fixed. No added
+instance runs in that case. With no `instances.json`, `each` runs the command once on the home, so
 the line behaves as it did.
 
 The other jobs stay single and run on instance #1's home: they read the machine (T3, quota, tokens,

@@ -49,7 +49,7 @@ def instances_checks():
             elif (mode := os.stat(d).st_mode & 0o777) != 0o700:
                 bad.append(f"{iid}: {d} has mode {oct(mode)}, want 0o700")
             else:
-                with store.bind(d):
+                with store.bind(d, iid):
                     if not team.has_owner():
                         bad.append(f"{iid}: no owner in team.people")
         return [("instances", not bad, "; ".join(bad) or f"{len(reg)} instance(s)")]

@@ -487,8 +487,8 @@ class TwoInstanceTest(unittest.TestCase):
     def test_a_cli_run_on_an_added_instance_filters_too(self):
         """`factory --instance acme-studio build` runs on Acme's home, with the machine home beside it."""
         env = store.instance_env("acme-studio")
-        self.assertEqual(env, {"FACTORY_HOME": self.homes["acme-studio"], "FACTORY_MACHINE_HOME": self.homes["main"]})
-        self.assertEqual(store.instance_env("main"), {"FACTORY_HOME": self.homes["main"], "FACTORY_MACHINE_HOME": self.homes["main"]})
+        self.assertEqual(env, {"FACTORY_HOME": self.homes["acme-studio"], "FACTORY_MACHINE_HOME": self.homes["main"], "FACTORY_BOUND_INSTANCE": "acme-studio"})
+        self.assertEqual(store.instance_env("main"), {"FACTORY_HOME": self.homes["main"], "FACTORY_MACHINE_HOME": self.homes["main"], "FACTORY_BOUND_INSTANCE": "main"})
         with mock.patch.dict(os.environ, env):
             self.assertEqual(sorted(a["thread"] for a in build.collect(NOW)["agents"]), ["t-acme"])
 

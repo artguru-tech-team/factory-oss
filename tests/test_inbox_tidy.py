@@ -331,8 +331,13 @@ class InboxTidyTest(Base):
             self._seed([it], {"r6": {"choice": "a", "note": "", "at": ans_at}})
             relay.set_webhook("https://example.com/hook")
             with mock.patch.object(relay, "deliver_item", return_value=(True, None)) as deliver:
-                summary, _ = delegate.tidy(now=NOW)
+                summary, text = delegate.tidy(now=NOW)
+                dry, dry_text = delegate.tidy(dry=True, now=NOW)
             self.assertEqual(summary["reminded"], [])
+            self.assertTrue(summary["reminders_off"])
+            self.assertIn("reminders: off on this instance", text)  # the log says why nothing was reminded
+            self.assertEqual((dry["reminded"], dry["reminders_off"]), ([], True))
+            self.assertIn("reminders: off on this instance", dry_text)
             self.assertNotIn("reminded_at", store.inbox()["items"][0])
             self.assertEqual(relay.load_outbox(), [])
             deliver.assert_not_called()

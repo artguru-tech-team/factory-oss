@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -1415,6 +1416,7 @@ def instances_init(a):
             raise FactoryError("config has no team with an owner: an instance with no owner grants nobody access, so add one first (factory team --help)")
         entry = {"name": name, "dir": ".", "primary": True, "createdAt": now_iso()}
         store.write(store.REGISTRY, {"version": 1, "instances": {"main": entry}})
+        store.forget_instances()
     return {"id": "main", **entry}, "ok: instances enabled; instance #1 is `main`. Restart `factory serve` to isolate requests by instance"
 
 
@@ -1442,22 +1444,56 @@ INSTANCE_COMMANDS = frozenset({
     "board", "events", "whoami", "levels", "secret"})
 
 
+def _each_run(argv, env, timeout):
+    """One run: its exit code, 127 when it cannot start, 124 when it outlives timeout. A run that is too slow is
+    killed with everything it started (own process group), so the next instance still gets its turn."""
+    try:
+        proc = subprocess.Popen(argv, env=env, start_new_session=True)
+    except OSError as e:
+        print(f"factory: instances each: {e}", file=sys.stderr)
+        return 127
+    try:
+        return proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, sig)
+            try:
+                proc.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                pass
+        return 124
+
+
 def instances_each(a):
     """Run a command once per instance, each with that instance's home (cron's way to run a job on every instance).
-    With no instances.json it runs once, on the home itself. Every instance runs even when one fails."""
-    reg = store.instances()
+    Instance #1 goes first, and a run that outlives --timeout is killed, so one stuck instance cannot starve the
+    rest or the next cron tick. With no instances.json it runs once, on the home itself. A registry that cannot be
+    read runs it once on the machine home (instance #1 keeps working) and fails the job; no added home runs."""
+    try:
+        reg = store.instances()
+        ids = sorted(reg, key=lambda i: not reg[i].get("primary")) if reg else [None]
+        envs = {i: store.instance_env(i) if i else {} for i in ids}
+    except FactoryError as e:
+        print(f"factory: instances each: {e}; running on the machine home only", file=sys.stderr)
+        ids, envs = ["main"], {"main": {"FACTORY_HOME": store.root(), "FACTORY_MACHINE_HOME": store.root()}}
+        broken = True
+    else:
+        broken = False
     runs = []
-    for iid in reg or [None]:
+    for iid in ids:
         if iid:
             print(f"factory: instances each: {iid}", file=sys.stderr, flush=True)
-        try:
-            code = subprocess.run(a.argv, env={**os.environ, **(store.instance_env(iid) if iid else {})}).returncode
-        except OSError as e:  # the command could not start: a failed run, and the other instances still run
-            print(f"factory: instances each: {e}", file=sys.stderr)
-            code = 127
+        env = {**os.environ, **envs[iid]}
+        if broken:
+            env.pop(store.INSTANCE_ENV, None)  # a stale id must not name an instance the registry no longer vouches for
+        code = _each_run(a.argv, env, a.timeout)
+        if code == 124:
+            print(f"factory: instances each: {iid or 'main'}: timed out after {a.timeout} s", file=sys.stderr)
         runs.append({"id": iid or "main", "exit": code})
-    a.exit_code = 1 if any(r["exit"] for r in runs) else 0
-    return {"runs": runs}, "\n".join(f"{r['id']}: exit {r['exit']}" for r in runs)
+    a.exit_code = 1 if broken or any(r["exit"] for r in runs) else 0
+    return {"runs": runs}, "\n".join(f"{r['id']}: " + ("timed out" if r["exit"] == 124 else f"exit {r['exit']}") for r in runs)
 
 
 @contextlib.contextmanager
@@ -1473,7 +1509,7 @@ def instance_home(a):
     if not iid:
         yield
         return
-    saved = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_INSTANCE", "FACTORY_MACHINE_HOME")}
+    saved = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_INSTANCE", "FACTORY_MACHINE_HOME", store.INSTANCE_ENV)}
     env = store.instance_env(iid)  # the machine home stays visible: the registry lives there, and a home with no team must grant nothing
     os.environ.pop("FACTORY_INSTANCE", None)
     os.environ.update(env)
@@ -2640,8 +2676,10 @@ def autopilot_done(a):
 
 def autopilot_run(a):
     summary, out = autopilot.run(dry=a.dry_run, only=a.project)
-    if not a.dry_run and not summary.get("paused"):
+    if not a.dry_run and not summary.get("paused") and "skipped" not in summary:
         relay.send_queued()
+    if "skipped" in summary:
+        return {"skipped": summary["skipped"], "results": {}}, out
     return {"paused": summary["paused"], "results": summary["results"]}, out
 
 
@@ -4159,6 +4197,7 @@ def parser():
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
     p = cmd(g, "each", instances_each, "run a command once per instance, with FACTORY_HOME set to each one; exit 1 if any run fails")
+    p.add_argument("--timeout", type=int, default=540, help="seconds one run may take before it is killed (default 540, under the 10-minute build window)")
     p.add_argument("argv", nargs="+", metavar="command", help="the command and its arguments, after --")
 
     g = group("key", "access keys")

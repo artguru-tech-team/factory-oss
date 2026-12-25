@@ -24,6 +24,7 @@ def write_registry(root, extra=None):
         "acme-studio": {"name": "Acme Studio", "dir": "instances/acme-studio"}, **(extra or {})}}
     with open(os.path.join(root, "instances.json"), "w", encoding="utf-8") as f:
         json.dump(reg, f)
+    store.forget_instances()
 
 
 def tree(root):
@@ -48,6 +49,8 @@ class Base(unittest.TestCase):
         flag = mock.patch.object(store, "REQUIRE_BOUND", False)
         flag.start()
         self.addCleanup(flag.stop)
+        store.forget_instances()
+        self.addCleanup(store.forget_instances)
 
 
 class BindTest(Base):
@@ -342,6 +345,45 @@ class EachTest(Base):
         self.assertIn("main: exit 127", out)
         self.assertIn("acme-studio: exit 127", out)
 
+    def test_instance_1_runs_first_even_when_an_added_instance_is_listed_before_it(self):
+        reg = {"version": 1, "instances": {
+            "acme-studio": {"name": "Acme Studio", "dir": "instances/acme-studio"},
+            "main": {"name": "Demo instance", "dir": ".", "primary": True}}}
+        with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:
+            json.dump(reg, f)
+        self.each()
+        self.assertEqual([h for h, _ in self.ran()], [self.root, os.path.join(self.root, "instances", "acme-studio")])
+
+    def test_a_run_that_hangs_is_killed_and_the_next_instance_still_runs(self):
+        with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:  # the stuck one is listed first
+            json.dump({"version": 1, "instances": {
+                "aaa-stuck": {"name": "Stuck", "dir": "instances/aaa-stuck"},
+                "main": {"name": "Demo instance", "dir": ".", "primary": True},
+                "acme-studio": {"name": "Acme Studio", "dir": "instances/acme-studio"}}}, f)
+        hang = [sys.executable, "-c",
+                "import os,sys,time\n"
+                "open(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'\\n')\n"
+                "time.sleep(60 if os.environ['FACTORY_HOME'].endswith('aaa-stuck') else 0)", self.out]
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(err):
+            code = cli.main(["instances", "each", "--timeout", "2", "--", *hang])
+        self.assertEqual(code, 1)  # the job shows as failed
+        with open(self.out) as f:
+            self.assertEqual(f.read().split(), [self.root, os.path.join(self.root, "instances", "aaa-stuck"), os.path.join(self.root, "instances", "acme-studio")])  # main first, and acme after the stuck one
+        self.assertIn("aaa-stuck: timed out", out.getvalue())
+        self.assertIn("aaa-stuck: timed out after 2 s", err.getvalue())
+        self.assertIn("main: exit 0", out.getvalue())
+
+    def test_a_broken_registry_runs_once_on_instance_1_and_fails_the_job(self):
+        write_registry(self.root)
+        with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:
+            f.write("{not json")
+        code, out, err = self.each(env={"FACTORY_BOUND_INSTANCE": "acme-studio"})
+        self.assertEqual(code, 1)
+        self.assertEqual(self.ran(), [[self.root, self.root]])  # instance #1 only, never an added home
+        self.assertIn("not valid JSON", err)
+        self.assertIn("main: exit 0", out)
+
     def test_with_no_registry_it_runs_once_on_the_home_itself(self):
         code, out, _ = self.each()
         self.assertEqual((code, self.ran()), (0, [[self.root, "-"]]))
@@ -349,7 +391,7 @@ class EachTest(Base):
 
     def test_cron_runs_the_instance_jobs_through_each(self):
         """deploy/crontab.txt wraps exactly these jobs; the machine's own jobs (quota, release, uptime, offices) stay single."""
-        wrapped = {job for job, _, command in cron.job_lines(cron.FILE.read_text()) if " instances each -- " in command}
+        wrapped = {job for job, _, command in cron.job_lines(cron.FILE.read_text()) if " instances each --timeout " in command}
         self.assertEqual(wrapped, {"build", "autopilot", "sweep", "relay", "inbox-sweep", "inbox-tidy"})
 
 
@@ -424,6 +466,55 @@ class AddedInstanceTest(Base):
         for home in (link, link + "/"):
             self.check(home, None, True)
             self.check(home, self.root, True)
+
+    def test_the_id_the_binder_gave_decides(self):
+        write_registry(self.root)
+        acme = os.path.join(self.root, "instances", "acme-studio")
+        os.makedirs(acme)
+        for iid, home, added in (("main", self.root, False), ("acme-studio", acme, True),
+                                 ("acme-studio", self.root, True),   # an added id on the machine home is still added
+                                 ("main", acme, True),               # a primary id on another home contradicts itself
+                                 ("nobody", self.root, True)):       # an id the registry does not know
+            with self.subTest(iid=iid, home=home), mock.patch.dict(os.environ, {"FACTORY_HOME": home, "FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: iid}):
+                self.assertEqual((store.added_instance(), store.is_primary()), (added, not added))
+            with self.subTest(bind=iid, home=home):
+                with store.bind(home, iid):
+                    self.assertEqual(store.added_instance(), added)
+
+    def test_a_primary_home_under_an_instances_folder_is_still_primary_with_its_id(self):
+        """The folder pattern only ever says "added" when nobody named the instance."""
+        machine = os.path.join(self.root, "instances", "main")
+        os.makedirs(machine)
+        write_registry(machine)  # <root>/instances/main holds the registry, so <root>/instances/main is the machine home
+        write_registry(self.root)  # and <root> holds one too: the path alone reads as added
+        with mock.patch.dict(os.environ, {"FACTORY_HOME": machine, "FACTORY_MACHINE_HOME": machine}):
+            self.assertTrue(store.added_instance())  # no id: fail closed
+            with mock.patch.dict(os.environ, {store.INSTANCE_ENV: "main"}):
+                self.assertFalse(store.added_instance())
+
+    def test_an_unreadable_registry_with_an_id_fails_closed(self):
+        write_registry(self.root)
+        with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:
+            f.write("{")
+        store.forget_instances()
+        with mock.patch.dict(os.environ, {"FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: "main"}):
+            self.assertTrue(store.added_instance())
+
+    def test_the_answer_is_read_once_per_home(self):
+        write_registry(self.root)
+        with mock.patch.dict(os.environ, {"FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: "main"}), \
+                mock.patch.object(store, "instances", wraps=store.instances) as read:
+            for _ in range(5):
+                store.added_instance()
+        self.assertEqual(read.call_count, 1)
+
+    def test_each_hands_the_child_its_id(self):
+        write_registry(self.root)
+        child = [sys.executable, "-c", "import os,sys\nopen(sys.argv[1],'a').write(os.environ.get('FACTORY_BOUND_INSTANCE','-')+'\\n')", os.path.join(self.root, "ids.txt")]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            cli.main(["instances", "each", "--", *child])
+        with open(os.path.join(self.root, "ids.txt")) as f:
+            self.assertEqual(f.read().split(), ["main", "acme-studio"])
 
     def test_an_instances_folder_without_a_registry_is_not_an_added_instance(self):
         stray = os.path.join(self.root, "x", "instances", "y")

@@ -2515,7 +2515,7 @@ def instance_allowed(method, path):
 def member_of(reg, email):
     """(instance id, role) for each instance, in registry order, that the login email belongs to."""
     for iid in reg:
-        with store.bind(store.instance_dir(iid, reg)):
+        with store.bind(store.instance_dir(iid, reg), iid):
             w = team.person(email)
         if w.id or w.owner:
             yield iid, "owner" if w.owner else "member"
@@ -2818,7 +2818,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._missing_key(path)
                 return None
             self.path = path + ("?" + url.query if url.query else "")
-            self._scope.enter_context(store.bind(store.instance_dir(iid, reg)))
+            self._scope.enter_context(store.bind(store.instance_dir(iid, reg), iid))
             self.other_instance = not reg[iid].get("primary")  # for everyone: people, the key and the service token
         # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.

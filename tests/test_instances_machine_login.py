@@ -121,10 +121,12 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
                 mock.patch.object(levels, "gate", side_effect=AssertionError("filed an ask")):
             for dry in (True, False):
                 summary, line = autopilot.run(dry=dry)
-                self.assertEqual(summary, {"paused": False, "results": {}})
-                self.assertIn("does not run", line)
+                self.assertEqual(summary, {"skipped": "added instance", "results": {}})  # not "paused": nobody paused it
+                self.assertIn("skipped", line)
             code, out = self.run_cli("autopilot", "run")
+            self.assertEqual(json.loads(self.run_cli("autopilot", "run", "--json")[1])["skipped"], "added instance")
         self.assertEqual(code, 0)
+        self.assertIn("autopilot skipped", out)
         self.assertEqual(self.calls(), [])
         self.assertFalse(os.path.exists(os.path.join(self.acme, "inbox.json")) and store.read("inbox.json", {}).get("items"))
 
@@ -139,17 +141,47 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
             self.assertEqual(runner._claude_command_config()[0], runner.DEFAULT_CLAUDE_BIN)
 
     def test_its_token_cache_does_not_keep_the_machines_sessions(self):
-        """load_events fills the cache with every session on the machine; instance #1 saves it, an added instance does not."""
+        """load_events fills the cache with every session on the machine; instance #1 saves it. An added instance saves
+        only its own sessions, and nothing at all when it has no session set to cut the cache down by."""
         def fill(since, warnings, now, cache_data=None):
-            cache_data["claude"] = {"events": [{"session_id": "MARK-machine-session", "time": 1.0}]}
+            cache_data["claude"] = {"mtime": 1, "since_sec": 0, "events": [{"session_id": "MARK-machine-session", "time": 1.0},
+                                                                      {"session_id": "acme-session", "time": 2.0}], "warnings": ["MARK-machine-path"]}
+            cache_data["antigravity"] = {"/MARK/machine/db": {"key": [1, 2, 3], "events": [{"session_id": "MARK-machine-session", "time": 1.0}]}}
             return [], None
+        acme_cache = os.path.join(self.acme, "tokens-cache.json")
         with mock.patch.object(tokens, "load_events", side_effect=fill):
             with self.on_acme():
-                tokens.token_history_and_agents([], {}, now=None)
-            self.assertFalse(os.path.exists(os.path.join(self.acme, "tokens-cache.json")))
+                tokens.token_history_and_agents([], {}, now=None)  # no session set
+            self.assertFalse(os.path.exists(acme_cache))
+            with self.on_acme():
+                tokens.token_history_and_agents([], {}, now=None, only_sessions={"acme-session"})
+            with open(acme_cache) as f:
+                saved = f.read()
+            self.assertIn("acme-session", saved)
+            self.assertNotIn("MARK", saved)  # not the other session, the antigravity path or the machine's warning
             tokens.token_history_and_agents([], {}, now=None)  # instance #1
         with open(os.path.join(self.root, "tokens-cache.json")) as f:
             self.assertIn("MARK-machine-session", f.read())
+
+    def test_a_second_build_of_an_added_instance_uses_its_saved_cache(self):
+        usage = os.path.join(self.root, "usage.json")
+        with open(usage, "w") as f:
+            json.dump({"files": {}, "sessions": [], "models": []}, f)
+        now = tokens.datetime.now(tokens.timezone.utc)
+        os.utime(usage, (now.timestamp(), now.timestamp()))
+        calls = []
+        real = tokens.load
+
+        def spy(path=None, warnings=None):
+            calls.append(path)
+            return real(path, warnings)
+
+        with mock.patch.object(tokens, "cache_path", return_value=usage), mock.patch.object(tokens, "load", side_effect=spy), self.on_acme():
+            for _ in range(2):
+                tokens.token_history_and_agents([], {}, now=now, only_sessions={"acme-session"})
+            self.assertEqual(len(calls), 1)  # the second build found the saved events
+            tokens.token_history_and_agents([], {}, now=now, only_sessions={"acme-session", "another"})
+            self.assertEqual(len(calls), 2)  # a different set of sessions starts the cache over
 
     def test_the_design_kit_checkout_is_the_machines_and_never_read_there(self):
         """kit.repo and kit.notes name paths on the machine: an added instance that sets them reads nothing from them."""

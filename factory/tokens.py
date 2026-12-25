@@ -12,6 +12,7 @@ Est. cost from per-model USD price table in MODEL_PRICES, EUR beside it with fix
 """
 import contextlib
 import glob
+import hashlib
 import json
 import os
 import re
@@ -713,15 +714,24 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
 
     # 2. Load telemetry events with persistence cache
     tokens_cache = load_tokens_cache()
+    scope = None
+    if only_sessions is not None:  # an added instance: its cache holds its own sessions, so a new set of sessions starts it over
+        scope = hashlib.sha256("\n".join(sorted(only_sessions)).encode()).hexdigest()
+        if tokens_cache.get("scope") != scope:
+            tokens_cache = {"version": CACHE_VERSION, "antigravity": {}, "claude": {}}
     orig_cache_str = json.dumps(tokens_cache, sort_keys=True)
 
     loaded_events, scanned_at = load_events(load_since, tok_warn, now, cache_data=tokens_cache)
 
+    if only_sessions is not None:  # what is saved is cut down first: the machine's other sessions never reach this home
+        claude = tokens_cache.get("claude") or {}
+        if "events" in claude:
+            claude = {**claude, "events": [e for e in claude["events"] if e.get("session_id") in only_sessions], "warnings": []}
+        tokens_cache = {"version": CACHE_VERSION, "scope": scope, "antigravity": {}, "claude": claude}
     new_cache_str = json.dumps(tokens_cache, sort_keys=True)
     dirty = (orig_cache_str != new_cache_str)
-    # Finding 8: write only when something changed. An added instance never saves it: it holds every session on the
-    # machine, and its own home keeps only that instance's data.
-    save_tokens_cache(tokens_cache, dirty=dirty and not store.added_instance())
+    # Finding 8: write only when something changed. An added instance with no session set cannot cut the cache down: it saves nothing.
+    save_tokens_cache(tokens_cache, dirty=dirty and (only_sessions is not None or not store.added_instance()))
 
     if only_sessions is not None:
         loaded_events = [e for e in loaded_events if e.get("session_id") in only_sessions]

@@ -51,6 +51,8 @@ def _env_home():
 # The home of the instance this request is for (set by the server after the membership check). A context
 # variable, so two requests never share it; a thread started inside a request does not inherit it (see carry).
 _BOUND = contextvars.ContextVar("factory_home", default=None)
+_BOUND_ID = contextvars.ContextVar("factory_instance", default=None)  # the registry id of the bound home, when the binder knows it
+INSTANCE_ENV = "FACTORY_BOUND_INSTANCE"  # the same for a process (not FACTORY_INSTANCE: that is the CLI's --instance)
 REQUIRE_BOUND = False  # set by the server once instances.json exists: no binding then means a bug, not instance #1
 
 
@@ -64,12 +66,13 @@ def home():
 
 
 @contextmanager
-def bind(d):
-    """Everything inside the block reads and writes the home d."""
-    token = _BOUND.set(d)
+def bind(d, iid=None):
+    """Everything inside the block reads and writes the home d. iid is its registry id, when known."""
+    token, id_token = _BOUND.set(d), _BOUND_ID.set(iid)
     try:
         yield d
     finally:
+        _BOUND_ID.reset(id_token)
         _BOUND.reset(token)
 
 
@@ -127,7 +130,6 @@ def primary_id(reg=None):
 
 def is_primary():
     """True in a one-instance factory and in instance #1's home; False in any other instance's home."""
-    instances()  # a broken registry raises here, as it always did
     return not added_instance()
 
 
@@ -143,18 +145,41 @@ def instance_dir(iid, reg=None):
 
 
 def instance_env(iid):
-    """The environment of a process that runs on instance iid: its home, and the machine home where the registry lives."""
-    return {"FACTORY_HOME": instance_dir(iid), "FACTORY_MACHINE_HOME": root()}
+    """The environment of a process that runs on instance iid: its home, the machine home where the registry lives,
+    and its id (so it knows which instance it is without reading paths)."""
+    return {"FACTORY_HOME": instance_dir(iid), "FACTORY_MACHINE_HOME": root(), INSTANCE_ENV: iid}
+
+
+_ADDED = {}  # (home, machine home, id) -> answer: called for every gh call and T3 row, so no file is read twice
+
+
+def forget_instances():
+    """Drop the cached answers of added_instance(): the registry changed."""
+    _ADDED.clear()
 
 
 def added_instance():
     """True for work on an instance other than #1: a request bound to its home, or a process started with instance_env.
-    Compares real paths, so a trailing slash or ".." changes nothing. A home that is <x>/instances/<id> with
-    instances.json in <x> is an added instance even when FACTORY_MACHINE_HOME is missing (a hand-set FACTORY_HOME)."""
-    if os.path.realpath(home()) != os.path.realpath(root()):
-        return True
-    # the path as spelled too: a symlinked <x>/instances/<id> resolves to somewhere else, and is still that instance
-    return any(_is_instance_path(h) for h in (os.path.realpath(home()), os.path.abspath(home())))
+    The id the binder gave (bind, or $FACTORY_BOUND_INSTANCE) decides when there is one: any id but the registry's
+    primary is added, and a registry that cannot be read says added. A primary id on a home that is not the machine
+    home contradicts itself, and is added too. Without an id the paths decide, and only ever toward added: a home
+    that is not the machine home, or is <x>/instances/<id> with instances.json in <x> (symlinked or not)."""
+    iid = _BOUND_ID.get() if _BOUND.get() is not None else os.environ.get(INSTANCE_ENV) or None
+    key = (home(), root(), iid)
+    if key not in _ADDED:
+        _ADDED[key] = _added(*key)
+    return _ADDED[key]
+
+
+def _added(h, r, iid):
+    same = os.path.realpath(h) == os.path.realpath(r)
+    if iid is not None:
+        try:
+            reg = instances()
+            return reg is None or iid != primary_id(reg) or not same
+        except FactoryError:
+            return True
+    return not same or any(_is_instance_path(x) for x in (os.path.realpath(h), os.path.abspath(h)))
 
 
 def _is_instance_path(h):
