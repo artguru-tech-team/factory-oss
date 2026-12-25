@@ -1433,14 +1433,22 @@ def instances_show(a):
     return row, "\n".join(f"{k}: {v}" for k, v in row.items())
 
 
+# Commands that only read and write one instance's own files. Every other command uses the machine (T3 threads,
+# agents, quota, GitHub and model logins, cron, servers), so --instance refuses it. Add a command here when it
+# is safe for an instance other than #1.
+INSTANCE_COMMANDS = frozenset({
+    "product", "project", "upload", "plan", "loop", "update", "answers", "resolve", "snooze", "config", "proto",
+    "board", "events", "whoami", "levels", "secret"})
+
+
 @contextlib.contextmanager
 def instance_home(a):
     """--instance <id> (or $FACTORY_INSTANCE) runs the command, and any process it starts, on that instance's home.
     With neither it is instance #1, as before. Children get FACTORY_HOME and not FACTORY_INSTANCE."""
     iid = a.instance or os.environ.get("FACTORY_INSTANCE")
-    if iid and (a.cmd == "instances" or a.fn in (serve, office_serve_public, office_serve_suggest, dispatch_serve)):
-        raise FactoryError(f"`factory {a.cmdname}` runs on the machine home, not on one instance: "
-                           "drop --instance and unset FACTORY_INSTANCE")
+    if iid and a.cmd not in INSTANCE_COMMANDS:
+        raise FactoryError(f"`factory {a.cmdname}` uses the machine, not one instance: drop --instance and unset "
+                           f"FACTORY_INSTANCE (instance commands: {', '.join(sorted(INSTANCE_COMMANDS))})")
     if not iid:
         yield
         return

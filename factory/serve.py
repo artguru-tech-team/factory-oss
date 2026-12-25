@@ -2455,27 +2455,27 @@ def events_data(q):
 
 
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
-# Routes that read or drive the whole machine (T3 threads and agents, quota and token accounts, host files, the
-# machine's own services). With several instances they answer instance #1 and the machine key only: another
-# instance's owner must not read the machine's transcripts or aim its agents. test_serve checks that every
-# POST route is listed here or named as instance-local.
-MACHINE_GET = frozenset({
-    "/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow", "/api/flow/item",
-    "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/", "/api/review-routing"})
-MACHINE_POST = frozenset({
-    "/api/messages", "/api/assign", "/api/inbox/send", "/api/inbox/nudge", "/api/control", "/api/quota",
-    "/api/autopilot", "/api/ask", "/api/pm", "/api/pm/talk", "/api/alerts", "/api/doctor", "/api/budget",
-    "/api/features", "/api/review-routing"})
-
-
+# What a person on an instance other than #1 may reach. Every other route reads or drives the whole machine (T3
+# threads and agents, quota and token accounts, the machine's model and GitHub logins, host files, its own
+# services), so it answers instance #1 and the machine key only. A route that is not named here is closed, so a
+# new one stays closed until someone decides it is instance-local; test_serve pins both lists.
+INSTANCE_LOCAL_GET = frozenset({
+    "/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog", "/api/comms",
+    "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels", "/api/queue", "/api/release",
+    "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"})
+INSTANCE_LOCAL_POST = frozenset({
+    "/api/answers", "/api/board", "/api/bugs", "/api/effort", "/api/growth", "/api/inbox/answer",
+    "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout", "/api/levels",
+    "/api/projects", "/api/protos", "/api/queue", "/api/release", "/api/roadmap", "/api/supervisor",
+    "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"})
 INSTANCE_REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
 
 
-def machine_wide(method, path):
-    """True for a route that reads or drives the machine, not one instance."""
-    if THREAD_MSGS_PATH.fullmatch(path) or MACHINE_AGENTS_PATH.fullmatch(path):
-        return True
-    return path in (MACHINE_POST if method == "POST" else MACHINE_GET)
+def instance_allowed(method, path):
+    """True for a route a person on an instance other than #1 may use."""
+    if method == "POST":
+        return path in INSTANCE_LOCAL_POST
+    return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
 
 
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
@@ -2736,7 +2736,11 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write(f"factory serve: {e}\n")
             self._json(500, {"error": "the instance registry is invalid; see the server log"})
             return None
-        store.REQUIRE_BOUND = reg is not None  # a read with no instance bound is then a bug: it fails, never falls back to #1
+        if reg is not None:
+            store.REQUIRE_BOUND = True  # one-way: from now on a read with no instance bound fails, never falls back to #1
+        elif store.REQUIRE_BOUND:  # never reset, so concurrent requests cannot flip it
+            self._json(500, {"error": "instances.json was removed while the server runs: restart `factory serve`"})
+            return None
         service = via_tunnel and not person  # an Access service token: a machine, not a person
         if service and self.command != "POST":
             self._json(403, {"error": team.SERVICE_REFUSAL})
@@ -2769,7 +2773,7 @@ class Handler(BaseHTTPRequestHandler):
                         self._refuse_instance()
                     return None
                 self.other_instance = reg is not None and not reg[iid].get("primary")
-                if self.other_instance and machine_wide(self.command, path):
+                if self.other_instance and not instance_allowed(self.command, path):
                     self._refuse_instance()  # threads, quota and agents belong to the machine: instance #1 and its operator
                     return None
             else:
@@ -3065,7 +3069,8 @@ def warm_pm():
 
 def run(port=3045):
     store.key()
-    store.REQUIRE_BOUND = store.instances() is not None
+    if store.instances() is not None:
+        store.REQUIRE_BOUND = True
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {os.path.join(store.root(), '.key')}>", file=sys.stderr)
     threading.Thread(target=warm_pm, daemon=True).start()

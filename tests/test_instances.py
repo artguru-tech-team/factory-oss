@@ -163,13 +163,23 @@ class InitTest(Base):
 
     def test_machine_commands_refuse_an_instance(self):
         write_registry(self.root)
-        for argv in (["instances", "list"], ["serve"], ["office", "serve-public"], ["office", "serve-suggest"]):
+        for argv in (["instances", "list"], ["serve"], ["office", "serve-public"], ["office", "serve-suggest"],
+                     ["relay", "list"], ["quota"], ["dispatch", "list"], ["build"], ["cron", "sync"], ["inbox", "sweep"]):
             for env in ({}, {"FACTORY_INSTANCE": "acme-studio"}):
                 with mock.patch.dict(os.environ, env), mock.patch.object(cli, "serve") as srv:
                     code, _, err = self.run_cli(*([] if env else ["--instance", "acme-studio"]), *argv)
                 self.assertEqual(code, 1, (argv, env))
-                self.assertIn("machine home", err)
+                self.assertIn("uses the machine", err)
                 self.assertFalse(srv.called)
+
+    def test_an_instance_command_runs_on_the_instance(self):
+        write_registry(self.root)
+        acme = store.instance_dir("acme-studio")
+        with store.bind(acme):
+            config.set_value("owner.name", "Acme owner")
+        code, out, _ = self.run_cli("--instance", "acme-studio", "product", "list")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.run_cli("--instance", "acme-studio", "config", "get", "owner.name")[1].strip(), "Acme owner")
 
     def test_list_and_show(self):
         code, out, _ = self.run_cli("--json", "instances", "list")

@@ -1204,7 +1204,7 @@ class MultiInstance(unittest.TestCase):
         code, body = self.req("/", email="dan@example.com")  # no prefix is instance #1
         self.assertEqual((code, body), (200, b"<p>MARK-main-page</p>"))
         self.assertEqual(self.req("/i/main/", email="dan@example.com"), (200, b"<p>MARK-main-page</p>"))
-        self.assertEqual(self.req("/i/acme-studio/nope", email="pat@example.com")[0], 404)  # a real route lookup, after the gate
+        self.assertEqual(self.req("/i/main/nope", email="dan@example.com")[0], 404)  # a real route lookup, after the gate
         code, body = self.req("/i/acme-studio/api/answers", {"d1": {"choice": "a"}}, email="ann@example.com")
         self.assertEqual(code, 200)
         with store.bind(self.homes["acme-studio"]):
@@ -1292,12 +1292,12 @@ class MultiInstance(unittest.TestCase):
         on each of those routes, with none of instance #1's data."""
         thread = "/api/threads/main-thread/messages"
         with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.t3_db()}):
-            gets = [p.split("?")[0] for p in self.GET_PATHS if serve.machine_wide("GET", p.split("?")[0])] + [thread]
+            gets = [p.split("?")[0] for p in self.GET_PATHS if not serve.instance_allowed("GET", p.split("?")[0])] + [thread]
             self.assertGreaterEqual(len(gets), 14)
             for path in gets:
                 self.assert_refused(self.req("/i/acme-studio" + path, email="ann@example.com"),
                                     [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"GET {path}")
-            for route in sorted(serve.MACHINE_POST) + ["/api/machines/m1/agents"]:
+            for route in sorted(self.MACHINE_POST) + ["/api/machines/m1/agents"]:
                 self.assert_refused(self.req("/i/acme-studio" + route, {"thread": "main-thread", "text": "hi", "action": "x"},
                                              email="ann@example.com"), [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"POST {route}")
             self.assertEqual(self.req(f"/i/acme-studio{thread}?k={self.key}")[0], 200)  # the machine operator
@@ -1309,24 +1309,30 @@ class MultiInstance(unittest.TestCase):
             self.assertEqual(self.req("/i/acme-studio/api/messages", {"thread": "main-thread", "text": "hi"}, email="ann@example.com")[0], 403)
         self.assertEqual(self.req("/i/main/api/quota", email="olive@example.com")[0], 200)
 
-    def test_every_post_route_is_machine_wide_or_named_instance_local(self):
-        local = {"/api/answers", "/api/board", "/api/bugs", "/api/effort", "/api/growth", "/api/inbox/answer",
-                 "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
-                 "/api/levels", "/api/projects", "/api/protos", "/api/questions", "/api/queue", "/api/release",
-                 "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify",
-                 "/api/uploads"}
-        self.assertEqual(set(serve.POST_ROUTES) - serve.MACHINE_POST - {team.MACHINE_ROUTE}, local)  # a new route needs a decision
-
-    def test_every_get_route_is_machine_wide_or_named_instance_local(self):
-        """Both lists are written out here, so dropping a route from serve.MACHINE_GET, or adding a GET route
-        that is in neither list, fails. The routes are read from the source of Handler._get."""
-        machine = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
-                   "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
-                   "/api/review-routing"}
-        local = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
+    # The routes a person on an instance other than #1 may use, and the machine's, written out so that a route
+    # added to serve without a decision, or moved between the lists, fails here.
+    LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
                  "/api/comms", "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels",
                  "/api/queue", "/api/release", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
-        regexes = {"THREAD_MSGS_PATH", "UPLOAD_PATH", "PROTO_PATH"}  # the thread transcript is machine-wide, the others are not
+    MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
+                   "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
+                   "/api/review-routing"}
+    LOCAL_POST = {"/api/answers", "/api/board", "/api/bugs", "/api/effort", "/api/growth", "/api/inbox/answer",
+                  "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
+                  "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/release", "/api/roadmap",
+                  "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
+    MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/budget", "/api/control",
+                    "/api/doctor", "/api/features", "/api/inbox/nudge", "/api/inbox/send", "/api/messages",
+                    "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+
+    def test_every_post_route_is_named_machine_wide_or_instance_local(self):
+        self.assertEqual(set(serve.POST_ROUTES) - {team.MACHINE_ROUTE}, self.LOCAL_POST | self.MACHINE_POST)
+        self.assertFalse(self.LOCAL_POST & self.MACHINE_POST)
+        self.assertEqual(set(serve.INSTANCE_LOCAL_POST), self.LOCAL_POST)
+
+    def test_every_get_route_is_named_machine_wide_or_instance_local(self):
+        """The routes are read from the source of Handler._get, so a new or dropped GET route fails."""
+        regexes = {"THREAD_MSGS_PATH", "UPLOAD_PATH", "PROTO_PATH"}  # the thread transcript is the machine's, the others are not
         fn = next(n for n in ast.walk(ast.parse(inspect.getsource(serve)))
                   if isinstance(n, ast.FunctionDef) and n.name == "_get")
         found, found_re = set(), set()
@@ -1336,10 +1342,28 @@ class MultiInstance(unittest.TestCase):
             if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "fullmatch"
                     and isinstance(n.func.value, ast.Name) and n.func.value.id.endswith("_PATH")):
                 found_re.add(n.func.value.id)
-        self.assertEqual(found, machine | local)
+        self.assertEqual(found, self.LOCAL_GET | self.MACHINE_GET)
         self.assertEqual(found_re, regexes)
-        self.assertEqual({r for r in machine | local if serve.machine_wide("GET", r)}, machine)
-        self.assertTrue(serve.machine_wide("GET", "/api/threads/t1/messages"))
+        self.assertEqual(set(serve.INSTANCE_LOCAL_GET), self.LOCAL_GET)
+        self.assertEqual({r for r in found if serve.instance_allowed("GET", r)}, self.LOCAL_GET)
+        self.assertFalse(serve.instance_allowed("GET", "/api/threads/t1/messages"))
+        self.assertTrue(serve.instance_allowed("GET", "/protos/feat-x/v1.html"))
+
+    def test_a_route_nobody_decided_on_is_closed_to_a_secondary_instance(self):
+        for method, route in (("GET", "/api/brand-new"), ("POST", "/api/brand-new")):
+            self.assertFalse(serve.instance_allowed(method, route))
+        self.assert_refused(self.req("/i/acme-studio/api/brand-new", email="ann@example.com"), self.marks["main"], "unknown route")
+        self.assertEqual(self.req("/i/main/api/brand-new", email="olive@example.com")[0], 404)  # instance #1: a normal 404
+
+    def test_the_questions_route_is_instance_1s_only(self):
+        """POST /api/questions calls the machine's model account and GitHub login."""
+        with mock.patch.object(serve, "ask_questions", side_effect=AssertionError("must not run")):
+            self.assert_refused(self.req("/i/acme-studio/api/questions", {"idea": "x"}, email="ann@example.com"),
+                                self.marks["main"], "questions")
+        with mock.patch.object(serve, "ask_questions", return_value=(200, {"ok": True})) as ask:
+            self.assertEqual(self.req("/i/main/api/questions", {"idea": "x"}, email="olive@example.com")[0], 200)
+            self.assertEqual(self.req(f"/i/acme-studio/api/questions?k={self.key}", {"idea": "x"})[0], 200)  # the operator
+        self.assertEqual(ask.call_count, 2)
 
     def test_the_queue_agent_action_is_instance_1s_only(self):
         """save_queue relays an agent job to the machine's agents: another instance's owner may not ask for it,
@@ -1403,7 +1427,7 @@ class MultiInstance(unittest.TestCase):
             self.assertNotEqual(code, 500, f"{path}: {body[:200]}")
             for mark in self.marks["main"]:
                 self.assertNotIn(mark.encode(), body, path)
-            if serve.machine_wide("GET", path.split("?")[0]):
+            if not serve.instance_allowed("GET", path.split("?")[0]):
                 self.assertEqual(code, 403, path)
 
     def test_a_missing_key_does_not_say_which_instances_exist(self):
@@ -1419,12 +1443,14 @@ class MultiInstance(unittest.TestCase):
         self.assertNotIn(b"evil", body)
         self.assertNotIn(b"acme", body)
 
-    def test_deleting_the_registry_ends_the_requirement(self):
+    def test_deleting_the_registry_needs_a_restart(self):
         self.assertEqual(self.req("/i/acme-studio/", email="ann@example.com")[0], 200)
         self.assertTrue(store.REQUIRE_BOUND)
         os.remove(os.path.join(self.tmp.name, "instances.json"))
-        self.assertEqual(self.req("/?k=" + self.key)[0], 200)
-        self.assertFalse(store.REQUIRE_BOUND)
+        code, body = self.req("/?k=" + self.key)
+        self.assertEqual(code, 500)  # never a silent fall back to instance #1
+        self.assertIn(b"restart", body)
+        self.assertTrue(store.REQUIRE_BOUND)  # one-way within the process
 
     def test_run_starts_with_a_registry(self):
         """serve.run() reads the key path from the machine home, not from an unbound request."""
