@@ -319,6 +319,29 @@ class InboxTidyTest(Base):
         self.assertEqual(len(first["reminded"]), delegate.TIDY_REMIND_MAX)
         self.assertEqual(sorted(first["reminded"] + second["reminded"]), [f"c{i}" for i in range(7)])
 
+    def test_an_added_instance_does_not_mark_a_reminder_it_cannot_send(self):
+        """relay.enqueue sends nothing off instance #1: marking reminded_at would silence the item for good."""
+        from tests.test_instances import write_registry
+        write_registry(self.tmp.name)
+        acme = store.instance_dir("acme-studio")
+        it = item("r6", kind="action", title="Old question", sender="agent1", thread="t-r6")
+        ans_at = _iso(NOW - timedelta(days=4))
+        with store.bind(acme):
+            store.mkdir(acme)
+            self._seed([it], {"r6": {"choice": "a", "note": "", "at": ans_at}})
+            relay.set_webhook("https://example.com/hook")
+            with mock.patch.object(relay, "deliver_item", return_value=(True, None)) as deliver:
+                summary, text = delegate.tidy(now=NOW)
+                dry, dry_text = delegate.tidy(dry=True, now=NOW)
+            self.assertEqual(summary["reminded"], [])
+            self.assertTrue(summary["reminders_off"])
+            self.assertIn("reminders: off on this instance", text)  # the log says why nothing was reminded
+            self.assertEqual((dry["reminded"], dry["reminders_off"]), ([], True))
+            self.assertIn("reminders: off on this instance", dry_text)
+            self.assertNotIn("reminded_at", store.inbox()["items"][0])
+            self.assertEqual(relay.load_outbox(), [])
+            deliver.assert_not_called()
+
     def test_unparseable_reminded_at_is_reminded_again_not_skipped_forever(self):
         it = item("r1", kind="action", title="Corrupt stamp", sender="agent1", thread="t-r1")
         it["reminded_at"] = "not a date"

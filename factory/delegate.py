@@ -473,8 +473,11 @@ def tidy(dry=False, now=None):
     cutoff = now_dt - timedelta(days=TIDY_DAYS)
     max_age_cutoff = now_dt - timedelta(days=TIDY_REMIND_MAX_AGE_DAYS)
 
+    reminders_off = not store.is_primary()  # an instance other than #1 relays to no thread: nothing would be sent, so nothing is marked reminded
     if dry:
         _, (to_resolve, to_remind, stale, skipped, no_thread, _) = _load_and_plan_tidy(cutoff, max_age_cutoff)
+        if reminders_off:
+            to_remind = []
     else:
         _, (_, _, _, _, _, live_cache) = _load_and_plan_tidy(cutoff, max_age_cutoff)
         with store.lock():
@@ -486,6 +489,8 @@ def tidy(dry=False, now=None):
                 store.close_item(iid, at=now_str)
                 relay.close_item_entries(iid, now_str, now=now_dt)
 
+            if reminders_off:
+                to_remind = []
             if to_remind:
                 box = store.inbox()
                 by_id = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}
@@ -522,6 +527,8 @@ def tidy(dry=False, now=None):
     }
     if delivery_error:
         summary["delivery_error"] = delivery_error
+    if reminders_off:
+        summary["reminders_off"] = True
     prefix = "dry run: would " if dry else "ok: "
     r_verb = "resolve" if dry else "resolved"
     m_verb = "remind" if dry else "reminded"
@@ -551,6 +558,8 @@ def tidy(dry=False, now=None):
         lines.append(f"skipped (protected): {', '.join(skipped)}")
     if no_thread:
         lines.append(f"skipped (no thread): {', '.join(no_thread)}")
+    if reminders_off:
+        lines.append("reminders: off on this instance (only instance #1 relays to threads)")
     if delivery_error:
         lines.append(f"error: {delivery_error}")
     return summary, "\n".join(lines)

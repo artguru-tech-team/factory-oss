@@ -4,10 +4,12 @@ import json
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
 from datetime import datetime, timezone
+from unittest import mock
 
-from factory import build
+from factory import build, store
 
 ORDER_JS = os.path.join(os.path.dirname(__file__), "..", "template", "ui", "focus-order.js")
 NOW = datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc)
@@ -25,6 +27,15 @@ class FocusData(unittest.TestCase):
     PROJECT = {"id": "shop", "closedAt": None, "parked": False, "prs": ["acme/app#7", "acme/app#8"],
                "phases": [["Build", 3, 5, "2026-11-01", "2026-11-20", 1, 2], ["Polish", 0, 4, "2026-11-21", "2026-12-05", 0, 0]]}
     PRS = {"acme/app#7": ["Retry policy", "pass", "Open"], "acme/app#8": ["Old copy", "pass", "Merged"]}
+
+    def setUp(self):  # instance #1's home: no added instance, so every agent and PR counts
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        for patch in (mock.patch.dict(os.environ, {"FACTORY_HOME": tmp.name}), mock.patch.object(store, "REQUIRE_BOUND", False)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        store.forget_instances()
+        self.addCleanup(store.forget_instances)
 
     def lever(self, **kw):
         return {"id": "a1", "project": "shop", "thread": "t-1", "title": "Retry the sync?", "short": "", "context": "", **kw}
@@ -137,8 +148,17 @@ class QueueOrder(unittest.TestCase):
         self.assertEqual(got("2026-11-12T15:00:00Z", "America/New_York"),
                          {"hour": "2026-11-12T16:00:00Z", "tonight": "2026-11-13T01:00:00Z", "tomorrow": "2026-11-13T14:00:00Z", "nextWeek": "2026-11-19T14:00:00Z"})
         # within an hour of 20:00, or past it: three hours from now, on the hour
-        self.assertEqual(got("2026-11-12T18:30:00Z", "Europe/Paris")["tonight"], "2026-11-12T22:00:00Z")
-        self.assertEqual(got("2026-11-12T21:10:00Z", "Europe/Paris")["tonight"], "2026-11-13T01:00:00Z")
+        self.assertEqual(got("2026-11-12T18:30:00Z", "Europe/Paris")["tonight"], "2026-11-12T22:00:00Z")  # 19:30 local: 22:30 rounds up to 23:00
+        self.assertEqual(got("2026-11-12T19:56:00Z", "Europe/Paris")["tonight"], "2026-11-12T22:00:00Z")  # 20:56 local: 23:00 at the latest, never tomorrow
+
+    def test_tonight_is_not_offered_from_21_00_local(self):
+        got = lambda t, tz="Europe/Paris": node("focusSnoozeTimes(new Date(arg))", t, tz)
+        self.assertIsNone(got("2026-11-12T20:00:00Z")["tonight"])  # 21:00 local
+        self.assertIsNone(got("2026-11-12T22:30:00Z")["tonight"])  # 23:30 local: no rolling past midnight
+        late = got("2026-11-12T22:30:00Z")
+        self.assertEqual((late["hour"], late["tomorrow"]), ("2026-11-12T23:30:00Z", "2026-11-13T08:00:00Z"))  # the rest is offered
+        self.assertIsNotNone(got("2026-11-12T19:59:00Z")["tonight"])  # 20:59 local
+        self.assertEqual(node("focusSnoozeTimes(new Date(arg)).tonight", "2026-11-13T01:30:00Z", "America/New_York"), "2026-11-13T04:00:00Z")  # 20:30 in New York: before 21:00, so 23:00
 
     def test_a_snooze_is_shown_in_local_time(self):
         self.assertEqual(node("focusLocalAt(arg)", "2026-11-13T08:00:00Z", "Europe/Paris"), "Fri 13 Nov, 09:00")

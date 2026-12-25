@@ -16,10 +16,24 @@ from .store import FactoryError
 # ---------- commands ----------
 
 
+class GithubRefused(FactoryError):
+    """gh is the machine's GitHub login: an instance other than #1 may not use it."""
+
+
+GITHUB_REFUSED = "GitHub is not available on this instance (it has no GitHub access of its own yet)"
+
+
+def github_allowed():
+    """False on an added instance: callers skip their GitHub reads and show no data, not an error."""
+    return not store.added_instance()
+
+
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
 def run(*cmd):
+    if cmd[0] == "gh" and not github_allowed():  # the one door for gh: every caller goes through here
+        raise GithubRefused(GITHUB_REFUSED)
     try:
         with _gh_slots if cmd[0] == "gh" else nullcontext():
             return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
@@ -193,6 +207,8 @@ def prs_for(keys, warnings):
     """Title, CI state and status of each PR key, one gh call per repo plus one per PR not open
     and not already known merged. A repo or PR gh cannot read is left out (the page shows
     "Not found on GitHub") and warned about."""
+    if not github_allowed():
+        return {}
     out, by_repo = {}, {}
     merged, found, found_at = norm_cache(_merged_prs()), {}, {}
     for k in keys:

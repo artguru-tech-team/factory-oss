@@ -31,9 +31,9 @@ function spendPage(){
 function policiesPage(){
   const b=DATA.board;
   return pageSec("levels","Action levels",viewLevels())
-    +pageSec("review","Review routing",viewReviewRouting())
+    +(DATA.machineRoutes===false?"":pageSec("review","Review routing",viewReviewRouting()))
     +pageSec("intake","Intake rules",b?boardRulesStrip(b,true):`<p class="fog">No intake board in this build.</p>`)
-    +pageSec("comms","Release comms rules",commsRules())
+    +(DATA.machineRoutes===false?"":pageSec("comms","Release comms rules",commsRules()))
     +pageSec("growth","Growth steering",grError?viewGrowth():grD()&&!grLoading?grSteer(grD()):skelBox("Loading growth"));
 }
 function commsRules(){

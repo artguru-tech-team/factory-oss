@@ -50,12 +50,13 @@ function focusLocalAt(iso){
   const d=new Date(iso),D=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"],M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],z=n=>String(n).padStart(2,"0");
   return D[d.getDay()]+" "+d.getDate()+" "+M[d.getMonth()]+", "+z(d.getHours())+":"+z(d.getMinutes());
 }
-/* the four snooze times, as UTC timestamps the server takes (within 14 days), from the browser's local clock:
-   one hour from now, tonight 20:00 (three hours from now, on the hour, once it is within an hour of 20:00 or past it),
-   tomorrow 09:00, next week 09:00 seven days ahead */
+/* the snooze times, as UTC timestamps the server takes (within 14 days), from the browser's local clock:
+   one hour from now; tonight 20:00 (once 20:00 is under an hour away or past: three hours from now on the hour, at the latest 23:00;
+   from 21:00 on tonight is null, the sheet does not offer it); tomorrow 09:00; next week 09:00 seven days ahead */
 function focusSnoozeTimes(now){
   const iso=t=>new Date(Math.floor(t/1e3)*1e3).toISOString().replace(".000Z","Z"),H=36e5,y=now.getFullYear(),m=now.getMonth(),d=now.getDate();
   let tonight=new Date(y,m,d,20).getTime();
-  if(tonight-now.getTime()<H)tonight=Math.ceil((now.getTime()+3*H)/H)*H;
-  return {hour:iso(now.getTime()+H),tonight:iso(tonight),tomorrow:iso(new Date(y,m,d+1,9).getTime()),nextWeek:iso(new Date(y,m,d+7,9).getTime())};
+  if(now.getTime()>=new Date(y,m,d,21).getTime())tonight=null;
+  else if(tonight-now.getTime()<H)tonight=Math.min(Math.ceil((now.getTime()+3*H)/H)*H,new Date(y,m,d,23).getTime());
+  return {hour:iso(now.getTime()+H),tonight:tonight===null?null:iso(tonight),tomorrow:iso(new Date(y,m,d+1,9).getTime()),nextWeek:iso(new Date(y,m,d+7,9).getTime())};
 }

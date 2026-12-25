@@ -249,12 +249,15 @@ try {
   // c5: snooze with 1 h, tonight, tomorrow and next week
   await o.page.keyboard.press("s");
   await o.page.waitForSelector("#focusSnz .fc-sheet");
+  const late = hhmm(Date.now()) >= "21:00";  // from 21:00 local the sheet does not offer Tonight
   const sheetOpts = await o.page.locator(".fc-sheet .fc-opt .lbl").allInnerTexts();
-  check("c5 S opens 1 h, Tonight, Tomorrow and Next week", sheetOpts.join() === "1 h,Tonight,Tomorrow,Next week", sheetOpts.join());
+  check(late ? "c5 after 21:00 S opens 1 h, Tomorrow and Next week (no Tonight)" : "c5 S opens 1 h, Tonight, Tomorrow and Next week",
+    sheetOpts.join() === (late ? "1 h,Tomorrow,Next week" : "1 h,Tonight,Tomorrow,Next week"), sheetOpts.join());
+  const at = name => sheetOpts.indexOf(name);
   const whens = await o.page.locator(".fc-sheet .when").allInnerTexts();
-  check("c5 each shows when it comes back, in local time", whens.length === 4 && whens.every(t => /^\w{3} \d{1,2} \w{3}, \d\d:\d\d$/.test(t)), whens.join());
+  check("c5 each shows when it comes back, in local time", whens.length === sheetOpts.length && whens.every(t => /^\w{3} \d{1,2} \w{3}, \d\d:\d\d$/.test(t)), whens.join());
   const wantTimes = await o.page.evaluate(() => focusSnoozeTimes(new Date()));
-  check("c5 the sheet shows Tomorrow and Next week at 09:00 in the browser's zone", whens[2].endsWith("09:00") && whens[3].endsWith("09:00") && whens[2] === label(Date.parse(wantTimes.tomorrow)) && whens[3] === label(Date.parse(wantTimes.nextWeek)), whens.join());
+  check("c5 the sheet shows Tomorrow and Next week at 09:00 in the browser's zone", whens[at("Tomorrow")].endsWith("09:00") && whens[at("Next week")].endsWith("09:00") && whens[at("Tomorrow")] === label(Date.parse(wantTimes.tomorrow)) && whens[at("Next week")] === label(Date.parse(wantTimes.nextWeek)), whens.join());
   await shot(o.page, "02-snooze-sheet-1280.png");
   const t0 = Date.now();
   await o.page.keyboard.press("1");
@@ -264,13 +267,13 @@ try {
   check("c5 the item left the queue (8 of 10 left)", (await left(o.page)) === "8 of 10 left");
   await o.page.keyboard.press("s");
   await o.page.waitForSelector("#focusSnz .fc-sheet");
-  await o.page.click("#focusSnz [data-fa=snz][data-k='1']");  // Tonight, by click
+  await o.page.click(`#focusSnz [data-fa=snz][data-k='${late ? 0 : 1}']`);  // Tonight, by click (after 21:00 it is not there: 1 h again)
   await nextCard(o.page, ids.tieNone);
   const tonight = Date.parse(item(ids.tieLate).snooze.until);
-  check("c5 Tonight is 20:00 local, or on the hour three hours on when it is already late", tonight > t0 && tonight - t0 <= 24 * 36e5 && hhmm(tonight).endsWith(":00") && (hhmm(t0) < "19:00" ? hhmm(tonight) === "20:00" : true), `${item(ids.tieLate).snooze.until} ${hhmm(tonight)} at ${hhmm(t0)}`);
+  if (!late) check("c5 Tonight is 20:00 local, or on the hour three hours on when it is already late", tonight > t0 && tonight - t0 <= 24 * 36e5 && hhmm(tonight).endsWith(":00") && dayKey(tonight) === dayKey(t0) && (hhmm(t0) < "19:00" ? hhmm(tonight) === "20:00" : true), `${item(ids.tieLate).snooze.until} ${hhmm(tonight)} at ${hhmm(t0)}`);
   await o.page.keyboard.press("s");
   await o.page.waitForSelector("#focusSnz .fc-sheet");
-  await o.page.keyboard.press("3");
+  await o.page.keyboard.press(String(at("Tomorrow") + 1));
   await nextCard(o.page, ids.f1);
   const tom = Date.parse(item(ids.tieNone).snooze.until);
   check("c5 Tomorrow comes back at 09:00 local tomorrow", hhmm(tom) === "09:00" && dayKey(tom) === addDays(dayKey(t0), 1), `${item(ids.tieNone).snooze.until} ${label(tom)}`);
@@ -280,7 +283,7 @@ try {
   check("c5 Esc closes the sheet first, Focus stays open", (await o.page.locator("#focusSnz .fc-sheet").count()) === 0 && (await o.page.locator("#focus .fc-card").count()) === 1);
   await o.page.keyboard.press("s");
   await o.page.waitForSelector("#focusSnz .fc-sheet");
-  await o.page.keyboard.press("4");
+  await o.page.keyboard.press(String(at("Next week") + 1));
   await nextCard(o.page, ids.f2);
   const week = Date.parse(item(ids.f1).snooze.until);
   check("c5 Next week comes back at 09:00 local, seven days ahead", hhmm(week) === "09:00" && dayKey(week) === addDays(dayKey(t0), 7), `${item(ids.f1).snooze.until} ${label(week)}`);

@@ -169,7 +169,7 @@ function focusNext(){
 }
 function focusSnoozeOptions(){
   const t=focusSnoozeTimes(new Date());
-  return [["1 h",t.hour],["Tonight",t.tonight],["Tomorrow",t.tomorrow],["Next week",t.nextWeek]].map(([n,u])=>[n,u,focusLocalAt(u)]);
+  return [["1 h",t.hour],["Tonight",t.tonight],["Tomorrow",t.tomorrow],["Next week",t.nextWeek]].filter(o=>o[1]).map(([n,u])=>[n,u,focusLocalAt(u)]);  // no Tonight from 21:00
 }
 function focusSnoozeOpen(){
   const l=focusCur();if(!l||FOCUS.ro||FOCUS.busy||FOCUS.snz)return;

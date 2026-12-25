@@ -249,7 +249,7 @@ def live_agent_rows():
     """The current agents rows that name a T3 thread, by thread id."""
     with closing(t3.connect()) as con:
         rows, _ = t3.agents(store.products(), store.projects(), con=con)
-    return {r["thread"]: r for r in rows if r.get("thread")}
+    return {r["thread"]: r for r in rows if r.get("thread") and t3.own_row(r)}
 
 
 def live_agent_threads():
@@ -2473,6 +2473,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/events",  # none
     "/api/growth",  # none
     "/api/inbox/open",  # none
+    "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
     "/api/queue",  # none
     "/api/roadmap",  # none
@@ -2503,6 +2504,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/uploads",  # none
 })
 INSTANCE_REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
+ROUTE_REFUSAL = {"error": "not available on this instance", "refused": "instance"}  # a member asking for a machine route
 
 
 def instance_allowed(method, path):
@@ -2510,6 +2512,25 @@ def instance_allowed(method, path):
     if method == "POST":
         return path in INSTANCE_LOCAL_POST
     return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
+
+
+def member_of(reg, email):
+    """(instance id, role) for each instance, in registry order, that the login email belongs to."""
+    for iid in reg:
+        with store.bind(store.instance_dir(iid, reg), iid):
+            w = team.person(email)
+        if w.id or w.owner:
+            yield iid, "owner" if w.owner else "member"
+
+
+def instances_data(who, current):
+    """The instances the caller is in, for the page's instance picker. The machine key is in all of them."""
+    reg = store.instances()
+    if reg is None:
+        return {"instances": [], "current": None}
+    mine = {iid: "owner" for iid in reg} if who is team.OWNER else dict(member_of(reg, who.email))
+    return {"instances": [{"id": iid, "name": reg[iid].get("name") or iid, "role": role} for iid, role in mine.items()],
+            "current": current}
 
 
 def save_team(h, patch):
@@ -2742,6 +2763,7 @@ POST_ROUTES = {
 class Handler(BaseHTTPRequestHandler):
     server_version = "factory"
     timeout = 15  # a client that sends less than its Content-Length cannot hold a thread
+    instance = None  # the id of the instance this request is for; _gate sets it when there is a registry
 
     def _send(self, code, body, ctype, headers=()):
         self.send_response(code)
@@ -2811,6 +2833,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(404, {"error": "post to /i/<id>/api/..., not /i/<id>"})
                 return None
             iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(reg), path)
+            self.instance = iid
             if iid not in reg:
                 if service and (why := team.refusal(team.SERVICE, self._service_route(path))):
                     self._json(403, {"error": why, "refused": "role"})  # the answer a known instance gives for that route
@@ -2820,7 +2843,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._missing_key(path)
                 return None
             self.path = path + ("?" + url.query if url.query else "")
-            self._scope.enter_context(store.bind(store.instance_dir(iid, reg)))
+            self._scope.enter_context(store.bind(store.instance_dir(iid, reg), iid))
             self.other_instance = not reg[iid].get("primary")  # for everyone: people, the key and the service token
             if self.other_instance:
                 self.prefix = f"/i/{iid}/"
@@ -2872,17 +2895,16 @@ class Handler(BaseHTTPRequestHandler):
         """True (after answering 403) when this instance is not #1 and the route is not instance-local: threads,
         quota, agents and the machine's logins belong to the machine, so they answer at instance #1 only."""
         if self.other_instance and not instance_allowed(self.command, path):
-            self._refuse_instance()
+            # a member or the key holder knows the instance exists; a service token must not learn it, so it gets the
+            # answer an unknown id gives
+            self._json(403, INSTANCE_REFUSAL if self.who is team.SERVICE else ROUTE_REFUSAL)
             return True
         return False
 
     @staticmethod
     def _first_instance(reg, email):
         """The first instance (registry order) that email belongs to, or None."""
-        for iid in reg:
-            with store.bind(store.instance_dir(iid, reg)):
-                if (w := team.person(email)).id or w.owner:
-                    return iid
+        return next((iid for iid, _ in member_of(reg, email)), None)
 
     def do_GET(self):
         self._safe(self._get)
@@ -2984,6 +3006,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, changelog_data())
         if p == "/api/team":
             return self._json(200, team.view(self.who))
+        if p == "/api/instances":
+            return self._json(200, instances_data(self.who, self.instance))
         if p == "/api/office":
             office_file = store.path("site", "office.json")
             try:

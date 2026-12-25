@@ -9,8 +9,9 @@ import unittest
 from datetime import datetime, timezone
 from unittest import mock
 
-from factory import board, build, cli, screens, skills, sources, store, t3, tokens
+from factory import board, build, cli, levels, screens, skills, sources, store, t3, tokens
 from tests import datasource_env
+from tests.test_instances import write_registry
 
 NOW = datetime(2026, 10, 27, 12, 0, tzinfo=timezone.utc)
 
@@ -329,6 +330,186 @@ class ThreadCollisionTest(unittest.TestCase):
             # d2 for archived thread t27 has no live session
             lv2 = next(l for l in d["levers"] if l["id"] == "d2")
             self.assertEqual(lv2["target"], "no session")
+
+
+class TwoInstanceTest(unittest.TestCase):
+    """Case c1: each instance's page holds only its own data. One machine, one T3 database, two homes: `main` (the
+    machine home) and `acme-studio`. Acme's product watches the parent folder of every workspace, so T3 hands its
+    build every thread on the machine, and the build must keep only the ones linked to Acme's own projects."""
+    THREADS = {  # thread: (workspace, linked project, native session)
+        "t-main": ("/w/main", "main-proj", "s-main"),
+        "t-free": ("/w/main", None, "s-free"),
+        "t-op": ("/w/main", None, "s-op"),  # instance #1's, with a title that Acme's product key and match text would claim
+        "t-acme": ("/w/acme", "acme-proj", "s-acme")}
+
+    TITLES = {"t-op": "factory/feat/billing MARK-op-secret"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = self.tmp.name
+        self.homes = {"main": root, "acme-studio": os.path.join(root, "instances", "acme-studio")}
+        write_registry(root)
+        for iid, (home, ws) in enumerate(zip(self.homes.values(), ("/w/main", "/w"))):
+            tag = "main" if iid == 0 else "acme"
+            with store.bind(home), mock.patch("sys.stdout"):
+                store.mkdir(home)
+                run("product", "set", f"{tag}-prod", "--name", f"MARK-{tag}-product", "--repo", f"o/{tag}", "--workspace", ws)
+                run("project", "add", f"{tag}-proj", "--product", f"{tag}-prod", "--kind", "build", "--name", f"MARK-{tag}-project")
+                if tag == "acme":  # a match text that instance #1's thread title also contains
+                    run("project", "set", "acme-proj", "--match", "feat")
+                store.write("inbox.json", {"seq": 2, "items": [
+                    {"id": f"{tag}-d1", "project": f"{tag}-proj", "kind": "urgent", "title": f"MARK-{tag}-item", "at": "2026-10-27T10:00:00Z",
+                     "options": [["a", "A"], ["b", "B"]], "reco": "a"}],
+                    "resolved": [{"id": f"{tag}-d0", "project": f"{tag}-proj", "kind": "urgent", "title": f"MARK-{tag}-decision",
+                                  "options": [["a", "A"]], "resolvedAt": "2026-10-26T10:00:00Z", "answer": {"choice": "a", "at": "2026-10-26T10:00:00Z"}}]})
+                levels.set_level(levels.ACTION_IDS[iid], "off", product=f"{tag}-prod", by="owner")
+        for tid, (_, pid, _) in self.THREADS.items():  # each home links its own threads
+            if pid:
+                with store.bind(self.homes["main" if pid.startswith("main") else "acme-studio"]):
+                    store.set_thread_link(tid, pid)
+        self.db = os.path.join(root, "statev2.sqlite")
+        con = sqlite3.connect(self.db)
+        for table, cols in t3.COLUMNS.items():
+            con.execute(f"create table {table} ({', '.join(cols)})")
+        for pid, ws in (("w-main", "/w/main"), ("w-acme", "/w/acme")):
+            con.execute("insert into projection_projects values (?,?,?)", (pid, ws, None))
+        for tid, (ws, _, sid) in self.THREADS.items():
+            con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                        (tid, "w-main" if ws == "/w/main" else "w-acme", self.TITLES.get(tid, f"MARK-{tid}-title"), "2026-10-27T11:00:00Z",
+                         "2026-10-27T11:30:00Z", None, None, json.dumps({"lineage": {"rootThreadId": tid}})))
+            con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
+                        (tid, f"run-{tid}", "running", "2026-10-27T11:00:00Z", None, "{}", "claudeAgent"))
+            con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
+                        (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": sid}})))
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",  # an earlier, finished run of instance #1's thread
+                    ("t-op", "run-t-op-done", "completed", "2026-10-27T09:00:00Z", "2026-10-27T10:00:00Z",
+                     json.dumps({"modelSelection": {"model": "MARK-op-model"}}), "claudeAgent"))
+        con.commit()
+        con.close()
+        self.events = [{"provider": "Claude", "session_id": sid, "time": NOW.timestamp() - 600, "model": "claude-sonnet-5-5",
+                        "input": 100, "output": 50, "cache_read": 0, "cache_write": 0, "total": 150, "cost": 1.0}
+                       for sid in ("s-main", "s-free", "s-op", "s-acme", "s-other-machine-user")]
+        nowhere = os.path.join(root, "nowhere")
+        os.makedirs(os.path.join(nowhere, "claude-skills", "machine-skill"))  # the machine's own skills and quota accounts
+        with open(os.path.join(nowhere, "claude-skills", "machine-skill", "SKILL.md"), "w") as f:
+            f.write("---\nname: machine-skill\ndescription: MARK-machine-skill used on this machine\n---\nbody\n")
+        os.makedirs(os.path.join(nowhere, "t3-caches"))
+        with open(os.path.join(nowhere, "t3-caches", "machine-account.json"), "w") as f:
+            json.dump({"instanceId": "machine-account", "displayName": "MARK-machine-account", "driver": "antigravity",
+                       "usageLimits": {"checkedAt": store.iso(datetime.now(timezone.utc)), "windows": [
+                           {"label": "Gemini · Weekly", "usedPercent": 10.0}]}}, f)
+        patches = [mock.patch.dict(os.environ, {"FACTORY_HOME": root, **datasource_env(
+                       nowhere, FACTORY_T3_DB=self.db, FACTORY_CLAUDE_SKILLS=os.path.join(nowhere, "claude-skills"))}),
+                   mock.patch.object(tokens, "load_events", side_effect=lambda *a, **k: (list(self.events), NOW)),
+                   mock.patch.object(sources, "prs_for", return_value={}),
+                   mock.patch.object(sources, "run_lane", return_value=([[0, 0]] * 14, [])),
+                   mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}),
+                   mock.patch.object(tokens, "fetch_pr_issue_history", return_value=([], []))]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def page(self, iid):
+        with store.bind(self.homes[iid]):
+            return build.collect(NOW)
+
+    def test_c1_the_two_pages_share_no_data(self):
+        main, acme = self.page("main"), self.page("acme-studio")
+        for key in ("products", "answers"):
+            self.assertFalse(set(main[key]) & set(acme[key]), key)
+        for key, ident in (("projects", "id"), ("levers", "id"), ("log", "text"), ("agents", "thread")):
+            self.assertFalse({r[ident] for r in main[key]} & {r[ident] for r in acme[key]}, key)
+            self.assertTrue(main[key] and acme[key], f"{key}: both pages have rows to compare")
+        self.assertFalse(set(main["levels"]["overrides"]["products"]) & set(acme["levels"]["overrides"]["products"]))
+        # nothing of the other instance's own data anywhere in a page; instance #1 may still list the machine's threads
+        for data, other in ((main, "acme"), (acme, "main")):
+            for needle in (f"MARK-{other}-", f"{other}-prod", f"{other}-proj", f"{other}-d"):
+                self.assertNotIn(needle, json.dumps(data))
+        for needle in ("t-main", "t-free", "t-op", "MARK-op-secret", "s-main", "s-free", "s-op", "s-other-machine-user",
+                       "machine-skill", "MARK-machine-account", "MARK-op-model"):  # the machine's: instance #1 only
+            self.assertNotIn(needle, json.dumps(acme))
+        self.assertIn("MARK-op-model", json.dumps(main["agentRates"]))
+        self.assertEqual(acme["agentRates"], [])
+        self.assertIn("MARK-machine-skill", json.dumps(main))  # the fixtures are real: instance #1 does show them
+        self.assertIn("MARK-machine-account", json.dumps(main["accountBudgets"]))
+
+    def test_an_added_instance_keeps_only_threads_linked_to_its_projects(self):
+        main, acme = self.page("main"), self.page("acme-studio")
+        self.assertEqual(sorted(a["thread"] for a in acme["agents"]), ["t-acme"])
+        self.assertEqual(sorted(a["thread"] for a in main["agents"]), ["t-free", "t-main", "t-op"])  # no project: instance #1 only
+        self.assertEqual([a["hc"] for a in acme["agentTokens"] if a["tot"]], [acme["agents"][0]["hc"]])  # one metered row, no stranger's session
+        self.assertEqual(acme["tokenHistory"]["24h"]["claude"], 150)  # the bars and totals count Acme's one session
+        self.assertEqual(main["tokenHistory"]["24h"]["claude"], 750)  # instance #1 still counts the whole machine
+        self.assertEqual({r["id"] for r in acme["projectCosts"]["projects"]}, {"acme-proj"})
+        self.assertIsNone(acme["control"])  # the fill queue and accounts are the machine's
+        stranger = [a for a in main["agentTokens"] if a["who"].startswith("Session ")]
+        self.assertEqual(len(stranger), 1)  # instance #1 still lists a session T3 does not know
+
+    def test_an_added_instances_home_holds_none_of_the_machines_data(self):
+        """The page is filtered, and so are the files the build keeps beside it (agents-last.json): every file in
+        Acme's home is scanned for what belongs to instance #1 and to the machine."""
+        self.page("main"), self.page("acme-studio")
+        last = json.load(open(os.path.join(self.homes["acme-studio"], "agents-last.json")))
+        self.assertEqual(sorted(r["thread"] for r in last["rows"]), ["t-acme"])
+        self.assertEqual(sorted(last["hcs"]), ["t-acme"])  # the handles of its own threads, not the machine's
+        seen = 0
+        for dirpath, _, files in os.walk(self.homes["acme-studio"]):
+            for name in files:
+                seen += 1
+                text = open(os.path.join(dirpath, name), errors="replace").read()
+                for needle in ("t-main", "t-free", "t-op", "MARK-op-secret", "s-main", "s-free", "s-op", "s-other-machine-user",
+                               "MARK-machine-account", "MARK-op-model", "MARK-main-"):
+                    self.assertNotIn(needle, text, f"{needle} in {name}")
+        self.assertGreater(seen, 5)
+        main_last = json.load(open(os.path.join(self.homes["main"], "agents-last.json")))
+        self.assertIn("t-op", main_last["hcs"])  # the control: instance #1 keeps the machine's handles
+
+    def test_a_thread_is_an_added_instances_only_through_a_link(self):
+        """Acme's `match` text, product workspace and product key all fit instance #1's unlinked thread t-op, and
+        Acme's owner controls all three. None of them gives Acme the thread: not the page, not autopilot, not send-to."""
+        from factory import autopilot, serve
+        orig = t3.agents
+        with mock.patch.object(t3, "agents", side_effect=lambda p, pr, now=None, **k: orig(p, pr, NOW, **k)):
+            with store.bind(self.homes["acme-studio"]):
+                self.assertEqual(serve.live_agent_threads(), {"t-acme"})  # the send-to check
+                _, lines = autopilot.run(dry=True, now=NOW)
+                self.assertNotIn("enrol", lines)  # autopilot does nothing on an added instance (see its own tests)
+                self.assertNotIn("t-op", lines)
+                self.assertEqual(sorted(autopilot.agent_rows(store.products(), store.projects(), NOW)), ["t-acme"])
+            with store.bind(self.homes["main"]):
+                self.assertEqual(serve.live_agent_threads(), {"t-main", "t-free", "t-op"})  # instance #1 keeps the machine
+                self.assertIn("t-op", autopilot.agent_rows(store.products(), store.projects(), NOW))
+        with mock.patch.dict(os.environ, store.instance_env("acme-studio")):  # the same on a CLI run on Acme's home
+            self.assertEqual(t3.thread_project("t-op", {"pid": "w-main", "title": self.TITLES["t-op"], "payload": {}},
+                                               {}, {"w-main": "/w/main"}, store.products(), store.projects(), {}), None)
+
+    def test_focus_counts_nothing_of_the_machine_on_an_added_instance(self):
+        """Focus's "unblocks" for an item that names the machine's thread or the machine's PR: 0 on Acme's page, and it
+        reads neither T3 nor gh (it works on the rows the build already holds)."""
+        project = lambda pid, prs: {"id": pid, "closedAt": None, "parked": False, "prs": prs, "phases": []}
+        item = lambda pid, thread, text: {"id": "x", "project": pid, "thread": thread, "title": "Ship it?", "short": "", "context": text}
+        machine = [{"thread": "t-op", "hc": "AAAA", "state": "waiting", "project": None}]  # instance #1's, linked to no project
+        own = [{"thread": "t-acme", "hc": "BBBB", "state": "waiting", "project": "acme-proj"}]
+        prs = {"o/main#5": ["Machine PR", "pass", "Open"], "o/acme#7": ["Acme PR", "pass", "Open"]}
+        boom = AssertionError("Focus read the machine")
+        with mock.patch.object(t3, "connect", side_effect=boom), mock.patch.object(sources, "prs_for", side_effect=boom):
+            with store.bind(self.homes["acme-studio"]):
+                got = build.focus_data(item("acme-proj", "t-op", "https://github.com/o/main/pull/5"), machine + own, [project("acme-proj", ["o/acme#7"])], prs)
+                self.assertEqual(got["unblocks"], {"agents": 0, "projects": 0, "prs": 0})
+                mine = build.focus_data(item("acme-proj", "t-acme", "https://github.com/o/main/pull/5 and #7"), machine + own, [project("acme-proj", ["o/acme#7"])], prs)
+                self.assertEqual(mine["unblocks"], {"agents": 1, "projects": 0, "prs": 1})  # its own thread and its own PR still count
+            with store.bind(self.homes["main"]):  # the control: instance #1 counts the machine's
+                got = build.focus_data(item("main-proj", "t-op", "https://github.com/o/main/pull/5"), machine, [project("main-proj", [])], prs)
+                self.assertEqual(got["unblocks"], {"agents": 1, "projects": 0, "prs": 1})
+
+    def test_a_cli_run_on_an_added_instance_filters_too(self):
+        """`factory --instance acme-studio build` runs on Acme's home, with the machine home beside it."""
+        env = store.instance_env("acme-studio")
+        self.assertEqual(env, {"FACTORY_HOME": self.homes["acme-studio"], "FACTORY_MACHINE_HOME": self.homes["main"], "FACTORY_BOUND_INSTANCE": "acme-studio"})
+        self.assertEqual(store.instance_env("main"), {"FACTORY_HOME": self.homes["main"], "FACTORY_MACHINE_HOME": self.homes["main"], "FACTORY_BOUND_INSTANCE": "main"})
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(sorted(a["thread"] for a in build.collect(NOW)["agents"]), ["t-acme"])
 
 
 class SeriesTest(unittest.TestCase):

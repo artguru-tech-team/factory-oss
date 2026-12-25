@@ -6,6 +6,7 @@ from datetime import date, timedelta
 
 from . import config
 from . import sources
+from . import store
 from .store import FactoryError
 
 
@@ -22,7 +23,8 @@ PRE_FLIP = {"−1", "0", "1", "2", "FLIP"}  # progress.tpl.html: "Avant le flip 
 
 
 def kit_repo():
-    v = config.get("kit.repo")
+    """The design-kit git checkout. None on an added instance: it is a path on the machine, read with the machine's git."""
+    v = None if store.added_instance() else config.get("kit.repo")
     return os.path.expanduser(v) if v else None
 
 
@@ -31,11 +33,11 @@ def kit_ref():
 
 
 def kit_gh():
-    return config.get("kit.gh")
+    return None if store.added_instance() else config.get("kit.gh")
 
 
 def kit_notes():
-    v = config.get("kit.notes")
+    v = None if store.added_instance() else config.get("kit.notes")
     return os.path.expanduser(v) if v else None
 
 

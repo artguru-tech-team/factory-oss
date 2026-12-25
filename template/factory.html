@@ -59,6 +59,11 @@ button[data-tip],a[data-tip],label[data-tip],input[data-tip],select[data-tip],su
 .topbar-in{display:flex;align-items:center;gap:10px;height:48px;padding:0 16px}
 .topbar h1{font-size:14px;white-space:nowrap;flex:none}
 .topbar .sub{font-size:12px;color:var(--fog);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#instTop{flex:none}
+.topbar-in:has(#instTop .inst-pick) .brand-m{display:none}  /* the picker takes the logo's place */
+.topbar-in:has(#instTop .inst-pick) #officeBtn{padding:0 8px}  /* and the Office button steps aside: tighter, still there */
+#instTop .select{height:28px;width:auto;max-width:160px;min-width:0;padding:0 24px 0 8px;font-size:12px;background-position:calc(100% - 12px) 12px,calc(100% - 8px) 12px}
+.side .inst-wrap{padding:0 8px 10px}
 .topbar .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
 @media(max-width:480px){.how-restore{font-size:0;padding:6px}.how-restore::after{content:"?";font-size:13px}.topbar-in{gap:6px;padding:0 12px}}
 .ptabs{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;padding:0 16px 10px}
@@ -107,7 +112,8 @@ main{padding:0 16px 96px;min-width:0}
   .nav svg{color:var(--fog);flex:none}
   .side .sp{flex:1}
   .side .foot{font-size:11px;color:var(--ash);padding:8px}
-  .bottombar,.topbar .brand-m{display:none}
+  .bottombar,.topbar .brand-m,#instTop{display:none}
+  .topbar-in:has(#instTop .inst-pick) #officeBtn{padding:0 12px}
   main{padding:0 32px 48px}
   .topbar-in{padding:0 32px}
   .tabs-wrap{margin:0 -32px;padding:0 32px}
@@ -2911,6 +2917,7 @@ dialog.ask-p.big{width:min(900px,100vw)}
   <div style="min-width:0">
     <header class="topbar"><div class="topbar-in">
       <svg class="brand-m" width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>
+      <span id="instTop"></span>
       <h1 id="title"></h1><span class="sub" id="subtitle"></span>
       <div class="right"><button class="linkbtn how-restore" type="button" id="howRestoreBtn" hidden data-tip="Show the how-to-read help banner for this page.">How to read this page</button><a class="btn" id="officeBtn" aria-disabled="true" data-tip="Habblaud is not wired to the factory yet" tabindex="0" style="opacity:.45;cursor:not-allowed"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 14V4l6-2 6 2v10" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5 7h2M9 7h2M5 10h2M9 10h2" stroke="currentColor" stroke-width="1.3"/></svg>Office</a><button class="btn" type="button" id="askBtn" aria-haspopup="dialog" data-tip="Ask an agent about this page. Keys: / or Ctrl/Cmd-K">Ask<kbd>/</kbd></button><button class="btn primary" type="button" id="qaBtn" popovertarget="qaMenu" aria-haspopup="menu" aria-expanded="false" data-tip="Add a feature, bug, roadmap idea or project, or put an agent to work. Key: N">+ Idea<kbd>N</kbd></button></div>
     </div><nav class="ptabs" id="ptabs" aria-label="Products"></nav></header>
@@ -8977,6 +8984,7 @@ function getRcTextWithFallback(textObj, lang, firstLang){
 }
 
 function loadCommsFromServer(onDone){
+  if(DATA.machineRoutes===false)return;
   commsLoading = !DATA.comms;
   commsError = null;
   if(commsShown()) render();
@@ -9859,6 +9867,7 @@ const REL_VERDICT={"ship-all":["Ship all","ok"],"cherry-pick":["Cherry-pick","wa
 const REL_SCORE={green:"var(--green)",yellow:"var(--orange)",red:"var(--red)"};
 function relRender(){if(route.view==="automation"&&autoTab==="releases")render();}
 function loadReleaseFromServer(){
+  if(DATA.machineRoutes===false)return;
   releaseLoaded=true;if(releaseBusy)return;
   const seq=++releaseSeq;releaseLoading=!DATA.release;releaseError=null;relRender();
   fetch("api/release"+Q).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("HTTP "+r.status));return b;}))
@@ -11961,10 +11970,18 @@ const GROUPS={
   ["skills","Skills","agents/skills"],
   ["coverage","Where did it go?","settings/coverage"]]}
 };
+/* An added instance has none of the machine's routes (release plans, comms, review routing, unreleased changes read
+   them), so the screens that fetch them are not offered: no empty panel, no refused call. build.py sets the flag. */
+const MACHINE_VIEW=/^(ship\/comms\/|ship\/release\/|settings\/policies\/review$)/;
+if(DATA.machineRoutes===false)for(const G of Object.values(GROUPS)){
+  for(const t of G.tabs)if(Array.isArray(t[2]))t[2]=t[2].filter(p=>!MACHINE_VIEW.test(p[2]));
+  G.tabs=G.tabs.filter(t=>!Array.isArray(t[2])||t[2].length);
+}
 /* these tabs are one page. Their pills are its sections (or, on Team, its role drawers), so each keeps its address.
    The value names the screens the page draws: their data loads */
 const ONE_PAGE={"agents/live":["control","agents"],"agents/team":["org"],"factory/spend":["tokens","quota"],
  "factory/health":["jobs","uptime"],"settings/policies":["levels","routing","board","comms","growth"]};
+if(DATA.machineRoutes===false)ONE_PAGE["settings/policies"]=ONE_PAGE["settings/policies"].filter(v=>v!=="routing"&&v!=="comms");
 const SEC_ALIAS={cost:"by-pr",pm:"levels"};  // two old screens whose section has another name
 const TEAM_SECTIONS=["chart","timeline"];  // every other Team pill is a role drawer
 function teamRole(){const n=route.nav;return n&&n[0]==="agents"&&n[1]==="team"&&!TEAM_SECTIONS.includes(n[2])?n[2]:""}
@@ -12823,7 +12840,7 @@ function viewCoverage(){
       for(const [s,label,view,mark] of pillsOf(t))rows+=`<tr><td class="mono fog"${s?' style="padding-left:24px"':""}>${path(view,g,t[0],s)}</td><td class="cov-page"${s?' style="padding-left:24px"':""}>${esc(label)}</td><td>${mkBadge(mark||"")||"built"}</td></tr>`;
     }
   }
-  const old=OLD_WAY.map(([n,w,view,gone])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view&&!gone?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">${esc(gone)}</span>`}</td></tr>`).join("");
+  const old=OLD_WAY.filter(r=>!r[2]||r[3]||ROUTES[viewOf(r[2])])  /* a screen the menu does not offer (an added instance) has no row */.map(([n,w,view,gone])=>`<tr><td>${esc(n)}</td><td class="fog cov-desc">${esc(w)}</td><td>${view&&!gone?`<a class="cov-page" href="${hrefOf(route.product,view)}" style="text-decoration:underline;text-underline-offset:3px">${esc(navLabel(view))}</a>`:`<span class="fog">${esc(gone)}</span>`}</td></tr>`).join("");
   return `<p class="status"><b>Coverage.</b> Every group, tab and sub-tab with its mark, then where each old screen went.</p>
    <div class="panel" style="padding:6px 0;margin-top:14px"><div class="panel-h"><h2>The map</h2><span class="fog" style="font-size:12px">Marks: ${mkBadge("planned")} ${mkBadge("prototype")} ${mkBadge("build")} · a marked tab opens and says what it will do</span></div>
    <div style="padding:0 14px 10px;overflow:auto"><table class="tbl"><thead><tr><th>Route</th><th>Page</th><th>Mark</th></tr></thead><tbody>${rows}</tbody></table></div></div>
@@ -12859,6 +12876,7 @@ function rrPost(body,okMsg){
 }
 function loadRoutingFromServer(){
   RR.loaded=true;
+  if(DATA.machineRoutes===false)return;
   const n=++rrSeq;
   pmFetch("api/review-routing").then(b=>{
     const rr=DATA.reviewRouting;
@@ -13095,7 +13113,9 @@ const HOW_TO_READ={
  "agents/team":"Open on Supervisor, Product manager, Growth or Support sweep shows what that role produced, and what it does. Below, every role and who it reports to, then the last 24 hours of actions in UTC. Green is working, amber late, red failing. Click any other role for its jobs, skills and failure rate.",
  "factory/spend":"Estimated spend and monthly budgets (orange at 80%, red at 100%, where dispatch stops), the quota left per account and the route the dispatcher would pick, then recorded tokens by day, by agent, by PR and by source. One time window applies to the token sections. A PR without a linked session shows cost unknown.",
  "factory/health":"Scheduled jobs and their last run (amber late, red failing), then uptime monitors per product and the alerts they filed. Infra and Incidents are marked: they show no number until it is real.",
- "settings/policies":"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
+ "settings/policies":DATA.machineRoutes===false
+  ?"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Then the intake rules and how the growth agent scores ideas. Each change saves at once."
+  :"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",
@@ -13198,6 +13218,7 @@ function render(){
   const navCnt=k=>k==="today"?badge:k==="pipeline"?shipBadge:"";
   const sideBtn=k=>`<button class="nav" data-group="${k}" aria-current="${ng===k?"page":"false"}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${navCnt(k)}</button>`;
   $("#side").innerHTML=`<div class="brand"><svg width="18" height="18" viewBox="12 12 232 232" aria-hidden="true"><g style="fill:var(--lime)"><rect x="60" y="12" width="40" height="40" rx="5"/><rect x="108" y="12" width="40" height="40" rx="5"/><rect x="156" y="12" width="40" height="40" rx="5"/><rect x="60" y="60" width="40" height="40" rx="5"/><rect x="60" y="108" width="40" height="40" rx="5"/><rect x="108" y="108" width="40" height="40" rx="5"/><rect x="60" y="156" width="40" height="40" rx="5"/><rect x="60" y="204" width="40" height="40" rx="5"/></g></svg>Factory</div>
+   ${instPick("side")}
    ${Object.keys(GROUPS).filter(k=>k!=="settings").map(sideBtn).join("")}
    <div class="sp"></div>
    ${sideBtn("settings")}
@@ -13206,6 +13227,7 @@ function render(){
   $("#ptabs").innerHTML=scoped?keys.map(k=>`<a class="ptab" href="${navHref(k,ng,nt,ns)}" ${cur(k)} ${T(k==="all"?"Show all products.":"Filter to "+DATA.products[k].name+".")}>${k==="all"?"All":esc(DATA.products[k].name)}</a>`).join(""):"";
   $("#bottombar").innerHTML=Object.keys(GROUPS).map(k=>`<button data-group="${k}" aria-current="${ng===k?"page":"false"}" aria-label="${GROUPS[k].label}" ${T(gtip[k])}>${ic(GROUPS[k].icon)}${GROUPS[k].label}${k==="today"?badge:""}</button>`).join("");
   const td=tabDef(ng,nt),here=routeOfView(route.group,route.tab,route.sec);
+  $("#instTop").innerHTML=instPick("top");
   $("#title").textContent=G.label;
   $("#subtitle").textContent=td[1]+(here.label&&!onePage?` · ${here.label}`:"");
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:""}</button>`).join("")}</div></div>`;
@@ -13248,6 +13270,7 @@ function render(){
   if(onTeam)ogAfterRender();
   const ob=$("#officeBtn");
   if(ob && typeof ob.removeAttribute === "function"){
+    ob.style.display=DATA.machineRoutes===false?"none":"";  // the office is the machine's page: its button is not offered on an added instance
     if(DATA.officeInstalled){
       ob.href="office"+(location.search||"");
       ob.removeAttribute("aria-disabled");
