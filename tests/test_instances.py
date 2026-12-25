@@ -192,7 +192,7 @@ class InitTest(Base):
 
 class DoctorTest(Base):
     def test_instances_check(self):
-        self.assertEqual(doctor.instances_checks(), [("instances", True, "not configured")])
+        self.assertEqual(doctor.instances_checks(), [])  # one instance: no row
         write_registry(self.root)
         acme = os.path.join(self.root, "instances", "acme-studio")
         config.set_value("team", TEAM)

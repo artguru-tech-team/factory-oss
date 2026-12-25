@@ -37,8 +37,8 @@ def instances_checks():
     from . import team
     try:
         reg = store.instances()
-        if reg is None:
-            return [("instances", True, "not configured")]
+        if reg is None:  # one instance: the output stays what it was
+            return []
         if store.home() != store.root():  # the other instances' ids and paths are the machine operator's to see
             return []
         bad = []

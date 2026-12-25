@@ -1,8 +1,10 @@
+import ast
 import base64
 import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
 import http.client
+import inspect
 import io
 import json
 import os
@@ -1314,6 +1316,30 @@ class MultiInstance(unittest.TestCase):
                  "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify",
                  "/api/uploads"}
         self.assertEqual(set(serve.POST_ROUTES) - serve.MACHINE_POST - {team.MACHINE_ROUTE}, local)  # a new route needs a decision
+
+    def test_every_get_route_is_machine_wide_or_named_instance_local(self):
+        """Both lists are written out here, so dropping a route from serve.MACHINE_GET, or adding a GET route
+        that is in neither list, fails. The routes are read from the source of Handler._get."""
+        machine = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
+                   "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
+                   "/api/review-routing"}
+        local = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
+                 "/api/comms", "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/levels",
+                 "/api/queue", "/api/release", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
+        regexes = {"THREAD_MSGS_PATH", "UPLOAD_PATH", "PROTO_PATH"}  # the thread transcript is machine-wide, the others are not
+        fn = next(n for n in ast.walk(ast.parse(inspect.getsource(serve)))
+                  if isinstance(n, ast.FunctionDef) and n.name == "_get")
+        found, found_re = set(), set()
+        for n in ast.walk(fn):
+            if isinstance(n, ast.Compare) and isinstance(n.left, ast.Name) and n.left.id == "p":
+                found |= {c.value for c in ast.walk(n.comparators[0]) if isinstance(c, ast.Constant) and isinstance(c.value, str)}
+            if (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "fullmatch"
+                    and isinstance(n.func.value, ast.Name) and n.func.value.id.endswith("_PATH")):
+                found_re.add(n.func.value.id)
+        self.assertEqual(found, machine | local)
+        self.assertEqual(found_re, regexes)
+        self.assertEqual({r for r in machine | local if serve.machine_wide("GET", r)}, machine)
+        self.assertTrue(serve.machine_wide("GET", "/api/threads/t1/messages"))
 
     def test_a_member_runs_every_route_of_their_own_instance(self):
         """Routes run in multi-instance mode too: none fails with a 500 or shows instance #1's data."""
