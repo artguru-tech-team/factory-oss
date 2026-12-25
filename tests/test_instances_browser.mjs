@@ -55,7 +55,7 @@ let checks = 0;
 const check = (msg, ok, extra = "") => { checks++; if (!ok) problems.push(extra ? `${msg}: ${extra}` : msg); };
 
 // the routes an added instance refuses on purpose: T3 threads, quota and agents are the machine's (instance #1)
-const MACHINE = /\/api\/(quota|messages|control|ask|flow|pm|doctor|review-routing|office)\b|\/office\/?$/;
+const MACHINE = /\/api\/(quota|messages|control|ask|flow|pm|doctor|review-routing|comms|release|office)\b|\/office\/?$/;
 const login = async (who, width = 1280, height = 900) => {
   const ctx = await browser.newContext({
     viewport: { width, height },
