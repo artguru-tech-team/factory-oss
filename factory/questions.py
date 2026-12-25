@@ -45,6 +45,9 @@ _trees = {}  # repo -> (read at, paths)
 
 
 def _tree(repo):
+    from . import sources
+    if not sources.github_allowed():
+        return []
     at, paths = _trees.get(repo, (None, []))
     if at is None or time.monotonic() - at > TREE_TTL:
         try:

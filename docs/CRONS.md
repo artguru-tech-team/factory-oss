@@ -71,6 +71,11 @@ to `each` when its data is per instance and its reads are filtered, as the page 
 instance's page keeps only the T3 threads linked to its own projects, with their tokens and costs.
 The jobs idle until an instance has products with repos. Its build still writes the page that tells the owner to add one.
 
+An added instance uses no machine credential, so these jobs do less there than on instance #1: no `gh` call
+(`sources.run` refuses it, and the build skips its GitHub reads and shows no data, not an error: PR rows, the board,
+PR and issue cost history, review routing), no relay, no `claude` run, and autopilot does nothing. Which GitHub access
+a second instance gets is not decided.
+
 ## The factory's own jobs
 
 | Job id | Cron | Window | What it does | Log |

@@ -54,8 +54,6 @@ const problems = [];
 let checks = 0;
 const check = (msg, ok, extra = "") => { checks++; if (!ok) problems.push(extra ? `${msg}: ${extra}` : msg); };
 
-// the routes an added instance refuses on purpose: T3 threads, quota and agents are the machine's (instance #1)
-const MACHINE = /\/api\/(quota|messages|control|ask|flow|pm|doctor|review-routing|comms|release|office)\b|\/office\/?$/;
 const login = async (who, width = 1280, height = 900) => {
   const ctx = await browser.newContext({
     viewport: { width, height },
@@ -63,13 +61,12 @@ const login = async (who, width = 1280, height = 900) => {
   });
   const page = await ctx.newPage();
   const errors = [], calls = [];
-  // a refused machine route logs "Failed to load resource" with no address; the response check below names real failures
-  page.on("console", m => { if (m.type() === "error" && !m.text().startsWith("Failed to load resource")) errors.push(m.text()); });
+  page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", e => errors.push(e.message));
   page.on("request", r => { const p = new URL(r.url()).pathname; if (p.includes("/api/")) calls.push(p); });
   page.on("response", r => {
     const p = new URL(r.url()).pathname;
-    if (p.includes("/api/") && r.status() >= 400 && !MACHINE.test(p)) errors.push(`${r.status()} ${p}`);
+    if (p.includes("/api/") && r.status() >= 400) errors.push(`${r.status()} ${p}`);  // no refused call at all, on any instance
   });
   return { ctx, page, errors, calls };
 };
@@ -80,6 +77,8 @@ const go = async (page, hash) => {
 const text = page => page.innerText("#main");
 const picker = page => page.$$eval(".inst-pick", els => els.filter(e => e.offsetParent).map(e => ({ value: e.value, options: [...e.options].map(o => o.textContent) })));
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+const wide = page => page.evaluate(() => [...document.querySelectorAll("body *")].filter(e => e.offsetParent && e.getBoundingClientRect().right > window.innerWidth + 0.5)
+  .slice(0, 4).map(e => `${e.tagName}#${e.id}.${String(e.className).slice(0, 30)} ${Math.round(e.getBoundingClientRect().right)}`).join(" | "));
 
 // what the page shows for one instance: its data on each screen, and nothing of the other's
 async function checkInstance(page, mine, other, label) {
@@ -108,6 +107,20 @@ async function checkInstance(page, mine, other, label) {
   const chips = await page.$$eval(".lvl-jump-chip", els => els.map(e => e.textContent));
   check(`${label}: Policies lists its own override`, chips.some(c => c.includes(mine.name)), `${chips}`);
   check(`${label}: Policies lists none of the other's`, !chips.some(c => c.includes(other.name)) && !t.includes(other.name), `${chips}`);
+  // the screens that read the machine's routes (release plans, comms, review routing) are on instance #1's page only
+  const views = await page.evaluate(() => Object.values(GROUPS).flatMap(G => G.tabs).flatMap(t => Array.isArray(t[2]) ? t[2] : []).map(p => p[2]));
+  const machine = views.filter(v => /^(ship\/comms\/|ship\/release\/|settings\/policies\/review$)/.test(v));
+  const flag = await page.evaluate(() => DATA.machineRoutes);
+  check(`${label}: machineRoutes is ${mine.machine}`, flag === mine.machine, String(flag));
+  check(`${label}: the machine screens are ${mine.machine ? "offered" : "absent from the menu"}`, mine.machine ? machine.length >= 5 : machine.length === 0, machine.join());
+  const secs = await page.$$eval("[id^='sec-']", els => els.map(e => e.id));
+  check(`${label}: Policies ${mine.machine ? "has" : "has no"} Review routing and Comms rules sections`,
+    mine.machine ? secs.includes("sec-review") && secs.includes("sec-comms") : !secs.includes("sec-review") && !secs.includes("sec-comms"), secs.join());
+  await go(page, "#/all/ship/release/products");  // a typed address of a hidden screen opens nothing of it
+  const rel = await text(page);
+  check(`${label}: the Release plans address ${mine.machine ? "opens the plans" : "shows no plans and calls no route"}`,
+    mine.machine ? /plan/i.test(rel) : !/Release plans/.test(rel), rel.slice(0, 120));
+  await go(page, "#/all/settings/policies/levels");
 }
 
 try {
@@ -162,13 +175,23 @@ try {
   await phone.page.waitForSelector("#instTop .inst-pick");
   pk = await picker(phone.page);
   check("390 px: one visible picker, in the top bar", pk.length === 1 && (await phone.page.$("#instTop .inst-pick")) !== null, JSON.stringify(pk));
-  check("390 px: no horizontal scroll", (await overflow(phone.page)) <= 0, String(await overflow(phone.page)));
+  check("390 px: no horizontal scroll", (await overflow(phone.page)) <= 0, `${await overflow(phone.page)} ${await wide(phone.page)}`);
+  const fit = async () => phone.page.$eval("#instTop .inst-pick", el => {  // the picker is wide enough for the name it shows
+    const cs = getComputedStyle(el), c = document.createElement("canvas").getContext("2d");
+    c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
+    return { name: el.selectedOptions[0].textContent, need: c.measureText(el.selectedOptions[0].textContent).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight), have: el.getBoundingClientRect().width };
+  });
+  let fits = await fit();
+  check("390 px: the picker shows the whole name (Bakery HQ)", fits.have >= fits.need, JSON.stringify(fits));
   await phone.page.screenshot({ path: path.join(outDir, "04-phone-main.png") });
   await phone.page.selectOption("#instTop .inst-pick", "acme-studio");
   await phone.page.waitForURL(/\/i\/acme-studio\/(#.*)?$/);
   await phone.page.waitForSelector("#instTop .inst-pick");
   await go(phone.page, "#/all/inbox/waiting");
   check("390 px: the switch shows the other instance's item", (await text(phone.page)).includes(acme.item) && !(await text(phone.page)).includes(main.item));
+  fits = await fit();
+  check("390 px: the picker shows the whole name (Gallery Studio)", fits.name === "Gallery Studio" && fits.have >= fits.need, JSON.stringify(fits));
+  check("390 px: no horizontal scroll on the added instance", (await overflow(phone.page)) <= 0, String(await overflow(phone.page)));
   await phone.page.screenshot({ path: path.join(outDir, "05-phone-acme.png") });
   check("no console error or failed API call (phone)", phone.errors.length === 0, phone.errors.slice(0, 5).join(" | "));
   await phone.ctx.close();

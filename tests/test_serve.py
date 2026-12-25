@@ -1163,9 +1163,11 @@ class MultiInstance(unittest.TestCase):
 
     REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
 
-    def assert_refused(self, code_body, hidden, what):
+    NOT_HERE = {"error": "not available on this instance", "refused": "instance"}  # a member asks for a machine route
+
+    def assert_refused(self, code_body, hidden, what, expect=None):
         code, body = code_body
-        self.assertEqual((code, json.loads(body)), (403, self.REFUSAL), what)
+        self.assertEqual((code, json.loads(body)), (403, expect or self.REFUSAL), what)
         for mark in hidden:
             self.assertNotIn(mark.encode(), body, what)
 
@@ -1323,11 +1325,11 @@ class MultiInstance(unittest.TestCase):
             self.assertGreaterEqual(len(gets), 14)
             for path in gets:
                 self.assert_refused(self.req("/i/acme-studio" + path, email="ann@example.com"),
-                                    [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"GET {path}")
+                                    [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"GET {path}", expect=self.NOT_HERE)
             for route in sorted(self.MACHINE_POST) + ["/api/machines/m1/agents"]:
                 self.assert_refused(self.req("/i/acme-studio" + route, {"thread": "main-thread", "text": "hi", "action": "x"},
-                                             email="ann@example.com"), [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"POST {route}")
-            self.assert_refused(self.req(f"/i/acme-studio{thread}?k={self.key}"), ["SECRET-OF-INSTANCE-1"], "key on acme")
+                                             email="ann@example.com"), [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"POST {route}", expect=self.NOT_HERE)
+            self.assert_refused(self.req(f"/i/acme-studio{thread}?k={self.key}"), ["SECRET-OF-INSTANCE-1"], "key on acme", expect=self.NOT_HERE)
             self.assertEqual(self.req(f"{thread}?k={self.key}")[0], 200)  # the machine operator, at the root
             self.assertEqual(self.req(f"/i/main{thread}?k={self.key}")[0], 200)
             code, body = self.req("/i/main" + thread, email="olive@example.com")  # instance #1's own owner
@@ -1394,7 +1396,7 @@ class MultiInstance(unittest.TestCase):
                               ("POST", "/api/board"), ("GET", "/api/comms")):
             self.assertFalse(serve.instance_allowed(method, route), route)
             out = self.req("/i/acme-studio" + route, {"title": "x"} if method == "POST" else None, email="ann@example.com")
-            self.assert_refused(out, self.marks["main"], f"{method} {route}")
+            self.assert_refused(out, self.marks["main"], f"{method} {route}", expect=self.NOT_HERE)
         self.assertNotEqual(self.req("/i/main/api/release", email="olive@example.com")[0], 403)  # instance #1 keeps them
 
     def test_every_allow_list_entry_names_its_credential(self):
@@ -1411,9 +1413,9 @@ class MultiInstance(unittest.TestCase):
 
     def test_the_machine_key_and_the_service_token_get_machine_routes_at_the_root_only(self):
         for route in ("/api/quota", "/api/pm", "/api/threads/t1/messages"):
-            self.assert_refused(self.req(f"/i/acme-studio{route}?k={self.key}"), self.marks["main"], f"key {route}")
+            self.assert_refused(self.req(f"/i/acme-studio{route}?k={self.key}"), self.marks["main"], f"key {route}", expect=self.NOT_HERE)
             self.assertNotEqual(self.req(f"{route}?k={self.key}")[1][:40], json.dumps(serve.INSTANCE_REFUSAL).encode()[:40])
-        self.assert_refused(self.req(f"/i/acme-studio/api/assign?k={self.key}", {"x": 1}), self.marks["main"], "key POST")
+        self.assert_refused(self.req(f"/i/acme-studio/api/assign?k={self.key}", {"x": 1}), self.marks["main"], "key POST", expect=self.NOT_HERE)
         self.assertEqual(self.req(f"/i/acme-studio/api/team?k={self.key}")[0], 200)  # instance-local routes still work
         for route in ("/api/alerts", "/api/machines/m1/agents"):  # the token, on an instance that exists or not
             self.assertEqual(self.service(f"/i/acme-studio{route}", {"agents": []}), self.service(f"/i/nope{route}", {"agents": []}))
@@ -1454,14 +1456,14 @@ class MultiInstance(unittest.TestCase):
     def test_a_route_nobody_decided_on_is_closed_to_a_secondary_instance(self):
         for method, route in (("GET", "/api/brand-new"), ("POST", "/api/brand-new")):
             self.assertFalse(serve.instance_allowed(method, route))
-        self.assert_refused(self.req("/i/acme-studio/api/brand-new", email="ann@example.com"), self.marks["main"], "unknown route")
+        self.assert_refused(self.req("/i/acme-studio/api/brand-new", email="ann@example.com"), self.marks["main"], "unknown route", expect=self.NOT_HERE)
         self.assertEqual(self.req("/i/main/api/brand-new", email="olive@example.com")[0], 404)  # instance #1: a normal 404
 
     def test_the_questions_route_is_instance_1s_only(self):
         """POST /api/questions calls the machine's model account and GitHub login."""
         with mock.patch.object(serve, "ask_questions", side_effect=AssertionError("must not run")):
             self.assert_refused(self.req("/i/acme-studio/api/questions", {"idea": "x"}, email="ann@example.com"),
-                                self.marks["main"], "questions")
+                                self.marks["main"], "questions", expect=self.NOT_HERE)
         with mock.patch.object(serve, "ask_questions", return_value=(200, {"ok": True})) as ask:
             self.assertEqual(self.req("/i/main/api/questions", {"idea": "x"}, email="olive@example.com")[0], 200)
             self.assertEqual(self.req(f"/api/questions?k={self.key}", {"idea": "x"})[0], 200)  # the operator, at the root

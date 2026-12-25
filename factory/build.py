@@ -157,6 +157,8 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
             kept = {r["hc"] for r in rows}
             sessions = {hc: s for hc, s in sessions.items() if hc in kept}
             thread_map = {sid: t for sid, t in thread_map.items() if t.get("project") in ids}
+            mine = {t["thread"] for t in thread_map.values()}
+            hcs = {tid: hc for tid, hc in hcs.items() if tid in mine}  # all of it is filtered before agents-last.json is written
         agents_down = None
     except (sqlite3.Error, t3.T3SchemaError, OSError, store.FactoryError) as e:
         saved = store.read("agents-last.json", {})
@@ -420,7 +422,6 @@ def autopilot_data(products, projects, now, warnings):
     except Exception as e:
         by_thread, t3_error = {}, (str(e).splitlines()[0] if str(e) else type(e).__name__)
     inbox_threads = autopilot.open_inbox_threads()
-    own = {p["id"] for p in projects}  # an added instance offers only the sessions linked to its own projects
     rows = []
     for pid in sorted(cfg.get("projects", {})):
         entry = cfg["projects"][pid]
@@ -497,8 +498,7 @@ def autopilot_data(products, projects, now, warnings):
             "error": None, "t3Error": t3_error,
             "next_run": _next_run(now), "last_check": max((r["checked_at"] for r in rows if r["checked_at"]), default=None),
             "last_nudged": nudged, "last_skipped": skipped,
-            "sessions": autopilot_sessions({t: r for t, r in by_thread.items() if r.get("project") in own}
-                                           if store.added_instance() else by_thread)}
+            "sessions": autopilot_sessions(by_thread)}
 
 
 def autopilot_sessions(by_thread):
@@ -740,7 +740,7 @@ def review_routing_data(products, warnings):
         out["error"] = str(e)
         warnings.append(f"review routing: {e}")
         return out
-    repos = sorted({r for p in products.values() for r in p.get("repos") or []})
+    repos = sorted({r for p in products.values() for r in p.get("repos") or []}) if sources.github_allowed() else []
     rows = []
     for repo in repos:
         try:
@@ -929,7 +929,7 @@ def collect(now=None):
         warnings.append(f"t3.url: {e}")
     t3_env = t3.environment_id()
     if t3_url and not t3_env and os.path.exists(t3.db_path()):
-        warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {t3.db_path()}")
+        warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {store.machine_path(t3.db_path())}")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     all_prs = {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}
     try:  # its agents, accounts and fill queue are the machine's: /api/control answers instance #1 only
@@ -981,6 +981,7 @@ def collect(now=None):
         "levers": levers, "answers": answers,
         "prs": all_prs, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
+        "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
@@ -1089,7 +1090,8 @@ def render(data):
         blob = json.dumps(data, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         store.write_text(os.path.join("site", "built-at"), data["builtAt"] + "\n")
         store.write_text(os.path.join("site", "factory.html"), tpl.replace(MARKER, blob))
-        store.write(os.path.join("site", "office.json"), office.build_office_data(data))
+        if not store.added_instance():  # the office feed names the machine; /api/office answers instance #1 only
+            store.write(os.path.join("site", "office.json"), office.build_office_data(data))
         try:
             store.write(os.path.join("site-public", "office-public.json"), public)
         except OSError as e:

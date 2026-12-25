@@ -2502,6 +2502,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/uploads",  # none
 })
 INSTANCE_REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
+ROUTE_REFUSAL = {"error": "not available on this instance", "refused": "instance"}  # a member asking for a machine route
 
 
 def instance_allowed(method, path):
@@ -2862,7 +2863,9 @@ class Handler(BaseHTTPRequestHandler):
         """True (after answering 403) when this instance is not #1 and the route is not instance-local: threads,
         quota, agents and the machine's logins belong to the machine, so they answer at instance #1 only."""
         if self.other_instance and not instance_allowed(self.command, path):
-            self._refuse_instance()
+            # a member or the key holder knows the instance exists; a service token must not learn it, so it gets the
+            # answer an unknown id gives
+            self._json(403, INSTANCE_REFUSAL if self.who is team.SERVICE else ROUTE_REFUSAL)
             return True
         return False
 

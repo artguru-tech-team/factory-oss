@@ -125,7 +125,7 @@ def load(path=None, warnings=None):
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
     except FileNotFoundError:
-        raise FactoryError(f"T3 usage cache not found: {path}")
+        raise FactoryError(f"T3 usage cache not found: {store.machine_path(path)}")
     if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
             and isinstance(d.get("files"), dict)):
         raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {path}")
@@ -306,7 +306,7 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
     warnings = [] if warnings is None else warnings
     path = cache_path()
     if not os.path.exists(path):
-        warnings.append(f"Claude usage cache not found: {path}")
+        warnings.append(f"Claude usage cache not found: {store.machine_path(path)}")
         return [], None
 
     try:
@@ -719,8 +719,9 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
 
     new_cache_str = json.dumps(tokens_cache, sort_keys=True)
     dirty = (orig_cache_str != new_cache_str)
-    # Finding 8: write only when something changed
-    save_tokens_cache(tokens_cache, dirty=dirty)
+    # Finding 8: write only when something changed. An added instance never saves it: it holds every session on the
+    # machine, and its own home keeps only that instance's data.
+    save_tokens_cache(tokens_cache, dirty=dirty and not store.added_instance())
 
     if only_sessions is not None:
         loaded_events = [e for e in loaded_events if e.get("session_id") in only_sessions]
@@ -1230,7 +1231,9 @@ def _pr_history():
 def fetch_pr_issue_history(repos, now=None, warnings=None, limit=PR_FETCH_LIMIT):
     """Merged PRs and closed issues of the last 30 days in each repo, read from GitHub at most
     once an hour (pr-history.json). A failed read serves the last good one, with a warning."""
-    from . import t3
+    from . import sources, t3
+    if not sources.github_allowed():
+        return [], []
     now = now or datetime.now(timezone.utc)
     warnings = [] if warnings is None else warnings
     since = (now - TELEMETRY_WINDOW).date().isoformat()

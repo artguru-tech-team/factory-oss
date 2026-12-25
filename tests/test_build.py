@@ -446,6 +446,25 @@ class TwoInstanceTest(unittest.TestCase):
         stranger = [a for a in main["agentTokens"] if a["who"].startswith("Session ")]
         self.assertEqual(len(stranger), 1)  # instance #1 still lists a session T3 does not know
 
+    def test_an_added_instances_home_holds_none_of_the_machines_data(self):
+        """The page is filtered, and so are the files the build keeps beside it (agents-last.json): every file in
+        Acme's home is scanned for what belongs to instance #1 and to the machine."""
+        self.page("main"), self.page("acme-studio")
+        last = json.load(open(os.path.join(self.homes["acme-studio"], "agents-last.json")))
+        self.assertEqual(sorted(r["thread"] for r in last["rows"]), ["t-acme"])
+        self.assertEqual(sorted(last["hcs"]), ["t-acme"])  # the handles of its own threads, not the machine's
+        seen = 0
+        for dirpath, _, files in os.walk(self.homes["acme-studio"]):
+            for name in files:
+                seen += 1
+                text = open(os.path.join(dirpath, name), errors="replace").read()
+                for needle in ("t-main", "t-free", "t-op", "MARK-op-secret", "s-main", "s-free", "s-op", "s-other-machine-user",
+                               "MARK-machine-account", "MARK-op-model", "MARK-main-"):
+                    self.assertNotIn(needle, text, f"{needle} in {name}")
+        self.assertGreater(seen, 5)
+        main_last = json.load(open(os.path.join(self.homes["main"], "agents-last.json")))
+        self.assertIn("t-op", main_last["hcs"])  # the control: instance #1 keeps the machine's handles
+
     def test_a_thread_is_an_added_instances_only_through_a_link(self):
         """Acme's `match` text, product workspace and product key all fit instance #1's unlinked thread t-op, and
         Acme's owner controls all three. None of them gives Acme the thread: not the page, not autopilot, not send-to."""
@@ -455,7 +474,7 @@ class TwoInstanceTest(unittest.TestCase):
             with store.bind(self.homes["acme-studio"]):
                 self.assertEqual(serve.live_agent_threads(), {"t-acme"})  # the send-to check
                 _, lines = autopilot.run(dry=True, now=NOW)
-                self.assertIn("would enrol acme-proj t-acme", lines)
+                self.assertNotIn("enrol", lines)  # autopilot does nothing on an added instance (see its own tests)
                 self.assertNotIn("t-op", lines)
                 self.assertEqual(sorted(autopilot.agent_rows(store.products(), store.projects(), NOW)), ["t-acme"])
             with store.bind(self.homes["main"]):

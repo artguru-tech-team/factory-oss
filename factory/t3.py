@@ -88,7 +88,7 @@ def closed_threads(tids):
 def connect(path=None):
     path = path or db_path()
     if not os.path.exists(path):
-        raise FactoryError(f"T3 database not found: {path}")
+        raise FactoryError(f"T3 database not found: {store.machine_path(path)}")
     con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     check_schema(con)
     return con

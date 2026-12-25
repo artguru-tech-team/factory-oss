@@ -127,8 +127,8 @@ def primary_id(reg=None):
 
 def is_primary():
     """True in a one-instance factory and in instance #1's home; False in any other instance's home."""
-    reg = instances()
-    return reg is None or os.path.realpath(home()) == os.path.realpath(instance_dir(primary_id(reg), reg))
+    instances()  # a broken registry raises here, as it always did
+    return not added_instance()
 
 
 def instance_dir(iid, reg=None):
@@ -149,8 +149,18 @@ def instance_env(iid):
 
 def added_instance():
     """True for work on an instance other than #1: a request bound to its home, or a process started with instance_env.
-    Compares real paths and reads no registry, so it is cheap enough to ask once per row."""
-    return os.path.realpath(home()) != os.path.realpath(root())
+    Compares real paths, so a trailing slash or ".." changes nothing. A home that is <x>/instances/<id> with
+    instances.json in <x> is an added instance even when FACTORY_MACHINE_HOME is missing (a hand-set FACTORY_HOME)."""
+    h = os.path.realpath(home())
+    if h != os.path.realpath(root()):
+        return True
+    instances_dir = os.path.dirname(h)
+    return os.path.basename(instances_dir) == "instances" and os.path.exists(os.path.join(os.path.dirname(instances_dir), REGISTRY))
+
+
+def machine_path(p):
+    """A path on the machine, for a message: the page of an added instance never shows it."""
+    return "(path not shown)" if added_instance() else p
 
 
 def path(*parts):

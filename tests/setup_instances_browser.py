@@ -25,9 +25,9 @@ PEOPLE = {
 }
 CONTENT = {  # what each instance holds: the page of one must never show a word of the other
     "main": {"product": "bakery", "name": "Bakery", "project": "oven", "pname": "Oven upgrade",
-             "item": "Approve the oven firmware update", "decision": "Pick the bread supplier", "action": levels.ACTION_IDS[0]},
+             "item": "Approve the oven firmware update", "decision": "Pick the bread supplier", "action": levels.ACTION_IDS[0], "machine": True},
     "acme-studio": {"product": "gallery", "name": "Gallery", "project": "prints", "pname": "Print shop",
-                    "item": "Approve the print run", "decision": "Choose the frame vendor", "action": levels.ACTION_IDS[1]},
+                    "item": "Approve the print run", "decision": "Choose the frame vendor", "action": levels.ACTION_IDS[1], "machine": False},
 }
 
 

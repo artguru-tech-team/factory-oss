@@ -812,7 +812,10 @@ def _apply(nudges, now, by="pm", queued=None):
 
 def run(dry=False, only=None, now=None):
     """The `factory autopilot run` core. Returns (summary dict, one-line-per-project text). Two runs never
-    overlap: the second would save a PR state older than the first one's and wake twice."""
+    overlap: the second would save a PR state older than the first one's and wake twice.
+    On an added instance it does nothing: the agents, the relay and the model login it would use are the machine's."""
+    if store.added_instance():
+        return {"paused": False, "results": {}}, "autopilot does not run on this instance: its agents are the machine's"
     if dry:
         return _run(dry, only, now)
     with store.lock(".autopilot-run.lock", wait=False) as got:

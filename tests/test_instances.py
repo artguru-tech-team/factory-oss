@@ -379,6 +379,46 @@ class DoctorTest(Base):
                 self.assertEqual([c[0] for c in doctor.instances_checks()], ["instances"], home)
 
 
+class AddedInstanceTest(Base):
+    """store.added_instance() and is_primary() agree on what is instance #1, however the home is spelled."""
+
+    def check(self, home, machine, added):
+        env = {"FACTORY_HOME": home}
+        with mock.patch.dict(os.environ, env):
+            if machine is None:
+                os.environ.pop("FACTORY_MACHINE_HOME", None)
+            else:
+                os.environ["FACTORY_MACHINE_HOME"] = machine
+            self.assertEqual((store.added_instance(), store.is_primary()), (added, not added), (home, machine))
+
+    def test_spellings_of_instance_1_are_not_an_added_instance(self):
+        write_registry(self.root)
+        acme = os.path.join(self.root, "instances", "acme-studio")
+        os.makedirs(acme)
+        for home in (self.root, self.root + "/", self.root + "//", os.path.join(self.root, "instances", ".."),
+                     os.path.join(self.root, "instances", "acme-studio", "..", "..")):  # a trailing slash and ".." change nothing
+            self.check(home, self.root, False)
+            self.check(home, None, False)
+        link = self.root + "-link"
+        os.symlink(self.root, link)
+        self.addCleanup(os.unlink, link)
+        self.check(link, self.root, False)  # a symlink to the machine home is the machine home
+
+    def test_spellings_of_an_added_instance_are_one(self):
+        write_registry(self.root)
+        acme = os.path.join(self.root, "instances", "acme-studio")
+        os.makedirs(acme)
+        for home in (acme, acme + "/", os.path.join(acme, "..", "acme-studio"), os.path.join(self.root, "instances", "..", "instances", "acme-studio")):
+            self.check(home, self.root, True)
+            self.check(home, None, True)  # a hand-set FACTORY_HOME, no FACTORY_MACHINE_HOME: instances.json is two levels up
+            self.check(home, home, True)  # the home named as its own machine home
+
+    def test_an_instances_folder_without_a_registry_is_not_an_added_instance(self):
+        stray = os.path.join(self.root, "x", "instances", "y")
+        os.makedirs(stray)
+        self.check(stray, None, False)  # no instances.json in x: an ordinary home that happens to sit there
+
+
 class RelayLockTest(Base):
     def test_each_instance_has_its_own_delivery_lock(self):
         from factory import relay

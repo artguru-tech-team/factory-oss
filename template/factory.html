@@ -60,8 +60,8 @@ button[data-tip],a[data-tip],label[data-tip],input[data-tip],select[data-tip],su
 .topbar h1{font-size:14px;white-space:nowrap;flex:none}
 .topbar .sub{font-size:12px;color:var(--fog);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #instTop{flex:none}
-.topbar-in:has(#instTop .inst-pick) .brand-m{display:none}  /* the picker takes the logo's place */
-#instTop .select{height:28px;width:auto;max-width:112px;min-width:0;padding:0 24px 0 8px;font-size:12px;background-position:calc(100% - 12px) 12px,calc(100% - 8px) 12px}
+.topbar-in:has(#instTop .inst-pick) .brand-m,.topbar-in:has(#instTop .inst-pick) #officeBtn{display:none}  /* on a phone the picker takes the logo's and the Office button's room, so the whole name shows */
+#instTop .select{height:28px;width:auto;max-width:160px;min-width:0;padding:0 24px 0 8px;font-size:12px;background-position:calc(100% - 12px) 12px,calc(100% - 8px) 12px}
 .side .inst-wrap{padding:0 8px 10px}
 .topbar .right{margin-left:auto;display:flex;gap:6px;align-items:center;flex:none}
 @media(max-width:480px){.how-restore{font-size:0;padding:6px}.how-restore::after{content:"?";font-size:13px}.topbar-in{gap:6px;padding:0 12px}}
@@ -112,6 +112,7 @@ main{padding:0 16px 96px;min-width:0}
   .side .sp{flex:1}
   .side .foot{font-size:11px;color:var(--ash);padding:8px}
   .bottombar,.topbar .brand-m,#instTop{display:none}
+  .topbar-in:has(#instTop .inst-pick) #officeBtn{display:inline-flex}
   main{padding:0 32px 48px}
   .topbar-in{padding:0 32px}
   .tabs-wrap{margin:0 -32px;padding:0 32px}
@@ -8919,6 +8920,7 @@ function getRcTextWithFallback(textObj, lang, firstLang){
 }
 
 function loadCommsFromServer(onDone){
+  if(DATA.machineRoutes===false)return;
   commsLoading = !DATA.comms;
   commsError = null;
   if(commsShown()) render();
@@ -9801,6 +9803,7 @@ const REL_VERDICT={"ship-all":["Ship all","ok"],"cherry-pick":["Cherry-pick","wa
 const REL_SCORE={green:"var(--green)",yellow:"var(--orange)",red:"var(--red)"};
 function relRender(){if(route.view==="automation"&&autoTab==="releases")render();}
 function loadReleaseFromServer(){
+  if(DATA.machineRoutes===false)return;
   releaseLoaded=true;if(releaseBusy)return;
   const seq=++releaseSeq;releaseLoading=!DATA.release;releaseError=null;relRender();
   fetch("api/release"+Q).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("HTTP "+r.status));return b;}))
@@ -11903,10 +11906,18 @@ const GROUPS={
   ["skills","Skills","agents/skills"],
   ["coverage","Where did it go?","settings/coverage"]]}
 };
+/* An added instance has none of the machine's routes (release plans, comms, review routing, unreleased changes read
+   them), so the screens that fetch them are not offered: no empty panel, no refused call. build.py sets the flag. */
+const MACHINE_VIEW=/^(ship\/comms\/|ship\/release\/|settings\/policies\/review$)/;
+if(DATA.machineRoutes===false)for(const G of Object.values(GROUPS)){
+  for(const t of G.tabs)if(Array.isArray(t[2]))t[2]=t[2].filter(p=>!MACHINE_VIEW.test(p[2]));
+  G.tabs=G.tabs.filter(t=>!Array.isArray(t[2])||t[2].length);
+}
 /* these tabs are one page. Their pills are its sections (or, on Team, its role drawers), so each keeps its address.
    The value names the screens the page draws: their data loads */
 const ONE_PAGE={"agents/live":["control","agents"],"agents/team":["org"],"factory/spend":["tokens","quota"],
  "factory/health":["jobs","uptime"],"settings/policies":["levels","routing","board","comms","growth"]};
+if(DATA.machineRoutes===false)ONE_PAGE["settings/policies"]=ONE_PAGE["settings/policies"].filter(v=>v!=="routing"&&v!=="comms");
 const SEC_ALIAS={cost:"by-pr",pm:"levels"};  // two old screens whose section has another name
 const TEAM_SECTIONS=["chart","timeline"];  // every other Team pill is a role drawer
 function teamRole(){const n=route.nav;return n&&n[0]==="agents"&&n[1]==="team"&&!TEAM_SECTIONS.includes(n[2])?n[2]:""}
@@ -12777,6 +12788,7 @@ function rrPost(body,okMsg){
 }
 function loadRoutingFromServer(){
   RR.loaded=true;
+  if(DATA.machineRoutes===false)return;
   const n=++rrSeq;
   pmFetch("api/review-routing").then(b=>{
     const rr=DATA.reviewRouting;
@@ -13168,6 +13180,7 @@ function render(){
   if(onTeam)ogAfterRender();
   const ob=$("#officeBtn");
   if(ob && typeof ob.removeAttribute === "function"){
+    ob.style.display=DATA.machineRoutes===false?"none":"";  // the office is the machine's page: its button is not offered on an added instance
     if(DATA.officeInstalled){
       ob.href="office"+(location.search||"");
       ob.removeAttribute("aria-disabled");
