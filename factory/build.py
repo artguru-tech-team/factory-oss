@@ -148,7 +148,7 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
             proj_out = {}
             rows, sessions = t3.agents(products, projects, now, con, proj_out=proj_out, include_gone_proj=True)
             thread_map, hcs = t3.thread_attribution_map(con, products, projects, proj=proj_out or None)
-            rates = t3.success_rates(con, now)
+            rates = [] if store.added_instance() else t3.success_rates(con, now)  # outcomes of the machine's agents
         if store.added_instance():
             # T3 is the machine's: this instance keeps the threads linked to its own projects. A thread with no
             # project stays on instance #1's page, and a token or cost row follows its thread.

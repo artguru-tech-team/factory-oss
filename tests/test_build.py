@@ -382,6 +382,9 @@ class TwoInstanceTest(unittest.TestCase):
                         (tid, f"run-{tid}", "running", "2026-10-27T11:00:00Z", None, "{}", "claudeAgent"))
             con.execute("insert into orchestration_v2_projection_provider_threads values (?,?,?)",
                         (tid, "claudeAgent", json.dumps({"nativeThreadRef": {"nativeId": sid}})))
+        con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",  # an earlier, finished run of instance #1's thread
+                    ("t-op", "run-t-op-done", "completed", "2026-10-27T09:00:00Z", "2026-10-27T10:00:00Z",
+                     json.dumps({"modelSelection": {"model": "MARK-op-model"}}), "claudeAgent"))
         con.commit()
         con.close()
         self.events = [{"provider": "Claude", "session_id": sid, "time": NOW.timestamp() - 600, "model": "claude-sonnet-5-5",
@@ -424,8 +427,10 @@ class TwoInstanceTest(unittest.TestCase):
             for needle in (f"MARK-{other}-", f"{other}-prod", f"{other}-proj", f"{other}-d"):
                 self.assertNotIn(needle, json.dumps(data))
         for needle in ("t-main", "t-free", "t-op", "MARK-op-secret", "s-main", "s-free", "s-op", "s-other-machine-user",
-                       "machine-skill", "MARK-machine-account"):  # the machine's: instance #1 only
+                       "machine-skill", "MARK-machine-account", "MARK-op-model"):  # the machine's: instance #1 only
             self.assertNotIn(needle, json.dumps(acme))
+        self.assertIn("MARK-op-model", json.dumps(main["agentRates"]))
+        self.assertEqual(acme["agentRates"], [])
         self.assertIn("MARK-machine-skill", json.dumps(main))  # the fixtures are real: instance #1 does show them
         self.assertIn("MARK-machine-account", json.dumps(main["accountBudgets"]))
 

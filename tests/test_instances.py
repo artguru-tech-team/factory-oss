@@ -340,6 +340,15 @@ class EachTest(Base):
         self.assertIn("main: exit 127", out)
         self.assertIn("acme-studio: exit 127", out)
 
+    def test_an_inherited_instance_flag_is_dropped_when_there_is_a_registry(self):
+        write_registry(self.root)
+        self.each(env={store.ADDED_ENV: "1"})  # instance #1 must not run as an added instance
+        self.assertEqual([r[1] for r in self.ran()], ["-", "1"])
+
+    def test_without_a_registry_an_inherited_instance_flag_stays(self):
+        self.each(env={store.ADDED_ENV: "1"})  # a run on an added instance's own home cannot see the registry
+        self.assertEqual([r[1] for r in self.ran()], ["1"])
+
     def test_with_no_registry_it_runs_once_on_the_home_itself(self):
         code, out, _ = self.each()
         self.assertEqual((code, self.ran()), (0, [[self.root, "-", "-"]]))
