@@ -339,7 +339,10 @@ class TwoInstanceTest(unittest.TestCase):
     THREADS = {  # thread: (workspace, linked project, native session)
         "t-main": ("/w/main", "main-proj", "s-main"),
         "t-free": ("/w/main", None, "s-free"),
+        "t-op": ("/w/main", None, "s-op"),  # instance #1's, with a title that Acme's product key and match text would claim
         "t-acme": ("/w/acme", "acme-proj", "s-acme")}
+
+    TITLES = {"t-op": "factory/feat/billing MARK-op-secret"}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -353,6 +356,8 @@ class TwoInstanceTest(unittest.TestCase):
                 store.mkdir(home)
                 run("product", "set", f"{tag}-prod", "--name", f"MARK-{tag}-product", "--repo", f"o/{tag}", "--workspace", ws)
                 run("project", "add", f"{tag}-proj", "--product", f"{tag}-prod", "--kind", "build", "--name", f"MARK-{tag}-project")
+                if tag == "acme":  # a match text that instance #1's thread title also contains
+                    run("project", "set", "acme-proj", "--match", "feat")
                 store.write("inbox.json", {"seq": 2, "items": [
                     {"id": f"{tag}-d1", "project": f"{tag}-proj", "kind": "urgent", "title": f"MARK-{tag}-item", "at": "2026-10-27T10:00:00Z",
                      "options": [["a", "A"], ["b", "B"]], "reco": "a"}],
@@ -371,7 +376,7 @@ class TwoInstanceTest(unittest.TestCase):
             con.execute("insert into projection_projects values (?,?,?)", (pid, ws, None))
         for tid, (ws, _, sid) in self.THREADS.items():
             con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
-                        (tid, "w-main" if ws == "/w/main" else "w-acme", f"MARK-{tid}-title", "2026-10-27T11:00:00Z",
+                        (tid, "w-main" if ws == "/w/main" else "w-acme", self.TITLES.get(tid, f"MARK-{tid}-title"), "2026-10-27T11:00:00Z",
                          "2026-10-27T11:30:00Z", None, None, json.dumps({"lineage": {"rootThreadId": tid}})))
             con.execute("insert into orchestration_v2_projection_runs values (?,?,?,?,?,?,?)",
                         (tid, f"run-{tid}", "running", "2026-10-27T11:00:00Z", None, "{}", "claudeAgent"))
@@ -381,13 +386,21 @@ class TwoInstanceTest(unittest.TestCase):
         con.close()
         self.events = [{"provider": "Claude", "session_id": sid, "time": NOW.timestamp() - 600, "model": "claude-sonnet-5-5",
                         "input": 100, "output": 50, "cache_read": 0, "cache_write": 0, "total": 150, "cost": 1.0}
-                       for sid in ("s-main", "s-free", "s-acme", "s-other-machine-user")]
+                       for sid in ("s-main", "s-free", "s-op", "s-acme", "s-other-machine-user")]
         nowhere = os.path.join(root, "nowhere")
-        patches = [mock.patch.dict(os.environ, {"FACTORY_HOME": root, **datasource_env(nowhere, FACTORY_T3_DB=self.db)}),
+        os.makedirs(os.path.join(nowhere, "claude-skills", "machine-skill"))  # the machine's own skills and quota accounts
+        with open(os.path.join(nowhere, "claude-skills", "machine-skill", "SKILL.md"), "w") as f:
+            f.write("---\nname: machine-skill\ndescription: MARK-machine-skill used on this machine\n---\nbody\n")
+        os.makedirs(os.path.join(nowhere, "t3-caches"))
+        with open(os.path.join(nowhere, "t3-caches", "machine-account.json"), "w") as f:
+            json.dump({"instanceId": "machine-account", "displayName": "MARK-machine-account", "driver": "antigravity",
+                       "usageLimits": {"checkedAt": store.iso(datetime.now(timezone.utc)), "windows": [
+                           {"label": "Gemini · Weekly", "usedPercent": 10.0}]}}, f)
+        patches = [mock.patch.dict(os.environ, {"FACTORY_HOME": root, **datasource_env(
+                       nowhere, FACTORY_T3_DB=self.db, FACTORY_CLAUDE_SKILLS=os.path.join(nowhere, "claude-skills"))}),
                    mock.patch.object(tokens, "load_events", side_effect=lambda *a, **k: (list(self.events), NOW)),
                    mock.patch.object(sources, "prs_for", return_value={}),
                    mock.patch.object(sources, "run_lane", return_value=([[0, 0]] * 14, [])),
-                   mock.patch.object(skills, "collect", return_value=([], [], 0.0)),
                    mock.patch.object(board, "collect", return_value={"cards": [], "fetchedAt": None, "error": None}),
                    mock.patch.object(tokens, "fetch_pr_issue_history", return_value=([], []))]
         for patch in patches:
@@ -410,20 +423,42 @@ class TwoInstanceTest(unittest.TestCase):
         for data, other in ((main, "acme"), (acme, "main")):
             for needle in (f"MARK-{other}-", f"{other}-prod", f"{other}-proj", f"{other}-d"):
                 self.assertNotIn(needle, json.dumps(data))
-        for needle in ("t-main", "t-free", "s-main", "s-free", "s-other-machine-user"):  # the machine's: instance #1 only
+        for needle in ("t-main", "t-free", "t-op", "MARK-op-secret", "s-main", "s-free", "s-op", "s-other-machine-user",
+                       "machine-skill", "MARK-machine-account"):  # the machine's: instance #1 only
             self.assertNotIn(needle, json.dumps(acme))
+        self.assertIn("MARK-machine-skill", json.dumps(main))  # the fixtures are real: instance #1 does show them
+        self.assertIn("MARK-machine-account", json.dumps(main["accountBudgets"]))
 
     def test_an_added_instance_keeps_only_threads_linked_to_its_projects(self):
         main, acme = self.page("main"), self.page("acme-studio")
         self.assertEqual(sorted(a["thread"] for a in acme["agents"]), ["t-acme"])
-        self.assertEqual(sorted(a["thread"] for a in main["agents"]), ["t-free", "t-main"])  # no project: instance #1 only
+        self.assertEqual(sorted(a["thread"] for a in main["agents"]), ["t-free", "t-main", "t-op"])  # no project: instance #1 only
         self.assertEqual([a["hc"] for a in acme["agentTokens"] if a["tot"]], [acme["agents"][0]["hc"]])  # one metered row, no stranger's session
         self.assertEqual(acme["tokenHistory"]["24h"]["claude"], 150)  # the bars and totals count Acme's one session
-        self.assertEqual(main["tokenHistory"]["24h"]["claude"], 600)  # instance #1 still counts the whole machine
+        self.assertEqual(main["tokenHistory"]["24h"]["claude"], 750)  # instance #1 still counts the whole machine
         self.assertEqual({r["id"] for r in acme["projectCosts"]["projects"]}, {"acme-proj"})
         self.assertIsNone(acme["control"])  # the fill queue and accounts are the machine's
         stranger = [a for a in main["agentTokens"] if a["who"].startswith("Session ")]
         self.assertEqual(len(stranger), 1)  # instance #1 still lists a session T3 does not know
+
+    def test_a_thread_is_an_added_instances_only_through_a_link(self):
+        """Acme's `match` text, product workspace and product key all fit instance #1's unlinked thread t-op, and
+        Acme's owner controls all three. None of them gives Acme the thread: not the page, not autopilot, not send-to."""
+        from factory import autopilot, serve
+        orig = t3.agents
+        with mock.patch.object(t3, "agents", side_effect=lambda p, pr, now=None, **k: orig(p, pr, NOW, **k)):
+            with store.bind(self.homes["acme-studio"]):
+                self.assertEqual(serve.live_agent_threads(), {"t-acme"})  # the send-to check
+                _, lines = autopilot.run(dry=True, now=NOW)
+                self.assertIn("would enrol acme-proj t-acme", lines)
+                self.assertNotIn("t-op", lines)
+                self.assertEqual(sorted(autopilot.agent_rows(store.products(), store.projects(), NOW)), ["t-acme"])
+            with store.bind(self.homes["main"]):
+                self.assertEqual(serve.live_agent_threads(), {"t-main", "t-free", "t-op"})  # instance #1 keeps the machine
+                self.assertIn("t-op", autopilot.agent_rows(store.products(), store.projects(), NOW))
+        with mock.patch.dict(os.environ, store.instance_env("acme-studio")):  # the same on a CLI run on Acme's home
+            self.assertEqual(t3.thread_project("t-op", {"pid": "w-main", "title": self.TITLES["t-op"], "payload": {}},
+                                               {}, {"w-main": "/w/main"}, store.products(), store.projects(), {}), None)
 
     def test_a_cli_run_on_an_added_instance_filters_too(self):
         """`factory --instance acme-studio build` sees its own home as the machine home: the flag tells it."""

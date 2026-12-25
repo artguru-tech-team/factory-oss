@@ -173,7 +173,7 @@ def agent_rows(products, projects, now=None, con=None):
         for r in rows.values():
             if r.get("state") == "stalled" and r.get("workers_running", 0) > 0:
                 r["state"] = "running"
-    return rows
+    return {tid: r for tid, r in rows.items() if t3.own_row(r)}
 
 
 def _all_paused(cfg):

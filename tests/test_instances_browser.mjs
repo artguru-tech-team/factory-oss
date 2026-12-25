@@ -126,8 +126,9 @@ try {
   // switch: the same login, the other instance
   olive.calls.length = 0;
   await olive.page.selectOption(".side .inst-pick", "acme-studio");
-  await olive.page.waitForURL(/\/i\/acme-studio\/$/);
+  await olive.page.waitForURL(/\/i\/acme-studio\/(#.*)?$/);
   await olive.page.waitForSelector(".side .inst-pick");
+  check("the switch keeps the screen (the hash)", olive.page.url().endsWith("#/all/settings/policies/levels"), olive.page.url());
   pk = await picker(olive.page);
   check("after the switch the picker shows the new instance", pk[0]?.value === "acme-studio", pk[0]?.value);
   await olive.page.waitForTimeout(400);
@@ -138,7 +139,7 @@ try {
   await olive.page.screenshot({ path: path.join(outDir, "03-acme-policies.png") });
 
   await olive.page.selectOption(".side .inst-pick", "main");  // and back
-  await olive.page.waitForURL(/\/i\/main\/$/);
+  await olive.page.waitForURL(/\/i\/main\/(#.*)?$/);
   await olive.page.waitForSelector(".side .inst-pick");
   await checkInstance(olive.page, main, acme, "Bakery HQ again");
   check("no console error or failed API call (olive)", olive.errors.length === 0, olive.errors.slice(0, 5).join(" | "));
@@ -164,7 +165,7 @@ try {
   check("390 px: no horizontal scroll", (await overflow(phone.page)) <= 0, String(await overflow(phone.page)));
   await phone.page.screenshot({ path: path.join(outDir, "04-phone-main.png") });
   await phone.page.selectOption("#instTop .inst-pick", "acme-studio");
-  await phone.page.waitForURL(/\/i\/acme-studio\/$/);
+  await phone.page.waitForURL(/\/i\/acme-studio\/(#.*)?$/);
   await phone.page.waitForSelector("#instTop .inst-pick");
   await go(phone.page, "#/all/inbox/waiting");
   check("390 px: the switch shows the other instance's item", (await text(phone.page)).includes(acme.item) && !(await text(phone.page)).includes(main.item));

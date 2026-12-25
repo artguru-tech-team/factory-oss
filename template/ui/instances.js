@@ -7,6 +7,6 @@ function instPick(where){  // the picker, or "" while this person is in one inst
   return where==="side"?`<div class="inst-wrap">${sel}</div>`:sel;
 }
 document.addEventListener("change",e=>{
-  if(e.target.classList?.contains("inst-pick"))location.href="/i/"+encodeURIComponent(e.target.value)+"/"+location.search;  // the key, if any, goes along
+  if(e.target.classList?.contains("inst-pick"))location.href="/i/"+encodeURIComponent(e.target.value)+"/"+location.search+location.hash;  // the key and the screen go along
 });
 fetch("api/instances"+Q).then(r=>r.ok?r.json():Promise.reject(r)).then(b=>{instList=b;renderPreservingDraft()},()=>{});  // not signed in or one instance: no picker

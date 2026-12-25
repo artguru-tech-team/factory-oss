@@ -59,8 +59,10 @@ With `instances.json` (see `factory instances init`), each instance has its own 
 Six jobs work on that data, so their cron lines run through `factory instances each -- <command>`, one
 run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`,
 `relay`, `inbox-sweep` and `inbox-tidy`. Runs go one after the other. Every instance runs even when
-one fails, and `each` exits 1 if any run failed, so the `factory job run` record shows it. With no
-`instances.json`, `each` runs the command once on the home, so the line behaves as it did.
+one fails, and `each` exits 1 if any run failed, so the `factory job run` record shows it. A broken
+`instances.json` makes `each` fail before it runs anything, so the six wrapped jobs fail, instance #1's
+included, until the file is fixed. With no `instances.json`, `each` runs the command once on the home, so
+the line behaves as it did.
 
 The other jobs stay single and run on instance #1's home: they read the machine (T3, quota, tokens,
 uptime, the public office) or send mail and GitHub traffic for the machine's products (`release*`,

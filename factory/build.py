@@ -153,7 +153,7 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
             # T3 is the machine's: this instance keeps the threads linked to its own projects. A thread with no
             # project stays on instance #1's page, and a token or cost row follows its thread.
             ids = {p["id"] for p in projects}
-            rows = [r for r in rows if r.get("project") in ids]
+            rows = [r for r in rows if t3.own_row(r)]
             kept = {r["hc"] for r in rows}
             sessions = {hc: s for hc, s in sessions.items() if hc in kept}
             thread_map = {sid: t for sid, t in thread_map.items() if t.get("project") in ids}
@@ -212,6 +212,8 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
 
 
 def skills_data(now, warnings):
+    if store.added_instance():  # the skills, their descriptions and who used them are the machine's ~/.claude
+        return []
     try:
         skills_list, skill_warns, _ = skills.collect(now=now)
         warnings.extend(skill_warns)
@@ -862,7 +864,7 @@ def collect(now=None):
     acct_budget_meta = {}
     try:
         account_budgets = budget.status_accounts(
-            now=now, events=all_events,
+            now=now, accounts=[] if store.added_instance() else None, events=all_events,  # the quota accounts are the machine's
             session_to_thread=session_to_thread, meta=acct_budget_meta)
     except Exception as e:
         warnings.append(f"account budgets: {e}")

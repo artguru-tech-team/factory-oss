@@ -249,7 +249,7 @@ def live_agent_rows():
     """The current agents rows that name a T3 thread, by thread id."""
     with closing(t3.connect()) as con:
         rows, _ = t3.agents(store.products(), store.projects(), con=con)
-    return {r["thread"]: r for r in rows if r.get("thread")}
+    return {r["thread"]: r for r in rows if r.get("thread") and t3.own_row(r)}
 
 
 def live_agent_threads():
