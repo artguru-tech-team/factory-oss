@@ -150,7 +150,7 @@ def _call(left, *args):
             got.append(digest.call_model(*args, system=SYSTEM, job="factory-questions", timeout=left))
         except Exception as e:
             got.append(e)
-    t = threading.Thread(target=call, daemon=True)
+    t = threading.Thread(target=store.carry(call), daemon=True)
     t.start()
     t.join(left)
     if not got:

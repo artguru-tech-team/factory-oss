@@ -2,6 +2,7 @@ import base64
 import contextlib
 from datetime import datetime, timedelta, timezone
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -14,7 +15,9 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor
+from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor, team
+from tests.test_team import KEY, token, tunnel
+from tests.test_instances import tree, write_registry
 
 
 class ServerTest(unittest.TestCase):
@@ -1078,6 +1081,198 @@ class RenderConcurrencyTest(unittest.TestCase):
             list(ex.map(lambda t: build.render({"builtAt": t, "pad": "x" * 200000}), stamps))
         self.assertEqual(self.page()["builtAt"], stamps[-1])  # parses: no mixed write; the newest wins
         self.assertEqual([f for f in os.listdir(store.path("site")) if f.endswith(".tmp")], [])
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        return None
+
+
+class MultiInstance(unittest.TestCase):
+    """Two instances on one machine. `main` is the existing home (instance #1), `acme-studio` lives under it.
+    Case c2: a person who belongs only to one instance is refused by the server on the other one."""
+    GET_PATHS = (
+        "/", "/factory.html", "/office", "/office/", "/api/answers", "/api/doctor", "/api/ask", "/api/ask/route",
+        "/api/flow", "/api/flow/item?id=x", "/api/inbox/open", "/api/messages?thread=t", "/api/events",
+        "/api/board/timeline", "/api/roadmap", "/api/effort", "/api/board", "/api/quota", "/api/queue", "/api/levels",
+        "/api/pm", "/api/pm/talk", "/api/control", "/api/growth", "/api/support-outputs", "/api/release",
+        "/api/supervisor", "/api/review-routing", "/api/comms", "/api/changelog", "/api/team", "/api/office",
+        "/api/threads/t1/messages", "/nope")
+    UPLOAD = "0123456789abcdef01234567"
+    PROTO = "protos/feat-x/v1.html"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        signing = mock.MagicMock()
+        signing.get_signing_key_from_jwt.return_value.key = KEY.public_key()
+        for patch in (mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name}),
+                      mock.patch.object(store, "REQUIRE_BOUND", False),
+                      mock.patch.object(access_jwt, "_get_jwks", return_value=signing)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        root = self.tmp.name
+        write_registry(root)
+        self.homes = {"main": root, "acme-studio": os.path.join(root, "instances", "acme-studio")}
+        self.marks = {iid: [f"MARK-{iid}-{what}" for what in ("page", "inbox", "proto", "upload", "event", "team")]
+                      for iid in self.homes}
+        people = {"main": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"},
+                           "dan": {"name": "MARK-main-team", "email": "dan@example.com"}},
+                  "acme-studio": {"ann": {"name": "Ann", "email": "ann@example.com", "role": "owner"},
+                                  "pat": {"name": "MARK-acme-studio-team", "email": "pat@example.com"}}}
+        for iid, home in self.homes.items():
+            with store.bind(home):
+                page, inbox, proto, upload, event, _ = self.marks[iid]
+                store.mkdir(home)
+                cfg = {"team": {"people": people[iid]}}
+                if iid == "main":  # the Access settings are the machine's: they live in instance #1's config
+                    cfg["access"] = {"team": "https://team.cloudflareaccess.com", "aud": "aud-1"}
+                store.write("config.json", cfg)
+                store.write("inbox.json", {"seq": 1, "resolved": [], "items": [
+                    {"id": "d1", "project": "ds", "kind": "urgent", "title": inbox, "options": [["a", "A"], ["b", "B"]]}]})
+                store.write_text("site/factory.html", f"<p>{page}</p>")
+                store.write_text(self.PROTO, f"<p>{proto}</p>")
+                store.write_text(f"uploads/{self.UPLOAD}/file.png", upload)
+                store.write(f"uploads/{self.UPLOAD}/meta.json", {
+                    "id": self.UPLOAD, "name": "n.png", "ext": ".png", "size": len(upload), "at": "2026-01-01T00:00:00Z", "used": True})
+                store.emit("cli", cmd=event, project=None, ok=True)
+                self.key = store.key() if iid == "main" else self.key
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+
+    def req(self, path, body=None, email=None, raw=None, headers=None):
+        """One request as a signed-in person (email), or from this machine with no login."""
+        h = dict(tunnel(token(email, aud="aud-1")) if email else {})
+        data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        r = urllib.request.Request(self.base + path, data=data, headers={**h, **(headers or {})})
+        try:
+            with urllib.request.build_opener(NoRedirect).open(r, timeout=5) as resp:
+                return resp.status, resp.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read()
+
+    REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
+
+    def assert_refused(self, code_body, hidden, what):
+        code, body = code_body
+        self.assertEqual((code, json.loads(body)), (403, self.REFUSAL), what)
+        for mark in hidden:
+            self.assertNotIn(mark.encode(), body, what)
+
+    def test_c2_a_person_of_one_instance_is_refused_on_the_other(self):
+        """pat belongs only to Acme Studio: every read and write on Demo (main) is 403 with none of its data,
+        and nothing on disk changes. dan is the mirror case, a member of main only."""
+        posts = [r if r != team.MACHINE_ROUTE else "/api/machines/m1/agents" for r in serve.POST_ROUTES]
+        for email, other, prefix in (("pat@example.com", "main", "/i/main"), ("dan@example.com", "acme-studio", "/i/acme-studio")):
+            before = tree(self.tmp.name)
+            for path in self.GET_PATHS + (f"/{self.PROTO}", f"/api/uploads/{self.UPLOAD}"):
+                self.assert_refused(self.req(prefix + path, email=email), self.marks[other], f"GET {prefix}{path} as {email}")
+            for route in posts:
+                body = {"d1": {"choice": "a"}} if route == "/api/answers" else {"action": "add", "email": "x@example.com"}
+                self.assert_refused(self.req(prefix + route, body, email=email), self.marks[other], f"POST {prefix}{route}")
+            self.assert_refused(self.req(prefix + "/api/uploads?name=a.png&size=3&type=image/png", raw=b"abc", email=email,
+                                         headers={"Content-Type": "application/octet-stream"}), self.marks[other], "upload")
+            self.assertEqual(tree(self.tmp.name), before, f"{email} changed a file on {other}")
+        # no prefix means instance #1: pat is refused there too, and the bare page only points them to their own
+        for path in ("/api/team", "/api/events", f"/{self.PROTO}", f"/api/uploads/{self.UPLOAD}"):
+            self.assert_refused(self.req(path, email="pat@example.com"), self.marks["main"], f"GET {path}")
+        self.assert_refused(self.req("/api/answers", {"d1": {"choice": "a"}}, email="pat@example.com"), self.marks["main"], "POST")
+        self.assertEqual(self.req("/", email="pat@example.com"), (302, b""))
+
+    def test_the_same_person_is_served_on_their_own_instance(self):
+        code, body = self.req("/i/acme-studio/", email="pat@example.com")
+        self.assertEqual((code, body), (200, b"<p>MARK-acme-studio-page</p>"))
+        code, body = self.req("/i/acme-studio/api/events", email="pat@example.com")
+        self.assertEqual(code, 200)
+        self.assertIn(b"MARK-acme-studio-event", body)
+        self.assertNotIn(b"MARK-main", body)
+        code, body = self.req("/i/acme-studio/api/team", email="pat@example.com")  # the team of that instance only
+        self.assertEqual(code, 200)
+        self.assertIn(b"MARK-acme-studio-team", body)
+        self.assertNotIn(b"MARK-main", body)
+        self.assertEqual(self.req(f"/i/acme-studio/api/uploads/{self.UPLOAD}", email="pat@example.com"), (200, b"MARK-acme-studio-upload"))
+        self.assertEqual(self.req(f"/i/acme-studio/{self.PROTO}", email="pat@example.com")[0], 200)
+        code, body = self.req("/", email="dan@example.com")  # no prefix is instance #1
+        self.assertEqual((code, body), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/main/", email="dan@example.com"), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/acme-studio/nope", email="pat@example.com")[0], 404)  # a real route lookup, after the gate
+        code, body = self.req("/i/acme-studio/api/answers", {"d1": {"choice": "a"}}, email="ann@example.com")
+        self.assertEqual(code, 200)
+        with store.bind(self.homes["acme-studio"]):
+            self.assertEqual(store.read("answers.json", {})["d1"]["choice"], "a")
+        with store.bind(self.homes["main"]):
+            self.assertEqual(store.read("answers.json", {}), {})  # the answer went to Acme Studio only
+
+    def test_an_unknown_instance_gets_the_same_403_and_a_stranger_is_in_none(self):
+        self.assert_refused(self.req("/i/nope/api/team", email="pat@example.com"), [], "unknown id")
+        self.assert_refused(self.req("/i/nope/api/team", email="olive@example.com"), [], "unknown id, an owner elsewhere")
+        self.assert_refused(self.req("/i/acme-studio/api/team", email="olive@example.com"), self.marks["acme-studio"], "owner of main only")
+        self.assert_refused(self.req("/", email="stranger@example.com"), self.marks["main"], "in no instance")
+        self.assert_refused(self.req("/i/acme-studio/", email="stranger@example.com"), self.marks["acme-studio"], "in no instance")
+
+    def test_a_person_outside_instance_1_is_sent_to_theirs(self):
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("GET", "/?x=1", headers=tunnel(token("pat@example.com", aud="aud-1")))
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual((resp.status, resp.getheader("Location")), (302, "/i/acme-studio/"))
+        conn.request("GET", "/api/team", headers=tunnel(token("pat@example.com", aud="aud-1")))  # only the page redirects
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual(resp.status, 403)
+
+    def test_an_instance_with_no_team_grants_no_login_anything(self):
+        with store.bind(self.homes["acme-studio"]):
+            cfg = store.read("config.json", {})
+            del cfg["team"]
+            store.write("config.json", cfg)
+        self.assert_refused(self.req("/i/acme-studio/", email="pat@example.com"), self.marks["acme-studio"], "no team")
+        self.assertEqual(self.req("/i/acme-studio/?k=" + self.key)[0], 200)  # the machine operator still gets in
+
+    def test_the_machine_key_reads_both_instances_and_a_prototype_token_only_its_own(self):
+        for iid in self.homes:
+            code, body = self.req(f"/i/{iid}/api/events?k={self.key}")
+            self.assertEqual(code, 200)
+            self.assertIn(f"MARK-{iid}-event".encode(), body)
+        self.assertEqual(self.req("/?k=" + self.key), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/nope/?k=" + self.key)[0], 403)  # still no instance with that id
+        with store.bind(self.homes["acme-studio"]):
+            tok = store.proto_token(self.PROTO)
+        self.assertEqual(self.req(f"/i/acme-studio/{self.PROTO}?t={tok}"), (200, b"<p>MARK-acme-studio-proto</p>"))
+        self.assertEqual(self.req(f"/i/main/{self.PROTO}?t={tok}")[0], 401)  # the other instance has its own key
+        self.assertEqual(self.req(f"/i/acme-studio/api/team?t={tok}")[0], 403)  # the token opens one file, nothing else
+
+    def test_a_request_with_no_instance_bound_fails_instead_of_reading_instance_1(self):
+        raised = []
+
+        def open_inbox():
+            def helper():  # a thread started inside the request: it starts with no binding
+                try:
+                    store.path("inbox.json")
+                except store.FactoryError as e:
+                    raised.append(str(e))
+            t = threading.Thread(target=helper)
+            t.start()
+            t.join()
+            return {"ok": True}
+
+        with mock.patch.object(serve, "open_inbox", open_inbox):
+            self.assertEqual(self.req("/i/acme-studio/api/inbox/open", email="pat@example.com"), (200, b'{"ok": true}'))
+        self.assertEqual(len(raised), 1)  # the helper raised instead of reading instance #1
+        self.assertIn("no instance is bound", raised[0])
+        with mock.patch.object(serve, "open_inbox", lambda: (_ for _ in ()).throw(store.FactoryError("boom"))):
+            self.assertEqual(self.req("/i/acme-studio/api/inbox/open", email="pat@example.com")[0], 500)
+
+    def test_one_instance_mode_ignores_the_prefix(self):
+        os.remove(os.path.join(self.tmp.name, "instances.json"))
+        self.assertEqual(self.req("/?k=" + self.key), (200, b"<p>MARK-main-page</p>"))
+        self.assertEqual(self.req("/i/acme-studio/?k=" + self.key)[0], 404)
 
 
 if __name__ == "__main__":

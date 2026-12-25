@@ -437,7 +437,7 @@ def par(fn, items):
     if len(items) < 2:
         return [fn(i) for i in items]
     with ThreadPoolExecutor(min(6, len(items))) as ex:
-        return list(ex.map(fn, items))
+        return list(store.pmap(ex, fn, items))
 
 
 def newest_green_sha(product: dict, limit: int = 30) -> tuple[str | None, str | None]:

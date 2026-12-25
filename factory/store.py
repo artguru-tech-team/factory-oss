@@ -1,5 +1,7 @@
 """State in ~/.factory (or $FACTORY_HOME): JSON files, atomic writes, one lock."""
+import contextvars
 import fcntl
+import functools
 import hashlib
 import hmac
 import json
@@ -26,7 +28,8 @@ def _is_live_checkout():
     return os.path.realpath(os.path.dirname(__file__)) == os.path.join(os.path.realpath(LIVE_PATH), "factory")
 
 
-def home():
+def root():
+    """The machine's factory home: instance #1, and where instances.json lives."""
     h = os.environ.get("FACTORY_HOME")
     if h:
         return os.path.expanduser(h)
@@ -37,6 +40,93 @@ def home():
             "set FACTORY_HOME=~/.factory explicitly to use the live state"
         )
     return os.path.expanduser("~/.factory")
+
+
+# The home of the instance this request is for (set by the server after the membership check). A context
+# variable, so two requests never share it; a thread started inside a request does not inherit it (see carry).
+_BOUND = contextvars.ContextVar("factory_home", default=None)
+REQUIRE_BOUND = False  # set by the server once instances.json exists: no binding then means a bug, not instance #1
+
+
+def home():
+    bound = _BOUND.get()
+    if bound is not None:
+        return bound
+    if REQUIRE_BOUND:
+        raise FactoryError("no instance is bound to this request (a helper thread lost it): refusing to guess one")
+    return root()
+
+
+@contextmanager
+def bind(d):
+    """Everything inside the block reads and writes the home d."""
+    token = _BOUND.set(d)
+    try:
+        yield d
+    finally:
+        _BOUND.reset(token)
+
+
+def carry(fn):
+    """fn run in a copy of this context, so a thread started inside a request keeps the request's instance.
+    One copy per call: a context cannot be entered by two threads at once."""
+    return functools.partial(contextvars.copy_context().run, fn)
+
+
+def pmap(ex, fn, items):
+    """ex.map(fn, items) with every call in a copy of the caller's context."""
+    items = list(items)
+    return ex.map(lambda ctx, i: ctx.run(fn, i), [contextvars.copy_context() for _ in items], items)
+
+
+# ---------- instances ----------
+
+REGISTRY = "instances.json"
+
+
+def instances():
+    """The registry as {id: entry}, or None when the factory runs one instance (no instances.json). The
+    primary instance is the machine home itself (dir "."); any other lives in <home>/instances/<id>, so a
+    hand edit cannot point an instance outside the home."""
+    try:
+        with open(os.path.join(root(), REGISTRY), encoding="utf-8") as f:
+            doc = json.load(f)
+    except FileNotFoundError:
+        return None
+    except ValueError as e:
+        raise FactoryError(f"{REGISTRY} is not valid JSON ({e}); fix or restore it")
+    found = doc.get("instances") if isinstance(doc, dict) else None
+    if not isinstance(found, dict) or not found:
+        raise FactoryError(f"{REGISTRY} needs an \"instances\" object with at least one instance")
+    primary = 0
+    for iid, e in found.items():
+        check_id(iid, "instance id")
+        if not isinstance(e, dict):
+            raise FactoryError(f"{REGISTRY}: instance {iid} must be an object")
+        if e.get("primary") is True:
+            primary += 1
+            want = "."
+        else:
+            want = f"instances/{iid}"
+        if e.get("dir") != want:
+            raise FactoryError(f"{REGISTRY}: instance {iid} must have dir {want!r}")
+    if primary != 1:
+        raise FactoryError(f"{REGISTRY} needs exactly one primary instance, found {primary}")
+    return found
+
+
+def primary_id():
+    return next(i for i, e in (instances() or {}).items() if e.get("primary"))
+
+
+def instance_dir(iid):
+    """The home of instance iid. Raises FactoryError when there is no such instance."""
+    reg = instances()
+    if reg is None:
+        raise FactoryError("this factory has one instance: run `factory instances init` to add more")
+    if iid not in reg:
+        raise FactoryError(f"no instance {iid!r}: `factory instances list` shows them")
+    return os.path.normpath(os.path.join(root(), reg[iid]["dir"]))
 
 
 def path(*parts):

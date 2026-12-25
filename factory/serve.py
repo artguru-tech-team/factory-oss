@@ -33,6 +33,7 @@ import sys
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
+import contextlib
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
@@ -2452,6 +2453,7 @@ def events_data(q):
 
 
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
+INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
 MACHINE_AGENTS_PATH = re.compile(r"^/api/machines/([a-z0-9-]{1,32})/agents$")
@@ -2675,39 +2677,74 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+    def _refuse_instance(self):
+        # one answer for an instance that does not exist and one the caller is not in: it never says which exist
+        self._json(403, {"error": "not a member of this instance", "refused": "instance"})
+
     def _gate(self):
         """Returns the URL path when the request may go on, with self.who set to the caller, else answers it
-        and returns None."""
-        if not access_jwt.allowed(self.headers):
-            self._json(403, {"error": "Cloudflare Access login required"})
-            return None
+        and returns None. With several instances (instances.json), /i/<id>/ names the instance, a path without
+        it is instance #1, and the request is bound to that instance's home for the rest of its life."""
+        with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
+            if not access_jwt.allowed(self.headers):
+                self._json(403, {"error": "Cloudflare Access login required"})
+                return None
+            via_tunnel = bool(self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"))
+            person = via_tunnel and access_jwt.is_person(self.headers)
+            email = access_jwt.person_email(self.headers) if person else None
         url = urlparse(self.path)
+        path, reg = url.path, store.instances()
+        if reg is not None:
+            store.REQUIRE_BOUND = True  # from here a read with no instance bound is a bug: it fails, never falls back to #1
+            m = INSTANCE_PREFIX.fullmatch(path)
+            iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(), path)
+            if iid not in reg:
+                self._refuse_instance()
+                return None
+            self.path = path + ("?" + url.query if url.query else "")
+            self._scope.enter_context(store.bind(store.instance_dir(iid)))
         # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.
-        if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"):
-            if access_jwt.is_person(self.headers):
-                self.who = team.person(access_jwt.person_email(self.headers))
+        if via_tunnel:
+            if person:
+                self.who = team.person(email)
+                if reg is not None and not (self.who.id or self.who.owner):
+                    if m is None and path == "/" and self.command == "GET" and (first := self._first_instance(reg, email)):
+                        self._send(302, b"", "text/plain; charset=utf-8", [("Location", f"/i/{first}/")])
+                    else:
+                        self._refuse_instance()
+                    return None
             elif self.command == "POST":
                 self.who = team.SERVICE  # team.refusal limits what it may post
             else:
                 self._json(403, {"error": team.SERVICE_REFUSAL})
                 return None
-            return url.path
+            return path
         q = parse_qs(url.query)
         given = q.get("k", [""])[0].encode()
         token = q.get("t", [""])[0].encode()
-        if token and PROTO_PATH.fullmatch(url.path) and hmac.compare_digest(
-                token, store.proto_token(url.path.lstrip("/")).encode()):
-            self.who = team.NOBODY  # the token opens one prototype file, nothing else
-            return url.path
-        if not given or not hmac.compare_digest(given, store.key().encode()):
-            if url.path.startswith("/api/") or self.command != "GET":
+        if token and PROTO_PATH.fullmatch(path) and hmac.compare_digest(
+                token, store.proto_token(path.lstrip("/")).encode()):
+            self.who = team.NOBODY  # the token opens one prototype file of this instance, nothing else
+            return path
+        with store.bind(store.root()):
+            key_ok = bool(given) and hmac.compare_digest(given, store.key().encode())
+        if not key_ok:
+            if path.startswith("/api/") or self.command != "GET":
                 self._json(403, {"error": "missing or wrong key"})
             else:
                 self._send(401, MISSING_KEY, "text/html; charset=utf-8", [("Content-Security-Policy", csp(MISSING_KEY))])
             return None
         self.who = team.OWNER
-        return url.path
+        return path
+
+    @staticmethod
+    def _first_instance(reg, email):
+        """The first instance (registry order) that email belongs to, or None."""
+        for iid in reg:
+            with store.bind(store.instance_dir(iid)):
+                if (w := team.person(email)).id or w.owner:
+                    return iid
 
     def do_GET(self):
         self._safe(self._get)
@@ -2717,7 +2754,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _safe(self, fn):
         try:
-            fn()
+            with contextlib.ExitStack() as self._scope:  # _gate binds the request to its instance in here
+                fn()
         except store.FactoryError as e:  # e.g. a corrupt state file: say so instead of dropping the connection
             self._json(500, {"error": str(e)})
         except Exception as e:  # hand-edited state with a missing field: still an answer, never a dropped request
@@ -2968,13 +3006,15 @@ class Handler(BaseHTTPRequestHandler):
 def warm_pm():
     """Fill the Product manager's GitHub caches, so the first page open after a start is fast."""
     try:
-        pm.overview()
+        with store.bind(store.root()):  # instance #1: the machine's own home
+            pm.overview()
     except Exception:
         traceback.print_exc()
 
 
 def run(port=3045):
     store.key()
+    store.REQUIRE_BOUND = store.instances() is not None
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {store.path('.key')}>", file=sys.stderr)
     threading.Thread(target=warm_pm, daemon=True).start()

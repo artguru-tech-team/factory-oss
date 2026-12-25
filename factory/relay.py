@@ -942,7 +942,7 @@ def _worker():
 
 def trigger_delivery_async():
     """Start background delivery in a daemon thread. Never delays caller."""
-    threading.Thread(target=_worker, name="factory-relay", daemon=True).start()
+    threading.Thread(target=store.carry(_worker), name="factory-relay", daemon=True).start()
 
 
 def doctor_status():

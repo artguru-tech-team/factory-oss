@@ -1,0 +1,201 @@
+"""The instance registry and the per-request binding of store.home()."""
+import concurrent.futures
+import contextlib
+import hashlib
+import io
+import json
+import os
+import tempfile
+import threading
+import unittest
+from unittest import mock
+
+from factory import cli, config, doctor, store, team
+
+TEAM = {"people": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"}}}
+
+
+def write_registry(root, extra=None):
+    reg = {"version": 1, "instances": {
+        "main": {"name": "Demo instance", "dir": ".", "primary": True},
+        "acme-studio": {"name": "Acme Studio", "dir": "instances/acme-studio"}, **(extra or {})}}
+    with open(os.path.join(root, "instances.json"), "w", encoding="utf-8") as f:
+        json.dump(reg, f)
+
+
+def tree(root):
+    """{relative path: sha256} of every file under root."""
+    out = {}
+    for d, _, files in os.walk(root):
+        for name in files:
+            p = os.path.join(d, name)
+            with open(p, "rb") as f:
+                out[os.path.relpath(p, root)] = hashlib.sha256(f.read()).hexdigest()
+    return out
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = self.tmp.name
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.root})
+        env.start()
+        self.addCleanup(env.stop)
+        flag = mock.patch.object(store, "REQUIRE_BOUND", False)
+        flag.start()
+        self.addCleanup(flag.stop)
+
+
+class BindTest(Base):
+    def test_two_threads_never_share_a_binding(self):
+        a, b = os.path.join(self.root, "a"), os.path.join(self.root, "b")
+        both = threading.Barrier(2, timeout=5)
+
+        def see(d):
+            with store.bind(d):
+                both.wait()  # each thread now holds its own binding at the same time
+                return store.home(), store.path("x")
+
+        with concurrent.futures.ThreadPoolExecutor(2) as ex:
+            got = list(ex.map(see, (a, b)))
+        self.assertEqual(got, [(a, os.path.join(a, "x")), (b, os.path.join(b, "x"))])
+        self.assertEqual(store.home(), self.root)  # the binding ended with the block
+
+    def test_no_binding_is_an_error_once_the_server_requires_one(self):
+        store.REQUIRE_BOUND = True
+        with self.assertRaises(store.FactoryError):
+            store.home()
+        with self.assertRaises(store.FactoryError):
+            store.path("config.json")
+        with store.bind(self.root):
+            self.assertEqual(store.home(), self.root)
+
+    def test_a_helper_thread_keeps_the_binding_only_through_carry(self):
+        store.REQUIRE_BOUND = True
+        d = os.path.join(self.root, "a")
+        with store.bind(d), concurrent.futures.ThreadPoolExecutor(2) as ex:
+            lost = ex.submit(store.home)
+            kept = ex.submit(store.carry(store.home))
+            mapped = list(store.pmap(ex, lambda i: (i, store.home()), [1, 2, 3]))
+            with self.assertRaises(store.FactoryError):
+                lost.result()
+            self.assertEqual(kept.result(), d)
+            self.assertEqual(mapped, [(1, d), (2, d), (3, d)])
+
+
+class RegistryTest(Base):
+    def test_no_file_is_single_instance_mode(self):
+        self.assertIsNone(store.instances())
+        with self.assertRaises(store.FactoryError):
+            store.instance_dir("main")
+
+    def test_ids_resolve_to_homes_inside_the_home(self):
+        write_registry(self.root)
+        self.assertEqual(store.primary_id(), "main")
+        self.assertEqual(store.instance_dir("main"), self.root)
+        self.assertEqual(store.instance_dir("acme-studio"), os.path.join(self.root, "instances", "acme-studio"))
+        with self.assertRaises(store.FactoryError):
+            store.instance_dir("nope")
+
+    def test_a_dir_outside_the_home_is_refused(self):
+        for bad in ("../elsewhere", "/etc", "instances/other", "instances/../.."):
+            write_registry(self.root, {"evil": {"name": "x", "dir": bad}})
+            with self.assertRaises(store.FactoryError, msg=bad):
+                store.instances()
+        write_registry(self.root, {"second": {"name": "x", "dir": ".", "primary": True}})  # two primaries
+        with self.assertRaises(store.FactoryError):
+            store.instances()
+        write_registry(self.root, {"Bad_Id": {"name": "x", "dir": "instances/Bad_Id"}})
+        with self.assertRaises(store.FactoryError):
+            store.instances()
+
+    def test_a_broken_registry_fails_loudly(self):
+        for text in ("{", "[]", '{"instances": {}}'):
+            with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:
+                f.write(text)
+            with self.assertRaises(store.FactoryError, msg=text):
+                store.instances()
+
+    def test_a_home_with_instances_and_no_team_grants_nothing(self):
+        self.assertTrue(team.person("who@example.com").owner)  # one instance, no team: as before
+        write_registry(self.root)
+        self.assertEqual(team.person("who@example.com"), team.Who(email="who@example.com"))
+        config.set_value("team", TEAM)
+        self.assertTrue(team.person("olive@example.com").owner)
+
+
+class InitTest(Base):
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_init_needs_a_team(self):
+        code, _, err = self.run_cli("instances", "init", "--name", "Demo instance")
+        self.assertEqual(code, 1)
+        self.assertIn("no team", err)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "instances.json")))
+
+    def test_init_writes_only_the_registry(self):
+        config.set_value("team", TEAM)
+        store.write("inbox.json", {"seq": 1, "resolved": [], "items": []})
+        before = tree(self.root)
+        code, _, _ = self.run_cli("instances", "init", "--name", "Demo instance")
+        self.assertEqual(code, 0)
+        after = tree(self.root)
+        self.assertEqual({k: v for k, v in after.items() if k in before}, before)  # nothing rewritten
+        self.assertEqual(set(after) - set(before) - {".lock"}, {"instances.json"})
+        self.assertEqual(store.primary_id(), "main")
+        self.assertEqual(store.instances()["main"]["name"], "Demo instance")
+        code, _, err = self.run_cli("instances", "init", "--name", "Again")
+        self.assertEqual(code, 1)
+        self.assertIn("already", err)
+        self.assertEqual(tree(self.root).get("instances.json"), after["instances.json"])
+
+    def test_list_and_show(self):
+        code, out, _ = self.run_cli("--json", "instances", "list")
+        self.assertEqual((code, json.loads(out)), (0, {"instances": []}))
+        write_registry(self.root)
+        code, out, _ = self.run_cli("--json", "instances", "list")
+        self.assertEqual([r["id"] for r in json.loads(out)["instances"]], ["main", "acme-studio"])
+        code, out, _ = self.run_cli("--json", "instances", "show", "acme-studio")
+        self.assertEqual(json.loads(out)["path"], os.path.join(self.root, "instances", "acme-studio"))
+        self.assertEqual(self.run_cli("instances", "show", "nope")[0], 1)
+
+    def test_the_instance_flag_and_variable_pick_the_home(self):
+        write_registry(self.root)
+        acme = store.instance_dir("acme-studio")
+        with store.bind(acme):
+            config.set_value("owner.name", "Acme owner")
+        config.set_value("owner.name", "Main owner")
+        for argv, env in ((["--instance", "acme-studio"], {}), ([], {"FACTORY_INSTANCE": "acme-studio"})):
+            with mock.patch.dict(os.environ, env):
+                code, out, _ = self.run_cli(*argv, "config", "get", "owner.name")
+                self.assertEqual((code, out.strip()), (0, "Acme owner"))
+                self.assertEqual(os.environ["FACTORY_HOME"], self.root)  # restored after the command
+                self.assertEqual(os.environ.get("FACTORY_INSTANCE"), env.get("FACTORY_INSTANCE"))
+        code, out, _ = self.run_cli("config", "get", "owner.name")  # no flag: instance #1, as every cron line does
+        self.assertEqual((code, out.strip()), (0, "Main owner"))
+        code, out, _ = self.run_cli("--instance", "main", "config", "get", "owner.name")
+        self.assertEqual((code, out.strip()), (0, "Main owner"))
+        self.assertEqual(self.run_cli("--instance", "nope", "config", "get", "owner.name")[0], 1)
+
+
+class DoctorTest(Base):
+    def test_instances_check(self):
+        self.assertEqual(doctor.instances_checks(), [("instances", True, "not configured")])
+        write_registry(self.root)
+        acme = os.path.join(self.root, "instances", "acme-studio")
+        config.set_value("team", TEAM)
+        name, ok, detail = doctor.instances_checks()[0]
+        self.assertFalse(ok)
+        self.assertIn("acme-studio", detail)  # no home yet
+        with store.bind(acme):
+            store.mkdir(acme)
+            config.set_value("team", TEAM)
+        os.chmod(self.root, 0o700)
+        self.assertEqual(doctor.instances_checks(), [("instances", True, "2 instance(s)")])
+        os.chmod(acme, 0o755)
+        self.assertIn("0o755", doctor.instances_checks()[0][2])

@@ -1,5 +1,6 @@
 """factory: the agents' only write path to the dashboard. See README.md."""
 import argparse
+import contextlib
 import json
 import math
 import os
@@ -1399,6 +1400,58 @@ def config_undo(a):
 def key_rotate(a):
     store.rotate_key()
     return {"rotated": True}, "ok: key rotated"
+
+
+# ---------- instances ----------
+
+def instances_init(a):
+    """Turn a single-instance home into a registry with one instance, the home itself. Writes only instances.json."""
+    name = text(a.name, "--name")
+    with lock():
+        if store.instances() is not None:
+            raise FactoryError(f"{store.REGISTRY} already exists: this factory already runs instances")
+        if config.get("team") is None:
+            raise FactoryError("config has no team: an instance with no team grants nobody access, so add one first (factory team --help)")
+        entry = {"name": name, "dir": ".", "primary": True, "createdAt": now_iso()}
+        store.write(store.REGISTRY, {"version": 1, "instances": {"main": entry}})
+    return {"id": "main", **entry}, "ok: instances enabled; instance #1 is `main`. Restart `factory serve` to isolate requests by instance"
+
+
+def instances_list(a):
+    reg = store.instances()
+    if reg is None:
+        return {"instances": []}, "one instance (no instances.json); `factory instances init --name <name>` enables more"
+    rows = [{"id": i, **e} for i, e in reg.items()]
+    return {"instances": rows}, "\n".join(f"{r['id']:<20} {r['name']}{'  (primary)' if r.get('primary') else ''}" for r in rows)
+
+
+def instances_show(a):
+    reg = store.instances() or {}
+    if a.id not in reg:
+        raise FactoryError(f"no instance {a.id!r}: `factory instances list` shows them")
+    row = {"id": a.id, **reg[a.id], "path": store.instance_dir(a.id)}
+    return row, "\n".join(f"{k}: {v}" for k, v in row.items())
+
+
+@contextlib.contextmanager
+def instance_home(a):
+    """--instance <id> (or $FACTORY_INSTANCE) runs the command, and any process it starts, on that instance's home.
+    With neither it is instance #1, as before. Children get FACTORY_HOME and not FACTORY_INSTANCE."""
+    iid = a.instance or os.environ.get("FACTORY_INSTANCE")
+    if not iid or a.cmd == "instances":
+        yield
+        return
+    saved = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_INSTANCE")}
+    os.environ["FACTORY_HOME"] = store.instance_dir(iid)
+    os.environ.pop("FACTORY_INSTANCE", None)
+    try:
+        yield
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
 
 
 # ---------- relay ----------
@@ -3717,6 +3770,7 @@ def parser():
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="print JSON")
     top = Parser(prog="factory", parents=[common], description="Write to the factory dashboard.")
+    top.add_argument("--instance", help="run on this instance's home (default: instance #1, or $FACTORY_INSTANCE)")
     sub = top.add_subparsers(dest="cmd", required=True, parser_class=Parser)
 
     def cmd(parent, name, fn, help, write=False):
@@ -4064,6 +4118,13 @@ def parser():
     p.add_argument("key", nargs="?", help="optional dotted key to filter")
     p = cmd(g, "undo", config_undo, "restore the previous value of the last config change", write=True)
     p.add_argument("key", nargs="?", help="optional dotted key to undo")
+
+    g = group("instances", "the instances on this machine (each one has its own home)")
+    p = cmd(g, "init", instances_init, "enable instances: this home becomes instance #1 (`main`); no file moves")
+    p.add_argument("--name", required=True, help="display name of instance #1")
+    cmd(g, "list", instances_list, "list the instances")
+    p = cmd(g, "show", instances_show, "one instance and where its home is")
+    p.add_argument("id")
 
     g = group("key", "access keys")
     cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key", write=True)
@@ -4903,7 +4964,8 @@ def main(argv=None):
     try:
         a = parser().parse_args(argv)
         a.json = getattr(a, "json", False)
-        obj, text = a.fn(a)
+        with instance_home(a):
+            obj, text = a.fn(a)
     except FactoryError as e:
         print(f"factory: error: {e}", file=sys.stderr)
         return getattr(e, "exit_code", 1)

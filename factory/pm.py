@@ -1347,7 +1347,7 @@ def overview(now=None):
         "checked": {"projects": 0, "prototypes": 0}}
     with ThreadPoolExecutor(1) as ex:  # the two GitHub reads (unreleased, launches) overlap
         # not in sweep(): the page build counts the sweep and must not read GitHub
-        unr = ex.submit(_guarded, errs["sweep"], "unreleased", lambda: unreleased(rel), [])
+        unr = ex.submit(store.carry(_guarded), errs["sweep"], "unreleased", lambda: unreleased(rel), [])
         sig = signals(now)
         errs["sig"] = sig.pop("errors")
         prio = _guarded(errs["prio"], "roadmap", lambda: priority(sig["signals"]), [])
@@ -1587,7 +1587,7 @@ def _cached_hit(key, fn, cache=None, max_age=STALE_MAX):
     if stale:
         if lead:
             try:
-                threading.Thread(target=_run, args=(cache, key, fn, fut, hit), daemon=True).start()
+                threading.Thread(target=store.carry(_run), args=(cache, key, fn, fut, hit), daemon=True).start()
             except Exception:  # no thread to spare: read here, as a miss does
                 return _run(cache, key, fn, fut, hit)
         return (hit[0], hit[1], err)  # err: the last refresh failed and none has succeeded since, so the page still says why
