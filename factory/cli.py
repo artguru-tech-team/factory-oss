@@ -1447,18 +1447,31 @@ INSTANCE_COMMANDS = frozenset({
 KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
 
 
+class _Interrupted(BaseException):
+    """`each` itself was asked to stop (SIGTERM, SIGINT, SIGHUP): the run in progress is killed, the rest are not started."""
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
 def _group_alive(pgid):
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
+        return False
+    except PermissionError:  # a group of someone else's: the id was reused, it is not ours
         return False
     return True
 
 
 def _kill_group(proc):
     """SIGTERM to the run's process group; after KILL_GRACE s, SIGKILL to whatever of it is still alive. The leader
-    leaving first does not end it: a child that ignores SIGTERM keeps the group alive."""
-    with contextlib.suppress(ProcessLookupError):
+    leaving first does not end it: a child that ignores SIGTERM keeps the group alive. Nothing is sent for a leader
+    already reaped before this call. ponytail: the group id is only safe while a member lives, so a group that
+    emptied and whose id was reused inside the grace is still hit; narrow to this call, pidfd if it ever matters."""
+    if proc.returncode is not None:
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, signal.SIGTERM)
     end = time.monotonic() + KILL_GRACE
     while time.monotonic() < end:
@@ -1466,32 +1479,40 @@ def _kill_group(proc):
         if not _group_alive(proc.pid):
             return
         time.sleep(0.05)
-    with contextlib.suppress(ProcessLookupError):
-        os.killpg(proc.pid, signal.SIGKILL)
+    if _group_alive(proc.pid):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
     with contextlib.suppress(subprocess.TimeoutExpired):
         proc.wait(timeout=KILL_GRACE)
 
 
 def _each_run(argv, env, timeout):
-    """One run: its exit code, 127 when it cannot start, 124 when it outlives timeout (killed with everything it started)."""
+    """One run: (status, exit code). status is ok, failed, cannot-start or timed-out; a command that itself exits
+    124 or 125 is "failed" with that code. A run that outlives timeout is killed with everything it started, and so
+    is one that `each` is interrupted in, or that raises here."""
     try:
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as e:
         print(f"factory: instances each: {e}", file=sys.stderr)
-        return 127
+        return "cannot-start", 127
     try:
-        return proc.wait(timeout=timeout)
+        code = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         _kill_group(proc)
-        return 124
+        return "timed-out", None
+    except BaseException:
+        _kill_group(proc)
+        raise
+    return ("ok" if code == 0 else "failed"), code
 
 
 def instances_each(a):
     """Run a command once per instance, each with that instance's home (cron's way to run a job on every instance).
     Instance #1 goes first. --timeout is the budget of the whole job: a run gets what is left of it and is killed
     when it runs out, and an instance that has no time left is skipped, so one stuck instance cannot starve the
-    rest or the next cron tick. With no instances.json it runs once, on the home itself. A registry that cannot be
-    read runs it once on the machine home (instance #1 keeps working) and fails the job; no added home runs."""
+    rest or the next cron tick. If `each` gets SIGTERM, SIGINT or SIGHUP, the run in progress is killed, no other
+    starts, and it exits 128 + the signal. With no instances.json it runs once, on the home itself. A registry that
+    cannot be read runs it once on the machine home (instance #1 keeps working) and fails the job; no added home runs."""
     if a.timeout <= 0:
         raise FactoryError("--timeout must be more than 0 seconds")
     deadline = time.monotonic() + a.timeout
@@ -1505,25 +1526,46 @@ def instances_each(a):
         broken = True
     else:
         broken = False
-    runs = []
-    for iid in ids:
-        left = deadline - time.monotonic()
-        if left <= 0:
-            print(f"factory: instances each: {iid or 'main'}: skipped, out of time", file=sys.stderr)
-            runs.append({"id": iid or "main", "exit": 125})
-            continue
-        if iid:
-            print(f"factory: instances each: {iid}", file=sys.stderr, flush=True)
-        env = {**os.environ, **envs[iid]}
-        if broken:
-            env.pop(store.INSTANCE_ENV, None)  # a stale id must not name an instance the registry no longer vouches for
-        code = _each_run(a.argv, env, left)
-        if code == 124:
-            print(f"factory: instances each: {iid or 'main'}: timed out", file=sys.stderr)
-        runs.append({"id": iid or "main", "exit": code})
-    a.exit_code = 1 if broken or any(r["exit"] for r in runs) else 0
-    why = {124: "timed out", 125: "skipped, out of time"}
-    return {"runs": runs}, "\n".join(f"{r['id']}: " + why.get(r["exit"], f"exit {r['exit']}") for r in runs)
+
+    def stop(signum, frame):
+        raise _Interrupted(signum)
+
+    saved = {}
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        with contextlib.suppress(ValueError):  # not the main thread: no handlers, as before
+            saved[sig] = signal.signal(sig, stop)
+    runs, interrupted, running = [], None, None
+    try:
+        for iid in ids:
+            name = iid or "main"
+            left = deadline - time.monotonic()
+            if left <= 0:
+                print(f"factory: instances each: {name}: skipped, out of time", file=sys.stderr)
+                runs.append({"id": name, "status": "skipped", "exit": None})
+                continue
+            if iid:
+                print(f"factory: instances each: {iid}", file=sys.stderr, flush=True)
+            env = {**os.environ, **envs[iid]}
+            if broken:
+                env.pop(store.INSTANCE_ENV, None)  # a stale id must not name an instance the registry no longer vouches for
+            running = name
+            status, code = _each_run(a.argv, env, left)
+            running = None
+            if status == "timed-out":
+                print(f"factory: instances each: {name}: timed out", file=sys.stderr)
+            runs.append({"id": name, "status": status, "exit": code})
+    except _Interrupted as e:  # the run in progress was killed by _each_run; the ones after it never start
+        interrupted = e.signum
+        done = {r["id"] for r in runs}
+        runs += [{"id": (i or "main"), "status": "interrupted" if (i or "main") == running else "skipped", "exit": None}
+                 for i in ids if (i or "main") not in done]
+        print(f"factory: instances each: signal {interrupted}: {running or 'no run'} killed, the rest not started", file=sys.stderr)
+    finally:
+        for sig, old in saved.items():
+            signal.signal(sig, old)
+    a.exit_code = 128 + interrupted if interrupted else 1 if broken or any(r["status"] != "ok" for r in runs) else 0
+    why = {"timed-out": "timed out", "skipped": "skipped, out of time", "interrupted": "interrupted"}
+    return {"runs": runs}, "\n".join(f"{r['id']}: " + why.get(r["status"], f"exit {r['exit']}") for r in runs)
 
 
 @contextlib.contextmanager
@@ -2708,9 +2750,8 @@ def autopilot_run(a):
     summary, out = autopilot.run(dry=a.dry_run, only=a.project)
     if not a.dry_run and not summary.get("paused") and "skipped" not in summary:
         relay.send_queued()
-    if "skipped" in summary:
-        return {"skipped": summary["skipped"], "results": {}}, out
-    return {"paused": summary["paused"], "results": summary["results"]}, out
+    return {"paused": summary["paused"], "results": summary["results"],
+            **({"skipped": summary["skipped"]} if "skipped" in summary else {})}, out
 
 
 # ---------- supervisor ----------

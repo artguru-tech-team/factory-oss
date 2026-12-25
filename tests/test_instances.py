@@ -6,6 +6,7 @@ import hashlib
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -417,6 +418,93 @@ class EachTest(Base):
                     else:
                         os.kill(pid, 9)
                         self.fail(f"process {pid} survived the timeout ({name})")
+
+    def test_a_command_that_exits_124_or_125_is_not_called_timed_out_or_skipped(self):
+        write_registry(self.root)
+        for code in (124, 125):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                exit_code = cli.main(["--json", "instances", "each", "--", sys.executable, "-c", f"raise SystemExit({code})"])
+            shown = json.loads(out.getvalue())["runs"]
+            self.assertEqual(exit_code, 1)
+            self.assertEqual([(r["status"], r["exit"]) for r in shown], [("failed", code)] * 2)
+            self.assertNotIn("timed out", err.getvalue())
+            self.assertNotIn("skipped", err.getvalue())
+            text = self.run_each(cmd=[sys.executable, "-c", f"raise SystemExit({code})"])[1]
+            self.assertIn(f"main: exit {code}", text)
+
+    def test_sigterm_to_each_kills_the_run_and_its_grandchild_and_exits_143(self):
+        write_registry(self.root)
+        pids = os.path.join(self.root, "pids.txt")
+        child = ("import os,subprocess,sys,time\n"
+                 "g=subprocess.Popen([sys.executable,'-c','import time\\ntime.sleep(60)'])\n"
+                 "open(sys.argv[1],'w').write('%d %d' % (os.getpid(), g.pid))\n"
+                 "time.sleep(60)")
+        repo = os.path.dirname(os.path.dirname(os.path.abspath(cli.__file__)))
+        env = {**os.environ, "FACTORY_HOME": self.root}
+        env.pop("FACTORY_MACHINE_HOME", None)
+        each = subprocess.Popen([sys.executable, os.path.join(repo, "bin", "factory"), "instances", "each", "--timeout", "120", "--",
+                                 sys.executable, "-c", child, pids], env=env, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(each.kill)
+        for _ in range(100):  # the child wrote both pids
+            if os.path.exists(pids) and len(open(pids).read().split()) == 2:
+                break
+            time.sleep(0.1)
+        leader, grandchild = map(int, open(pids).read().split())
+        each.send_signal(signal.SIGTERM)
+        _, err = each.communicate(timeout=20)
+        self.assertEqual(each.returncode, 143)
+        self.assertIn("signal 15", err)
+        for pid in (leader, grandchild):
+            for _ in range(40):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, 9)
+                self.fail(f"process {pid} outlived `each`")
+
+    def test_the_handlers_are_back_after_each_and_a_signal_between_runs_still_exits_cleanly(self):
+        write_registry(self.root)
+        before = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)}
+        self.run_each()
+        self.assertEqual({s: signal.getsignal(s) for s in before}, before)
+        real = cli._each_run
+        seen = []
+
+        def interrupt_the_second(argv, env, timeout):
+            seen.append(env["FACTORY_HOME"])
+            if len(seen) == 2:
+                raise cli._Interrupted(signal.SIGINT)
+            return real(argv, env, timeout)
+
+        with mock.patch.object(cli, "_each_run", side_effect=interrupt_the_second):
+            code, out, err = self.run_each()
+        self.assertEqual(code, 130)
+        self.assertIn("main: exit 0", out)
+        self.assertIn("acme-studio: interrupted", out)
+        self.assertEqual({s: signal.getsignal(s) for s in before}, before)
+
+    def test_a_group_of_someone_elses_is_not_alive_and_not_ours_to_kill(self):
+        with mock.patch.object(os, "killpg", side_effect=PermissionError):
+            self.assertFalse(cli._group_alive(4242))
+        sent = []
+        reaped = mock.Mock(returncode=0, pid=4242)  # already reaped before the call: its group id may be anyone's now
+        with mock.patch.object(os, "killpg", side_effect=lambda *a: sent.append(a)):
+            cli._kill_group(reaped)
+        self.assertEqual(sent, [])
+        proc = mock.Mock(returncode=None, pid=4242, poll=mock.Mock(return_value=None))
+        sent.clear()
+
+        def refuse(pgid, sig):
+            sent.append(sig)
+            raise PermissionError
+
+        with mock.patch.object(cli, "KILL_GRACE", 0), mock.patch.object(os, "killpg", side_effect=refuse):
+            cli._kill_group(proc)  # SIGTERM refused: the group is not ours, so it is never sent SIGKILL
+        self.assertEqual(sent, [signal.SIGTERM, 0])  # the TERM, then the aliveness probe: nothing else
 
     def test_a_timeout_of_zero_or_less_is_refused_and_nothing_runs(self):
         write_registry(self.root)

@@ -64,7 +64,9 @@ default 540 s, and it must be more than 0) is the budget of the whole job, not o
 is left of it. A run still going when it ends is sent SIGTERM, and SIGKILL five seconds later to whatever of its
 process group is still alive (a child that ignores SIGTERM, a grandchild that outlived its parent); `each` prints
 `<id>: timed out` and the instances that were not started print `<id>: skipped, out of time`. Either one makes the
-job exit 1. A broken `instances.json` runs the command once on the machine home, so instance #1's jobs keep working,
+job exit 1. If `each` itself gets SIGTERM, SIGINT or SIGHUP (a deploy, a reboot, a `kill`), it kills the run in progress
+the same way, starts no other, and exits 128 plus the signal, so the next cron tick never finds a second copy running.
+A command that itself exits 124 or 125 is shown as `exit 124`, not as a timeout. A broken `instances.json` runs the command once on the machine home, so instance #1's jobs keep working,
 prints the error, and exits 1 so the job shows as failed until the file is fixed. No added instance runs in that
 case. With no `instances.json`, `each` runs the command once on the home, so the line behaves as it did.
 

@@ -815,7 +815,7 @@ def run(dry=False, only=None, now=None):
     overlap: the second would save a PR state older than the first one's and wake twice.
     On an added instance it does nothing: the agents, the relay and the model login it would use are the machine's."""
     if store.added_instance():
-        return {"skipped": "added instance", "results": {}}, "autopilot skipped: this is an added instance, and its agents are the machine's"
+        return {"paused": False, "skipped": "added instance", "results": {}}, "autopilot skipped: this is an added instance, and its agents are the machine's"
     if dry:
         return _run(dry, only, now)
     with store.lock(".autopilot-run.lock", wait=False) as got:

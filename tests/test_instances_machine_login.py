@@ -121,10 +121,11 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
                 mock.patch.object(levels, "gate", side_effect=AssertionError("filed an ask")):
             for dry in (True, False):
                 summary, line = autopilot.run(dry=dry)
-                self.assertEqual(summary, {"skipped": "added instance", "results": {}})  # not "paused": nobody paused it
+                self.assertEqual(summary, {"paused": False, "skipped": "added instance", "results": {}})
                 self.assertIn("skipped", line)
             code, out = self.run_cli("autopilot", "run")
-            self.assertEqual(json.loads(self.run_cli("autopilot", "run", "--json")[1])["skipped"], "added instance")
+            shown = json.loads(self.run_cli("autopilot", "run", "--json")[1])
+            self.assertEqual(shown, {"paused": False, "skipped": "added instance", "results": {}})  # a superset of the old shape
         self.assertEqual(code, 0)
         self.assertIn("autopilot skipped", out)
         self.assertEqual(self.calls(), [])
