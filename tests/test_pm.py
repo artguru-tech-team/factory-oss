@@ -5330,7 +5330,9 @@ class Fill(Base):
                                           "sent\tprototype u_new\tPrototype for u_new"])
         self.assertIn('Project u_old ("Old Idea") has no plan: write a one-page problem brief, '
                       "build a functional prototype as one self-contained HTML file, register it with "
-                      "`factory proto add`, and stop for the owner's validation. No product code.", self.sent[0][1])
+                      "`factory proto add`, propose 5 to 10 acceptance cases on it", self.sent[0][1])
+        self.assertIn("`factory proto cases set <prototype id> --file cases.json`, and stop for the owner's validation. "
+                      "No product code.", self.sent[0][1])
         self.assertIn('Project u_new ("New \\"Thing\\"") has no plan:', self.sent[1][1])
         self.project("u_third", [], createdAt=self.ago(1))
         # 10 min later u_old and u_new are still pending: 2 working leaves no free slot for u_third
