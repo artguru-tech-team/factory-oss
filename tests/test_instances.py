@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -354,25 +355,76 @@ class EachTest(Base):
         self.each()
         self.assertEqual([h for h, _ in self.ran()], [self.root, os.path.join(self.root, "instances", "acme-studio")])
 
-    def test_a_run_that_hangs_is_killed_and_the_next_instance_still_runs(self):
+    def run_each(self, *flags, cmd=None):
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(err):
+            code = cli.main(["instances", "each", *flags, "--", *(cmd or self.cmd)])
+        return code, out.getvalue(), err.getvalue()
+
+    HANG = ("import os,sys,time\n"
+            "open(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'\\n')\n"
+            "time.sleep(60 if os.environ['FACTORY_HOME'].endswith('aaa-stuck') else 0)")
+
+    def test_a_run_that_hangs_is_killed_and_the_instances_after_it_wait_for_no_one(self):
         with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:  # the stuck one is listed first
             json.dump({"version": 1, "instances": {
                 "aaa-stuck": {"name": "Stuck", "dir": "instances/aaa-stuck"},
                 "main": {"name": "Demo instance", "dir": ".", "primary": True},
                 "acme-studio": {"name": "Acme Studio", "dir": "instances/acme-studio"}}}, f)
-        hang = [sys.executable, "-c",
-                "import os,sys,time\n"
-                "open(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'\\n')\n"
-                "time.sleep(60 if os.environ['FACTORY_HOME'].endswith('aaa-stuck') else 0)", self.out]
-        err = io.StringIO()
-        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(err):
-            code = cli.main(["instances", "each", "--timeout", "2", "--", *hang])
+        code, out, err = self.run_each("--timeout", "2", cmd=[sys.executable, "-c", self.HANG, self.out])
         self.assertEqual(code, 1)  # the job shows as failed
         with open(self.out) as f:
-            self.assertEqual(f.read().split(), [self.root, os.path.join(self.root, "instances", "aaa-stuck"), os.path.join(self.root, "instances", "acme-studio")])  # main first, and acme after the stuck one
-        self.assertIn("aaa-stuck: timed out", out.getvalue())
-        self.assertIn("aaa-stuck: timed out after 2 s", err.getvalue())
-        self.assertIn("main: exit 0", out.getvalue())
+            self.assertEqual(f.read().split(), [self.root, os.path.join(self.root, "instances", "aaa-stuck")])  # main first
+        self.assertIn("main: exit 0", out)
+        self.assertIn("aaa-stuck: timed out", out)
+        self.assertIn("aaa-stuck: timed out", err)
+        self.assertIn("acme-studio: skipped, out of time", err)  # the budget is the job's, and the stuck run used it
+
+    def test_the_timeout_is_the_whole_jobs_budget_not_each_instances(self):
+        write_registry(self.root)
+        hang = [sys.executable, "-c", "import os,sys,time\nopen(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'\\n')\ntime.sleep(60)", self.out]
+        started = time.monotonic()
+        code, out, err = self.run_each("--timeout", "2", cmd=hang)
+        self.assertLess(time.monotonic() - started, 2 + 5)  # not 2 x 2 s, and the kill is quick
+        self.assertEqual(code, 1)
+        self.assertEqual(self.ran(), [[self.root]])  # instance #1 only
+        self.assertIn("acme-studio: skipped, out of time", err)
+
+    def test_a_timeout_kills_the_whole_group_even_when_something_ignores_sigterm(self):
+        """A child that ignores SIGTERM, and a grandchild that outlives a leader that left: both are dead after the kill."""
+        pids = os.path.join(self.root, "pids.txt")
+        ignore = "import signal,time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\ntime.sleep(60)"
+        for name, leader_ignores in (("leader ignores", True), ("leader leaves first", False)):
+            with self.subTest(name):
+                open(pids, "w").close()
+                child = ("import os,signal,subprocess,sys,time\n"
+                         + ("signal.signal(signal.SIGTERM, signal.SIG_IGN)\n" if leader_ignores else "")
+                         + f"g=subprocess.Popen([sys.executable,'-c',{ignore!r}])\n"
+                         "open(sys.argv[1],'a').write('%d %d\\n' % (os.getpid(), g.pid))\n"
+                         "time.sleep(60)")
+                with mock.patch.object(cli, "KILL_GRACE", 1):
+                    code, _, _ = self.run_each("--timeout", "2", cmd=[sys.executable, "-c", child, pids])
+                self.assertEqual(code, 1)
+                with open(pids) as f:
+                    leader, grandchild = map(int, f.read().split())
+                for pid in (leader, grandchild):
+                    for _ in range(40):  # init reaps the orphan a moment after the kill
+                        try:
+                            os.kill(pid, 0)
+                        except ProcessLookupError:
+                            break
+                        time.sleep(0.1)
+                    else:
+                        os.kill(pid, 9)
+                        self.fail(f"process {pid} survived the timeout ({name})")
+
+    def test_a_timeout_of_zero_or_less_is_refused_and_nothing_runs(self):
+        write_registry(self.root)
+        for flag in ("0", "-5"):
+            code, _, err = self.run_each(f"--timeout={flag}")
+            self.assertNotEqual(code, 0)
+            self.assertIn("--timeout", err)
+        self.assertFalse(os.path.exists(self.out))
 
     def test_a_broken_registry_runs_once_on_instance_1_and_fails_the_job(self):
         write_registry(self.root)
@@ -391,8 +443,18 @@ class EachTest(Base):
 
     def test_cron_runs_the_instance_jobs_through_each(self):
         """deploy/crontab.txt wraps exactly these jobs; the machine's own jobs (quota, release, uptime, offices) stay single."""
-        wrapped = {job for job, _, command in cron.job_lines(cron.FILE.read_text()) if " instances each --timeout " in command}
-        self.assertEqual(wrapped, {"build", "autopilot", "sweep", "relay", "inbox-sweep", "inbox-tidy"})
+        lines = {job: command for job, _, command in cron.job_lines(cron.FILE.read_text())}
+        wrapped = {job for job, command in lines.items() if " instances each --timeout " in command}
+        self.assertEqual(wrapped, {"build", "autopilot", "sweep", "relay", "inbox-tidy"})
+        self.assertNotIn("instances each", lines["inbox-sweep"])  # it loops over the instances itself: wrapped, it would sweep N x N times
+
+    def test_a_wrapped_job_never_loops_over_the_instances_itself(self):
+        """`each` runs the command once per instance, so a command that also walks the registry would do N x N runs."""
+        import inspect
+        wrapped = (cli.build, cli.autopilot_run, cli.sweep_run, cli.relay_retry, cli.inbox_tidy)
+        for fn in wrapped:
+            self.assertNotIn("store.instances()", inspect.getsource(fn), fn.__name__)
+        self.assertIn("store.instances()", inspect.getsource(cli.inbox_sweep))  # the one that does: its cron line is not wrapped
 
 
 class DoctorTest(Base):
@@ -507,6 +569,28 @@ class AddedInstanceTest(Base):
             for _ in range(5):
                 store.added_instance()
         self.assertEqual(read.call_count, 1)
+
+    def test_one_failed_read_of_the_registry_is_not_remembered(self):
+        """A long-running server must not call instance #1 an added instance for ever because one read failed."""
+        write_registry(self.root)
+        with mock.patch.dict(os.environ, {"FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: "main"}):
+            real = store.instances
+            with mock.patch.object(store, "instances", side_effect=store.FactoryError("instances.json is not valid JSON")):
+                self.assertTrue(store.added_instance())  # failed closed, for that one call
+            with mock.patch.object(store, "instances", wraps=real) as read:
+                self.assertFalse(store.added_instance())  # the next read is good: instance #1 again
+                self.assertFalse(store.added_instance())
+            self.assertEqual(read.call_count, 1)  # and that answer is kept
+
+    def test_editing_the_registry_changes_the_answer_without_a_restart(self):
+        write_registry(self.root)
+        with mock.patch.dict(os.environ, {"FACTORY_MACHINE_HOME": self.root, store.INSTANCE_ENV: "acme-studio"}):
+            self.assertTrue(store.added_instance())
+            with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:  # no instance acme-studio any more, no other change
+                json.dump({"version": 1, "instances": {"acme-studio": {"name": "A", "dir": ".", "primary": True}}}, f)
+            self.assertFalse(store.added_instance())  # it is the primary now: the file changed, the cache did not answer
+            os.remove(os.path.join(self.root, "instances.json"))
+            self.assertTrue(store.added_instance())  # an id with no registry: added
 
     def test_each_hands_the_child_its_id(self):
         write_registry(self.root)

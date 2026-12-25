@@ -56,16 +56,21 @@ stop the jobs it measures.
 ## Several instances
 
 With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
-Six jobs work on that data, so their cron lines run through `factory instances each -- <command>`, one
-run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`,
-`relay`, `inbox-sweep` and `inbox-tidy`. Runs go one after the other, instance #1 first. Every instance
-runs even when one fails, and `each` exits 1 if any run failed, so the `factory job run` record shows it.
-Each run has a `--timeout` (the cron line sets it a little under the job's window; default 540 s): a run
-that outlives it is killed with everything it started, `each` prints `<id>: timed out`, and the next
-instance runs. A broken `instances.json` runs the command once on the machine home, so instance #1's jobs
-keep working, prints the error, and exits 1 so the job shows as failed until the file is fixed. No added
-instance runs in that case. With no `instances.json`, `each` runs the command once on the home, so
-the line behaves as it did.
+Five jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
+one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay` and
+`inbox-tidy`. Runs go one after the other, instance #1 first. Every instance runs even when one fails, and `each`
+exits 1 if any run failed, so the `factory job run` record shows it. `--timeout` (a little under the job's window;
+default 540 s, and it must be more than 0) is the budget of the whole job, not of each instance: a run gets what
+is left of it. A run still going when it ends is sent SIGTERM, and SIGKILL five seconds later to whatever of its
+process group is still alive (a child that ignores SIGTERM, a grandchild that outlived its parent); `each` prints
+`<id>: timed out` and the instances that were not started print `<id>: skipped, out of time`. Either one makes the
+job exit 1. A broken `instances.json` runs the command once on the machine home, so instance #1's jobs keep working,
+prints the error, and exits 1 so the job shows as failed until the file is fixed. No added instance runs in that
+case. With no `instances.json`, `each` runs the command once on the home, so the line behaves as it did.
+
+`inbox-sweep` is not wrapped: `factory inbox sweep` walks the instances itself (one broken instance does not stop
+the others, and it exits 1), so wrapping it would sweep every instance once per instance. Only wrap a command that
+works on the home it is given and does not read `instances.json` to loop; a test checks this for the wrapped jobs.
 
 The other jobs stay single and run on instance #1's home: they read the machine (T3, quota, tokens,
 uptime, the public office) or send mail and GitHub traffic for the machine's products (`release*`,

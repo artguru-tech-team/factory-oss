@@ -1444,9 +1444,36 @@ INSTANCE_COMMANDS = frozenset({
     "board", "events", "whoami", "levels", "secret"})
 
 
+KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
+
+
+def _group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def _kill_group(proc):
+    """SIGTERM to the run's process group; after KILL_GRACE s, SIGKILL to whatever of it is still alive. The leader
+    leaving first does not end it: a child that ignores SIGTERM keeps the group alive."""
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGTERM)
+    end = time.monotonic() + KILL_GRACE
+    while time.monotonic() < end:
+        proc.poll()  # reaps the leader: a zombie still counts as a member of the group
+        if not _group_alive(proc.pid):
+            return
+        time.sleep(0.05)
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, signal.SIGKILL)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=KILL_GRACE)
+
+
 def _each_run(argv, env, timeout):
-    """One run: its exit code, 127 when it cannot start, 124 when it outlives timeout. A run that is too slow is
-    killed with everything it started (own process group), so the next instance still gets its turn."""
+    """One run: its exit code, 127 when it cannot start, 124 when it outlives timeout (killed with everything it started)."""
     try:
         proc = subprocess.Popen(argv, env=env, start_new_session=True)
     except OSError as e:
@@ -1455,22 +1482,19 @@ def _each_run(argv, env, timeout):
     try:
         return proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(proc.pid, sig)
-            try:
-                proc.wait(timeout=10)
-                break
-            except subprocess.TimeoutExpired:
-                pass
+        _kill_group(proc)
         return 124
 
 
 def instances_each(a):
     """Run a command once per instance, each with that instance's home (cron's way to run a job on every instance).
-    Instance #1 goes first, and a run that outlives --timeout is killed, so one stuck instance cannot starve the
+    Instance #1 goes first. --timeout is the budget of the whole job: a run gets what is left of it and is killed
+    when it runs out, and an instance that has no time left is skipped, so one stuck instance cannot starve the
     rest or the next cron tick. With no instances.json it runs once, on the home itself. A registry that cannot be
     read runs it once on the machine home (instance #1 keeps working) and fails the job; no added home runs."""
+    if a.timeout <= 0:
+        raise FactoryError("--timeout must be more than 0 seconds")
+    deadline = time.monotonic() + a.timeout
     try:
         reg = store.instances()
         ids = sorted(reg, key=lambda i: not reg[i].get("primary")) if reg else [None]
@@ -1483,17 +1507,23 @@ def instances_each(a):
         broken = False
     runs = []
     for iid in ids:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            print(f"factory: instances each: {iid or 'main'}: skipped, out of time", file=sys.stderr)
+            runs.append({"id": iid or "main", "exit": 125})
+            continue
         if iid:
             print(f"factory: instances each: {iid}", file=sys.stderr, flush=True)
         env = {**os.environ, **envs[iid]}
         if broken:
             env.pop(store.INSTANCE_ENV, None)  # a stale id must not name an instance the registry no longer vouches for
-        code = _each_run(a.argv, env, a.timeout)
+        code = _each_run(a.argv, env, left)
         if code == 124:
-            print(f"factory: instances each: {iid or 'main'}: timed out after {a.timeout} s", file=sys.stderr)
+            print(f"factory: instances each: {iid or 'main'}: timed out", file=sys.stderr)
         runs.append({"id": iid or "main", "exit": code})
     a.exit_code = 1 if broken or any(r["exit"] for r in runs) else 0
-    return {"runs": runs}, "\n".join(f"{r['id']}: " + ("timed out" if r["exit"] == 124 else f"exit {r['exit']}") for r in runs)
+    why = {124: "timed out", 125: "skipped, out of time"}
+    return {"runs": runs}, "\n".join(f"{r['id']}: " + why.get(r["exit"], f"exit {r['exit']}") for r in runs)
 
 
 @contextlib.contextmanager
@@ -4212,7 +4242,7 @@ def parser():
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
     p = cmd(g, "each", instances_each, "run a command once per instance, with FACTORY_HOME set to each one; exit 1 if any run fails")
-    p.add_argument("--timeout", type=int, default=540, help="seconds one run may take before it is killed (default 540, under the 10-minute build window)")
+    p.add_argument("--timeout", type=int, default=540, help="seconds the whole job may take, all instances together; a run still going then is killed, an instance not started is skipped (default 540, under the 10-minute build window)")
     p.add_argument("argv", nargs="+", metavar="command", help="the command and its arguments, after --")
 
     g = group("key", "access keys")

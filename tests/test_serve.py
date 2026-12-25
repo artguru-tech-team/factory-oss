@@ -1616,6 +1616,25 @@ class MultiInstance(unittest.TestCase):
         with store.bind(self.homes["main"]):
             self.assertEqual(store.read("answers.json", {}), {})
 
+    def test_a_caller_with_no_email_gets_no_instances_and_no_crash(self):
+        """A service token is a login with no email, and a prototype-token holder has none either: the picker lists
+        nothing for them, and nothing in the answer shows an instance."""
+        for who in (team.SERVICE, team.NOBODY):
+            self.assertEqual(serve.instances_data(who, "main"), {"instances": [], "current": "main"})
+        for iid in ("main", "acme-studio", "nope"):  # over HTTP the service token is refused before the route: reads too
+            self.assertEqual(self.service(f"/i/{iid}/api/instances"), (403, {"error": team.SERVICE_REFUSAL}), iid)
+        self.assertEqual(self.service("/api/instances"), (403, {"error": team.SERVICE_REFUSAL}))
+
+    def test_a_member_and_the_key_holder_are_told_a_route_is_not_here_and_a_service_token_is_not(self):
+        """_gate: a machine route on an added instance answers ROUTE_REFUSAL to someone who knows the instance, and
+        INSTANCE_REFUSAL (the answer for an id that does not exist) to a service token, which must not learn it."""
+        body = {"x": 1}
+        self.assertEqual(self.req("/i/acme-studio/api/assign", body, email="ann@example.com"), (403, json.dumps(serve.ROUTE_REFUSAL).encode()))
+        self.assertEqual(self.req(f"/i/acme-studio/api/assign?k={self.key}", body), (403, json.dumps(serve.ROUTE_REFUSAL).encode()))
+        self.assertEqual(self.service("/i/acme-studio/api/alerts", {"heartbeat": None}), (403, serve.INSTANCE_REFUSAL))
+        self.assertEqual(self.service("/i/nope/api/alerts", {"heartbeat": None}), (403, serve.INSTANCE_REFUSAL))
+        self.assertNotEqual(serve.ROUTE_REFUSAL, serve.INSTANCE_REFUSAL)
+
     def test_a_member_runs_every_route_of_their_own_instance(self):
         """Routes run in multi-instance mode too: none fails with a 500 or shows instance #1's data."""
         for path in self.GET_PATHS:

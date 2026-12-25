@@ -150,12 +150,21 @@ def instance_env(iid):
     return {"FACTORY_HOME": instance_dir(iid), "FACTORY_MACHINE_HOME": root(), INSTANCE_ENV: iid}
 
 
-_ADDED = {}  # (home, machine home, id) -> answer: called for every gh call and T3 row, so no file is read twice
+_ADDED = {}  # (home, machine home, id, registry stamp) -> answer: called for every gh call and T3 row, so no file is read twice
 
 
 def forget_instances():
-    """Drop the cached answers of added_instance(): the registry changed."""
+    """Drop the cached answers of added_instance()."""
     _ADDED.clear()
+
+
+def _registry_stamp(r):
+    """Which version of instances.json this is: an edit, a rewrite or a removal gives another stamp."""
+    try:
+        st = os.stat(os.path.join(r, REGISTRY))
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size, st.st_ino)
 
 
 def added_instance():
@@ -163,22 +172,24 @@ def added_instance():
     The id the binder gave (bind, or $FACTORY_BOUND_INSTANCE) decides when there is one: any id but the registry's
     primary is added, and a registry that cannot be read says added. A primary id on a home that is not the machine
     home contradicts itself, and is added too. Without an id the paths decide, and only ever toward added: a home
-    that is not the machine home, or is <x>/instances/<id> with instances.json in <x> (symlinked or not)."""
+    that is not the machine home, or is <x>/instances/<id> with instances.json in <x> (symlinked or not).
+    An answer is cached until instances.json changes; the failure to read it is answered but never cached."""
     iid = _BOUND_ID.get() if _BOUND.get() is not None else os.environ.get(INSTANCE_ENV) or None
-    key = (home(), root(), iid)
+    h, r = home(), root()
+    key = (h, r, iid, _registry_stamp(r))
     if key not in _ADDED:
-        _ADDED[key] = _added(*key)
+        try:
+            _ADDED[key] = _added(h, r, iid)
+        except FactoryError:  # one bad read must not mark instance #1 as added until the next restart
+            return True
     return _ADDED[key]
 
 
 def _added(h, r, iid):
     same = os.path.realpath(h) == os.path.realpath(r)
     if iid is not None:
-        try:
-            reg = instances()
-            return reg is None or iid != primary_id(reg) or not same
-        except FactoryError:
-            return True
+        reg = instances()  # a registry that cannot be read raises: the caller fails closed
+        return reg is None or iid != primary_id(reg) or not same
     return not same or any(_is_instance_path(x) for x in (os.path.realpath(h), os.path.abspath(h)))
 
 
