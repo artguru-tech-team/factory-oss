@@ -453,6 +453,8 @@ def tidy(dry=False, now=None):
                 store.close_item(iid, at=now_str)
                 relay.close_item_entries(iid, now_str, now=now_dt)
 
+            if not store.is_primary():
+                to_remind = []  # an instance other than #1 relays to no thread: nothing would be sent, so nothing is marked reminded
             if to_remind:
                 box = store.inbox()
                 by_id = {it["id"]: it for it in box.get("items", []) if isinstance(it, dict) and "id" in it}

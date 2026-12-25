@@ -1446,13 +1446,12 @@ def instances_each(a):
     """Run a command once per instance, each with that instance's home (cron's way to run a job on every instance).
     With no instances.json it runs once, on the home itself. Every instance runs even when one fails."""
     reg = store.instances()
-    base = {k: v for k, v in os.environ.items() if k != "FACTORY_INSTANCE"}
     runs = []
     for iid in reg or [None]:
         if iid:
             print(f"factory: instances each: {iid}", file=sys.stderr, flush=True)
         try:
-            code = subprocess.run(a.argv, env={**base, **(store.instance_env(iid) if iid else {})}).returncode
+            code = subprocess.run(a.argv, env={**os.environ, **(store.instance_env(iid) if iid else {})}).returncode
         except OSError as e:  # the command could not start: a failed run, and the other instances still run
             print(f"factory: instances each: {e}", file=sys.stderr)
             code = 127

@@ -300,11 +300,13 @@ class EachTest(Base):
     def setUp(self):
         super().setUp()
         self.out = os.path.join(self.root, "ran.txt")
-        # the command notes the home, the added-instance flag and the instance variable it saw, then exits with $EXIT_ON's code
+        # the command notes the home, the machine home, then exits with 3 when $EXIT_ON
+        # matches "1" (it ran on an added instance) or "-" (it ran on instance #1)
         self.cmd = [sys.executable, "-c",
                     "import os,sys\n"
-                    "added=os.environ.get('FACTORY_ADDED_INSTANCE','-')\n"
-                    "open(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'|'+added+'|'+os.environ.get('FACTORY_INSTANCE','-')+'\\n')\n"
+                    "h=os.environ['FACTORY_HOME']; m=os.environ.get('FACTORY_MACHINE_HOME','-')\n"
+                    "added='1' if m not in ('-', h) else '-'\n"
+                    "open(sys.argv[1],'a').write(h+'|'+m+'\\n')\n"
                     "sys.exit(3 if os.environ.get('EXIT_ON')==added else 0)", self.out]
 
     def each(self, *cmd, env=None):
@@ -319,9 +321,9 @@ class EachTest(Base):
 
     def test_the_command_runs_once_per_instance_with_its_home(self):
         write_registry(self.root)
-        code, out, _ = self.each(env={"FACTORY_INSTANCE": "acme-studio"})  # a variable meant for the CLI never reaches the command
+        code, out, _ = self.each()
         self.assertEqual(code, 0)
-        self.assertEqual(self.ran(), [[self.root, "-", "-"], [os.path.join(self.root, "instances", "acme-studio"), "1", "-"]])
+        self.assertEqual(self.ran(), [[self.root, self.root], [os.path.join(self.root, "instances", "acme-studio"), self.root]])
         self.assertIn("main: exit 0", out)
         self.assertEqual(os.environ["FACTORY_HOME"], self.root)  # the parent is unchanged
 
@@ -340,18 +342,9 @@ class EachTest(Base):
         self.assertIn("main: exit 127", out)
         self.assertIn("acme-studio: exit 127", out)
 
-    def test_an_inherited_instance_flag_is_dropped_when_there_is_a_registry(self):
-        write_registry(self.root)
-        self.each(env={store.ADDED_ENV: "1"})  # instance #1 must not run as an added instance
-        self.assertEqual([r[1] for r in self.ran()], ["-", "1"])
-
-    def test_without_a_registry_an_inherited_instance_flag_stays(self):
-        self.each(env={store.ADDED_ENV: "1"})  # a run on an added instance's own home cannot see the registry
-        self.assertEqual([r[1] for r in self.ran()], ["1"])
-
     def test_with_no_registry_it_runs_once_on_the_home_itself(self):
         code, out, _ = self.each()
-        self.assertEqual((code, self.ran()), (0, [[self.root, "-", "-"]]))
+        self.assertEqual((code, self.ran()), (0, [[self.root, "-"]]))
         self.assertIn("main: exit 0", out)
 
     def test_cron_runs_the_instance_jobs_through_each(self):
@@ -378,6 +371,12 @@ class DoctorTest(Base):
         self.assertIn("0o755", doctor.instances_checks()[0][2])
         with store.bind(acme):  # another instance's owner sees none of the other ids and paths
             self.assertEqual(doctor.instances_checks(), [])
+
+    def test_instance_1_with_its_home_spelled_differently_still_gets_the_row(self):
+        write_registry(self.root)
+        for home in (self.root + "/", os.path.join(self.root, "instances", "..")):  # trailing slash, a ".." detour
+            with mock.patch.dict(os.environ, {"FACTORY_HOME": home, "FACTORY_MACHINE_HOME": self.root}):
+                self.assertEqual([c[0] for c in doctor.instances_checks()], ["instances"], home)
 
 
 class RelayLockTest(Base):
