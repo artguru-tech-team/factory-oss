@@ -3504,7 +3504,22 @@ def inbox_takeback(a):
 
 
 def inbox_sweep(a):
-    ids = delegate.sweep()
+    reg = store.instances()
+    if reg is None:
+        ids = delegate.sweep()
+    else:  # each instance returns the items of its own inbox.json: a send on an added instance times out too
+        per = {}
+        for iid in reg:  # one broken instance must not stop the others: say which, go on, exit non-zero
+            home = store.instance_dir(iid, reg)
+            if not os.path.isdir(home):  # store.lock would create the folder of an instance that was deleted
+                continue
+            try:
+                with store.bind(home, iid):
+                    per[iid] = delegate.sweep()
+            except Exception as e:  # any failure (a KeyError on a malformed file too): the other instances still sweep
+                sys.stderr.write(f"{iid}: {e}\n")
+                a.exit_code = 1
+        ids = [f"{iid}/{i}" if iid != store.primary_id(reg) else i for iid, got in per.items() for i in got]
     return {"returned": ids}, f"ok: returned {len(ids)} item{'s' if len(ids) != 1 else ''}" + (f": {', '.join(ids)}" if ids else "")
 
 

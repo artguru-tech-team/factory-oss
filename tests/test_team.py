@@ -127,7 +127,8 @@ class RouteTest(Base):
         self.assertEqual({r: rule for r, rule in team.RULES.items() if rule != team.OWNER_ONLY},
                          {"/api/answers": team.PROJECT_ASK, "/api/alerts": team.ALERT, "/api/team": team.PROJECT_TEAM,
                           "/api/team/notify": team.SELF, team.MACHINE_ROUTE: team.MACHINE,
-                          "/api/inbox/answer": team.HOLDER, "/api/inbox/handback": team.HOLDER})
+                          "/api/inbox/answer": team.HOLDER, "/api/inbox/handback": team.HOLDER,
+                          "/api/inbox/send": team.MEMBER})
 
     def test_no_other_write_verb(self):
         self.assertEqual(sorted(n for n in vars(serve.Handler) if n.startswith("do_")), ["do_GET", "do_POST"])
@@ -161,8 +162,8 @@ class RouteTest(Base):
                 for route, rule in team.RULES.items():
                     if rule == team.MACHINE or (rule in (team.PROJECT_ASK, team.PROJECT_TEAM) and email == "pat@example.com"):
                         continue
-                    if rule in (team.SELF, team.HOLDER) and email != "stranger@example.com":
-                        continue  # anyone on the team may post it; the notify and inbox send tests check whose it may change
+                    if rule in (team.SELF, team.HOLDER, team.MEMBER) and email != "stranger@example.com":
+                        continue  # anyone on the team (a member, for MEMBER) may post it; the notify and inbox send tests check whose it may change
                     code, body = self.as_(email, url(route), {"x": 1})
                     self.assertEqual((code, body.get("refused")), (403, "role"), (email, route))
         self.assertEqual(calls, [])
@@ -425,7 +426,7 @@ class ScreenTest(Base):
             code, out = self.edit({"action": "assign", "person": pid, "projects": {"checkout": role}}, "pat@example.com")
             self.assertEqual(code, 200, out)
             self.assertEqual(self.person(pid).get("projects", {}).get("checkout", "none"), role)
-        self.assertEqual(out["me"], {"id": "pat", "email": "pat@example.com", "owner": False, "pm": ["checkout"]})
+        self.assertEqual(out["me"], {"id": "pat", "email": "pat@example.com", "owner": False, "role": "member", "pm": ["checkout"]})
         self.assertEqual({p["email"] for p in out["people"]}, {"", "pat@example.com"})
         self.assertEqual(config.history("team.people")[-1]["by"], "team page (pat)")
 
@@ -470,19 +471,19 @@ class ScreenTest(Base):
         self.assertEqual(emails(self.view())["pat"], "pat@example.com")  # this machine
         mine = self.view(tunnel(token("pat@example.com")))
         self.assertEqual(emails(mine), {"olive": "", "pat": "pat@example.com", "rae": "", "val": "", "mo": ""})
-        self.assertEqual(mine["me"], {"id": "pat", "email": "pat@example.com", "owner": False, "pm": ["checkout"]})
+        self.assertEqual(mine["me"], {"id": "pat", "email": "pat@example.com", "owner": False, "role": "member", "pm": ["checkout"]})
         other = self.view(tunnel(token("stranger@example.com")))
         self.assertEqual(set(emails(other).values()), {""})
         self.assertNotIn("@example.com", json.dumps({**other, "me": None}))
 
     def test_the_first_person_added_makes_the_caller_an_owner(self):
         self.assertEqual(self.view(tunnel(token("olive@example.com")))["me"],
-                         {"id": "", "email": "olive@example.com", "owner": True, "pm": []})
+                         {"id": "", "email": "olive@example.com", "owner": True, "role": "", "pm": []})
         code, out = self.edit({"action": "add", "email": " Pat@Example.com ", "name": "Pat", "role": "member"})
         self.assertEqual(code, 200, out)
         self.assertEqual({p["email"]: p["role"] for p in out["people"]},
                          {"olive@example.com": "owner", "pat@example.com": "member"})
-        self.assertEqual(out["me"], {"id": "owner", "email": "olive@example.com", "owner": True, "pm": []})
+        self.assertEqual(out["me"], {"id": "owner", "email": "olive@example.com", "owner": True, "role": "owner", "pm": []})
         self.assertEqual(self.edit({"action": "remove", "person": "pat"}, "stranger@example.com")[0], 403)
 
     def test_adding_yourself_first_adds_you_once_as_owner(self):
@@ -631,7 +632,7 @@ class ScreenTest(Base):
 
     def test_nobody_removes_the_last_owner_or_their_own_access(self):
         self.people()
-        self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
+        self.refused({"action": "remove", "person": "olive"}, 400, team.OWNER_NEEDED)
         self.assertEqual(self.local("/api/team", self.as_seen({"action": "remove", "person": "olive"}))[0], 400)
         self.assertEqual(self.edit({"action": "add", "email": "kim@example.com", "name": "Kim", "role": "owner"})[0], 200)
         self.refused({"action": "remove", "person": "olive"}, 400, "your own owner")
@@ -1022,6 +1023,252 @@ class ReadTest(Base):
                 with urllib.request.urlopen(req, timeout=60) as r:
                     self.assertEqual(r.status, 200)
         save.assert_not_called()
+
+
+class PeopleTest(Base):
+    """Invite, org roles (owner, member, viewer), remove. Cases c4, c5 and c6 on one instance; test_serve covers the
+    other instance. No mail leaves: the mailer is off, or its provider call is replaced."""
+    TEAM = {
+        "olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"},
+        "sam": {"name": "Sam", "email": "sam@example.com", "role": "member"},
+        "vic": {"name": "Vic", "email": "vic@example.com", "role": "viewer"},
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.people(self.TEAM)
+
+    def edit(self, body, email="olive@example.com"):
+        return self.as_(email, "/api/team", body)
+
+    def team_bytes(self):
+        return Path(store.path("config.json")).read_bytes()
+
+    def get(self, email, path="/api/team"):
+        req = urllib.request.Request(self.base + path, headers=tunnel(token(email)))
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return json.loads(resp.read())
+
+    def test_c4_the_only_owner_cannot_be_removed_or_demoted(self):
+        before = self.team_bytes()
+        for body in ({"action": "remove", "person": "olive", "was": {}}, {"action": "role", "person": "olive", "role": "member"},
+                     {"action": "role", "person": "olive", "role": "viewer"}):
+            for send in (lambda b: self.edit(b), lambda b: self.local("/api/team", b)):  # the owner, and the machine
+                code, out = send(body)
+                self.assertEqual((code, out["error"], out["refused"]), (400, "An instance needs at least one owner.", "owner"), body)
+                self.assertEqual(self.team_bytes(), before, body)
+        self.assertEqual(config.get("team.people.olive.role"), "owner")
+
+    def test_a_second_owner_makes_a_demotion_possible_and_the_last_one_is_then_refused(self):
+        self.assertEqual(self.edit({"action": "role", "person": "sam", "role": "owner"})[0], 200)
+        self.assertEqual(self.edit({"action": "role", "person": "olive", "role": "member"}, "sam@example.com")[0], 200)
+        code, out = self.edit({"action": "role", "person": "sam", "role": "viewer"}, "sam@example.com")
+        self.assertEqual((code, out["error"]), (400, team.OWNER_NEEDED))
+        self.assertEqual(self.edit({"action": "role", "person": "olive", "role": "owner"}, "sam@example.com")[0], 200)
+
+    def test_only_an_owner_changes_a_role_and_a_role_must_be_known(self):
+        self.assertEqual(self.edit({"action": "role", "person": "vic", "role": "owner"}, "sam@example.com")[0], 403)
+        self.assertEqual(self.edit({"action": "role", "person": "vic", "role": "boss"})[0], 400)
+        self.assertEqual(config.get("team.people.vic.role"), "viewer")
+
+    def test_c5_an_invite_shows_as_invited_with_its_role_and_never_mails_without_a_mailer(self):
+        with mock.patch.object(notify, "_post") as post:
+            code, out = self.edit({"action": "invite", "email": "New@Example.com", "name": "Newbie", "role": "member"})
+        self.assertEqual(code, 200, out)
+        post.assert_not_called()
+        self.assertEqual(out["invite"], {"mailed": False})
+        person = next(p for p in out["people"] if p["status"] == "invited")
+        self.assertEqual((person["role"], person["email"], person["invitedBy"]), ("member", "new@example.com", "olive"))
+        self.assertTrue(person["invitedAt"].endswith("Z"))
+        seen_by_member = self.get("sam@example.com")  # others see the name and the status, never the address
+        self.assertEqual(next(p for p in seen_by_member["people"] if p["id"] == person["id"])["email"], "")
+
+    def test_an_invite_is_mailed_when_the_mailer_is_set_up(self):
+        config.set_value("notify.url", "https://dash.example.com")
+        config.set_value("notify.from", "factory@example.com")
+        with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                mock.patch.object(notify, "_post") as post:
+            code, out = self.edit({"action": "invite", "email": "new@example.com", "name": "Newbie", "role": "viewer"})
+        self.assertEqual((code, out["invite"]), (200, {"mailed": True}))
+        _, _, body = post.call_args.args
+        self.assertEqual(body["personalizations"][0]["to"][0]["email"], "new@example.com")
+        self.assertIn("https://dash.example.com/ ", body["content"][0]["value"] + " ")  # the page of this instance
+
+    def test_a_failed_mail_keeps_the_invite_and_says_so(self):
+        config.set_value("notify.url", "https://dash.example.com")
+        config.set_value("notify.from", "factory@example.com")
+        with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                mock.patch.object(notify, "_post", side_effect=store.FactoryError("the mail provider refused the mail (HTTP 401)")):
+            code, out = self.edit({"action": "invite", "email": "new@example.com", "name": "Nia"})
+        self.assertEqual(code, 200)
+        self.assertEqual(out["invite"], {"mailed": False, "error": "the mail provider refused the mail (HTTP 401)"})
+        self.assertEqual(config.get("team.people.nia.status"), "invited")
+
+    def test_an_invited_person_is_in_on_their_first_request_and_it_makes_the_entry_active(self):
+        self.edit({"action": "invite", "email": "new@example.com", "name": "Nia", "role": "member"})
+        self.assertEqual(config.get("team.people.nia.status"), "invited")
+        self.assertEqual(self.get("new@example.com")["me"]["role"], "member")
+        self.assertEqual(config.get("team.people.nia.status"), "active")
+        self.assertEqual(config.get("team.people.nia.invitedBy"), "olive")  # who invited stays
+
+    def test_an_invite_needs_an_address_and_a_known_role_and_a_new_address_and_an_owner(self):
+        for body, code in (({"action": "invite", "name": "X", "role": "member"}, 400), ({"action": "invite", "name": "X", "email": "x@example.com", "role": "boss"}, 400),
+                           ({"action": "invite", "name": "X", "email": "sam@example.com"}, 400)):
+            self.assertEqual(self.edit(body)[0], code, body)
+        self.assertEqual(self.edit({"action": "invite", "name": "X", "email": "x@example.com"}, "sam@example.com")[0], 403)
+        self.assertEqual(self.edit({"action": "invite", "name": "X", "email": "x@example.com"}, "vic@example.com")[0], 403)
+
+    def test_an_invite_needs_a_name(self):
+        before = self.team_bytes()
+        for name in (None, "", "   "):
+            code, out = self.edit({"action": "invite", "email": "x@example.com", **({} if name is None else {"name": name})})
+            self.assertEqual((code, out["error"]), (400, "give a name"), name)
+        self.assertEqual(self.team_bytes(), before)
+
+    def test_parallel_first_requests_write_one_history_row(self):
+        self.edit({"action": "invite", "email": "new@example.com", "name": "Nia"})
+        rows = lambda: [h for h in config.history() if h.get("by") == "invite accepted"]
+        gates = threading.Barrier(6)
+
+        def first():
+            gates.wait()
+            team.accept("nia")
+
+        threads = [threading.Thread(target=first) for _ in range(6)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(len(rows()), 1)
+        self.assertEqual(config.get("team.people.nia.status"), "active")
+        team.accept("nia")  # an active person: nothing is written
+        self.assertEqual(len(rows()), 1)
+
+    def test_demoting_to_viewer_takes_back_what_was_sent_to_them(self):
+        sent = {"to": {"type": "person", "id": "sam"}, "by": "olive", "note": "", "sentAt": "2026-12-25T08:00:00Z", "timeoutH": 24, "status": "waiting"}
+        store.write("inbox.json", {"seq": 3, "resolved": [], "items": [item("v1", delegation=sent), item("v2", delegation={**sent, "to": {"type": "person", "id": "vic"}})]})
+        self.assertEqual(self.edit({"action": "role", "person": "sam", "role": "viewer"})[0], 200)
+        items = {it["id"]: it for it in store.inbox()["items"]}
+        self.assertNotIn("delegation", items["v1"])
+        self.assertIn("(made a viewer)", items["v1"]["history"][-1]["text"])
+        self.assertIn("delegation", items["v2"])  # someone else's stays
+
+    def test_a_fourth_invite_mail_to_one_address_in_a_day_is_refused_and_the_invite_still_saved(self):
+        config.set_value("notify.url", "https://dash.example.com")
+        config.set_value("notify.from", "factory@example.com")
+        pid = lambda: next(k for k, v in config.get("team.people").items() if v["email"] == "spam@example.com")
+        with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                mock.patch.object(notify, "_post") as post:
+            for n in range(3):  # invite, remove, invite again: each one is mailed, up to three
+                code, out = self.edit({"action": "invite", "email": "spam@example.com", "name": "Sp"})
+                self.assertEqual((code, out["invite"]), (200, {"mailed": True}), n)
+                self.assertEqual(self.edit({"action": "remove", "person": pid(), "was": {}})[0], 200)
+            code, out = self.edit({"action": "invite", "email": "spam@example.com", "name": "Sp"})
+            self.assertEqual(code, 200)
+            self.assertFalse(out["invite"]["mailed"])
+            self.assertIn("3 invite mails already went to this address", out["invite"]["error"])
+            self.assertEqual(post.call_count, 3)
+            self.assertEqual(config.get(f"team.people.{pid()}.status"), "invited")  # the invite is there: the owner shares the link
+            code, out = self.edit({"action": "invite", "email": "other@example.com", "name": "Ot"})  # another address is not limited
+            self.assertEqual(out["invite"], {"mailed": True})
+        self.assertEqual(len(store.read("invite-mail.json", {})["spam@example.com"]), 3)
+
+    def invite_mailed(self, email):
+        with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                mock.patch.object(notify, "_post") as post:
+            code, out = self.edit({"action": "invite", "email": email, "name": "Sp"})
+        self.assertEqual(code, 200, out)
+        return out["invite"], post
+
+    def configure_mail(self):
+        config.set_value("notify.url", "https://dash.example.com")
+        config.set_value("notify.from", "factory@example.com")
+
+    def test_plus_addressing_does_not_get_around_the_invite_limit(self):
+        self.configure_mail()
+        for n in range(3):
+            self.assertEqual(self.invite_mailed(f"sp+{n}@example.com")[0], {"mailed": True})
+        invite, post = self.invite_mailed("sp+9@example.com")
+        self.assertFalse(invite["mailed"])
+        post.assert_not_called()
+        self.assertEqual(config.get("team.people.sp-4.email"), "sp+9@example.com")  # the invite keeps the literal address
+
+    def test_parallel_invites_cannot_send_a_fourth_mail(self):
+        gate, results = threading.Barrier(8), []
+
+        def reserve():
+            gate.wait()
+            try:
+                notify._reserve_invite("sp@example.com")
+                results.append(True)
+            except store.FactoryError:
+                results.append(False)
+
+        threads = [threading.Thread(target=reserve) for _ in range(8)]
+        [t.start() for t in threads]
+        [t.join() for t in threads]
+        self.assertEqual(results.count(True), 3)
+
+    def test_a_bad_entry_in_the_invite_record_counts_as_absent(self):
+        self.configure_mail()
+        store.write("invite-mail.json", {"sp@example.com": ["not a time", 5, None], "x@example.com": "junk"})
+        self.assertEqual(self.invite_mailed("sp@example.com")[0], {"mailed": True})
+        store.write("invite-mail.json", ["not", "a", "dict"])
+        self.assertEqual(self.invite_mailed("sp2@example.com")[0], {"mailed": True})
+
+    def test_a_record_that_cannot_be_written_sends_nothing_and_keeps_the_invite(self):
+        self.configure_mail()
+        real = store.write
+        with mock.patch.object(store, "write", side_effect=lambda rel, *a, **k: (_ for _ in ()).throw(OSError("disk full")) if rel == "invite-mail.json" else real(rel, *a, **k)):
+            invite, post = self.invite_mailed("sp@example.com")
+        self.assertFalse(invite["mailed"])
+        self.assertIn("could not record the invite mail", invite["error"])
+        post.assert_not_called()
+        self.assertEqual(config.get("team.people.sp.status"), "invited")
+
+    def test_a_failed_take_back_does_not_turn_a_saved_removal_into_an_error(self):
+        from factory import delegate
+        with mock.patch.object(delegate, "take_back_all", side_effect=store.FactoryError("inbox.json is corrupt")):
+            code, out = self.edit({"action": "remove", "person": "sam", "was": {}})
+        self.assertEqual(code, 200)
+        self.assertIn("could not be taken back", out["warning"])
+        self.assertNotIn("sam", config.get("team.people"))
+
+    def test_a_pm_cannot_be_made_a_viewer_and_the_message_says_who_and_where(self):
+        self.people({**self.TEAM, "sam": {**self.TEAM["sam"], "projects": {"checkout": "pm"}}})
+        before = self.team_bytes()
+        code, out = self.edit({"action": "role", "person": "sam", "role": "viewer"})
+        self.assertEqual((code, out["error"]), (400, "Sam is the PM of checkout; pick another PM first"))
+        self.assertEqual(self.team_bytes(), before)
+
+    def test_c6_removing_a_person_returns_what_was_sent_to_them_to_the_owner(self):
+        store.write("inbox.json", {"seq": 3, "resolved": [], "items": [
+            item("r1", delegation={"to": {"type": "person", "id": "sam"}, "by": "olive", "note": "", "sentAt": "2026-12-25T08:00:00Z",
+                                   "timeoutH": 24, "status": "waiting"}),
+            item("r2", delegation={"to": {"type": "person", "id": "vic"}, "by": "olive", "note": "", "sentAt": "2026-12-25T08:00:00Z",
+                                   "timeoutH": 24, "status": "waiting"}), item("r3")]})
+        code, out = self.edit({"action": "remove", "person": "sam", "was": {}, "takeover": {}})
+        self.assertEqual(code, 200, out)
+        items = {it["id"]: it for it in store.inbox()["items"]}
+        self.assertNotIn("delegation", items["r1"])  # back with the owner
+        self.assertEqual(items["r1"]["history"][-1]["by"], "owner")
+        self.assertIn("person removed", items["r1"]["history"][-1]["text"])
+        self.assertEqual(items["r2"]["delegation"]["to"]["id"], "vic")  # someone else's stays
+        self.assertEqual(self.as_("sam@example.com", "/api/answers", {"r1": {"choice": "a"}})[0], 403)  # and sam is no one now
+        self.assertNotIn("sam", config.get("team.people"))
+        self.assertEqual(self.edit({"action": "remove", "person": "sam", "was": {}})[0], 404)
+
+    def test_a_viewer_reads_and_changes_nothing(self):
+        code, out = self.as_("vic@example.com", "/api/inbox/send", {"item": "a5", "to": {"type": "person", "id": "sam"}})
+        self.assertEqual((code, out["refused"]), (403, "role"))
+        for route in ("/api/answers", "/api/ask", "/api/team", "/api/levels"):
+            self.assertEqual(self.as_("vic@example.com", route, {"x": 1})[0], 403, route)
+        self.assertEqual(self.get("vic@example.com")["me"]["role"], "viewer")
+
+    def test_a_viewer_cannot_be_a_pm(self):
+        self.people({**self.TEAM, "vic": {**self.TEAM["vic"], "projects": {"checkout": "reviewer"}}})
+        code, out = self.edit({"action": "assign", "person": "vic", "was": {"checkout": "reviewer"}, "projects": {"checkout": "pm"}})
+        self.assertEqual(code, 400, out)
+        self.assertIn("viewer, so it cannot be the PM", out["error"])
+        self.assertEqual(config.get("team.people.vic.projects"), {"checkout": "reviewer"})
 
 
 if __name__ == "__main__":
