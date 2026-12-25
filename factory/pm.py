@@ -5542,6 +5542,7 @@ NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo repla
 
 
 SNOOZE_MAX_DAYS = 14  # a timestamp snooze (Focus: 1 h, tonight) is capped, so a wrong clock cannot park an item for years
+SNOOZE_DAY_MAX = 365  # so is the day form
 _SNOOZE_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 
@@ -5592,6 +5593,8 @@ def snooze_item(item_id, day=None, undo=None, now=None):
                     raise FactoryError(f"bad day {day!r}: use YYYY-MM-DD")
                 if date <= now.astimezone(timezone.utc).date():
                     raise FactoryError("pick a day after today")
+                if date > now.astimezone(timezone.utc).date() + timedelta(days=SNOOZE_DAY_MAX):
+                    raise FactoryError(f"pick a day within {SNOOZE_DAY_MAX} days")
                 new = {"until": f"{day}T{SNOOZE_HOUR:02d}:00:00Z", "at": store.iso(now)}
         if undo is None:
             it["snoozePrev"] = old

@@ -86,11 +86,18 @@ const cardGone = (page, id) => page.waitForSelector(`.fc-card:not([data-id="${id
 const overflow = page => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const queue = page => page.evaluate(() => focusQueue().map(l => l.id));
 const openFocus = async page => { await page.click("#main [data-focus-open]"); await page.waitForSelector("#focus .fc-head"); };
+// the browser's time zone for these tests is Paris: snooze times and their labels are in local time
+const TZ = "Europe/Paris";
+const parts = ms => Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: TZ, weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hour12: false }).formatToParts(new Date(ms)).map(p => [p.type, p.value]));
+const hhmm = ms => { const p = parts(ms); return `${p.hour}:${p.minute}`; };
+const label = ms => { const p = parts(ms); return `${p.weekday} ${p.day} ${p.month}, ${p.hour}:${p.minute}`; };
+const dayKey = ms => new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ });
+const addDays = (key, n) => new Date(Date.parse(key + "T12:00:00Z") + n * 864e5).toISOString().slice(0, 10);
 const clean = (name, l) => check(`${name}: console stays clean, no 4xx/5xx`, l.errors.length === 0 && l.bad.length === 0, [...l.errors, ...l.bad].join(" | "));
 
 try {
   // ---------------- c9: 390 px, a long card ----------------
-  const m = await login("olive", 390, 844, { hasTouch: true });
+  const m = await login("olive", 390, 844, { hasTouch: true, timezoneId: TZ });
   await go(m.page);
   await teamReady(m.page);
   await m.page.tap("#main [data-focus-open]");
@@ -112,6 +119,20 @@ try {
   check("c9 the keys still work at 390 px", (await m.page.locator(".fc-opt[aria-checked=true]").count()) === 1 && (await m.page.locator(".fc-opt").nth(1).getAttribute("aria-checked")) === "true");
   await m.page.tap(".fc-opt >> nth=2");
   check("c9 touch picks an option", (await m.page.locator(".fc-opt").nth(2).getAttribute("aria-checked")) === "true");
+  // the 30 s poll and window focus redraw: the card keeps its scroll, its note, the caret and the picked option
+  await m.page.evaluate(() => { document.querySelector(".fc-body").scrollTop = 150; });
+  await m.page.tap("#fcNote");
+  await m.page.keyboard.type("keep this note");
+  await m.page.evaluate(() => { const n = document.querySelector("#fcNote"); n.setSelectionRange(5, 9); });
+  const mine = () => m.page.evaluate(() => { const n = document.querySelector("#fcNote"); return { top: document.querySelector(".fc-body").scrollTop, v: n.value, s: n.selectionStart, e: n.selectionEnd, on: document.activeElement === n, sel: document.querySelector(".fc-opt[aria-checked=true]")?.dataset.k, id: document.querySelector(".fc-card").dataset.id }; });
+  const kept = await mine();
+  const polled = async () => { const r = m.page.waitForResponse(x => x.url().includes("api/inbox/open")); await m.page.evaluate(() => pollInbox()); await r; await m.page.waitForTimeout(150); };
+  await polled();
+  check("c9 a poll with nothing new keeps the scroll, note, caret and pick", JSON.stringify(await mine()) === JSON.stringify(kept) && kept.top > 100 && kept.v === "keep this note" && kept.on && kept.sel === "2", JSON.stringify([kept, await mine()]));
+  await m.page.evaluate(() => { FOCUS.total++; focusDraw(); });  // something in the card's frame changed: it redraws, and still keeps them
+  check("c9 a redraw of the same card keeps them too", JSON.stringify(await mine()) === JSON.stringify(kept), JSON.stringify([kept, await mine()]));
+  await m.page.evaluate(() => { FOCUS.total--; focusDraw(); });  // back to the real count
+  await m.page.evaluate(() => { document.querySelector("#fcNote").blur(); });
   await m.page.tap("[data-fa=snooze]");
   await m.page.waitForSelector("#focusSnz .fc-sheet");
   const sheet = await m.page.locator(".fc-sheet").boundingBox();
@@ -123,6 +144,24 @@ try {
   check("c9 Exit returns to the inbox, still without sideways scroll", (await m.page.locator("#focus .fc-head").count()) === 0 && (await overflow(m.page)) <= 0);
   clean("c9 390 px", m);
   await m.ctx.close();
+
+  // ---------------- Esc keeps what is half typed in an Inbox row; focus goes in and comes back ----------------
+  const d = await login("olive", 1280, 900, { timezoneId: TZ });
+  await go(d.page);
+  await teamReady(d.page);
+  await d.page.locator(`[data-lever="${ids.f6}"]`).first().click();
+  const form = d.page.locator(`[data-form="${ids.f6}"]`).first();
+  await form.waitFor({ state: "visible" });
+  await form.locator("input[type=radio]").nth(1).check();
+  await form.locator("textarea").fill("half typed answer");
+  await openFocus(d.page);
+  check("focus: opening Focus moves focus into the overlay (the card)", await d.page.evaluate(() => document.activeElement?.classList.contains("fc-card") && document.querySelector("#focus").contains(document.activeElement)));
+  await d.page.keyboard.press("Escape");
+  await d.page.locator("#focus .fc-head").waitFor({ state: "detached" });
+  check("Esc keeps the Inbox row's half-typed answer (note and option)", (await form.locator("textarea").inputValue()) === "half typed answer" && (await form.locator("input[type=radio]").nth(1).isChecked()), await form.locator("textarea").inputValue().catch(() => "no form"));
+  check("focus: Esc puts focus back on the Focus button", await d.page.evaluate(() => document.activeElement?.hasAttribute("data-focus-open")));
+  clean("draft and focus", d);
+  await d.ctx.close();
 
   // ---------------- the viewer: read only ----------------
   const v = await login("vic");
@@ -143,7 +182,7 @@ try {
   await v.ctx.close();
 
   // ---------------- the owner: c1 to c7 ----------------
-  const o = await login("olive");
+  const o = await login("olive", 1280, 900, { timezoneId: TZ });
   await go(o.page);
   await teamReady(o.page);
   await o.page.reload({ waitUntil: "load" });  // the first render runs before the page's ui/*.js files: it must not trip on them
@@ -164,6 +203,31 @@ try {
   const hints = (await o.page.locator(".fc-hints").innerText()).replace(/\s+/g, " ");
   check("the hint bar shows the keys", /1 - 4 pick/.test(hints) && /Enter answer/.test(hints) && /S snooze/.test(hints) && /N next/.test(hints) && /Esc exit/.test(hints), hints);
   await shot(o.page, "01-focus-card-1280.png");
+
+  // the page's own keys do not reach the page behind the overlay
+  const behind = () => o.page.evaluate(() => JSON.stringify([openLever, SNZ.menu]));
+  const pageKeys = await behind();
+  await o.page.keyboard.press("j");
+  await o.page.keyboard.press("s");  // opens Focus's own sheet, not the Inbox's snooze menu
+  await o.page.waitForSelector("#focusSnz .fc-sheet");
+  check("focus: j and s do not reach the page behind (no open row, no snooze menu)", (await behind()) === pageKeys && (await o.page.locator(".snz-menu").count()) === 0, await behind());
+  await o.page.keyboard.press("Escape");
+  // the keys typed in the note stay in the note
+  const postsBefore = o.posts.length;
+  await o.page.click("#fcNote");
+  await o.page.keyboard.type("1 snnN");
+  check("focus: keys typed in the note stay in the note (nothing picked, snoozed or skipped)", (await o.page.locator("#fcNote").inputValue()) === "1 snnN" && (await o.page.locator(".fc-opt[aria-checked=true]").count()) === 0 && (await o.page.locator("#focusSnz .fc-sheet").count()) === 0 && (await cardId(o.page)) === ids.top && o.posts.length === postsBefore, await o.page.locator("#fcNote").inputValue());
+  await o.page.fill("#fcNote", "");
+  await o.page.keyboard.press("Escape");
+  // Tab stays inside the overlay
+  await o.page.locator("[data-fa=answer]").focus();
+  await o.page.keyboard.press("Tab");
+  check("focus: Tab from the last control goes to the first, inside the overlay", await o.page.evaluate(() => document.activeElement?.dataset.fa === "exit" && document.querySelector("#focus").contains(document.activeElement)));
+  await o.page.keyboard.press("Shift+Tab");
+  check("focus: Shift+Tab from the first goes to the last", await o.page.evaluate(() => document.activeElement?.dataset.fa === "answer"));
+  let outside = 0;
+  for (let i = 0; i < 25; i++) { await o.page.keyboard.press("Tab"); if (!(await o.page.evaluate(() => document.querySelector("#focus").contains(document.activeElement)))) outside++; }
+  check("focus: 25 Tab presses never leave the overlay", outside === 0, String(outside));
 
   // c3: 2 then Enter records option 2 with the note
   await o.page.keyboard.press("2");
@@ -187,7 +251,10 @@ try {
   await o.page.waitForSelector("#focusSnz .fc-sheet");
   const sheetOpts = await o.page.locator(".fc-sheet .fc-opt .lbl").allInnerTexts();
   check("c5 S opens 1 h, Tonight, Tomorrow and Next week", sheetOpts.join() === "1 h,Tonight,Tomorrow,Next week", sheetOpts.join());
-  check("c5 each shows when it comes back", (await o.page.locator(".fc-sheet .when").allInnerTexts()).every(t => /\d{1,2} \w{3}/.test(t)), (await o.page.locator(".fc-sheet .when").allInnerTexts()).join());
+  const whens = await o.page.locator(".fc-sheet .when").allInnerTexts();
+  check("c5 each shows when it comes back, in local time", whens.length === 4 && whens.every(t => /^\w{3} \d{1,2} \w{3}, \d\d:\d\d$/.test(t)), whens.join());
+  const wantTimes = await o.page.evaluate(() => focusSnoozeTimes(new Date()));
+  check("c5 the sheet shows Tomorrow and Next week at 09:00 in the browser's zone", whens[2].endsWith("09:00") && whens[3].endsWith("09:00") && whens[2] === label(Date.parse(wantTimes.tomorrow)) && whens[3] === label(Date.parse(wantTimes.nextWeek)), whens.join());
   await shot(o.page, "02-snooze-sheet-1280.png");
   const t0 = Date.now();
   await o.page.keyboard.press("1");
@@ -200,13 +267,13 @@ try {
   await o.page.click("#focusSnz [data-fa=snz][data-k='1']");  // Tonight, by click
   await nextCard(o.page, ids.tieNone);
   const tonight = Date.parse(item(ids.tieLate).snooze.until);
-  check("c5 Tonight is this evening on the hour", tonight > t0 && tonight - t0 <= 24 * 36e5 && new Date(tonight).getUTCMinutes() === 0, item(ids.tieLate).snooze.until);
-  const presets = await o.page.evaluate(() => snzPresets().map(p => p[1]));
+  check("c5 Tonight is 20:00 local, or on the hour three hours on when it is already late", tonight > t0 && tonight - t0 <= 24 * 36e5 && hhmm(tonight).endsWith(":00") && (hhmm(t0) < "19:00" ? hhmm(tonight) === "20:00" : true), `${item(ids.tieLate).snooze.until} ${hhmm(tonight)} at ${hhmm(t0)}`);
   await o.page.keyboard.press("s");
   await o.page.waitForSelector("#focusSnz .fc-sheet");
   await o.page.keyboard.press("3");
   await nextCard(o.page, ids.f1);
-  check("c5 Tomorrow comes back at 08:00 UTC tomorrow", item(ids.tieNone).snooze.until === `${presets[0]}T08:00:00Z`, item(ids.tieNone).snooze.until);
+  const tom = Date.parse(item(ids.tieNone).snooze.until);
+  check("c5 Tomorrow comes back at 09:00 local tomorrow", hhmm(tom) === "09:00" && dayKey(tom) === addDays(dayKey(t0), 1), `${item(ids.tieNone).snooze.until} ${label(tom)}`);
   await o.page.keyboard.press("s");
   await o.page.waitForSelector("#focusSnz .fc-sheet");
   await o.page.keyboard.press("Escape");
@@ -215,7 +282,8 @@ try {
   await o.page.waitForSelector("#focusSnz .fc-sheet");
   await o.page.keyboard.press("4");
   await nextCard(o.page, ids.f2);
-  check("c5 Next week comes back at 08:00 UTC on Monday", item(ids.f1).snooze.until === `${presets[1]}T08:00:00Z` && new Date(presets[1]).getUTCDay() === 1, item(ids.f1).snooze.until);
+  const week = Date.parse(item(ids.f1).snooze.until);
+  check("c5 Next week comes back at 09:00 local, seven days ahead", hhmm(week) === "09:00" && dayKey(week) === addDays(dayKey(t0), 7), `${item(ids.f1).snooze.until} ${label(week)}`);
   check("c5 the count shows what is left (5 of 10 left)", (await left(o.page)) === "5 of 10 left");
 
   // c6: N sends the item to the end; the count stays
@@ -245,16 +313,16 @@ try {
   const tallies = await o.page.locator(".fc-tallies b").allInnerTexts();
   check("c7 'Inbox clear' shows answered 6, snoozed 4, skipped 2", /Inbox clear/.test(await o.page.locator(".fc-clear h2").innerText()) && tallies.join() === "6,4,2", tallies.join());
   const back = await o.page.locator("#fcNextBack").innerText();
-  const hh = new Date(item(ids.tieSoon).snooze.until).toISOString().slice(11, 16);
-  check("c7 it says when the next snoozed item returns, with the time", back.includes(`${hh} UTC`) && back.includes("(Which region hosts the read replica?)"), back);
+  const hh = label(Date.parse(item(ids.tieSoon).snooze.until));
+  check("c7 it says when the next snoozed item returns, in local time", back.includes(hh) && back.includes("(Which region hosts the read replica?)"), back);
   check("c7 the answers reached the server", Object.keys(answers()).length === 6, Object.keys(answers()).join());
   await shot(o.page, "07-inbox-clear-1280.png");
   await o.page.keyboard.press("Escape");
   check("c7 Esc exits to the inbox", (await o.page.locator("#focus .fc-head").count()) === 0 && (await o.page.locator("#main .inbox").count()) === 1 && await o.page.locator("#focus").isHidden());
   const snz = await o.page.locator("#main .snz-h").innerText();
-  check("c5 the Snoozed list shows the return time", /4/.test(snz) && snz.includes(`${hh} UTC`), snz);
+  check("c5 the Snoozed list shows the return time", /4/.test(snz) && snz.includes(hh), snz);
   const listed = await o.page.locator("#main .snz-list").innerText().catch(() => "");
-  check("c5 each snoozed row shows its own return time", listed.includes(`${hh} UTC`) && (listed.match(/back /g) || []).length === 4, JSON.stringify(listed));
+  check("c5 each snoozed row shows its own return time", listed.includes(hh) && (listed.match(/back /g) || []).length === 4, JSON.stringify(listed));
   await o.page.locator("#main .snz-list").scrollIntoViewIfNeeded();
   await shot(o.page, "08-snoozed-list-1280.png");
   check("c8 with nothing waiting, Focus is disabled", await o.page.locator("#main [data-focus-open]").isDisabled());
@@ -299,6 +367,15 @@ try {
   check("member: Snooze is off, with the Inbox's reason (only the owner snoozes)", await s.page.locator("[data-fa=snooze]").isDisabled() && /Only the owner can snooze/.test(await s.page.locator("[data-fa=snooze]").getAttribute("data-tip")));
   await s.page.keyboard.press("s");
   check("member: S opens nothing", (await s.page.locator("#focusSnz .fc-sheet").count()) === 0 && /owner/.test(await s.page.locator("#fcMsg").innerText()));
+  // a redraw that throws is a bug to log, not a failed load: the poll must not say "Could not load the inbox"
+  await s.page.evaluate(() => { window.__draw = focusDraw; focusDraw = () => { throw new Error("redraw boom"); }; });
+  s.expect();
+  const sPolled = s.page.waitForResponse(x => x.url().includes("api/inbox/open"));
+  await s.page.evaluate(() => pollInbox());
+  await sPolled; await s.page.waitForTimeout(200);
+  check("poll: a redraw error is logged, and the page does not claim the load failed", s.errors.some(x => x.includes("inbox refresh failed")) && (await s.page.locator(".focus-err").count()) === 0 && !(await s.page.locator("#main [data-focus-open]").isDisabled()), s.errors.join("|"));
+  await s.page.evaluate(() => { focusDraw = window.__draw; });
+  s.expect();
   await s.page.keyboard.press("n");
   check("c8 a single item skipped stays, still 1 of 1", (await left(s.page)) === "1 of 1 left" && (await cardId(s.page)) === ids.forSam);
   await s.page.keyboard.press("3");

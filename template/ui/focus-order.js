@@ -6,12 +6,12 @@ function focusScore(l){const u=l.unblocks||{};return (u.agents|0)+(u.projects|0)
 // the end of its UTC day; no deadline is Infinity, so it sorts last
 function focusDueAt(l){const t=l.due?Date.parse(l.due+"T23:59:59Z"):NaN;return isNaN(t)?Infinity:t}
 function focusCmp(a,b){return a<b?-1:a>b?1:0}
-/* levers: the open items. skipped: ids sent to the end with N, oldest skip first.
-   Most blocked first, then the sooner deadline, then the one asked first; skipped items follow in skip order. */
+// the queue order of two items: most blocked, then the sooner deadline, then the one asked first
+function focusRank(a,b){return focusCmp(focusScore(b),focusScore(a))||focusCmp(focusDueAt(a),focusDueAt(b))||focusCmp(String(a.at),String(b.at))}
+/* levers: the open items. skipped: ids sent to the end with N, oldest skip first; skipped items follow in skip order. */
 function focusOrder(levers,skipped){
   const sk=skipped||[];
-  const fresh=levers.filter(l=>!sk.includes(l.id))
-    .sort((a,b)=>focusCmp(focusScore(b),focusScore(a))||focusCmp(focusDueAt(a),focusDueAt(b))||focusCmp(String(a.at),String(b.at)));
+  const fresh=levers.filter(l=>!sk.includes(l.id)).sort(focusRank);
   return fresh.concat(sk.map(id=>levers.find(l=>l.id===id)).filter(Boolean));
 }
 function focusPlural(n,w){return n+" "+w+(n===1?"":"s")}
@@ -31,21 +31,31 @@ function focusDueText(l,now){
 }
 /* the "why this is first" line for the first item of the queue; rest is the queue behind it, skipped is the ids sent to the end */
 function focusWhy(first,rest,skipped,now){
-  const sk=skipped||[],n=focusScore(first),nx=rest[0];
+  const sk=skipped||[],n=focusScore(first),nx=rest.find(x=>!sk.includes(x.id));
   if(sk.includes(first.id))return "Skipped earlier. It went to the end of the queue and is back because everything else is handled.";
-  if(!nx)return "Last one. Nothing else is waiting on you.";
+  if(!rest.length)return "Last one. Nothing else is waiting on you.";
+  // an item you skipped would have come before this one: do not claim this is the most blocked
+  if(rest.some(x=>sk.includes(x.id)&&focusRank(x,first)<0))return "Next after the ones you skipped. It unblocks "+focusUnbText(first.unblocks)+".";
   if(n===0)return "Nothing is blocked on these. They are ordered by deadline, then by how long they have waited.";
-  if(sk.includes(nx.id))return "Most blocked first. It unblocks "+focusUnbText(first.unblocks)+"; the rest were skipped.";
+  if(!nx)return "Most blocked first. It unblocks "+focusUnbText(first.unblocks)+"; the rest were skipped.";
   const m=focusScore(nx);
   if(n>m)return "Most blocked first. It unblocks "+focusUnbText(first.unblocks)+", the next item unblocks "+m+".";
   if(first.due&&!nx.due)return "Tie on "+n+", this one has a deadline. "+focusDueText(first,now)+"; the next has none.";
   if(first.due&&focusDueAt(first)<focusDueAt(nx))return "Tie on "+n+", due sooner. "+focusDueText(first,now)+", the next: "+focusDueText(nx,now).toLowerCase()+".";
+  if(first.due)return "Tie on "+n+", same deadline; it has waited longer.";
   return "Tie on "+n+", and no deadline tells them apart. It has waited longer.";
 }
-// "1 h" and "tonight" as UTC timestamps (the server takes those within 14 days); tomorrow and next week are days, see snzPresets
+// "Thu 12 Nov, 20:00" in the browser's time zone, from a UTC timestamp
+function focusLocalAt(iso){
+  const d=new Date(iso),D=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"],M=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],z=n=>String(n).padStart(2,"0");
+  return D[d.getDay()]+" "+d.getDate()+" "+M[d.getMonth()]+", "+z(d.getHours())+":"+z(d.getMinutes());
+}
+/* the four snooze times, as UTC timestamps the server takes (within 14 days), from the browser's local clock:
+   one hour from now, tonight 20:00 (three hours from now, on the hour, once it is within an hour of 20:00 or past it),
+   tomorrow 09:00, next week 09:00 seven days ahead */
 function focusSnoozeTimes(now){
-  const iso=t=>new Date(Math.floor(t/1e3)*1e3).toISOString().replace(".000Z","Z"),H=36e5;
-  let tonight=Date.UTC(now.getUTCFullYear(),now.getUTCMonth(),now.getUTCDate(),18);
-  if(tonight-now.getTime()<H)tonight=Math.ceil((now.getTime()+3*H)/H)*H; // it is already evening: three hours from now, on the hour
-  return {hour:iso(now.getTime()+H),tonight:iso(tonight)};
+  const iso=t=>new Date(Math.floor(t/1e3)*1e3).toISOString().replace(".000Z","Z"),H=36e5,y=now.getFullYear(),m=now.getMonth(),d=now.getDate();
+  let tonight=new Date(y,m,d,20).getTime();
+  if(tonight-now.getTime()<H)tonight=Math.ceil((now.getTime()+3*H)/H)*H;
+  return {hour:iso(now.getTime()+H),tonight:iso(tonight),tomorrow:iso(new Date(y,m,d+1,9).getTime()),nextWeek:iso(new Date(y,m,d+7,9).getTime())};
 }

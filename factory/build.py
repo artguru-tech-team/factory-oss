@@ -1044,10 +1044,12 @@ def focus_data(lv, agents, projects, prs):
     live = bool(p) and not p.get("closedAt") and not p.get("parked")
     phases = [ph for ph in (p or {}).get("phases") or [] if ph[1] < ph[2]]  # [name, merged, total, start, due, inPR, blocked]
     text = " ".join(str(lv.get(k) or "") for k in ("title", "short", "context"))
-    mine = {k.split("#")[1]: k for k in (p or {}).get("prs") or []}
+    mine = {}  # bare number -> the project's PRs with it; a number in two repos is ambiguous
+    for k in (p or {}).get("prs") or []:
+        mine.setdefault(k.split("#")[1], []).append(k)
     named = set()
     for repo, num, bare in PR_IN_TEXT.findall(text):
-        key = f"{repo}#{num}" if num else mine.get(bare)
+        key = f"{repo}#{num}" if num else (mine[bare][0] if len(mine.get(bare, [])) == 1 else None)
         row = next((v for k, v in prs.items() if key and k.lower() == key.lower()), None)
         if row and row[2] not in ("Merged", "Closed"):
             named.add(key.lower())

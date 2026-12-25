@@ -2,7 +2,7 @@
    The queue order and its words are in focus-order.js. Answering and snoozing go through the Inbox's own requests
    (ibPostAnswer, snzSave), so roles, held asks and the snooze rules are the Inbox's. Functions and var only:
    the first render() calls these before this file has run. */
-var FOCUS={open:false,prod:"all",skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0}};
+var FOCUS={sig:null,opener:null,open:false,prod:"all",skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0}};
 var INBOX_ERR=false;  // the last refresh of the open items failed
 function focusOn(){return Boolean(FOCUS&&FOCUS.open)}
 function focusCur(){return FOCUS.card}
@@ -37,14 +37,14 @@ function focusSetErr(v){
   if(focusOn())focusDraw();
 }
 
-// when a snooze comes back: the day, and the time unless it is the usual 08:00 UTC
-function snzBackAt(until){return snzDay(until)+(String(until).slice(11,19)==="08:00:00"?"":" "+String(until).slice(11,16)+" UTC")}
+// when a snooze comes back, in the browser's time zone
+function snzBackAt(until){return focusLocalAt(until)}
 
 function focusQueue(){return focusOrder(openLevers(FOCUS.prod),FOCUS.skipped)}
 function focusOpen(){
   const prod=prodOK(route.product)?route.product:"all";
   if(focusState(prod)!=="ok")return;
-  Object.assign(FOCUS,{open:true,prod,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0}});
+  Object.assign(FOCUS,{sig:null,opener:document.activeElement,open:true,prod,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0}});
   FOCUS.total=openLevers(prod).length;
   document.body.classList.add("focus-on");
   $(".app").inert=true;$("#bottombar").inert=true;
@@ -52,16 +52,33 @@ function focusOpen(){
   focusDraw();
 }
 function focusClose(){
-  FOCUS.open=false;FOCUS.snz=false;
+  FOCUS.open=false;FOCUS.snz=false;FOCUS.sig=null;
   document.body.classList.remove("focus-on");
   $(".app").inert=false;$("#bottombar").inert=false;
   $("#focus").hidden=true;$("#focus").innerHTML="";$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
-  render();
+  renderPreservingDraft();  // a half-typed Inbox answer stays
   $("#main [data-focus-open]")?.focus();
 }
 function focusHead(left,total){
   const done=total?Math.round((total-left)/total*100):100;
   return `<div class="fc-head"><span class="fc-left">${left?`${left} of ${total} left`:"Focus"}</span><span class="fc-bar" aria-hidden="true"><i style="width:${done}%"></i></span><button class="btn" type="button" data-fa="exit">Exit <kbd>Esc</kbd></button></div>`;
+}
+/* what the person has in the card, to put back after a redraw: scroll, note with its caret, message, and what has focus */
+function focusKeep(){
+  const f=$("#focus"),b=f.querySelector(".fc-body"),n=$("#fcNote"),a=document.activeElement,m=$("#fcMsg");
+  const k=a&&f.contains(a)?(a.id?"#"+a.id:a.dataset.fa?`[data-fa="${a.dataset.fa}"]${a.dataset.k!=null?`[data-k="${a.dataset.k}"]`:""}`:null):null;
+  return {top:b?b.scrollTop:0,note:n?n.value:"",s:n?n.selectionStart:0,e:n?n.selectionEnd:0,d:n?n.selectionDirection:"none",nt:n?n.scrollTop:0,msg:m?m.textContent:"",k};
+}
+function focusPut(keep,same){
+  const f=$("#focus"),b=f.querySelector(".fc-body"),n=$("#fcNote");
+  if(b)b.scrollTop=same?keep.top:0;
+  if(!same)return;
+  if(n&&keep.note)n.value=keep.note;
+  const t=keep.k&&f.querySelector(keep.k);
+  if(t)t.focus({preventScroll:true});
+  if(n&&keep.note){n.setSelectionRange(keep.s,keep.e,keep.d);n.scrollTop=keep.nt}
+  if(keep.msg)focusErr(keep.msg);
+  if(b)b.scrollTop=keep.top;  // focus() can move it
 }
 function focusDraw(){
   if(!FOCUS.open)return;
@@ -69,14 +86,16 @@ function focusDraw(){
   if(!q.length){
     FOCUS.card=null;FOCUS.cur=null;
     const sn=DATA.levers.filter(l=>snzAsleep(l)&&tmMine(l)&&(FOCUS.prod==="all"||proj(l.project).product===FOCUS.prod)).sort(snzSoonest);
-    f.innerHTML=`${focusHead(0,0)}<div class="fc-body"><div class="fc-clear"><h2>Inbox clear</h2><p class="fog" style="margin:0">Nothing is waiting on you right now.</p>
+    const html=`${focusHead(0,0)}<div class="fc-body"><div class="fc-clear"><h2>Inbox clear</h2><p class="fog" style="margin:0">Nothing is waiting on you right now.</p>
       <div class="fc-tallies"><div><b data-n="answered">${FOCUS.n.answered}</b><span>answered</span></div><div><b data-n="snoozed">${FOCUS.n.snoozed}</b><span>snoozed</span></div><div><b data-n="skipped">${FOCUS.skips.length}</b><span>skipped</span></div></div>
       <p class="fog" style="margin:0" id="fcNextBack">${sn.length?`Next snoozed item returns <b>${esc(snzBackAt(sn[0].snooze.until))}</b> (${esc(sn[0].title)}).`:"Nothing is snoozed, so nothing is coming back."}</p>
       <button class="btn primary" type="button" data-fa="exit">Back to inbox <kbd>Esc</kbd></button></div></div>`;
+    if(FOCUS.sig===html)return;
+    FOCUS.sig=html;f.innerHTML=html;
     f.querySelector(".btn.primary")?.focus();
     return;
   }
-  const l=q[0],same=FOCUS.cur===l.id,note=same?($("#fcNote")?.value||""):"",typing=same&&document.activeElement?.id==="fcNote";
+  const l=q[0],same=FOCUS.cur===l.id;
   if(!same){FOCUS.cur=l.id;FOCUS.sel=null}
   FOCUS.card=l;
   const ro=dlViewer()||Boolean(tmWhyNot(l));  // a viewer, or an item this login may not answer: read only, as in the Inbox
@@ -86,8 +105,9 @@ function focusDraw(){
   const snzWhy=ro?"":snzWhyNot(l);
   const opts=l.options.map(([v,t],k)=>`<button type="button" class="fc-opt" role="radio" aria-checked="${FOCUS.sel===k}" data-fa="pick" data-k="${k}">${k<4?`<kbd>${k+1}</kbd>`:`<span class="fc-nokey"></span>`}<span class="lbl">${esc(t)}</span>${v===l.reco?`<span class="badge rec">Recommended</span>`:""}</button>`).join("");
   const due=focusDueText(l,new Date()),soon=l.due&&focusDueAt(l)-Date.now()<2*864e5;
-  f.innerHTML=`${focusHead(left,FOCUS.total)}
-   <div class="fc-body"><article class="fc-card${same?"":" swap"}" data-id="${esc(l.id)}">
+  // the card as a string; the poll and window focus redraw it every few seconds, and an unchanged card is left alone
+  const html=`${focusHead(left,FOCUS.total)}
+   <div class="fc-body"><article class="fc-card%SWAP%" data-id="${esc(l.id)}" tabindex="-1">
     <div class="fc-chips"><span class="badge unb" ${T("Agents, projects and PRs waiting on this answer.")}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
     <div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>
     <h2>${esc(l.title)}</h2>
@@ -104,8 +124,12 @@ function focusDraw(){
     <button class="btn" type="button" data-fa="next">Next <kbd>N</kbd></button>
     ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
     <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span><span><kbd>Esc</kbd> exit</span></div></div>`;
-  if(note){const ta=$("#fcNote");if(ta){ta.value=note;if(typing)ta.focus()}}
-  $("#focus .fc-body").scrollTop=0;
+  if(same&&FOCUS.sig===html)return;
+  FOCUS.sig=html;
+  const keep=same?focusKeep():null;
+  f.innerHTML=html.replace("%SWAP%",()=>same?"":" swap");
+  if(same)focusPut(keep,true);
+  else{focusPut(null,false);f.querySelector(".fc-card").focus({preventScroll:true})}
 }
 function focusErr(m){const e=$("#fcMsg");if(e)e.textContent=m}
 function focusPick(k){
@@ -120,8 +144,7 @@ function focusAnswer(){
   if(why)return focusErr(why);
   if(FOCUS.sel==null)return focusErr(`Pick an option first: press 1 to ${Math.min(4,l.options.length)}.`);
   const [choice,label]=l.options[FOCUS.sel],note=$("#fcNote").value;
-  FOCUS.busy=true;focusErr("");
-  $("#focus [data-fa=answer]").disabled=true;
+  focusErr("");FOCUS.busy=true;focusDraw();
   ibPostAnswer(l.id,choice,note).then(({r,b})=>{
     FOCUS.busy=false;
     if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;focusDraw();return focusErr("Signed out: your login expired, so answers cannot be saved. Reload the page to sign in again.")}
@@ -145,8 +168,8 @@ function focusNext(){
   focusDraw();
 }
 function focusSnoozeOptions(){
-  const t=focusSnoozeTimes(new Date()),p=snzPresets(),at=d=>d+"T08:00:00Z";
-  return [["1 h",t.hour],["Tonight",t.tonight],["Tomorrow",p[0][1]],["Next week",p[1][1]]].map(([n,u])=>[n,u,snzBackAt(u.length===10?at(u):u)]);
+  const t=focusSnoozeTimes(new Date());
+  return [["1 h",t.hour],["Tonight",t.tonight],["Tomorrow",t.tomorrow],["Next week",t.nextWeek]].map(([n,u])=>[n,u,focusLocalAt(u)]);
 }
 function focusSnoozeOpen(){
   const l=focusCur();if(!l||FOCUS.ro||FOCUS.busy||FOCUS.snz)return;
@@ -157,7 +180,10 @@ function focusSnoozeOpen(){
   s.innerHTML=`<div class="fc-sheet"><h3>Snooze until</h3>${focusSnoozeOptions().map(([n,,when],k)=>`<button type="button" class="fc-opt" data-fa="snz" data-k="${k}"><kbd>${k+1}</kbd><span class="lbl">${n}</span><span class="when">${esc(when)}</span></button>`).join("")}<button class="btn" type="button" data-fa="snzx">Cancel <kbd>Esc</kbd></button></div>`;
   s.hidden=false;s.querySelector(".fc-opt").focus();
 }
-function focusSnoozeClose(){FOCUS.snz=false;$("#focusSnz").hidden=true;$("#focusSnz").innerHTML=""}
+function focusSnoozeClose(){
+  FOCUS.snz=false;$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
+  $("#focus [data-fa=snooze]")?.focus({preventScroll:true});
+}
 function focusSnooze(k){
   const l=focusCur(),o=focusSnoozeOptions()[k];if(!l||!o)return;
   focusSnoozeClose();
@@ -183,8 +209,19 @@ document.addEventListener("click",e=>{
   else if(a==="exit")focusClose();
 });
 // capture phase on window: while Focus is open the page's own keys (j/k, s, 1-4, N, /) must not reach it
+// Tab stays inside the overlay, or inside the snooze sheet while it is open
+function focusTrap(e){
+  const root=FOCUS.snz?$("#focusSnz"):$("#focus"),
+    tabs=[...root.querySelectorAll("button:not([disabled]),textarea,[href]")].filter(x=>x.offsetParent!==null||x===document.activeElement);
+  if(!tabs.length)return;
+  const first=tabs[0],last=tabs[tabs.length-1],a=document.activeElement;
+  if(!root.contains(a)||a===root.querySelector(".fc-card")){e.preventDefault();(e.shiftKey?last:first).focus();return}
+  if(e.shiftKey&&a===first){e.preventDefault();last.focus()}
+  else if(!e.shiftKey&&a===last){e.preventDefault();first.focus()}
+}
 addEventListener("keydown",e=>{
-  if(!focusOn()||e.altKey||e.key==="Tab")return;
+  if(!focusOn()||e.altKey)return;
+  if(e.key==="Tab"){focusTrap(e);return}
   const k=e.key,typing=/TEXTAREA|INPUT|SELECT/.test(e.target.tagName||"");
   e.stopPropagation();
   if(FOCUS.snz){

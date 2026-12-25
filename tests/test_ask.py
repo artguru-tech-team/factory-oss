@@ -7,7 +7,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import ThreadingHTTPServer
 from unittest import mock
 
@@ -224,14 +224,14 @@ class DoItTest(Base):
 
     def test_the_same_request_again_brings_a_snoozed_one_back(self):
         rec, item = self.held()
-        pm.snooze_item(item["id"], "2999-01-01")
+        pm.snooze_item(item["id"], (datetime.now(timezone.utc) + timedelta(days=300)).strftime("%Y-%m-%d"))
         again, now_item = self.held()
         self.assertEqual((again["item"], len(self.inbox()), store.snoozed(now_item)), (item["id"], 1, False))
         self.assertEqual(self.held()[0]["item"], item["id"])  # already back: nothing to un-snooze
 
     def test_asking_again_never_fails_on_the_snoozed_one_it_matched(self):
         rec, item = self.held()
-        pm.snooze_item(item["id"], "2999-01-01")
+        pm.snooze_item(item["id"], (datetime.now(timezone.utc) + timedelta(days=300)).strftime("%Y-%m-%d"))
         store.write("answers.json", {item["id"]: {"choice": "approve", "at": store.now_iso()}})  # not resolved yet
         self.assertEqual(self.held()[0]["item"], item["id"])
         store.write("answers.json", {})

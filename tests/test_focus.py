@@ -13,11 +13,11 @@ ORDER_JS = os.path.join(os.path.dirname(__file__), "..", "template", "ui", "focu
 NOW = datetime(2026, 11, 12, 8, 0, tzinfo=timezone.utc)
 
 
-def node(expr, arg):
-    """Evaluate `expr` (a JS expression over `arg`) with focus-order.js loaded; the JSON it returns."""
+def node(expr, arg, tz="UTC"):
+    """Evaluate `expr` (a JS expression over `arg`) with focus-order.js loaded, in time zone `tz`; the JSON it returns."""
     src = open(ORDER_JS, encoding="utf-8").read()
     out = subprocess.run(["node", "-e", f"{src}\nconst arg={json.dumps(arg)};console.log(JSON.stringify({expr}))"],
-                         capture_output=True, text=True, check=True)
+                         capture_output=True, text=True, check=True, env={**os.environ, "TZ": tz})
     return json.loads(out.stdout)
 
 
@@ -42,6 +42,16 @@ class FocusData(unittest.TestCase):
     def test_a_merged_pr_or_one_the_page_does_not_know_waits_on_nothing(self):
         got = build.focus_data(self.lever(context="PR #8 merged. See https://github.com/other/repo/pull/3 and #99"), [], [self.PROJECT], self.PRS)
         self.assertEqual(got["unblocks"]["prs"], 0)
+
+    def test_a_bare_number_in_two_repos_of_the_project_counts_none(self):
+        two = {**self.PROJECT, "prs": ["acme/app#7", "acme/web#7"]}
+        prs = {"acme/app#7": ["Retry policy", "pass", "Open"], "acme/web#7": ["Footer", "pass", "Open"]}
+        self.assertEqual(build.focus_data(self.lever(context="see #7"), [], [two], prs)["unblocks"]["prs"], 0)
+        self.assertEqual(build.focus_data(self.lever(context="https://github.com/acme/web/pull/7"), [], [two], prs)["unblocks"]["prs"], 1)
+
+    def test_a_running_session_waits_on_nobody(self):
+        got = build.focus_data(self.lever(), [{"thread": "t-1", "hc": "AAA", "state": "running"}], [self.PROJECT], {})
+        self.assertEqual(got["unblocks"]["agents"], 0)
 
     def test_a_project_counts_only_when_live_with_blocked_units(self):
         done = {**self.PROJECT, "phases": [["Build", 5, 5, "2026-11-01", "2026-11-20", 0, 0]]}
@@ -101,9 +111,16 @@ class QueueOrder(unittest.TestCase):
                          r"^Tie on 2, due sooner\. Due in 2 d, the next: due in 19 d")
         self.assertRegex(self.why([self.item("a", agents=2, due="2026-11-14"), self.item("b", agents=2)]), r"^Tie on 2, this one has a deadline.*the next has none")
         self.assertRegex(self.why([self.item("a", agents=2), self.item("b", agents=2)]), r"^Tie on 2, and no deadline")
+        self.assertRegex(self.why([self.item("a", agents=2, due="2026-11-14"), self.item("b", agents=2, due="2026-11-14")]), r"^Tie on 2, same deadline; it has waited longer")
         self.assertRegex(self.why([self.item("a")]), r"^Last one")
         self.assertRegex(self.why([self.item("a", agents=1)], ["a"]), r"^Skipped earlier")
-        self.assertRegex(self.why([self.item("a", agents=1), self.item("b", agents=1)], ["a"]), r"^Most blocked first\..*the rest were skipped")
+        self.assertRegex(self.why([self.item("a", agents=1), self.item("b", agents=2)], ["a"]), r"^Most blocked first\..*the rest were skipped")  # the skipped one ranks below
+        # a skipped item ranked above it: it is not the most blocked, it is what is left
+        for items in ([self.item("a", agents=3), self.item("b", agents=1), self.item("c", agents=1)],
+                      [self.item("a", agents=1), self.item("b", agents=1, at="2026-11-10T09:00:00Z")]):
+            self.assertRegex(self.why(items, ["a"]), r"^Next after the ones you skipped\. It unblocks 1 agent")
+        self.assertNotRegex(self.why([self.item("a", agents=3), self.item("b", agents=1), self.item("c", agents=1)], ["a"]), "Most blocked")
+        self.assertRegex(self.why([self.item("a", agents=3), self.item("b", agents=2), self.item("c", agents=1)], ["c"]), r"^Most blocked first\..*unblocks 2")  # only a lower one skipped
 
     def test_the_words_for_what_waits_and_when_it_is_due(self):
         self.assertEqual(node("[focusUnbText({agents:1,projects:2,prs:1}),focusUnbText({}),focusUnbText({agents:3})]", None),
@@ -111,11 +128,21 @@ class QueueOrder(unittest.TestCase):
         self.assertEqual(node("['2026-11-12','2026-11-15','2026-11-10',null].map(d=>focusDueText({due:d},new Date('2026-11-12T20:00:00Z')))", None),
                          ["Due today", "Due in 3 d", "Overdue by 2 d", "No deadline"])
 
-    def test_snooze_times_for_one_hour_and_tonight(self):
-        got = lambda t: node("focusSnoozeTimes(new Date(arg))", t)
-        self.assertEqual(got("2026-11-12T08:30:00Z"), {"hour": "2026-11-12T09:30:00Z", "tonight": "2026-11-12T18:00:00Z"})
-        self.assertEqual(got("2026-11-12T17:30:00Z"), {"hour": "2026-11-12T18:30:00Z", "tonight": "2026-11-12T21:00:00Z"})  # under an hour to 18:00: +3 h
-        self.assertEqual(got("2026-11-12T22:10:00Z"), {"hour": "2026-11-12T23:10:00Z", "tonight": "2026-11-13T02:00:00Z"})
+    def test_snooze_times_follow_the_local_clock(self):
+        got = lambda t, tz: node("focusSnoozeTimes(new Date(arg))", t, tz)
+        # Paris in winter is UTC+1: tonight 20:00 is 19:00Z, tomorrow and next week 09:00 are 08:00Z
+        self.assertEqual(got("2026-11-12T08:30:00Z", "Europe/Paris"),
+                         {"hour": "2026-11-12T09:30:00Z", "tonight": "2026-11-12T19:00:00Z", "tomorrow": "2026-11-13T08:00:00Z", "nextWeek": "2026-11-19T08:00:00Z"})
+        # New York is UTC-5: 20:00 is 01:00Z the next day
+        self.assertEqual(got("2026-11-12T15:00:00Z", "America/New_York"),
+                         {"hour": "2026-11-12T16:00:00Z", "tonight": "2026-11-13T01:00:00Z", "tomorrow": "2026-11-13T14:00:00Z", "nextWeek": "2026-11-19T14:00:00Z"})
+        # within an hour of 20:00, or past it: three hours from now, on the hour
+        self.assertEqual(got("2026-11-12T18:30:00Z", "Europe/Paris")["tonight"], "2026-11-12T22:00:00Z")
+        self.assertEqual(got("2026-11-12T21:10:00Z", "Europe/Paris")["tonight"], "2026-11-13T01:00:00Z")
+
+    def test_a_snooze_is_shown_in_local_time(self):
+        self.assertEqual(node("focusLocalAt(arg)", "2026-11-13T08:00:00Z", "Europe/Paris"), "Fri 13 Nov, 09:00")
+        self.assertEqual(node("focusLocalAt(arg)", "2026-11-13T01:00:00Z", "America/New_York"), "Thu 12 Nov, 20:00")
 
 
 if __name__ == "__main__":

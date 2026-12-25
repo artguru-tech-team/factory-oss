@@ -85,8 +85,14 @@ class Snooze(Base):
             with self.subTest(iid=iid), self.assertRaisesRegex(store.FactoryError, why):
                 pm.snooze_item(iid, DAY, now=NOW)
 
+    def test_the_day_form_is_capped_at_a_year(self):
+        edge = (NOW + timedelta(days=365)).date().isoformat()
+        self.assertEqual(pm.snooze_item("a1", edge, now=NOW)["until"], f"{edge}T08:00:00Z")
+        with self.assertRaisesRegex(store.FactoryError, "within 365 days"):
+            pm.snooze_item("a1", (NOW + timedelta(days=366)).date().isoformat(), now=NOW)
+
     def test_api(self):
-        far = (NOW + timedelta(days=3650)).date().isoformat()
+        far = (NOW + timedelta(days=300)).date().isoformat()
         status, body = serve.save_snooze({"id": "a1", "until": far})
         self.assertEqual((status, body["id"], body["snooze"]["until"]), (200, "a1", f"{far}T08:00:00Z"))
         self.assertEqual(serve.open_inbox()["snooze"], {"a1": body["snooze"]})
@@ -100,14 +106,14 @@ class Snooze(Base):
         self.assertIsNone(team.refusal(team.OWNER, "/api/inbox/snooze"))
 
     def test_a_snoozed_item_waits_on_nobody(self):
-        far = (NOW + timedelta(days=3650)).date().isoformat()
+        far = (NOW + timedelta(days=300)).date().isoformat()
         pm.snooze_item("a1", far)
         people = [{"id": "o", "role": "owner", "projects": {}}]
         self.assertEqual([x["id"] for x in team.waiting_on(people, store.inbox()["items"], {})["o"]], ["a2", "a3"])
         self.assertEqual([s["id"] for s in pm.signals(NOW)["signals"] if s["src"] == "Inbox"], ["inbox:a2"])
 
     def test_cli(self):
-        far = (NOW + timedelta(days=3650)).date().isoformat()
+        far = (NOW + timedelta(days=300)).date().isoformat()
         code, out, err = run("snooze", "a1", far)
         self.assertEqual((code, out["snooze"]["until"]), (0, f"{far}T08:00:00Z"), err)
         self.assertEqual(run("snooze", "a1", "--off")[0], 0)

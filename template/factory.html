@@ -206,6 +206,7 @@ body.focus-on .toast{bottom:calc(120px + env(safe-area-inset-bottom))}
 .fc-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:20px 16px 24px}
 .fc-card{width:100%;max-width:1000px;margin:0 auto;display:grid;gap:14px;min-width:0}
 .fc-card.swap{animation:fc-in .18s ease-out}
+.fc-card:focus{outline:none}
 @keyframes fc-in{from{opacity:0;transform:translateY(6px)}}
 @media (prefers-reduced-motion:reduce){.fc-card.swap{animation:none}}
 .fc-chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -3948,7 +3949,7 @@ function leverRow(l){
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err;
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back on this day, at 08:00 UTC unless a time is shown.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
     ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
@@ -14011,8 +14012,8 @@ function pollInbox(){
         else renderPreservingDraft();
       }
       if(focusOn())focusDraw();
-    }))
-    .catch(()=>focusSetErr(true));
+    }),()=>focusSetErr(true))  // only a failed fetch shows "Could not load"
+    .catch(e=>console.error("inbox refresh failed",e));
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen, no Ask panel in use
 const quiet=()=>!focusOn()&&!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing&&!askHolds();
