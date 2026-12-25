@@ -97,8 +97,14 @@ def _slugify(title):
     return slug or "run"
 
 
+NO_MODEL_LOGIN = "this instance has no model login of its own, so it starts no agent run"
+
+
 def _claude_command_config():
-    """Read and validate runner.claude.bin and runner.claude.args."""
+    """Read and validate runner.claude.bin and runner.claude.args. An added instance has no model login of its own:
+    the claude on this machine is signed in as the machine's, so it never starts one there."""
+    if store.added_instance():
+        raise FactoryError(NO_MODEL_LOGIN)
     claude_bin = config.get("runner.claude.bin")
     if claude_bin is None:
         claude_bin = DEFAULT_CLAUDE_BIN

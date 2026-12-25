@@ -53,6 +53,40 @@ push heartbeat (README, Job runs): Kuma watches it from outside and alerts when 
 And `jobs.json` is telemetry, never a gate: an unreadable record file is reset, so it can never
 stop the jobs it measures.
 
+## Several instances
+
+With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
+Five jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
+one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay` and
+`inbox-tidy`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
+exits 1 if any run failed, so the `factory job run` record shows it. `--timeout` (a little under the job's window;
+default 540 s, and it must be more than 0) is the budget of the whole job, not of each instance: a run gets what
+is left of it. A run still going when it ends is sent SIGTERM, and SIGKILL five seconds later to whatever of its
+process group is still alive (a child that ignores SIGTERM, a grandchild that outlived its parent); `each` prints
+`<id>: timed out` and the instances that were not started print `<id>: skipped, out of time`. Either one makes the
+job exit 1. If `each` itself gets SIGTERM, SIGINT or SIGHUP (a deploy, a reboot, a `kill`), it kills the run in progress
+the same way (the handler records the signal and starts the kill once, whichever of it and the timeout is first; it never raises, and the signals are held while a run is started and cleared), starts no other, reports the instances it did not start as `not started`, and exits 128 plus the signal, so the next cron tick never finds a second copy running.
+A command that itself exits 124 or 125 is shown as `exit 124`, not as a timeout. A broken `instances.json` runs the command once on the machine home, so instance #1's jobs keep working,
+prints the error, and exits 1 so the job shows as failed until the file is fixed. No added instance runs in that
+case. With no `instances.json`, `each` runs the command once on the home, so the line behaves as it did.
+
+`inbox-sweep` is not wrapped: `factory inbox sweep` walks the instances itself (one broken instance does not stop
+the others, and it exits 1), so wrapping it would sweep every instance once per instance. Only wrap a command that
+works on the home it is given and does not read `instances.json` to loop; a test checks this for the wrapped jobs.
+
+The other jobs stay single and run on instance #1's home: they read the machine (T3, quota, tokens,
+uptime, the public office) or send mail and GitHub traffic for the machine's products (`release*`,
+`fixlane*`, `notify`, `digest`, `merges*`, `pm*`, `retro*`, `supervise*`, `chatscan`). A job moves
+to `each` when its data is per instance and its reads are filtered, as the page build is: an added
+instance's page keeps only the T3 threads linked to its own projects, with their tokens and costs.
+The jobs idle until an instance has products with repos. Its build still writes the page that tells the owner to add one.
+
+An added instance uses no machine credential, so these jobs do less there than on instance #1: no `gh` call
+(`sources.run` refuses it, and the build skips its GitHub reads and shows no data, not an error: PR rows, the board,
+PR and issue cost history, review routing), no relay, no `claude` run, and autopilot does nothing. Which GitHub access
+a second instance gets is not decided.
+An added instance reads T3 and the usage caches only to show the threads the operator linked to its projects, and never acts on T3.
+
 ## The factory's own jobs
 
 | Job id | Cron | Window | What it does | Log |

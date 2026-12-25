@@ -148,7 +148,17 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
             proj_out = {}
             rows, sessions = t3.agents(products, projects, now, con, proj_out=proj_out, include_gone_proj=True)
             thread_map, hcs = t3.thread_attribution_map(con, products, projects, proj=proj_out or None)
-            rates = t3.success_rates(con, now)
+            rates = [] if store.added_instance() else t3.success_rates(con, now)  # outcomes of the machine's agents
+        if store.added_instance():
+            # T3 is the machine's: this instance keeps the threads linked to its own projects. A thread with no
+            # project stays on instance #1's page, and a token or cost row follows its thread.
+            ids = {p["id"] for p in projects}
+            rows = [r for r in rows if t3.own_row(r)]
+            kept = {r["hc"] for r in rows}
+            sessions = {hc: s for hc, s in sessions.items() if hc in kept}
+            thread_map = {sid: t for sid, t in thread_map.items() if t.get("project") in ids}
+            mine = {t["thread"] for t in thread_map.values()}
+            hcs = {tid: hc for tid, hc in hcs.items() if tid in mine}  # all of it is filtered before agents-last.json is written
         agents_down = None
     except (sqlite3.Error, t3.T3SchemaError, OSError, store.FactoryError) as e:
         saved = store.read("agents-last.json", {})
@@ -196,7 +206,7 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
     out_events = [] if cost_ctx is not None else None
     token_history, agent_tokens, meta = tokens.token_history_and_agents(
         rows, sessions, now, warnings, thread_map=thread_map, hcs=hcs,
-        token_warnings=token_warnings, out_events=out_events)
+        token_warnings=token_warnings, out_events=out_events, only_sessions=set(thread_map) if store.added_instance() else None)
     if cost_ctx is not None:
         cost_ctx["events"] = out_events
         cost_ctx["thread_map"] = thread_map
@@ -204,6 +214,8 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
 
 
 def skills_data(now, warnings):
+    if store.added_instance():  # the skills, their descriptions and who used them are the machine's ~/.claude
+        return []
     try:
         skills_list, skill_warns, _ = skills.collect(now=now)
         warnings.extend(skill_warns)
@@ -728,7 +740,7 @@ def review_routing_data(products, warnings):
         out["error"] = str(e)
         warnings.append(f"review routing: {e}")
         return out
-    repos = sorted({r for p in products.values() for r in p.get("repos") or []})
+    repos = sorted({r for p in products.values() for r in p.get("repos") or []}) if sources.github_allowed() else []
     rows = []
     for repo in repos:
         try:
@@ -852,7 +864,7 @@ def collect(now=None):
     acct_budget_meta = {}
     try:
         account_budgets = budget.status_accounts(
-            now=now, events=all_events,
+            now=now, accounts=[] if store.added_instance() else None, events=all_events,  # the quota accounts are the machine's
             session_to_thread=session_to_thread, meta=acct_budget_meta)
     except Exception as e:
         warnings.append(f"account budgets: {e}")
@@ -917,11 +929,12 @@ def collect(now=None):
         warnings.append(f"t3.url: {e}")
     t3_env = t3.environment_id()
     if t3_url and not t3_env and os.path.exists(t3.db_path()):
-        warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {t3.db_path()}")
+        warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {store.machine_path(t3.db_path())}")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     all_prs = {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}
-    try:
-        control_block = pm.control_view(now, prs=all_prs, events=all_events, session_to_thread=session_to_thread)
+    try:  # its agents, accounts and fill queue are the machine's: /api/control answers instance #1 only
+        control_block = None if store.added_instance() else pm.control_view(
+            now, prs=all_prs, events=all_events, session_to_thread=session_to_thread)
     except Exception as e:
         warnings.append(f"control: {e}")
         control_block = None
@@ -968,6 +981,7 @@ def collect(now=None):
         "levers": levers, "answers": answers,
         "prs": all_prs, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
+        "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
@@ -1076,7 +1090,8 @@ def render(data):
         blob = json.dumps(data, ensure_ascii=False, allow_nan=False).replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
         store.write_text(os.path.join("site", "built-at"), data["builtAt"] + "\n")
         store.write_text(os.path.join("site", "factory.html"), tpl.replace(MARKER, blob))
-        store.write(os.path.join("site", "office.json"), office.build_office_data(data))
+        if not store.added_instance():  # the office feed names the machine; /api/office answers instance #1 only
+            store.write(os.path.join("site", "office.json"), office.build_office_data(data))
         try:
             store.write(os.path.join("site-public", "office-public.json"), public)
         except OSError as e:

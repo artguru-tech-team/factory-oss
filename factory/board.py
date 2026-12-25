@@ -291,6 +291,8 @@ def collect(products, now=None):
     """The board: cards, fetchedAt, error, repoErrors. A repo whose search fails is recorded in
     repoErrors and skipped (the other repos' cards still show); `error` is set only when every repo
     failed, in which case the last good cards are returned with `fetchedAt` = the cache time."""
+    if not sources.github_allowed():
+        return {"cards": [], "fetchedAt": None, "error": None}
     now = now or datetime.now(timezone.utc)
     repos = list(_repo_product(products))
     try:

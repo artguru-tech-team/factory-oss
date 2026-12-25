@@ -12,6 +12,7 @@ Est. cost from per-model USD price table in MODEL_PRICES, EUR beside it with fix
 """
 import contextlib
 import glob
+import hashlib
 import json
 import os
 import re
@@ -125,14 +126,14 @@ def load(path=None, warnings=None):
         with open(path, encoding="utf-8") as f:
             d = json.load(f)
     except FileNotFoundError:
-        raise FactoryError(f"T3 usage cache not found: {path}")
+        raise FactoryError(f"T3 usage cache not found: {store.machine_path(path)}")
     if not (isinstance(d, dict) and isinstance(d.get("sessions"), list) and isinstance(d.get("models"), list)
             and isinstance(d.get("files"), dict)):
-        raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {path}")
+        raise FactoryError(f"T3 usage cache format changed (expected sessions, models and files): {store.machine_path(path)}")
     bad = [k for k, f in d["files"].items() if not _entry_ok(f)]
     if bad:
         msg = (f"T3 usage cache format changed ({len(bad)} of {len(d['files'])} file entries skipped, "
-               f"unexpected shape): {path}")
+               f"unexpected shape): {store.machine_path(path)}")
         if len(bad) == len(d["files"]):
             raise FactoryError(msg)
         warnings.append(msg)
@@ -141,7 +142,7 @@ def load(path=None, warnings=None):
     version = d.get("version")
     if isinstance(version, int) and version > CLAUDE_LAYOUT_CHECKED:
         warnings.append(f"T3 usage cache v{version} is newer than v{CLAUDE_LAYOUT_CHECKED}, the last layout "
-                        f"checked by hand: check the Claude token numbers: {path}")
+                        f"checked by hand: check the Claude token numbers: {store.machine_path(path)}")
     return d, datetime.fromtimestamp(os.path.getmtime(path), timezone.utc)
 
 
@@ -306,7 +307,7 @@ def load_claude_events(since_sec, warnings=None, now=None, cache_data=None):
     warnings = [] if warnings is None else warnings
     path = cache_path()
     if not os.path.exists(path):
-        warnings.append(f"Claude usage cache not found: {path}")
+        warnings.append(f"Claude usage cache not found: {store.machine_path(path)}")
         return [], None
 
     try:
@@ -473,7 +474,7 @@ def load_opencode_events(since_sec, warnings=None):
         con.close()
     except Exception as e:
         if warnings is not None:
-            warnings.append(f"OpenCode database read error ({path}): {e}")
+            warnings.append(f"OpenCode database read error ({store.machine_path(path)}): {e}")
     return events
 
 
@@ -690,8 +691,9 @@ def load_events(since_sec, warnings=None, now=None, cache_data=None):
 
 
 def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map=None, hcs=None, token_warnings=None,
-                             out_events=None):
-    """Collect telemetry across providers, produce tokenHistory and agentTokens."""
+                             out_events=None, only_sessions=None):
+    """Collect telemetry across providers, produce tokenHistory and agentTokens.
+    only_sessions: when given, only events of these session ids count (an event with no session never does)."""
     now = now or datetime.now(timezone.utc)
     now_utc = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
     today = now.date()
@@ -712,15 +714,27 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
 
     # 2. Load telemetry events with persistence cache
     tokens_cache = load_tokens_cache()
+    scope = None
+    if only_sessions is not None:  # an added instance: its cache holds its own sessions, so a new set of sessions starts it over
+        scope = hashlib.sha256("\n".join(sorted(only_sessions)).encode()).hexdigest()
+        if tokens_cache.get("scope") != scope:
+            tokens_cache = {"version": CACHE_VERSION, "antigravity": {}, "claude": {}}
     orig_cache_str = json.dumps(tokens_cache, sort_keys=True)
 
     loaded_events, scanned_at = load_events(load_since, tok_warn, now, cache_data=tokens_cache)
 
+    if only_sessions is not None:  # what is saved is cut down first: the machine's other sessions never reach this home
+        claude = tokens_cache.get("claude") or {}
+        if "events" in claude:
+            claude = {**claude, "events": [e for e in claude["events"] if e.get("session_id") in only_sessions], "warnings": []}
+        tokens_cache = {"version": CACHE_VERSION, "scope": scope, "antigravity": {}, "claude": claude}
     new_cache_str = json.dumps(tokens_cache, sort_keys=True)
     dirty = (orig_cache_str != new_cache_str)
-    # Finding 8: write only when something changed
-    save_tokens_cache(tokens_cache, dirty=dirty)
+    # Finding 8: write only when something changed. An added instance with no session set cannot cut the cache down: it saves nothing.
+    save_tokens_cache(tokens_cache, dirty=dirty and (only_sessions is not None or not store.added_instance()))
 
+    if only_sessions is not None:
+        loaded_events = [e for e in loaded_events if e.get("session_id") in only_sessions]
     if out_events is not None:
         out_events.extend(loaded_events)
 
@@ -1227,7 +1241,9 @@ def _pr_history():
 def fetch_pr_issue_history(repos, now=None, warnings=None, limit=PR_FETCH_LIMIT):
     """Merged PRs and closed issues of the last 30 days in each repo, read from GitHub at most
     once an hour (pr-history.json). A failed read serves the last good one, with a warning."""
-    from . import t3
+    from . import sources, t3
+    if not sources.github_allowed():
+        return [], []
     now = now or datetime.now(timezone.utc)
     warnings = [] if warnings is None else warnings
     since = (now - TELEMETRY_WINDOW).date().isoformat()
