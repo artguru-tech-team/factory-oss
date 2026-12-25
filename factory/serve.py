@@ -2301,8 +2301,9 @@ def save_pm(patch):
     return 200, {"ok": True}
 
 
-def save_queue(patch):
-    """POST /api/queue: {repo_pr, action}. Returns (status, body)."""
+def save_queue(patch, machine=True):
+    """POST /api/queue: {repo_pr, action}. Returns (status, body). The agent action relays work to the machine's
+    agents, so an instance other than #1 (machine=False) may not ask for it; the other actions stay in its own files."""
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
     repo_pr = patch.get("repo_pr")
@@ -2316,6 +2317,8 @@ def save_queue(patch):
     repo_pr_clean = repo_pr.strip()
 
     if action_clean == "agent":
+        if not machine:
+            return 403, INSTANCE_REFUSAL
         rel = release.release()
         try:
             repo, num = queue._parse_repo_pr(repo_pr_clean)
@@ -2463,6 +2466,9 @@ MACHINE_POST = frozenset({
     "/api/messages", "/api/assign", "/api/inbox/send", "/api/inbox/nudge", "/api/control", "/api/quota",
     "/api/autopilot", "/api/ask", "/api/pm", "/api/pm/talk", "/api/alerts", "/api/doctor", "/api/budget",
     "/api/features", "/api/review-routing"})
+
+
+INSTANCE_REFUSAL = {"error": "not a member of this instance", "refused": "instance"}
 
 
 def machine_wide(method, path):
@@ -2662,7 +2668,7 @@ POST_ROUTES = {
     "/api/projects": lambda h, b: create_project(b),
     "/api/protos": lambda h, b: save_proto(b),
     "/api/questions": lambda h, b: ask_questions(b),
-    "/api/queue": lambda h, b: save_queue(b),
+    "/api/queue": lambda h, b: save_queue(b, machine=not h.other_instance),
     "/api/quota": lambda h, b: save_quota(b),
     "/api/release": lambda h, b: save_release(b),
     "/api/review-routing": lambda h, b: save_review_routing(b),
@@ -2696,9 +2702,11 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, code, obj):
         self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+    other_instance = False  # a person on an instance other than #1: the machine's agents are not theirs
+
     def _refuse_instance(self):
         # one answer for an instance that does not exist and one the caller is not in: it never says which exist
-        self._json(403, {"error": "not a member of this instance", "refused": "instance"})
+        self._json(403, INSTANCE_REFUSAL)
 
     def _missing_key(self, path):
         if path.startswith("/api/") or self.command != "GET":
@@ -2729,11 +2737,20 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": "the instance registry is invalid; see the server log"})
             return None
         store.REQUIRE_BOUND = reg is not None  # a read with no instance bound is then a bug: it fails, never falls back to #1
+        service = via_tunnel and not person  # an Access service token: a machine, not a person
+        if service and self.command != "POST":
+            self._json(403, {"error": team.SERVICE_REFUSAL})
+            return None
         if reg is not None:
             m = INSTANCE_PREFIX.fullmatch(path)
+            if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
+                self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
+                return None
             iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(), path)
             if iid not in reg:
-                if via_tunnel or key_ok:
+                if service and (why := team.refusal(team.SERVICE, team.MACHINE_ROUTE if MACHINE_AGENTS_PATH.fullmatch(path) else path)):
+                    self._json(403, {"error": why, "refused": "role"})  # the answer a known instance gives for that route
+                elif via_tunnel or key_ok:
                     self._refuse_instance()
                 else:  # what a known instance answers without a key, so the answers do not say which ids exist
                     self._missing_key(path)
@@ -2751,17 +2768,15 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         self._refuse_instance()
                     return None
-                if reg is not None and not reg[iid].get("primary") and machine_wide(self.command, path):
+                self.other_instance = reg is not None and not reg[iid].get("primary")
+                if self.other_instance and machine_wide(self.command, path):
                     self._refuse_instance()  # threads, quota and agents belong to the machine: instance #1 and its operator
                     return None
-            elif self.command == "POST":
-                # A service token is a machine credential (uptime alerts, machine agent push): it counts as the
-                # machine operator, so it skips the membership check and may post to any instance. team.refusal
-                # still limits it to those routes.
-                self.who = team.SERVICE
             else:
-                self._json(403, {"error": team.SERVICE_REFUSAL})
-                return None
+                # A service token is a machine credential (uptime alerts, machine agent push): it counts as the
+                # machine operator, so it skips the membership check and may post to any instance that exists.
+                # team.refusal still limits it to those routes.
+                self.who = team.SERVICE
             return path
         token = q.get("t", [""])[0].encode()
         if token and PROTO_PATH.fullmatch(path) and hmac.compare_digest(

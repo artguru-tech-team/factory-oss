@@ -1438,7 +1438,10 @@ def instance_home(a):
     """--instance <id> (or $FACTORY_INSTANCE) runs the command, and any process it starts, on that instance's home.
     With neither it is instance #1, as before. Children get FACTORY_HOME and not FACTORY_INSTANCE."""
     iid = a.instance or os.environ.get("FACTORY_INSTANCE")
-    if not iid or a.cmd == "instances":
+    if iid and (a.cmd == "instances" or a.fn in (serve, office_serve_public, office_serve_suggest, dispatch_serve)):
+        raise FactoryError(f"`factory {a.cmdname}` runs on the machine home, not on one instance: "
+                           "drop --instance and unset FACTORY_INSTANCE")
+    if not iid:
         yield
         return
     saved = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_INSTANCE")}

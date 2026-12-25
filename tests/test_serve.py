@@ -1341,6 +1341,61 @@ class MultiInstance(unittest.TestCase):
         self.assertEqual({r for r in machine | local if serve.machine_wide("GET", r)}, machine)
         self.assertTrue(serve.machine_wide("GET", "/api/threads/t1/messages"))
 
+    def test_the_queue_agent_action_is_instance_1s_only(self):
+        """save_queue relays an agent job to the machine's agents: another instance's owner may not ask for it,
+        while the rest of /api/queue stays in that instance's own files."""
+        body = {"repo_pr": "acme/app#1", "action": "agent"}
+        self.assertEqual(self.req("/i/acme-studio/api/queue", body, email="ann@example.com"), (403, json.dumps(serve.INSTANCE_REFUSAL).encode()))
+        code, out = self.req("/i/acme-studio/api/queue", {"repo_pr": "acme/app#1", "action": "skip"}, email="ann@example.com")
+        self.assertNotEqual((code, json.loads(out).get("refused")), (403, "instance"))
+        code, out = self.req("/i/main/api/queue", body, email="olive@example.com")  # instance #1 goes on to its own checks
+        self.assertNotEqual(json.loads(out).get("refused"), "instance")
+        code, out = self.req("/i/acme-studio/api/queue?k=" + self.key, body)  # the machine operator too
+        self.assertNotEqual(json.loads(out).get("refused"), "instance")
+        with mock.patch.object(release, "release", side_effect=AssertionError("must not run")):
+            self.assertEqual(serve.save_queue(body, machine=False), (403, serve.INSTANCE_REFUSAL))
+
+    def test_an_instance_without_a_slash_redirects_to_the_page_url(self):
+        for who in ({"email": "pat@example.com"}, {"email": "stranger@example.com"}, {}):  # nothing to hide: same for all
+            self.assertEqual(self.req("/i/acme-studio", **who), (302, b""))
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("GET", "/i/acme-studio?k=abc&x=1")
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual((resp.status, resp.getheader("Location")), (302, "/i/acme-studio/?k=abc&x=1"))
+        conn.request("GET", "/i/nope")
+        resp = conn.getresponse()
+        resp.read()
+        self.assertEqual((resp.status, resp.getheader("Location")), (302, "/i/nope/"))  # the same for an id that does not exist
+
+    def service(self, path, body=None):
+        """A request with an Access service token: a login with no email."""
+        h = tunnel(token(None, aud="aud-1"))
+        data = json.dumps(body).encode() if body is not None else None
+        if data is not None:
+            h["Content-Type"] = "application/json"
+        try:
+            with urllib.request.build_opener(NoRedirect).open(urllib.request.Request(self.base + path, data=data, headers=h), timeout=5) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read())
+
+    def test_a_service_token_posts_to_machine_routes_only_and_cannot_enumerate_instances(self):
+        role = (403, {"error": team.SERVICE_REFUSAL, "refused": "role"})
+        for iid in ("acme-studio", "main", "nope"):  # a route it may not post to: the same answer on every id
+            self.assertEqual(self.service(f"/i/{iid}/api/answers", {"d1": {"choice": "a"}}), role, iid)
+            self.assertEqual(self.service(f"/i/{iid}/api/team", {"action": "add"}), role, iid)
+            self.assertEqual(self.service(f"/i/{iid}/api/team"), (403, {"error": team.SERVICE_REFUSAL}), iid)  # reads too
+        # the routes it may post to run on a secondary instance, as on #1 (the token is the machine operator)
+        for iid in ("acme-studio", "main"):
+            code, out = self.service(f"/i/{iid}/api/machines/m1/agents", {"agents": []})
+            self.assertEqual((code, out["error"]), (403, "unknown machine or bad token"), iid)
+            self.assertNotEqual(self.service(f"/i/{iid}/api/alerts", {"heartbeat": None})[1].get("refused"), "instance")
+        self.assertEqual(self.service("/i/nope/api/alerts", {"heartbeat": None}), (403, serve.INSTANCE_REFUSAL))  # no home to post to
+        with store.bind(self.homes["main"]):
+            self.assertEqual(store.read("answers.json", {}), {})
+
     def test_a_member_runs_every_route_of_their_own_instance(self):
         """Routes run in multi-instance mode too: none fails with a 500 or shows instance #1's data."""
         for path in self.GET_PATHS:

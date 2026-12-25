@@ -161,6 +161,16 @@ class InitTest(Base):
         self.assertIn("already", err)
         self.assertEqual(tree(self.root).get("instances.json"), after["instances.json"])
 
+    def test_machine_commands_refuse_an_instance(self):
+        write_registry(self.root)
+        for argv in (["instances", "list"], ["serve"], ["office", "serve-public"], ["office", "serve-suggest"]):
+            for env in ({}, {"FACTORY_INSTANCE": "acme-studio"}):
+                with mock.patch.dict(os.environ, env), mock.patch.object(cli, "serve") as srv:
+                    code, _, err = self.run_cli(*([] if env else ["--instance", "acme-studio"]), *argv)
+                self.assertEqual(code, 1, (argv, env))
+                self.assertIn("machine home", err)
+                self.assertFalse(srv.called)
+
     def test_list_and_show(self):
         code, out, _ = self.run_cli("--json", "instances", "list")
         self.assertEqual((code, json.loads(out)), (0, {"instances": []}))
