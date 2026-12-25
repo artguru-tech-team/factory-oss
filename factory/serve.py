@@ -33,8 +33,7 @@ import sys
 import threading
 import traceback
 from datetime import datetime, timedelta, timezone
-import contextlib
-from contextlib import closing
+from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -2453,6 +2452,26 @@ def events_data(q):
 
 
 PROTO_PATH = re.compile(r"/protos/([a-z0-9-]+)/v(\d+)\.html")
+# Routes that read or drive the whole machine (T3 threads and agents, quota and token accounts, host files, the
+# machine's own services). With several instances they answer instance #1 and the machine key only: another
+# instance's owner must not read the machine's transcripts or aim its agents. test_serve checks that every
+# POST route is listed here or named as instance-local.
+MACHINE_GET = frozenset({
+    "/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow", "/api/flow/item",
+    "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/", "/api/review-routing"})
+MACHINE_POST = frozenset({
+    "/api/messages", "/api/assign", "/api/inbox/send", "/api/inbox/nudge", "/api/control", "/api/quota",
+    "/api/autopilot", "/api/ask", "/api/pm", "/api/pm/talk", "/api/alerts", "/api/doctor", "/api/budget",
+    "/api/features", "/api/review-routing"})
+
+
+def machine_wide(method, path):
+    """True for a route that reads or drives the machine, not one instance."""
+    if THREAD_MSGS_PATH.fullmatch(path) or MACHINE_AGENTS_PATH.fullmatch(path):
+        return True
+    return path in (MACHINE_POST if method == "POST" else MACHINE_GET)
+
+
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
@@ -2681,10 +2700,19 @@ class Handler(BaseHTTPRequestHandler):
         # one answer for an instance that does not exist and one the caller is not in: it never says which exist
         self._json(403, {"error": "not a member of this instance", "refused": "instance"})
 
+    def _missing_key(self, path):
+        if path.startswith("/api/") or self.command != "GET":
+            self._json(403, {"error": "missing or wrong key"})
+        else:
+            self._send(401, MISSING_KEY, "text/html; charset=utf-8", [("Content-Security-Policy", csp(MISSING_KEY))])
+
     def _gate(self):
         """Returns the URL path when the request may go on, with self.who set to the caller, else answers it
         and returns None. With several instances (instances.json), /i/<id>/ names the instance, a path without
         it is instance #1, and the request is bound to that instance's home for the rest of its life."""
+        url = urlparse(self.path)
+        q = parse_qs(url.query)
+        given = q.get("k", [""])[0].encode()
         with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
             if not access_jwt.allowed(self.headers):
                 self._json(403, {"error": "Cloudflare Access login required"})
@@ -2692,14 +2720,23 @@ class Handler(BaseHTTPRequestHandler):
             via_tunnel = bool(self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip"))
             person = via_tunnel and access_jwt.is_person(self.headers)
             email = access_jwt.person_email(self.headers) if person else None
-        url = urlparse(self.path)
-        path, reg = url.path, store.instances()
+            key_ok = not via_tunnel and bool(given) and hmac.compare_digest(given, store.key().encode())
+        path = url.path
+        try:
+            reg = store.instances()
+        except store.FactoryError as e:  # the ids in a broken registry stay in the log, out of the answer
+            sys.stderr.write(f"factory serve: {e}\n")
+            self._json(500, {"error": "the instance registry is invalid; see the server log"})
+            return None
+        store.REQUIRE_BOUND = reg is not None  # a read with no instance bound is then a bug: it fails, never falls back to #1
         if reg is not None:
-            store.REQUIRE_BOUND = True  # from here a read with no instance bound is a bug: it fails, never falls back to #1
             m = INSTANCE_PREFIX.fullmatch(path)
             iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(), path)
             if iid not in reg:
-                self._refuse_instance()
+                if via_tunnel or key_ok:
+                    self._refuse_instance()
+                else:  # what a known instance answers without a key, so the answers do not say which ids exist
+                    self._missing_key(path)
                 return None
             self.path = path + ("?" + url.query if url.query else "")
             self._scope.enter_context(store.bind(store.instance_dir(iid)))
@@ -2714,28 +2751,27 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         self._refuse_instance()
                     return None
+                if reg is not None and not reg[iid].get("primary") and machine_wide(self.command, path):
+                    self._refuse_instance()  # threads, quota and agents belong to the machine: instance #1 and its operator
+                    return None
             elif self.command == "POST":
-                self.who = team.SERVICE  # team.refusal limits what it may post
+                # A service token is a machine credential (uptime alerts, machine agent push): it counts as the
+                # machine operator, so it skips the membership check and may post to any instance. team.refusal
+                # still limits it to those routes.
+                self.who = team.SERVICE
             else:
                 self._json(403, {"error": team.SERVICE_REFUSAL})
                 return None
             return path
-        q = parse_qs(url.query)
-        given = q.get("k", [""])[0].encode()
         token = q.get("t", [""])[0].encode()
         if token and PROTO_PATH.fullmatch(path) and hmac.compare_digest(
                 token, store.proto_token(path.lstrip("/")).encode()):
             self.who = team.NOBODY  # the token opens one prototype file of this instance, nothing else
             return path
-        with store.bind(store.root()):
-            key_ok = bool(given) and hmac.compare_digest(given, store.key().encode())
         if not key_ok:
-            if path.startswith("/api/") or self.command != "GET":
-                self._json(403, {"error": "missing or wrong key"})
-            else:
-                self._send(401, MISSING_KEY, "text/html; charset=utf-8", [("Content-Security-Policy", csp(MISSING_KEY))])
+            self._missing_key(path)
             return None
-        self.who = team.OWNER
+        self.who = team.OWNER  # the machine key: the operator, on every instance
         return path
 
     @staticmethod
@@ -2754,7 +2790,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _safe(self, fn):
         try:
-            with contextlib.ExitStack() as self._scope:  # _gate binds the request to its instance in here
+            with ExitStack() as self._scope:  # _gate binds the request to its instance in here
                 fn()
         except store.FactoryError as e:  # e.g. a corrupt state file: say so instead of dropping the connection
             self._json(500, {"error": str(e)})
@@ -3016,6 +3052,6 @@ def run(port=3045):
     store.key()
     store.REQUIRE_BOUND = store.instances() is not None
     srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {store.path('.key')}>", file=sys.stderr)
+    print(f"factory: serving http://127.0.0.1:{port}/?k=<key in {os.path.join(store.root(), '.key')}>", file=sys.stderr)
     threading.Thread(target=warm_pm, daemon=True).start()
     srv.serve_forever()

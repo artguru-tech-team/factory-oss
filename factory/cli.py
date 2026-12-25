@@ -1410,8 +1410,8 @@ def instances_init(a):
     with lock():
         if store.instances() is not None:
             raise FactoryError(f"{store.REGISTRY} already exists: this factory already runs instances")
-        if config.get("team") is None:
-            raise FactoryError("config has no team: an instance with no team grants nobody access, so add one first (factory team --help)")
+        if not team.has_owner():
+            raise FactoryError("config has no team with an owner: an instance with no owner grants nobody access, so add one first (factory team --help)")
         entry = {"name": name, "dir": ".", "primary": True, "createdAt": now_iso()}
         store.write(store.REGISTRY, {"version": 1, "instances": {"main": entry}})
     return {"id": "main", **entry}, "ok: instances enabled; instance #1 is `main`. Restart `factory serve` to isolate requests by instance"

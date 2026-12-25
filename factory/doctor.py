@@ -34,11 +34,13 @@ def checks():
 
 def instances_checks():
     """The registry parses, every instance home exists with mode 700, and every instance has an owner."""
-    from . import config, team
+    from . import team
     try:
         reg = store.instances()
         if reg is None:
             return [("instances", True, "not configured")]
+        if store.home() != store.root():  # the other instances' ids and paths are the machine operator's to see
+            return []
         bad = []
         for iid in reg:
             d = store.instance_dir(iid)
@@ -48,7 +50,7 @@ def instances_checks():
                 bad.append(f"{iid}: {d} has mode {oct(mode)}, want 0o700")
             else:
                 with store.bind(d):
-                    if not any(p["role"] == "owner" for p in team.parse(config.get("team"))[0] or []):
+                    if not team.has_owner():
                         bad.append(f"{iid}: no owner in team.people")
         return [("instances", not bad, "; ".join(bad) or f"{len(reg)} instance(s)")]
     except store.FactoryError as e:

@@ -6,6 +6,7 @@ import http.client
 import io
 import json
 import os
+import sqlite3
 import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -15,7 +16,7 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor, team
+from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor, t3, team
 from tests.test_team import KEY, token, tunnel
 from tests.test_instances import tree, write_registry
 
@@ -1106,7 +1107,8 @@ class MultiInstance(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         signing = mock.MagicMock()
         signing.get_signing_key_from_jwt.return_value.key = KEY.public_key()
-        for patch in (mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name}),
+        for patch in (mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name,
+                                                   "FACTORY_T3_DB": os.path.join(self.tmp.name, "no-t3.sqlite")}),
                       mock.patch.object(store, "REQUIRE_BOUND", False),
                       mock.patch.object(access_jwt, "_get_jwks", return_value=signing)):
             patch.start()
@@ -1268,6 +1270,89 @@ class MultiInstance(unittest.TestCase):
         self.assertIn("no instance is bound", raised[0])
         with mock.patch.object(serve, "open_inbox", lambda: (_ for _ in ()).throw(store.FactoryError("boom"))):
             self.assertEqual(self.req("/i/acme-studio/api/inbox/open", email="pat@example.com")[0], 500)
+
+    def t3_db(self):
+        """A machine T3 database with one thread of instance #1 in it."""
+        db = os.path.join(self.tmp.name, "t3.sqlite")
+        con = sqlite3.connect(db)
+        for table, cols in t3.COLUMNS.items():
+            con.execute(f"create table {table} ({', '.join(cols)})")
+        con.execute("insert into orchestration_v2_projection_threads values (?,?,?,?,?,?,?,?)",
+                    ("main-thread", "p", "t", "2026-01-01", "2026-01-01", None, None, "{}"))
+        con.execute("insert into orchestration_v2_projection_messages values (?,?,?,?)",
+                    ("main-thread", "assistant", "2026-01-01", json.dumps({"text": "SECRET-OF-INSTANCE-1"})))
+        con.commit()
+        con.close()
+        return db
+
+    def test_machine_wide_routes_answer_instance_1_and_the_machine_key_only(self):
+        """The T3 database, the quota board and the agents are the machine's: an owner of Acme Studio gets 403
+        on each of those routes, with none of instance #1's data."""
+        thread = "/api/threads/main-thread/messages"
+        with mock.patch.dict(os.environ, {"FACTORY_T3_DB": self.t3_db()}):
+            gets = [p.split("?")[0] for p in self.GET_PATHS if serve.machine_wide("GET", p.split("?")[0])] + [thread]
+            self.assertGreaterEqual(len(gets), 14)
+            for path in gets:
+                self.assert_refused(self.req("/i/acme-studio" + path, email="ann@example.com"),
+                                    [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"GET {path}")
+            for route in sorted(serve.MACHINE_POST) + ["/api/machines/m1/agents"]:
+                self.assert_refused(self.req("/i/acme-studio" + route, {"thread": "main-thread", "text": "hi", "action": "x"},
+                                             email="ann@example.com"), [*self.marks["main"], "SECRET-OF-INSTANCE-1"], f"POST {route}")
+            self.assertEqual(self.req(f"/i/acme-studio{thread}?k={self.key}")[0], 200)  # the machine operator
+            code, body = self.req("/i/main" + thread, email="olive@example.com")  # instance #1's own owner
+            self.assertEqual(code, 200)
+            self.assertIn(b"SECRET-OF-INSTANCE-1", body)
+            code, body = self.req(thread, email="olive@example.com")
+            self.assertEqual(code, 200)
+            self.assertEqual(self.req("/i/acme-studio/api/messages", {"thread": "main-thread", "text": "hi"}, email="ann@example.com")[0], 403)
+        self.assertEqual(self.req("/i/main/api/quota", email="olive@example.com")[0], 200)
+
+    def test_every_post_route_is_machine_wide_or_named_instance_local(self):
+        local = {"/api/answers", "/api/board", "/api/bugs", "/api/effort", "/api/growth", "/api/inbox/answer",
+                 "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
+                 "/api/levels", "/api/projects", "/api/protos", "/api/questions", "/api/queue", "/api/release",
+                 "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify",
+                 "/api/uploads"}
+        self.assertEqual(set(serve.POST_ROUTES) - serve.MACHINE_POST - {team.MACHINE_ROUTE}, local)  # a new route needs a decision
+
+    def test_a_member_runs_every_route_of_their_own_instance(self):
+        """Routes run in multi-instance mode too: none fails with a 500 or shows instance #1's data."""
+        for path in self.GET_PATHS:
+            code, body = self.req("/i/acme-studio" + path, email="ann@example.com")
+            self.assertNotEqual(code, 500, f"{path}: {body[:200]}")
+            for mark in self.marks["main"]:
+                self.assertNotIn(mark.encode(), body, path)
+            if serve.machine_wide("GET", path.split("?")[0]):
+                self.assertEqual(code, 403, path)
+
+    def test_a_missing_key_does_not_say_which_instances_exist(self):
+        known, unknown = self.req("/i/acme-studio/api/team"), self.req("/i/nope/api/team")
+        self.assertEqual(known, unknown)
+        self.assertEqual(self.req("/i/acme-studio/")[0], self.req("/i/nope/")[0])
+        self.assertEqual(self.req("/i/nope/api/team?k=" + self.key)[0], 403)  # with the key, the real answer
+
+    def test_a_broken_registry_does_not_list_ids(self):
+        write_registry(self.tmp.name, {"evil": {"name": "x", "dir": "../x"}})
+        code, body = self.req("/i/acme-studio/", email="ann@example.com")
+        self.assertEqual(code, 500)
+        self.assertNotIn(b"evil", body)
+        self.assertNotIn(b"acme", body)
+
+    def test_deleting_the_registry_ends_the_requirement(self):
+        self.assertEqual(self.req("/i/acme-studio/", email="ann@example.com")[0], 200)
+        self.assertTrue(store.REQUIRE_BOUND)
+        os.remove(os.path.join(self.tmp.name, "instances.json"))
+        self.assertEqual(self.req("/?k=" + self.key)[0], 200)
+        self.assertFalse(store.REQUIRE_BOUND)
+
+    def test_run_starts_with_a_registry(self):
+        """serve.run() reads the key path from the machine home, not from an unbound request."""
+        with mock.patch.object(serve, "ThreadingHTTPServer") as srv, mock.patch.object(serve, "warm_pm"), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            serve.run(0)
+        srv.return_value.serve_forever.assert_called_once()
+        self.assertTrue(store.REQUIRE_BOUND)
+        self.assertIn(os.path.join(self.tmp.name, ".key"), err.getvalue())
 
     def test_one_instance_mode_ignores_the_prefix(self):
         os.remove(os.path.join(self.tmp.name, "instances.json"))

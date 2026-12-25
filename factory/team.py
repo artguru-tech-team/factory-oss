@@ -144,6 +144,11 @@ def person(email):
                pm=frozenset(k for k, v in hit["projects"].items() if v == "pm"))
 
 
+def has_owner():
+    """True when this home's team has an owner."""
+    return any(p["role"] == "owner" for p in parse(config.get("team"))[0] or [])
+
+
 def reviewers(project_id):
     """Names of the people with the reviewer role on a project, each on one line: they go into agents' instructions."""
     try:

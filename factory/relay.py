@@ -26,7 +26,13 @@ MAX_AGE = timedelta(days=7)
 MESSAGE_MAX_AGE = timedelta(hours=24)
 CLAIM_TIMEOUT = timedelta(minutes=2)
 
-_worker_lock = threading.Lock()
+_worker_locks = {}  # home -> Lock: one delivery worker per instance, so one instance's worker never drops another's
+_worker_locks_guard = threading.Lock()
+
+
+def _worker_lock():
+    with _worker_locks_guard:
+        return _worker_locks.setdefault(store.home(), threading.Lock())
 
 
 # outbox kinds addressed to a thread (not an inbox answer): expiry and liveness apply, no inbox item
@@ -924,7 +930,8 @@ def send_queued(now=None):
 
 
 def _worker():
-    if not _worker_lock.acquire(blocking=False):
+    lock = _worker_lock()
+    if not lock.acquire(blocking=False):
         return
     try:
         while True:
@@ -932,12 +939,12 @@ def _worker():
             if not res.get("sent") or not res["queued"]:
                 break
     finally:
-        _worker_lock.release()
-    if _worker_lock.acquire(blocking=False):
+        lock.release()
+    if lock.acquire(blocking=False):
         try:
             send_queued()
         finally:
-            _worker_lock.release()
+            lock.release()
 
 
 def trigger_delivery_async():

@@ -138,6 +138,13 @@ class InitTest(Base):
         self.assertIn("no team", err)
         self.assertFalse(os.path.exists(os.path.join(self.root, "instances.json")))
 
+    def test_init_needs_an_owner_in_the_team(self):
+        store.write("config.json", {"team": {"people": {"pat": {"name": "Pat", "email": "pat@example.com"}}}})  # hand-edited
+        code, _, err = self.run_cli("instances", "init", "--name", "Demo instance")
+        self.assertEqual(code, 1)
+        self.assertIn("owner", err)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "instances.json")))
+
     def test_init_writes_only_the_registry(self):
         config.set_value("team", TEAM)
         store.write("inbox.json", {"seq": 1, "resolved": [], "items": []})
@@ -199,3 +206,23 @@ class DoctorTest(Base):
         self.assertEqual(doctor.instances_checks(), [("instances", True, "2 instance(s)")])
         os.chmod(acme, 0o755)
         self.assertIn("0o755", doctor.instances_checks()[0][2])
+        with store.bind(acme):  # another instance's owner sees none of the other ids and paths
+            self.assertEqual(doctor.instances_checks(), [])
+
+
+class RelayLockTest(Base):
+    def test_each_instance_has_its_own_delivery_lock(self):
+        from factory import relay
+        a, b = os.path.join(self.root, "a"), os.path.join(self.root, "b")
+        with store.bind(a):
+            lock_a = relay._worker_lock()
+            self.assertIs(lock_a, relay._worker_lock())
+        with store.bind(b):
+            self.assertIsNot(lock_a, relay._worker_lock())
+            lock_a.acquire()  # a's worker is running
+            try:
+                with mock.patch.object(relay, "send_queued", return_value={"sent": 0, "queued": 0}) as send:
+                    relay._worker()  # b's delivery still runs
+                self.assertTrue(send.called)
+            finally:
+                lock_a.release()
