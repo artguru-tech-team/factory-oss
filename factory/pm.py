@@ -45,7 +45,9 @@ COMMS_GRACE = timedelta(days=1)  # a comms job not sent a day after its ship (or
 _launch_cache = {}
 STAGES = ("Signal", "Roadmap", "Prototype", "Validated", "Build", "Review", "Develop", "Prod", "Announced", "Day 7", "Day 30")
 # Every new prototype version carries proposed acceptance cases: the owner approves them with the prototype.
-PROTO_CASES = ("propose 5 to 10 acceptance cases on it (`Given ... when ... then ...`, one line each) with `factory proto cases set <prototype id> --file cases.json`, ")
+PROTO_CASES = ("propose 5 to 10 acceptance cases on it (`Given ... when ... then ...`, one line each, written as a JSON array "
+               "of objects with a `text` field, plus `\"manual\": true` only when no test can check it) with "
+               "`factory proto cases set <prototype id> --file cases.json`, ")
 STUCK_DAYS = {"Roadmap": 14, "Prototype": 7, "Validated": 7, "Build": 10, "Review": 3, "Develop": 5, "Prod": 3}  # Prod: days to announce
 AGENT_DO = {"Roadmap": "Build a functional prototype of {t} as one self-contained HTML file, register it with `factory proto add` (`--project <id>`, or `--no-project`), " + PROTO_CASES + "and stop for the owner's validation",
             "Prototype": "Ask the owner with `factory ask` to validate its prototype or send it back",
@@ -2762,8 +2764,9 @@ def _continue_proto_brief(p, pr):
     return head + (f"The owner sent it back, with this reason: {_data(v.get('sent_back_reason'))}. Fix that in a copy of "
                    f"the file and register it with `factory proto add --product {q(pr.get('product'))} "
                    f"--feature {q(pr.get('feature'))} --file <path> --thread <your thread id>{project}` (the same "
-                   "product and feature make it the next version). If `factory proto cases show` lists no cases on the new version, "
-                   + PROTO_CASES + "then stop for the owner's validation. No product code."
+                   f"product and feature make it the next version). If `factory proto cases show {q(pid)}` lists no cases, "
+                   + PROTO_CASES.replace("<prototype id>", q(pid)).rstrip(", ") + ". "
+                   "Then stop for the owner's validation. No product code."
                    + uploads.agent_text(v.get("sent_back_files")))
 
 
