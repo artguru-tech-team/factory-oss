@@ -114,15 +114,45 @@ class SendTest(Base):
         code, _, err = run("inbox", "send", "s2", "--to", "olive")  # and the CLI says the same as the API
         self.assertEqual(code, 1, err)
 
-    def test_only_the_owner_sends_nudges_and_takes_back(self):
+    def test_only_the_owner_nudges_and_takes_back_and_a_member_sends_only_what_waits_on_them(self):
         self.sent()
-        for route, body in (("/api/inbox/send", {"item": "s2", "to": {"type": "person", "id": "rae"}}),
-                            ("/api/inbox/nudge", {"item": "s1"}), ("/api/inbox/timeout", {"item": "s1", "timeoutH": 48}),
+        for who in ("pat@example.com", "rae@example.com", "val@example.com"):  # s2 waits on the owner, not on them
+            self.assertEqual(self.as_(who, "/api/inbox/send", {"item": "s2", "to": {"type": "person", "id": "ian"}})[0], 403, who)
+        self.assertNotIn("delegation", self.inbox_item("s2"))
+        for route, body in (("/api/inbox/nudge", {"item": "s1"}), ("/api/inbox/timeout", {"item": "s1", "timeoutH": 48}),
                             ("/api/inbox/takeback", {"item": "s1"})):
             for who in ("pat@example.com", "rae@example.com", "val@example.com"):
                 code, out = self.as_(who, route, body)
                 self.assertEqual((code, out.get("refused")), (403, "role"), (who, route))
         self.assertEqual(self.inbox_item("s1")["delegation"]["timeoutH"], 24)
+
+    def test_c3_a_member_sends_to_a_viewer_who_reads_it_and_nothing_more(self):
+        self.people({**PEOPLE, "vic": {"name": "Vic", "email": "vic@example.com", "role": "viewer"}})
+        store.write("inbox.json", {"seq": 9, "resolved": [], "items": [item("m1", for_pm=True), item("m2")]})
+        code, out = self.as_("pat@example.com", "/api/inbox/send", {"item": "m1", "to": {"type": "person", "id": "vic"}, "note": "FYI"})
+        self.assertEqual(code, 200, out)  # pat is a member and the PM of checkout: m1 waits on pat
+        self.assertEqual(out["state"]["delegation"]["by"], "pat")
+        self.assertIs(out["state"]["delegation"]["readOnly"], True)
+        with urllib.request.urlopen(urllib.request.Request(f"{self.base}/api/inbox/open", headers=tunnel(token("vic@example.com")))) as r:
+            self.assertIs(json.loads(r.read())["state"]["m1"]["delegation"]["readOnly"], True)  # in vic's waiting list
+        waiting = team.waiting_on(team.parse(config.get("team"))[0], store.inbox()["items"], {})
+        self.assertEqual([it["id"] for it in waiting["vic"]], ["m1"])
+        for route, body in (("/api/inbox/answer", {"m1": {"choice": "a"}}), ("/api/inbox/handback", {"item": "m1", "note": "no"}),
+                            ("/api/inbox/send", {"item": "m1", "to": {"type": "person", "id": "ian"}})):
+            code, out = self.as_("vic@example.com", route, body)
+            self.assertEqual(code, 403, (route, out))
+        self.assertEqual(self.saved(), {"s5": self.saved()["s5"]})  # the answer was not written
+        self.assertEqual(self.inbox_item("m1")["delegation"]["to"]["id"], "vic")  # still with vic, handed nowhere
+        self.assertEqual(self.as_("olive@example.com", "/api/inbox/takeback", {"item": "m1"})[0], 200)  # the owner can take it back
+
+    def test_a_member_sends_only_what_waits_on_them_and_only_to_a_person(self):
+        self.people({**PEOPLE, "vic": {"name": "Vic", "email": "vic@example.com", "role": "viewer"}})
+        store.write("inbox.json", {"seq": 9, "resolved": [], "items": [item("m1", for_pm=True), item("m2")]})
+        self.assertEqual(self.as_("pat@example.com", "/api/inbox/send", {"item": "m2", "to": {"type": "person", "id": "vic"}})[0], 403)
+        self.assertEqual(self.as_("pat@example.com", "/api/inbox/send", {"item": "m1", "to": {"type": "worker", "id": "fix-lane"}})[0], 403)
+        self.assertEqual(self.as_("pat@example.com", "/api/inbox/send", {"item": "m1", "to": {"type": "person", "id": "val"}})[0], 400)  # a project viewer
+        self.assertNotIn("delegation", self.inbox_item("m1"))
+        self.assertEqual(self.as_("pat@example.com", "/api/inbox/nudge", {"item": "m1"})[0], 403)  # the rest stays the owner's
 
     def test_timeout_is_24_by_default_and_editable(self):
         self.sent("s1", timeoutH=72)

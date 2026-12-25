@@ -8,7 +8,8 @@ An open item in inbox.json may carry, all additive (an item without them behaves
   history     [{at, by, text, tone?}]   one line per step; tone is "hi", "warn" or "good"
 Nothing is copied: the delegation points at the same item, so its id, context, links, notes and history travel with it.
 
-Only the owner sends, nudges, changes the timeout and takes back. The holder answers (serve.save_answers, through
+The owner sends, nudges, changes the timeout and takes back; a member sends an item that waits on them, to a person.
+An instance viewer may hold an item to read: it carries `readOnly`, and they answer and hand back nothing. The holder answers (serve.save_answers, through
 team.answer_refusal) or hands back. `sweep` is the only thing that returns an item on a timeout; the page never does.
 A worker moves its items with `factory inbox pick|done|return`.
 """
@@ -54,8 +55,13 @@ def _hours(h):
 
 
 def view(item):
-    """The delegation fields of an item, for the page and API answers (only those present)."""
-    return {k: item[k] for k in VIEW_KEYS if item.get(k)}
+    """The delegation fields of an item, for the page and API answers (only those present). A delegation to an
+    instance viewer carries readOnly: true."""
+    out = {k: item[k] for k in VIEW_KEYS if item.get(k)}
+    if (d := team.active_delegation(item)) and d["to"]["type"] == "person" and next(
+            (p["role"] for p in people() if p["id"] == d["to"]["id"]), "") == "viewer":
+        out["delegation"] = {**d, "readOnly": True}
+    return out
 
 
 def _line(item, by, text, now, tone=""):
@@ -124,8 +130,11 @@ def not_sendable(it):
 
 
 def can_receive(person, project):
-    """Why a team person cannot be sent an item of this project (a viewer cannot answer), or None."""
-    return f"{person['name']} is a viewer and cannot answer Inbox items" if team.is_viewer(person, project) else None
+    """Why a team person cannot be sent an item of this project, or None. A viewer of this project cannot answer.
+    An instance viewer can hold it to read, so they are no refusal."""
+    if person["role"] != "viewer" and team.is_viewer(person, project):
+        return f"{person['name']} is a viewer and cannot answer Inbox items"
+    return None
 
 
 def worker_warning(worker):
@@ -146,18 +155,24 @@ def worker_warning(worker):
 # ---------- the owner ----------
 
 def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
-    """Send an open item to a person or a worker. Returns (item, warning)."""
-    _owner_only(who)
+    """Send an open item to a person or a worker. Returns (item, warning). A member sends only what waits on
+    them, and only to a person."""
+    if not (who.owner or who.role == "member"):
+        raise Refused(403, "only the owner or a member can do this")
     now = _now(now)
     if not isinstance(to, dict) or to.get("type") not in ("person", "worker") or not isinstance(to.get("id"), str):
         raise Refused(400, "to must be {type: person|worker, id}")
     to = {"type": to["type"], "id": to["id"]}
+    if to["type"] == "worker" and not who.owner:
+        raise Refused(403, "only the owner can send to an autopilot worker")
     note, timeout_h = _text(note, "note"), _timeout(timeout_h)
     with store.lock():
         box = store.inbox()
         it = _find(box, item_id)
         if why := not_sendable(it):
             raise Refused(400, why)
+        if why := team.answer_refusal(who, it, None):  # the owner: none. A member: only an item they could answer
+            raise Refused(403, why)
         if item_id in store.read("answers.json", {}):
             raise Refused(409, f"{item_id} is already answered")
         if (d := team.active_delegation(it)):
@@ -221,7 +236,7 @@ def set_timeout(who, item_id, timeout_h, now=None):
         return it
 
 
-def take_back(who, item_id, now=None):
+def take_back(who, item_id, now=None, why=""):
     _owner_only(who)
     now = _now(now)
     with store.lock():
@@ -231,9 +246,21 @@ def take_back(who, item_id, now=None):
         if not d:
             raise Refused(409, f"{item_id} is not sent to anyone")
         del it["delegation"]
-        _line(it, _actor(who), f"took it back from {_name(d['to'])}", now)
+        _line(it, _actor(who), f"took it back from {_name(d['to'])}" + (f" ({why})" if why else ""), now)
         store.write("inbox.json", box)
         return it
+
+
+def take_back_all(pid, now=None):
+    """Every item with this person goes back to the owner: they left the team. Returns the ids."""
+    ids = [it["id"] for it in store.inbox().get("items", [])
+           if (d := team.active_delegation(it)) and d["to"] == {"type": "person", "id": pid}]
+    for iid in ids:
+        try:
+            take_back(team.OWNER, iid, now, "person removed")
+        except Refused:  # answered or taken back since: nothing is left to return
+            pass
+    return ids
 
 
 # ---------- the holder ----------
@@ -253,6 +280,8 @@ def hand_back(who, item_id, note, now=None):
         d = team.active_delegation(it)
         if not d or d["to"]["type"] != "person" or not who.id or d["to"]["id"] != who.id:
             raise Refused(403, f"{item_id} was not sent to you")
+        if who.role == "viewer":
+            raise Refused(403, f"{who.name} is a viewer and cannot hand items back: the owner takes it back")
         _returned(it, "handback", note, d["to"], d, now)
         _note(it, who.id, note, now)
         _line(it, who.id, "handed it back", now, "warn")

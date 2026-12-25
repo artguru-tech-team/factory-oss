@@ -294,6 +294,66 @@ json.dump(d,open(p,"w"))`;
   check("reviewer page: console stays clean", l.errors.length === 0, l.errors.join(" | "));
   await l.ctx.close();
 
+  // ---------------- c3: a member sends to a viewer, who reads it and answers nothing ----------------
+  const ms = await login("sam");
+  await go(ms.page, "waiting");
+  await rowOf(ms.page, ids.open).locator("[data-lever]").click();
+  check("a member has no Send to… on an item sent to them", (await rowOf(ms.page, ids.open).locator("[data-dl-send]").count()) === 0);
+  await rowOf(ms.page, ids.pmItem).locator("[data-lever]").click();
+  check("a member sees Send to… on an item that waits on them", (await rowOf(ms.page, ids.pmItem).locator("[data-dl-send]").count()) === 1);
+  await rowOf(ms.page, ids.pmItem).locator("[data-dl-send]").click();
+  await ms.page.waitForSelector("#sendDlg[open]");
+  check("a member picks a person, not a worker", (await ms.page.locator("[data-sd-mode=worker]").count()) === 0);
+  check("a viewer can be picked and says what they get", !(await ms.page.locator('#sendDlg input[value="vic"]').isDisabled()) && /reads it, cannot answer/.test(await ms.page.locator("#sendDlg .sd-who").innerText()));
+  await ms.page.locator('#sendDlg input[value="vic"]').check();
+  await ms.page.fill("#sdNote", "For your information.");
+  await ms.page.click("[data-sd-go]");
+  await ms.page.waitForSelector("#sendDlg:not([open])", { state: "attached" });
+  const toVic = item(ids.pmItem).delegation;
+  check("the member's send is saved, by the member", toVic.to.id === "vic" && toVic.by === "sam", JSON.stringify(toVic));
+  await ms.ctx.close();
+  const vw = await login("vic");
+  await go(vw.page, "waiting");
+  check("the viewer's Today shows the item", (await order(vw.page)).includes(ids.pmItem), (await order(vw.page)).join());
+  await rowOf(vw.page, ids.pmItem).locator("[data-lever]").click();
+  const roBanner = await rowOf(vw.page, ids.pmItem).locator("[data-readonly]").innerText();
+  check("it says Sam sent it to read, and that a viewer cannot answer", /Sam Rivera sent you this to read/.test(roBanner) && /cannot answer/.test(roBanner), roBanner);
+  check("the viewer has no answer options, no Save answer and no note box", (await rowOf(vw.page, ids.pmItem).locator('input[name="c"], button[type=submit], textarea[name=note]').count()) === 0);
+  check("the viewer has no Send to… and no Hand back", (await rowOf(vw.page, ids.pmItem).locator("[data-dl-send], [data-dl-hb]").count()) === 0);
+  const refused = await vw.page.evaluate(async id => (await fetch("api/inbox/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [id]: { choice: "a" } }) })).status, ids.pmItem);
+  check("the server refuses the viewer's answer anyway", refused === 403, String(refused));
+  await shot(vw.page, "14-viewer-today-read-only-1280.png");
+  check("viewer page: console stays clean", vw.errors.filter(e => !/status of 403/.test(e)).length === 0, vw.errors.join(" | "));
+  await vw.ctx.close();
+
+  // ---------------- c5: the owner invites from People; the link is there when no mail is set up ----------------
+  const pe = await login("olive");
+  await pe.page.goto(`${info.url}#/all/settings/team`, { waitUntil: "networkidle" });
+  await pe.page.waitForSelector("[data-tm-add]");
+  await pe.page.fill("#tmEmail", "nia@example.com");
+  await pe.page.selectOption("#tmRole", "member");
+  await pe.page.click("[data-tm-invite]");
+  await pe.page.waitForSelector("[data-tm-invited]");
+  const inv = await pe.page.locator("[data-tm-invited]").innerText();
+  check("an invite shows who, the role and that no mail was sent", /nia@example\.com is invited as member/.test(inv) && /No mail was sent/.test(inv), inv);
+  check("the link to copy is this instance's page", (await pe.page.inputValue("[data-tm-link]")) === info.url, await pe.page.inputValue("[data-tm-link]"));
+  const row = pe.page.locator("tr", { hasText: "Invited person" });
+  check("the person shows in People as Invited, with role Member", (await row.locator(".badge.warn").innerText()) === "Invited" && (await row.locator("[data-tm-orgrole]").inputValue()) === "member");
+  const invitedCfg = JSON.parse(fs.readFileSync(path.join(info.factoryHome, "config.json"), "utf8")).team.people;
+  check("the config holds status invited, who and when", Object.values(invitedCfg).some(p => p.email === "nia@example.com" && p.status === "invited" && p.invitedBy === "olive" && p.invitedAt));
+  await pe.page.locator("[data-tm-invited]").scrollIntoViewIfNeeded();
+  await pe.page.mouse.move(0, 0);
+  await pe.page.evaluate(() => document.activeElement?.blur());
+  await shot(pe.page, "15-people-invited-1280.png");
+  // the last owner cannot be demoted from the screen
+  check("the only owner's role select is off", await pe.page.locator('[data-tm-orgrole="olive"]').isDisabled());
+  // a role change from the screen
+  await pe.page.selectOption('[data-tm-orgrole="jo"]', "viewer");
+  await pe.page.waitForFunction(() => TM.data.people.find(p => p.id === "jo").role === "viewer");
+  check("the owner makes Jo a viewer from People", JSON.parse(fs.readFileSync(path.join(info.factoryHome, "config.json"), "utf8")).team.people.jo.role === "viewer");
+  check("people page: console stays clean", pe.errors.length === 0, pe.errors.join(" | "));
+  await pe.ctx.close();
+
   // ---------------- Sam is demoted to viewer while still holding items ----------------
   const cfgFile = path.join(info.factoryHome, "config.json");
   const cfg = JSON.parse(fs.readFileSync(cfgFile, "utf8"));

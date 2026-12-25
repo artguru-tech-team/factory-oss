@@ -1,9 +1,12 @@
 """Who is calling the dashboard, and which writes each role may do.
 
 People come from config `team.people`, one entry per person, so no name or email is ever in code:
-  {"<id>": {"email": "...", "name": "...", "role": "owner" | "member",
+  {"<id>": {"email": "...", "name": "...", "role": "owner" | "member" | "viewer",
             "projects": {"<project id>": "pm" | "reviewer" | "viewer"},
-            "notify": "inbox" | "digest" | "instant", "digest_time": "08:00" | "09:00" | "17:00"}}
+            "notify": "inbox" | "digest" | "instant", "digest_time": "08:00" | "09:00" | "17:00",
+            "status": "active" | "invited", "invitedAt": "<iso>", "invitedBy": "<person id>"}}
+A viewer reads everything in the instance and answers, sends and hands back nothing. An invited entry already works as a
+login: the person's first request makes it active (accept).
 With no `team` in the config the install has a single owner: whoever passes the login, as before.
 With several instances (store.instances()), a home with no team grants no login anything. Once
 there is a team, no config command empties or removes it: that would hand every login the owner's rights.
@@ -21,7 +24,9 @@ from typing import NamedTuple
 
 from . import config, store
 
-ORG_ROLES = ("owner", "member")
+ORG_ROLES = ("owner", "member", "viewer")
+STATUSES = ("active", "invited")
+OWNER_NEEDED = "An instance needs at least one owner."
 PROJECT_ROLES = ("pm", "reviewer", "viewer")
 NOTIFY = ("inbox", "digest", "instant")  # how a person hears about asks that wait on them (notify.py sends it)
 DIGEST_TIMES = ("08:00", "09:00", "17:00")  # UTC, weekdays
@@ -35,6 +40,8 @@ class Who(NamedTuple):
     pm: frozenset = frozenset()  # ids of the projects this person manages
     service: bool = False  # an Access service token: a machine, not a person
     worker: bool = False  # an autopilot worker finishing an item sent to it (delegate.done); never a login
+    role: str = ""  # the org role of a person on the team ("" for the machine, a service or a stranger)
+    invited: bool = False  # still `status: invited` in the config: accept() makes it active on the first request
 
 
 OWNER = Who(owner=True)  # this machine, or whoever passes the login while no people are configured
@@ -68,7 +75,7 @@ def parse(team):
             problems.append(f"{at} must be an object")
             continue
         problems += [f"{at}.{k} is not a known key" for k in entry
-                     if k not in ("email", "name", "role", "projects", "notify", "digest_time")]
+                     if k not in ("email", "name", "role", "projects", "notify", "digest_time", "status", "invitedAt", "invitedBy")]
         email, role, projects = _email(entry.get("email")), entry.get("role", "member"), entry.get("projects", {})
         if not email:
             problems.append(f"{at}.email must be an email address (ASCII)")
@@ -76,12 +83,19 @@ def parse(team):
         if role not in ORG_ROLES:
             problems.append(f"{at}.role must be one of {', '.join(ORG_ROLES)}")
             continue
+        status = entry.get("status", "active")
+        if status not in STATUSES:
+            problems.append(f"{at}.status must be one of {', '.join(STATUSES)}")
+            continue
         if not isinstance(projects, dict):
             problems.append(f"{at}.projects must map a project id to a role")
             projects = {}
         problems += [f"{at}.projects.{k} must be one of {', '.join(PROJECT_ROLES)}"
                      for k, v in projects.items() if v not in PROJECT_ROLES]
         name = entry.get("name")
+        if role == "viewer" and "pm" in projects.values():  # a PM answers items: a viewer answers none
+            problems.append(f"{at} is a viewer, so it cannot be the PM of a project")
+            projects = {k: v for k, v in projects.items() if v != "pm"}
         notify, when = entry.get("notify", NOTIFY[0]), entry.get("digest_time", DIGEST_TIMES[0])
         if notify not in NOTIFY:
             problems.append(f"{at}.notify must be one of {', '.join(NOTIFY)}")
@@ -92,7 +106,8 @@ def parse(team):
         people.append({"id": pid, "email": email, "role": role,
                        "name": name.strip() if isinstance(name, str) and name.strip() else pid,
                        "projects": {k: v for k, v in projects.items() if v in PROJECT_ROLES},
-                       "notify": notify, "digest_time": when})
+                       "notify": notify, "digest_time": when, "status": status,
+                       **{k: entry[k] for k in ("invitedAt", "invitedBy") if isinstance(entry.get(k), str)}})
     emails = [p["email"] for p in people]
     problems += [f"two people share the email of team.people.{p['id']}"
                  for i, p in enumerate(people) if p["email"] in emails[:i]]
@@ -140,8 +155,8 @@ def person(email):
     hit = next((p for p in found if p["role"] == "owner"), found[0] if len(found) == 1 else None)
     if not hit:
         return Who(email=email)
-    return Who(owner=hit["role"] == "owner", id=hit["id"], name=hit["name"], email=email,
-               pm=frozenset(k for k, v in hit["projects"].items() if v == "pm"))
+    return Who(owner=hit["role"] == "owner", id=hit["id"], name=hit["name"], email=email, role=hit["role"],
+               pm=frozenset(k for k, v in hit["projects"].items() if v == "pm"), invited=hit["status"] == "invited")
 
 
 def has_owner():
@@ -163,6 +178,7 @@ OWNER_ONLY = "owner"
 PROJECT_ASK = "owner, or a project's PM (then item by item: answer_refusal)"
 PROJECT_TEAM = "owner, or a project's PM (then only that project's reviewers and viewers: save)"
 SELF = "a person on the team, for their own notification choice (an owner: anyone's)"
+MEMBER = "owner or a member (a member sends only an item that waits on them: delegate.send)"
 HOLDER = "a person on the team, for an item the owner sent them (then item by item: answer_refusal, delegate.hand_back)"
 ALERT = "owner, or the uptime monitor's service token"
 MACHINE = "the pushing machine's own token, checked by the handler"
@@ -186,7 +202,7 @@ RULES = {
     "/api/inbox/answer": HOLDER,
     "/api/inbox/handback": HOLDER,
     "/api/inbox/nudge": OWNER_ONLY,
-    "/api/inbox/send": OWNER_ONLY,
+    "/api/inbox/send": MEMBER,
     "/api/inbox/takeback": OWNER_ONLY,
     "/api/inbox/timeout": OWNER_ONLY,
     "/api/inbox/snooze": OWNER_ONLY,
@@ -227,9 +243,9 @@ def refusal(who, route):
     if who.service:
         return None if rule == ALERT else SERVICE_REFUSAL
     for_pms = rule in (PROJECT_ASK, PROJECT_TEAM)
-    if who.owner or (for_pms and who.pm) or (rule in (SELF, HOLDER) and who.id):
+    if who.owner or (for_pms and who.pm) or (rule in (SELF, HOLDER) and who.id) or (rule == MEMBER and who.role == "member"):
         return None
-    return _refused(who, "the owner or the project's PM" if for_pms else "the owner")
+    return _refused(who, "the owner or the project's PM" if for_pms else "the owner or a member" if rule == MEMBER else "the owner")
 
 
 DELEGATION_ACTIVE = ("waiting", "queued", "picked")
@@ -272,7 +288,7 @@ def answer_refusal(who, item, prior):
         to = d["to"]
         if not who.id or to.get("id") != who.id or (to["type"] == "worker") != who.worker:
             return f"{item.get('id')} was sent to {to.get('id')}: only they or the owner can answer it"
-        if not who.worker and (p := _on_team(who.id)) and is_viewer(p, item.get("project")):  # demoted after the send
+        if not who.worker and (p := _on_team(who.id)) and (p["role"] == "viewer" or is_viewer(p, item.get("project"))):  # a viewer, or demoted after the send
             return f"{who.name} is a viewer and cannot answer Inbox items"
         return f"{item.get('id')} is already answered" if prior else None
     if item.get("project") not in who.pm:
@@ -293,7 +309,7 @@ def view(who):
     if who.email:  # this change may have just put the caller on the team
         who = person(who.email)
     return {"configured": people is not None, "problems": problems if who.owner else [],
-            "me": {"id": who.id, "email": who.email, "owner": who.owner, "pm": sorted(who.pm)},
+            "me": {"id": who.id, "email": who.email, "owner": who.owner, "role": who.role, "pm": sorted(who.pm)},
             "people": [{**p, "email": p["email"] if who.owner or (who.id and p["id"] == who.id) else ""} for p in people or []]}
 
 
@@ -306,8 +322,8 @@ class _Refused(Exception):
 def save(who, patch):
     """One change from the Team screen: (status, body). RULES lets an owner or a project's PM get here; what a PM
     may change is checked here, under the config lock."""
-    if not isinstance(patch, dict) or patch.get("action") not in ("add", "assign", "remove"):
-        return 400, {"error": "action must be add, assign or remove"}
+    if not isinstance(patch, dict) or patch.get("action") not in ("add", "invite", "assign", "remove", "role"):
+        return 400, {"error": "action must be add, invite, assign, remove or role"}
     try:
         by = f"team page ({who.id})" if who.id else "team page"
         config.update("team.people", lambda current: _changed(who, current, patch), by=by)
@@ -363,19 +379,24 @@ def _changed(who, current, patch):
         raise _Refused(400, "fix the team config first: " + ("; ".join(problems) if who.owner else "ask the owner"))
     people = copy.deepcopy(current or {})
     action = patch["action"]
-    if action == "add":
-        _add(who, people, patch, first=team is None)
+    if action in ("add", "invite"):
+        _add(who, people, patch, first=team is None, invited=action == "invite")
     elif team is None:
         raise _Refused(404, "no people are configured yet")
     else:
         pid = patch.get("person")
         if not isinstance(pid, str) or pid not in people:
             raise _Refused(404, "no person with that id (reload the page)")
-        if patch.get("was") != people[pid].get("projects", {}):  # an old page must not undo a role it never showed
-            raise _Refused(409, "this person's roles changed since the page loaded: check them and try again")
-        if not who.owner:
-            _pm_only(who, people[pid], patch)
-        (_assign if action == "assign" else _remove)(people, pid, patch)
+        if action == "role":
+            _set_org_role(people, pid, patch)
+        else:
+            if patch.get("was") != people[pid].get("projects", {}):  # an old page must not undo a role it never showed
+                raise _Refused(409, "this person's roles changed since the page loaded: check them and try again")
+            if not who.owner:
+                _pm_only(who, people[pid], patch)
+            (_assign if action == "assign" else _remove)(people, pid, patch)
+        if not any(e.get("role") == "owner" for e in people.values()):  # before check(): it names the fix
+            raise _Refused(400, OWNER_NEEDED, refused="owner")
     # a login must not take away its own way in; this machine (no email) stays the owner whatever the team says
     if who.owner and who.email and not any(
             _email(e["email"]) == who.email and e.get("role") == "owner" for e in people.values()):
@@ -425,7 +446,7 @@ def _past_ids():
     return ids
 
 
-def _add(who, people, patch, first):
+def _add(who, people, patch, first, invited=False):
     email, role, name = _email(patch.get("email")), patch.get("role", "member"), patch.get("name", "")
     if not email:
         raise _Refused(400, "give an email address (ASCII)")
@@ -434,6 +455,8 @@ def _add(who, people, patch, first):
     if not isinstance(name, str) or len(name.strip()) > MAX_NAME or not name.strip().isprintable():
         raise _Refused(400, f"name must be one line of at most {MAX_NAME} characters")
     name = name.strip()
+    if not name and invited:  # the other logins never see the address, so the name does not borrow from it
+        name = "Invited person"
     if not name:  # the screen cannot rename, and other logins never see the address
         raise _Refused(400, "give a name")
     if any(_email(e["email"]) == email for e in people.values()):
@@ -443,7 +466,26 @@ def _add(who, people, patch, first):
             role = "owner"
         else:
             people[_new_id("Owner", people)] = {"email": who.email, "role": "owner", "name": "Owner"}
-    people[_new_id(name, people)] = {"email": email, "role": role, "name": name}
+    people[_new_id(name, people)] = {"email": email, "role": role, "name": name, **(
+        {"status": "invited", "invitedAt": store.now_iso(), "invitedBy": who.id or "owner"} if invited else {})}
+
+
+def _set_org_role(people, pid, patch):
+    """Owner, member or viewer for one person; save() refuses a result with no owner."""
+    role = patch.get("role")
+    if role not in ORG_ROLES:
+        raise _Refused(400, f"role must be one of {', '.join(ORG_ROLES)}")
+    people[pid]["role"] = role
+
+
+def accept(pid):
+    """An invited person made their first request: the entry becomes active."""
+    def done(current):
+        people = copy.deepcopy(current or {})
+        if pid in people:
+            people[pid]["status"] = "active"
+        return people
+    config.update("team.people", done, by="invite accepted")
 
 
 def _set_role(entry, project, role):
@@ -514,7 +556,8 @@ def waiting_on(people, items, answered):
             continue
         if d := active_delegation(it):  # sent by the owner: it waits on that person alone (a worker's queue is not a person's)
             if d["to"]["type"] == "person":  # one removed or demoted since can no longer answer: the owners can take it back
-                holder = next((p for p in people if p["id"] == d["to"]["id"] and not is_viewer(p, it.get("project"))), None)
+                holder = next((p for p in people if p["id"] == d["to"]["id"]
+                               and (p["role"] == "viewer" or not is_viewer(p, it.get("project")))), None)  # a viewer holds it to read
                 for p in [holder] if holder else owners:
                     out[p["id"]].append(it)
             continue

@@ -8,6 +8,7 @@ Settings (all instance values, none in code):
   secret `mail-key`      the provider's API key (`factory secret set mail-key`)
   config notify.from     the sender address, one the provider has verified
   config notify.provider `sendgrid` (default) or `resend`
+  config notify.url      the dashboard's https address: an invite from the People screen is mailed only when it is set
 Only titles, ids and project ids go into a mail, never an item's context.
 
 `factory notify run` is a cron job. Nothing is sent for a person on `inbox`, and nothing at all while no one
@@ -56,6 +57,22 @@ def _settings():
     if not isinstance(sender, str) or "@" not in sender:
         raise FactoryError("set the sender first: factory config set notify.from <verified address>")
     return provider, sender, secrets.get_secret("mail-key")
+
+
+def invite(to, role, path):
+    """Mail an invite to the instance page (config notify.url + path). False when mail is not set up (notify.url,
+    notify.from and the mail-key secret): the People screen then shows the link. Raises FactoryError when the
+    provider refuses."""
+    base, sender = config.get("notify.url"), config.get("notify.from")
+    if not (isinstance(base, str) and base.startswith("https://") and isinstance(sender, str) and "@" in sender):
+        return False
+    try:
+        provider, sender, key = _settings()
+    except FactoryError:  # no key: not set up
+        return False
+    text = f"You were invited to the factory dashboard as a {role}.\n\nOpen {base.rstrip('/')}{path} and sign in with this address."
+    _post(PROVIDERS[provider], key, _payload(provider, sender, to, "You are invited to the factory", text))
+    return True
 
 
 def check():

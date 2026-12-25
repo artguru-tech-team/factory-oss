@@ -1320,8 +1320,8 @@ class MultiInstance(unittest.TestCase):
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
     LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
-                  "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
-                  "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
+                  "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
+                  "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
                   "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
@@ -1595,6 +1595,57 @@ class MultiInstance(unittest.TestCase):
                 self.assertNotIn(mark.encode(), body, path)
             if not serve.instance_allowed("GET", path.split("?")[0]):
                 self.assertEqual(code, 403, path)
+
+    def instances_of(self, email):
+        """The instances a login belongs to, computed as the gate does. GET /api/instances answers with this list."""
+        out = []
+        for iid in store.instances():
+            with store.bind(store.instance_dir(iid)):
+                if (w := team.person(email)).id or w.owner:
+                    out.append(iid)
+        return out
+
+    def test_c5_an_invite_is_for_that_instance_only(self):
+        """ann invites a new address to Acme Studio as a member: it shows there as invited, it is not on Demo's team,
+        and the address is refused on Demo."""
+        code, body = self.req("/i/acme-studio/api/team", {"action": "invite", "email": "new@example.com", "role": "member"}, email="ann@example.com")
+        self.assertEqual(code, 200, body)
+        invite = json.loads(body)["invite"]
+        self.assertEqual(invite, {"mailed": False})  # no mailer in this home: the screen shows the link
+        people = json.loads(self.req("/i/acme-studio/api/team", email="ann@example.com")[1])["people"]
+        new = next(p for p in people if p["email"] == "new@example.com")
+        self.assertEqual((new["status"], new["role"]), ("invited", "member"))
+        demo = json.loads(self.req("/i/main/api/team", email="olive@example.com")[1])["people"]
+        self.assertNotIn("new@example.com", [p["email"] for p in demo])
+        self.assert_refused(self.req("/i/main/api/team", email="new@example.com"), self.marks["main"], "the invitee on Demo")
+        self.assert_refused(self.req("/i/main/", email="new@example.com"), self.marks["main"], "the invitee on Demo")
+        self.assertEqual(self.instances_of("new@example.com"), ["acme-studio"])
+        self.assertEqual(self.req("/i/acme-studio/", email="new@example.com")[0], 200)  # the first request: in, and active
+        with store.bind(self.homes["acme-studio"]):
+            self.assertEqual(config.get(f"team.people.{new['id']}.status"), "active")
+
+    def test_c6_a_removed_person_loses_the_instance_and_what_was_sent_to_them(self):
+        """ann removes pat from Acme Studio: pat is refused there, the instance leaves pat's list, the item that was with
+        pat is back with the owner. Demo is untouched."""
+        sent = {"to": {"type": "person", "id": "pat"}, "by": "ann", "note": "", "sentAt": "2026-12-25T08:00:00Z",
+                "timeoutH": 24, "status": "waiting"}
+        with store.bind(self.homes["acme-studio"]):
+            box = store.inbox()
+            box["items"][0]["delegation"] = sent
+            store.write("inbox.json", box)
+        self.assertEqual(self.instances_of("pat@example.com"), ["acme-studio"])
+        self.assertEqual(self.req("/i/acme-studio/", email="pat@example.com")[0], 200)
+        code, body = self.req("/i/acme-studio/api/team", {"action": "remove", "person": "pat", "was": {}, "takeover": {}}, email="ann@example.com")
+        self.assertEqual(code, 200, body)
+        self.assertEqual(self.instances_of("pat@example.com"), [])
+        for path in ("/", "/api/team", "/api/inbox/open", "/api/events"):
+            self.assert_refused(self.req("/i/acme-studio" + path, email="pat@example.com"), self.marks["acme-studio"], path)
+        self.assert_refused(self.req("/", email="pat@example.com"), self.marks["acme-studio"], "the bare page has nowhere to send them")
+        with store.bind(self.homes["acme-studio"]):
+            item = store.inbox()["items"][0]
+        self.assertNotIn("delegation", item)
+        self.assertIn("person removed", item["history"][-1]["text"])
+        self.assertEqual(self.instances_of("dan@example.com"), ["main"])
 
     def test_a_missing_key_does_not_say_which_instances_exist(self):
         known, unknown = self.req("/i/acme-studio/api/team"), self.req("/i/nope/api/team")

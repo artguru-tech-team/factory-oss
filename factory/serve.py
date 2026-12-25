@@ -14,7 +14,7 @@ GET  /api/flow/item    one row (?id): its next-action button, stage history and 
 GET  /api/doctor       the last `factory doctor` run, from the cache; POST re-runs the checks (doctor.py; owner)
 GET  /api/team         people and their roles (team.view); POST changes them (team.save)
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
-POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner sends an item on, or manages one sent (delegate.py)
+POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner (or a member, for what waits on them) sends an item on, or the owner manages one sent (delegate.py)
 POST /api/inbox/handback  {"item", "note"} and /api/inbox/answer (as /api/answers): the person an item was sent to
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -2486,6 +2486,8 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/growth",  # none
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
+    "/api/inbox/nudge",  # none; a person's nudge is a history line, and a worker's is refused. Never relayed to a thread
+    "/api/inbox/send",  # none; a send to a worker queues it in the instance's own autopilot file and is never relayed
     "/api/inbox/snooze",  # none
     "/api/inbox/takeback",  # none
     "/api/inbox/timeout",  # none
@@ -2508,6 +2510,23 @@ def instance_allowed(method, path):
     if method == "POST":
         return path in INSTANCE_LOCAL_POST
     return path in INSTANCE_LOCAL_GET or bool(PROTO_PATH.fullmatch(path) or UPLOAD_PATH.fullmatch(path))
+
+
+def save_team(h, patch):
+    """POST /api/team: team.save, then what follows a saved change. A removed person's items go back to the owner.
+    An invite is mailed when the mailer is set up; either way the answer carries the instance's link for the screen."""
+    status, body = team.save(h.who, patch)
+    if status != 200:
+        return status, body
+    if patch["action"] == "remove":
+        delegate.take_back_all(patch["person"])
+    elif patch["action"] == "invite":
+        try:
+            mailed, error = notify.invite(team._email(patch["email"]), patch.get("role", "member"), h.prefix), ""
+        except store.FactoryError as e:  # the invite is saved: a failed mail only means the owner shares the link
+            mailed, error = False, str(e)
+        body = {**body, "invite": {"mailed": mailed, **({"error": error} if error else {})}}
+    return status, body
 
 
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
@@ -2707,7 +2726,7 @@ POST_ROUTES = {
     "/api/roadmap": lambda h, b: save_roadmap(b),
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
-    "/api/team": lambda h, b: team.save(h.who, b),
+    "/api/team": lambda h, b: save_team(h, b),
     "/api/team/notify": lambda h, b: team.save_notify(h.who, b),
     "/api/uploads": lambda h, b: save_upload(parse_qs(urlparse(h.path).query), b),  # b: the raw slice
     team.MACHINE_ROUTE: lambda h, b: save_machine_agents(
@@ -2753,6 +2772,7 @@ class Handler(BaseHTTPRequestHandler):
         url = urlparse(self.path)
         q = parse_qs(url.query)
         given = q.get("k", [""])[0].encode()
+        self.prefix = "/"  # where this instance's page is: save_team puts it in an invite
         with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
             if not access_jwt.allowed(self.headers):
                 self._json(403, {"error": "Cloudflare Access login required"})
@@ -2797,6 +2817,8 @@ class Handler(BaseHTTPRequestHandler):
             self.path = path + ("?" + url.query if url.query else "")
             self._scope.enter_context(store.bind(store.instance_dir(iid, reg)))
             self.other_instance = not reg[iid].get("primary")  # for everyone: people, the key and the service token
+            if self.other_instance:
+                self.prefix = f"/i/{iid}/"
         # through the tunnel, the Access JWT checked above is the login: no key in the links the owner opens.
         # From this machine (no Cloudflare headers, so no JWT) the key is still required.
         if via_tunnel:
@@ -2810,6 +2832,11 @@ class Handler(BaseHTTPRequestHandler):
                     return None
                 if self._closed_here(path):
                     return None
+                if self.who.invited:  # the first request of an invited person makes the entry active
+                    try:
+                        team.accept(self.who.id)
+                    except store.FactoryError:  # the invite works as it is: a config that cannot be written is not their problem
+                        pass
             else:
                 # A service token is a machine credential (uptime alerts, machine agent push): it counts as the
                 # machine operator, so it skips the membership check. team.refusal still limits it to those routes,
