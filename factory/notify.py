@@ -18,7 +18,7 @@ which gates were mailed and the day of each digest.
 import json
 import urllib.error
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import config, secrets, store, team
 from .store import FactoryError
@@ -59,6 +59,28 @@ def _settings():
     return provider, sender, secrets.get_secret("mail-key")
 
 
+INVITE_STATE = "invite-mail.json"  # {address: [iso time of each invite mail]}, in this instance's own files
+INVITE_MAILS_PER_DAY = 3
+
+
+def _recent_invites(st, to, now):
+    return [t for t in st.get(to, []) if datetime.fromisoformat(t.replace("Z", "+00:00")) > now - timedelta(days=1)]
+
+
+def _invite_budget(to):
+    """Refuse a fourth invite mail to one address within a day: remove and invite again must not mail without end."""
+    if len(_recent_invites(store.read(INVITE_STATE, {}), to, datetime.now(timezone.utc))) >= INVITE_MAILS_PER_DAY:
+        raise FactoryError(f"{INVITE_MAILS_PER_DAY} invite mails already went to this address in the last 24 hours: share the link instead, or try tomorrow")
+
+
+def _invite_sent(to):
+    now = datetime.now(timezone.utc)
+    with store.lock():
+        st = {a: r for a, t in store.read(INVITE_STATE, {}).items() if (r := _recent_invites({a: t}, a, now))}
+        st[to] = [*st.get(to, []), store.iso(now)]
+        store.write(INVITE_STATE, st)
+
+
 def invite(to, role, path):
     """Mail an invite to the instance page (config notify.url + path). False when mail is not set up (notify.url,
     notify.from and the mail-key secret): the People screen then shows the link. Raises FactoryError when the
@@ -70,8 +92,10 @@ def invite(to, role, path):
         provider, sender, key = _settings()
     except FactoryError:  # no key: not set up
         return False
+    _invite_budget(to)
     text = f"You were invited to the factory dashboard as a {role}.\n\nOpen {base.rstrip('/')}{path} and sign in with this address."
     _post(PROVIDERS[provider], key, _payload(provider, sender, to, "You are invited to the factory", text))
+    _invite_sent(to)
     return True
 
 

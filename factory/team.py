@@ -261,7 +261,7 @@ def active_delegation(item):
 def by_label(by):
     """How an answer's `by` reads next to a name: who the person was when they answered instead of the owner."""
     return ("an autopilot worker the owner sent it to" if by.get("worker") else
-            "a teammate the owner sent it to, not the owner" if by.get("sent") else "project PM, not the owner")
+            "a teammate it was sent to, not the owner" if by.get("sent") else "project PM, not the owner")
 
 
 def is_viewer(person, project):

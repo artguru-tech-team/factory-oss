@@ -3447,7 +3447,15 @@ def inbox_takeback(a):
 
 
 def inbox_sweep(a):
-    ids = delegate.sweep()
+    reg = store.instances()
+    if reg is None:
+        ids = delegate.sweep()
+    else:  # each instance returns the items of its own inbox.json: a send on an added instance times out too
+        per = {}
+        for iid in reg:
+            with store.bind(store.instance_dir(iid, reg)):
+                per[iid] = delegate.sweep()
+        ids = [f"{iid}/{i}" if iid != store.primary_id(reg) else i for iid, got in per.items() for i in got]
     return {"returned": ids}, f"ok: returned {len(ids)} item{'s' if len(ids) != 1 else ''}" + (f": {', '.join(ids)}" if ids else "")
 
 

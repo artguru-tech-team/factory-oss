@@ -2498,7 +2498,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/roadmap",  # the instance's own roadmap token in its secrets/
     "/api/supervisor",  # the instance's own push token in its secrets/
     "/api/support-outputs",  # none
-    "/api/team",  # none
+    "/api/team",  # the instance's own mail-key secret, for an invite mail (notify.invite)
     "/api/team/notify",  # none
     "/api/uploads",  # none
 })
@@ -2521,7 +2521,7 @@ def save_team(h, patch):
     leaving = patch["person"] if patch["action"] == "remove" or (patch["action"] == "role" and patch.get("role") == "viewer") else None
     if leaving:  # removed, or now a viewer who cannot answer what was sent to them: it goes back to the owner
         try:
-            delegate.take_back_all(leaving)
+            delegate.take_back_all(leaving, why="person removed" if patch["action"] == "remove" else "made a viewer")
         except (store.FactoryError, OSError) as e:  # the team change is saved: a failed inbox write must not read as a failed change
             sys.stderr.write(f"factory serve: take_back_all({leaving}) failed: {e}\n")
             body = {**body, "warning": "The change is saved, but the items sent to this person could not be taken back: take them back from Delegated."}

@@ -188,6 +188,8 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
             if why := can_receive(person, it.get("project")):
                 raise Refused(400, why)
         else:
+            if not store.is_primary():  # no worker reads another instance's autopilot file yet (as relay.py sends nothing there)
+                raise Refused(400, "workers are not available on this instance yet")
             if to["id"] not in store.autopilot()["projects"]:
                 raise Refused(400, f"no worker {to['id']!r}: workers are the autopilot projects")
         it["delegation"] = {"to": to, "by": _actor(who), "note": note, "sentAt": store.iso(now), "timeoutH": timeout_h,
@@ -198,7 +200,7 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
             _note(it, _actor(who), note, now)
         _line(it, _actor(who), f"sent it to {_name(to)} (returns after {_hours(timeout_h)})", now, "hi")
         store.write("inbox.json", box)
-    if to["type"] != "worker" or not store.is_primary():  # another instance never reads T3 (as relay.py)
+    if to["type"] != "worker":
         return it, None
     try:  # a T3 read, after the lock every writer waits on; the item is sent already, so a failed read is no failure
         return it, worker_warning(to["id"])
@@ -253,13 +255,13 @@ def take_back(who, item_id, now=None, why=""):
         return it
 
 
-def take_back_all(pid, now=None):
-    """Every item with this person goes back to the owner: they left the team. Returns the ids."""
+def take_back_all(pid, now=None, why="person removed"):
+    """Every item with this person goes back to the owner: they left the team or can no longer answer. Returns the ids."""
     ids = [it["id"] for it in store.inbox().get("items", [])
            if (d := team.active_delegation(it)) and d["to"] == {"type": "person", "id": pid}]
     for iid in ids:
         try:
-            take_back(team.OWNER, iid, now, "person removed")
+            take_back(team.OWNER, iid, now, why)
         except Refused:  # answered or taken back since: nothing is left to return
             pass
     return ids

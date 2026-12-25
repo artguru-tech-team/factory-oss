@@ -18,7 +18,7 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, autopilot, build, cli, comms, config, levels, relay, release, serve, store, supervisor, t3, team
+from factory import access_jwt, build, cli, comms, config, levels, notify, relay, release, serve, store, supervisor, t3, team
 from tests.test_team import KEY, token, tunnel
 from tests.test_instances import tree, write_registry
 
@@ -1627,7 +1627,7 @@ class MultiInstance(unittest.TestCase):
 
     def test_a_member_sends_on_an_added_instance_and_nothing_reaches_instance_1_or_a_thread(self):
         """pat (member, PM of ds) sends d1 to ann's instance-mate; the item changes in acme's inbox only. A worker send
-        by the owner queues in acme's own autopilot file and reads no T3 data."""
+        by the owner is refused there, and reads no T3 data."""
         with store.bind(self.homes["acme-studio"]):
             cfg = config.load()
             cfg["team"]["people"]["pat"]["projects"] = {"ds": "pm"}
@@ -1636,8 +1636,6 @@ class MultiInstance(unittest.TestCase):
             box = store.inbox()
             box["items"][0].update(kind="action", for_pm=True)
             store.write("inbox.json", box)
-            store.save_autopilot({"paused": False, "pausedAt": None, "daily_cap": 12, "projects": {
-                "fix-lane": autopilot.make_entry("t-fix", goal="Fix", every_hours=1)}})
         with store.bind(self.homes["main"]):
             main_inbox = store.read("inbox.json", None)
         with mock.patch.object(t3, "connect") as t3_read, \
@@ -1648,18 +1646,50 @@ class MultiInstance(unittest.TestCase):
             code, body = self.req("/i/acme-studio/api/inbox/takeback", {"item": "d1"}, email="ann@example.com")
             self.assertEqual(code, 200, body)
             code, body = self.req("/i/acme-studio/api/inbox/send", {"item": "d1", "to": {"type": "worker", "id": "fix-lane"}}, email="ann@example.com")
-            self.assertEqual(code, 200, body)
-            self.assertNotIn("warning", json.loads(body))
+            self.assertEqual((code, json.loads(body)["error"]), (400, "workers are not available on this instance yet"))
         wake.assert_not_called()
         t3_read.assert_not_called()  # an added instance reads no T3 data
         with store.bind(self.homes["acme-studio"]):
-            self.assertEqual(store.inbox()["items"][0]["delegation"]["status"], "queued")
+            self.assertNotIn("delegation", store.inbox()["items"][0])  # taken back, and the worker send changed nothing
             self.assertEqual(store.read("relay.json", None), None)  # nothing was queued for a thread
         with store.bind(self.homes["main"]):
             self.assertEqual(store.read("inbox.json", None), main_inbox)
         # a member of acme has no say on Demo's inbox
         self.assert_refused(self.req("/i/main/api/inbox/send", {"item": "d1", "to": {"type": "person", "id": "dan"}}, email="pat@example.com"),
                             self.marks["main"], "send on Demo")
+
+    def test_the_sweep_returns_an_expired_send_on_an_added_instance_and_leaves_instance_1_alone(self):
+        sent = {"to": {"type": "person", "id": "pat"}, "by": "ann", "note": "", "sentAt": "2026-01-01T08:00:00Z",
+                "timeoutH": 24, "status": "waiting"}
+        with store.bind(self.homes["acme-studio"]):
+            box = store.inbox()
+            box["items"][0].update(kind="action", delegation=sent)
+            store.write("inbox.json", box)
+        before = tree(self.homes["main"])
+        before_main = {k: v for k, v in before.items() if not k.startswith("instances")}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.dict(os.environ, {"FACTORY_HOME": self.homes["main"]}):
+            self.assertEqual(cli.main(["--json", "inbox", "sweep"]), 0)
+        self.assertEqual(json.loads(out.getvalue())["returned"], ["acme-studio/d1"])
+        with store.bind(self.homes["acme-studio"]):
+            it = store.inbox()["items"][0]
+        self.assertNotIn("delegation", it)
+        self.assertEqual((it["returned"]["why"], it["returned"]["who"]), ("noanswer", {"type": "person", "id": "pat"}))
+        after = {k: v for k, v in tree(self.homes["main"]).items() if not k.startswith("instances")}
+        self.assertEqual(after.keys(), before_main.keys())
+        self.assertEqual([k for k in after if after[k] != before_main[k]], ["events.jsonl"])  # only the CLI's own log line
+
+    def test_an_invite_mail_links_to_the_instances_own_page(self):
+        for iid, who, link in (("main", "olive@example.com", "https://dash.example.com/ "), ("acme-studio", "ann@example.com", "https://dash.example.com/i/acme-studio/ ")):
+            with store.bind(self.homes[iid]):
+                cfg = config.load()
+                cfg["notify"] = {"url": "https://dash.example.com", "from": "factory@example.com"}
+                store.write("config.json", cfg)
+            with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                    mock.patch.object(notify, "_post") as post:
+                code, body = self.req(f"/i/{iid}/api/team", {"action": "invite", "email": f"new-{iid}@example.com", "name": "New"}, email=who)
+            self.assertEqual((code, json.loads(body)["invite"]), (200, {"mailed": True}), iid)
+            self.assertIn(link, post.call_args.args[2]["content"][0]["value"] + " ", iid)
 
     def test_c6_a_removed_person_loses_the_instance_and_what_was_sent_to_them(self):
         """ann removes pat from Acme Studio: pat is refused there, the instance leaves pat's list, the item that was with

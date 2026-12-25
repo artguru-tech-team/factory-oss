@@ -1148,8 +1148,28 @@ class PeopleTest(Base):
         self.assertEqual(self.edit({"action": "role", "person": "sam", "role": "viewer"})[0], 200)
         items = {it["id"]: it for it in store.inbox()["items"]}
         self.assertNotIn("delegation", items["v1"])
-        self.assertIn("person removed", items["v1"]["history"][-1]["text"])
+        self.assertIn("(made a viewer)", items["v1"]["history"][-1]["text"])
         self.assertIn("delegation", items["v2"])  # someone else's stays
+
+    def test_a_fourth_invite_mail_to_one_address_in_a_day_is_refused_and_the_invite_still_saved(self):
+        config.set_value("notify.url", "https://dash.example.com")
+        config.set_value("notify.from", "factory@example.com")
+        pid = lambda: next(k for k, v in config.get("team.people").items() if v["email"] == "spam@example.com")
+        with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                mock.patch.object(notify, "_post") as post:
+            for n in range(3):  # invite, remove, invite again: each one is mailed, up to three
+                code, out = self.edit({"action": "invite", "email": "spam@example.com", "name": "Sp"})
+                self.assertEqual((code, out["invite"]), (200, {"mailed": True}), n)
+                self.assertEqual(self.edit({"action": "remove", "person": pid(), "was": {}})[0], 200)
+            code, out = self.edit({"action": "invite", "email": "spam@example.com", "name": "Sp"})
+            self.assertEqual(code, 200)
+            self.assertFalse(out["invite"]["mailed"])
+            self.assertIn("3 invite mails already went to this address", out["invite"]["error"])
+            self.assertEqual(post.call_count, 3)
+            self.assertEqual(config.get(f"team.people.{pid()}.status"), "invited")  # the invite is there: the owner shares the link
+            code, out = self.edit({"action": "invite", "email": "other@example.com", "name": "Ot"})  # another address is not limited
+            self.assertEqual(out["invite"], {"mailed": True})
+        self.assertEqual(len(store.read("invite-mail.json", {})["spam@example.com"]), 3)
 
     def test_a_failed_take_back_does_not_turn_a_saved_removal_into_an_error(self):
         from factory import delegate
