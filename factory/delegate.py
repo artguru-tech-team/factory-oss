@@ -198,7 +198,7 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
             _note(it, _actor(who), note, now)
         _line(it, _actor(who), f"sent it to {_name(to)} (returns after {_hours(timeout_h)})", now, "hi")
         store.write("inbox.json", box)
-    if to["type"] != "worker":
+    if to["type"] != "worker" or not store.is_primary():  # another instance never reads T3 (as relay.py)
         return it, None
     try:  # a T3 read, after the lock every writer waits on; the item is sent already, so a failed read is no failure
         return it, worker_warning(to["id"])

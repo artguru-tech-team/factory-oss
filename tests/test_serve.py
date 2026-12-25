@@ -18,7 +18,7 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor, t3, team
+from factory import access_jwt, autopilot, build, cli, comms, config, levels, relay, release, serve, store, supervisor, t3, team
 from tests.test_team import KEY, token, tunnel
 from tests.test_instances import tree, write_registry
 
@@ -1325,7 +1325,7 @@ class MultiInstance(unittest.TestCase):
                   "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
-                    "/api/doctor", "/api/features", "/api/inbox/nudge", "/api/inbox/send", "/api/messages",
+                    "/api/doctor", "/api/features", "/api/messages",
                     "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
 
     def test_every_post_route_is_named_machine_wide_or_instance_local(self):
@@ -1624,6 +1624,42 @@ class MultiInstance(unittest.TestCase):
         self.assertEqual(self.req("/i/acme-studio/", email="new@example.com")[0], 200)  # the first request: in, and active
         with store.bind(self.homes["acme-studio"]):
             self.assertEqual(config.get(f"team.people.{new['id']}.status"), "active")
+
+    def test_a_member_sends_on_an_added_instance_and_nothing_reaches_instance_1_or_a_thread(self):
+        """pat (member, PM of ds) sends d1 to ann's instance-mate; the item changes in acme's inbox only. A worker send
+        by the owner queues in acme's own autopilot file and reads no T3 data."""
+        with store.bind(self.homes["acme-studio"]):
+            cfg = config.load()
+            cfg["team"]["people"]["pat"]["projects"] = {"ds": "pm"}
+            cfg["team"]["people"]["vic"] = {"name": "MARK-acme-studio-vic", "email": "vic@example.com", "role": "viewer"}
+            store.write("config.json", cfg)
+            box = store.inbox()
+            box["items"][0].update(kind="action", for_pm=True)
+            store.write("inbox.json", box)
+            store.save_autopilot({"paused": False, "pausedAt": None, "daily_cap": 12, "projects": {
+                "fix-lane": autopilot.make_entry("t-fix", goal="Fix", every_hours=1)}})
+        with store.bind(self.homes["main"]):
+            main_inbox = store.read("inbox.json", None)
+        with mock.patch.object(t3, "connect") as t3_read, \
+                mock.patch.object(relay, "trigger_delivery_async") as wake:
+            code, body = self.req("/i/acme-studio/api/inbox/send", {"item": "d1", "to": {"type": "person", "id": "vic"}}, email="pat@example.com")
+            self.assertEqual(code, 200, body)
+            self.assertIs(json.loads(body)["state"]["delegation"]["readOnly"], True)
+            code, body = self.req("/i/acme-studio/api/inbox/takeback", {"item": "d1"}, email="ann@example.com")
+            self.assertEqual(code, 200, body)
+            code, body = self.req("/i/acme-studio/api/inbox/send", {"item": "d1", "to": {"type": "worker", "id": "fix-lane"}}, email="ann@example.com")
+            self.assertEqual(code, 200, body)
+            self.assertNotIn("warning", json.loads(body))
+        wake.assert_not_called()
+        t3_read.assert_not_called()  # an added instance reads no T3 data
+        with store.bind(self.homes["acme-studio"]):
+            self.assertEqual(store.inbox()["items"][0]["delegation"]["status"], "queued")
+            self.assertEqual(store.read("relay.json", None), None)  # nothing was queued for a thread
+        with store.bind(self.homes["main"]):
+            self.assertEqual(store.read("inbox.json", None), main_inbox)
+        # a member of acme has no say on Demo's inbox
+        self.assert_refused(self.req("/i/main/api/inbox/send", {"item": "d1", "to": {"type": "person", "id": "dan"}}, email="pat@example.com"),
+                            self.marks["main"], "send on Demo")
 
     def test_c6_a_removed_person_loses_the_instance_and_what_was_sent_to_them(self):
         """ann removes pat from Acme Studio: pat is refused there, the instance leaves pat's list, the item that was with
