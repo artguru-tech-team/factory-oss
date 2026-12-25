@@ -2782,6 +2782,9 @@ class Handler(BaseHTTPRequestHandler):
             if m and m.group(2) is None and self.command == "GET":  # the page fetches relative to /i/<id>/
                 self._send(302, b"", "text/plain; charset=utf-8", [("Location", path + "/" + ("?" + url.query if url.query else ""))])
                 return None
+            if m and m.group(2) is None:  # a POST must name a route under /i/<id>/
+                self._json(404, {"error": "post to /i/<id>/api/..., not /i/<id>"})
+                return None
             iid, path = (m.group(1), m.group(2) or "/") if m else (store.primary_id(reg), path)
             if iid not in reg:
                 if service and (why := team.refusal(team.SERVICE, self._service_route(path))):

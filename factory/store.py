@@ -128,7 +128,7 @@ def primary_id(reg=None):
 def is_primary():
     """True in a one-instance factory and in instance #1's home; False in any other instance's home."""
     reg = instances()
-    return reg is None or home() == instance_dir(primary_id(reg), reg)
+    return reg is None or os.path.realpath(home()) == os.path.realpath(instance_dir(primary_id(reg), reg))
 
 
 def instance_dir(iid, reg=None):

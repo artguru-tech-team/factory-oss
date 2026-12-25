@@ -1503,6 +1503,24 @@ class MultiInstance(unittest.TestCase):
         with store.bind(self.homes["main"]):
             self.assertEqual(serve.relay.enqueue({"id": "d1", "thread": "t1"}, "a", "", store.now_iso())["state"], "queued")
 
+    def test_instance_1_is_primary_however_its_home_is_spelled(self):
+        main = self.homes["main"]
+        parent, name = os.path.split(main)
+        for spelled in (main + "/", main + "//", os.path.join(main, "..", name)):
+            with store.bind(spelled):
+                self.assertTrue(store.is_primary(), spelled)  # relay must keep working on instance #1
+        with store.bind(self.homes["acme-studio"] + "/"):
+            self.assertFalse(store.is_primary())
+
+    def test_a_post_to_an_instance_without_a_slash_is_refused_plainly(self):
+        host, port = self.base[len("http://"):].split(":")
+        conn = http.client.HTTPConnection(host, int(port), timeout=5)
+        conn.request("POST", "/i/acme-studio", body=b"{}", headers={"Content-Type": "application/json"})
+        resp = conn.getresponse()
+        body = resp.read()
+        self.assertEqual(resp.status, 404)
+        self.assertIn(b"/i/<id>/api/", body)
+
     def test_one_request_reads_the_registry_once(self):
         real = store.instances
         with mock.patch.object(store, "instances", side_effect=real) as read:
