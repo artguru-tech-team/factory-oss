@@ -199,13 +199,17 @@ factory doctor   # the "team" line names broken entries and unknown project ids
 |---|---|
 | Owner (`"role": "owner"`) | Everything |
 | PM of a project (`"pm"`, one per project) | Sets who reviews and views that project. Answers inbox items on it that were filed with `factory ask --for-pm` (a choice the agent already applied, or a scope, date or unblock question), and never replaces the owner's answer. The saved answer, the agent's message and the decision log name the PM |
-| Reviewer, viewer, a member with no project role | None, except answering or handing back an item the owner sent them (see "Sending an item on") |
+| Member (`"role": "member"`, the default) | Sends on an item that waits on them, to a person (see "Sending an item on"). Otherwise only what their project roles give |
+| Instance viewer (`"role": "viewer"`) | None. Reads the dashboard, and reads an item sent to them (marked read-only: no answer, send or hand back). Cannot be a PM |
+| Reviewer, viewer on a project, a member with no project role | None, except answering or handing back an item the owner sent them (see "Sending an item on") |
 | A login that is not listed | None |
 | Uptime monitor's service token | `POST /api/alerts` and the machine push |
 
 Only the owner decides on money, production, merges and customer email: an urgent item cannot be filed with `--for-pm`, nothing the factory files by itself is, and the agent that marks any other item answers for keeping those four out of it. Roles limit writes. Whoever passes the Access login still reads the dashboard, except the Ask panel, the PM talk box, the Flow view and a session's full chat, which are the owner's alone. Messages sent into a session, and the last thing each agent said (in Control), stay readable.
 
 The server identifies the caller by the `email` claim of the Cloudflare Access JWT in `Cf-Access-Jwt-Assertion`, after checking its signature, issuer and audience. It reads no other identity header. A request from this machine with `?k=` is the owner, so the CLI, agents, cron jobs and a broken team config are unaffected. Every POST route is listed in `RULES` (`factory/team.py`), and a route without a rule is refused for everyone.
+
+**Inviting and removing.** The Invite button on the People & instances screen adds a person with status `invited`, the role you pick and the invite's time and sender (`invitedAt`, `invitedBy`). The invite works as a login at once and becomes `active` on the person's first visit. It is mailed when `notify.url` (the dashboard's https address), `notify.from` and the `mail-key` secret are set; otherwise the screen shows the link to copy. Removing a person takes back every item sent to them. An instance always keeps at least one owner: removing or demoting the only owner is refused.
 
 **Inbox routing.** Once roles are on, an item filed with `--for-pm` waits on that project's PM. Every other item, and any item on a project with no PM, waits on the owner. The Inbox count and every count of items waiting on you follow this (the count of sessions paused for you does not). An owner or a PM gets a "My items / All items" switch when something waits on someone else, a routed item names the PM, and a login that cannot answer an open item is told who can.
 

@@ -11,6 +11,7 @@ CONFIG_REL = "config.json"
 CONFIG_HISTORY_REL = "config-history.json"
 HISTORY_LIMIT = 200
 _MISSING = object()
+UNCHANGED = object()  # what an update() callback returns when there is nothing to write: no write, no history row
 
 
 def load():
@@ -215,7 +216,10 @@ def update(key, fn, by="update", loosen=False):
     parts = _validate_key(key)
     with store.lock():
         hist = _load_history()
-        new = fn(_get_in(load(), parts, None))
+        current = _get_in(load(), parts, None)
+        new = fn(current)
+        if new is UNCHANGED:
+            return current
         return _apply_change(key, parts, new, hist, by=by, loosen=loosen)["new"]
 
 

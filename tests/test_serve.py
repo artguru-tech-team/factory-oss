@@ -8,6 +8,7 @@ import inspect
 import io
 import json
 import os
+import shutil
 import sqlite3
 import tempfile
 import threading
@@ -18,7 +19,7 @@ import urllib.request
 from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from factory import access_jwt, build, cli, comms, config, levels, release, serve, store, supervisor, t3, team
+from factory import access_jwt, build, cli, comms, config, levels, notify, relay, release, serve, store, supervisor, t3, team
 from tests.test_team import KEY, token, tunnel
 from tests.test_instances import tree, write_registry
 
@@ -1320,12 +1321,12 @@ class MultiInstance(unittest.TestCase):
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
     LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
-                  "/api/inbox/handback", "/api/inbox/snooze", "/api/inbox/takeback", "/api/inbox/timeout",
-                  "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
+                  "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
+                  "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
                   "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
-                    "/api/doctor", "/api/features", "/api/inbox/nudge", "/api/inbox/send", "/api/messages",
+                    "/api/doctor", "/api/features", "/api/messages",
                     "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
 
     def test_every_post_route_is_named_machine_wide_or_instance_local(self):
@@ -1595,6 +1596,168 @@ class MultiInstance(unittest.TestCase):
                 self.assertNotIn(mark.encode(), body, path)
             if not serve.instance_allowed("GET", path.split("?")[0]):
                 self.assertEqual(code, 403, path)
+
+    def instances_of(self, email):
+        """The instances a login belongs to, computed as the gate does. GET /api/instances answers with this list.
+        TODO: once P2 lands, ask GET /api/instances instead of copying the gate."""
+        out = []
+        for iid in store.instances():
+            with store.bind(store.instance_dir(iid)):
+                if (w := team.person(email)).id or w.owner:
+                    out.append(iid)
+        return out
+
+    def test_c5_an_invite_is_for_that_instance_only(self):
+        """ann invites a new address to Acme Studio as a member: it shows there as invited, it is not on Demo's team,
+        and the address is refused on Demo."""
+        code, body = self.req("/i/acme-studio/api/team", {"action": "invite", "email": "new@example.com", "name": "Newbie", "role": "member"}, email="ann@example.com")
+        self.assertEqual(code, 200, body)
+        invite = json.loads(body)["invite"]
+        self.assertEqual(invite, {"mailed": False})  # no mailer in this home: the screen shows the link
+        people = json.loads(self.req("/i/acme-studio/api/team", email="ann@example.com")[1])["people"]
+        new = next(p for p in people if p["email"] == "new@example.com")
+        self.assertEqual((new["status"], new["role"]), ("invited", "member"))
+        demo = json.loads(self.req("/i/main/api/team", email="olive@example.com")[1])["people"]
+        self.assertNotIn("new@example.com", [p["email"] for p in demo])
+        self.assert_refused(self.req("/i/main/api/team", email="new@example.com"), self.marks["main"], "the invitee on Demo")
+        self.assert_refused(self.req("/i/main/", email="new@example.com"), self.marks["main"], "the invitee on Demo")
+        self.assertEqual(self.instances_of("new@example.com"), ["acme-studio"])
+        self.assertEqual(self.req("/i/acme-studio/", email="new@example.com")[0], 200)  # the first request: in, and active
+        with store.bind(self.homes["acme-studio"]):
+            self.assertEqual(config.get(f"team.people.{new['id']}.status"), "active")
+
+    def test_a_member_sends_on_an_added_instance_and_nothing_reaches_instance_1_or_a_thread(self):
+        """pat (member, PM of ds) sends d1 to ann's instance-mate; the item changes in acme's inbox only. A worker send
+        by the owner is refused there, and reads no T3 data."""
+        with store.bind(self.homes["acme-studio"]):
+            cfg = config.load()
+            cfg["team"]["people"]["pat"]["projects"] = {"ds": "pm"}
+            cfg["team"]["people"]["vic"] = {"name": "MARK-acme-studio-vic", "email": "vic@example.com", "role": "viewer"}
+            store.write("config.json", cfg)
+            box = store.inbox()
+            box["items"][0].update(kind="action", for_pm=True)
+            store.write("inbox.json", box)
+        with store.bind(self.homes["main"]):
+            main_inbox = store.read("inbox.json", None)
+        with mock.patch.object(t3, "connect") as t3_read, \
+                mock.patch.object(relay, "trigger_delivery_async") as wake:
+            code, body = self.req("/i/acme-studio/api/inbox/send", {"item": "d1", "to": {"type": "person", "id": "vic"}}, email="pat@example.com")
+            self.assertEqual(code, 200, body)
+            self.assertIs(json.loads(body)["state"]["delegation"]["readOnly"], True)
+            code, body = self.req("/i/acme-studio/api/inbox/takeback", {"item": "d1"}, email="ann@example.com")
+            self.assertEqual(code, 200, body)
+            code, body = self.req("/i/acme-studio/api/inbox/send", {"item": "d1", "to": {"type": "worker", "id": "fix-lane"}}, email="ann@example.com")
+            self.assertEqual((code, json.loads(body)["error"]), (400, "workers are not available on this instance yet"))
+        wake.assert_not_called()
+        t3_read.assert_not_called()  # an added instance reads no T3 data
+        with store.bind(self.homes["acme-studio"]):
+            self.assertNotIn("delegation", store.inbox()["items"][0])  # taken back, and the worker send changed nothing
+            self.assertEqual(store.read("relay.json", None), None)  # nothing was queued for a thread
+        with store.bind(self.homes["main"]):
+            self.assertEqual(store.read("inbox.json", None), main_inbox)
+        # a member of acme has no say on Demo's inbox
+        self.assert_refused(self.req("/i/main/api/inbox/send", {"item": "d1", "to": {"type": "person", "id": "dan"}}, email="pat@example.com"),
+                            self.marks["main"], "send on Demo")
+
+    SENT = {"to": {"type": "person", "id": "pat"}, "by": "ann", "note": "", "sentAt": "2026-01-01T08:00:00Z",
+            "timeoutH": 24, "status": "waiting"}
+
+    def expire(self, home):
+        with store.bind(home):
+            box = store.inbox()
+            box["items"][0].update(kind="action", delegation=dict(self.SENT))
+            store.write("inbox.json", box)
+
+    def sweep(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {"FACTORY_HOME": self.homes["main"]}):
+            code = cli.main(["--json", "inbox", "sweep"])
+        return code, (json.loads(out.getvalue())["returned"] if out.getvalue().strip() else None), err.getvalue()
+
+    def test_the_sweep_returns_an_expired_send_on_every_instance_and_only_its_own_inbox(self):
+        self.expire(self.homes["main"])
+        self.expire(self.homes["acme-studio"])
+        code, returned, _ = self.sweep()
+        self.assertEqual((code, sorted(returned)), (0, ["acme-studio/d1", "d1"]))
+        for home in self.homes.values():
+            with store.bind(home):
+                it = store.inbox()["items"][0]
+            self.assertNotIn("delegation", it)
+            self.assertEqual((it["returned"]["why"], it["returned"]["who"]), ("noanswer", {"type": "person", "id": "pat"}))
+
+    def test_the_sweep_leaves_instance_1_alone_when_only_an_added_instance_has_an_expired_send(self):
+        self.expire(self.homes["acme-studio"])
+        before = {k: v for k, v in tree(self.homes["main"]).items() if not k.startswith("instances")}
+        code, returned, _ = self.sweep()
+        self.assertEqual((code, returned), (0, ["acme-studio/d1"]))
+        after = {k: v for k, v in tree(self.homes["main"]).items() if not k.startswith("instances")}
+        self.assertEqual(after.keys(), before.keys())
+        self.assertEqual([k for k in after if after[k] != before[k]], ["events.jsonl"])  # only the CLI's own log line
+
+    def test_one_broken_instance_does_not_stop_the_sweep_of_the_others(self):
+        root = self.tmp.name
+        for iid in ("a-bad", "b-good"):
+            home = os.path.join(root, "instances", iid)
+            with store.bind(home):
+                store.mkdir(home)
+                store.write("config.json", {"team": {"people": {"ann": {"name": "Ann", "email": "ann@example.com", "role": "owner"}}}})
+                store.write("inbox.json", {"seq": 1, "resolved": [], "items": [{"id": "d1", "project": "ds", "kind": "action", "title": "t", "options": [["a", "A"]]}]})
+        reg = {"version": 1, "instances": {  # the broken one is listed before main
+            "a-bad": {"name": "A", "dir": "instances/a-bad"}, "main": {"name": "Demo", "dir": ".", "primary": True},
+            "b-good": {"name": "B", "dir": "instances/b-good"}}}
+        with open(os.path.join(root, "instances.json"), "w") as f:
+            json.dump(reg, f)
+        with open(os.path.join(root, "instances", "a-bad", "inbox.json"), "w") as f:
+            f.write("{not json")
+        self.expire(self.homes["main"])
+        self.expire(os.path.join(root, "instances", "b-good"))
+        code, returned, err = self.sweep()
+        self.assertEqual((code, sorted(returned)), (1, ["b-good/d1", "d1"]))
+        self.assertTrue(err.startswith("a-bad: "), err)
+
+    def test_the_sweep_does_not_recreate_the_folder_of_a_deleted_instance(self):
+        shutil.rmtree(self.homes["acme-studio"])
+        code, returned, err = self.sweep()
+        self.assertEqual((code, returned, err), (0, [], ""))
+        self.assertFalse(os.path.exists(self.homes["acme-studio"]))
+
+    def test_an_invite_mail_links_to_the_instances_own_page(self):
+        for iid, who, link in (("main", "olive@example.com", "https://dash.example.com/ "), ("acme-studio", "ann@example.com", "https://dash.example.com/i/acme-studio/ ")):
+            with store.bind(self.homes[iid]):
+                cfg = config.load()
+                cfg["notify"] = {"url": "https://dash.example.com", "from": "factory@example.com"}
+                store.write("config.json", cfg)
+            with mock.patch.object(notify, "_settings", return_value=("sendgrid", "factory@example.com", "k")), \
+                    mock.patch.object(notify, "_post") as post:
+                code, body = self.req(f"/i/{iid}/api/team", {"action": "invite", "email": f"new-{iid}@example.com", "name": "New"}, email=who)
+            self.assertEqual((code, json.loads(body)["invite"]), (200, {"mailed": True}), iid)
+            self.assertIn(link, post.call_args.args[2]["content"][0]["value"] + " ", iid)
+        for iid in self.homes:  # each instance keeps its own record, and only of its own invites
+            with store.bind(self.homes[iid]):
+                self.assertEqual(list(store.read("invite-mail.json", {})), [f"new-{iid}@example.com"])
+
+    def test_c6_a_removed_person_loses_the_instance_and_what_was_sent_to_them(self):
+        """ann removes pat from Acme Studio: pat is refused there, the instance leaves pat's list, the item that was with
+        pat is back with the owner. Demo is untouched."""
+        sent = {"to": {"type": "person", "id": "pat"}, "by": "ann", "note": "", "sentAt": "2026-12-25T08:00:00Z",
+                "timeoutH": 24, "status": "waiting"}
+        with store.bind(self.homes["acme-studio"]):
+            box = store.inbox()
+            box["items"][0]["delegation"] = sent
+            store.write("inbox.json", box)
+        self.assertEqual(self.instances_of("pat@example.com"), ["acme-studio"])
+        self.assertEqual(self.req("/i/acme-studio/", email="pat@example.com")[0], 200)
+        code, body = self.req("/i/acme-studio/api/team", {"action": "remove", "person": "pat", "was": {}, "takeover": {}}, email="ann@example.com")
+        self.assertEqual(code, 200, body)
+        self.assertEqual(self.instances_of("pat@example.com"), [])
+        for path in ("/", "/api/team", "/api/inbox/open", "/api/events"):
+            self.assert_refused(self.req("/i/acme-studio" + path, email="pat@example.com"), self.marks["acme-studio"], path)
+        self.assert_refused(self.req("/", email="pat@example.com"), self.marks["acme-studio"], "the bare page has nowhere to send them")
+        with store.bind(self.homes["acme-studio"]):
+            item = store.inbox()["items"][0]
+        self.assertNotIn("delegation", item)
+        self.assertIn("person removed", item["history"][-1]["text"])
+        self.assertEqual(self.instances_of("dan@example.com"), ["main"])
 
     def test_a_missing_key_does_not_say_which_instances_exist(self):
         known, unknown = self.req("/i/acme-studio/api/team"), self.req("/i/nope/api/team")

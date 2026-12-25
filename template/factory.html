@@ -3670,6 +3670,7 @@ function dlBanner(l){
   }
   if(d&&dlHolds(l)){
     const left=dlLeftH(d);
+    if(dlViewer())return `<div class="sd-note sent" data-readonly><b>${esc(dlActor(d.by))} sent you this to read</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` <q>${esc(d.note)}</q>`:""}<br><span class="fog">You are a viewer, so you cannot answer it. It goes back to the owner on ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC.</span></div>`;
     return `<div class="sd-note sent"><b>${esc(dlActor(d.by))} sent you this</b> on ${dlStamp(d.sentAt)} UTC.${d.note?` <q>${esc(d.note)}</q>`:""}<br><span class="fog">If you do not answer by ${dlStamp(Date.parse(d.sentAt)+d.timeoutH*36e5)} UTC (${dlHrs(Math.max(0,left))} left), it goes back to the owner with a note. Your answer goes straight to ${l.target&&l.target!=="no session"?`<span class="mono">${esc(l.target)}</span>`:"the agent"}.</span></div>`;
   }
   return "";
@@ -3678,20 +3679,20 @@ function dlBanner(l){
 function dlTag(l){
   const d=dlActive(l);
   if(l.returned&&dlOwner()&&!d)return `<span class="badge ret">Returned</span>`;
-  if(d&&dlHolds(l))return `<span class="badge del">Sent by ${esc(dlActor(d.by).toLowerCase())} · back in ${dlHrs(Math.max(0,dlLeftH(d)))}</span>`;
+  if(d&&dlHolds(l))return `<span class="badge del">Sent by ${esc(dlActor(d.by).replace(/^The owner$/,"the owner"))} · back in ${dlHrs(Math.max(0,dlLeftH(d)))}</span>`;
   return "";
 }
 function dlButtons(l){
   const d=dlActive(l);
-  if(dlOwner()&&!d&&!answers[l.id]){
+  if(dlSender(l)&&!d&&!answers[l.id]){
     if(l.noSend)return `<span class="sd-lock">${dlLockSvg} ${l.kind==="urgent"?"Gates stay with you: money, production, merges and customer emails.":esc(l.noSend)}</span>`;
     return `<button class="btn" type="button" data-dl-send="${esc(l.id)}" ${signedOut?"disabled":""}>${dlSendSvg} Send to…</button>`;
   }
-  if(dlHolds(l)&&!answers[l.id])return dlHb===l.id?"":`<button class="btn" type="button" data-dl-hb="${esc(l.id)}">Hand back…</button>`;
+  if(dlHolds(l)&&!dlViewer()&&!answers[l.id])return dlHb===l.id?"":`<button class="btn" type="button" data-dl-hb="${esc(l.id)}">Hand back…</button>`;
   return "";
 }
 function dlHandBack(l){
-  if(dlHb!==l.id||!dlHolds(l))return "";
+  if(dlHb!==l.id||!dlHolds(l)||dlViewer())return "";
   return `<div class="sd-hb"><textarea id="dlHbNote" placeholder="Why you are handing it back (the owner sees this)"></textarea><div class="form-foot"><button class="btn" type="button" data-dl-hb-go="${esc(l.id)}">Hand back to the owner</button><button class="linkbtn" type="button" data-dl-hb-cancel>Cancel</button><span class="msg" id="dlHbMsg"></span></div></div>`;
 }
 /* ---- the lists ---- */
@@ -3782,8 +3783,8 @@ function sdRender(){
   }else{
     const people=tmOn()?tmPeople().filter(m=>m.id!==TM.data.me.id&&m.role!=="owner"):[];
     list=people.length?people.map(m=>{
-      const off=sdViewer(m,l.project),r=m.projects?.[l.project],n=Object.keys(m.projects||{}).length;
-      const desc=off?"Viewers cannot answer Inbox items":r?`${TM_ROLE[r]} on ${tmProjName(l.project)}`:n?`On ${n} project${n>1?"s":""}`:"Team member";
+      const off=m.role!=="viewer"&&sdViewer(m,l.project),r=m.projects?.[l.project],n=Object.keys(m.projects||{}).length;
+      const desc=off?"Viewers cannot answer Inbox items":m.role==="viewer"?"Viewer: reads it, cannot answer":r?`${TM_ROLE[r]} on ${tmProjName(l.project)}`:n?`On ${n} project${n>1?"s":""}`:"Team member";
       return `<label class="opt ${off?"sd-dis":""}"><input type="radio" name="sdTo" value="${esc(m.id)}" ${SD.to===m.id?"checked":""} ${off?"disabled":""}><span><span style="color:var(--paper)">${esc(m.name)}</span>${r?` <span class="sd-role">${esc(TM_ROLE[r])}</span>`:""}<br><span class="fog" style="font-size:12px">${esc(desc)}</span></span><span class="sd-meta">${off?"":`Notified: ${esc(TM_NOTIFY[m.notify||"inbox"][0])}`}</span></label>`}).join(""):`<p class="fog" style="font-size:13px;margin:0">${tmOn()?"No one else is on the team.":"No team yet."} Add people in ${esc(navLabel("settings","team","people"))}.</p>`;
   }
   const w=isW&&SD.to?(DATA.autopilot?.projects||[]).find(x=>x.project===SD.to):null;
@@ -3791,7 +3792,7 @@ function sdRender(){
   const urls=(String(l.context||"").match(/https?:\/\/[^\s<>"')\]]+/g)||[]).length,nn=l.notes?.length||0,nh=(l.history?.length||0)+1;
   const label=SD.busy?`<span class="sd-spin"></span> Sending…`:SD.err?"Try again":SD.to?`Send to ${esc(isW?SD.to:dlFirst({type:"person",id:SD.to}))}`:"Pick someone";
   d.innerHTML=`<h2 id="sdT">Send to…</h2><p class="sd-item"><span class="mono">${esc(l.id)}</span> · ${esc(l.title)}</p>
-   <div class="sd-seg" role="group" aria-label="Send to a teammate or a worker"><button type="button" data-sd-mode="person" aria-pressed="${!isW}" ${SD.busy?"disabled":""}>Teammate</button><button type="button" data-sd-mode="worker" aria-pressed="${isW}" ${SD.busy?"disabled":""}>Autopilot worker</button></div>
+   <div class="sd-seg" role="group" aria-label="Send to a teammate or a worker"><button type="button" data-sd-mode="person" aria-pressed="${!isW}" ${SD.busy?"disabled":""}>Teammate</button>${dlOwner()?`<button type="button" data-sd-mode="worker" aria-pressed="${isW}" ${SD.busy?"disabled":""}>Autopilot worker</button>`:""}</div>
    <div class="sd-who" role="radiogroup" aria-label="${isW?"Worker":"Teammate"}">${list}</div>${pausedLine}
    <textarea id="sdNote" placeholder="${isW?"Instructions for the worker (optional)":"Note for your teammate (optional)"}" ${SD.busy?"disabled":""}>${esc(SD.note)}</textarea>
    <div class="sd-field" style="margin-top:10px"><label for="sdTmo">${isW?"Return to me if not picked up in":"Return to me if not answered in"}</label><select class="select sd-sel" id="sdTmo" ${SD.busy?"disabled":""}>${DL_TIMEOUTS.map(x=>`<option value="${x}" ${x===SD.timeoutH?"selected":""}>${dlTmo(x)}${x===24?" (default)":""}</option>`).join("")}</select></div>
@@ -3882,12 +3883,12 @@ function leverRow(l){
   const a=answers[l.id],p=proj(l.project),open=openLever===l.id,chosen=a?.choice??(l.applied?l.reco:null);
   const target=l.from==="ask"?"ask panel":l.target||"no session";
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
-  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"";
+  const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"",ro=dlViewer()&&dlHolds(l); // ro: read only, nothing to answer
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err;
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
     <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at 08:00 UTC on this day.")}>back ${snzDay(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
-    ${askButton("inbox",l.id)}${t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
+    ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
    ${asleep&&!open?`<div class="snz-acts">${snzWhyNot(l)?"":`<button type="button" class="linkbtn" data-snz-off="${l.id}" ${SNZ.rows[l.id]?.busy?"disabled":""}>Un-snooze</button>`}<span>snoozed ${snzDay(l.snooze.at)}</span></div>`:""}
@@ -3896,10 +3897,10 @@ function leverRow(l){
     ${asleep?`<p class="why"><span class="badge snz">${SNZ_CLOCK} Snoozed until ${snzDay(l.snooze.until,true)}</span> You can still answer it now.</p>`:""}
     ${snzContext(l)}
     ${dlDetail(l)}
-    <div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>
+    ${ro?"":`<div class="opts" role="radiogroup" aria-label="Options">${l.options.map(([v,t])=>`<label class="opt"><input type="radio" name="c" value="${v}" ${chosen===v?"checked":""}><span>${esc(t)} ${v===l.reco?`<span class="badge rec" ${T("Agent's recommended option; applied automatically on agent default.")}>Recommended</span>`:""}</span></label>`).join("")}</div>`}
     ${l.why?`<p class="why">${esc(l.why)}${l.from?` <span class="mono">— ${esc(l.from)}</span>`:""}</p>`:""}
-    ${vbZone("ib:"+l.id,`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`)}
-    <div class="form-foot"><button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>${a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${t3Btn(l.thread,"btn","Open in T3",l.target)}${dlButtons(l)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div>${dlHandBack(l)}</form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
+    ${ro?"":vbZone("ib:"+l.id,`<textarea name="note" placeholder="Anything the agent should know (optional)">${esc(a?.note||"")}</textarea>`)}
+    <div class="form-foot">${ro?"":`<button class="btn primary" type="submit" ${whyNot?"disabled":""}>Save answer</button>`}${ro?"":a?"":snzWhyNot(l)?`<span class="fog" style="font-size:12px">${snzWhyNot(l)}</span>`:asleep?`<button class="btn" type="button" data-snz-off="${l.id}">Un-snooze</button>`:`<button class="btn" type="button" data-snz-menu="${l.id}">${SNZ_CLOCK} Snooze…</button>`}${ro?"":t3Btn(l.thread,"btn","Open in T3",l.target)}${dlButtons(l)}<span class="msg">${whyNot?`<span class="fog">${esc(whyNot)}</span>`:closedNotice?`<span class="ok">${esc(closedNotice)}</span>`:signedOut?`<span class="err">Signed out: reload to sign in again.</span>`:""}</span></div>${dlHandBack(l)}</form>${l.from==="ask"?"":leverMsg(l)}`:""}</div>`;
 }
 function inbox(prod,withNext=true){
   let list=DATA.levers.filter(l=>(prod==="all"||proj(l.project).product===prod)&&(!dlActive(l)||dlHolds(l))); // what was sent on is in Delegated or Worker queue
@@ -12314,7 +12315,9 @@ const tmOn=()=>Boolean(TM.data?.configured&&TM.data.people.length); // projects 
 /* who an Inbox item was sent on to (factory/delegate.py); the Inbox rows below and the Send to... code read these */
 const DL_ACTIVE=["waiting","queued","picked"];
 const dlActive=l=>l.delegation&&DL_ACTIVE.includes(l.delegation.status)?l.delegation:null;
-const dlHolds=l=>{const d=dlActive(l);return Boolean(d&&d.to.type==="person"&&tmOn()&&TM.data.me.id&&TM.data.me.id===d.to.id&&!sdViewer(tmGet(TM.data.me.id)||{},l.project))};
+const dlViewer=()=>tmOn()&&TM.data.me.role==="viewer"; // an instance viewer reads an item sent to them and answers, sends and hands back nothing
+const dlHolds=l=>{const d=dlActive(l);return Boolean(d&&d.to.type==="person"&&tmOn()&&TM.data.me.id&&TM.data.me.id===d.to.id&&(dlViewer()||!sdViewer(tmGet(TM.data.me.id)||{},l.project)))};
+const dlSender=l=>dlOwner()||tmOn()&&TM.data.me.role==="member"&&tmMine(l); // a member sends on what waits on them
 const dlPerson=id=>tmOn()?tmGet(id):null;
 const dlName=to=>to.type==="worker"?to.id:dlPerson(to.id)?.name||to.id;
 function tmRowPm(id){return tmOn()?tmPmNote(id):""}
@@ -12338,6 +12341,7 @@ function tmRouteTag(l){
 function tmWhyNot(l){
   if(!tmOn()||TM.data.me.owner)return "";
   const sent=dlActive(l);
+  if(sent&&dlViewer()&&dlHolds(l))return "You are a viewer: you can read this item. The owner or a member answers it.";
   if(sent)return dlHolds(l)?(answers[l.id]?"This is already answered.":""):`This was sent to ${dlName(sent.to)}: only they or the owner can answer it.`;
   const pm=tmRoute(l);
   if(!pm||pm.id!==TM.data.me.id)return pm?`${pm.name} (PM) or the owner answers this.`:"Only the owner can answer this.";
@@ -12388,17 +12392,17 @@ function tmListHtml(edit){
   const owners=tmPeople().filter(m=>m.role==="owner").length;
   return `<table class="tbl stack"><thead><tr><th>Person</th><th>Projects and roles</th><th>Notifications</th><th>Actions</th></tr></thead><tbody>${tmPeople().map(m=>{
     const you=m.id===TM.data.me.id,stuck=you&&TM.data.me.email?"You cannot remove your own access: ask another owner.":m.role==="owner"&&owners<2?"A team needs at least one owner.":"";
-    return `<tr><td><div class="tm-who"><span class="tm-av" aria-hidden="true">${esc(tmInitials(m))}</span><div style="min-width:0"><span class="tm-nm">${esc(m.name)}</span> ${you?`<span class="badge">You</span>`:""} ${m.role==="owner"?`<span class="badge tm-owner">Owner</span> <span class="badge tm-none" ${T("Decides money, production, merge and customer email, and covers projects with no PM.")}>Owner fallback + gates</span>`:""}${m.email?`<div class="tm-mail">${esc(m.email)}</div>`:""}</div></div></td>
+    return `<tr><td><div class="tm-who"><span class="tm-av" aria-hidden="true">${esc(tmInitials(m))}</span><div style="min-width:0"><span class="tm-nm">${esc(m.name)}</span> ${you?`<span class="badge">You</span>`:""} ${m.role==="owner"?`<span class="badge tm-owner">Owner</span> <span class="badge tm-none" ${T("Decides money, production, merge and customer email, and covers projects with no PM.")}>Owner fallback + gates</span>`:""}${m.role==="viewer"?`<span class="badge tm-none" ${T("Reads everything in this instance. Answers, sends and hands back nothing.")}>Viewer · read only</span>`:""}${m.status==="invited"?` <span class="badge warn" ${T("Invited "+(m.invitedAt||"")+". Active on their first visit.")}>Invited</span>`:""}${m.email?`<div class="tm-mail">${esc(m.email)}</div>`:""}</div></div></td>
      <td class="full"><div class="tm-chips">${tmChips(m)}</div></td>
      <td class="full">${tmNotifyHtml(m)}</td>
-     <td class="full"><div class="tm-chips">${tmBtn(`data-tm-assign="${esc(m.id)}"`,"Assign projects","Pick this person's role on each project.","btn sm tm-go",!edit)}${tmBtn(`data-tm-remove="${esc(m.id)}"`,"Remove",stuck||"Take this person off the team.","btn sm danger",!edit||Boolean(stuck))}</div></td></tr>`}).join("")}</tbody></table>`;
+     <td class="full"><div class="tm-chips"><select class="tm-sel" data-tm-orgrole="${esc(m.id)}" aria-label="${esc("Role of "+m.name)}" ${T(stuck&&m.role==="owner"?"A team needs at least one owner.":"Owner, member or viewer in this instance.")} ${!edit||(stuck&&m.role==="owner")?"disabled":""}>${["owner","member","viewer"].map(r=>`<option value="${r}" ${r===m.role?"selected":""}>${r[0].toUpperCase()+r.slice(1)}</option>`).join("")}</select>${tmBtn(`data-tm-assign="${esc(m.id)}"`,"Assign projects","Pick this person's role on each project.","btn sm tm-go",!edit)}${tmBtn(`data-tm-remove="${esc(m.id)}"`,"Remove",stuck||"Take this person off the team.","btn sm danger",!edit||Boolean(stuck))}</div></td></tr>`}).join("")}</tbody></table>`;
 }
 /* "1 PM · 2 reviewers" from a person's {project: role} */
 function tmCounts(roles){
   const held=Object.values(roles);
   return [["pm","PM"],["reviewer","reviewer"],["viewer","viewer"]].map(([r,w])=>{const n=held.filter(x=>x===r).length;return n?n+" "+w+(n>1?"s":""):""}).filter(Boolean);
 }
-const tmSummary=m=>[m.role==="owner"?"Owner":"",...tmCounts(m.projects)].filter(Boolean).join(" · ")||"No projects";
+const tmSummary=m=>[m.role==="owner"?"Owner":m.role==="viewer"?"Viewer":"",m.status==="invited"?"Invited":"",...tmCounts(m.projects)].filter(Boolean).join(" · ")||"No projects";
 function tmMatrixHtml(edit){
   const people=tmPeople();
   return `<div class="tm-matrix"><table><thead><tr><th class="tm-pin">Project</th>${people.map(m=>`<th><div class="tm-who"><span class="tm-av sm" aria-hidden="true">${esc(tmInitials(m))}</span><span>${esc(m.name)}<small class="fog" style="display:block;font-size:10.5px;font-weight:400">${esc(tmSummary(m))}</small></span></div></th>`).join("")}</tr></thead><tbody>${tmByProduct(tmProjects()).map(([,name,list])=>`<tr class="tm-grp"><td class="tm-pin">${esc(name)}</td><td colspan="${people.length}"></td></tr>${list.map(p=>{
@@ -12407,24 +12411,34 @@ function tmMatrixHtml(edit){
       const cur=m.projects[p.id]||"none";
       return `<td><select class="tm-sel ${cur}" data-tm-cell="${esc(p.id)}" data-tm-who="${esc(m.id)}" aria-label="${esc(m.name+" on "+p.name)}" ${edit?"":"disabled"}>${tmOpts(cur,pm&&pm.id!==m.id?"PM (replaces "+pm.name+")":"PM")}</select></td>`}).join("")}</tr>`}).join("")}`).join("")}</tbody></table></div>`;
 }
+/* what an invite did: mailed, or the link to copy (the page of this instance, the same for everyone invited) */
+const tmLink=()=>location.origin+location.pathname.replace(/[^/]*$/,"");
+function tmInviteHtml(){
+  const i=TM.invited;
+  return `<div class="banner" style="margin-top:12px" role="status" data-tm-invited><span><b style="color:var(--paper)">${esc(i.email)} is invited as ${esc(i.role)}.</b> ${i.mailed?"The invite was mailed.":`No mail was sent${i.error?` (${esc(i.error)})`:" because mail is not set up"}: send them this link. They sign in with that address.`}</span>
+   <span class="tm-chips" style="margin-top:6px"><input class="input" readonly value="${esc(tmLink())}" aria-label="Invite link" data-tm-link style="min-width:260px">${tmBtn("data-tm-copy","Copy link","Copy the link to this instance.")}${tmBtn("data-tm-invited-close","Dismiss","Hide this.")}</span></div>`;
+}
 function tmAddHtml(){
   const f=TM.form,first=!TM.data.configured;
   return `<div class="box" style="margin-top:14px"><h2>Add a person</h2>
-   <p class="fog" style="font-size:12.5px;margin:0 0 12px">This gives them a role here. It sends no email and creates no login: give them access to the dashboard where your logins are managed.</p>
+   <p class="fog" style="font-size:12.5px;margin:0 0 12px">Add person gives them a role here and sends nothing. Invite adds them as invited and mails the link when mail is set up, or shows it to copy. Neither creates a login: give them access to the dashboard where your logins are managed.</p>
    <form class="tm-form" data-tm-add>
     <div class="fld"><label for="tmEmail">Email</label><input id="tmEmail" type="email" required placeholder="sam@example.com" data-tm-f="email" value="${esc(f.email)}" autocomplete="off"></div>
     <div class="fld"><label for="tmName">Name</label><input id="tmName" required maxlength="80" data-tm-f="name" value="${esc(f.name)}" autocomplete="off"></div>
-    <div class="fld"><label for="tmRole">Org role</label><select id="tmRole" data-tm-f="role"><option value="member" ${f.role==="member"?"selected":""}>Member</option><option value="owner" ${f.role==="owner"?"selected":""}>Owner</option></select></div>
-    <button type="submit" class="btn primary" ${TM.busy?"disabled":""} ${T(first?"Add the first person. You are asked to confirm.":"Add this person to the team.")}>Add person</button>
+    <div class="fld"><label for="tmRole">Org role</label><select id="tmRole" data-tm-f="role"><option value="member" ${f.role==="member"?"selected":""}>Member</option><option value="viewer" ${f.role==="viewer"?"selected":""}>Viewer</option><option value="owner" ${f.role==="owner"?"selected":""}>Owner</option></select></div>
+    <div class="tm-chips" style="align-self:end"><button type="submit" class="btn primary" ${TM.busy?"disabled":""} ${T(first?"Add the first person. You are asked to confirm.":"Add this person to the team.")}>Add person</button>
+    ${first?"":`<button type="button" class="btn" data-tm-invite ${TM.busy?"disabled":""} ${T("Add them as invited, with this role, for this instance only. They become active on their first visit.")}>Invite</button>`}</div>
    </form>
-   <p class="fog" style="font-size:12px;margin:8px 0 0">An owner makes every change, decides money, production, merge and customer email, and covers projects with no PM. A member gets a role per project: PM, reviewer or viewer.</p>
+   <p class="fog" style="font-size:12px;margin:8px 0 0">An owner makes every change, decides money, production, merge and customer email, and covers projects with no PM. A member gets a role per project: PM, reviewer or viewer, and sends on what waits on them. A viewer reads this instance and changes nothing.</p>
+   ${TM.invited?tmInviteHtml():""}
    ${TM.formErr?`<p style="color:#f3a3a3;font-size:12.5px;margin:8px 0 0" role="alert">${esc(TM.formErr)}</p>`:""}</div>`;
 }
 const TM_PERM_COLS=["Project asks","Money, production, merge and customer email","PR reviews","Project roles"];
 const TM_PERMS=[["Owner","All of them. Covers projects with no PM.","Yes, only an owner","When set as reviewer","Every change, including this screen"],
  ["PM, one per project","Items an agent filed for the PM: choices already applied, scope, dates, unblocking","No","No","Reviewers and viewers of their project"],
  ["Reviewer","Read only","No","Named to agents as the project's reviewer","Read only"],
- ["Viewer, or no role on the project","Read only","No","No","Read only"]];
+ ["Viewer, or no role on the project","Read only","No","No","Read only"],
+ ["Instance viewer","Reads an item sent to them. Answers, sends and hands back nothing","No","No","Read only"]];
 const tmPermsHtml=()=>`<div class="box" style="margin-top:14px"><h2>What each role can do</h2><table class="tbl stack"><thead><tr><th>Role</th>${TM_PERM_COLS.map(c=>`<th>${c}</th>`).join("")}</tr></thead><tbody>${TM_PERMS.map(([role,...can])=>`<tr><td class="full"><span class="tm-nm">${role}</span></td>${can.map((c,i)=>`<td class="full"><span class="only-m fog">${TM_PERM_COLS[i]}: </span>${c}</td>`).join("")}</tr>`).join("")}</tbody></table><p class="fog" style="font-size:12px;margin:10px 0 0">Roles limit what people can change. Everyone who can log in reads the dashboard, except the Ask panel, the PM talk box, the Flow view and full session chats, which only an owner reads.</p></div>`;
 function viewTeam(sec){
   if(!TM.data)return TM.err?`<div class="banner stop"><span><b style="color:var(--paper)">The team did not load.</b> ${esc(TM.err)}</span>${tmBtn("data-tm-retry","Retry","Load the team again.")}</div>`:`<p class="status">Loading the team…</p>`;
@@ -12446,9 +12460,9 @@ function tmSave(body,done){
   }
   TM.busy=key;TM.skipped=false;
   return ffPostJson("api/team",body)
-    .then(b=>{TM.busy=false;TM.data=b;$("#tmDlg").close();if(mine())$("#teamDrawer").close();render();
+    .then(b=>{TM.busy=false;if(b.invite){TM.invited={...b.invite,email:body.email,role:body.role||"member"};delete b.invite}const warn=b.warning;delete b.warning;TM.data=b;$("#tmDlg").close();if(mine())$("#teamDrawer").close();render();
       if(mine()&&!$("#main").contains(document.activeElement))$("#main").querySelector(`[data-tm-assign="${CSS.escape(body.person)}"]`)?.focus(); // the drawer's opener was redrawn
-      if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else ffToast(done); // ff: also inside an open drawer
+      if(TM.skipped)ffToast("Saved, but a change made while saving was not applied: check it.",false,true);else if(warn)ffToast(warn,false,true);else ffToast(done); // ff: also inside an open drawer
       return true})
     .catch(e=>{TM.busy=false;$("#tmDlg").close();
       if(body.action==="add")TM.formErr=e.message;
@@ -12489,6 +12503,12 @@ function tmAdd(){
   const send=()=>{TM.formErr="";tmSave(body,"Added "+(body.name||body.email)).then(ok=>{if(ok){TM.form={email:"",name:"",role:"member"};render()}})};
   if(TM.data.configured)return send();
   tmDialog("Turn roles on?",`<p>${TM.data.me.email?`You (${esc(TM.data.me.email)}) become an owner.`:"The first person must be an owner."} Every login that is not on the team becomes read-only. A team can be changed later, but not removed.</p>`,"Turn roles on",false,send);
+}
+function tmInvite(){
+  if(!$("#tmEmail").reportValidity()||!$("#tmName").reportValidity())return;
+  const f=TM.form,body={action:"invite",email:f.email.trim(),name:f.name.trim(),role:f.role};
+  TM.invited=null;TM.formErr="";
+  tmSave(body,"Invited "+body.email).then(ok=>{if(ok){TM.form={email:"",name:"",role:"member"};render()}});
 }
 /* the Assign projects drawer works on a draft; nothing is sent until Save */
 function tmOpenDrawer(pid){
@@ -12542,6 +12562,9 @@ const tmSetDraft=(ids,role)=>{for(const id of ids){if(role==="none")delete TM.dr
 document.addEventListener("click",e=>{
   let x;
   if(e.target.closest("[data-tm-retry]")){teamLoad();render();return}
+  if(e.target.closest("[data-tm-invite]")){tmInvite();return}
+  if(e.target.closest("[data-tm-invited-close]")){TM.invited=null;render();return}
+  if(e.target.closest("[data-tm-copy]")){const v=tmLink();(navigator.clipboard?.writeText(v)||Promise.reject()).then(()=>ffToast("Link copied."),()=>{$("[data-tm-link]")?.select();ffToast("Press Ctrl+C to copy the link.")});return}
   if(x=e.target.closest("[data-tm-assign]")){tmOpenDrawer(x.dataset.tmAssign);return}
   if(x=e.target.closest("[data-tm-proj]")){tmOpenProj(x.dataset.tmProj);return}
   if(x=e.target.closest("[data-tm-step]")){tmShowProj(tmStep(TM.proj,Number(x.dataset.tmStep)));return}
@@ -12554,6 +12577,8 @@ document.addEventListener("click",e=>{
 document.addEventListener("change",e=>{
   const t=e.target,d=t.dataset||{};
   if(d.tmCell){tmAssign(d.tmWho,{[d.tmCell]:t.value});return}
+  if(d.tmOrgrole){const m=tmGet(d.tmOrgrole);tmSave({action:"role",person:d.tmOrgrole,role:t.value},"Saved: "+(m?m.name:"role")).then(ok=>{if(!ok&&m)t.value=m.role}); // a refused change shows the role as it is
+    return}
   if(d.tmNotify||d.tmDigest){tmNotify(d.tmNotify||d.tmDigest,d.tmNotify?"notify":"digest_time",t.value);return}
   if("tmRev" in d){tmAssign(d.tmRev,{[TM.proj]:t.checked?"reviewer":"none"});return}
   if("tmView" in d){tmAssign(d.tmView,{[TM.proj]:t.checked?"viewer":"none"});return}

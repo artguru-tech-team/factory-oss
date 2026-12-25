@@ -20,6 +20,7 @@ PEOPLE = {
     "sam": {"name": "Sam Rivera", "email": "sam@example.com", "projects": {"checkout": "pm"}, "notify": "digest"},
     "lina": {"name": "Lina Haddad", "email": "lina@example.com", "projects": {"dashboard": "reviewer"}, "notify": "instant"},
     "jo": {"name": "Jo Park", "email": "jo@example.com", "projects": {"docs": "viewer"}},
+    "vic": {"name": "Vic Okafor", "email": "vic@example.com", "role": "viewer"},
 }
 OPTIONS = [["a", "Quarantine the test for now"], ["b", "Retry the test up to 3 times in CI"], ["c", "Fix the test: use the mock clock"]]
 
@@ -73,6 +74,9 @@ def main():
     ids["done"] = ask("docs", "action", "Round refund amounts to the cent in exports", "CSV export shows 3 decimals", "Two customers reported 12.499 in the CSV export.", "a", "sup1", ago(30))
     ids["workerReturn"] = ask("checkout", "action", "Change the refund flow to skip the review step?", "It touches the money path", "A customer asked for faster refunds.", "b", "sup2", ago(30))
     ids["empty"] = ask("docs", "action", "Archive the old changelog entries?", "Docs housekeeping", "Entries older than a year.", "a", "dep3", ago(2))
+
+    ids["pmItem"] = store.add_ask_item("checkout", "action", "Which retry count should the new CI job use?", "CI retries", "The job flakes about 1 run in 8.",
+                                       OPTIONS, "b", "Three retries cover the flake.", "chk3", "t-chk3", at=store.iso(ago(1)), extra={"for_pm": True})["id"]
 
     owner = team.OWNER._replace(id="olive", name="Olive Reyes", owner=True)
     delegate.send(owner, ids["toSam"], {"type": "person", "id": "sam"}, "Sam, you run the board every morning: your call.", 24, now=ago(6))
