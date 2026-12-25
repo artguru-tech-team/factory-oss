@@ -33,6 +33,21 @@ class Snooze(Base):
         self.assertFalse(store.snoozed(self.got("a1"), due))
         self.assertFalse(store.snoozed(self.got("a2"), NOW))
 
+    def test_a_timestamp_snooze_comes_back_at_that_time_not_at_08(self):  # Focus: "1 h" and "tonight"
+        at = NOW + timedelta(hours=1)
+        s = pm.snooze_item("a1", store.iso(at), now=NOW)
+        self.assertEqual(s, {"until": store.iso(at), "at": store.iso(NOW)})
+        self.assertTrue(store.snoozed(self.got("a1"), at - timedelta(seconds=1)))
+        self.assertFalse(store.snoozed(self.got("a1"), at))
+
+    def test_a_timestamp_snooze_must_be_ahead_and_within_two_weeks(self):
+        for bad, why in ((store.iso(NOW), "in the future"), (store.iso(NOW - timedelta(hours=1)), "in the future"),
+                         (store.iso(NOW + timedelta(days=15)), "within 14 days"), ("2026-11-12T25:00:00Z", "bad time")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(store.FactoryError, why):
+                pm.snooze_item("a1", bad, now=NOW)
+        self.assertNotIn("snooze", self.got("a1"))
+        self.assertEqual(pm.snooze_item("a1", store.iso(NOW + timedelta(days=14)), now=NOW)["until"], store.iso(NOW + timedelta(days=14)))
+
     def test_unsnooze_is_back_at_once_and_undo_takes_one_step_back(self):
         first = pm.snooze_item("a1", DAY, now=NOW)
         back = pm.snooze_item("a1", None, now=NOW)

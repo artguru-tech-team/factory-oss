@@ -5541,8 +5541,13 @@ NEVER_SNOOZED = {MEMO_SENDER: "the memo cannot be snoozed: tomorrow's memo repla
                  "retro": "the retro cannot be snoozed: no newer one is filed while it is open"}
 
 
+SNOOZE_MAX_DAYS = 14  # a timestamp snooze (Focus: 1 h, tonight) is capped, so a wrong clock cannot park an item for years
+_SNOOZE_AT = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
 def snooze_item(item_id, day=None, undo=None, now=None):
-    """Snooze an open inbox item until `day` (YYYY-MM-DD, after today in UTC). day None un-snoozes it: it is back at
+    """Snooze an open inbox item until `day`: YYYY-MM-DD (after today in UTC, back at SNOOZE_HOUR), or a UTC timestamp
+    YYYY-MM-DDTHH:MM:SSZ in the future and within SNOOZE_MAX_DAYS. day None un-snoozes it: it is back at
     once. undo is the snooze one of those two returned: it takes that change back, only while it is still the last one.
     An item in NEVER_SNOOZED, or one sent to someone, is refused.
     Returns the item's snooze afterwards, or None."""
@@ -5568,15 +5573,26 @@ def snooze_item(item_id, day=None, undo=None, now=None):
                 raise FactoryError(f"{item_id} is not snoozed")
             new = {**old, "until": store.iso(now), "off": True}  # the page's clock may be behind ours
         else:
-            try:
-                if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
-                    raise ValueError
-                date = datetime.strptime(day, "%Y-%m-%d").date()
-            except ValueError:
-                raise FactoryError(f"bad day {day!r}: use YYYY-MM-DD")
-            if date <= now.astimezone(timezone.utc).date():
-                raise FactoryError("pick a day after today")
-            new = {"until": f"{day}T{SNOOZE_HOUR:02d}:00:00Z", "at": store.iso(now)}
+            if isinstance(day, str) and _SNOOZE_AT.fullmatch(day):
+                try:
+                    at = datetime.strptime(day, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+                except ValueError:
+                    raise FactoryError(f"bad time {day!r}: use YYYY-MM-DDTHH:MM:SSZ")
+                if at <= now:
+                    raise FactoryError("pick a time in the future")
+                if at > now + timedelta(days=SNOOZE_MAX_DAYS):
+                    raise FactoryError(f"pick a time within {SNOOZE_MAX_DAYS} days")
+                new = {"until": store.iso(at), "at": store.iso(now)}
+            else:
+                try:
+                    if not isinstance(day, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", day):
+                        raise ValueError
+                    date = datetime.strptime(day, "%Y-%m-%d").date()
+                except ValueError:
+                    raise FactoryError(f"bad day {day!r}: use YYYY-MM-DD")
+                if date <= now.astimezone(timezone.utc).date():
+                    raise FactoryError("pick a day after today")
+                new = {"until": f"{day}T{SNOOZE_HOUR:02d}:00:00Z", "at": store.iso(now)}
         if undo is None:
             it["snoozePrev"] = old
         if new is None:
