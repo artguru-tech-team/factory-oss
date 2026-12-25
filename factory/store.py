@@ -160,7 +160,10 @@ def added_instance():
 
 def machine_path(p):
     """A path on the machine, for a message: the page of an added instance never shows it."""
-    return "(path not shown)" if added_instance() else p
+    try:
+        return "(path not shown)" if added_instance() else p
+    except FactoryError:  # no home configured at all: not an added instance
+        return p
 
 
 def path(*parts):
