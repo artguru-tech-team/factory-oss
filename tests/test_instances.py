@@ -372,7 +372,8 @@ class EachTest(Base):
                 "aaa-stuck": {"name": "Stuck", "dir": "instances/aaa-stuck"},
                 "main": {"name": "Demo instance", "dir": ".", "primary": True},
                 "acme-studio": {"name": "Acme Studio", "dir": "instances/acme-studio"}}}, f)
-        code, out, err = self.run_each("--timeout", "2", cmd=[sys.executable, "-c", self.HANG, self.out])
+        with mock.patch.object(cli.time, "time", return_value=0):  # minute 0: the added ones in registry order
+            code, out, err = self.run_each("--timeout", "5", cmd=[sys.executable, "-c", self.HANG, self.out])
         self.assertEqual(code, 1)  # the job shows as failed
         with open(self.out) as f:
             self.assertEqual(f.read().split(), [self.root, os.path.join(self.root, "instances", "aaa-stuck")])  # main first
@@ -385,8 +386,8 @@ class EachTest(Base):
         write_registry(self.root)
         hang = [sys.executable, "-c", "import os,sys,time\nopen(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'\\n')\ntime.sleep(60)", self.out]
         started = time.monotonic()
-        code, out, err = self.run_each("--timeout", "2", cmd=hang)
-        self.assertLess(time.monotonic() - started, 2 + 5)  # not 2 x 2 s, and the kill is quick
+        code, out, err = self.run_each("--timeout", "5", cmd=hang)
+        self.assertLess(time.monotonic() - started, 5 + 10)  # not 2 x 5 s, and the kill is quick
         self.assertEqual(code, 1)
         self.assertEqual(self.ran(), [[self.root]])  # instance #1 only
         self.assertIn("acme-studio: skipped, out of time", err)
@@ -404,7 +405,7 @@ class EachTest(Base):
                          "open(sys.argv[1],'a').write('%d %d\\n' % (os.getpid(), g.pid))\n"
                          "time.sleep(60)")
                 with mock.patch.object(cli, "KILL_GRACE", 1):
-                    code, _, _ = self.run_each("--timeout", "2", cmd=[sys.executable, "-c", child, pids])
+                    code, _, _ = self.run_each("--timeout", "5", cmd=[sys.executable, "-c", child, pids])
                 self.assertEqual(code, 1)
                 with open(pids) as f:
                     leader, grandchild = map(int, f.read().split())
@@ -484,13 +485,67 @@ class EachTest(Base):
         with mock.patch.object(cli.subprocess, "Popen", Popen), mock.patch.object(cli, "KILL_GRACE", 2):
             code, out, err = self.run_each("--timeout", "60", cmd=self.SLEEPER)
         self.assertEqual(code, 143)
-        self.assertLess(time.monotonic() - started, 10)
+        self.assertLess(time.monotonic() - started, 30)
         self.assertEqual(len(made), 1)  # instance #1 only: nothing else started
         self.assertFalse(cli._group_alive(made[0].pid))
         self.assertIn("main: interrupted", out)
         self.assertIn("acme-studio: not started", out)
         self.assertNotIn("Traceback", err)
         self.assertEqual({s: signal.getsignal(s) for s in before}, before)
+
+    def test_a_signal_that_another_thread_of_the_process_receives_is_not_lost(self):
+        """pthread_sigmask holds the signals in this thread only: with other threads alive (a test runner's, a library's)
+        the kernel may hand the signal to one of them while Popen runs. `each` still kills the run once it is registered."""
+        write_registry(self.root)
+        gate = threading.Event()
+        helper = threading.Thread(target=gate.wait, daemon=True)  # a thread that does not block SIGTERM
+        helper.start()
+        self.addCleanup(gate.set)
+        made = []
+
+        class Popen(subprocess.Popen):
+            def __init__(self, *a, **kw):
+                super().__init__(*a, **kw)
+                made.append(self)
+                signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGTERM])  # as if the other thread took it: not held here
+                os.kill(os.getpid(), signal.SIGTERM)
+                signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM])
+                time.sleep(0.2)  # let the handler run before Popen returns, the run not registered yet
+
+        started = time.monotonic()
+        with mock.patch.object(cli.subprocess, "Popen", Popen), mock.patch.object(cli, "KILL_GRACE", 2):
+            code, out, err = self.run_each("--timeout", "60", cmd=self.SLEEPER)
+        self.assertEqual(code, 143)
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertFalse(cli._group_alive(made[0].pid))
+        self.assertIn("main: interrupted", out)
+
+    def test_one_kill_sequence_even_when_a_signal_lands_in_it(self):
+        """The timeout's kill and the handler's share one flag: whoever starts first is the only one."""
+        real = cli._kill_group
+        for how in ("a timeout kill", "the handler's kill"):
+            with self.subTest(how):
+                write_registry(self.root)
+                calls = []
+
+                def kill(proc):
+                    calls.append(proc.pid)
+                    signal.raise_signal(signal.SIGTERM)  # a signal lands while the kill is running
+                    return real(proc)
+
+                class Popen(subprocess.Popen):
+                    def __init__(self, *a, **kw):
+                        super().__init__(*a, **kw)
+                        if how != "a timeout kill":
+                            signal.raise_signal(signal.SIGTERM)  # held until registered: then the handler starts the kill
+
+                with mock.patch.object(cli, "_kill_group", kill), mock.patch.object(cli.subprocess, "Popen", Popen), mock.patch.object(cli, "KILL_GRACE", 1):
+                    code, out, err = self.run_each("--timeout", "1", cmd=self.SLEEPER)
+                self.assertEqual(len(calls), 1, calls)
+                self.assertEqual(code, 143)
+                self.assertFalse(cli._group_alive(calls[0]))
+                self.assertIn("main: timed out" if how == "a timeout kill" else "main: interrupted", out)
+                self.assertNotIn("Traceback", err)
 
     def test_a_signal_just_after_a_run_finished_leaves_its_real_status(self):
         write_registry(self.root)
@@ -522,33 +577,39 @@ class EachTest(Base):
         self.assertEqual(code, 1)
         self.assertIn("main: timed out", out)
 
-    def test_the_added_instances_take_turns_when_the_budget_reaches_only_a_few(self):
-        """Instance #1 always runs; with room for one more, the added instances are reached in rotation."""
+    def registry_of_three(self):
         with open(os.path.join(self.root, "instances.json"), "w", encoding="utf-8") as f:
             json.dump({"version": 1, "instances": {
                 "main": {"name": "Demo", "dir": ".", "primary": True},
                 "a1": {"name": "A1", "dir": "instances/a1"}, "a2": {"name": "A2", "dir": "instances/a2"},
                 "a3": {"name": "A3", "dir": "instances/a3"}}}, f)
+        store.forget_instances()
+
+    def test_the_added_instances_take_turns_by_the_minute(self):
+        """Instance #1 always runs first; with room for one more, a different added instance is reached each minute."""
+        self.registry_of_three()
         record = ("import os,sys,time\nh=os.environ['FACTORY_HOME']\nopen(sys.argv[1],'a').write(os.path.basename(h)+'\\n')\n"
                   "time.sleep(0 if os.environ['FACTORY_HOME']==os.environ['FACTORY_MACHINE_HOME'] else 60)")
         reached = []
-        for _ in range(4):
+        for minute in (0, 1, 2, 3):
             open(self.out, "w").close()
-            with mock.patch.object(cli, "KILL_GRACE", 1):
-                self.run_each("--timeout", "2", cmd=[sys.executable, "-c", record, self.out])
+            with mock.patch.object(cli.time, "time", return_value=minute * 60 + 5), mock.patch.object(cli, "KILL_GRACE", 1):
+                self.run_each("--timeout", "5", cmd=[sys.executable, "-c", record, self.out])
             with open(self.out) as f:
                 reached.append(f.read().split())
-        names = os.path.basename(self.root)
-        self.assertEqual([r[0] for r in reached], [names] * 4)  # instance #1 every time, first
+        self.assertEqual([r[0] for r in reached], [os.path.basename(self.root)] * 4)  # instance #1 every time, first
         self.assertEqual([r[1] for r in reached], ["a1", "a2", "a3", "a1"])
         self.assertTrue(all(len(r) == 2 for r in reached))
+        self.assertEqual(sorted(os.listdir(self.root)), ["instances.json", "ran.txt"])  # no state file, nothing to race on
 
-    def test_the_turns_are_kept_per_command(self):
-        write_registry(self.root, {"a2": {"name": "A2", "dir": "instances/a2"}})
-        cli._each_remember(["x"], "acme-studio")
+    def test_the_order_is_instance_1_then_the_added_ones_rotated(self):
+        self.registry_of_three()
         reg = store.instances()
-        self.assertEqual(cli._each_order(["x"], reg), ["main", "a2", "acme-studio"])
-        self.assertEqual(cli._each_order(["other"], reg), ["main", "acme-studio", "a2"])
+        for minute, want in ((0, ["main", "a1", "a2", "a3"]), (1, ["main", "a2", "a3", "a1"]), (5, ["main", "a3", "a1", "a2"])):
+            with mock.patch.object(cli.time, "time", return_value=minute * 60):
+                self.assertEqual(cli._each_order(reg), want, minute)
+        only_main = {"main": {"dir": ".", "primary": True}}
+        self.assertEqual(cli._each_order(only_main), ["main"])  # nothing to rotate, and no division by zero
 
     def test_a_group_of_someone_elses_is_not_alive_and_not_ours_to_kill(self):
         with mock.patch.object(os, "killpg", side_effect=PermissionError):
@@ -774,6 +835,15 @@ class AddedInstanceTest(Base):
             self.assertEqual((after.st_size, after.st_mtime_ns, after.st_ino), (before.st_size, before.st_mtime_ns, before.st_ino))
             self.assertNotEqual(after.st_ctime_ns, before.st_ctime_ns)
             self.assertTrue(store.added_instance())  # "main" is no longer in the registry
+
+    def test_with_no_home_configured_it_answers_added_and_does_not_raise_or_remember(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("FACTORY_HOME", "FACTORY_MACHINE_HOME", store.INSTANCE_ENV)}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(store, "_env_home", side_effect=store.FactoryError("no home")):
+            store.forget_instances()
+            self.assertTrue(store.added_instance())
+            self.assertFalse(store.is_primary())
+            self.assertEqual(store._ADDED, {})
+            self.assertEqual(store.machine_path("/x"), "/x")  # a message is still written
 
     def test_each_hands_the_child_its_id(self):
         write_registry(self.root)

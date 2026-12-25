@@ -177,18 +177,18 @@ def added_instance():
     that is not the machine home, or is <x>/instances/<id> with instances.json in <x> (symlinked or not).
     An answer is cached until instances.json changes; the failure to read it is answered but never cached."""
     iid = _BOUND_ID.get() if _BOUND.get() is not None else os.environ.get(INSTANCE_ENV) or None
-    h, r = home(), root()
-    stamp = (r, _registry_stamp(r))
-    if _ADDED_FOR[0] != stamp:  # the registry changed (or another machine home): every old answer goes, so the cache cannot grow
-        _ADDED.clear()
-        _ADDED_FOR[0] = stamp
-    key = (h, r, iid)
-    if key not in _ADDED:
-        try:
+    try:
+        h, r = home(), root()  # no home configured raises: nothing is known, so nothing is answered from the cache
+        stamp = (r, _registry_stamp(r))
+        if _ADDED_FOR[0] != stamp:  # the registry changed (or another machine home): every old answer goes, so the cache cannot grow
+            _ADDED.clear()
+            _ADDED_FOR[0] = stamp
+        key = (h, r, iid)
+        if key not in _ADDED:
             _ADDED[key] = _added(h, r, iid)
-        except FactoryError:  # one bad read must not mark instance #1 as added until the next restart
-            return True
-    return _ADDED[key]
+        return _ADDED[key]
+    except FactoryError:  # one bad read must not mark instance #1 as added until the next restart: answered, not cached
+        return True
 
 
 def _added(h, r, iid):
@@ -207,9 +207,10 @@ def _is_instance_path(h):
 def machine_path(p):
     """A path on the machine, for a message: the page of an added instance never shows it."""
     try:
-        return "(path not shown)" if added_instance() else p
-    except FactoryError:  # no home configured at all: not an added instance
+        home()  # no home configured at all: not an added instance
+    except FactoryError:
         return p
+    return "(path not shown)" if added_instance() else p
 
 
 def path(*parts):
