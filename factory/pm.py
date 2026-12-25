@@ -2765,7 +2765,7 @@ def _continue_proto_brief(p, pr):
                    f"the file and register it with `factory proto add --product {q(pr.get('product'))} "
                    f"--feature {q(pr.get('feature'))} --file <path> --thread <your thread id>{project}` (the same "
                    f"product and feature make it the next version). If `factory proto cases show {q(pid)}` lists no cases, "
-                   + PROTO_CASES.replace("<prototype id>", q(pid)).rstrip(", ") + ". "
+                   + PROTO_CASES.replace("<prototype id>", q(pid)).removesuffix(", ") + ". "
                    "Then stop for the owner's validation. No product code."
                    + uploads.agent_text(v.get("sent_back_files")))
 
