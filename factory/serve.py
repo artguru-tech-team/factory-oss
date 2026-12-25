@@ -2518,8 +2518,13 @@ def save_team(h, patch):
     status, body = team.save(h.who, patch)
     if status != 200:
         return status, body
-    if patch["action"] == "remove":
-        delegate.take_back_all(patch["person"])
+    leaving = patch["person"] if patch["action"] == "remove" or (patch["action"] == "role" and patch.get("role") == "viewer") else None
+    if leaving:  # removed, or now a viewer who cannot answer what was sent to them: it goes back to the owner
+        try:
+            delegate.take_back_all(leaving)
+        except (store.FactoryError, OSError) as e:  # the team change is saved: a failed inbox write must not read as a failed change
+            sys.stderr.write(f"factory serve: take_back_all({leaving}) failed: {e}\n")
+            body = {**body, "warning": "The change is saved, but the items sent to this person could not be taken back: take them back from Delegated."}
     elif patch["action"] == "invite":
         try:
             mailed, error = notify.invite(team._email(patch["email"]), patch.get("role", "member"), h.prefix), ""

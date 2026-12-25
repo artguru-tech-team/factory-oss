@@ -145,6 +145,13 @@ class SendTest(Base):
         self.assertEqual(self.inbox_item("m1")["delegation"]["to"]["id"], "vic")  # still with vic, handed nowhere
         self.assertEqual(self.as_("olive@example.com", "/api/inbox/takeback", {"item": "m1"})[0], 200)  # the owner can take it back
 
+    def test_sending_to_yourself_says_it_is_already_yours(self):
+        store.write("inbox.json", {"seq": 9, "resolved": [], "items": [item("m1", for_pm=True)]})
+        code, out = self.as_("pat@example.com", "/api/inbox/send", {"item": "m1", "to": {"type": "person", "id": "pat"}})
+        self.assertEqual((code, out["error"]), (400, "send it to someone else: it is already yours"))
+        code, out = self.as_("pat@example.com", "/api/inbox/send", {"item": "m1", "to": {"type": "person", "id": "olive"}})
+        self.assertEqual((code, out["error"]), (400, "send it to someone else: it is already the owner's"))
+
     def test_a_member_sends_only_what_waits_on_them_and_only_to_a_person(self):
         self.people({**PEOPLE, "vic": {"name": "Vic", "email": "vic@example.com", "role": "viewer"}})
         store.write("inbox.json", {"seq": 9, "resolved": [], "items": [item("m1", for_pm=True), item("m2")]})

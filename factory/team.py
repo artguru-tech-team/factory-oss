@@ -455,8 +455,6 @@ def _add(who, people, patch, first, invited=False):
     if not isinstance(name, str) or len(name.strip()) > MAX_NAME or not name.strip().isprintable():
         raise _Refused(400, f"name must be one line of at most {MAX_NAME} characters")
     name = name.strip()
-    if not name and invited:  # the other logins never see the address, so the name does not borrow from it
-        name = "Invited person"
     if not name:  # the screen cannot rename, and other logins never see the address
         raise _Refused(400, "give a name")
     if any(_email(e["email"]) == email for e in people.values()):
@@ -475,15 +473,18 @@ def _set_org_role(people, pid, patch):
     role = patch.get("role")
     if role not in ORG_ROLES:
         raise _Refused(400, f"role must be one of {', '.join(ORG_ROLES)}")
+    if role == "viewer" and (held := sorted(k for k, v in people[pid].get("projects", {}).items() if v == "pm")):
+        raise _Refused(400, f"{people[pid].get('name', pid)} is the PM of {', '.join(held)}; pick another PM first")
     people[pid]["role"] = role
 
 
 def accept(pid):
     """An invited person made their first request: the entry becomes active."""
     def done(current):
-        people = copy.deepcopy(current or {})
-        if pid in people:
-            people[pid]["status"] = "active"
+        if (current or {}).get(pid, {}).get("status") != "invited":  # another first request got here first
+            return config.UNCHANGED
+        people = copy.deepcopy(current)
+        people[pid]["status"] = "active"
         return people
     config.update("team.people", done, by="invite accepted")
 

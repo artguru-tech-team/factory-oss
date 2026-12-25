@@ -1597,7 +1597,8 @@ class MultiInstance(unittest.TestCase):
                 self.assertEqual(code, 403, path)
 
     def instances_of(self, email):
-        """The instances a login belongs to, computed as the gate does. GET /api/instances answers with this list."""
+        """The instances a login belongs to, computed as the gate does. GET /api/instances answers with this list.
+        TODO: once P2 lands, ask GET /api/instances instead of copying the gate."""
         out = []
         for iid in store.instances():
             with store.bind(store.instance_dir(iid)):
@@ -1608,7 +1609,7 @@ class MultiInstance(unittest.TestCase):
     def test_c5_an_invite_is_for_that_instance_only(self):
         """ann invites a new address to Acme Studio as a member: it shows there as invited, it is not on Demo's team,
         and the address is refused on Demo."""
-        code, body = self.req("/i/acme-studio/api/team", {"action": "invite", "email": "new@example.com", "role": "member"}, email="ann@example.com")
+        code, body = self.req("/i/acme-studio/api/team", {"action": "invite", "email": "new@example.com", "name": "Newbie", "role": "member"}, email="ann@example.com")
         self.assertEqual(code, 200, body)
         invite = json.loads(body)["invite"]
         self.assertEqual(invite, {"mailed": False})  # no mailer in this home: the screen shows the link

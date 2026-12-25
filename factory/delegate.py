@@ -181,7 +181,9 @@ def send(who, item_id, to, note="", timeout_h=DEFAULT_TIMEOUT, now=None):
             person = next((p for p in people() if p["id"] == to["id"]), None)
             if not person:
                 raise Refused(400, f"no person {to['id']!r} on the team")
-            if to["id"] == who.id or person.get("role") == "owner":
+            if to["id"] == who.id:
+                raise Refused(400, "send it to someone else: it is already yours")
+            if person.get("role") == "owner":
                 raise Refused(400, "send it to someone else: it is already the owner's")
             if why := can_receive(person, it.get("project")):
                 raise Refused(400, why)

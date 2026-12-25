@@ -331,13 +331,16 @@ json.dump(d,open(p,"w"))`;
   await pe.page.goto(`${info.url}#/all/settings/team`, { waitUntil: "networkidle" });
   await pe.page.waitForSelector("[data-tm-add]");
   await pe.page.fill("#tmEmail", "nia@example.com");
+  await pe.page.click("[data-tm-invite]");  // no name: the browser asks for one and nothing is sent
+  check("an invite without a name is not sent", (await pe.page.locator("[data-tm-invited]").count()) === 0 && !Object.values(JSON.parse(fs.readFileSync(path.join(info.factoryHome, "config.json"), "utf8")).team.people).some(p => p.email === "nia@example.com"));
+  await pe.page.fill("#tmName", "Nia Haddad");
   await pe.page.selectOption("#tmRole", "member");
   await pe.page.click("[data-tm-invite]");
   await pe.page.waitForSelector("[data-tm-invited]");
   const inv = await pe.page.locator("[data-tm-invited]").innerText();
   check("an invite shows who, the role and that no mail was sent", /nia@example\.com is invited as member/.test(inv) && /No mail was sent/.test(inv), inv);
   check("the link to copy is this instance's page", (await pe.page.inputValue("[data-tm-link]")) === info.url, await pe.page.inputValue("[data-tm-link]"));
-  const row = pe.page.locator("tr", { hasText: "Invited person" });
+  const row = pe.page.locator("tr", { hasText: "Nia Haddad" });
   check("the person shows in People as Invited, with role Member", (await row.locator(".badge.warn").innerText()) === "Invited" && (await row.locator("[data-tm-orgrole]").inputValue()) === "member");
   const invitedCfg = JSON.parse(fs.readFileSync(path.join(info.factoryHome, "config.json"), "utf8")).team.people;
   check("the config holds status invited, who and when", Object.values(invitedCfg).some(p => p.email === "nia@example.com" && p.status === "invited" && p.invitedBy === "olive" && p.invitedAt));
