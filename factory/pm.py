@@ -44,8 +44,12 @@ ROLLBACK_HINT = "roll back with the release manager"  # the CLI has no rollback 
 COMMS_GRACE = timedelta(days=1)  # a comms job not sent a day after its ship (or deferred) date is late
 _launch_cache = {}
 STAGES = ("Signal", "Roadmap", "Prototype", "Validated", "Build", "Review", "Develop", "Prod", "Announced", "Day 7", "Day 30")
+# Every new prototype version carries proposed acceptance cases: the owner approves them with the prototype.
+PROTO_CASES = ("propose 5 to 10 acceptance cases on it (`Given ... when ... then ...`, one line each, written as a JSON array "
+               "of objects with a `text` field, plus `\"manual\": true` only when no test can check it) with "
+               "`factory proto cases set <prototype id> --file cases.json`, ")
 STUCK_DAYS = {"Roadmap": 14, "Prototype": 7, "Validated": 7, "Build": 10, "Review": 3, "Develop": 5, "Prod": 3}  # Prod: days to announce
-AGENT_DO = {"Roadmap": "Build a functional prototype of {t} as one self-contained HTML file, register it with `factory proto add` (`--project <id>`, or `--no-project`) and stop for the owner's validation",
+AGENT_DO = {"Roadmap": "Build a functional prototype of {t} as one self-contained HTML file, register it with `factory proto add` (`--project <id>`, or `--no-project`), " + PROTO_CASES + "and stop for the owner's validation",
             "Prototype": "Ask the owner with `factory ask` to validate its prototype or send it back",
             "Validated": "Plan the build of {t} with `factory plan phase`",
             "Build": "Find what blocks {p}, then continue the build or post the blocker with `factory update`",
@@ -2729,7 +2733,7 @@ def _agent_brief(kind, target, now, errors=None, row=None):
         return f"{PROTO_TITLE}{target}", (
             f"Project {target} ({_data(p.get('name'))}) has no plan: write a one-page problem brief, "
             "build a functional prototype as one self-contained HTML file, register it with `factory proto add`, "
-            f"and stop for the owner's validation. No product code. Register it under `--project {target}`.") + questions.project_text(target)
+            + PROTO_CASES + f"and stop for the owner's validation. No product code. Register it under `--project {target}`.") + questions.project_text(target)
     sig = _read("signals", lambda: signals(now))
     s = next((s for s in sig["signals"] if s["id"] == target and s["src"] == "Support" and not s.get("hidden")), None)
     if not s:
@@ -2742,7 +2746,7 @@ def _agent_brief(kind, target, now, errors=None, row=None):
         f"({_n(s['tickets'], 'ticket', 'tickets')}, digest {s['at'][:10]}). "
         "Write a one-page problem brief (who, how many, what success looks like, what is out of scope). "
         "Build a functional prototype as one self-contained HTML file, register it with `factory proto add` (`--project <id>`, or `--no-project`), "
-        "and stop for the owner's validation. No product code.")
+        + PROTO_CASES + "and stop for the owner's validation. No product code.")
 
 
 def _continue_proto_brief(p, pr):
@@ -2760,7 +2764,9 @@ def _continue_proto_brief(p, pr):
     return head + (f"The owner sent it back, with this reason: {_data(v.get('sent_back_reason'))}. Fix that in a copy of "
                    f"the file and register it with `factory proto add --product {q(pr.get('product'))} "
                    f"--feature {q(pr.get('feature'))} --file <path> --thread <your thread id>{project}` (the same "
-                   "product and feature make it the next version), then stop for the owner's validation. No product code."
+                   f"product and feature make it the next version). If `factory proto cases show {q(pid)}` lists no cases, "
+                   + PROTO_CASES.replace("<prototype id>", q(pid)).removesuffix(", ") + ". "
+                   "Then stop for the owner's validation. No product code."
                    + uploads.agent_text(v.get("sent_back_files")))
 
 

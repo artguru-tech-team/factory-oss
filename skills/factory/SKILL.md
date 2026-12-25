@@ -55,7 +55,8 @@ full list, because `factory project set <id> --match ...` replaces it.
 
 **Prototypes:** `factory proto add --product <key> --project <id> --feature "<name>" --file proto.html --thread <your T3 thread id> --look-at "<one thing to check>"`
 (repeat `--look-at`). It shows on Pipeline > Flow, Prototype column; Validate or Send back comes back to your
-thread as a message. Same product and feature again = v2. Once the validated prototype is built:
+thread as a message. Same product and feature again = v2. Every version you hand over carries 5 to 10 proposed
+acceptance cases: `factory proto cases set <id> --file cases.json` (`[{"text": "Given ... when ... then ..."}]`). Once the validated prototype is built:
 `factory proto built <id> --pr N`.
 
 **Autopilot:** an "Autopilot nudge from the factory dashboard" message means keep working toward
