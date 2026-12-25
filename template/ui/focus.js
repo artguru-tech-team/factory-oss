@@ -1,0 +1,202 @@
+/* ---------- Inbox Focus mode: one waiting item at a time, full width, keys first ----------
+   The queue order and its words are in focus-order.js. Answering and snoozing go through the Inbox's own requests
+   (ibPostAnswer, snzSave), so roles, held asks and the snooze rules are the Inbox's. Functions and var only:
+   the first render() calls these before this file has run. */
+var FOCUS={open:false,prod:"all",skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0}};
+var INBOX_ERR=false;  // the last refresh of the open items failed
+function focusOn(){return Boolean(FOCUS&&FOCUS.open)}
+function focusCur(){return FOCUS.card}
+
+// "ok", or why Focus cannot open: nothing waits, the roles are still loading, or a load failed
+function focusState(prod){
+  if(INBOX_ERR||TM.err)return "error";
+  if(tmWanted()&&!TM.data)return "loading";
+  return openLevers(prod).length?"ok":"empty";
+}
+function focusTip(st){
+  return {ok:"Answer what waits on you one item at a time, the item that unblocks the most first.",empty:"Nothing waits on you.",loading:"The inbox is still loading.",error:"The inbox could not be loaded. Retry first."}[st];
+}
+function focusButton(prod){
+  const st=focusState(prod);
+  return `<button type="button" class="btn focus-btn" data-focus-open ${st==="ok"?"":"disabled"} ${T(focusTip(st))}>Focus</button>`;
+}
+function focusBanner(){
+  if(!(INBOX_ERR||TM.err))return "";
+  return `<div class="banner stop focus-err" role="alert">Could not load the inbox${TM.err?`: ${esc(TM.err)}`:""}. What you see may be out of date. <button type="button" class="btn sm" data-focus-retry>Retry</button></div>`;
+}
+function focusRetry(){
+  INBOX_ERR=false;
+  if(TM.err)teamLoad();
+  pollInbox();
+  renderPreservingDraft();
+}
+function focusSetErr(v){
+  if(INBOX_ERR===v)return;
+  INBOX_ERR=v;
+  renderPreservingDraft();
+  if(focusOn())focusDraw();
+}
+
+// when a snooze comes back: the day, and the time unless it is the usual 08:00 UTC
+function snzBackAt(until){return snzDay(until)+(String(until).slice(11,19)==="08:00:00"?"":" "+String(until).slice(11,16)+" UTC")}
+
+function focusQueue(){return focusOrder(openLevers(FOCUS.prod),FOCUS.skipped)}
+function focusOpen(){
+  const prod=prodOK(route.product)?route.product:"all";
+  if(focusState(prod)!=="ok")return;
+  Object.assign(FOCUS,{open:true,prod,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0}});
+  FOCUS.total=openLevers(prod).length;
+  document.body.classList.add("focus-on");
+  $(".app").inert=true;$("#bottombar").inert=true;
+  $("#focus").hidden=false;
+  focusDraw();
+}
+function focusClose(){
+  FOCUS.open=false;FOCUS.snz=false;
+  document.body.classList.remove("focus-on");
+  $(".app").inert=false;$("#bottombar").inert=false;
+  $("#focus").hidden=true;$("#focus").innerHTML="";$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
+  render();
+  $("#main [data-focus-open]")?.focus();
+}
+function focusHead(left,total){
+  const done=total?Math.round((total-left)/total*100):100;
+  return `<div class="fc-head"><span class="fc-left">${left?`${left} of ${total} left`:"Focus"}</span><span class="fc-bar" aria-hidden="true"><i style="width:${done}%"></i></span><button class="btn" type="button" data-fa="exit">Exit <kbd>Esc</kbd></button></div>`;
+}
+function focusDraw(){
+  if(!FOCUS.open)return;
+  const q=focusQueue(),f=$("#focus");
+  if(!q.length){
+    FOCUS.card=null;FOCUS.cur=null;
+    const sn=DATA.levers.filter(l=>snzAsleep(l)&&tmMine(l)&&(FOCUS.prod==="all"||proj(l.project).product===FOCUS.prod)).sort(snzSoonest);
+    f.innerHTML=`${focusHead(0,0)}<div class="fc-body"><div class="fc-clear"><h2>Inbox clear</h2><p class="fog" style="margin:0">Nothing is waiting on you right now.</p>
+      <div class="fc-tallies"><div><b data-n="answered">${FOCUS.n.answered}</b><span>answered</span></div><div><b data-n="snoozed">${FOCUS.n.snoozed}</b><span>snoozed</span></div><div><b data-n="skipped">${FOCUS.skips.length}</b><span>skipped</span></div></div>
+      <p class="fog" style="margin:0" id="fcNextBack">${sn.length?`Next snoozed item returns <b>${esc(snzBackAt(sn[0].snooze.until))}</b> (${esc(sn[0].title)}).`:"Nothing is snoozed, so nothing is coming back."}</p>
+      <button class="btn primary" type="button" data-fa="exit">Back to inbox <kbd>Esc</kbd></button></div></div>`;
+    f.querySelector(".btn.primary")?.focus();
+    return;
+  }
+  const l=q[0],same=FOCUS.cur===l.id,note=same?($("#fcNote")?.value||""):"",typing=same&&document.activeElement?.id==="fcNote";
+  if(!same){FOCUS.cur=l.id;FOCUS.sel=null}
+  FOCUS.card=l;
+  const ro=dlViewer()||Boolean(tmWhyNot(l));  // a viewer, or an item this login may not answer: read only, as in the Inbox
+  FOCUS.ro=ro;
+  const p=proj(l.project),prod=DATA.products[p?.product]?.name||p?.product||"",left=q.length;
+  FOCUS.total=Math.max(FOCUS.total,left);
+  const snzWhy=ro?"":snzWhyNot(l);
+  const opts=l.options.map(([v,t],k)=>`<button type="button" class="fc-opt" role="radio" aria-checked="${FOCUS.sel===k}" data-fa="pick" data-k="${k}">${k<4?`<kbd>${k+1}</kbd>`:`<span class="fc-nokey"></span>`}<span class="lbl">${esc(t)}</span>${v===l.reco?`<span class="badge rec">Recommended</span>`:""}</button>`).join("");
+  const due=focusDueText(l,new Date()),soon=l.due&&focusDueAt(l)-Date.now()<2*864e5;
+  f.innerHTML=`${focusHead(left,FOCUS.total)}
+   <div class="fc-body"><article class="fc-card${same?"":" swap"}" data-id="${esc(l.id)}">
+    <div class="fc-chips"><span class="badge unb" ${T("Agents, projects and PRs waiting on this answer.")}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
+    <div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>
+    <h2>${esc(l.title)}</h2>
+    ${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
+    <div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
+    ${l.why?`<p class="fc-agent">${esc(l.why)}${l.from?` <span class="mono">· ${esc(l.from)}</span>`:""}</p>`:""}
+    ${ro?`<p class="fc-ro" role="note">${esc(tmWhyNot(l)||"You are a viewer: you can read this item. The owner or a member answers it.")}</p>`
+      :`<div class="fc-opts" role="radiogroup" aria-label="Options">${opts}</div>
+    <textarea id="fcNote" placeholder="Anything the agent should know (optional)" aria-label="Optional note"></textarea>`}
+    <div class="fc-msg" id="fcMsg" role="alert"></div>
+   </article></div>
+   <div class="fc-foot"><div class="fc-acts">
+    ${ro?"":`<button class="btn" type="button" data-fa="snooze" ${snzWhy?`disabled ${T(snzWhy)}`:""}>Snooze <kbd>S</kbd></button>`}
+    <button class="btn" type="button" data-fa="next">Next <kbd>N</kbd></button>
+    ${ro?"":`<button class="btn primary" type="button" data-fa="answer" ${FOCUS.busy?"disabled":""}>${FOCUS.busy?"Saving…":`Answer <kbd>↵</kbd>`}</button>`}</div>
+    <div class="fc-hints" aria-hidden="true">${ro?"":`<span><kbd>1</kbd>-<kbd>${Math.min(4,l.options.length)}</kbd> pick</span><span><kbd>Enter</kbd> answer</span><span><kbd>S</kbd> snooze</span>`}<span><kbd>N</kbd> next, to the end</span><span><kbd>Esc</kbd> exit</span></div></div>`;
+  if(note){const ta=$("#fcNote");if(ta){ta.value=note;if(typing)ta.focus()}}
+  $("#focus .fc-body").scrollTop=0;
+}
+function focusErr(m){const e=$("#fcMsg");if(e)e.textContent=m}
+function focusPick(k){
+  const l=focusCur();if(!l||FOCUS.ro||k>=l.options.length)return;
+  FOCUS.sel=k;document.activeElement?.blur?.();
+  $("#focus").querySelectorAll(".fc-opt").forEach((b,x)=>b.setAttribute("aria-checked",x===k));
+  focusErr("");
+}
+function focusAnswer(){
+  const l=focusCur();if(!l||FOCUS.ro||FOCUS.busy||FOCUS.snz)return;
+  const why=tmWhyNot(l);
+  if(why)return focusErr(why);
+  if(FOCUS.sel==null)return focusErr(`Pick an option first: press 1 to ${Math.min(4,l.options.length)}.`);
+  const [choice,label]=l.options[FOCUS.sel],note=$("#fcNote").value;
+  FOCUS.busy=true;focusErr("");
+  $("#focus [data-fa=answer]").disabled=true;
+  ibPostAnswer(l.id,choice,note).then(({r,b})=>{
+    FOCUS.busy=false;
+    if(r.status===403&&!b.refused&&!b.error?.includes("key")){signedOut=true;focusDraw();return focusErr("Signed out: your login expired, so answers cannot be saved. Reload the page to sign in again.")}
+    if(r.status===409){  // answered or closed elsewhere: it leaves the queue
+      DATA.levers=DATA.levers.filter(x=>x.id!==l.id);FOCUS.cur=null;toast(closedMsg(b));focusDraw();return;
+    }
+    if(!r.ok){focusDraw();return focusErr(`Not saved: ${b.error||"the server answered "+r.status}. Your answer is still here; try again.`)}
+    ibAnswerSaved(l.id,choice,b);
+    FOCUS.n.answered++;FOCUS.cur=null;
+    toast("Answered: "+label);
+    focusDraw();
+  },()=>{FOCUS.busy=false;focusDraw();focusErr("Not saved: the server did not answer. Your answer is still here; try again.")});
+}
+function focusNext(){
+  const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
+  const alone=focusQueue().length===1;
+  FOCUS.skipped=FOCUS.skipped.filter(x=>x!==l.id).concat(l.id);
+  if(!FOCUS.skips.includes(l.id))FOCUS.skips.push(l.id);
+  FOCUS.cur=null;
+  toast(alone?"Skipped. It is the only one left.":"Moved to the end of the queue.");
+  focusDraw();
+}
+function focusSnoozeOptions(){
+  const t=focusSnoozeTimes(new Date()),p=snzPresets(),at=d=>d+"T08:00:00Z";
+  return [["1 h",t.hour],["Tonight",t.tonight],["Tomorrow",p[0][1]],["Next week",p[1][1]]].map(([n,u])=>[n,u,snzBackAt(u.length===10?at(u):u)]);
+}
+function focusSnoozeOpen(){
+  const l=focusCur();if(!l||FOCUS.ro||FOCUS.busy||FOCUS.snz)return;
+  const why=snzWhyNot(l);
+  if(why)return focusErr(why);
+  FOCUS.snz=true;
+  const s=$("#focusSnz");
+  s.innerHTML=`<div class="fc-sheet"><h3>Snooze until</h3>${focusSnoozeOptions().map(([n,,when],k)=>`<button type="button" class="fc-opt" data-fa="snz" data-k="${k}"><kbd>${k+1}</kbd><span class="lbl">${n}</span><span class="when">${esc(when)}</span></button>`).join("")}<button class="btn" type="button" data-fa="snzx">Cancel <kbd>Esc</kbd></button></div>`;
+  s.hidden=false;s.querySelector(".fc-opt").focus();
+}
+function focusSnoozeClose(){FOCUS.snz=false;$("#focusSnz").hidden=true;$("#focusSnz").innerHTML=""}
+function focusSnooze(k){
+  const l=focusCur(),o=focusSnoozeOptions()[k];if(!l||!o)return;
+  focusSnoozeClose();
+  snzSave(l.id,{until:o[1]},b=>{
+    FOCUS.n.snoozed++;FOCUS.cur=null;
+    toast("Snoozed until "+snzBackAt(b.snooze.until));
+    focusDraw();
+  },msg=>{focusDraw();focusErr(msg)});
+}
+
+document.addEventListener("click",e=>{
+  const o=e.target.closest("[data-focus-open]");
+  if(o){focusOpen();return}
+  if(e.target.closest("[data-focus-retry]")){focusRetry();return}
+  const b=e.target.closest("[data-fa]");if(!b||!focusOn())return;
+  const a=b.dataset.fa;
+  if(a==="pick")focusPick(+b.dataset.k);
+  else if(a==="answer")focusAnswer();
+  else if(a==="next")focusNext();
+  else if(a==="snooze")focusSnoozeOpen();
+  else if(a==="snz")focusSnooze(+b.dataset.k);
+  else if(a==="snzx")focusSnoozeClose();
+  else if(a==="exit")focusClose();
+});
+// capture phase on window: while Focus is open the page's own keys (j/k, s, 1-4, N, /) must not reach it
+addEventListener("keydown",e=>{
+  if(!focusOn()||e.altKey||e.key==="Tab")return;
+  const k=e.key,typing=/TEXTAREA|INPUT|SELECT/.test(e.target.tagName||"");
+  e.stopPropagation();
+  if(FOCUS.snz){
+    if(k==="Escape"){e.preventDefault();focusSnoozeClose()}
+    else if(/^[1-4]$/.test(k)){e.preventDefault();focusSnooze(+k-1)}
+    return;
+  }
+  if(k==="Escape"){e.preventDefault();if(typing)e.target.blur();else focusClose();return}
+  if((e.metaKey||e.ctrlKey)&&k==="Enter"){e.preventDefault();focusAnswer();return}
+  if(e.metaKey||e.ctrlKey||typing||!FOCUS.card)return;
+  if(/^[1-4]$/.test(k)){e.preventDefault();focusPick(+k-1)}
+  else if(k==="Enter"&&e.target.tagName!=="BUTTON"){e.preventDefault();focusAnswer()}
+  else if(k==="s"||k==="S"){e.preventDefault();focusSnoozeOpen()}
+  else if(k==="n"||k==="N"){e.preventDefault();focusNext()}
+},true);

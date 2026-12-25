@@ -142,3 +142,16 @@ Chosen while building, not part of the validation:
 - A session whose only open question sleeps can still file a new one from chat, from a message written after the snooze.
 - Only an owner snoozes.
 - Agents of a project with a sleeping question remain held, since nobody answered it.
+
+## Inbox Focus mode (validated 2026-12-25)
+The owner validated version 1 of the prototype, with nine acceptance cases.
+- A **Focus** button on the Inbox opens one waiting item at a time, full width, with "N of M left". Keys: `1` to `4` pick an option, `Enter` answers (the note is optional), `S` snoozes, `N` sends the item to the end of the queue, `Esc` exits. Enter with no option picked answers nothing and says so.
+- Order: the item with the most agents, projects and PRs waiting on it first; a tie goes to the sooner deadline; no deadline last; then the one asked first. Each card says why it is first.
+- When the queue is empty, "Inbox clear" shows the answered, snoozed and skipped counts and when the next snoozed item returns.
+- Focus is disabled while the inbox is empty, loading or in error (error offers Retry). At 390 px the Snooze, Next and Answer bar stays at the bottom of a long card, and nothing scrolls sideways.
+
+Chosen while building, not part of the validation:
+- The Inbox items carry no blocking or deadline data, so the build derives it (`build.focus_data`): agents are the waiting sessions that asked the item (and the session that started the asking one); a project counts as 1 when it is live and a phase has blocked units; PRs are the open PRs the item names, by link or `#N` of its project. The deadline is the soonest due day of an unfinished phase of its project.
+- Focus answers and snoozes through the Inbox's own requests and role checks. A viewer reads the card and gets no options, Answer or Snooze. A member sees only the items the Inbox lets them answer; only the owner snoozes.
+- "1 h" and "tonight" need a time, not a day, so `POST /api/inbox/snooze` also takes a UTC timestamp within 14 days. The day form still comes back at 08:00 UTC; the Snoozed list shows the time of a timestamp snooze.
+- Attachments are not in Focus: a card takes a text note only. Open the item in the Inbox to attach a video or an image.

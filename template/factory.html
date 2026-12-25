@@ -191,6 +191,65 @@ main{padding:0 16px 96px;min-width:0}
 .snz-memo{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--fog)}
 .snz-memo b{color:#c9b4fb;font-weight:510}
 @media (max-width:720px){.snz-btn{width:40px;height:40px;margin-top:6px}.snz-mi{height:44px}.snz-pick input,.snz-pick .btn.sm{height:44px;font-size:16px}}
+/* Inbox Focus mode: one item at a time (template/ui/focus.js). The bar at the bottom stays put; nothing scrolls sideways. */
+#focus,#focusSnz{position:fixed;inset:0}
+#focus{z-index:30;background:var(--void);display:flex;flex-direction:column}
+#focus[hidden],#focusSnz[hidden]{display:none}
+#focusSnz{z-index:31;background:rgba(0,0,0,.6);display:flex;align-items:flex-end;justify-content:center}
+body.focus-on{overflow:hidden}
+body.focus-on .toast{bottom:calc(120px + env(safe-area-inset-bottom))}
+.focus-btn{margin-left:8px}
+.fc-head{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:.5px solid var(--graphite);flex:none}
+.fc-left{font-size:14px;color:var(--paper);font-weight:510;white-space:nowrap}
+.fc-bar{flex:1;height:4px;border-radius:2px;background:var(--graphite);overflow:hidden;min-width:20px}
+.fc-bar i{display:block;height:100%;background:var(--lime);transition:width .2s}
+.fc-body{flex:1;overflow-y:auto;overflow-x:hidden;padding:20px 16px 24px}
+.fc-card{width:100%;max-width:1000px;margin:0 auto;display:grid;gap:14px;min-width:0}
+.fc-card.swap{animation:fc-in .18s ease-out}
+@keyframes fc-in{from{opacity:0;transform:translateY(6px)}}
+@media (prefers-reduced-motion:reduce){.fc-card.swap{animation:none}}
+.fc-chips{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.badge.unb{color:var(--paper);background:rgba(99,102,241,.2)}
+.badge.due{color:var(--orange);background:rgba(242,153,74,.1)}
+.fc-first{font-size:12px;color:var(--fog);padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line)}
+.fc-first b{color:var(--mist);font-weight:510}
+.fc-card h2{display:block;font-size:20px;line-height:1.3;color:var(--paper);margin:0;overflow-wrap:anywhere}
+.fc-q{font-size:15px;color:var(--paper);margin:0;overflow-wrap:anywhere}
+.fc-ctx{font-size:13px;color:var(--mist);overflow-wrap:anywhere;display:grid;gap:10px;white-space:pre-line}
+.fc-ctx .sd-note{white-space:normal}
+.fc-ctx a{text-decoration:underline;text-underline-offset:3px}
+.fc-agent{margin:0;font-size:12px;color:var(--fog);overflow-wrap:anywhere}
+.fc-ro{margin:0;padding:10px 12px;border-radius:6px;font-size:13px;color:var(--fog);box-shadow:inset 0 0 0 1px var(--line)}
+.fc-opts{display:grid;gap:6px}
+.fc-opt{display:flex;gap:10px;align-items:flex-start;width:100%;padding:10px 12px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);border:0;cursor:pointer;font-size:14px;color:var(--mist);text-align:left}
+.fc-opt:hover{background:var(--wash)}
+.fc-opt[aria-checked=true]{box-shadow:inset 0 0 0 1.5px var(--mist);color:var(--paper);background:var(--wash)}
+.fc-opt .lbl{flex:1;min-width:0;overflow-wrap:anywhere}
+.fc-nokey{width:18px;flex:none}
+#focus kbd,#focusSnz kbd{font:11px var(--mono);min-width:18px;height:18px;padding:0 5px;display:inline-grid;place-items:center;border-radius:4px;background:var(--wash);box-shadow:inset 0 0 0 1px var(--smoke);color:var(--mist)}
+#focus .btn.primary kbd{background:rgba(0,0,0,.12);box-shadow:none;color:var(--void)}
+#fcNote{font:inherit;font-size:13px;width:100%;min-height:60px;padding:9px 12px;border-radius:6px;border:1px solid var(--line);background:var(--wash2);color:var(--mist);resize:vertical}
+#fcNote:focus{outline:none;border-color:var(--mist)}
+.fc-msg{font-size:12px;color:var(--red);min-height:18px;overflow-wrap:anywhere}
+.fc-foot{flex:none;border-top:.5px solid var(--graphite);background:var(--carbon);padding:10px 16px calc(10px + env(safe-area-inset-bottom))}
+.fc-acts{display:flex;gap:8px;max-width:1000px;margin:0 auto}
+.fc-acts .btn{flex:1;min-width:0;height:44px;justify-content:center}
+.fc-hints{display:none;max-width:1000px;margin:8px auto 0;gap:14px;font-size:12px;color:var(--fog);flex-wrap:wrap}
+.fc-hints span{display:inline-flex;gap:5px;align-items:center}
+@media (min-width:900px){.fc-head,.fc-foot{padding-left:32px;padding-right:32px}.fc-body{padding:32px}.fc-acts .btn{flex:none;height:34px}.fc-acts .primary{margin-left:auto}.fc-hints{display:flex}}
+@media (hover:none){.fc-hints{display:none!important}}
+.fc-sheet{width:100%;max-width:420px;background:var(--obsidian);border-radius:12px 12px 0 0;padding:14px;box-shadow:inset 0 0 0 1px var(--graphite);display:grid;gap:6px;padding-bottom:calc(14px + env(safe-area-inset-bottom))}
+@media (min-width:900px){#focusSnz{align-items:center}.fc-sheet{border-radius:12px}}
+.fc-sheet h3{font-size:14px;margin:0 0 4px}
+.fc-sheet .fc-opt{align-items:center}
+.fc-sheet .when{margin-left:auto;font:12px var(--mono);color:var(--fog);white-space:nowrap}
+.fc-clear{max-width:520px;margin:8vh auto 0;text-align:center;display:grid;gap:14px;justify-items:center}
+.fc-clear h2{display:block;font-size:24px;margin:0}
+.fc-tallies{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;width:100%}
+.fc-tallies>div{padding:12px 8px;border-radius:8px;background:var(--carbon);box-shadow:inset 0 0 0 1px var(--graphite)}
+.fc-tallies b{display:block;font-size:24px;color:var(--paper);font-weight:510}
+.fc-tallies span{font-size:12px;color:var(--fog)}
+.focus-err{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 14px 8px}
 .ib-body{padding:2px 14px 14px 40px}
 .ib-msg{margin:0 14px 14px 40px;padding-top:12px;border-top:.5px dashed var(--graphite);display:grid;gap:8px}
 .ib-msg h3{margin:0;font-size:12px;font-weight:510;color:var(--mist)}
@@ -2955,6 +3014,8 @@ dialog.ask-p.big{width:min(900px,100vw)}
 <div class="scrim" id="scrim"></div>
 <aside class="dq-panel" id="panel" inert aria-label="PR details"></aside>
 <div class="toast" id="toast" style="display:none"></div>
+<div id="focus" role="dialog" aria-modal="true" aria-label="Focus mode" hidden></div>
+<div id="focusSnz" role="dialog" aria-modal="true" aria-label="Snooze" hidden></div>
 <div id="layer"></div>
 <div class="og-veil" id="ogVeil"></div>
 <aside class="og-drawer" id="ogDrawer" aria-label="Agent details"></aside>
@@ -3887,7 +3948,7 @@ function leverRow(l){
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err;
   return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at 08:00 UTC on this day.")}>back ${snzDay(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
+    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back on this day, at 08:00 UTC unless a time is shown.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
     ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
@@ -3909,9 +3970,9 @@ function inbox(prod,withNext=true){
   list.sort((a,b)=>(!!answers[a.id])-(!!answers[b.id])||woke(b).localeCompare(woke(a))||returned(b)-returned(a)||order[a.kind]-order[b.kind]);
   const n=waitingOnYou(prod),ag=DATA.agents.filter(a=>prod==="all"||a.product===prod),c=k=>ag.filter(a=>a.state===k).length;
   const {rows:scoped,pills}=tmScope(list),rows=scoped.filter(l=>!snzAsleep(l)),z=scoped.filter(snzAsleep).sort(snzSoonest);
-  const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzDay(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(leverRow).join("")}</div>`:""}`:"";
-  return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2><span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
-   ${pills}${rows.length?rows.map(leverRow).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzDay(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`}${snoozed}
+  const snoozed=z.length?`<button type="button" class="snz-h" data-snz-toggle aria-expanded="${SNZ.open}"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg><b>Snoozed</b><span class="mono">${z.length}</span><span style="margin-left:auto">next back ${snzBackAt(z[0].snooze.until)}</span></button>${SNZ.open?`<div class="snz-list">${z.map(leverRow).join("")}</div>`:""}`:"";
+  return `<section class="inbox"><div class="panel"><div class="panel-h"><h2>Inbox <span class="ct" ${Tf("Open items waiting for your answer. Snoozed items are not counted.")}>${n}</span></h2>${focusButton(prod)}<span class="hint" style="margin-left:auto" ${Tf("Keyboard shortcuts: j/k move between questions, s snoozes, 1-4 select an option, Cmd/Ctrl+Enter saves.")}><span class="kbd">j</span><span class="kbd">k</span> move <span class="kbd">s</span> snooze <span class="kbd">1–4</span> pick <span class="kbd">${/Mac|iPhone|iPad/.test(navigator.platform)?"⌘↵":"Ctrl ↵"}</span> save</span></div>
+   ${focusBanner()}${pills}${rows.length?rows.map(leverRow).join(""):pills?`<p class="empty">Nothing here waits on you. All items shows the rest.</p>`:z.length?`<p class="empty">Nothing waits on you. ${z.length} snoozed: the next one comes back ${snzBackAt(z[0].snooze.until)}.</p>`:`<div class="empty"><div class="sd-big">${DL_EMPTY.waiting[0]}</div>${dlOwner()?DL_EMPTY.waiting[1]:"When the owner sends you an item it shows here, with its links and history."}</div>`}${snoozed}
    <div class="sum"><span><i class="dot d-running" style="display:inline-block"></i> ${num(c("running"),"Sessions currently running.")} running · ${num(c("waiting"),"Sessions paused waiting on your answer.")} paused for you · <span style="color:var(--red)" ${Tf("Sessions whose last turn failed.")}>${c("failed")} failed</span> · <span style="color:var(--orange)" ${Tf("Sessions paused or stopped due to quota/rate limits.")}>${c("quota")} quota</span></span><span>${num(`${fmtTok(sumTok(ag))} Claude tokens, ${DATA.tokens.window}`,`Total Claude tokens scanned across sessions in ${DATA.tokens.window}.`)} · <a href="#/${prod}/agents">Agents</a></span></div></div>
    ${withNext?`<div class="panel" style="margin-top:12px"><div class="panel-h"><h2>Next, without you</h2></div><ol class="next">${sortProjects(DATA.projects.filter(p=>prod==="all"||p.product===prod)).filter(p=>!p.closedAt&&!isQuiet(p)&&p.next.length).slice(0,4).map(p=>`<li>${esc(p.next[0])}</li>`).join("")||`<li class="fog">No next step posted.</li>`}</ol></div>`:""}</section>`;
 }
@@ -13449,9 +13510,12 @@ function snzRender(){  // a redraw that keeps the typed answer (with caret and f
 function snzRedraw(){if(hasMsgDraft()||pending409.size||dlHb)renderPreservingDraft();else snzRender()}
 let snzSeen=Date.now();
 function snzWake(){const was=snzSeen;snzSeen=Date.now();if(DATA.levers.some(l=>{const t=Date.parse(l.snooze?.until);return t>was&&t<=snzSeen}))snzRedraw()}
-function snzSave(id,body,done){
+function snzSave(id,body,done,failed){  // failed: the caller shows the error itself (Focus), the row keeps none
   SNZ.menu=null;SNZ.seq++;SNZ.rows[id]={busy:true};snzRender();
-  const fail=t=>{SNZ.rows[id]={err:`Could not ${body.undo?"undo":body.until?"snooze":"un-snooze"}: ${t}.`,retry:()=>snzSave(id,body,done)};snzRender()};
+  const fail=t=>{
+    const msg=`Could not ${body.undo?"undo":body.until?"snooze":"un-snooze"}: ${t}.`;
+    if(failed){delete SNZ.rows[id];snzRender();failed(msg);return}
+    SNZ.rows[id]={err:msg,retry:()=>snzSave(id,body,done)};snzRender()};
   fetch("api/inbox/snooze"+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({id,...body})})
    .then(r=>r.json().catch(()=>({})).then(b=>{
      if(r.status===403&&!b.refused&&!b.error?.includes("key"))signedOut=true;
@@ -13816,8 +13880,8 @@ document.addEventListener("submit",e=>{
   const files=vbSend(vk);
   btn.disabled=true;btn.textContent="Saving…";
   const id=f.dataset.form,fail=t=>{btn.disabled=false;btn.textContent="Save answer";msg.innerHTML=`<span class="err">Not saved: ${esc(t)}. Your answer is still here; try again.</span>`};
-  fetch((dlHolds(DATA.levers.find(x=>x.id===id)||{})?"api/inbox/answer":"api/answers")+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note:f.note.value,...(files.length?{files}:{})}})})
-   .then(r=>r.json().catch(()=>({})).then(b=>{
+  ibPostAnswer(id,choice,f.note.value,files)
+   .then(({r,b})=>{
      if(r.status===403&&!b.refused&&!b.error?.includes("key")){btn.disabled=false;btn.textContent="Save answer";signedOut=true;renderPreservingDraft();return}
      if(r.status===409){
        btn.disabled=false;btn.textContent="Save answer";
@@ -13835,12 +13899,22 @@ document.addEventListener("submit",e=>{
        return;
      }
      if(!r.ok)return fail(b.error||"the server answered "+r.status);
-     const {held,...saved}=b;
-     for(const k in answers)delete answers[k];Object.assign(answers,saved);delete lvDrafts[id];vbForget(vk);openLever=null;dirty=false;
-     syncProtoWrongFromAnswer(id,choice);
-     askDecided(id,choice,held);render()
-   }),()=>fail("the server did not answer"));
+     vbForget(vk);openLever=null;dirty=false;
+     ibAnswerSaved(id,choice,b);render()
+   },()=>fail("the server did not answer"));
 });
+// the one answer request, for the Inbox form and for Focus: held asks and sent items go to their own route
+function ibPostAnswer(id,choice,note,files){
+  return fetch((dlHolds(DATA.levers.find(x=>x.id===id)||{})?"api/inbox/answer":"api/answers")+Q,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({[id]:{choice,note,...(files?.length?{files}:{})}})})
+   .then(r=>r.json().catch(()=>({})).then(b=>({r,b})));
+}
+// what a saved answer changes on the page, before the redraw
+function ibAnswerSaved(id,choice,b){
+  const {held,...saved}=b;
+  for(const k in answers)delete answers[k];Object.assign(answers,saved);delete lvDrafts[id];
+  syncProtoWrongFromAnswer(id,choice);
+  askDecided(id,choice,held);
+}
 let closedInfo={};
 const pending409=new Set();
 function renderPreservingDraft(){
@@ -13912,7 +13986,8 @@ function pollInbox(){
   fetch("api/inbox/open"+Q)
     .then(r=>r.json().catch(()=>({})).then(b=>{
       if(r.status===403&&!b.error?.includes("key")){if(!signedOut){signedOut=true;renderPreservingDraft()}return}
-      if(!r.ok||!Array.isArray(b.open))return;
+      if(!r.ok||!Array.isArray(b.open))return focusSetErr(true);
+      focusSetErr(false);
       if(b.closed)Object.assign(closedInfo,b.closed);
       const openSet=new Set(b.open);
       const prev=DATA.levers.length;
@@ -13935,11 +14010,12 @@ function pollInbox(){
         if(quiet())render();
         else renderPreservingDraft();
       }
+      if(focusOn())focusDraw();
     }))
-    .catch(()=>{});
+    .catch(()=>focusSetErr(true));
 }
 // one quiet test for redraws and the auto-reload: no unsaved answer, no message draft, no 409 notice on screen, no Ask panel in use
-const quiet=()=>!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing&&!askHolds();
+const quiet=()=>!focusOn()&&!dirty&&!SNZ.menu&&!hasMsgDraft()&&pending409.size===0&&!document.querySelector(".rm-drawer, .modal, dialog[open]:not(#askPanel), .capedit")&&!QB.editing&&!askHolds();
 setInterval(()=>{if(quiet()){if(refreshIn<=0)return location.reload();refreshIn--}snzWake();tick()},1000);
 setInterval(pollInbox,30000);
 window.addEventListener("focus",pollInbox);
