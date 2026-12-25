@@ -690,8 +690,9 @@ def load_events(since_sec, warnings=None, now=None, cache_data=None):
 
 
 def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map=None, hcs=None, token_warnings=None,
-                             out_events=None):
-    """Collect telemetry across providers, produce tokenHistory and agentTokens."""
+                             out_events=None, only_sessions=None):
+    """Collect telemetry across providers, produce tokenHistory and agentTokens.
+    only_sessions: when given, only events of these session ids count (an event with no session never does)."""
     now = now or datetime.now(timezone.utc)
     now_utc = now.replace(tzinfo=timezone.utc) if now.tzinfo is None else now.astimezone(timezone.utc)
     today = now.date()
@@ -721,6 +722,8 @@ def token_history_and_agents(rows, sessions, now=None, warnings=None, thread_map
     # Finding 8: write only when something changed
     save_tokens_cache(tokens_cache, dirty=dirty)
 
+    if only_sessions is not None:
+        loaded_events = [e for e in loaded_events if e.get("session_id") in only_sessions]
     if out_events is not None:
         out_events.extend(loaded_events)
 

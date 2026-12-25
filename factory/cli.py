@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
 import time
 import unicodedata
@@ -1441,12 +1442,32 @@ INSTANCE_COMMANDS = frozenset({
     "board", "events", "whoami", "levels", "secret"})
 
 
+def instances_each(a):
+    """Run a command once per instance, each with that instance's home (cron's way to run a job on every instance).
+    With no instances.json it runs once, on the home itself. Every instance runs even when one fails."""
+    reg = store.instances()
+    base = {k: v for k, v in os.environ.items() if k != "FACTORY_INSTANCE"}
+    runs = []
+    for iid in reg or [None]:
+        if iid:
+            print(f"factory: instances each: {iid}", file=sys.stderr, flush=True)
+        try:
+            code = subprocess.run(a.argv, env={**base, **(store.instance_env(iid) if iid else {})}).returncode
+        except OSError as e:  # the command could not start: a failed run, and the other instances still run
+            print(f"factory: instances each: {e}", file=sys.stderr)
+            code = 127
+        runs.append({"id": iid or "main", "exit": code})
+    a.exit_code = 1 if any(r["exit"] for r in runs) else 0
+    return {"runs": runs}, "\n".join(f"{r['id']}: exit {r['exit']}" for r in runs)
+
+
 @contextlib.contextmanager
 def instance_home(a):
     """--instance <id> (or $FACTORY_INSTANCE) runs the command, and any process it starts, on that instance's home.
     With neither it is instance #1, as before. Children get FACTORY_HOME and FACTORY_MACHINE_HOME, not FACTORY_INSTANCE."""
     iid = a.instance or os.environ.get("FACTORY_INSTANCE")
-    home = store.instance_dir(iid) if iid else None  # a bad id says so before anything else
+    if iid:
+        store.instance_dir(iid)  # a bad id says so before anything else
     if iid and a.cmd not in INSTANCE_COMMANDS:
         raise FactoryError(f"`factory {a.cmdname}` uses the machine, not one instance: drop --instance and unset "
                            f"FACTORY_INSTANCE (instance commands: {', '.join(sorted(INSTANCE_COMMANDS))})")
@@ -1454,10 +1475,9 @@ def instance_home(a):
         yield
         return
     saved = {k: os.environ.get(k) for k in ("FACTORY_HOME", "FACTORY_INSTANCE", "FACTORY_MACHINE_HOME")}
-    machine = store.root()  # kept visible: the registry lives there, and a home with no team must grant nothing
-    os.environ["FACTORY_HOME"] = home
-    os.environ["FACTORY_MACHINE_HOME"] = machine
+    env = store.instance_env(iid)  # the machine home stays visible: the registry lives there, and a home with no team must grant nothing
     os.environ.pop("FACTORY_INSTANCE", None)
+    os.environ.update(env)
     try:
         yield
     finally:
@@ -4139,6 +4159,8 @@ def parser():
     cmd(g, "list", instances_list, "list the instances")
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
+    p = cmd(g, "each", instances_each, "run a command once per instance, with FACTORY_HOME set to each one; exit 1 if any run fails")
+    p.add_argument("argv", nargs="+", metavar="command", help="the command and its arguments, after --")
 
     g = group("key", "access keys")
     cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key", write=True)

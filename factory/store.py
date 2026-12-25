@@ -142,6 +142,17 @@ def instance_dir(iid, reg=None):
     return os.path.normpath(os.path.join(root(), reg[iid]["dir"]))
 
 
+def instance_env(iid):
+    """The environment of a process that runs on instance iid: its home, and the machine home where the registry lives."""
+    return {"FACTORY_HOME": instance_dir(iid), "FACTORY_MACHINE_HOME": root()}
+
+
+def added_instance():
+    """True for work on an instance other than #1: a request bound to its home, or a process started with instance_env.
+    Compares real paths and reads no registry, so it is cheap enough to ask once per row."""
+    return os.path.realpath(home()) != os.path.realpath(root())
+
+
 def path(*parts):
     return os.path.join(home(), *parts)
 

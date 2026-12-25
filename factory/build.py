@@ -149,6 +149,14 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
             rows, sessions = t3.agents(products, projects, now, con, proj_out=proj_out, include_gone_proj=True)
             thread_map, hcs = t3.thread_attribution_map(con, products, projects, proj=proj_out or None)
             rates = t3.success_rates(con, now)
+        if store.added_instance():
+            # T3 is the machine's: this instance keeps the threads linked to its own projects. A thread with no
+            # project stays on instance #1's page, and a token or cost row follows its thread.
+            ids = {p["id"] for p in projects}
+            rows = [r for r in rows if r.get("project") in ids]
+            kept = {r["hc"] for r in rows}
+            sessions = {hc: s for hc, s in sessions.items() if hc in kept}
+            thread_map = {sid: t for sid, t in thread_map.items() if t.get("project") in ids}
         agents_down = None
     except (sqlite3.Error, t3.T3SchemaError, OSError, store.FactoryError) as e:
         saved = store.read("agents-last.json", {})
@@ -196,7 +204,7 @@ def agents_data(products, projects, now, warnings, cost_ctx=None):
     out_events = [] if cost_ctx is not None else None
     token_history, agent_tokens, meta = tokens.token_history_and_agents(
         rows, sessions, now, warnings, thread_map=thread_map, hcs=hcs,
-        token_warnings=token_warnings, out_events=out_events)
+        token_warnings=token_warnings, out_events=out_events, only_sessions=set(thread_map) if store.added_instance() else None)
     if cost_ctx is not None:
         cost_ctx["events"] = out_events
         cost_ctx["thread_map"] = thread_map
@@ -410,6 +418,7 @@ def autopilot_data(products, projects, now, warnings):
     except Exception as e:
         by_thread, t3_error = {}, (str(e).splitlines()[0] if str(e) else type(e).__name__)
     inbox_threads = autopilot.open_inbox_threads()
+    own = {p["id"] for p in projects}  # an added instance offers only the sessions linked to its own projects
     rows = []
     for pid in sorted(cfg.get("projects", {})):
         entry = cfg["projects"][pid]
@@ -486,7 +495,8 @@ def autopilot_data(products, projects, now, warnings):
             "error": None, "t3Error": t3_error,
             "next_run": _next_run(now), "last_check": max((r["checked_at"] for r in rows if r["checked_at"]), default=None),
             "last_nudged": nudged, "last_skipped": skipped,
-            "sessions": autopilot_sessions(by_thread)}
+            "sessions": autopilot_sessions({t: r for t, r in by_thread.items() if r.get("project") in own}
+                                           if store.added_instance() else by_thread)}
 
 
 def autopilot_sessions(by_thread):
@@ -920,8 +930,9 @@ def collect(now=None):
         warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {t3.db_path()}")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     all_prs = {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}
-    try:
-        control_block = pm.control_view(now, prs=all_prs, events=all_events, session_to_thread=session_to_thread)
+    try:  # its agents, accounts and fill queue are the machine's: /api/control answers instance #1 only
+        control_block = None if store.added_instance() else pm.control_view(
+            now, prs=all_prs, events=all_events, session_to_thread=session_to_thread)
     except Exception as e:
         warnings.append(f"control: {e}")
         control_block = None

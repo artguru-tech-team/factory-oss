@@ -13,7 +13,7 @@ import threading
 import unittest
 from unittest import mock
 
-from factory import cli, config, doctor, store, team
+from factory import cli, config, cron, doctor, store, team
 
 TEAM = {"people": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"}}}
 
@@ -292,6 +292,63 @@ class InitTest(Base):
         code, out, _ = self.run_cli("--instance", "main", "config", "get", "owner.name")
         self.assertEqual((code, out.strip()), (0, "Main owner"))
         self.assertEqual(self.run_cli("--instance", "nope", "config", "get", "owner.name")[0], 1)
+
+
+class EachTest(Base):
+    """`instances each -- <cmd>`: what cron wraps around the jobs that work on one instance's data."""
+
+    def setUp(self):
+        super().setUp()
+        self.out = os.path.join(self.root, "ran.txt")
+        # the command notes the home, the added-instance flag and the instance variable it saw, then exits with $EXIT_ON's code
+        self.cmd = [sys.executable, "-c",
+                    "import os,sys\n"
+                    "added=os.environ.get('FACTORY_ADDED_INSTANCE','-')\n"
+                    "open(sys.argv[1],'a').write(os.environ['FACTORY_HOME']+'|'+added+'|'+os.environ.get('FACTORY_INSTANCE','-')+'\\n')\n"
+                    "sys.exit(3 if os.environ.get('EXIT_ON')==added else 0)", self.out]
+
+    def each(self, *cmd, env=None):
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, env or {}), contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(err):
+            code = cli.main(["instances", "each", "--", *(cmd or self.cmd)])
+        return code, out.getvalue(), err.getvalue()
+
+    def ran(self):
+        with open(self.out) as f:
+            return [line.split("|") for line in f.read().splitlines()]
+
+    def test_the_command_runs_once_per_instance_with_its_home(self):
+        write_registry(self.root)
+        code, out, _ = self.each(env={"FACTORY_INSTANCE": "acme-studio"})  # a variable meant for the CLI never reaches the command
+        self.assertEqual(code, 0)
+        self.assertEqual(self.ran(), [[self.root, "-", "-"], [os.path.join(self.root, "instances", "acme-studio"), "1", "-"]])
+        self.assertIn("main: exit 0", out)
+        self.assertEqual(os.environ["FACTORY_HOME"], self.root)  # the parent is unchanged
+
+    def test_a_failed_run_fails_the_command_and_the_other_instances_still_run(self):
+        write_registry(self.root)
+        code, out, _ = self.each(env={"EXIT_ON": "-"})  # fails on instance #1 only
+        self.assertEqual(code, 1)
+        self.assertEqual(len(self.ran()), 2)
+        self.assertIn("main: exit 3", out)
+        self.assertIn("acme-studio: exit 0", out)
+
+    def test_a_command_that_cannot_start_is_a_failed_run_too(self):
+        write_registry(self.root)
+        code, out, _ = self.each(os.path.join(self.root, "no-such-program"))
+        self.assertEqual(code, 1)
+        self.assertIn("main: exit 127", out)
+        self.assertIn("acme-studio: exit 127", out)
+
+    def test_with_no_registry_it_runs_once_on_the_home_itself(self):
+        code, out, _ = self.each()
+        self.assertEqual((code, self.ran()), (0, [[self.root, "-", "-"]]))
+        self.assertIn("main: exit 0", out)
+
+    def test_cron_runs_the_instance_jobs_through_each(self):
+        """deploy/crontab.txt wraps exactly these jobs; the machine's own jobs (quota, release, uptime, offices) stay single."""
+        wrapped = {job for job, _, command in cron.job_lines(cron.FILE.read_text()) if " instances each -- " in command}
+        self.assertEqual(wrapped, {"build", "autopilot", "sweep", "relay", "inbox-sweep", "inbox-tidy"})
 
 
 class DoctorTest(Base):

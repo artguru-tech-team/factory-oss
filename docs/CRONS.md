@@ -53,6 +53,22 @@ push heartbeat (README, Job runs): Kuma watches it from outside and alerts when 
 And `jobs.json` is telemetry, never a gate: an unreadable record file is reset, so it can never
 stop the jobs it measures.
 
+## Several instances
+
+With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
+Six jobs work on that data, so their cron lines run through `factory instances each -- <command>`, one
+run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`,
+`relay`, `inbox-sweep` and `inbox-tidy`. Runs go one after the other. Every instance runs even when
+one fails, and `each` exits 1 if any run failed, so the `factory job run` record shows it. With no
+`instances.json`, `each` runs the command once on the home, so the line behaves as it did.
+
+The other jobs stay single and run on instance #1's home: they read the machine (T3, quota, tokens,
+uptime, the public office) or send mail and GitHub traffic for the machine's products (`release*`,
+`fixlane*`, `notify`, `digest`, `merges*`, `pm*`, `retro*`, `supervise*`, `chatscan`). A job moves
+to `each` when its data is per instance and its reads are filtered, as the page build is: an added
+instance's page keeps only the T3 threads linked to its own projects, with their tokens and costs.
+The jobs idle until an instance has products with repos. Its build still writes the page that tells the owner to add one.
+
 ## The factory's own jobs
 
 | Job id | Cron | Window | What it does | Log |
