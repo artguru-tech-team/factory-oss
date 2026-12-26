@@ -33,6 +33,21 @@ class Snooze(Base):
         self.assertFalse(store.snoozed(self.got("a1"), due))
         self.assertFalse(store.snoozed(self.got("a2"), NOW))
 
+    def test_a_timestamp_snooze_comes_back_at_that_time_not_at_08(self):  # Focus: "1 h" and "tonight"
+        at = NOW + timedelta(hours=1)
+        s = pm.snooze_item("a1", store.iso(at), now=NOW)
+        self.assertEqual(s, {"until": store.iso(at), "at": store.iso(NOW)})
+        self.assertTrue(store.snoozed(self.got("a1"), at - timedelta(seconds=1)))
+        self.assertFalse(store.snoozed(self.got("a1"), at))
+
+    def test_a_timestamp_snooze_must_be_ahead_and_within_two_weeks(self):
+        for bad, why in ((store.iso(NOW), "in the future"), (store.iso(NOW - timedelta(hours=1)), "in the future"),
+                         (store.iso(NOW + timedelta(days=15)), "within 14 days"), ("2026-11-12T25:00:00Z", "bad time")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(store.FactoryError, why):
+                pm.snooze_item("a1", bad, now=NOW)
+        self.assertNotIn("snooze", self.got("a1"))
+        self.assertEqual(pm.snooze_item("a1", store.iso(NOW + timedelta(days=14)), now=NOW)["until"], store.iso(NOW + timedelta(days=14)))
+
     def test_unsnooze_is_back_at_once_and_undo_takes_one_step_back(self):
         first = pm.snooze_item("a1", DAY, now=NOW)
         back = pm.snooze_item("a1", None, now=NOW)
@@ -70,8 +85,14 @@ class Snooze(Base):
             with self.subTest(iid=iid), self.assertRaisesRegex(store.FactoryError, why):
                 pm.snooze_item(iid, DAY, now=NOW)
 
+    def test_the_day_form_is_capped_at_a_year(self):
+        edge = (NOW + timedelta(days=365)).date().isoformat()
+        self.assertEqual(pm.snooze_item("a1", edge, now=NOW)["until"], f"{edge}T08:00:00Z")
+        with self.assertRaisesRegex(store.FactoryError, "within 365 days"):
+            pm.snooze_item("a1", (NOW + timedelta(days=366)).date().isoformat(), now=NOW)
+
     def test_api(self):
-        far = (NOW + timedelta(days=3650)).date().isoformat()
+        far = (NOW + timedelta(days=300)).date().isoformat()
         status, body = serve.save_snooze({"id": "a1", "until": far})
         self.assertEqual((status, body["id"], body["snooze"]["until"]), (200, "a1", f"{far}T08:00:00Z"))
         self.assertEqual(serve.open_inbox()["snooze"], {"a1": body["snooze"]})
@@ -85,14 +106,14 @@ class Snooze(Base):
         self.assertIsNone(team.refusal(team.OWNER, "/api/inbox/snooze"))
 
     def test_a_snoozed_item_waits_on_nobody(self):
-        far = (NOW + timedelta(days=3650)).date().isoformat()
+        far = (NOW + timedelta(days=300)).date().isoformat()
         pm.snooze_item("a1", far)
         people = [{"id": "o", "role": "owner", "projects": {}}]
         self.assertEqual([x["id"] for x in team.waiting_on(people, store.inbox()["items"], {})["o"]], ["a2", "a3"])
         self.assertEqual([s["id"] for s in pm.signals(NOW)["signals"] if s["src"] == "Inbox"], ["inbox:a2"])
 
     def test_cli(self):
-        far = (NOW + timedelta(days=3650)).date().isoformat()
+        far = (NOW + timedelta(days=300)).date().isoformat()
         code, out, err = run("snooze", "a1", far)
         self.assertEqual((code, out["snooze"]["until"]), (0, f"{far}T08:00:00Z"), err)
         self.assertEqual(run("snooze", "a1", "--off")[0], 0)

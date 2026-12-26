@@ -142,3 +142,18 @@ Chosen while building, not part of the validation:
 - A session whose only open question sleeps can still file a new one from chat, from a message written after the snooze.
 - Only an owner snoozes.
 - Agents of a project with a sleeping question remain held, since nobody answered it.
+
+## Inbox Focus mode (validated 2026-12-25)
+The owner validated version 1 of the prototype, with nine acceptance cases.
+- A **Focus** button on the Inbox opens one waiting item at a time, full width, with "N of M left". Keys: `1` to `4` pick an option, `Enter` answers (the note is optional), `S` snoozes, `N` sends the item to the end of the queue, `Esc` exits. Enter with no option picked answers nothing and says so.
+- Order: the item with the most agents, projects and PRs waiting on it first; a tie goes to the sooner deadline; no deadline last; then the one asked first. Each card says why it is first.
+- When the queue is empty, "Inbox clear" shows the answered, snoozed and skipped counts and when the next snoozed item returns.
+- Focus is disabled while the inbox is empty, loading or in error (error offers Retry). At 390 px the Snooze, Next and Answer bar stays at the bottom of a long card, and nothing scrolls sideways.
+
+Chosen while building, not part of the validation:
+- The Inbox items carry no blocking or deadline data, so the build derives it (`build.focus_data`): agents are the waiting sessions that asked the item (and the session that started the asking one); a project counts as 1 when it is live and a phase has blocked units; PRs are the open PRs the item names, by link or `#N` of its project. The deadline is the soonest due day of an unfinished phase of its project.
+- Focus answers and snoozes through the Inbox's own requests and role checks. A viewer reads the card and gets no options, Answer or Snooze. A member sees only the items the Inbox lets them answer; only the owner snoozes.
+- The Focus snooze times follow the browser's clock: "1 h" is an hour from now, "Tonight" is 20:00 (three hours on, on the hour, once 20:00 is under an hour away or past), "Tomorrow" is 09:00 and "Next week" is 09:00 seven days ahead. The page converts them to a UTC timestamp, so `POST /api/inbox/snooze` also takes `YYYY-MM-DDTHH:MM:SSZ` in the future and within 14 days. The sheet, the toast and the Snoozed list show the return time in the browser's time zone. The day form still comes back at 08:00 UTC and is now capped at 365 days.
+- A redraw of the open card (the 30 s poll, window focus) leaves an unchanged card alone, and keeps the scroll, the note, the caret and the picked option when the card is rebuilt. Esc keeps a half-typed Inbox answer. Opening Focus moves keyboard focus into the card, Tab stays inside the overlay, and Esc returns focus to the Focus button.
+- "Why this is first" says "Next after the ones you skipped" when a skipped item would have ranked above, and "same deadline; it has waited longer" for equal deadlines. A bare `#N` in an item counts as a PR only when the project has one PR with that number (two repos with the same number count none).
+- Attachments are not in Focus: a card takes a text note only. Open the item in the Inbox to attach a video or an image.

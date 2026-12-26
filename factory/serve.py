@@ -5,7 +5,7 @@ GET  /api/answers      saved answers of the open inbox items
 GET  /api/inbox/open   open inbox item ids ({"open": [ids...]})
 GET  /api/events       ?since=SEQ: the event log after SEQ ({"missed", "oldest", "events"})
 GET  /api/uploads/<id> one attached video or image, in byte ranges
-POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | null} or {"id": ..., "undo": <the snooze it returned>}
+POST /api/inbox/snooze {"id": "<item id>", "until": "YYYY-MM-DD" | "YYYY-MM-DDTHH:MM:SSZ" (within 14 days) | null} or {"id": ..., "undo": <the snooze it returned>}
 POST /api/answers      {"<item id>": {"choice": "a", "note": "...", "files": [{"id"}]}}: merged into answers.json
 GET  /api/ask[/route]  the Ask panel: questions of a context, or who would answer; POST /api/ask sends one, or holds
                        a "Do it" until the owner answers its Today item (owner)

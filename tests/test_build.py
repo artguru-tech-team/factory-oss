@@ -484,6 +484,25 @@ class TwoInstanceTest(unittest.TestCase):
             self.assertEqual(t3.thread_project("t-op", {"pid": "w-main", "title": self.TITLES["t-op"], "payload": {}},
                                                {}, {"w-main": "/w/main"}, store.products(), store.projects(), {}), None)
 
+    def test_focus_counts_nothing_of_the_machine_on_an_added_instance(self):
+        """Focus's "unblocks" for an item that names the machine's thread or the machine's PR: 0 on Acme's page, and it
+        reads neither T3 nor gh (it works on the rows the build already holds)."""
+        project = lambda pid, prs: {"id": pid, "closedAt": None, "parked": False, "prs": prs, "phases": []}
+        item = lambda pid, thread, text: {"id": "x", "project": pid, "thread": thread, "title": "Ship it?", "short": "", "context": text}
+        machine = [{"thread": "t-op", "hc": "AAAA", "state": "waiting", "project": None}]  # instance #1's, linked to no project
+        own = [{"thread": "t-acme", "hc": "BBBB", "state": "waiting", "project": "acme-proj"}]
+        prs = {"o/main#5": ["Machine PR", "pass", "Open"], "o/acme#7": ["Acme PR", "pass", "Open"]}
+        boom = AssertionError("Focus read the machine")
+        with mock.patch.object(t3, "connect", side_effect=boom), mock.patch.object(sources, "prs_for", side_effect=boom):
+            with store.bind(self.homes["acme-studio"]):
+                got = build.focus_data(item("acme-proj", "t-op", "https://github.com/o/main/pull/5"), machine + own, [project("acme-proj", ["o/acme#7"])], prs)
+                self.assertEqual(got["unblocks"], {"agents": 0, "projects": 0, "prs": 0})
+                mine = build.focus_data(item("acme-proj", "t-acme", "https://github.com/o/main/pull/5 and #7"), machine + own, [project("acme-proj", ["o/acme#7"])], prs)
+                self.assertEqual(mine["unblocks"], {"agents": 1, "projects": 0, "prs": 1})  # its own thread and its own PR still count
+            with store.bind(self.homes["main"]):  # the control: instance #1 counts the machine's
+                got = build.focus_data(item("main-proj", "t-op", "https://github.com/o/main/pull/5"), machine, [project("main-proj", [])], prs)
+                self.assertEqual(got["unblocks"], {"agents": 1, "projects": 0, "prs": 1})
+
     def test_a_cli_run_on_an_added_instance_filters_too(self):
         """`factory --instance acme-studio build` runs on Acme's home, with the machine home beside it."""
         env = store.instance_env("acme-studio")

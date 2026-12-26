@@ -8,6 +8,7 @@ import contextlib
 import glob
 import json
 import os
+import re
 import sqlite3
 import sys
 import time
@@ -932,6 +933,8 @@ def collect(now=None):
         warnings.append(f"Open in T3 is off: the T3 environment id cannot be read next to {store.machine_path(t3.db_path())}")
     t3_cfg = {"url": t3_url, "env": t3_env} if (t3_url and t3_env) else None
     all_prs = {**rows, **sources.prs_for([k for k in pr_keys if k not in asked], warnings)}
+    for lv in levers:
+        lv.update(focus_data(lv, agents, projects, all_prs))
     try:  # its agents, accounts and fill queue are the machine's: /api/control answers instance #1 only
         control_block = None if store.added_instance() else pm.control_view(
             now, prs=all_prs, events=all_events, session_to_thread=session_to_thread)
@@ -1041,6 +1044,37 @@ def lever(it, handles=None):
     lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
     lv["snooze"] = it.get("snooze")
     return lv
+
+
+PR_IN_TEXT = re.compile(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)|#(\d+)")
+
+
+def focus_data(lv, agents, projects, prs):
+    """What waits on this open item, for the Inbox's Focus mode, from data the page already has.
+    agents: sessions paused on it (the one that asked, from its thread, and its parent). projects: 1 when its project is live and a phase
+    has units blocked. prs: open PRs it names, by link or #N (a bare #N means one of its project's PRs).
+    due: the soonest due day of an unfinished phase of its project, or None (an item has no deadline of its own).
+    On an added instance only its own count: agents linked to its projects, and PRs of its projects. It reads no T3 and no gh."""
+    p = next((x for x in projects if x["id"] == lv["project"]), None)
+    live = bool(p) and not p.get("closedAt") and not p.get("parked")
+    phases = [ph for ph in (p or {}).get("phases") or [] if ph[1] < ph[2]]  # [name, merged, total, start, due, inPR, blocked]
+    text = " ".join(str(lv.get(k) or "") for k in ("title", "short", "context"))
+    own = {k.lower() for k in (p or {}).get("prs") or []}
+    mine = {}  # bare number -> the project's PRs with it; a number in two repos is ambiguous
+    for k in (p or {}).get("prs") or []:
+        mine.setdefault(k.split("#")[1], []).append(k)
+    added = store.added_instance()  # an added instance owns its projects' PRs and its linked threads, not the machine's
+    named = set()
+    for repo, num, bare in PR_IN_TEXT.findall(text):
+        key = f"{repo}#{num}" if num else (mine[bare][0] if len(mine.get(bare, [])) == 1 else None)
+        row = next((v for k, v in prs.items() if key and k.lower() == key.lower()), None)
+        if row and row[2] not in ("Merged", "Closed") and (not added or key.lower() in own):
+            named.add(key.lower())
+    asked = next((a for a in agents if lv.get("thread") and a.get("thread") == lv["thread"]), None)
+    paused = lambda a: a.get("state") == "waiting" and t3.own_row(a) and (a is asked or bool(asked and asked.get("parent")) and a.get("hc") == asked["parent"])  # the asking session, and the one that started it
+    return {"unblocks": {"agents": sum(1 for a in agents if paused(a)),
+                         "projects": int(live and any(ph[6] for ph in phases)), "prs": len(named)},
+            "due": min((ph[4] for ph in phases if ph[4]), default=None) if live else None}
 
 
 def render(data):
