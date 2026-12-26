@@ -243,9 +243,9 @@ class PhoneTest(unittest.TestCase):
         req = self.add_phone()
         self.age_requests(6)
         ph = self.phone_client()
-        st, b = ph.req("/m/api/pair/start", {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]})
-        self.assertIn(st, (400, 410))
-        self.assertTrue(b["error"])
+        again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
+        self.assertEqual(ph.req("/m/api/pair/start", again), (410, {"error": phone.EXPIRED}))
+        self.assertEqual(ph.req("/m/api/pair/start", again), (410, {"error": phone.EXPIRED}))  # once closed, still told why
         self.assertEqual(ph.req("/m/api/me")[0], 401)
         req, ph, n = self.refused(by_code)
         self.age_requests(6)
@@ -253,13 +253,16 @@ class PhoneTest(unittest.TestCase):
         self.assert_signed_out(ph, req, 410)
         # already used: a second scan or code cancels the request for both phones
         req, ph, n = self.refused(by_code)
-        st, b = self.phone_client().req("/m/api/pair/start", {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]})
-        self.assertIn(st, (400, 410))
-        self.assertTrue(b["error"])
+        again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", again), (410, {"error": phone.USED}))
         self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 409)
         self.assert_signed_out(ph, req)
-        # and a paired request cannot be used again
-        self.pair(by_code=by_code)
+        # and a paired request cannot be used again: its code or link is refused as used
+        req, ph, n = self.refused(by_code)
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 200)
+        self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        again = {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]}
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", again), (410, {"error": phone.USED}))
         self.assertEqual(len(self.desk.req("/api/phones")[1]["phones"]), 1)
 
     def test_c22_scanned_qr_refused_on_wrong_number_deny_expiry_or_reuse(self):
@@ -537,6 +540,55 @@ class PhoneTest(unittest.TestCase):
         st, b = ph.req("/m/api/answers", {"a1": {"choice": "a", "note": ""}})  # sent late, from the offline queue
         self.assertEqual((st, b["id"]), (409, "a1"))
         self.assertEqual(self.desk.req("/api/answers")[1]["a1"]["choice"], "b")
+
+    def test_a_desktop_answer_during_a_phone_answer_is_never_replaced(self):
+        # the phone's "already answered" check runs under the lock: a desktop answer that lands while the phone's
+        # request is still routing (before the lock) wins, and the phone gets 409
+        ph = self.pair()
+        entered, go, calls, out = threading.Event(), threading.Event(), [], []
+        real = serve.relay.threadless_route
+
+        def slow(it):
+            calls.append(it["id"])
+            if len(calls) == 1:
+                entered.set()
+                go.wait(5)
+            return real(it)
+        with mock.patch.object(serve.relay, "threadless_route", side_effect=slow):
+            t = threading.Thread(target=lambda: out.append(ph.req("/m/api/answers", {"a1": {"choice": "a", "note": ""}})))
+            t.start()
+            self.assertTrue(entered.wait(5))
+            self.assertEqual(self.desk.req("/api/answers", {"a1": {"choice": "b", "note": ""}})[0], 200)
+            go.set()
+            t.join(10)
+        self.assertEqual(out[0][0], 409)
+        self.assertEqual(self.desk.req("/api/answers")[1]["a1"]["choice"], "b")
+
+    def test_the_phone_inbox_is_what_waits_on_its_owner(self):
+        # the desktop's rule (team.waiting_on): an applied item is information, a delegated one waits on its holder
+        box = store.read("inbox.json", {})
+        box["items"] += [
+            {"id": "i3", "project": "ops", "kind": "applied", "title": "Took the reco", "options": [["a", "OK"]], "at": "2026-12-26T06:00:00Z"},
+            {"id": "w4", "project": "ops", "kind": "action", "title": "Sent to a worker", "options": [["a", "Go"]], "at": "2026-12-26T05:00:00Z",
+             "delegation": {"to": {"type": "worker", "id": "w"}, "status": "queued"}}]
+        store.write("inbox.json", box)
+        ph = self.pair()
+        self.assertEqual([it["id"] for it in ph.req("/m/api/inbox")[1]["items"]], ["a1", "d2"])
+        with mock.patch.object(phone, "digest_data", return_value={"day": "2026-12-25", "ci": {"pass": 1, "fail": 0}, "failed": [], "merged": []}):
+            self.assertEqual(ph.req("/m/api/digest")[1]["waiting"], 2)  # the notice counts the same items
+
+    def test_no_digest_on_an_added_instance(self):
+        # an added instance reads no GitHub: the phone says so, sends nothing and marks no day sent
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
+        sent = []
+        with mock.patch.object(phone.sources, "github_allowed", return_value=False):
+            done = phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
+            d = ph.req("/m/api/digest")[1]
+        self.assertEqual((sent, done[0]["status"]), ([], "unavailable"))
+        self.assertNotIn("sent", next(iter(store.read(phone.STATE, {})["phones"].values())))
+        self.assertTrue(d["unavailable"])
+        self.assertIsNone(d["notice"])
 
     def test_a_github_failure_is_retried_not_cached(self):
         ph = self.pair()

@@ -356,6 +356,7 @@ V.digest = () => {
   let b;
   if (!d && S.err) b = `<div class="banner err" role="alert">The digest did not load: ${esc(S.err)}</div><button class="btn pri" data-act="retry">Try again</button>`;
   else if (!d) b = `<div class="sk"></div><div class="sk"></div>`;
+  else if (d.unavailable) b = `<div class="empty"><div class="big" aria-hidden="true">◷</div><p>${esc(d.unavailable)}<br>No notice is sent.</p></div>`;
   else if (!d.ci.pass && !d.ci.fail && !d.merged.length) b = `<div class="empty"><div class="big" aria-hidden="true">◷</div><p>No CI runs and no merges on ${esc(d.day)}.<br>No notice was sent.</p></div>`;
   else b = (S.offline ? `<div class="banner off" role="status">Offline. This is the digest saved earlier.</div>` : "") +
     `<div class="sec">${esc(d.day)} · CI</div><div class="row"><span>Runs passed</span><span class="ok mono">${d.ci.pass}</span></div><div class="row"><span>Runs failed</span><span class="no mono">${d.ci.fail}</span></div>` +

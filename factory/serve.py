@@ -69,9 +69,10 @@ def csp(page):
             "connect-src 'self'; frame-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" % hashes)
 
 
-def save_answers(patch, who=team.OWNER):
+def save_answers(patch, who=team.OWNER, fresh_only=False):
     """Validate and merge answers; returns (status, body). who (team.Who) is the caller: anyone but the owner
-    answers only what team.answer_refusal allows, and the saved answer names them."""
+    answers only what team.answer_refusal allows, and the saved answer names them. fresh_only refuses (409),
+    under the lock, an item that already has an answer."""
     if not isinstance(patch, dict) or not 0 < len(patch) <= 50:
         return 400, {"error": "expected {id: {choice, note, files}}"}
     now = store.now_iso()
@@ -108,6 +109,8 @@ def save_answers(patch, who=team.OWNER):
                         "resolvedAt": resolved_at,
                     }
                 return 404, {"error": f"no open inbox item {k!r}"}
+            if fresh_only and k in data:  # the phone only shows unanswered items: a queued offline answer never replaces a newer one
+                return 409, {"error": "Already answered on another device. This answer was not saved.", "id": k}
             if why := team.answer_refusal(who, it, data.get(k)):
                 return 403, {"error": why, "refused": "role"}
             if it.get("case") and not who.owner:  # a case answer changes the approved acceptance cases
@@ -3312,10 +3315,10 @@ class Handler(BaseHTTPRequestHandler):
         if sub == "/m/api/me":
             return self._json(200, phone.me(pid, p, name), cookies)
         if sub == "/m/api/inbox":
-            return self._json(200, phone.inbox_view(), cookies)
+            return self._json(200, phone.inbox_view(who), cookies)
         if sub == "/m/api/digest":
             d = phone.digest_data()
-            waiting = len(phone.inbox_view()["items"])
+            waiting = len(phone.inbox_view(who)["items"])
             title, body = phone.notice_text(d, waiting)
             return self._json(200, {**d, "waiting": waiting, "notice": None if phone.digest_empty(d) else {"title": title, "body": body}}, cookies)
         if sub == "/m/api/push/key":
@@ -3366,11 +3369,7 @@ class Handler(BaseHTTPRequestHandler):
         route = "/api/answers" if sub == "/m/api/answers" else "/api/inbox/snooze"
         if why := team.refusal(who, route):
             return self._json(403, {"error": why, "refused": "role"})
-        if route == "/api/answers" and isinstance(body, dict):  # the phone only shows unanswered items: a queued
-            done = store.read("answers.json", {})              # offline answer never replaces a newer one
-            if k := next((k for k in body if k in done), None):
-                return self._json(409, {"error": "Already answered on another device. This answer was not saved.", "id": k}, cookies)
-        status, out = save_answers(body, who) if route == "/api/answers" else save_snooze(body)
+        status, out = save_answers(body, who, fresh_only=True) if route == "/api/answers" else save_snooze(body)
         return self._json(status, out, cookies)
 
     def log_message(self, fmt, *args):

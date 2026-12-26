@@ -213,8 +213,11 @@ def start(r=None, code=None, ua="", now=None):
         _prune(st, now)
         if code is not None:
             code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
-            hit = next((q for q in st["requests"].values() if q["code"] == _h(code) and q["state"] in ("new", "scanned")),
-                       None) if re.fullmatch(r"[0-9]{6}", code) else None  # a closed request may share an old code
+            same = [q for q in st["requests"].values() if q["code"] == _h(code)] if re.fullmatch(r"[0-9]{6}", code) else []
+            hit = next((q for q in same if q["state"] in ("new", "scanned")), None)  # a closed request may share an old code
+            if hit is None and same:  # the right digits of a used or expired request: say so, as its QR link does
+                old = max(same, key=lambda q: q["at"])
+                raise Refused(410, {"error": EXPIRED if old["state"] == "expired" else USED})
             if hit is None:
                 raise Refused(400, {"error": WRONG_CODE})
         else:
@@ -368,14 +371,20 @@ def push_endpoint_ok(ep):
 
 # ---------- inbox, for the app ----------
 
-def inbox_view(now=None):
-    """Open items that wait (not snoozed, not answered yet), and the snoozed ones."""
+def inbox_view(who=team.OWNER, now=None):
+    """The items that wait on `who` (team.waiting_on, the desktop's rule), and the snoozed ones that will."""
     now = now or datetime.now(timezone.utc)
     answered = store.read("answers.json", {})
     keep = ("id", "kind", "title", "project", "options", "reco", "at", "from")
+    people = team.parse(config.get("team"))[0] or []
+    me = who.id if any(p["id"] == who.id for p in people) else None
+    if me is None:  # the machine's owner (a key pairing, or no team): what waits on the owners
+        me, people = "", people + [{"id": "", "role": "owner", "projects": {}}]
+    box = [it for it in store.inbox().get("items", []) if isinstance(it, dict) and "id" in it]
+    mine = {it["id"] for it in team.waiting_on(people, [{**it, "snooze": None} for it in box], answered)[me]}
     items, snoozed = [], []
-    for it in store.inbox().get("items", []):
-        if not isinstance(it, dict) or "id" not in it or it["id"] in answered:
+    for it in box:
+        if it["id"] not in mine:
             continue
         row = {k: it.get(k) for k in keep}
         row["context"] = (it.get("context") or "")[:400]
@@ -407,29 +416,30 @@ def digest_data(day=None, now=None):
     if isinstance(cache, dict) and cache.get("day") == day:
         return cache
     out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0, "errors": 0, "unread": []}
-    if sources.github_allowed():
-        failed = {}
-        for repo in _repos():
-            try:
-                runs = sources.gh_json("run", "list", "--repo", repo, "--created", day, "--limit", "500",
-                                       "--json", "conclusion,workflowName")
-                prs = sources.gh_json("pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:{day}",
-                                      "--limit", "100", "--json", "number,title")
-            except (FactoryError, ValueError):
-                out["errors"] += 1
-                out["unread"].append(repo)
-                continue
-            out["repos"] += 1
-            for run in runs:
-                c = run.get("conclusion")
-                if c == "success":
-                    out["ci"]["pass"] += 1
-                elif c in CI_BAD:
-                    out["ci"]["fail"] += 1
-                    k = (run.get("workflowName") or "?", repo)
-                    failed[k] = failed.get(k, 0) + 1
-            out["merged"] += [{"repo": repo, "number": p["number"], "title": p.get("title", "")} for p in prs]
-        out["failed"] = [{"name": n, "repo": r, "runs": c} for (n, r), c in sorted(failed.items(), key=lambda x: -x[1])]
+    if not sources.github_allowed():  # an added instance reads no GitHub: no digest, rather than a day of zeros
+        return {**out, "unavailable": "The daily digest reads GitHub, which only the first factory instance on this machine does."}
+    failed = {}
+    for repo in _repos():
+        try:
+            runs = sources.gh_json("run", "list", "--repo", repo, "--created", day, "--limit", "500",
+                                   "--json", "conclusion,workflowName")
+            prs = sources.gh_json("pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:{day}",
+                                  "--limit", "100", "--json", "number,title")
+        except (FactoryError, ValueError):
+            out["errors"] += 1
+            out["unread"].append(repo)
+            continue
+        out["repos"] += 1
+        for run in runs:
+            c = run.get("conclusion")
+            if c == "success":
+                out["ci"]["pass"] += 1
+            elif c in CI_BAD:
+                out["ci"]["fail"] += 1
+                k = (run.get("workflowName") or "?", repo)
+                failed[k] = failed.get(k, 0) + 1
+        out["merged"] += [{"repo": repo, "number": p["number"], "title": p.get("title", "")} for p in prs]
+    out["failed"] = [{"name": n, "repo": r, "runs": c} for (n, r), c in sorted(failed.items(), key=lambda x: -x[1])]
     if out["repos"] or not out["errors"]:  # nothing read at all (GitHub down) is retried, never cached for the day;
         store.write(DIGEST_REL, out)         # one repo gh cannot read is named in the digest and blocks nothing
     return out
@@ -469,6 +479,8 @@ def run_digest(now=None, send=None):
     if not due:
         return done
     d = digest_data(now=now)
+    if d.get("unavailable"):  # nothing is marked sent
+        return [{"phone": pid, "sent": False, "status": "unavailable"} for pid, _ in due]
     if d.get("errors") and not d.get("repos"):  # GitHub did not answer: nothing is marked sent, the next run tries again
         return [{"phone": pid, "sent": False, "status": "github unreachable"} for pid, _ in due]
     for pid, day in due:
