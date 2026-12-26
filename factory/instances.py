@@ -90,7 +90,8 @@ def _starter_marker():
 
 
 def remove_sample(by="sample remove"):
-    """Delete the sample inbox items, projects and agent in the current home, then clear the starter marker."""
+    """Delete the sample inbox items, projects and agent in the current home, then clear the starter marker.
+    Returns what was sample content: {items: [ids], projects: [ids], agents: [handles]}, for the page to drop."""
     marker = _starter_marker()
     ids = set(marker.get("items") or [])
     with store.lock():
@@ -112,6 +113,7 @@ def remove_sample(by="sample remove"):
         if agents:
             store.write("agents-extra.json", extra)
     config.update("starter", lambda _: {"sample": False}, by=by)
+    return {"items": sorted(ids), "projects": [pid for _, pid in marker.get("projects") or []], "agents": marker.get("agents") or []}
 
 
 def keep_sample(by="sample keep"):

@@ -2566,12 +2566,12 @@ def save_starter(patch):
         return 400, {"error": 'send {"action": "remove"} or {"action": "keep"}'}
     try:
         if patch["action"] == "remove":
-            instances.remove_sample(by="starter banner")
+            removed = instances.remove_sample(by="starter banner")
         else:
-            instances.keep_sample(by="starter banner")
+            removed = instances.keep_sample(by="starter banner") or {}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
-    return 200, {"starter": False}
+    return 200, {"starter": False, "removed": removed}  # the built page still lists them until the next build
 
 
 def save_team(h, patch):

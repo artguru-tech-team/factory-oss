@@ -1411,7 +1411,8 @@ class MultiInstance(unittest.TestCase):
             self.assertEqual(len(store.inbox()["items"]), 3)
             self.assertEqual(config.get("starter")["sample"], True)
         code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email="nora@example.com")
-        self.assertEqual((code, body), (200, {"starter": False}))
+        self.assertEqual((code, body["starter"]), (200, False))
+        self.assertEqual((len(body["removed"]["items"]), len(body["removed"]["projects"]), body["removed"]["agents"]), (3, 2, ["planner1"]))
         with store.bind(home):
             self.assertEqual(store.inbox()["items"], [])
             self.assertEqual(config.get("starter"), {"sample": False})
@@ -1423,7 +1424,7 @@ class MultiInstance(unittest.TestCase):
             **self.NEW, "name": "South Shop", "id": "south-shop", "ownerEmail": "sam@example.com", "ownerName": "Sam"})
         self.assertEqual(code, 200, body)
         code, body = self.instances_of("/i/south-shop/api/starter", body={"action": "keep"}, email="sam@example.com")
-        self.assertEqual((code, body), (200, {"starter": False}))
+        self.assertEqual((code, body), (200, {"starter": False, "removed": {}}))
         with store.bind(os.path.join(self.tmp.name, "instances", "south-shop")):
             self.assertEqual(len(store.inbox()["items"]), 3)
             self.assertEqual(config.get("starter"), {"sample": False})

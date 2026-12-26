@@ -50,7 +50,12 @@ function starterPost(action){
   if(starterBusy)return;
   starterBusy=true;renderPreservingDraft();
   ffPostJson("api/starter",{action})
-    .then(()=>{starterBusy=false;DATA.starter=false;if(action==="remove")DATA.levers=DATA.levers.filter(l=>l.from!=="starter");render();ffToast(action==="remove"?"Sample content removed. The policies and the product stay.":"Sample content kept.");pollInbox()})
-    .catch(err=>{starterBusy=false;renderPreservingDraft();ffToast(err.message||"The server did not answer",false,true)});
+    .then(b=>{starterBusy=false;DATA.starter=false;
+      const r=b.removed||{},has=(list,id)=>(list||[]).includes(id);  // the built page lists them until the next build
+      DATA.levers=DATA.levers.filter(l=>!has(r.items,l.id));DATA.projects=DATA.projects.filter(p=>!has(r.projects,p.id));DATA.agents=DATA.agents.filter(a=>!has(r.agents,a.hc));
+      render();ffToast(action==="remove"?"Sample content removed. The policies and the product stay.":"Sample content kept.");pollInbox()})
+    .catch(err=>{starterBusy=false;
+      if(err.status===400&&/no sample content/.test(err.message)){DATA.starter=false;render();ffToast("The sample content was already removed or kept.");return}  // a page built before that
+      renderPreservingDraft();ffToast(err.message||"The server did not answer",false,true)});
 }
 document.addEventListener("click",e=>{const b=e.target.closest?.("[data-starter]");if(b)starterPost(b.dataset.starter)});

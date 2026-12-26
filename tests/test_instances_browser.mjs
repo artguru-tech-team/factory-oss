@@ -268,12 +268,25 @@ try {
   check("the banner offers Remove sample content and Keep it", starterBtns.join() === "Remove sample content,Keep it", starterBtns.join());
   check("north-shop Today shows its sample item", (await text(nora.page)).includes("Review the starter launch plan for Sample Store"));
   await nora.page.screenshot({ path: path.join(outDir, "07-starter-before.png") });
+  const sampleNames = () => nora.page.evaluate(() => [...DATA.projects.map(p => p.name), ...DATA.agents.map(a => a.hc)]);
+  const beforeNames = await sampleNames();
+  check("north-shop's page lists its sample project and agent", beforeNames.includes("Sample Store launch") && beforeNames.includes("planner1"), beforeNames.join());
   await nora.page.click('[data-starter="remove"]');
   await nora.page.waitForFunction(() => !document.querySelector("[data-starter-banner]") && !document.querySelector("#main").innerText.includes("Review the starter launch plan for Sample Store"), { timeout: 5000 }).catch(() => {});
   const afterStarter = await text(nora.page);
   check("after Remove sample content the banner is gone", (await nora.page.$("[data-starter-banner]")) === null);
   check("after Remove sample content the sample item is gone", !afterStarter.includes("Review the starter launch plan for Sample Store"), afterStarter.slice(0, 200));
   check("after Remove sample content the toast says the policies and product stay", (await nora.page.innerText("#toast").catch(() => "")).includes("Sample content removed. The policies and the product stay."));
+  const afterNames = await sampleNames();
+  check("after Remove the page drops the sample projects and agent without a rebuild", !afterNames.some(n => n.startsWith("Sample Store") || n === "planner1"), afterNames.join());
+  await nora.page.reload({ waitUntil: "networkidle" });  // the built page is from before the remove until the next build
+  await nora.page.waitForSelector("[data-starter-banner]", { timeout: 5000 }).catch(() => {});
+  if (await nora.page.$("[data-starter-banner]")) {
+    await nora.page.click('[data-starter="remove"]');
+    await nora.page.waitForFunction(() => !document.querySelector("[data-starter-banner]"), { timeout: 5000 }).catch(() => {});
+    check("a page built before the remove drops the banner on a second click", (await nora.page.$("[data-starter-banner]")) === null);
+    nora.errors.splice(0, nora.errors.length, ...nora.errors.filter(e => !e.startsWith("400 /i/north-shop/api/starter") && !e.includes("status of 400")));  // that 400 is the expected answer
+  }
   await nora.page.screenshot({ path: path.join(outDir, "08-starter-after.png") });
   check("north-shop: no console error or failed API call (starter banner)", nora.errors.length === 0, nora.errors.slice(0, 5).join(" | "));
   await nora.ctx.close();
