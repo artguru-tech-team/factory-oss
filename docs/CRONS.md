@@ -88,10 +88,13 @@ to `each` when its data is per instance and its reads are filtered, as the page 
 instance's page keeps only the T3 threads linked to its own projects, with their tokens and costs.
 The jobs idle until an instance has products with repos. Its build still writes the page that tells the owner to add one.
 
-An added instance uses no machine credential, so these jobs do less there than on instance #1: no `gh` call
-(`sources.run` refuses it, and the build skips its GitHub reads and shows no data, not an error: PR rows, the board,
-PR and issue cost history, review routing), no relay, no `claude` run, and autopilot does nothing. Which GitHub access
-a second instance gets is not decided.
+An added instance uses no machine credential, so these jobs do less there than on instance #1: no relay, no `claude`
+run, and autopilot does nothing. It reaches GitHub only with its own token, saved by the machine's operator with
+`factory --instance <id> secret set github-token` (the token on stdin). Every `gh` process of that instance then gets
+`GH_TOKEN` set to it, its own empty `gh-config` folder as `GH_CONFIG_DIR`, and none of the machine's `GH_*` or
+`GITHUB_*` variables, so it never uses the machine's `gh` login. With no token saved, `sources.run` refuses `gh`, and
+the build skips its GitHub reads and shows no data, not an error: PR rows, the board, PR and issue cost history,
+review routing.
 An added instance reads T3 and the usage caches only to show the threads the operator linked to its projects, and never acts on T3.
 
 ## The factory's own jobs
