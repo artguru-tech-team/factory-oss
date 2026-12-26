@@ -242,11 +242,10 @@ def _launch(brief, title, fid):
 
 def _gh(*args):
     """Run gh via subprocess with timeout, raising FactoryError on failure."""
-    if not sources.github_allowed():  # the machine's GitHub login is not an added instance's
-        raise sources.GithubRefused(sources.GITHUB_REFUSED)
+    env = sources.gh_env()  # the machine's GitHub login is not an added instance's: its own token, or refused
     cmd = ["gh", *args]
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=GH_TIMEOUT)
+        res = subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=GH_TIMEOUT, env=env)
         return res.stdout
     except FileNotFoundError:
         raise FactoryError("gh is not installed")

@@ -20,23 +20,47 @@ class GithubRefused(FactoryError):
     """gh is the machine's GitHub login: an instance other than #1 may not use it."""
 
 
-GITHUB_REFUSED = "GitHub is not available on this instance (it has no GitHub access of its own yet)"
+GITHUB_REFUSED = "GitHub is not available on this instance: its owner has not saved a GitHub token for it"
+GITHUB_TOKEN = "github-token"  # an added instance's own token, in its secrets/ (never the machine's gh login)
+GH_CONFIG = "gh-config"  # an added instance's own, empty gh config dir: gh never reads the machine's hosts.yml
+
+
+def _instance_token():
+    from . import secrets
+    try:
+        return secrets.get_secret(GITHUB_TOKEN)
+    except FactoryError:
+        return None
 
 
 def github_allowed():
-    """False on an added instance: callers skip their GitHub reads and show no data, not an error."""
-    return not store.added_instance()
+    """False on an added instance with no token of its own: callers skip their GitHub reads and show no data."""
+    return not store.added_instance() or _instance_token() is not None
+
+
+def gh_env():
+    """The environment of a gh process: None (inherit, the machine's login) on instance #1. On an added instance,
+    its own token and its own empty config dir, with every GH_ and GITHUB_ variable of the machine dropped.
+    Every gh process passes env=gh_env()."""
+    if not store.added_instance():
+        return None
+    token = _instance_token()
+    if token is None:
+        raise GithubRefused(GITHUB_REFUSED)
+    cfg = store.path(GH_CONFIG)
+    store.mkdir(cfg)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
+    return {**env, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
 
 
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
 def run(*cmd):
-    if cmd[0] == "gh" and not github_allowed():  # the one door for gh: every caller goes through here
-        raise GithubRefused(GITHUB_REFUSED)
+    env = gh_env() if cmd[0] == "gh" else None  # the door for gh: an added instance runs it with its own token only
     try:
         with _gh_slots if cmd[0] == "gh" else nullcontext():
-            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env).stdout
     except FileNotFoundError:
         raise FactoryError(f"{cmd[0]} is not installed")
     except subprocess.CalledProcessError as e:

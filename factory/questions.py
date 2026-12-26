@@ -48,15 +48,16 @@ def _tree(repo):
     from . import sources
     if not sources.github_allowed():
         return []
-    at, paths = _trees.get(repo, (None, []))
+    key = (store.home(), repo)  # per instance: a tree read with one instance's token is never shown to another
+    at, paths = _trees.get(key, (None, []))
     if at is None or time.monotonic() - at > TREE_TTL:
         try:
             out = subprocess.run(["gh", "api", f"repos/{repo}/git/trees/HEAD?recursive=1", "--jq", ".tree[].path"],
-                                 capture_output=True, text=True, check=True, timeout=10).stdout
-        except (OSError, subprocess.SubprocessError):
+                                 capture_output=True, text=True, check=True, timeout=10, env=sources.gh_env()).stdout
+        except (OSError, subprocess.SubprocessError, sources.GithubRefused):
             return []  # file names only help: no reason to stop
         paths = out.splitlines()
-        _trees[repo] = time.monotonic(), paths
+        _trees[key] = time.monotonic(), paths
     return paths
 
 

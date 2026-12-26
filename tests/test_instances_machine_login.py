@@ -238,3 +238,53 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AddedInstanceOwnTokenTest(unittest.TestCase):
+    """With its own token in its secrets/, an added instance reaches gh, and gh sees only that token and an empty
+    config dir of the instance's: never the machine's GH_TOKEN, GITHUB_TOKEN or gh login."""
+
+    run_cli, calls, on_acme = AddedInstanceNoGithubTest.run_cli, AddedInstanceNoGithubTest.calls, AddedInstanceNoGithubTest.on_acme
+
+    def setUp(self):
+        AddedInstanceNoGithubTest.setUp(self)
+        shim = os.path.join(self.root, "bin", "gh")
+        with open(shim, "w") as f:  # log the credentials gh would use with each call
+            f.write(f"#!/bin/sh\necho \"token=$GH_TOKEN github=$GITHUB_TOKEN config=$GH_CONFIG_DIR $@\" >> {self.log}\necho '{{}}'\n")
+        machine = mock.patch.dict(os.environ, {"GH_TOKEN": "MACHINE-TOKEN", "GITHUB_TOKEN": "MACHINE-TOKEN"})
+        machine.start()
+        self.addCleanup(machine.stop)
+        with store.bind(self.acme), mock.patch("sys.stdin", io.StringIO("acme-own-token\n")):
+            self.run_cli("secret", "set", sources.GITHUB_TOKEN)
+
+    def assert_only_the_instance_token(self, n):
+        calls = self.calls()
+        self.assertEqual(len(calls), n, calls)
+        cfg = os.path.join(self.acme, sources.GH_CONFIG)
+        for line in calls:
+            self.assertTrue(line.startswith(f"token=acme-own-token github= config={cfg} "), line)
+            self.assertNotIn("MACHINE", line)
+        self.assertEqual(os.listdir(cfg), [])  # nothing of the machine's gh login copied in
+
+    def test_every_gh_path_uses_the_instance_token(self):
+        with self.on_acme():
+            self.assertTrue(sources.github_allowed())
+            sources.run("gh", "api", "user")
+            feature._gh("api", "user")
+            questions._trees.clear()
+            questions._tree(REPO)
+        self.assert_only_the_instance_token(3)
+
+    def test_instance_1_keeps_the_machine_login(self):
+        sources.run("gh", "api", "user")
+        self.assertTrue(self.calls()[0].startswith("token=MACHINE-TOKEN"), self.calls())
+
+    def test_another_added_instance_does_not_get_this_token(self):
+        write_registry(self.root, {"other": {"name": "Other", "dir": "instances/other"}})
+        other = os.path.join(self.root, "instances", "other")
+        store.mkdir(other)
+        with mock.patch.dict(os.environ, store.instance_env("other")):
+            self.assertFalse(sources.github_allowed())
+            with self.assertRaises(sources.GithubRefused):
+                sources.run("gh", "api", "user")
+        self.assertEqual(self.calls(), [])
