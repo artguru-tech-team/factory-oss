@@ -31,6 +31,10 @@ through the owner's `send-agent` level, and opening the PR goes through the `ope
    `factory implement result i<n> <pos> --patch <file> --result <RESULT.md> --model <model>`. The reviewer records
    its `/prd-verify` verdict with
    `factory implement spec-check i<n> --verdict pass|fail --sha <PR head SHA> --note "<one line>"`.
+   A repo listed in `implement.isolated` (a JSON list, empty by default: `factory config set implement.isolated
+   '["owner/repo"]' --json`) gets no builder session: each ticket becomes a fix-lane spool task (`kind: implement`)
+   that the fix agent builds in its sandbox, and only the gate's verdict in `<spool>/out/implement/` brings its
+   patch back. A refused or silent build (6 h, a failed one included) is an invalid patch and goes back as a new spool task.
 6. The owner merges the PR on GitHub. The pipeline never merges it: when the review is clean and the
    spec check passed on the current head, it files a merge ask for the owner.
 

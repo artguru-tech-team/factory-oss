@@ -2954,4 +2954,37 @@ class RealDevelopCITest(unittest.TestCase):
         rel2["queue"]["products"]["app"]["base_ci"]["since_at"] = since_old
         self.assertEqual(len(supervisor.check_develop_ci({"now": self.mon, "release": rel2})), 1)
 
+    def test_supervisor_develop_ci_stale_snapshot_is_read_live(self):
+        # Friday's red snapshot read on Saturday (release jobs run Mon-Fri): the live read decides, never the snapshot
+        iso = lambda h: (self.mon - timedelta(hours=h)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rel = release.release()
+        rel["queue"] = {"at": iso(0), "products": {"app": {
+            "at": iso(7), "base_ci": {"state": "red", "branch": "develop", "since_at": iso(40), "reason": "pytest failing"}}}}
+        rel["queue_log"] = []
+        check = lambda live: supervisor.check_develop_ci({"now": self.mon, "release": rel, "base_ci_live": live})
+        # live read green: nothing open
+        self.assertEqual(check({"app": {"state": "green"}}), [])
+        # live read still red: the same develop-red, so an escalated record neither resolves nor files a second item
+        findings = check({"app": {"state": "red", "since_at": iso(40), "reason": "pytest failing on abc1234"}})
+        self.assertEqual([(f["signature"], f["severity"]) for f in findings], [("app:develop-red", "crit")])
+        self.assertIn("abc1234", findings[0]["evidence"])
+        # a live red with no since_at (statuses only) keeps the snapshot's 40h red age
+        findings = check({"app": {"state": "red", "since_at": "", "reason": "ci failing on abc1234"}})
+        self.assertEqual([(f["signature"], f["severity"]) for f in findings], [("app:develop-red", "crit")])
+        # live read failed or missing: no news, so the snapshot's develop-red stays (an escalated record is not
+        # resolved and filed again) and a warn says the snapshot is stale; its evidence carries no hourly age
+        for live in ({"app": {"state": "unknown", "reason": "gh 502"}}, {}):
+            findings = check(live)
+            self.assertEqual([(f["signature"], f["severity"], f["action"]["kind"]) for f in findings],
+                             [("app:develop-ci-snapshot-stale", "warn", "record"), ("app:develop-red", "crit", "escalate")])
+            self.assertIn("factory release queue --product app", findings[0]["evidence"])
+            self.assertEqual(findings[0]["evidence"], check(live)[0]["evidence"])
+        # an undated snapshot is stale too, whatever the root time says
+        del rel["queue"]["products"]["app"]["at"]
+        self.assertEqual(check({})[0]["signature"], "app:develop-ci-snapshot-stale")
+        self.assertEqual(check({"app": {"state": "green"}}), [])
+        # a fresh snapshot is trusted without a live read
+        rel["queue"]["products"]["app"]["at"] = iso(5)
+        self.assertEqual([(f["signature"], f["severity"]) for f in check({})], [("app:develop-red", "crit")])
+
 
