@@ -12,7 +12,8 @@ def create(iid, name, owner_email, owner_name, product, product_name=None, by="i
     check_id(iid, "instance id")
     check_id(product, "product key")
     name, owner = str(name or "").strip(), str(owner_name or "").strip()
-    for what, v in (("name", name), ("owner name", owner), ("product name", product_name or "x")):
+    product_name = str(product_name or "").strip() or None  # none or blank: the product key is its name
+    for what, v in (("name", name), ("owner name", owner), ("product name", product_name or product)):
         if not v:
             raise FactoryError(f"give the {what}")
         if len(v) > team.MAX_NAME or not v.isprintable():
@@ -37,12 +38,13 @@ def create(iid, name, owner_email, owner_name, product, product_name=None, by="i
                 pid = team._new_id(owner, {})
                 config.update("team", lambda _: {"people": {pid: {"email": email, "name": owner, "role": "owner"}}}, by=by)
                 store.write("products.json", {product: store.new_product(product, product_name)})
+            entry = {"name": name, "dir": rel, "createdAt": store.now_iso()}
+            doc = store.read(store.REGISTRY, {})
+            doc["instances"][iid] = entry
+            store.write(store.REGISTRY, doc)  # last, and atomic: the instance exists only once this is written
         except BaseException:
-            shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(d, ignore_errors=True)  # a failed registry write leaves no folder that blocks a retry
             raise
-        entry = {"name": name, "dir": rel, "createdAt": store.now_iso()}
-        doc = store.read(store.REGISTRY, {})
-        doc["instances"][iid] = entry
-        store.write(store.REGISTRY, doc)
-        store.forget_instances()
+        finally:
+            store.forget_instances()
     return {"id": iid, **entry, "owner": email, "product": product}

@@ -377,16 +377,23 @@ class AddTest(Base):
 
     def test_a_failed_write_leaves_no_half_made_instance(self):
         real = store.write
+        for broken in ("products.json", "instances.json"):  # the home, then the registry entry written last
+            def fail(rel, data):
+                if rel == broken:
+                    raise OSError("disk full")
+                return real(rel, data)
+            with mock.patch.object(store, "write", fail):
+                code, _, err = self.run_cli(*self.ARGS)
+            self.assertEqual(code, 1, broken)
+            self.assertNotIn("north-shop", store.instances(), broken)
+            self.assertFalse(os.path.exists(os.path.join(self.root, "instances", "north-shop")), broken)
+        self.assertEqual(self.run_cli(*self.ARGS)[0], 0)  # nothing left behind blocks the retry
 
-        def fail(rel, data):
-            if rel == "products.json":
-                raise OSError("disk full")
-            return real(rel, data)
-        with mock.patch.object(store, "write", fail):
-            code, _, err = self.run_cli(*self.ARGS)
-        self.assertEqual(code, 1)
-        self.assertNotIn("north-shop", store.instances())
-        self.assertFalse(os.path.exists(os.path.join(self.root, "instances", "north-shop")))
+    def test_a_blank_product_name_falls_back_to_the_key(self):
+        code, _, err = self.run_cli(*self.ARGS[:-1], "   ")
+        self.assertEqual(code, 0, err)
+        with store.bind(store.instance_dir("north-shop")):
+            self.assertEqual(store.products()["shop"]["name"], "shop")
 
 
 class EachTest(Base):
