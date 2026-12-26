@@ -40,11 +40,7 @@ function focusSetErr(v){
 // when a snooze comes back, in the browser's time zone
 function snzBackAt(until){return focusLocalAt(until)}
 
-function focusQueue(){
-  const open=openLevers(FOCUS.prod);
-  const pin=FOCUS.pin&&!FOCUS.skipped.includes(FOCUS.pin)?FOCUS.pin:null;
-  return focusPin(focusOrder(open,FOCUS.skipped),pin);
-}
+function focusQueue(){return focusPin(focusOrder(openLevers(FOCUS.prod),FOCUS.skipped),FOCUS.pin)}
 function focusOpen(id){
   const prod=prodOK(route.product)?route.product:"all";
   if(focusState(prod)!=="ok")return;
@@ -58,7 +54,7 @@ function focusOpen(id){
   focusDraw();
 }
 function focusClose(){
-  FOCUS.open=false;FOCUS.snz=false;FOCUS.sig=null;FOCUS.pin=null;
+  FOCUS.open=false;FOCUS.snz=false;FOCUS.sig=null;
   document.body.classList.remove("focus-on");
   $(".app").inert=false;$("#bottombar").inert=false;
   $("#focus").hidden=true;$("#focus").innerHTML="";$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
@@ -201,13 +197,12 @@ function focusSnooze(k){
   },msg=>{focusDraw();focusErr(msg)});
 }
 
-const focusInteractive="button,a,input,select,textarea,label,summary,[contenteditable]";
 document.addEventListener("click",e=>{
   const o=e.target.closest("[data-focus-open]");
   if(o){focusOpen();return}
   if(e.target.closest("[data-focus-retry]")){focusRetry();return}
   const row=e.target.closest("[data-focus-row]");
-  if(row&&e.target.closest(".ib-top")&&!e.target.closest(focusInteractive)){focusOpen(row.dataset.focusRow);return}
+  if(row){focusOpen(row.dataset.focusRow);return}
   const b=e.target.closest("[data-fa]");if(!b||!focusOn())return;
   const a=b.dataset.fa;
   if(a==="pick")focusPick(+b.dataset.k);
@@ -217,12 +212,6 @@ document.addEventListener("click",e=>{
   else if(a==="snz")focusSnooze(+b.dataset.k);
   else if(a==="snzx")focusSnoozeClose();
   else if(a==="exit")focusClose();
-});
-document.addEventListener("keydown",e=>{
-  if(e.key!=="Enter"||e.isComposing)return;
-  const row=e.target.closest?.("[data-focus-row]");
-  if(!row||e.target.matches?.(focusInteractive))return;
-  e.preventDefault();focusOpen(row.dataset.focusRow);
 });
 // capture phase on window: while Focus is open the page's own keys (j/k, s, 1-4, N, /) must not reach it
 // Tab stays inside the overlay, or inside the snooze sheet while it is open

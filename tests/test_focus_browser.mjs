@@ -188,7 +188,7 @@ try {
   await r.page.waitForSelector(`#main [data-focus-row="${ids.f3}"]`);
   const ranked = await r.page.evaluate(() => focusOrder(openLevers("all"), []).map(l => l.id));
   check("row open: the baseline queue has the 10 owner items ranked", ranked.length === 10 && ranked[0] === ids.top && ranked.includes(ids.f3), ranked.join());
-  await r.page.locator(`#main [data-focus-row="${ids.f3}"] .ib-row`).click();
+  await r.page.locator(`#main [data-focus-row="${ids.f3}"]`).click();
   await r.page.waitForSelector("#focus .fc-card");
   check("row click opens Focus on the clicked item first", (await cardId(r.page)) === ids.f3 && (await queue(r.page))[0] === ids.f3, await cardId(r.page));
   check("row click keeps the rest in ranked order", JSON.stringify(await queue(r.page)) === JSON.stringify([ids.f3, ...ranked.filter(id => id !== ids.f3)]), JSON.stringify(await queue(r.page)));
@@ -197,12 +197,12 @@ try {
   await r.page.locator("#focus .fc-head").waitFor({ state: "detached" });
 
   // the expand button and the inline form keep the Inbox's own behavior, and open no Focus
-  await r.page.locator(`#main [data-focus-row="${ids.f6}"] .ib-exp`).click();
+  await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
   await r.page.waitForSelector(`#main [data-form="${ids.f6}"]`);
   check("row button keeps the inline form and opens no Focus", (await r.page.locator("#focus .fc-head").count()) === 0 && (await r.page.locator(`#main [data-form="${ids.f6}"]`).isVisible()));
   await r.page.locator(`#main [data-form="${ids.f6}"] textarea`).click();
   check("clicking in the inline form does not open Focus", (await r.page.locator("#focus .fc-head").count()) === 0 && await r.page.evaluate(() => document.activeElement?.name === "note"));
-  await r.page.locator(`#main [data-focus-row="${ids.f6}"] .ib-exp`).click();
+  await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
   await r.page.locator(`#main [data-form="${ids.f6}"]`).waitFor({ state: "detached" });
 
   // Enter on a focused row opens Focus on that item first
@@ -254,7 +254,7 @@ try {
   await bad.page.route("**/api/inbox/open*", x => x.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) }));
   await bad.page.evaluate(() => pollInbox());
   await bad.page.waitForSelector(".focus-err");
-  await bad.page.locator(`#main [data-focus-row="${ids.f3}"] .ib-row`).click();
+  await bad.page.locator(`#main [data-focus-row="${ids.f3}"]`).click();
   check("row click opens nothing while the inbox is in error", (await bad.page.locator("#focus .fc-head").count()) === 0 && (await bad.page.locator("#main [data-focus-row]").count()) === 10);
   await bad.page.locator(`#main [data-focus-row="${ids.f3}"]`).focus();
   await bad.page.keyboard.press("Enter");
