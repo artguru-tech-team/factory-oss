@@ -3036,11 +3036,7 @@ dialog.ask-p.big{width:min(900px,100vw)}
 const DATA=/*DATA*/null;
 const NOW=new Date(),DAY=864e5,D=s=>new Date(s+"T00:00:00Z");
 // the key only matters from this machine; through the tunnel the Cloudflare Access login is the gate
-// ?k= leaves the address bar (and the history) for this tab's sessionStorage, which no other port or tab reads
-const K=(()=>{const k=new URLSearchParams(location.search).get("k");
-  if(!k){try{return sessionStorage.getItem("factory-key")}catch(_){return null}}
-  try{sessionStorage.setItem("factory-key",k)}catch(_){}
-  const u=new URL(location.href);u.searchParams.delete("k");history.replaceState(history.state,"",u.pathname+u.search+u.hash);return k})(),Q=K?"?k="+encodeURIComponent(K):"";
+const K=new URLSearchParams(location.search).get("k"),Q=K?"?k="+encodeURIComponent(K):"";
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -12366,6 +12362,7 @@ function phAct(path,body,ok){
 }
 const phLeft=iso=>{const s=Math.max(0,Math.round((Date.parse(iso)-Date.now())/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
 function viewPhones(){
+  if(!dlOwner())return `<div class="panel" style="margin-top:12px"><div class="empty">Only an owner pairs phones.</div></div>`;  // an old link: the pill is hidden
   if(!PH.data&&!PH.err)phLoad();
   if(!PH.timer)phPoll();
   const d=PH.data,dis=PH.busy?"disabled":"";
@@ -12384,10 +12381,10 @@ function viewPhones(){
     <button class="btn" type="button" data-ph="deny" data-ph-id="${esc(q.id)}" ${dis} style="color:var(--red)">Not me, deny</button></div>
     <p class="sm" style="margin:8px 0 0;color:var(--fog)">Picking the wrong number, or Deny, cancels this request. Nobody gets in by scanning alone.</p></div>`;
   if(PH.mine&&mine&&mine.state==="new")top+=`<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
-    <img alt="Pairing QR code" width="168" height="168" src="data:image/svg+xml,${encodeURIComponent(PH.mine.qr)}" style="border-radius:8px;background:#fff">
+    ${PH.mine.qr?`<img alt="Pairing QR code" width="168" height="168" src="data:image/svg+xml,${encodeURIComponent(PH.mine.qr)}" style="border-radius:8px;background:#fff">`:""}
     <div style="flex:1;min-width:220px"><div style="font-family:var(--mono);font-size:30px;letter-spacing:.2em;color:var(--paper)">${esc(PH.mine.code.replace(/^(...)/,"$1 "))}</div>
     <p style="margin:6px 0">Scan with the phone's camera, or type the code in the app. Expires in <b>${phLeft(PH.mine.expires)}</b>, works once.</p>
-    <p class="sm" style="color:var(--fog);margin:0">The QR holds only <span style="font-family:var(--mono)">${esc(PH.mine.url.replace(/\?r=.*/,"?r=…"))}</span>. <span style="font-family:var(--mono)">r</span> names this pairing request and grants nothing: this computer still confirms the phone.</p>
+    <p class="sm" style="color:var(--fog);margin:0">${PH.mine.url?`The QR holds only <span style="font-family:var(--mono)">${esc(PH.mine.url.replace(/\?r=.*/,"?r=…"))}</span>. <span style="font-family:var(--mono)">r</span> names this pairing request and grants nothing: this computer still confirms the phone.`:esc(PH.mine.noQr)}</p>
     <button class="btn" type="button" data-ph="deny" data-ph-id="${esc(PH.mine.id)}" ${dis} style="margin-top:8px">Cancel</button></div></div>`;
   const add=PH.mine?"":`<button class="btn primary" type="button" data-ph="add" ${dis}>Add a phone</button>`;
   const list=(d.phones||[]).length?`<table class="tbl stack"><thead><tr><th>Phone</th><th>Paired</th><th>Last used</th><th>Digest notice</th><th></th></tr></thead><tbody>${d.phones.map(p=>`<tr><td>${esc(p.device)}</td><td class="sm">${ago(p.at)} ago</td><td class="sm">${ago(p.last)} ago</td><td class="sm">${p.push?"On":"Off"}</td><td class="num"><button class="btn" type="button" data-ph="remove" data-ph-id="${esc(p.id)}" ${dis} style="color:var(--red)">Remove</button></td></tr>`).join("")}</tbody></table>`
@@ -13302,7 +13299,7 @@ function render(){
   const tabsRow=`<div class="tabs-wrap"><div class="tabs" role="tablist" aria-label="${G.label} sections">${G.tabs.filter(t=>!DL_OWNER_VIEWS.has(t[2])||dlOwner()).map(t=>`<button class="tab" role="tab" aria-selected="${nt===t[0]}" data-gtab="${t[0]}" ${T("Open "+G.label+" > "+t[1]+"."+(t[3]?" "+MK_TIP[t[3]]:""))}>${esc(t[1])}${t[3]?mkBadge(t[3],true):""}${ng==="today"&&t[0]!=="decisions"?` <span class="sd-n">${dlCount(t[0])}</span>`:""}</button>`).join("")}</div></div>`;
   const pillCt=view=>view==="usage/tokens/by-pr"?prCostCount()
     :clData&&view==="ship/changelog/timeline"?(clData.releases||[]).length:clData&&view==="ship/changelog/coming"?clComingTotal():null;
-  const secRow=Array.isArray(td[2])&&!onePage?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
+  const secRow=Array.isArray(td[2])&&!onePage?`<div class="secrow" role="group" aria-label="${esc(td[1])} sections">${td[2].filter(([,,view])=>!DL_OWNER_VIEWS.has(view)||dlOwner()).map(([k,label,view,mark])=>{const n=pillCt(view);return`<button class="pill" aria-current="${ns===k}" data-gsub="${k}" ${T("Show the "+label+" section of "+td[1]+"."+(mark?" "+MK_TIP[mark]:""))}>${esc(label)}${n===null?"":`<span class="ct">${n}</span>`}${mark?mkBadge(mark,true):""}</button>`}).join("")}</div>`:"";
   const hKey=howKey(route),hOff=hKey?isHowOff(hKey):true;
   const howBanner=(hKey&&!hOff)?`<div class="banner how-banner" data-how-key="${esc(hKey)}"><span><b style="color:var(--paper)">How to read this page.</b> ${esc(HOW_TO_READ[hKey])}</span><button class="btn sm" type="button" data-how-off="${esc(hKey)}" style="margin-left:auto" ${T("Hide this help. You can bring it back from the header link.")}>Got it</button></div>`:"";
   const hBtn=$("#howRestoreBtn");
@@ -13342,7 +13339,7 @@ function render(){
   if(ob && typeof ob.removeAttribute === "function"){
     ob.style.display=DATA.machineRoutes===false?"none":"";  // the office is the machine's page: its button is not offered on an added instance
     if(DATA.officeInstalled){
-      ob.href="office"+(location.search||"");
+      ob.href="office"+Q;
       ob.removeAttribute("aria-disabled");
       ob.removeAttribute("tabindex");
       ob.setAttribute("data-tip","Open the pixel-art office page.");

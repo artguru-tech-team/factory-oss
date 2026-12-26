@@ -217,7 +217,8 @@ def start(r=None, code=None, ua="", now=None):
         _prune(st, now)
         if code is not None:
             code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
-            hit = next((q for q in st["requests"].values() if q["code"] == _h(code)), None) if re.fullmatch(r"[0-9]{6}", code) else None
+            hit = next((q for q in st["requests"].values() if q["code"] == _h(code) and q["state"] in ("new", "scanned")),
+                       None) if re.fullmatch(r"[0-9]{6}", code) else None  # a closed request may share an old code
             if hit is None or hit["state"] not in ("new", "scanned"):
                 raise Refused(400, {"error": WRONG_CODE})
         else:
@@ -363,11 +364,10 @@ def push_endpoint_ok(ep):
     """A push endpoint the server may POST to: https on a known browser push service, nothing else (no SSRF)."""
     if not isinstance(ep, str) or len(ep) > 1024:
         return False
-    u = urlparse(ep)
-    host = (u.hostname or "").lower()
     try:
-        port = u.port
-    except ValueError:  # a port that is not a number, or out of range
+        u = urlparse(ep)
+        host, port = (u.hostname or "").lower(), u.port
+    except ValueError:  # a bad port or bracketed host
         return False
     return (u.scheme == "https" and not u.username and not u.password and port in (None, 443)
             and any(host == h or (h.startswith(".") and host.endswith(h)) for h in PUSH_HOSTS))
@@ -413,7 +413,7 @@ def digest_data(day=None, now=None):
     cache = store.read(DIGEST_REL, {})
     if isinstance(cache, dict) and cache.get("day") == day:
         return cache
-    out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0, "errors": 0}
+    out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0, "errors": 0, "unread": []}
     if sources.github_allowed():
         failed = {}
         for repo in _repos():
@@ -424,6 +424,7 @@ def digest_data(day=None, now=None):
                                       "--limit", "100", "--json", "number,title")
             except (FactoryError, ValueError):
                 out["errors"] += 1
+                out["unread"].append(repo)
                 continue
             out["repos"] += 1
             for run in runs:
@@ -436,8 +437,8 @@ def digest_data(day=None, now=None):
                     failed[k] = failed.get(k, 0) + 1
             out["merged"] += [{"repo": repo, "number": p["number"], "title": p.get("title", "")} for p in prs]
         out["failed"] = [{"name": n, "repo": r, "runs": c} for (n, r), c in sorted(failed.items(), key=lambda x: -x[1])]
-    if not out["errors"]:  # a failed read is retried on the next call, never cached for the day
-        store.write(DIGEST_REL, out)
+    if out["repos"] or not out["errors"]:  # nothing read at all (GitHub down) is retried, never cached for the day;
+        store.write(DIGEST_REL, out)         # one repo gh cannot read is named in the digest and blocks nothing
     return out
 
 
@@ -449,7 +450,8 @@ def notice_text(d, waiting):
     """The notice the service worker shows: title and body."""
     title = f"Daily digest: {d['ci']['pass']} CI runs passed, {d['ci']['fail']} failed, {len(d['merged'])} PRs merged"
     body = (f"Failing: {', '.join(f['name'] for f in d['failed'][:2])}. " if d["failed"] else "") + \
-        f"{waiting} item{'' if waiting == 1 else 's'} wait in your inbox."
+        f"{waiting} item{'' if waiting == 1 else 's'} wait in your inbox." + \
+        (f" Not read: {', '.join(d['unread'][:3])}." if d.get("unread") else "")
     return title, body
 
 
@@ -474,7 +476,7 @@ def run_digest(now=None, send=None):
     if not due:
         return done
     d = digest_data(now=now)
-    if d.get("errors"):  # GitHub did not answer: nothing is marked sent, the next cron run tries again
+    if d.get("errors") and not d.get("repos"):  # GitHub did not answer: nothing is marked sent, the next run tries again
         return [{"phone": pid, "sent": False, "status": "github unreachable"} for pid, _ in due]
     for pid, day in due:
         status = None if digest_empty(d) else send(st["phones"][pid]["push"]["endpoint"])

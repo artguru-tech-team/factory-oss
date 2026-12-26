@@ -22,12 +22,13 @@ GET  /pair, /m/...     the phone app (phone.py): no Access login and no key; its
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
-Requests from this machine need the key (~/.factory/.key): ?k=KEY or an X-Factory-Key header. The page moves ?k=
-out of the address bar into the tab's sessionStorage. Requests that came through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
+Requests from this machine need the key (~/.factory/.key): ?k=KEY or an X-Factory-Key header, never a cookie (a
+cookie on 127.0.0.1 reaches every port). Requests that came through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
 """
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -50,12 +51,8 @@ MAX_NAME = 140
 MAX_STEPS = 2000
 MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><body style='font:16px system-ui;"
                b"padding:2rem;background:#08090a;color:#d0d6e0'><p>Open the dashboard's public URL and sign in "
-               b"with Cloudflare Access. From this machine, open it once with <code>?k=</code> and the key in "
-               b"<code>~/.factory/.key</code>: the page drops it from the address and keeps it for this tab.</p>"
-               # a reload of a page that dropped ?k=: retry once with the tab's key; a refused key is forgotten
-               b"<script>try{const u=new URL(location.href),k=sessionStorage.getItem('factory-key');"
-               b"if(u.searchParams.has('k'))sessionStorage.removeItem('factory-key');"
-               b"else if(k){u.searchParams.set('k',k);location.replace(u.href)}}catch(_){}</script>")
+               b"with Cloudflare Access. From this machine, add <code>?k=</code> and the key in "
+               b"<code>~/.factory/.key</code>.</p>")
 PHONE_COOKIE = "factory_phone"  # the phone's session (phone.py), HttpOnly, on <instance>/m/ only
 SESSION_AGE = phone.SESSION_DAYS * 86400  # the phone cookie's Max-Age, renewed on use
 CLAIM_COOKIE = "factory_pair"  # a phone's claim on one pairing request, until the desktop confirms it
@@ -2558,7 +2555,13 @@ def phones_pair(h):
     if not (isinstance(base, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", base)):
         host = h.headers.get("Host", "")
         tunnel = h.headers.get("Cf-Ray") or h.headers.get("Cf-Connecting-Ip")
-        base = ("https://" if tunnel else "http://") + (host if re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", host) else "127.0.0.1")
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", host) or re.fullmatch(r"(localhost|127\.[0-9.]+)(:[0-9]+)?", host):
+            # a phone cannot open this machine's loopback address: no QR, the typed code still works
+            return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": None, "qr": None,
+                         "noQr": "No QR: this page is open on this machine's own address, which a phone cannot reach. "
+                                 "Type the code in the app, or set the dashboard's https address once with "
+                                 "factory config set notify.url https://<your dashboard>."}
+        base = ("https://" if tunnel else "http://") + host
     url = base.rstrip("/") + h.prefix + "pair?r=" + got["r"]
     return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": url, "qr": qr.svg(url)}
 
@@ -3335,6 +3338,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(body, dict) or len(body) != 1 or not isinstance(body.get("r", body.get("code")), str):
                 return self._json(400, {"error": "expected {r} or {code}"})
             client = self.headers.get("Cf-Connecting-Ip") or self.client_address[0]  # the tunnel sets it per visitor
+            if ":" in client:  # one IPv6 visitor holds a whole /64
+                try:
+                    client = str(ipaddress.ip_network(client + "/64", strict=False))
+                except ValueError:
+                    pass
             try:
                 if "code" in body:  # wrong codes count per client and per process, the same on every instance id
                     phone.code_limit(client)

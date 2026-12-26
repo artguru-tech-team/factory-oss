@@ -87,6 +87,7 @@ const SHELL = "factory-shell-v1:" + new URL(APP, location.href).href;  // the se
 let S = {view: "loading", tab: location.hash === "#digest" ? "digest" : "inbox", filter: "all", data: null, me: null,
          digest: null, sheet: null, toast: null, offline: false, err: "", number: null, pairErr: "", code: "", busy: false};
 const $ = s => document.querySelector(s);
+const down = e => !e.status || e.status >= 500;  // no answer, or the tunnel answers for a factory that is down: keep, retry
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 function set(p) { Object.assign(S, p); render(); }
 let installEvt = null;
@@ -151,7 +152,7 @@ async function loadInbox() {
   } catch (e) {
     if (e.status === 401) return;
     const saved = ls.get("inbox");
-    if (!e.status && saved) { S.data = saved.data; S.offline = true; S.savedAt = saved.saved; }
+    if (down(e) && saved) { S.data = saved.data; S.offline = true; S.savedAt = saved.saved; }
     else S.err = e.message || "The inbox did not load.";
   }
   render();
@@ -172,7 +173,7 @@ async function flush() {
       try {
         await call(x.path, x.body);
       } catch (e) {
-        if (!e.status) { S.offline = true; render(); break; }  // offline: it stays queued, sent once back online
+        if (down(e)) { S.offline = true; render(); break; }  // offline: it stays queued, sent once back online
         if (e.status === 401) break;
         toast(`Not saved: ${e.message}`);
       }

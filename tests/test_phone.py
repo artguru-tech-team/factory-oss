@@ -194,6 +194,17 @@ class PhoneTest(unittest.TestCase):
         store.write("config.json", {"notify": {"url": "https://factory.acme.example"}})
         self.assertTrue(self.add_phone()["url"].startswith("https://factory.acme.example/pair?r="))
 
+    def test_no_qr_for_a_loopback_address(self):
+        # a phone cannot open 127.0.0.1: without notify.url the desktop gets the code and why there is no QR
+        for host in ("127.0.0.1:3045", "localhost:3045"):
+            st, req = self.desk.req("/api/phones/pair", {}, {"Host": host})
+            self.assertEqual((st, req["url"], req["qr"]), (200, None, None))
+            self.assertIn("factory config set notify.url", req["noQr"])
+            self.assertRegex(req["code"], r"^[0-9]{6}$")
+        store.write("config.json", {"notify": {"url": "https://factory.acme.example"}})
+        st, req = self.desk.req("/api/phones/pair", {}, {"Host": "127.0.0.1:3045"})
+        self.assertTrue(req["url"].startswith("https://factory.acme.example/pair?r="))
+
     # ---------- c22 and c23: refused, cancelled, signed out ----------
 
     def refused(self, by_code):
@@ -270,6 +281,22 @@ class PhoneTest(unittest.TestCase):
         mine = self.phone_client()
         mine.headers["Cf-Connecting-Ip"] = "198.51.100.7"
         self.assertEqual(mine.req("/m/api/pair/start", {"code": req["code"]})[0], 200)
+
+    def test_ipv6_clients_count_by_their_64(self):
+        req = self.add_phone()
+        wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
+        ph = self.phone_client()
+        for i in range(phone.MAX_CODE_FAILS):  # a new address of one /64 on every try
+            self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong}, {"Cf-Connecting-Ip": "2001:db8::%x" % i, "Cf-Ray": "x"})[0], 400)
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong}, {"Cf-Connecting-Ip": "2001:db8::ffff", "Cf-Ray": "x"})[0], 429)
+
+    def test_an_old_closed_request_never_shadows_a_live_code(self):
+        with mock.patch.object(phone.pysecrets, "randbelow", return_value=123456):
+            old = self.add_phone()
+            self.assertEqual(self.desk.req("/api/phones/deny", {"id": old["id"]})[0], 200)
+            new = self.add_phone()
+        self.assertEqual(new["code"], old["code"])
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"code": new["code"]})[0], 200)
 
     def test_the_desktop_routes_are_the_owners(self):
         anon = Client(self.port)
@@ -392,7 +419,7 @@ class PhoneTest(unittest.TestCase):
 
     def test_push_endpoints_are_push_services_only(self):
         ok = ("https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/abc", "https://updates.push.services.mozilla.com/wpush/v2/x")
-        bad = ("http://fcm.googleapis.com/x", "https://127.0.0.1/x", "https://evil.example/fcm.googleapis.com",
+        bad = ("https://[x.push.apple.com/", "http://fcm.googleapis.com/x", "https://127.0.0.1/x", "https://evil.example/fcm.googleapis.com",
                "https://fcm.googleapis.com.evil.example/x", "https://u:p@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x",
                "https://fcm.googleapis.com:99999/x", "https://fcm.googleapis.com:x/x", None, 3)
         self.assertTrue(all(phone.push_endpoint_ok(e) for e in ok))
@@ -519,6 +546,13 @@ class PhoneTest(unittest.TestCase):
             self.assertIsNone(store.read(phone.DIGEST_REL, None))
             with mock.patch.object(phone.sources, "gh_json", side_effect=[runs, []]):
                 self.assertTrue(phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)[0]["sent"])
+            # one repo gh cannot read does not block the others: they are sent, the bad one is named
+            with mock.patch.object(phone, "_repos", return_value=["acme/app", "acme/old"]), \
+                 mock.patch.object(phone.sources, "gh_json", side_effect=[runs, [], store.FactoryError("404")]):
+                done = phone.run_digest(now=now + timedelta(days=1), send=lambda e: 201)
+            self.assertTrue(done[0]["sent"], done)
+            self.assertEqual(store.read(phone.DIGEST_REL, {})["unread"], ["acme/old"])
+            self.assertIn("Not read: acme/old.", phone.notice_text(store.read(phone.DIGEST_REL, {}), 0)[1])
 
 
 class QrTest(unittest.TestCase):
