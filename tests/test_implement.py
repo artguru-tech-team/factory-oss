@@ -1304,12 +1304,50 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(out, "launched none\nt1 invalid message not sent: spool task not written: chown refused\n")
         t1 = self.show("i1")["tickets"][0]
         self.assertEqual(t1["invalid"][-1]["reason"],
-                         f"the gate verdict file is not the gate user's (uid {os.getuid()}, expected {os.getuid() + 1})")
+                         f"the gate verdict file is not the gate user's own (uid {os.getuid()}, 1 links, expected uid "
+                         f"{os.getuid() + 1}, 1 link)")
         self.assertEqual((t1["status"], t1.get("unsent"), t1.get("spool_task")), ("invalid", True, None))
-        self.assertIn("t1 invalid patch (the gate verdict file is not the gate user's (uid ",
+        self.assertIn("t1 invalid patch (the gate verdict file is not the gate user's own (uid ",
                       cli_run("implement", "advance", "i1")[1])  # the next run retries it
         self.assertEqual(self.statuses()[0], "invalid")
         self.assertTrue(self.show("i1")["tickets"][0]["spool_task"])
+
+    def test_isolated_store_failure_waits_and_bad_verdicts_or_silence_send_the_ticket_back(self):
+        self.isolated_setup()
+        cli_run("implement", "advance", "i1")
+        self.verdict(1, patch="diff")
+        blocker = implement.store.path("work", "i1-t1")
+        os.makedirs(os.path.dirname(blocker), exist_ok=True)
+        with open(blocker, "w", encoding="utf-8"):
+            pass  # a file where the patch folder goes: storing fails like on a full disk
+        code, out, err = cli_run("implement", "advance", "i1")
+        self.assertEqual((code, err), (0, ""))  # the run goes on: the ticket waits for the next one
+        self.assertIn("t1 not picked up: the patch was not stored: ", out)
+        os.remove(blocker)
+        t1 = self.show("i1")["tickets"][0]
+        self.assertEqual((t1["status"], t1.get("patch"), bool(t1.get("spool_task"))), ("building", None, True))
+        t1 = self.show("i1")["tickets"][0]
+        verdict = os.path.join(self.spool, "out", "implement", f"{t1['spool_task']}.json.result.json")
+        os.link(verdict, verdict + ".planted")  # a second name for the gate's file: never trusted
+        self.assertIn("t1 invalid patch (the gate verdict file is not the gate user's own (uid "
+                      f"{os.getuid()}, 2 links, ", cli_run("implement", "advance", "i1")[1])
+        self.verdict(1, patch="diff", task="impl-other")
+        self.assertIn("t1 invalid patch (the gate verdict is for another task): launched fresh builder",
+                      cli_run("implement", "advance", "i1")[1])
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched none\n")  # still in its 6 h
+        rec = implement._read("i1")
+        rec["tickets"][0]["spool_at"] = "2000-01-01T00:00:00Z"
+        feature._write_feature(rec, implement._rel)
+        self.assertIn(") again: ask a1 filed", cli_run("implement", "advance", "i1")[1])
+        self.assertEqual(self.show("i1")["tickets"][0]["invalid"][-1]["reason"],
+                         f"the isolated builder sent no result in {implement.fixlane.TIMEOUT_HOURS} h")
+        problem = implement._verdict_problem  # shapes the gate never writes, refused before any patch is read
+        self.assertEqual(problem(None, "x", "b"), "unreadable gate verdict")
+        self.assertEqual(problem({"task": "x", "decision": "pr", "stats": {"base_sha": "b"}, "patch": " "}, "x", "b"),
+                         "the gate verdict holds no patch")
+        big = self.write("big.json", {"task": "x", "patch": "d" * implement.MAX_VERDICT_BYTES})
+        self.assertIsNone(implement.fixlane._safe_read_task_json(big, implement.MAX_VERDICT_BYTES))
+
     # ---------- closeout: the integration PR, the review loop and the spec check ----------
 
     def reviewing(self):

@@ -562,9 +562,13 @@ def _built(rec, t, put, model):
     # Copied into the factory home: the builder's worktree can be cleaned before the merge step reads them.
     # A subfolder of the builder's working folder, so a file written there is never copied onto itself.
     work = store.path("work", f"{rec['id']}-t{t['position']}", "result")
-    store.mkdir(work)
-    t["patch"], t["result"] = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
-    put(t["patch"], t["result"])
+    patch, result = os.path.join(work, "ticket.patch"), os.path.join(work, "RESULT.md")
+    try:  # a full disk is a FactoryError: advance goes on with the other tickets, this one stays as it was
+        store.mkdir(work)
+        put(patch, result)
+    except OSError as e:
+        raise FactoryError(f"the patch was not stored: {e}") from e
+    t["patch"], t["result"] = patch, result
     t["status"] = "built"
     t.pop("versions", None)  # an earlier attempt's fingerprint never stands for this one
     if model and t.get("instructions"):  # launched before versions existed: nothing true to record
@@ -581,7 +585,8 @@ def _built(rec, t, put, model):
 # model, no GitHub credential and no other repo on disk, and hands its patch to the gate. The gate's check mode
 # judges the patch with no push and writes its verdict, the checked patch included, to
 # <spool>/out/implement/<task>.json.result.json, a folder only the gate can write. The factory reads nothing else:
-# a patch the agent leaves anywhere else never reaches the merge.
+# a patch the agent leaves anywhere else never reaches the merge. Old verdicts there are the gate's to prune: the
+# factory cannot write that folder, and a verdict for a task it dropped is ignored by its task id.
 
 VERDICT_DIR = ("out", "implement")
 MAX_VERDICT_BYTES = 1024 * 1024  # the gate refuses patches over 200 kB; the RESULT.md rides along
@@ -663,7 +668,8 @@ def _pickup(rec, t):
         except OSError as e:
             raise FactoryError(f"cannot read the gate verdict: {e}") from e
         if st.st_uid != gate_uid or st.st_nlink != 1:
-            why = f"the gate verdict file is not the gate user's (uid {st.st_uid}, expected {gate_uid})"
+            why = (f"the gate verdict file is not the gate user's own (uid {st.st_uid}, {st.st_nlink} links, "
+                   f"expected uid {gate_uid}, 1 link)")
         else:
             res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES)
             why = _verdict_problem(res, task_id, base)
