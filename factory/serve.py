@@ -2497,6 +2497,7 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/protos",  # none
     "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
     "/api/roadmap",  # the instance's own roadmap token in its secrets/
+    "/api/starter",  # none; it only touches the instance's own files
     "/api/supervisor",  # the instance's own push token in its secrets/
     "/api/support-outputs",  # none
     "/api/team",  # the instance's own mail-key secret, for an invite mail (notify.invite)
@@ -2556,6 +2557,21 @@ def create_instance(h, b):
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 200, {"created": row, **instances_data(h.who, h.instance)}
+
+
+def save_starter(patch):
+    """POST /api/starter {"action": "remove" | "keep"}: remove the sample items, projects and agent, or keep them.
+    Owner only (team.RULES) and instance-local: it only touches the instance's own files."""
+    if not isinstance(patch, dict) or patch.get("action") not in ("remove", "keep"):
+        return 400, {"error": 'send {"action": "remove"} or {"action": "keep"}'}
+    try:
+        if patch["action"] == "remove":
+            instances.remove_sample(by="starter banner")
+        else:
+            instances.keep_sample(by="starter banner")
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"starter": False}
 
 
 def save_team(h, patch):
@@ -2776,6 +2792,7 @@ POST_ROUTES = {
     "/api/release": lambda h, b: save_release(b),
     "/api/review-routing": lambda h, b: save_review_routing(b),
     "/api/roadmap": lambda h, b: save_roadmap(b),
+    "/api/starter": lambda h, b: save_starter(b),
     "/api/supervisor": lambda h, b: save_supervisor(b),
     "/api/support-outputs": lambda h, b: save_support_outputs(b),
     "/api/team": lambda h, b: save_team(h, b),

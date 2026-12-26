@@ -1352,7 +1352,7 @@ class MultiInstance(unittest.TestCase):
     LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
                   "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
-                  "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
+                  "/api/starter", "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
                     "/api/doctor", "/api/features", "/api/messages",
@@ -1388,6 +1388,47 @@ class MultiInstance(unittest.TestCase):
         with store.bind(os.path.join(self.tmp.name, "instances", "south")):
             self.assertIsNone(config.get("starter"))
             self.assertEqual(store.inbox()["items"], [])
+
+    def test_the_owner_of_a_new_instance_removes_or_keeps_the_sample_content(self):
+        code, body = self.instances_of("/api/instances?k=" + self.key, body=self.NEW)
+        self.assertEqual(code, 200, body)
+        home = os.path.join(self.tmp.name, "instances", "north-shop")
+        with store.bind(home):
+            self.assertEqual(len(store.inbox()["items"]), 3)
+            self.assertEqual(config.get("starter")["sample"], True)
+        code, body = self.instances_of("/i/north-shop/api/team", body={
+            "action": "add", "name": "Mina", "email": "mina@example.com", "role": "member"}, email="nora@example.com")
+        self.assertEqual(code, 200, body)
+        # a non-owner member, another instance's owner and a stranger are all refused; nothing changes
+        for email, why in (("mina@example.com", "member"), ("ann@example.com", "owner elsewhere"), ("stranger@example.com", "stranger")):
+            code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email=email)
+            self.assertEqual(code, 403, f"{why}: {body}")
+        for bad in ({"action": "nope"}, ["remove"], "remove"):
+            code, body = self.instances_of("/i/north-shop/api/starter", body=bad, email="nora@example.com")
+            self.assertEqual(code, 400, f"{bad}: {body}")
+            self.assertIn("error", body)
+        with store.bind(home):
+            self.assertEqual(len(store.inbox()["items"]), 3)
+            self.assertEqual(config.get("starter")["sample"], True)
+        code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email="nora@example.com")
+        self.assertEqual((code, body), (200, {"starter": False}))
+        with store.bind(home):
+            self.assertEqual(store.inbox()["items"], [])
+            self.assertEqual(config.get("starter"), {"sample": False})
+        code, body = self.instances_of("/i/north-shop/api/starter", body={"action": "remove"}, email="nora@example.com")
+        self.assertEqual(code, 400, body)
+        self.assertIn("error", body)
+        # keep: the sample items, projects and agent stay, and the banner marker is cleared once
+        code, body = self.instances_of("/api/instances?k=" + self.key, body={
+            **self.NEW, "name": "South Shop", "id": "south-shop", "ownerEmail": "sam@example.com", "ownerName": "Sam"})
+        self.assertEqual(code, 200, body)
+        code, body = self.instances_of("/i/south-shop/api/starter", body={"action": "keep"}, email="sam@example.com")
+        self.assertEqual((code, body), (200, {"starter": False}))
+        with store.bind(os.path.join(self.tmp.name, "instances", "south-shop")):
+            self.assertEqual(len(store.inbox()["items"]), 3)
+            self.assertEqual(config.get("starter"), {"sample": False})
+        code, body = self.instances_of("/i/south-shop/api/starter", body={"action": "keep"}, email="sam@example.com")
+        self.assertEqual(code, 400, body)
 
     def test_every_post_route_is_named_machine_wide_or_instance_local(self):
         self.assertEqual(set(serve.POST_ROUTES) - {team.MACHINE_ROUTE}, self.LOCAL_POST | self.MACHINE_POST)

@@ -219,6 +219,7 @@ RULES = {
     "/api/release": OWNER_ONLY,
     "/api/review-routing": OWNER_ONLY,
     "/api/roadmap": OWNER_ONLY,
+    "/api/starter": OWNER_ONLY,
     "/api/supervisor": OWNER_ONLY,
     "/api/support-outputs": OWNER_ONLY,
     "/api/team": PROJECT_TEAM,

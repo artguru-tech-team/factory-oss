@@ -38,3 +38,19 @@ document.addEventListener("submit",e=>{
     .then(b=>{IC.busy=false;IC.made=b.created;IC.f={name:"",productName:"",ownerName:"",ownerEmail:"",sample:true};instList={instances:b.instances,current:b.current};ffToast("Instance created.");render()})
     .catch(err=>{IC.busy=false;IC.err=err.message;render()});
 });
+
+/* ---------- Starter content banner: the owner of a new instance removes or keeps its sample content ---------- */
+var starterBusy=false;  // var: the first render() calls starterBanner() before this file's own statements
+function starterBanner(){
+  if(!DATA.starter||!dlOwner())return "";
+  const dis=starterBusy?"disabled":"";
+  return `<div class="banner starter-banner" data-starter-banner role="status"><span><b style="color:var(--paper)">Starter content.</b> This instance has sample items, projects and an agent for its first product. Remove them, or keep them as your own.</span><span class="starter-acts"><button type="button" class="btn sm" data-starter="remove" ${dis}>Remove sample content</button><button type="button" class="btn sm" data-starter="keep" ${dis}>Keep it</button></span></div>`;
+}
+function starterPost(action){
+  if(starterBusy)return;
+  starterBusy=true;renderPreservingDraft();
+  ffPostJson("api/starter",{action})
+    .then(()=>{starterBusy=false;DATA.starter=false;if(action==="remove")DATA.levers=DATA.levers.filter(l=>l.from!=="starter");render();ffToast(action==="remove"?"Sample content removed. The policies and the product stay.":"Sample content kept.");pollInbox()})
+    .catch(err=>{starterBusy=false;renderPreservingDraft();ffToast(err.message||"The server did not answer",false,true)});
+}
+document.addEventListener("click",e=>{const b=e.target.closest?.("[data-starter]");if(b)starterPost(b.dataset.starter)});
