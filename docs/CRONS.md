@@ -56,9 +56,9 @@ stop the jobs it measures.
 ## Several instances
 
 With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
-Five jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
-one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay` and
-`inbox-tidy`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
+Six jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
+one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay`,
+`inbox-tidy` and `phone-digest`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
 exits 1 if any run failed, so the `factory job run` record shows it. `--timeout` (a little under the job's window;
 default 540 s, and it must be more than 0) is the budget of the whole job, not of each instance: a run gets what
 is left of it. A run still going when it ends is sent SIGTERM, and SIGKILL five seconds later to whatever of its
@@ -111,6 +111,7 @@ An added instance reads T3 and the usage caches only to show the threads the ope
 | `suggest-digest` | daily 18:30 | 25 h | the daily office suggestions digest | `suggest-digest.log` |
 | `relay` | `*/5` | 10 min | retry queued relay messages | `relay.log` |
 | `notify` | `*/5` | 10 min | email the digests and urgent gates each person chose | `notify.log` |
+| `phone-digest` | `*/15` | 30 min | each paired phone's one daily notice (yesterday's CI runs and merges) at its local time; per instance | `phone.log` |
 | `supervise` | `*/30` | 60 min | the supervisor run itself | `supervisor.log` |
 | `supervise-stuck` | `*/5` | 10 min | check running agent threads for silent or looping sessions (`--only stuck`) | `supervisor.log` |
 | `pm-memo` | Mon-Fri 08:00 | 74 h | the morning PM memo and gates | `pm.log` |

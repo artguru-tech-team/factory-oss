@@ -657,13 +657,13 @@ class EachTest(Base):
         """deploy/crontab.txt wraps exactly these jobs; the machine's own jobs (quota, release, uptime, offices) stay single."""
         lines = {job: command for job, _, command in cron.job_lines(cron.FILE.read_text())}
         wrapped = {job for job, command in lines.items() if " instances each --timeout " in command}
-        self.assertEqual(wrapped, {"build", "autopilot", "sweep", "relay", "inbox-tidy"})
+        self.assertEqual(wrapped, {"build", "autopilot", "sweep", "relay", "inbox-tidy", "phone-digest"})
         self.assertNotIn("instances each", lines["inbox-sweep"])  # it loops over the instances itself: wrapped, it would sweep N x N times
 
     def test_a_wrapped_job_never_loops_over_the_instances_itself(self):
         """`each` runs the command once per instance, so a command that also walks the registry would do N x N runs."""
         import inspect
-        wrapped = (cli.build, cli.autopilot_run, cli.sweep_run, cli.relay_retry, cli.inbox_tidy)
+        wrapped = (cli.build, cli.autopilot_run, cli.sweep_run, cli.relay_retry, cli.inbox_tidy, cli.phone_digest)
         for fn in wrapped:
             self.assertNotIn("store.instances()", inspect.getsource(fn), fn.__name__)
         self.assertIn("store.instances()", inspect.getsource(cli.inbox_sweep))  # the one that does: its cron line is not wrapped

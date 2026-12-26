@@ -3036,7 +3036,11 @@ dialog.ask-p.big{width:min(900px,100vw)}
 const DATA=/*DATA*/null;
 const NOW=new Date(),DAY=864e5,D=s=>new Date(s+"T00:00:00Z");
 // the key only matters from this machine; through the tunnel the Cloudflare Access login is the gate
-const K=new URLSearchParams(location.search).get("k"),Q=K?"?k="+encodeURIComponent(K):"";
+// ?k= leaves the address bar (and the history) for this tab's sessionStorage, which no other port or tab reads
+const K=(()=>{const k=new URLSearchParams(location.search).get("k");
+  if(!k){try{return sessionStorage.getItem("factory-key")}catch(_){return null}}
+  try{sessionStorage.setItem("factory-key",k)}catch(_){}
+  const u=new URL(location.href);u.searchParams.delete("k");history.replaceState(history.state,"",u.pathname+u.search+u.hash);return k})(),Q=K?"?k="+encodeURIComponent(K):"";
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -11969,7 +11973,7 @@ const GROUPS={
   ["health","Health",[["jobs","Jobs","health/jobs"],["uptime","Uptime","health/uptime"],["infra","Infra","health/infra","prototype"],["incidents","Incidents","health/incidents","planned"]]]]},
  settings:{label:"Settings",icon:"sliders",tabs:[
   ["policies","Policies",[["levels","Action levels","settings/policies/levels"],["review","Review routing","settings/policies/review"],["intake","Intake rules","ship/intake/rules"],["comms","Comms rules","ship/comms/rules"],["pm","PM rules","agents/pm/rules"],["growth","Growth steering","agents/growth/steer"]]],
-  ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["access","Access and refresh","settings/general/access","planned"]]],
+  ["people","People & instances",[["people","By person","settings/team/people"],["matrix","Matrix","settings/team/matrix"],["phones","Phones","settings/phones"],["access","Access and refresh","settings/general/access","planned"]]],
   ["sources","Products & sources","agents/growth/src"],
   ["skills","Skills","agents/skills"],
   ["coverage","Where did it go?","settings/coverage"]]}
@@ -12028,7 +12032,7 @@ const routeOfView=(...v)=>ROUTES[viewOf(v.filter(Boolean).join("/"))];
 const navLabel=(...v)=>routeOfView(...v).name;
 const prodOK=p=>p==="all"||Object.prototype.hasOwnProperty.call(DATA.products,p);
 /* the tabs only the owner sees: what they sent out */
-const DL_OWNER_VIEWS=new Set(["inbox/delegated","inbox/queue"]);
+const DL_OWNER_VIEWS=new Set(["inbox/delegated","inbox/queue","settings/phones"]);  // tabs only an owner sees
 /* a place in the menu, and the link to a screen named by its view: call sites say what they open, not where it sits */
 const navHref=(p,g,t,s=pillsOf(tabDef(g,t))[0][0])=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
 const hrefOf=(p,...v)=>{const at=routeOfView(...v),open=openOf(v.filter(Boolean).join("/"));return navHref(p,at.g,at.t,at.s)+(open?"/"+open:"")};
@@ -12078,6 +12082,7 @@ function navView(r){
     case "health/jobs":return "jobs";
     case "health/uptime":return "uptime";
     case "settings/team":return "team";
+    case "settings/phones":return "phones";
     case "settings/policies":return r.sec==="levels"?"levels":r.sec==="review"?"routing":"";
     case "settings/coverage":return "coverage";
     default:return "";
@@ -12342,6 +12347,65 @@ document.addEventListener("input",e=>{
   const n=$("#lvSearch");if(n){n.focus();try{n.setSelectionRange(pos,pos)}catch(_){}}
 });
 /* --- End Action levels --- */
+/* --- Settings > Phones: pair a phone (factory/phone.py). The QR and the code only name a pairing request: this
+   page still confirms the phone by the number it shows. GET /api/phones, POST /api/phones/pair|confirm|deny|remove --- */
+const PH={data:null,err:"",mine:null,busy:false,timer:null};
+function phLoad(){
+  return fetch("api/phones"+Q).then(r=>r.json().catch(()=>({})).then(b=>{if(!r.ok)throw new Error(b.error||("HTTP "+r.status));return b}))
+    .then(b=>{const same=JSON.stringify(b)===JSON.stringify(PH.data);PH.data=b;PH.err="";if(!same&&route.view==="phones")renderPreservingDraft()})
+    .catch(e=>{PH.err=e.message||"Network error";if(route.view==="phones")renderPreservingDraft()});
+}
+function phPoll(){  // every 2 s while this screen is open: a phone that scans shows up here at once
+  clearInterval(PH.timer);
+  PH.timer=setInterval(()=>{if(route.view!=="phones"){clearInterval(PH.timer);PH.timer=null;return}phLoad();if(PH.mine)renderPreservingDraft()},2000);
+}
+function phAct(path,body,ok){
+  PH.busy=true;renderPreservingDraft();
+  return ffPostJson("api/phones/"+path,body).then(b=>{if(ok)ok(b)}).catch(e=>ffToast(e.message||"Not saved",false,true))
+    .finally(()=>{PH.busy=false;phLoad()});
+}
+const phLeft=iso=>{const s=Math.max(0,Math.round((Date.parse(iso)-Date.now())/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+function viewPhones(){
+  if(!PH.data&&!PH.err)phLoad();
+  if(!PH.timer)phPoll();
+  const d=PH.data,dis=PH.busy?"disabled":"";
+  if(PH.err&&!d)return `<div class="panel" style="margin-top:12px"><div class="empty">Phones did not load: ${esc(PH.err)}. <button class="btn" type="button" data-ph="reload">Try again</button></div></div>`;
+  if(!d)return `<div class="panel" style="margin-top:12px"><div class="empty">Loading phones…</div></div>`;
+  const reqs=d.requests||[],scanned=reqs.filter(q=>q.state==="scanned");
+  const mine=PH.mine&&reqs.find(q=>q.id===PH.mine.id);
+  if(PH.mine&&(mine?!["new","scanned"].includes(mine.state):Date.parse(PH.mine.expires)<Date.now())){  // closed or out of time: say how
+    if(mine&&mine.state==="used")ffToast("Phone paired.");
+    else if(mine&&mine.state==="expired")ffToast("The pairing request expired.",false,true);
+    PH.mine=null;
+  }
+  let top="";
+  for(const q of scanned)top+=`<div class="banner" role="alert" style="margin:0 0 12px"><b style="color:var(--paper)">A phone opened the pairing page.</b> ${esc(q.device)}, ${ago(q.scanned||q.at)} ago. Which number does the phone show?
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${q.choices.map(n=>`<button class="btn" type="button" data-ph="confirm" data-ph-id="${esc(q.id)}" data-ph-n="${n}" ${dis} style="font-family:var(--mono);font-size:16px;min-width:56px">${n}</button>`).join("")}
+    <button class="btn" type="button" data-ph="deny" data-ph-id="${esc(q.id)}" ${dis} style="color:var(--red)">Not me, deny</button></div>
+    <p class="sm" style="margin:8px 0 0;color:var(--fog)">Picking the wrong number, or Deny, cancels this request. Nobody gets in by scanning alone.</p></div>`;
+  if(PH.mine&&mine&&mine.state==="new")top+=`<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center;margin-bottom:12px">
+    <img alt="Pairing QR code" width="168" height="168" src="data:image/svg+xml,${encodeURIComponent(PH.mine.qr)}" style="border-radius:8px;background:#fff">
+    <div style="flex:1;min-width:220px"><div style="font-family:var(--mono);font-size:30px;letter-spacing:.2em;color:var(--paper)">${esc(PH.mine.code.replace(/^(...)/,"$1 "))}</div>
+    <p style="margin:6px 0">Scan with the phone's camera, or type the code in the app. Expires in <b>${phLeft(PH.mine.expires)}</b>, works once.</p>
+    <p class="sm" style="color:var(--fog);margin:0">The QR holds only <span style="font-family:var(--mono)">${esc(PH.mine.url.replace(/\?r=.*/,"?r=…"))}</span>. <span style="font-family:var(--mono)">r</span> names this pairing request and grants nothing: this computer still confirms the phone.</p>
+    <button class="btn" type="button" data-ph="deny" data-ph-id="${esc(PH.mine.id)}" ${dis} style="margin-top:8px">Cancel</button></div></div>`;
+  const add=PH.mine?"":`<button class="btn primary" type="button" data-ph="add" ${dis}>Add a phone</button>`;
+  const list=(d.phones||[]).length?`<table class="tbl stack"><thead><tr><th>Phone</th><th>Paired</th><th>Last used</th><th>Digest notice</th><th></th></tr></thead><tbody>${d.phones.map(p=>`<tr><td>${esc(p.device)}</td><td class="sm">${ago(p.at)} ago</td><td class="sm">${ago(p.last)} ago</td><td class="sm">${p.push?"On":"Off"}</td><td class="num"><button class="btn" type="button" data-ph="remove" data-ph-id="${esc(p.id)}" ${dis} style="color:var(--red)">Remove</button></td></tr>`).join("")}</tbody></table>`
+    :`<div class="empty">No phone paired yet.</div>`;
+  return `<div class="panel" style="padding:0;overflow:hidden;margin-top:12px"><div class="panel-h"><h2>Add a phone</h2></div><div style="padding:6px 14px 14px">${top}${add}
+    <p class="sm" style="color:var(--fog);margin:10px 0 0">The phone app opens on the Inbox and sends one notice a day: yesterday's CI results and merges. One install talks to this instance only. No key travels in any link.</p></div></div>
+    <div class="panel" style="padding:0;overflow:hidden;margin-top:12px"><div class="panel-h"><h2>Paired phones <span class="ct">${(d.phones||[]).length}</span></h2></div>${list}</div>`;
+}
+document.addEventListener("click",e=>{
+  const b=e.target.closest&&e.target.closest("[data-ph]");
+  if(!b||b.disabled)return;
+  const id=b.dataset.phId;
+  if(b.dataset.ph==="add")phAct("pair",{},r=>{PH.mine=r});
+  else if(b.dataset.ph==="confirm")phAct("confirm",{id,number:Number(b.dataset.phN)},()=>ffToast("Confirmed: the phone signs in now."));
+  else if(b.dataset.ph==="deny")phAct("deny",{id},()=>{if(PH.mine&&PH.mine.id===id)PH.mine=null});
+  else if(b.dataset.ph==="remove"&&confirm("Remove this phone? Its next request is refused and it wipes its saved inbox."))phAct("remove",{id});
+  else if(b.dataset.ph==="reload"){PH.err="";phLoad()}
+});
 /* --- Team: GET and POST /api/team (factory/team.py checks every change) --- */
 const TM={loaded:false,data:null,err:"",busy:false,form:{email:"",name:"",role:"member"},formErr:"",draft:null,proj:null,scope:""};
 const TM_ROLE={pm:"PM",reviewer:"Reviewer",viewer:"Viewer"};
@@ -13120,6 +13184,7 @@ const HOW_TO_READ={
  "settings/policies":DATA.machineRoutes===false
   ?"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Then the intake rules and how the growth agent scores ideas. Each change saves at once."
   :"Action levels: Allowed runs alone, Ask first files an Inbox question, Off skips it; a product or project can override. Review routing: the review lenses, models and rounds per risk tier. Then the intake rules, the comms rules per product and how the growth agent scores ideas. Each change saves at once.",
+ "settings/phones":"Pair a phone with the factory app. Add a phone shows a QR code and a 6-digit code for 5 minutes; when a phone opens it, pick the number the phone shows. Remove a phone to sign it out at once.",
  "settings/team":"Who is on the team and the one role each person holds on a project. The server checks every change. The owner can change everything here, a project's PM sets who reviews and views that project.",
  "inbox/waiting":"Everything waiting for your answer, across every agent and project. Red icons are urgent, hollow circles are your actions, and dashed checks were applied by default (you can override them). Pick an option or press 1–4, then save.",
  "inbox/delegated":"Items you sent to a teammate that are still out. Open one to read its notes and history, nudge the person or take it back. An item nobody answers comes back to Waiting on me.",
@@ -13254,6 +13319,7 @@ function render(){
     :route.view==="coverage"?viewCoverage()
     :route.view==="setup"?viewSetup()
     :route.view==="team"?viewTeam(route.sec||"people")
+    :route.view==="phones"?viewPhones()
     :route.view==="skills"?viewSkills(effProd)
     :route.view==="flow"?viewFlow(effProd)
     :route.view==="automation"?viewAutomation(effProd)

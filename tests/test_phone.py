@@ -1,0 +1,534 @@
+"""The phone app (factory/phone.py and its routes in serve.py): pairing, the session, the inbox, the digest notice.
+Each test named test_cNN covers acceptance case cNN of prototype factory-f4-pwa-for-the-factory."""
+import contextlib
+import http.client
+import io
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta, timezone
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+from factory import phone, serve, store
+from tests.test_instances import write_registry
+
+UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Version/18.0 Mobile/15E148 Safari/604.1"
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+
+class Client:
+    """One browser: its own cookie jar (name -> value), sent on every request, like a phone's."""
+
+    def __init__(self, port, headers=None):
+        self.port, self.jar, self.headers = port, {}, headers or {}
+
+    def req(self, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        h = {**self.headers, **(headers or {})}
+        if self.jar:
+            h["Cookie"] = "; ".join(f"{k}={v}" for k, v in self.jar.items())
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode()
+            h.setdefault("Content-Type", "application/json")
+        c.request("POST" if data is not None else "GET", path, body=data, headers=h)
+        r = c.getresponse()
+        raw = r.read()
+        for v in r.msg.get_all("Set-Cookie") or []:
+            name, _, rest = v.partition("=")
+            value = rest.split(";", 1)[0]
+            if "Max-Age=0" in v:
+                self.jar.pop(name, None)
+            else:
+                self.jar[name] = value
+        self.last = r
+        try:
+            return r.status, json.loads(raw)
+        except ValueError:
+            return r.status, raw
+
+
+class PhoneTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        env = mock.patch.dict(os.environ, {"FACTORY_HOME": self.tmp.name})
+        flag = mock.patch.object(store, "REQUIRE_BOUND", False)  # the instance test turns it on, for good
+        env.start()
+        flag.start()
+        self.addCleanup(env.stop)
+        self.addCleanup(flag.stop)
+        self.addCleanup(self.tmp.cleanup)
+        store.forget_instances()
+        phone._misses.clear()
+        store.write("inbox.json", {"seq": 3, "resolved": [], "items": [
+            {"id": "a1", "project": "billing", "kind": "action", "title": "Merge PR #212", "context": "Review clean.",
+             "options": [["a", "Approve"], ["b", "Decline"]], "reco": "a", "at": "2026-12-26T08:00:00Z", "from": "claude"},
+            {"id": "d2", "project": "ops", "kind": "urgent", "title": "Fix lane stuck", "context": "Quota.",
+             "options": [["a", "Re-route now"], ["b", "Wait"]], "reco": "a", "at": "2026-12-26T07:00:00Z", "from": "claude"}]})
+        store.write_text("site/factory.html", "<p>page</p>")
+        self.key = store.key()
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.port = self.srv.server_address[1]
+        self.desk = Client(self.port, {"X-Factory-Key": self.key, "Host": "factory.example.org"})
+
+    def phone_client(self):
+        return Client(self.port, {"User-Agent": UA})
+
+    def add_phone(self, prefix=""):
+        """Desktop: a pairing request. Returns its body."""
+        st, b = self.desk.req(prefix + "/api/phones/pair", {})
+        self.assertEqual(st, 200, b)
+        return b
+
+    def pair(self, prefix="", by_code=False):
+        """The whole flow: desktop request, phone scan (or code), desktop confirm, phone session. Returns the phone."""
+        req = self.add_phone(prefix)
+        ph = self.phone_client()
+        r = req["url"].split("?r=")[1]
+        st, b = ph.req(prefix + "/m/api/pair/start", {"code": req["code"]} if by_code else {"r": r})
+        self.assertEqual(st, 200, b)
+        self.assertEqual(self.desk.req(prefix + "/api/phones/confirm", {"id": req["id"], "number": b["number"]})[0], 200)
+        st, b = ph.req(prefix + "/m/api/pair/status")
+        self.assertEqual((st, b), (200, {"state": "paired"}))
+        return ph
+
+    def age_requests(self, minutes):
+        st = store.read(phone.STATE, {})
+        for q in st["requests"].values():
+            q["at"] = store.iso(datetime.now(timezone.utc) - timedelta(minutes=minutes))
+        store.write(phone.STATE, st)
+
+    # ---------- c20: signed out, no secret in any URL ----------
+
+    def test_c20_signed_out_app_asks_for_pairing_and_no_url_holds_a_secret(self):
+        ph = self.phone_client()
+        st, page = ph.req("/m/")
+        self.assertEqual(st, 200)
+        self.assertIn(b"Sign in this phone", page)
+        self.assertIn(b"pairing code", page.lower())
+        self.assertNotIn(self.key.encode(), page)
+        self.assertEqual(ph.req("/m/api/me"), (401, {"error": "This phone is not signed in.", "signedOut": True}))
+        self.assertEqual(ph.req("/m/api/inbox")[0], 401)
+        # the whole pairing: no URL the phone opens holds the key, the code or the session, and the log holds none
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            req = self.add_phone()
+            ph = self.phone_client()
+            urls = [req["url"]]
+            r = req["url"].split("?r=")[1]
+            urls.append(f"/pair?r={r}")
+            self.assertEqual(ph.req(urls[-1])[0], 200)
+            n = ph.req("/m/api/pair/start", {"r": r})[1]["number"]
+            self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})
+            ph.req("/m/api/pair/status")
+            self.assertEqual(ph.req("/m/api/me")[0], 200)
+        session = ph.jar[serve.PHONE_COOKIE]
+        for u in urls:
+            for secret in (self.key, req["code"], session):
+                self.assertNotIn(secret, u)
+        for secret in (self.key, req["code"], session, r):
+            self.assertNotIn(secret, err.getvalue())
+        # only hashes are stored
+        stored = store.read(phone.STATE, {})
+        self.assertNotIn(session, json.dumps(stored))
+        self.assertNotIn(req["code"], json.dumps(stored))
+        self.assertNotIn(r, json.dumps(stored))
+        # the page keeps no secret in localStorage: only the inbox, the digest and the queue of answers
+        with open(serve.PHONE_PAGE, encoding="utf-8") as f:
+            src = f.read()
+        self.assertEqual(set(re.findall(r'ls\.(?:get|set)\("(\w+)"', src)), {"inbox", "queue", "digest", "askPush"})
+        self.assertNotIn("?code", src)
+        self.assertNotIn("&code", src)
+
+    def test_session_cookie_flags(self):
+        req = self.add_phone()
+        ph = self.phone_client()
+        n = ph.req("/m/api/pair/start", {"r": req["url"].split("?r=")[1]})[1]["number"]
+        self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})
+        ph.req("/m/api/pair/status", headers={"Cf-Ray": "x"})
+        cookie = next(v for v in ph.last.msg.get_all("Set-Cookie") if v.startswith(serve.PHONE_COOKIE + "="))
+        for flag in ("HttpOnly", "SameSite=Strict", "Secure", "Path=/m/", f"Max-Age={30 * 86400}"):
+            self.assertIn(flag, cookie)
+
+    # ---------- c21: the QR link ----------
+
+    def test_c21_qr_opens_pair_link_with_request_id_only_and_signs_in_after_number_match(self):
+        req = self.add_phone()
+        m = re.fullmatch(r"http://factory\.example\.org/pair\?r=([A-Za-z0-9_-]{22})", req["url"])
+        self.assertIsNotNone(m, req["url"])
+        self.assertNotIn(req["code"], req["url"])
+        self.assertNotIn(self.key, req["url"])
+        self.assertTrue(req["qr"].startswith("<svg"))
+        ph = self.phone_client()
+        st, page = ph.req("/pair?r=" + m.group(1))  # any QR scanner opens it in the browser: no login in front
+        self.assertEqual(st, 200)
+        self.assertIn(b'href="/m/manifest.webmanifest"', page)
+        st, b = ph.req("/m/api/pair/start", {"r": m.group(1)})
+        self.assertEqual(st, 200)
+        number = b["number"]
+        self.assertTrue(10 <= number <= 99)
+        self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "waiting", "number": number}))
+        self.assertEqual(ph.req("/m/api/me")[0], 401)  # scanned, not signed in
+        listed = self.desk.req("/api/phones")[1]["requests"][0]
+        self.assertEqual(listed["state"], "scanned")
+        self.assertIn(number, listed["choices"])
+        self.assertEqual(len(set(listed["choices"])), 3)
+        self.assertEqual(listed["device"], "iPhone · Safari")
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": number}), (200, {"state": "approved"}))
+        self.assertEqual(ph.req("/m/api/pair/status"), (200, {"state": "paired"}))
+        st, me = ph.req("/m/api/me")
+        self.assertEqual(st, 200)
+        self.assertEqual(self.desk.req("/api/phones")[1]["phones"][0]["id"], me["phone"]["id"])
+        # replaying the claim, or the link, gets nothing more
+        self.assertEqual(ph.req("/m/api/pair/status")[0], 410)
+        self.assertEqual(self.phone_client().req("/m/api/pair/start", {"r": m.group(1)})[0], 410)
+
+    def test_pair_link_uses_the_configured_address(self):
+        store.write("config.json", {"notify": {"url": "https://factory.acme.example"}})
+        self.assertTrue(self.add_phone()["url"].startswith("https://factory.acme.example/pair?r="))
+
+    # ---------- c22 and c23: refused, cancelled, signed out ----------
+
+    def refused(self, by_code):
+        """(request, phone, number) after a scan or a typed code."""
+        req = self.add_phone()
+        ph = self.phone_client()
+        st, b = ph.req("/m/api/pair/start", {"code": req["code"][:3] + " " + req["code"][3:]} if by_code else {"r": req["url"].split("?r=")[1]})
+        self.assertEqual(st, 200, b)
+        return req, ph, b["number"]
+
+    def assert_signed_out(self, ph, req, status=403):
+        st, b = ph.req("/m/api/pair/status")
+        self.assertEqual(st, status)
+        self.assertTrue(b["error"])
+        self.assertNotIn(serve.PHONE_COOKIE, ph.jar)
+        self.assertEqual(ph.req("/m/api/me")[0], 401)
+        self.assertNotIn(req["id"], [q["id"] for q in self.desk.req("/api/phones")[1]["requests"] if q["state"] in ("new", "scanned")])
+        self.assertEqual(self.desk.req("/api/phones")[1]["phones"], [])
+
+    def check_refusals(self, by_code):
+        # a wrong number
+        req, ph, n = self.refused(by_code)
+        wrong = next(x for x in self.desk.req("/api/phones")[1]["requests"][0]["choices"] if x != n)
+        st, b = self.desk.req("/api/phones/confirm", {"id": req["id"], "number": wrong})
+        self.assertEqual((st, b["state"]), (409, "refused"))
+        self.assert_signed_out(ph, req)
+        # the right number after a wrong one changes nothing
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 409)
+        self.assertEqual(ph.req("/m/api/me")[0], 401)
+        # Deny
+        req, ph, n = self.refused(by_code)
+        self.assertEqual(self.desk.req("/api/phones/deny", {"id": req["id"]}), (200, {"state": "refused"}))
+        self.assert_signed_out(ph, req)
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 409)
+        # over 5 minutes old: the scan, and a confirm after it
+        req = self.add_phone()
+        self.age_requests(6)
+        ph = self.phone_client()
+        st, b = ph.req("/m/api/pair/start", {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]})
+        self.assertIn(st, (400, 410))
+        self.assertTrue(b["error"])
+        self.assertEqual(ph.req("/m/api/me")[0], 401)
+        req, ph, n = self.refused(by_code)
+        self.age_requests(6)
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 410)
+        self.assert_signed_out(ph, req, 410)
+        # already used: a second scan or code cancels the request for both phones
+        req, ph, n = self.refused(by_code)
+        st, b = self.phone_client().req("/m/api/pair/start", {"code": req["code"]} if by_code else {"r": req["url"].split("?r=")[1]})
+        self.assertIn(st, (400, 410))
+        self.assertTrue(b["error"])
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n})[0], 409)
+        self.assert_signed_out(ph, req)
+        # and a paired request cannot be used again
+        self.pair(by_code=by_code)
+        self.assertEqual(len(self.desk.req("/api/phones")[1]["phones"]), 1)
+
+    def test_c22_scanned_qr_refused_on_wrong_number_deny_expiry_or_reuse(self):
+        self.check_refusals(by_code=False)
+
+    def test_c23_typed_code_refused_on_wrong_number_deny_expiry_or_reuse(self):
+        self.check_refusals(by_code=True)
+        ph = self.phone_client()
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": "000000"}), (400, {"error": phone.WRONG_CODE}))
+
+    def test_wrong_codes_are_limited(self):
+        req = self.add_phone()
+        ph = self.phone_client()
+        wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
+        for i in range(phone.MAX_CODE_FAILS):  # wrong codes on an id that does not exist count the same
+            self.assertEqual(ph.req("/i/nope/m/api/pair/start" if i % 2 else "/m/api/pair/start", {"code": wrong})[0], 400)
+        self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), (429, {"error": phone.TOO_MANY}))
+        # per client: a stranger guessing codes never locks the owner's own phone out
+        mine = self.phone_client()
+        mine.headers["Cf-Connecting-Ip"] = "198.51.100.7"
+        self.assertEqual(mine.req("/m/api/pair/start", {"code": req["code"]})[0], 200)
+
+    def test_the_desktop_routes_are_the_owners(self):
+        anon = Client(self.port)
+        self.assertEqual(anon.req("/api/phones")[0], 403)
+        self.assertEqual(anon.req("/api/phones/pair", {})[0], 403)
+        # a cross-site form or script cannot drive confirm: JSON only, same-origin only
+        req, ph, n = self.refused(False)
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n}, {"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(self.desk.req("/api/phones/confirm", {"id": req["id"], "number": n}, {"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(ph.req("/m/api/pair/status")[1]["state"], "waiting")
+        # the phone's posts too
+        ph = self.pair()
+        self.assertEqual(ph.req("/m/api/answers", {"a1": {"choice": "a"}}, {"Sec-Fetch-Site": "cross-site"})[0], 403)
+        self.assertEqual(ph.req("/m/api/answers", {"a1": {"choice": "a"}}, {"Content-Type": "text/plain"})[0], 415)
+        self.assertEqual(store.read("answers.json", {}), {})
+
+    # ---------- c24: snooze ----------
+
+    def test_c24_snooze_until_tomorrow_0900_comes_back_and_undo_restores(self):
+        ph = self.pair()
+        tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+        until = store.iso(tomorrow)
+        st, b = ph.req("/m/api/snooze", {"id": "a1", "until": until})
+        self.assertEqual(st, 200, b)
+        box = ph.req("/m/api/inbox")[1]
+        self.assertNotIn("a1", [i["id"] for i in box["items"]])
+        self.assertEqual([(s["id"], s["until"]) for s in box["snoozed"]], [("a1", until)])
+        back = phone.inbox_view(now=tomorrow + timedelta(seconds=1))  # at that time it is back in the inbox
+        self.assertIn("a1", [i["id"] for i in back["items"]])
+        self.assertEqual(back["snoozed"], [])
+        # Undo: at once
+        self.assertEqual(ph.req("/m/api/snooze", {"id": "a1", "undo": b["snooze"]})[0], 200)
+        self.assertIn("a1", [i["id"] for i in ph.req("/m/api/inbox")[1]["items"]])
+        # Bring back: at once
+        ph.req("/m/api/snooze", {"id": "a1", "until": until})
+        self.assertEqual(ph.req("/m/api/snooze", {"id": "a1", "until": None})[0], 200)
+        box = ph.req("/m/api/inbox")[1]
+        self.assertIn("a1", [i["id"] for i in box["items"]])
+        self.assertEqual(box["snoozed"], [])
+
+    # ---------- c25: approve on the phone ----------
+
+    def test_c25_approve_on_phone_shows_on_desktop_and_leaves_both_inboxes(self):
+        ph = self.pair()
+        st, b = ph.req("/m/api/answers", {"a1": {"choice": "a", "note": ""}})
+        self.assertEqual(st, 200, b)
+        desk = self.desk.req("/api/answers")[1]
+        self.assertEqual(desk["a1"]["choice"], "a")
+        self.assertNotIn("by", desk["a1"])  # the owner answered: the same answer the desktop would record
+        self.assertNotIn("a1", [i["id"] for i in ph.req("/m/api/inbox")[1]["items"]])
+        st, b = ph.req("/m/api/answers", {"d2": {"choice": "b", "note": ""}})  # Decline
+        self.assertEqual(self.desk.req("/api/answers")[1]["d2"]["choice"], "b")
+        self.assertEqual(ph.req("/m/api/inbox")[1]["items"], [])
+        # the desktop page draws answered items as answered, not waiting: they are in /api/answers until resolved
+        self.assertEqual(set(self.desk.req("/api/answers")[1]), {"a1", "d2"})
+        # a person removed from the owners loses the phone they paired
+        store.write("config.json", {"team": {"people": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "member"},
+                                                        "sam": {"name": "Sam", "email": "sam@example.com", "role": "owner"}}}})
+        st_ = store.read(phone.STATE, {})
+        for p in st_["phones"].values():
+            p["by"] = {"email": "olive@example.com"}
+        store.write(phone.STATE, st_)
+        self.assertEqual(ph.req("/m/api/inbox"), (401, {"error": "This phone was removed from the dashboard.", "removed": True}))
+
+    # ---------- c26: the daily digest notice ----------
+
+    def test_c26_one_digest_notice_a_day_at_its_time_and_nothing_else_notifies(self):
+        ph = self.pair()
+        ep = "https://fcm.googleapis.com/fcm/send/abc"
+        st, me = ph.req("/m/api/settings", {"push": {"endpoint": ep, "keys": {"p256dh": "x", "auth": "y"}}, "time": "08:00", "tz": "Europe/Paris"})
+        self.assertEqual((st, me["phone"]["push"]), (200, True))
+        other = self.pair()  # a phone that did not allow notices gets none
+        self.assertEqual(other.req("/m/api/me")[1]["phone"]["push"], False)
+        sent = []
+        digest = {"day": "2026-12-25", "ci": {"pass": 41, "fail": 3}, "failed": [{"name": "e2e", "repo": "acme/web", "runs": 2}],
+                  "merged": [{"repo": "acme/app", "number": 209, "title": "versions"}], "repos": 2}
+        send = lambda e: sent.append(e) or 201  # noqa: E731
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            at = lambda h, m=0: datetime(2026, 12, 26, h, m, tzinfo=timezone.utc)  # noqa: E731 (Paris is UTC+1)
+            phone.run_digest(now=at(6, 55), send=send)
+            self.assertEqual(sent, [])
+            phone.run_digest(now=at(7, 0), send=send)
+            self.assertEqual(sent, [ep])
+            for h in (7, 9, 12, 22):
+                phone.run_digest(now=at(h, 30), send=send)
+            self.assertEqual(sent, [ep])  # exactly one a day
+            phone.run_digest(now=at(7, 0) + timedelta(days=1), send=send)
+            self.assertEqual(sent, [ep, ep])
+        # an empty day sends nothing; a gone subscription is dropped
+        empty = {**digest, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": []}
+        with mock.patch.object(phone, "digest_data", return_value=empty):
+            phone.run_digest(now=datetime(2026, 12, 28, 8, tzinfo=timezone.utc), send=send)
+        self.assertEqual(len(sent), 2)
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            phone.run_digest(now=datetime(2026, 12, 29, 8, tzinfo=timezone.utc), send=lambda e: 410)
+        self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])
+        # a time between two cron runs is due at the run before it: 23:50 is sent by the 23:45 run, not never
+        late = self.pair()
+        late.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "23:50", "tz": "UTC"})
+        late_sent = []
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            phone.run_digest(now=datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
+            phone.run_digest(now=datetime(2026, 12, 30, 23, 45, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
+        self.assertEqual(late_sent, [ep])
+        # the notice's text, and a tap opens the Digest screen
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            d = ph.req("/m/api/digest")[1]
+        self.assertEqual(d["notice"]["title"], "Daily digest: 41 CI runs passed, 3 failed, 1 PRs merged")
+        self.assertIn('openWindow("./#digest")', phone.SW)
+        self.assertIn('w.navigate("./#digest")', phone.SW)
+        # nothing else sends a notice: run_digest is the only caller of send_push, and the worker shows only the digest
+        callers = []
+        for d_, _, files in os.walk(os.path.join(REPO, "factory")):
+            for f in files:
+                if f.endswith(".py"):
+                    src = open(os.path.join(d_, f), encoding="utf-8").read()
+                    callers += [f] * len(re.findall(r"\bsend_push\b", src))
+        self.assertEqual(callers, ["phone.py", "phone.py"])  # its definition and run_digest's default
+        self.assertEqual(phone.SW.count("showNotification("), 1)
+
+    def test_push_endpoints_are_push_services_only(self):
+        ok = ("https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/abc", "https://updates.push.services.mozilla.com/wpush/v2/x")
+        bad = ("http://fcm.googleapis.com/x", "https://127.0.0.1/x", "https://evil.example/fcm.googleapis.com",
+               "https://fcm.googleapis.com.evil.example/x", "https://u:p@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x",
+               "https://fcm.googleapis.com:99999/x", "https://fcm.googleapis.com:x/x", None, 3)
+        self.assertTrue(all(phone.push_endpoint_ok(e) for e in ok))
+        self.assertFalse(any(phone.push_endpoint_ok(e) for e in bad))
+        ph = self.pair()
+        self.assertEqual(ph.req("/m/api/settings", {"push": {"endpoint": "https://127.0.0.1:3045/api/answers"}})[0], 400)
+        self.assertEqual(ph.req("/m/api/settings", {"tz": "../../etc/passwd"})[0], 400)
+        self.assertEqual(ph.req("/m/api/settings", {"time": "25:00"})[0], 400)
+
+    def test_vapid_push_is_signed_and_empty(self):
+        import jwt
+        seen = {}
+
+        class R:
+            status = 201
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_open(self, req, timeout=None):
+            seen["req"] = req
+            return R()
+        with mock.patch("urllib.request.OpenerDirector.open", fake_open):
+            self.assertEqual(phone.send_push("https://fcm.googleapis.com/fcm/send/abc"), 201)
+        req = seen["req"]
+        self.assertEqual(req.data, b"")
+        tok, k = re.fullmatch(r"vapid t=([^,]+), k=(\S+)", req.get_header("Authorization")).groups()
+        self.assertEqual(k, phone.public_key())
+        self.assertEqual(jwt.decode(tok, options={"verify_signature": False})["aud"], "https://fcm.googleapis.com")
+        self.assertEqual(os.stat(store.path(phone.VAPID_REL)).st_mode & 0o777, 0o600)
+
+    # ---------- c27: offline (the browser part is tests/test_phone_browser.mjs) ----------
+
+    def test_c27_offline_shell_is_cached_and_answers_queue(self):
+        st, sw = self.phone_client().req("/m/sw.js")
+        self.assertEqual(st, 200)
+        self.assertIn(b'c.add("./")', sw)  # the app shell is cached on install
+        self.assertIn(b'c.match(e.request.mode === "navigate" ? "./"', sw)  # and served when the network is gone
+        with open(serve.PHONE_PAGE, encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn('addEventListener("online"', src)
+        self.assertIn("Offline. Showing the inbox saved", src)
+
+    # ---------- c29: removed from the desktop ----------
+
+    def test_c29_removed_phone_is_refused_and_told(self):
+        ph = self.pair()
+        pid = ph.req("/m/api/me")[1]["phone"]["id"]
+        self.assertEqual(self.desk.req("/api/phones/remove", {"id": pid}), (200, {"removed": pid}))
+        self.assertEqual(ph.req("/m/api/inbox"), (401, {"error": "This phone was removed from the dashboard.", "removed": True}))
+        self.assertEqual(ph.req("/m/api/answers", {"a1": {"choice": "a"}})[0], 401)
+        self.assertEqual(store.read("answers.json", {}), {})
+        self.assertEqual(self.desk.req("/api/phones")[1]["phones"], [])
+        with open(serve.PHONE_PAGE, encoding="utf-8") as f:
+            src = f.read()
+        self.assertIn("if (k.startsWith(APP)) localStorage.removeItem(k)", src)  # signedOut(b) wipes this app's saved inbox before it shows "removed"
+        # signing out on the phone ends the session too
+        ph = self.pair()
+        self.assertEqual(ph.req("/m/api/signout", {})[0], 200)
+        self.assertEqual(ph.req("/m/api/me")[0], 401)
+
+    def test_session_ends_after_30_days_unused(self):
+        ph = self.pair()
+        st = store.read(phone.STATE, {})
+        for p in st["phones"].values():
+            p["last"] = store.iso(datetime.now(timezone.utc) - timedelta(days=30, minutes=1))
+        store.write(phone.STATE, st)
+        self.assertEqual(ph.req("/m/api/me")[1]["signedOut"], True)
+
+    # ---------- one install per instance ----------
+
+    def test_each_instance_pairs_its_own_phones(self):
+        write_registry(self.tmp.name)
+        os.makedirs(os.path.join(self.tmp.name, "instances", "acme-studio"))
+        with store.bind(os.path.join(self.tmp.name, "instances", "acme-studio"), "acme-studio"):
+            store.write("inbox.json", {"seq": 1, "resolved": [], "items": [
+                {"id": "a9", "project": "web", "kind": "action", "title": "Acme item", "options": [["a", "Ok"]], "reco": "a"}]})
+        ph = self.pair("/i/acme-studio")
+        self.assertTrue(self.desk.req("/i/acme-studio/api/phones/pair", {})[1]["url"].startswith("http://factory.example.org/i/acme-studio/pair?r="))
+        self.assertEqual([i["id"] for i in ph.req("/i/acme-studio/m/api/inbox")[1]["items"]], ["a9"])
+        self.assertEqual(ph.req("/i/acme-studio/m/api/me")[1]["instance"]["name"], "Acme Studio")
+        self.assertEqual(ph.req("/m/api/inbox")[0], 401)  # its session opens nothing on instance #1
+        self.assertEqual(self.desk.req("/api/phones")[1]["phones"], [])
+        # an id that does not exist answers like one where nothing is paired
+        self.assertEqual(ph.req("/i/nope/m/api/me"), Client(self.port).req("/i/acme-studio/m/api/me"))
+        self.assertEqual(Client(self.port).req("/i/nope/m/api/pair/start", {"r": "x" * 22}), Client(self.port).req("/i/acme-studio/m/api/pair/start", {"r": "x" * 22}))
+        man = Client(self.port).req("/i/acme-studio/m/manifest.webmanifest")[1]
+        self.assertEqual((man["short_name"], man["start_url"], man["scope"]), ("acme-studio", "./", "./"))
+        self.assertEqual(Client(self.port).req("/m/manifest.webmanifest")[1]["short_name"], "Factory")
+
+    # ---------- the machine key ----------
+
+    def test_machine_key_never_goes_in_a_cookie(self):
+        # a cookie on 127.0.0.1 reaches every port of the machine: the key stays in ?k= or a header
+        c = Client(self.port)
+        for headers in ({}, {"Sec-Fetch-Mode": "navigate"}):
+            self.assertEqual(c.req(f"/?k={self.key}", headers=headers), (200, b"<p>page</p>"))
+            self.assertIsNone(c.last.getheader("Set-Cookie"))
+        self.assertEqual(c.req("/api/answers", headers={"Cookie": f"factory_key={self.key}"})[0], 403)
+        self.assertEqual(Client(self.port).req("/api/answers", headers={"X-Factory-Key": self.key})[0], 200)
+        self.assertEqual(Client(self.port).req("/api/answers", headers={"X-Factory-Key": "wrong"})[0], 403)
+        # through the tunnel the key in any form is not a login
+        self.assertEqual(c.req(f"/api/answers?k={self.key}", headers={"Cf-Ray": "x"})[0], 403)
+
+    def test_a_queued_phone_answer_never_replaces_a_newer_one(self):
+        ph = self.pair()
+        self.assertEqual(self.desk.req("/api/answers", {"a1": {"choice": "b", "note": ""}})[0], 200)
+        st, b = ph.req("/m/api/answers", {"a1": {"choice": "a", "note": ""}})  # sent late, from the offline queue
+        self.assertEqual((st, b["id"]), (409, "a1"))
+        self.assertEqual(self.desk.req("/api/answers")[1]["a1"]["choice"], "b")
+
+    def test_a_github_failure_is_retried_not_cached(self):
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        runs = [{"conclusion": "success", "workflowName": "ci"}]
+        with mock.patch.object(phone, "_repos", return_value=["acme/app"]), \
+             mock.patch.object(phone.sources, "github_allowed", return_value=True):
+            with mock.patch.object(phone.sources, "gh_json", side_effect=store.FactoryError("502")):
+                self.assertEqual(phone.run_digest(now=now, send=lambda e: 201), [{"phone": mock.ANY, "sent": False, "status": "github unreachable"}])
+            self.assertIsNone(store.read(phone.DIGEST_REL, None))
+            with mock.patch.object(phone.sources, "gh_json", side_effect=[runs, []]):
+                self.assertTrue(phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)[0]["sent"])
+
+
+class QrTest(unittest.TestCase):
+    def test_sizes_and_limit(self):
+        from factory import qr
+        self.assertEqual(len(qr.matrix("hi")), 21)
+        self.assertEqual(len(qr.matrix("https://factory.example.org/i/acme-studio/pair?r=" + "x" * 22)), 37)
+        with self.assertRaises(store.FactoryError):
+            qr.matrix("x" * 300)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -157,3 +157,19 @@ Chosen while building, not part of the validation:
 - A redraw of the open card (the 30 s poll, window focus) leaves an unchanged card alone, and keeps the scroll, the note, the caret and the picked option when the card is rebuilt. Esc keeps a half-typed Inbox answer. Opening Focus moves keyboard focus into the card, Tab stays inside the overlay, and Esc returns focus to the Focus button.
 - "Why this is first" says "Next after the ones you skipped" when a skipped item would have ranked above, and "same deadline; it has waited longer" for equal deadlines. A bare `#N` in an item counts as a PR only when the project has one PR with that number (two repos with the same number count none).
 - Attachments are not in Focus: a card takes a text note only. Open the item in the Inbox to attach a video or an image.
+
+## The phone app (validated 2026-12-25, prototype `factory-f4-pwa-for-the-factory` v2)
+The owner's answers: the Inbox comes up first (messages, snooze, waiting approvals); no key in any address, rework sign-in; one daily digest notice of CI and merge results, nothing else; one install per product team instance.
+- An installable app per instance at `<instance>/m/`, tabs Inbox, Digest, Settings. Inbox: approvals, urgent items and messages with their options, Snooze (later today, tomorrow 09:00, Monday 09:00, a date), Snoozed list with Bring back, Undo.
+- Pairing from the desktop (Settings › Phones › Add a phone): a QR for `<instance>/pair?r=<request id>` that any scanner opens, or a 6-digit code typed in the app; 5 minutes, once. The phone shows a number, the desktop picks it among three; a wrong pick or Deny cancels. Nobody gets in by scanning alone.
+- One notice a day at the phone's time (default 08:00): yesterday's CI passes and failures and the merged PRs; tapping it opens the Digest. Offline: the last saved inbox with a banner, answers queued and sent when back online. Removed in Settings › Phones: the next request is refused and the app wipes what it saved.
+
+Chosen while building (recorded as applied asks d3479 and d3480):
+- No passkey: the session is an HttpOnly cookie, renewed on use, ended after 30 days unused (the prototype's Skip path).
+- The digest day is yesterday in UTC over the products' repos; an empty day sends no notice. Answers and snoozes leave the phone 5 s later, so Undo cancels them.
+- The manifest names the app "Factory" on instance #1 and "Factory <instance id>" elsewhere, with its own icon colour, so it never says which instances exist.
+- On the desktop, a page opened with `?k=` moves the key to the tab's sessionStorage and drops it from the address bar and the history. Not a cookie: a cookie on `127.0.0.1` goes to every port of the machine.
+- Wrong typed codes are limited per client (10 in 5 minutes, in memory), never per instance, so nobody can block the owner's pairing.
+- A phone answer on an item already answered elsewhere is refused (409), so a late offline answer never replaces a newer one.
+- Each instance's app keeps its offline data under its own address in the shared storage, and signing out wipes only that.
+- Only an owner pairs a phone, and the phone acts as that owner, checked again on every request.

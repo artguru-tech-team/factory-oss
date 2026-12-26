@@ -175,7 +175,9 @@ class ServerTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:  # the missing-key page is HTML too
             urllib.request.urlopen(self.base + "/", timeout=5)
         cm.exception.close()
-        self.assertIn("script-src 'none';", cm.exception.headers["Content-Security-Policy"])
+        # its one script (retry with the tab's key after a reload) is the only one allowed
+        self.assertEqual(cm.exception.headers["Content-Security-Policy"].count("'sha256-"), 1)
+        self.assertEqual(cm.exception.headers["Content-Security-Policy"], serve.csp(serve.MISSING_KEY))
         # the real template has exactly one inline script, the one the hash covers
         with open(os.path.join(os.path.dirname(__file__), "..", "template", "factory.html"), "rb") as f:
             self.assertEqual(serve.csp(f.read()).count("'sha256-"), 1)
@@ -1345,13 +1347,14 @@ class MultiInstance(unittest.TestCase):
     # added to serve without a decision, or moved between the lists, fails here.
     LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
                  "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/instances", "/api/levels",
-                 "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
+                 "/api/phones", "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
     LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
-                  "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
+                  "/api/inbox/timeout", "/api/levels", "/api/phones/confirm", "/api/phones/deny", "/api/phones/pair",
+                  "/api/phones/remove", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
                   "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
