@@ -2,7 +2,7 @@
 
 One installed app talks to one instance: everything here reads and writes phones.json in the bound instance's home.
 
-Pairing (Settings > Phones on the desktop, the owner signed in there):
+Pairing (Settings > People & instances > Phones on the desktop, the owner signed in there):
   1. The desktop asks for a request (new_request): a request id `r` for the QR link <instance>/pair?r=<r> and a
      6-digit code to type instead. Neither signs anyone in: they only name the request. Good for PAIR_TTL, once.
   2. The phone opens the link (any QR scanner) or types the code (start). The request gets a 2-digit number that the
@@ -175,7 +175,7 @@ def remove(pid, now=None):
 
 
 def listing(now=None):
-    """Settings > Phones: open requests (with the three numbers once a phone scanned) and paired phones."""
+    """Settings > People & instances > Phones: open requests (with the three numbers once a phone scanned) and paired phones."""
     now = _now(now)
     st = _load()
     reqs = []
@@ -266,7 +266,7 @@ def status(claim, now=None):
 
 
 def _device(ua):
-    """A short device name from the User-Agent, for Settings > Phones."""
+    """A short device name from the User-Agent, for Settings > People & instances > Phones."""
     ua = ua if isinstance(ua, str) else ""
     os_ = next((n for k, n in (("iPhone", "iPhone"), ("iPad", "iPad"), ("Android", "Android")) if k in ua), "Phone")
     br = next((n for k, n in (("CriOS", "Chrome"), ("FxiOS", "Firefox"), ("EdgA", "Edge"), ("Firefox", "Firefox"),

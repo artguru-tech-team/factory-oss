@@ -476,7 +476,8 @@ class PhoneTest(unittest.TestCase):
 
     def test_page_key_moves_to_a_cookie(self):
         c = Client(self.port)
-        st, _ = c.req(f"/?k={self.key}&x=1")
+        self.assertEqual(Client(self.port).req(f"/?k={self.key}")[0], 200)  # a script: the page, no redirect
+        st, _ = c.req(f"/?k={self.key}&x=1", headers={"Sec-Fetch-Mode": "navigate"})
         self.assertEqual(st, 303)
         self.assertEqual(c.last.getheader("Location"), "/?x=1")
         cookie = c.last.getheader("Set-Cookie")

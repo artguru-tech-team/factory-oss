@@ -16,7 +16,7 @@ GET  /api/team         people and their roles (team.view); POST changes them (te
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner (or a member, for what waits on them) sends an item on, or the owner manages one sent (delegate.py)
 POST /api/inbox/handback  {"item", "note"} and /api/inbox/answer (as /api/answers): the person an item was sent to
-GET  /api/phones       Settings > Phones: pairing requests and paired phones (phone.py; owner). POST /api/phones/pair,
+GET  /api/phones       Settings > People & instances > Phones: pairing requests and paired phones (phone.py; owner). POST /api/phones/pair,
                        /confirm {"id", "number"}, /deny {"id"}, /remove {"id"}
 GET  /pair, /m/...     the phone app (phone.py): no Access login and no key; its api needs the phone's session cookie
 
@@ -2918,8 +2918,9 @@ class Handler(BaseHTTPRequestHandler):
         self.who = team.OWNER  # the machine key: the operator, on every instance
         if self._closed_here(path):  # but the machine's routes answer at the root, not through another instance's home
             return None
-        if in_query and self.command == "GET" and not path.startswith("/api/"):
-            # a page opened with ?k=: the key moves to a cookie and out of the address bar and the history
+        if in_query and self.command == "GET" and self.headers.get("Sec-Fetch-Mode") == "navigate":
+            # a browser opened a page with ?k=: the key moves to a cookie and out of the address bar and the history.
+            # Scripts (the watchdog's curl, tests) send no Sec-Fetch-Mode and keep getting the page itself
             rest = "&".join(x for x in url.query.split("&") if x and not x.startswith("k="))
             self._send(303, b"", "text/plain; charset=utf-8", [
                 ("Location", url.path + ("?" + rest if rest else "")),

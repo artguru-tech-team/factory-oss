@@ -1345,13 +1345,14 @@ class MultiInstance(unittest.TestCase):
     # added to serve without a decision, or moved between the lists, fails here.
     LOCAL_GET = {"/", "/factory.html", "/api/answers", "/api/board", "/api/board/timeline", "/api/changelog",
                  "/api/effort", "/api/events", "/api/growth", "/api/inbox/open", "/api/instances", "/api/levels",
-                 "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
+                 "/api/phones", "/api/queue", "/api/roadmap", "/api/supervisor", "/api/support-outputs", "/api/team"}
     MACHINE_GET = {"/api/quota", "/api/messages", "/api/control", "/api/ask", "/api/ask/route", "/api/flow",
                    "/api/flow/item", "/api/pm", "/api/pm/talk", "/api/doctor", "/api/office", "/office", "/office/",
                    "/api/review-routing", "/api/comms", "/api/release"}
     LOCAL_POST = {"/api/answers", "/api/effort", "/api/growth", "/api/inbox/answer",
                   "/api/inbox/handback", "/api/inbox/nudge", "/api/inbox/send", "/api/inbox/snooze", "/api/inbox/takeback",
-                  "/api/inbox/timeout", "/api/levels", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
+                  "/api/inbox/timeout", "/api/levels", "/api/phones/confirm", "/api/phones/deny", "/api/phones/pair",
+                  "/api/phones/remove", "/api/projects", "/api/protos", "/api/queue", "/api/roadmap",
                   "/api/supervisor", "/api/support-outputs", "/api/team", "/api/team/notify", "/api/uploads"}
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
