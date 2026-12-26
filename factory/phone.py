@@ -324,14 +324,15 @@ def settings(pid, patch):
     """{push: <subscription> | null, time: "HH:MM", tz: "<IANA zone>"}: the phone's digest notice."""
     if not isinstance(patch, dict) or not set(patch) <= {"push", "time", "tz"}:
         return 400, {"error": "expected {push, time, tz}"}
-    t = patch.get("time", DEFAULT_TIME)
-    if not isinstance(t, str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", t):
+    t = patch.get("time")  # a field left out keeps its saved value
+    if t is not None and (not isinstance(t, str) or not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", t)):
         return 400, {"error": "time must be HH:MM"}
-    tz = patch.get("tz", "UTC")
+    tz = patch.get("tz")
     try:
-        if not isinstance(tz, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_+/-]{0,63}", tz):
-            raise ValueError(tz)
-        ZoneInfo(tz)
+        if tz is not None:
+            if not isinstance(tz, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_+/-]{0,63}", tz):
+                raise ValueError(tz)
+            ZoneInfo(tz)
     except (ZoneInfoNotFoundError, ValueError):
         return 400, {"error": "tz must be a time zone name like Europe/Paris"}
     sub = patch.get("push")
@@ -350,7 +351,7 @@ def settings(pid, patch):
                 p["push"] = sub
             else:
                 p.pop("push", None)
-        p["time"], p["tz"] = t, tz
+        p["time"], p["tz"] = t or p.get("time", DEFAULT_TIME), tz or p.get("tz", "UTC")
         store.write(STATE, st)
     return 200, me(pid, p)
 

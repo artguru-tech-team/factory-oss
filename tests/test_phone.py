@@ -196,7 +196,7 @@ class PhoneTest(unittest.TestCase):
 
     def test_no_qr_for_a_loopback_address(self):
         # a phone cannot open 127.0.0.1: without notify.url the desktop gets the code and why there is no QR
-        for host in ("127.0.0.1:3045", "localhost:3045"):
+        for host in ("127.0.0.1:3045", "localhost:3045", "0.0.0.0:3045"):
             st, req = self.desk.req("/api/phones/pair", {}, {"Host": host})
             self.assertEqual((st, req["url"], req["qr"]), (200, None, None))
             self.assertIn("factory config set notify.url", req["noQr"])
@@ -428,6 +428,10 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual(ph.req("/m/api/settings", {"push": {"endpoint": "https://127.0.0.1:3045/api/answers"}})[0], 400)
         self.assertEqual(ph.req("/m/api/settings", {"tz": "../../etc/passwd"})[0], 400)
         self.assertEqual(ph.req("/m/api/settings", {"time": "25:00"})[0], 400)
+        # a field left out keeps its saved value: turning push on does not reset the time or the zone
+        self.assertEqual(ph.req("/m/api/settings", {"time": "07:30", "tz": "Europe/Paris"})[0], 200)
+        me = ph.req("/m/api/settings", {"push": None})[1]
+        self.assertEqual((me["phone"]["time"], me["phone"]["tz"]), ("07:30", "Europe/Paris"))
 
     def test_vapid_push_is_signed_and_empty(self):
         import jwt

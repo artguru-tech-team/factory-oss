@@ -2555,7 +2555,7 @@ def phones_pair(h):
     if not (isinstance(base, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", base)):
         host = h.headers.get("Host", "")
         tunnel = h.headers.get("Cf-Ray") or h.headers.get("Cf-Connecting-Ip")
-        if not re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", host) or re.fullmatch(r"(localhost|127\.[0-9.]+)(:[0-9]+)?", host):
+        if not re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", host) or re.fullmatch(r"(localhost|127\.[0-9.]+|0\.0\.0\.0)(:[0-9]+)?", host):
             # a phone cannot open this machine's loopback address: no QR, the typed code still works
             return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": None, "qr": None,
                          "noQr": "No QR: this page is open on this machine's own address, which a phone cannot reach. "

@@ -87,7 +87,9 @@ const SHELL = "factory-shell-v1:" + new URL(APP, location.href).href;  // the se
 let S = {view: "loading", tab: location.hash === "#digest" ? "digest" : "inbox", filter: "all", data: null, me: null,
          digest: null, sheet: null, toast: null, offline: false, err: "", number: null, pairErr: "", code: "", busy: false};
 const $ = s => document.querySelector(s);
-const down = e => !e.status || e.status >= 500;  // no answer, or the tunnel answers for a factory that is down: keep, retry
+// no answer, or a gateway answering for a factory that is down (502-504, Cloudflare 52x): keep it, retry.
+// A 500 from the factory itself is a refusal: shown, never retried forever
+const down = e => !e.status || [502, 503, 504].includes(e.status) || (e.status >= 520 && e.status <= 530);
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
 function set(p) { Object.assign(S, p); render(); }
 let installEvt = null;
@@ -132,7 +134,7 @@ async function pairStatus() {
     ls.set("askPush", true);
     if (R) location.replace(APP); else boot();
   } catch (e) {
-    if (!e.status) return;  // offline for a moment: keep polling
+    if (down(e)) return;  // offline for a moment: keep polling
     clearInterval(poll);
     set({view: "refused", pairErr: e.message});
   }
