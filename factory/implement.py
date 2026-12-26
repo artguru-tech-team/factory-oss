@@ -648,6 +648,11 @@ def _drop_task(task_id):
     shutil.rmtree(os.path.join(fixlane.get_tasks_dir(), task_id), ignore_errors=True)
 
 
+def _timed_out(t):
+    started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
+    return datetime.now(timezone.utc) - started >= timedelta(hours=fixlane.TIMEOUT_HOURS)
+
+
 def _pickup(rec, t):
     """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal or no verdict in
     fixlane.TIMEOUT_HOURS holds it invalid, which sends it back as a new spool task (then a fresh one,
@@ -671,6 +676,8 @@ def _pickup(rec, t):
                    f"expected uid {gate_uid}, 1 link)")
         else:
             res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES, owner_uid=gate_uid)
+            if res is None and not _timed_out(t):  # unreadable for now: waits like a silent build, spends nothing
+                return None
             why = _verdict_problem(res, task_id, base)
             if why is None and res["decision"] == "pr":
                 def put(dst_patch, dst_result):
@@ -686,8 +693,7 @@ def _pickup(rec, t):
                 why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
     else:  # failed.txt is not read: the agent writes it, so it could end a task the gate is judging, and its
         # text would reach the next builder's brief. A failed build ends at the timeout.
-        started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
-        if datetime.now(timezone.utc) - started < timedelta(hours=fixlane.TIMEOUT_HOURS):
+        if not _timed_out(t):
             return None
         why = f"the isolated builder sent no result in {fixlane.TIMEOUT_HOURS} h"
     t.pop("spool_task")

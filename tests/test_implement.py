@@ -1232,6 +1232,18 @@ class RecordTest(unittest.TestCase):
         self.assertNotIn("factory implement", task["body"])  # the isolated builder cannot run the factory
         with tarfile.open(os.path.join(self.spool, "tasks", t1["spool_task"], "src.tar")) as tar:
             self.assertEqual(tar.getnames(), ["app.txt"])
+        first = t1["spool_task"]
+        config.set_value("implement.isolated", "[]", as_json=True)  # turned off: a task in flight is sent back as one
+        self.verdict(1, decision="refuse", reasons=["too big"])
+        self.assertIn("t1 invalid patch (the gate refused the patch: too big): sent back to its builder",
+                      cli_run("implement", "advance", "i1")[1])
+        self.assertNotEqual(self.task(1)[0]["spool_task"], first)
+        self.assertEqual(len(self.runs.launched), self.launched)
+        config.set_value("fixlane.rules", self.write("rules.json", {"bases": ["develop"], "repos": {}}))
+        config.set_value("implement.isolated", '["o/r"]', as_json=True)
+        self.set_statuses("waiting", "waiting")
+        self.assertIn("o/r is not in the fix lane rules", cli_run("implement", "advance", "i1")[1])
+        self.assertEqual(len(self.runs.launched), self.launched)
         config.set_value("implement.isolated", "o/r")  # not a list: an error, never a silent T3 launch
         self.set_statuses("waiting", "waiting")
         out = cli_run("implement", "advance", "i1")[1]
@@ -1248,6 +1260,12 @@ class RecordTest(unittest.TestCase):
             f.write(patch)  # a patch the agent leaves in its own task folder is never read
         self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched none\n")
         self.assertEqual(self.statuses()[0], "building")
+        os.makedirs(os.path.join(self.spool, "out", "implement"))
+        with open(os.path.join(self.spool, "out", "implement", f"{t1['spool_task']}.json.result.json"), "w",
+                  encoding="utf-8") as f:
+            f.write('{"task": ')  # a verdict not readable yet waits for the next run, spending no attempt
+        self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched none\n")
+        self.assertEqual((self.statuses()[0], self.show("i1")["tickets"][0]["spool_task"]), ("building", t1["spool_task"]))
         self.verdict(1, patch=patch)
         out = cli_run("implement", "advance", "i1")[1]
         self.assertIn("t1 built by the isolated builder\nt1 merged at ", out)
