@@ -14,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, instances, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -71,7 +71,7 @@ def product_set(a):
     check_id(a.key, "product key")
     with lock():
         ps = store.products()
-        cur = ps.get(a.key, {"name": a.key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]})
+        cur = ps.get(a.key, store.new_product(a.key))
         if a.name:
             cur["name"] = a.name
         for field, val in (("workspaces", a.workspace), ("repos", a.repo), ("run_labels", a.run_label)):
@@ -1420,6 +1420,11 @@ def instances_init(a):
         store.write(store.REGISTRY, {"version": 1, "instances": {"main": entry}})
         store.forget_instances()
     return {"id": "main", **entry}, "ok: instances enabled; instance #1 is `main`. Restart `factory serve` to isolate requests by instance"
+
+
+def instances_add(a):
+    row = instances.create(a.id, a.name, a.owner_email, a.owner_name, a.product, a.product_name)
+    return row, f"ok: instance {a.id} ({row['name']}); owner {row['owner']}, first product {a.product}"
 
 
 def instances_list(a):
@@ -4347,6 +4352,13 @@ def parser():
     g = group("instances", "the instances on this machine (each one has its own home)")
     p = cmd(g, "init", instances_init, "enable instances: this home becomes instance #1 (`main`); no file moves")
     p.add_argument("--name", required=True, help="display name of instance #1")
+    p = cmd(g, "add", instances_add, "create an added instance with its owner and first product", write=True)
+    p.add_argument("id", help="instance id, e.g. acme-studio")
+    p.add_argument("--name", required=True, help="display name")
+    p.add_argument("--owner-email", required=True, help="login email of its first owner")
+    p.add_argument("--owner-name", required=True, help="name of its first owner")
+    p.add_argument("--product", required=True, help="key of its first product")
+    p.add_argument("--product-name", help="display name of the first product (default: the key)")
     cmd(g, "list", instances_list, "list the instances")
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
