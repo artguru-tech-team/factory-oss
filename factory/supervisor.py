@@ -827,7 +827,7 @@ def _snapshot_red_stale(ps, now):
 
 def _live_base_ci(name, cfg, ps, now):
     """Base CI read live, stamped read_at. A read with no verdict falls back to the last good read stored by run(),
-    when that is newer than the snapshot: the snapshot is the oldest fact, never the tie-breaker."""
+    when that is newer than the snapshot and itself within DEVELOP_CI_STALE; else the snapshot decides."""
     try:
         got = queue.base_ci(cfg.get("repo") or "", queue.wanted_base(cfg))
     except Exception as e:
@@ -839,8 +839,9 @@ def _live_base_ci(name, cfg, ps, now):
     except Exception:
         last = None
     snap = _parse(ps.get("at"))
-    if isinstance(last, dict) and (at := _parse(last.get("read_at"))) and (snap is None or at > snap):
-        return last
+    if (isinstance(last, dict) and (at := _parse(last.get("read_at"))) and now - at <= DEVELOP_CI_STALE
+            and (snap is None or at > snap)):
+        return last  # an old good read expires like the snapshot: a long outage must not hide a new red
     return got
 
 
@@ -1474,7 +1475,8 @@ def run(live=None, now=None, ctx=None, only=None):
                 evs.append(("finding.resolved", sig, rec.get("severity"), (rec.get("action") or {}).get("project")))
         good = {p: v for p, v in (ctx.get("base_ci_live") or {}).items() if v.get("state") in ("green", "red")}
         if good:  # _live_base_ci falls back to these when a later read has no verdict
-            st["base_ci_live"] = {**(st.get("base_ci_live") or {}), **good}
+            prev = st.get("base_ci_live")
+            st["base_ci_live"] = {**(prev if isinstance(prev, dict) else {}), **good}
         if only is None:
             st["last_run"], st["live"] = iso, live
             try:

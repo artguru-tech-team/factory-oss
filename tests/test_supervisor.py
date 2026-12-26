@@ -208,14 +208,16 @@ class ChecksTest(Base):
         cfg, ps = {"mode": "live", "repo": "acme/app"}, {"at": iso(30), "base_ci": {"state": "red"}}
         # run() stores each good read: a later run with a failed read uses it
         rel = {"products": {"app": cfg}, "queue": {"products": {"app": ps}}, "queue_log": []}
-        green = {"state": "green", "branch": "develop", "read_at": iso(20)}
+        green = {"state": "green", "branch": "develop", "read_at": iso(3)}
         supervisor.run(live=False, now=NOW, only="develop_ci", ctx={"now": NOW, "release": rel, "base_ci_live": {"app": green}})
         self.assertEqual(supervisor.state()["base_ci_live"], {"app": green})
         with mock.patch.object(supervisor.queue, "base_ci", side_effect=RuntimeError("gh 502")):
             self.assertEqual(supervisor._live_base_ci("app", cfg, ps, NOW), green)
             # a stored read older than the snapshot is not used: the snapshot is newer
-            self.assertEqual(supervisor._live_base_ci("app", cfg, {**ps, "at": iso(10)}, NOW),
+            self.assertEqual(supervisor._live_base_ci("app", cfg, {**ps, "at": iso(1)}, NOW),
                              {"state": "unknown", "reason": "gh 502"})
+            # nor one past the staleness window: a long outage must not keep an old green
+            self.assertEqual(supervisor._live_base_ci("app", cfg, ps, NOW + timedelta(hours=15))["state"], "unknown")
         with mock.patch.object(supervisor.queue, "base_ci", return_value={"state": "unknown", "reason": "no finished push checks"}):
             got = supervisor._live_base_ci("app", cfg, ps, NOW)
         self.assertEqual(got, green)
@@ -224,6 +226,10 @@ class ChecksTest(Base):
         # a failed read is never stored
         supervisor.run(live=False, now=NOW, only="develop_ci",
                        ctx={"now": NOW, "release": rel, "base_ci_live": {"app": {"state": "unknown"}}})
+        self.assertEqual(supervisor.state()["base_ci_live"], {"app": green})
+        # a hand-broken base_ci_live is replaced, not a crash in every run
+        st = supervisor.state(); st["base_ci_live"] = ["x"]; store.write(supervisor.REL, st)
+        supervisor.run(live=False, now=NOW, only="develop_ci", ctx={"now": NOW, "release": rel, "base_ci_live": {"app": green}})
         self.assertEqual(supervisor.state()["base_ci_live"], {"app": green})
 
     def test_coverage_flags_an_enabled_entry_whose_session_cannot_be_nudged(self):
