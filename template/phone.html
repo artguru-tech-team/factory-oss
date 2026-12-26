@@ -251,7 +251,6 @@ async function loadDigest() {
   render();
 }
 const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-const noDigest = () => S.me && S.me.instance.digest === false;  // an added instance sends no digest: never ask for the notice
 function b64u(s) { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, c => c.charCodeAt(0)); }
 async function setPush(on) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", time = (S.me && S.me.phone.time) || "08:00";
@@ -344,7 +343,7 @@ V.inbox = () => {
   else if (!S.data) b = `<div class="sk"></div><div class="sk"></div><div class="sk"></div>`;
   else {
     if (S.offline) b += `<div class="banner off" role="status">Offline. Showing the inbox saved ${S.savedAt ? when(S.savedAt) : "earlier"}. Answers you give now are queued and sent when you are back online.</div>`;
-    if (S.me && !S.me.phone.push && pushOk() && !noDigest()) b += `<button class="banner off" style="width:100%;text-align:left" data-act="push-on">Daily digest notices are off. Tap to turn them on.</button>`;
+    if (S.me && !S.me.phone.push && pushOk()) b += `<button class="banner off" style="width:100%;text-align:left" data-act="push-on">Daily digest notices are off. Tap to turn them on.</button>`;
     const all = S.data.items, na = all.filter(i => i.kind === "action").length;
     const items = all.filter(i => S.filter === "all" || (S.filter === "action" ? i.kind === "action" : i.kind !== "action"));
     const chip = (k, l) => `<button data-filter="${k}" aria-pressed="${S.filter === k}">${l}</button>`;
@@ -360,7 +359,6 @@ V.digest = () => {
   let b;
   if (!d && S.err) b = `<div class="banner err" role="alert">The digest did not load: ${esc(S.err)}</div><button class="btn pri" data-act="retry">Try again</button>`;
   else if (!d) b = `<div class="sk"></div><div class="sk"></div>`;
-  else if (d.unavailable) b = `<div class="empty"><div class="big" aria-hidden="true">◷</div><p>${esc(d.unavailable)}<br>No notice is sent.</p></div>`;
   else if (!d.ci.pass && !d.ci.fail && !d.merged.length) b = `<div class="empty"><div class="big" aria-hidden="true">◷</div><p>No CI runs and no merges on ${esc(d.day)}.<br>No notice was sent.</p></div>`;
   else b = (S.offline ? `<div class="banner off" role="status">Offline. This is the digest saved earlier.</div>` : "") +
     `<div class="sec">${esc(d.day)} · CI</div><div class="row"><span>Runs passed</span><span class="ok mono">${d.ci.pass}</span></div><div class="row"><span>Runs failed</span><span class="no mono">${d.ci.fail}</span></div>` +
@@ -376,8 +374,8 @@ V.settings = () => {
   <div class="row"><span>${esc(S.me ? S.me.instance.name : LABEL)}</span><span class="mono small">${esc(location.host + APP.replace(/m\/$/, ""))}</span></div>
   <p class="small">One install talks to one instance. For another team, install the app from that team's address.</p>
   <div class="sec">Daily digest notice</div>
-  <div class="row"><span>Notice</span>${noDigest() ? `<span class="small">not available on this instance</span>` : pushOk() ? `<button class="btn" data-act="${p && p.push ? "push-off" : "push-on"}">${p && p.push ? "On" : "Off"}</button>` : `<span class="small">not supported here</span>`}</div>
-  ${noDigest() ? "" : `<div class="row"><label for="dtime">Time</label><input id="dtime" type="time" value="${esc(p ? p.time : "08:00")}"></div>`}
+  <div class="row"><span>Notice</span>${pushOk() ? `<button class="btn" data-act="${p && p.push ? "push-off" : "push-on"}">${p && p.push ? "On" : "Off"}</button>` : `<span class="small">not supported here</span>`}</div>
+  <div class="row"><label for="dtime">Time</label><input id="dtime" type="time" value="${esc(p ? p.time : "08:00")}"></div>
   <div class="sec">Sign-in</div>
   <div class="row"><span>Session</span><span class="small">renews each day you open the app, ends after 30 days unused</span></div>
   <button class="btn bad full" style="margin-top:14px" data-act="signout">Sign out and unpair this phone</button></main>`;
@@ -442,7 +440,7 @@ async function boot() {
     Object.assign(S, {view: "main", data: saved.data, savedAt: saved.saved, offline: true, digest: ls.get("digest")});
     return render();
   }
-  S.view = ls.get("askPush") && pushOk() && !noDigest() && !S.me.phone.push ? "push" : "main";
+  S.view = ls.get("askPush") && pushOk() && !S.me.phone.push ? "push" : "main";
   render();
   await flush();
   await loadInbox();

@@ -353,7 +353,7 @@ def settings(pid, patch):
 
 def me(pid, p, name="Factory"):
     return {"phone": {"id": pid, "device": p.get("ua", ""), "push": bool(p.get("push")), "time": p.get("time", DEFAULT_TIME),
-                      "tz": p.get("tz", "UTC"), "at": p["at"]}, "instance": {"name": name, "digest": sources.github_allowed()}}
+                      "tz": p.get("tz", "UTC"), "at": p["at"]}, "instance": {"name": name}}
 
 
 def push_endpoint_ok(ep):
@@ -408,22 +408,25 @@ def _repos():
     return out
 
 
+def _gh(*args):
+    return json.loads(sources.run("gh", *args, machine=True))  # every instance, added ones too (owner decision d3509)
+
+
 def digest_data(day=None, now=None):
-    """Yesterday's (UTC) CI runs and merged PRs over the instance's product repos, cached per day."""
+    """Yesterday's (UTC) CI runs and merged PRs over the instance's product repos, cached per day.
+    Every instance reads them with the machine's GitHub login (owner decision d3509)."""
     now = now or datetime.now(timezone.utc)
     day = day or (now - timedelta(days=1)).strftime("%Y-%m-%d")
     cache = store.read(DIGEST_REL, {})
     if isinstance(cache, dict) and cache.get("day") == day:
         return cache
     out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0, "errors": 0, "unread": []}
-    if not sources.github_allowed():  # an added instance reads no GitHub: no digest, rather than a day of zeros
-        return {**out, "unavailable": "The daily digest reads GitHub, which only the first factory instance on this machine does."}
     failed = {}
     for repo in _repos():
         try:
-            runs = sources.gh_json("run", "list", "--repo", repo, "--created", day, "--limit", "500",
+            runs = _gh("run", "list", "--repo", repo, "--created", day, "--limit", "500",
                                    "--json", "conclusion,workflowName")
-            prs = sources.gh_json("pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:{day}",
+            prs = _gh("pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:{day}",
                                   "--limit", "100", "--json", "number,title")
         except (FactoryError, ValueError):
             out["errors"] += 1
@@ -468,8 +471,6 @@ def run_digest(now=None, send=None):
     now = _now(now)
     send = send or send_push
     done = []
-    if not sources.github_allowed():  # an added instance has no digest (digest_data): no phone is ever due
-        return done
     st = _load()
     due = []
     for pid, p in st["phones"].items():

@@ -577,21 +577,24 @@ class PhoneTest(unittest.TestCase):
         with mock.patch.object(phone, "digest_data", return_value={"day": "2026-12-25", "ci": {"pass": 1, "fail": 0}, "failed": [], "merged": []}):
             self.assertEqual(ph.req("/m/api/digest")[1]["waiting"], 2)  # the notice counts the same items
 
-    def test_no_digest_on_an_added_instance(self):
-        # an added instance reads no GitHub: the phone says so, sends nothing and marks no day sent
+    def test_an_added_instance_reads_the_digest_with_the_machine_login(self):
+        # owner decision d3509: the digest's gh reads pass the added-instance door; any other gh call is still refused
         ph = self.pair()
         ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
+        cfg = {"products": {"p": {"repos": ["acme/web"]}}}
+        runs, prs = mock.Mock(stdout='[{"conclusion": "success", "workflowName": "ci"}]'), mock.Mock(stdout="[]")
         sent = []
-        with mock.patch.object(phone.sources, "github_allowed", return_value=False):
+        with mock.patch.object(phone.sources, "github_allowed", return_value=False), \
+             mock.patch.object(phone.store, "products", return_value=cfg["products"]), \
+             mock.patch.object(phone.sources.subprocess, "run", side_effect=[runs, prs]) as gh:
             done = phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
-            d = ph.req("/m/api/digest")[1]
-            me = ph.req("/m/api/me")[1]
-        self.assertEqual((sent, done), ([], []))  # no phone is due, so the cron log stays quiet
-        self.assertTrue(d["unavailable"])
-        self.assertIsNone(d["notice"])
-        self.assertIs(me["instance"]["digest"], False)  # the app hides the notice prompt, banner and switch
-        page = open(os.path.join(REPO, "template", "phone.html"), encoding="utf-8").read()
-        self.assertEqual(page.count("!noDigest()"), 2)  # the first-run prompt and the Inbox banner
+            with self.assertRaises(phone.sources.GithubRefused):
+                phone.sources.gh_json("pr", "list")
+        self.assertEqual(gh.call_count, 2)
+        self.assertEqual(sent, ["https://fcm.googleapis.com/fcm/send/abc"])
+        self.assertTrue(done[0]["sent"])
+        me = ph.req("/m/api/me")[1]
+        self.assertNotIn("digest", me["instance"])  # the app always offers the notice
 
     def test_an_unreachable_push_service_is_tried_again(self):
         ph = self.pair()
@@ -625,17 +628,17 @@ class PhoneTest(unittest.TestCase):
         runs = [{"conclusion": "success", "workflowName": "ci"}]
         with mock.patch.object(phone, "_repos", return_value=["acme/app"]), \
              mock.patch.object(phone.sources, "github_allowed", return_value=True):
-            with mock.patch.object(phone.sources, "gh_json", side_effect=store.FactoryError("502")):
+            with mock.patch.object(phone, "_gh", side_effect=store.FactoryError("502")):
                 self.assertEqual(phone.run_digest(now=now, send=lambda e: 201), [{"phone": mock.ANY, "sent": False, "status": "github unreachable"}])
             self.assertIsNone(store.read(phone.DIGEST_REL, None))
-            with mock.patch.object(phone.sources, "gh_json", side_effect=[runs, []]) as gh:
+            with mock.patch.object(phone, "_gh", side_effect=[runs, []]) as gh:
                 self.assertTrue(phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)[0]["sent"])
             # the digest is yesterday's (UTC): CI runs created and PRs merged on 2026-12-25
             self.assertIn("2026-12-25", gh.call_args_list[0].args)
             self.assertIn("merged:2026-12-25", gh.call_args_list[1].args)
             # one repo gh cannot read does not block the others: they are sent, the bad one is named
             with mock.patch.object(phone, "_repos", return_value=["acme/app", "acme/old"]), \
-                 mock.patch.object(phone.sources, "gh_json", side_effect=[runs, [], store.FactoryError("404")]):
+                 mock.patch.object(phone, "_gh", side_effect=[runs, [], store.FactoryError("404")]):
                 done = phone.run_digest(now=now + timedelta(days=1), send=lambda e: 201)
             self.assertTrue(done[0]["sent"], done)
             self.assertEqual(store.read(phone.DIGEST_REL, {})["unread"], ["acme/old"])

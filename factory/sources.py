@@ -31,8 +31,9 @@ def github_allowed():
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
-def run(*cmd):
-    if cmd[0] == "gh" and not github_allowed():  # the one door for gh: every caller goes through here
+def run(*cmd, machine=False):
+    """machine=True: a read the owner let every instance make with the machine's login (the phone digest, d3509)."""
+    if cmd[0] == "gh" and not machine and not github_allowed():  # the one door for gh: every caller goes through here
         raise GithubRefused(GITHUB_REFUSED)
     try:
         with _gh_slots if cmd[0] == "gh" else nullcontext():
