@@ -58,7 +58,11 @@ stop the jobs it measures.
 With `instances.json` (see `factory instances init`), each instance has its own home and its own data.
 `factory instances add <id> --name ... --owner-email ... --owner-name ... --product <key>` creates another one in
 `instances/<id>`: its home holds its owner as the only person and its first product, and its registry entry is written
-last, so a failed add leaves nothing behind. The next cron tick runs the jobs below on it too.
+last, so a failed add leaves nothing behind. `--product-name` sets the product's display name (the key by default).
+Unless `--no-sample` is given, the home also gets sample content: two build projects, three items applied by default
+and one agent, so Today is not empty. Its owner clears them with `factory --instance <id> sample remove` (the items and
+the agent go, the projects are closed so their ids are never reused) or `sample keep`; the Today banner does the same.
+The next cron tick runs the jobs below on it too.
 Five jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
 one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay` and
 `inbox-tidy`. Runs go one after the other, instance #1 first and always; the added instances follow in registry order, rotated by the clock (the minute of the run, modulo their number), so a budget that reaches only a few of them does not starve the same ones every tick. Nothing is stored: the turns follow the time, not who ran. Every instance runs even when one fails, and `each`
