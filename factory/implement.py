@@ -574,9 +574,11 @@ def _built(rec, t, put, model):
     if model and t.get("instructions"):  # launched before versions existed: nothing true to record
         t["versions"] = versions.fingerprint(BUILD_SKILL, BUILD_AGENT, model, held=t["instructions"])
     t.pop("unsent", None)
-    t.pop("spool_task", None)  # a result by hand ends the wait for an isolated build
+    task_id = t.pop("spool_task", None)  # a result by hand ends the wait for an isolated build
     _event(rec, f"t{t['position']} built: {t['patch']}")
     feature._write_feature(rec, _rel)
+    if task_id:
+        _drop_task(task_id)  # after the record is saved: the sandbox never builds a task nobody waits for
 
 
 # ---------- isolated builders: the fix lane's sandboxed runner builds the ticket ----------
@@ -648,6 +650,11 @@ def _drop_task(task_id):
     shutil.rmtree(os.path.join(fixlane.get_tasks_dir(), task_id), ignore_errors=True)
 
 
+def _utf8(s):
+    """s as text the record can store: JSON may carry lone surrogates (a file name the gate quoted), UTF-8 cannot."""
+    return str(s).encode("utf-8", "replace").decode("utf-8")
+
+
 def _timed_out(t):
     started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
     return datetime.now(timezone.utc) - started >= timedelta(hours=fixlane.TIMEOUT_HOURS)
@@ -681,16 +688,15 @@ def _pickup(rec, t):
             why = _verdict_problem(res, task_id, base)
             if why is None and res["decision"] == "pr":
                 def put(dst_patch, dst_result):
-                    for dst, text in ((dst_patch, res["patch"]), (dst_result, str(res.get("result_md") or ""))):
+                    for dst, text in ((dst_patch, res["patch"]), (dst_result, res.get("result_md") or "")):
                         with open(dst, "w", encoding="utf-8") as f:
-                            f.write(text)
+                            f.write(_utf8(text))
                 model = res.get("model") if isinstance(res.get("model"), str) else ""
-                _built(rec, t, put, model.strip())
-                _drop_task(task_id)
+                _built(rec, t, put, _utf8(model).strip())  # removes the judged task folder
                 return f"t{pos} built by the isolated builder"
             if why is None:
                 reasons = res.get("reasons") if isinstance(res.get("reasons"), list) else []
-                why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
+                why = "the gate refused the patch: " + ("; ".join(_utf8(r)[:200] for r in reasons[:5]) or "no reason given")
     else:  # failed.txt is not read: the agent writes it, so it could end a task the gate is judging, and its
         # text would reach the next builder's brief. A failed build ends at the timeout.
         if not _timed_out(t):

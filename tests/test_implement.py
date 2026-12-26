@@ -1232,6 +1232,11 @@ class RecordTest(unittest.TestCase):
         self.assertNotIn("factory implement", task["body"])  # the isolated builder cannot run the factory
         with tarfile.open(os.path.join(self.spool, "tasks", t1["spool_task"], "src.tar")) as tar:
             self.assertEqual(tar.getnames(), ["app.txt"])
+        t2 = self.task(2)[0]
+        code, _, err = cli_run("implement", "result", "i1", "2", "--patch", self.write("p", "diff"),
+                               "--result", self.write("r", "proof"))  # the owner's way around a broken sandbox
+        self.assertEqual(code, 0, err)
+        self.assertFalse(os.path.lexists(os.path.join(self.spool, "tasks", t2["spool_task"])))  # never built now
         first = t1["spool_task"]
         config.set_value("implement.isolated", "[]", as_json=True)  # turned off: a task in flight is sent back as one
         self.verdict(1, decision="refuse", reasons=["too big"])
@@ -1272,24 +1277,24 @@ class RecordTest(unittest.TestCase):
         self.assertIn("t1 invalid patch (unreadable gate verdict): sent back to its builder",
                       cli_run("implement", "advance", "i1")[1])
         self.assertNotEqual(self.show("i1")["tickets"][0]["spool_task"], t1["spool_task"])
-        self.verdict(1, patch=patch)
+        self.verdict(1, patch=patch, result_md="proof\udc80")
         out = cli_run("implement", "advance", "i1")[1]
         self.assertIn("t1 built by the isolated builder\nt1 merged at ", out)
         self.assertEqual(self.subjects(), ["t1: Ticket 1 (#101)", "base"])
         t1 = self.show("i1")["tickets"][0]
         self.assertNotIn("spool_task", t1)
         with open(t1["result"], encoding="utf-8") as f:
-            self.assertEqual(f.read(), "proof")
+            self.assertEqual(f.read(), "proof?")
         self.assertEqual(len(self.runs.launched), self.launched)
 
     def test_isolated_refusal_or_other_base_sends_the_ticket_back_as_a_new_task(self):
         self.isolated_setup()
         cli_run("implement", "advance", "i1")
         first = self.task(1)[0]["spool_task"]
-        self.verdict(1, decision="refuse", reasons=["more than 10 non-test files"])
-        out = cli_run("implement", "advance", "i1")[1]
-        self.assertIn("t1 invalid patch (the gate refused the patch: more than 10 non-test files): sent back to its "
-                      "builder", out)
+        self.verdict(1, decision="refuse", reasons=["more than 10 non-test files", "bad name \udc80"])
+        out = cli_run("implement", "advance", "i1")[1]  # a lone surrogate the gate quoted is stored, never a crash
+        self.assertIn("t1 invalid patch (the gate refused the patch: more than 10 non-test files; bad name ?): sent "
+                      "back to its builder", out)
         t1, task = self.task(1)
         self.assertNotEqual(t1["spool_task"], first)
         self.assertFalse(os.path.lexists(os.path.join(self.spool, "tasks", first)))  # judged: never built again
