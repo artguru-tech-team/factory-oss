@@ -384,6 +384,43 @@ class FixLaneRunTest(FixLaneTestBase):
         self.assertFalse(fixlane.has_task_in_state(st, "o/r", 139, now=NOW))
 
 
+class FixLaneWriteTaskTest(FixLaneTestBase):
+    def tar(self, path):
+        with open(path, "wb") as f:
+            f.write(b"tar")
+
+    def test_write_task_publishes_both_files_or_leaves_nothing(self):
+        final = fixlane.write_task(self.tasks_dir, {"id": "t1", "kind": "fix"}, self.tar)
+        self.assertEqual(sorted(os.listdir(final)), ["src.tar", "task.json"])
+        self.assertEqual(stat.S_IMODE(os.stat(final).st_mode), 0o3770)  # sticky: the agent adds, never replaces
+        for name in ("src.tar", "task.json"):
+            st = os.stat(os.path.join(final, name))
+            self.assertEqual((stat.S_IMODE(st.st_mode), st.st_gid), (0o640, os.getgid()))
+        with open(os.path.join(final, "task.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["id"], "t1")
+
+        def broken(path):
+            raise OSError("disk full")
+        with self.assertRaisesRegex(OSError, "disk full"):
+            fixlane.write_task(self.tasks_dir, {"id": "t2"}, broken)
+        self.assertEqual(sorted(os.listdir(self.tasks_dir)), ["t1"])  # no half-written t2, no hidden .t2
+        config.set_value("fixlane.group", "no-such-group-xyz")
+        with self.assertRaisesRegex(FactoryError, "group 'no-such-group-xyz' does not exist"):
+            fixlane.write_task(self.tasks_dir, {"id": "t3"}, self.tar)
+        self.assertEqual(sorted(os.listdir(self.tasks_dir)), ["t1"])
+
+    def test_safe_read_checks_size_and_owner_on_the_opened_file(self):
+        path = os.path.join(self.tmp.name, "v.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"a": "x" * 100}, f)
+        self.assertEqual(fixlane._safe_read_task_json(path, 1000, owner_uid=os.getuid()), {"a": "x" * 100})
+        self.assertIsNone(fixlane._safe_read_task_json(path, 50))
+        self.assertIsNone(fixlane._safe_read_task_json(path, 1000, owner_uid=os.getuid() + 1))
+        os.link(path, path + ".2")
+        self.assertIsNone(fixlane._safe_read_task_json(path, 1000, owner_uid=os.getuid()))
+        self.assertIsNotNone(fixlane._safe_read_task_json(path, 1000))  # the link count matters only with an owner
+
+
 class FixLaneCollectTest(FixLaneTestBase):
     def setUp(self):
         super().setUp()

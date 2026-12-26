@@ -158,8 +158,9 @@ def fetch_base_sha(clone_path, base):
     return sources.run("git", "-C", clone_path, "rev-parse", "--verify", f"refs/remotes/origin/{base}^{{commit}}").strip()
 
 
-def _safe_read_task_json(task_json_path, limit=65536):
-    """The JSON object in a regular file of at most limit bytes, opened without following a link; None otherwise."""
+def _safe_read_task_json(task_json_path, limit=65536, owner_uid=None):
+    """The JSON object in a regular file of at most limit bytes, opened without following a link; None otherwise.
+    With owner_uid, the opened file must also belong to that uid and have one link."""
     flags = os.O_RDONLY
     if hasattr(os, "O_NOFOLLOW"):
         flags |= os.O_NOFOLLOW
@@ -174,6 +175,8 @@ def _safe_read_task_json(task_json_path, limit=65536):
     try:
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode):
+            return None
+        if owner_uid is not None and (st.st_uid != owner_uid or st.st_nlink != 1):
             return None
         raw = b""
         while len(raw) <= limit:

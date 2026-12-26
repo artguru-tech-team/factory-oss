@@ -649,20 +649,19 @@ def _drop_task(task_id):
 
 
 def _pickup(rec, t):
-    """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, a failed builder or no
-    result in fixlane.TIMEOUT_HOURS holds it invalid, which sends it back as a new spool task (then a fresh one,
+    """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal or no verdict in
+    fixlane.TIMEOUT_HOURS holds it invalid, which sends it back as a new spool task (then a fresh one,
     then the owner). The judged task folder is removed. Returns a line for advance, or None while the build runs;
     raises FactoryError, leaving the ticket waiting, when the verdict cannot be looked at. The caller holds the
     record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
     verdict = os.path.join(fixlane.get_spool_dir(), *VERDICT_DIR, f"{task_id}.json.result.json")
-    failed = os.path.join(fixlane.get_tasks_dir(), task_id, "failed.txt")
     if os.path.lexists(verdict):
         gate_uid = fixlane.user_uid("fixlane.gate_user", "fixgate")
         if gate_uid is None:  # a config mistake: wait, never spend the ticket's attempts on it
             raise FactoryError(f"fixlane.gate_user {config.get('fixlane.gate_user', 'fixgate')!r} is no user")
         # Only the gate writes there; its uid on the file still guards against a deploy that left the folder
-        # writable for the agent. ponytail: lstat then open, a swap in between needs that same write access.
+        # writable for the agent. lstat names the reason; the read checks the same on the file it opened.
         try:
             st = os.lstat(verdict)
         except OSError as e:
@@ -671,7 +670,7 @@ def _pickup(rec, t):
             why = (f"the gate verdict file is not the gate user's own (uid {st.st_uid}, {st.st_nlink} links, "
                    f"expected uid {gate_uid}, 1 link)")
         else:
-            res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES)
+            res = fixlane._safe_read_task_json(verdict, MAX_VERDICT_BYTES, owner_uid=gate_uid)
             why = _verdict_problem(res, task_id, base)
             if why is None and res["decision"] == "pr":
                 def put(dst_patch, dst_result):
@@ -685,10 +684,8 @@ def _pickup(rec, t):
             if why is None:
                 reasons = res.get("reasons") if isinstance(res.get("reasons"), list) else []
                 why = "the gate refused the patch: " + ("; ".join(str(r)[:200] for r in reasons[:5]) or "no reason given")
-    elif os.path.lexists(failed):
-        _, text = fixlane.read_failed_txt(failed)
-        why = f"the isolated builder failed: {text[:200] or 'no reason given'}"
-    else:
+    else:  # failed.txt is not read: the agent writes it, so it could end a task the gate is judging, and its
+        # text would reach the next builder's brief. A failed build ends at the timeout.
         started = datetime.fromisoformat(t["spool_at"].replace("Z", "+00:00"))
         if datetime.now(timezone.utc) - started < timedelta(hours=fixlane.TIMEOUT_HOURS):
             return None
