@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 from datetime import datetime, timedelta, timezone
 
-from . import config, feature, fixlane, levels, runner, store, versions
+from . import config, feature, fixlane, levels, runner, sources, store, versions
 from .review import _check_keys, _load_review_file, _require_non_empty_str, parse_repo_pr
 from .store import FactoryError
 
@@ -747,7 +747,8 @@ HISTORY = {"conflict": "conflicts", "invalid": "invalid"}  # the ticket list tha
 
 
 def _git(cwd, *args):
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | GIT_ENV
+    base = sources.gh_env() or os.environ  # the credential helper is gh: on an added instance, its own token only
+    env = {k: v for k, v in base.items() if not k.startswith("GIT_")} | GIT_ENV
     try:
         return subprocess.run(["git", "-C", cwd, *GIT_CFG, *args], capture_output=True, text=True, check=True,
                               timeout=300, env=env).stdout

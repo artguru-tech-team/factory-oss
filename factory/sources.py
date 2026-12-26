@@ -20,22 +20,29 @@ class GithubRefused(FactoryError):
     """gh is the machine's GitHub login: an instance other than #1 may not use it."""
 
 
-GITHUB_REFUSED = "GitHub is not available on this instance: its owner has not saved a GitHub token for it"
+GITHUB_REFUSED = ("GitHub is not available on this instance: it has no GitHub token of its own. The machine's operator "
+                  "saves one with `factory --instance {iid} secret set github-token` (the token on stdin)")
+GITHUB_UNREADABLE = "GitHub is not available on this instance: its saved GitHub token cannot be read ({why})"
+REMOTE_GIT = frozenset({"fetch", "push", "pull", "clone", "ls-remote"})  # git that would sign in with the machine's credentials
 GITHUB_TOKEN = "github-token"  # an added instance's own token, in its secrets/ (never the machine's gh login)
 GH_CONFIG = "gh-config"  # an added instance's own, empty gh config dir: gh never reads the machine's hosts.yml
 
 
 def _instance_token():
+    """(token, None), or (None, why it cannot be used). A token file of the wrong mode or owner is not "no token":
+    the answer says so, so the fix named is the right one."""
     from . import secrets
+    if not os.path.exists(store.path("secrets", GITHUB_TOKEN)):
+        return None, GITHUB_REFUSED.format(iid=os.path.basename(store.home()))
     try:
-        return secrets.get_secret(GITHUB_TOKEN)
-    except FactoryError:
-        return None
+        return secrets.get_secret(GITHUB_TOKEN), None
+    except (FactoryError, OSError) as e:
+        return None, GITHUB_UNREADABLE.format(why=e)
 
 
 def github_allowed():
     """False on an added instance with no token of its own: callers skip their GitHub reads and show no data."""
-    return not store.added_instance() or _instance_token() is not None
+    return not store.added_instance() or _instance_token()[0] is not None
 
 
 def gh_env():
@@ -44,9 +51,9 @@ def gh_env():
     Every gh process passes env=gh_env()."""
     if not store.added_instance():
         return None
-    token = _instance_token()
+    token, why = _instance_token()
     if token is None:
-        raise GithubRefused(GITHUB_REFUSED)
+        raise GithubRefused(why)
     cfg = store.path(GH_CONFIG)
     store.mkdir(cfg)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_"))}
@@ -58,6 +65,8 @@ _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: par
 
 def run(*cmd):
     env = gh_env() if cmd[0] == "gh" else None  # the door for gh: an added instance runs it with its own token only
+    if cmd[0] == "git" and REMOTE_GIT & set(cmd[1:]) and store.added_instance():
+        raise GithubRefused("remote git is not available on this instance: it would sign in with the machine's credentials")
     try:
         with _gh_slots if cmd[0] == "gh" else nullcontext():
             return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env).stdout

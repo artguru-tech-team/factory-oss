@@ -41,7 +41,7 @@ class QuestionsError(FactoryError):
 
 # ---------- what the model reads ----------
 
-_trees = {}  # repo -> (read at, paths)
+_trees = {}  # (instance home, repo) -> (read at, paths)
 
 
 def _tree(repo):

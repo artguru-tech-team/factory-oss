@@ -1,5 +1,5 @@
 """An added instance never uses a machine credential: no gh login, no T3, no model login, no relay.
-Which GitHub access a second instance gets is not decided, so for now it gets none."""
+It reaches GitHub only with a token of its own, saved in its secrets/."""
 import contextlib
 import io
 import json
@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from factory import autopilot, build, cli, config, ds_kit, feature, levels, questions, runner, sources, store, tokens
+from factory import autopilot, build, cli, config, ds_kit, feature, implement, levels, questions, runner, sources, store, tokens
 from tests import datasource_env
 from tests.test_instances import TEAM, write_registry
 
@@ -236,10 +236,6 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
                 self.assertEqual(any(self.root in w for w in warnings), not hidden, (iid, warnings))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class AddedInstanceOwnTokenTest(unittest.TestCase):
     """With its own token in its secrets/, an added instance reaches gh, and gh sees only that token and an empty
     config dir of the instance's: never the machine's GH_TOKEN, GITHUB_TOKEN or gh login."""
@@ -250,8 +246,10 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         AddedInstanceNoGithubTest.setUp(self)
         shim = os.path.join(self.root, "bin", "gh")
         with open(shim, "w") as f:  # log the credentials gh would use with each call
-            f.write(f"#!/bin/sh\necho \"token=$GH_TOKEN github=$GITHUB_TOKEN config=$GH_CONFIG_DIR $@\" >> {self.log}\necho '{{}}'\n")
-        machine = mock.patch.dict(os.environ, {"GH_TOKEN": "MACHINE-TOKEN", "GITHUB_TOKEN": "MACHINE-TOKEN"})
+            f.write(f"#!/bin/sh\necho \"token=$GH_TOKEN github=$GITHUB_TOKEN host=$GH_HOST ent=$GH_ENTERPRISE_TOKEN "
+                    f"config=$GH_CONFIG_DIR $@\" >> {self.log}\necho '{{}}'\n")
+        machine = mock.patch.dict(os.environ, {"GH_TOKEN": "MACHINE-TOKEN", "GITHUB_TOKEN": "MACHINE-TOKEN",
+                                               "GH_HOST": "MACHINE-HOST", "GH_ENTERPRISE_TOKEN": "MACHINE-TOKEN"})
         machine.start()
         self.addCleanup(machine.stop)
         with store.bind(self.acme), mock.patch("sys.stdin", io.StringIO("acme-own-token\n")):
@@ -262,9 +260,9 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertEqual(len(calls), n, calls)
         cfg = os.path.join(self.acme, sources.GH_CONFIG)
         for line in calls:
-            self.assertTrue(line.startswith(f"token=acme-own-token github= config={cfg} "), line)
+            self.assertTrue(line.startswith(f"token=acme-own-token github= host= ent= config={cfg} "), line)
             self.assertNotIn("MACHINE", line)
-        self.assertEqual(os.listdir(cfg), [])  # nothing of the machine's gh login copied in
+        self.assertFalse(os.path.exists(os.path.join(cfg, "hosts.yml")))  # nothing of the machine's gh login copied in
 
     def test_every_gh_path_uses_the_instance_token(self):
         with self.on_acme():
@@ -274,6 +272,35 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
             questions._trees.clear()
             questions._tree(REPO)
         self.assert_only_the_instance_token(3)
+
+    def test_the_tree_cache_is_per_instance(self):
+        questions._trees.clear()
+        with self.on_acme():
+            questions._tree(REPO)
+        questions._tree(REPO)  # instance #1 reads it again with its own login, never acme's cached tree
+        calls = self.calls()
+        self.assertEqual(len(calls), 2, calls)
+        self.assertTrue(calls[1].startswith("token=MACHINE-TOKEN"), calls)
+
+    def test_git_of_the_merge_signs_in_with_the_instance_token(self):
+        with self.on_acme(), mock.patch.object(implement.subprocess, "run") as run:
+            implement._git(self.root, "fetch", "origin")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["GH_TOKEN"], env["GIT_CONFIG_GLOBAL"]), ("acme-own-token", os.devnull))
+        self.assertNotIn("MACHINE-TOKEN", env.values())
+
+    def test_remote_git_is_refused_through_the_door(self):
+        with self.on_acme():
+            with self.assertRaises(sources.GithubRefused):
+                sources.run("git", "-C", self.root, "fetch", "-q", "origin")
+
+    def test_an_unreadable_token_says_so(self):
+        os.chmod(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN), 0o644)
+        with self.on_acme():
+            self.assertFalse(sources.github_allowed())
+            with self.assertRaisesRegex(sources.GithubRefused, "cannot be read"):
+                sources.run("gh", "api", "user")
+        self.assertEqual(self.calls(), [])
 
     def test_instance_1_keeps_the_machine_login(self):
         sources.run("gh", "api", "user")
@@ -285,6 +312,9 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         store.mkdir(other)
         with mock.patch.dict(os.environ, store.instance_env("other")):
             self.assertFalse(sources.github_allowed())
-            with self.assertRaises(sources.GithubRefused):
+            with self.assertRaisesRegex(sources.GithubRefused, "factory --instance other secret set github-token"):
                 sources.run("gh", "api", "user")
         self.assertEqual(self.calls(), [])
+
+if __name__ == "__main__":
+    unittest.main()

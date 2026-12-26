@@ -92,7 +92,7 @@ An added instance uses no machine credential, so these jobs do less there than o
 run, and autopilot does nothing. It reaches GitHub only with its own token, saved by the machine's operator with
 `factory --instance <id> secret set github-token` (the token on stdin). Every `gh` process of that instance then gets
 `GH_TOKEN` set to it, its own empty `gh-config` folder as `GH_CONFIG_DIR`, and none of the machine's `GH_*` or
-`GITHUB_*` variables, so it never uses the machine's `gh` login. With no token saved, `sources.run` refuses `gh`, and
+`GITHUB_*` variables, so it never uses the machine's `gh` login. The git of `factory implement` signs in through `gh` with that same environment, and any other remote git (`fetch`, `push`, `pull`, `clone`, `ls-remote`) through `sources.run` is refused there. With no token saved, `sources.run` refuses `gh`, and
 the build skips its GitHub reads and shows no data, not an error: PR rows, the board, PR and issue cost history,
 review routing.
 An added instance reads T3 and the usage caches only to show the threads the operator linked to its projects, and never acts on T3.

@@ -2021,7 +2021,7 @@ def _latest(stamps, now):
     return max(stamps, key=lambda d: d or now, default=None)
 
 
-_pr_state_cache = {}
+_pr_state_cache = {}  # instance home -> its PR states: each instance reads GitHub with its own token
 
 
 def _valid_repo(val):
@@ -2097,7 +2097,7 @@ def _reached(title, product, p, row, src, now, unread):
         elif any(n in src["shipped"].get(k, ()) for k in ks):
             state_of[key] = "shipped"
         else:
-            st, m = sources.pr_state(repo, n, cache=_pr_state_cache, merged=src.get("prs_merged"),
+            st, m = sources.pr_state(repo, n, cache=_pr_state_cache.setdefault(store.home(), {}), merged=src.get("prs_merged"),
                                      merged_at=src.get("prs_merged_at"), normalized=True)
             if st == "merged":
                 if not ks:
