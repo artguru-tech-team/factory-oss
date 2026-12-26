@@ -2554,7 +2554,8 @@ def create_instance(h, b):
         row = instances.create(iid, fields["name"], fields["ownerEmail"], fields["ownerName"], product,
                                fields["productName"], by=f"instances page ({h.who.id or 'owner'})", sample=sample)
     except store.FactoryError as e:
-        return 400, {"error": str(e)}
+        derived = "" if (fields["id"] or "").strip() else f" (its id, {iid!r}, comes from the name: two names can give the same id, so change the name)"
+        return 400, {"error": f"{e}{derived}" if f"{iid!r}" in str(e) else str(e)}
     return 200, {"created": row, **instances_data(h.who, h.instance)}
 
 
