@@ -173,5 +173,5 @@ Chosen while building (recorded as applied asks d3479 and d3480):
 - A phone answer on an item already answered elsewhere is refused (409), so a late offline answer never replaces a newer one.
 - Each instance's app keeps its offline data under its own address in the shared storage, and signing out wipes only that.
 - Only an owner pairs a phone, and the phone acts as that owner, checked again on every request.
-- An added instance reads no GitHub, so its phones get no digest: the Digest tab says so and no notice is sent (applied ask d3509).
+- An added instance reads no GitHub, so its phones get no digest: the Digest tab says so, the app never asks for the notice, and the cron skips its phones (applied ask d3509). A push service that does not answer leaves the day unsent, so the next run tries again.
 - The phone's Inbox is what waits on the person who paired it, by the desktop's rule (`team.waiting_on`): no `applied` items, and no items sent to a teammate or a worker.

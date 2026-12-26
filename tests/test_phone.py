@@ -585,10 +585,23 @@ class PhoneTest(unittest.TestCase):
         with mock.patch.object(phone.sources, "github_allowed", return_value=False):
             done = phone.run_digest(now=datetime(2026, 12, 26, 9, tzinfo=timezone.utc), send=lambda e: sent.append(e) or 201)
             d = ph.req("/m/api/digest")[1]
-        self.assertEqual((sent, done[0]["status"]), ([], "unavailable"))
-        self.assertNotIn("sent", next(iter(store.read(phone.STATE, {})["phones"].values())))
+            me = ph.req("/m/api/me")[1]
+        self.assertEqual((sent, done), ([], []))  # no phone is due, so the cron log stays quiet
         self.assertTrue(d["unavailable"])
         self.assertIsNone(d["notice"])
+        self.assertIs(me["instance"]["digest"], False)  # the app hides the notice prompt, banner and switch
+        page = open(os.path.join(REPO, "template", "phone.html"), encoding="utf-8").read()
+        self.assertEqual(page.count("!noDigest()"), 2)  # the first-run prompt and the Inbox banner
+
+    def test_an_unreachable_push_service_is_tried_again(self):
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
+        digest = {"day": "2026-12-25", "ci": {"pass": 3, "fail": 0}, "failed": [], "merged": [], "repos": 1}
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            self.assertEqual(phone.run_digest(now=now, send=lambda e: None)[0]["status"], "push service unreachable")
+            sent = phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)
+        self.assertTrue(sent[0]["sent"])
 
     def test_a_github_failure_is_retried_not_cached(self):
         ph = self.pair()
@@ -600,8 +613,11 @@ class PhoneTest(unittest.TestCase):
             with mock.patch.object(phone.sources, "gh_json", side_effect=store.FactoryError("502")):
                 self.assertEqual(phone.run_digest(now=now, send=lambda e: 201), [{"phone": mock.ANY, "sent": False, "status": "github unreachable"}])
             self.assertIsNone(store.read(phone.DIGEST_REL, None))
-            with mock.patch.object(phone.sources, "gh_json", side_effect=[runs, []]):
+            with mock.patch.object(phone.sources, "gh_json", side_effect=[runs, []]) as gh:
                 self.assertTrue(phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)[0]["sent"])
+            # the digest is yesterday's (UTC): CI runs created and PRs merged on 2026-12-25
+            self.assertIn("2026-12-25", gh.call_args_list[0].args)
+            self.assertIn("merged:2026-12-25", gh.call_args_list[1].args)
             # one repo gh cannot read does not block the others: they are sent, the bad one is named
             with mock.patch.object(phone, "_repos", return_value=["acme/app", "acme/old"]), \
                  mock.patch.object(phone.sources, "gh_json", side_effect=[runs, [], store.FactoryError("404")]):

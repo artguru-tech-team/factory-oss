@@ -353,7 +353,7 @@ def settings(pid, patch):
 
 def me(pid, p, name="Factory"):
     return {"phone": {"id": pid, "device": p.get("ua", ""), "push": bool(p.get("push")), "time": p.get("time", DEFAULT_TIME),
-                      "tz": p.get("tz", "UTC"), "at": p["at"]}, "instance": {"name": name}}
+                      "tz": p.get("tz", "UTC"), "at": p["at"]}, "instance": {"name": name, "digest": sources.github_allowed()}}
 
 
 def push_endpoint_ok(ep):
@@ -468,6 +468,8 @@ def run_digest(now=None, send=None):
     now = _now(now)
     send = send or send_push
     done = []
+    if not sources.github_allowed():  # an added instance has no digest (digest_data): no phone is ever due
+        return done
     st = _load()
     due = []
     for pid, p in st["phones"].items():
@@ -479,12 +481,11 @@ def run_digest(now=None, send=None):
     if not due:
         return done
     d = digest_data(now=now)
-    if d.get("unavailable"):  # nothing is marked sent
-        return [{"phone": pid, "sent": False, "status": "unavailable"} for pid, _ in due]
     if d.get("errors") and not d.get("repos"):  # GitHub did not answer: nothing is marked sent, the next run tries again
         return [{"phone": pid, "sent": False, "status": "github unreachable"} for pid, _ in due]
+    empty = digest_empty(d)
     for pid, day in due:
-        status = None if digest_empty(d) else send(st["phones"][pid]["push"]["endpoint"])
+        status = None if empty else send(st["phones"][pid]["push"]["endpoint"])  # None: the push service did not answer
         with store.lock(LOCK):
             cur = _load()
             p = cur["phones"].get(pid)
@@ -492,11 +493,11 @@ def run_digest(now=None, send=None):
                 continue
             if status in (404, 410):  # the browser dropped the subscription
                 p.pop("push", None)
-            elif status is None or 200 <= status < 300:
+            elif empty or (status is not None and 200 <= status < 300):  # unreachable: the next run tries again
                 p["sent"] = day
             store.write(STATE, cur)
         done.append({"phone": pid, "sent": status is not None and 200 <= status < 300,
-                     "status": "nothing to report" if status is None else status})
+                     "status": "nothing to report" if empty else "push service unreachable" if status is None else status})
     return done
 
 
