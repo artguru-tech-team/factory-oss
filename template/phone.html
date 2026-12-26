@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08090a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="__LABEL__">
+<link rel="manifest" href="__APP__manifest.webmanifest">
+<link rel="apple-touch-icon" href="__APP__icon-192.png">
+<title>__LABEL__</title>
+<style>
+:root{--void:#08090a;--carbon:#0f1011;--obsidian:#161718;--graphite:#23252a;--smoke:#383b3f;--fog:#8a8f98;--mist:#d0d6e0;--bone:#e5e5e6;--lime:#e4f222;--green:#27a644;--red:#eb5757;--teal:#02b8cc;--orange:#f2994a;--line:rgba(255,255,255,.08);
+--sans:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;--mono:"JetBrains Mono",ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--carbon);color:var(--bone);font:15px/1.45 var(--sans)}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.mono{font-family:var(--mono)}
+#app{min-height:100%;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+.top{padding:10px 16px;display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+.top h1{font-size:20px;margin:0}
+.inst{font-size:11px;color:var(--fog);display:flex;align-items:center;gap:6px}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--green);display:inline-block}
+.dot.off{background:var(--orange)}
+.body{flex:1;padding:12px 14px 96px}
+.tabbar{position:fixed;bottom:0;left:0;right:0;border-top:1px solid var(--line);background:var(--obsidian);display:flex;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.tabbar button{flex:1;background:none;border:0;font-size:11px;color:var(--fog);display:flex;flex-direction:column;align-items:center;gap:3px;padding:10px 0 4px;min-height:56px}
+.tabbar button[aria-current="page"]{color:var(--lime)}
+.tabbar .ic{font-size:18px}
+.badge{background:var(--red);color:#fff;border-radius:9px;font-size:10px;padding:0 5px;margin-left:3px}
+.chips{display:flex;gap:6px;margin-bottom:10px}
+.chips button{background:var(--obsidian);border:1px solid var(--line);border-radius:16px;padding:6px 12px;font-size:13px;min-height:36px}
+.chips button[aria-pressed="true"]{background:var(--bone);color:#000}
+.item{background:var(--obsidian);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.kind{font-size:10px;text-transform:uppercase;letter-spacing:.06em;font-weight:600}
+.k-action{color:var(--orange)}.k-urgent{color:var(--red)}.k-other{color:var(--teal)}
+.item h2{margin:4px 0;font-size:16px}
+.meta{font-size:13px;color:var(--fog);white-space:pre-line}
+.acts{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.btn{background:var(--graphite);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font-size:14px;min-height:44px}
+.btn.pri{background:var(--lime);color:#000;border-color:var(--lime);font-weight:600}
+.btn.bad{color:var(--red)}
+.btn.full{width:100%}
+.opt{display:block;width:100%;text-align:left;background:var(--graphite);border:1px solid var(--line);border-radius:8px;padding:11px;margin:5px 0;min-height:44px}
+.sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;z-index:20}
+.sheet{background:var(--obsidian);width:100%;border-radius:18px 18px 0 0;padding:16px 16px max(24px,env(safe-area-inset-bottom));border-top:1px solid var(--smoke)}
+.sheet h3{margin:0 0 10px}
+.toast{position:fixed;left:14px;right:14px;bottom:92px;background:var(--bone);color:#000;border-radius:10px;padding:11px 13px;display:flex;justify-content:space-between;align-items:center;gap:10px;z-index:30;font-size:14px}
+.toast button{background:none;border:0;font-weight:700;color:#000;min-height:36px}
+.banner{margin:0 0 10px;padding:9px 11px;border-radius:9px;font-size:13px}
+.banner.off{background:rgba(242,153,74,.12);color:var(--orange);border:1px solid rgba(242,153,74,.3)}
+.banner.err{background:rgba(235,87,87,.12);color:var(--red);border:1px solid rgba(235,87,87,.3)}
+.empty{text-align:center;color:var(--fog);padding:60px 20px}
+.empty .big{font-size:40px}
+.sk{background:linear-gradient(90deg,var(--obsidian),var(--graphite),var(--obsidian));background-size:200% 100%;animation:sh 1.2s infinite;border-radius:12px;height:104px;margin-bottom:10px}
+@keyframes sh{to{background-position:-200% 0}}
+@media (prefers-reduced-motion:reduce){.sk{animation:none}}
+.center{flex:1;display:flex;flex-direction:column;justify-content:center;padding:24px;gap:12px;max-width:480px;margin:0 auto;width:100%}
+.center h2{margin:0;font-size:22px}
+.center p{margin:0;color:var(--mist)}
+.small{color:var(--fog);font-size:13px}
+.icon-app{width:72px;height:72px;border-radius:18px;background:var(--lime);color:#000;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:28px}
+.big-ic{font-size:48px;text-align:center}
+.num{font-family:var(--mono);font-size:44px;letter-spacing:.2em;text-align:center;background:var(--graphite);border-radius:10px;padding:12px}
+input.codein{font-family:var(--mono);font-size:26px;letter-spacing:.3em;text-align:center;background:var(--graphite);border:1px solid var(--smoke);border-radius:10px;padding:12px;width:100%}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+.ok{color:var(--green)}.no{color:var(--red)}
+.sec{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--fog);margin:16px 0 6px}
+input[type=time],input[type=date]{background:var(--graphite);border:0;border-radius:6px;padding:6px;color-scheme:dark}
+:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+"use strict";
+const APP = document.querySelector('link[rel="manifest"]').getAttribute("href").replace(/manifest\.webmanifest$/, "");
+const API = APP + "api/";
+const LABEL = document.title;
+const R = location.pathname.endsWith("/pair") ? new URLSearchParams(location.search).get("r") : null;
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const ls = {get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } },
+            set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }};
+let S = {view: "loading", tab: location.hash === "#digest" ? "digest" : "inbox", filter: "all", data: null, me: null,
+         digest: null, sheet: null, toast: null, offline: false, err: "", number: null, pairErr: "", code: "", busy: false};
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+function set(p) { Object.assign(S, p); render(); }
+let installEvt = null;
+addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; render(); });
+
+/* ---------- server ---------- */
+async function call(path, body) {
+  const r = await fetch(API + path, body === undefined ? {credentials: "same-origin"}
+    : {method: "POST", credentials: "same-origin", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const b = await r.json().catch(() => ({}));
+  if (r.status === 401) { signedOut(b); throw Object.assign(new Error(b.error || "Signed out"), {status: 401}); }
+  if (!r.ok) throw Object.assign(new Error(b.error || "HTTP " + r.status), {status: r.status, body: b});
+  return b;
+}
+function wipe() {
+  try { localStorage.clear(); } catch (_) {}
+  if (self.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {});
+}
+function signedOut(b) {
+  wipe();
+  set({view: b && b.removed ? "removed" : "pair", data: null, me: null, digest: null});
+}
+
+/* ---------- pairing ---------- */
+let poll = null;
+async function startPair(body) {
+  set({busy: true, pairErr: ""});
+  try {
+    const b = await call("pair/start", body);
+    set({busy: false, view: "confirm", number: b.number});
+    clearInterval(poll);
+    poll = setInterval(pairStatus, 2000);
+  } catch (e) {
+    set({busy: false, view: R && !body.code ? "refused" : "pair", pairErr: e.status ? e.message : "No connection. Try again when you are online."});
+  }
+}
+async function pairStatus() {
+  try {
+    const b = await call("pair/status");
+    if (b.state !== "paired") return;
+    clearInterval(poll);
+    ls.set("askPush", true);
+    if (R) location.replace(APP); else boot();
+  } catch (e) {
+    if (!e.status) return;  // offline for a moment: keep polling
+    clearInterval(poll);
+    set({view: "refused", pairErr: e.message});
+  }
+}
+
+/* ---------- the inbox, its saved copy and the queue of answers ---------- */
+const UNDO_MS = 5000;
+function queue() { return ls.get("queue") || []; }
+function saveData(d) { S.data = d; ls.set("inbox", {data: d, saved: new Date().toISOString()}); }
+async function loadInbox() {
+  try {
+    const d = await call("inbox");
+    const q = queue();  // what waits in the queue stays out of the list until it is sent
+    d.items = d.items.filter(i => !q.some(x => x.id === i.id));
+    saveData(d);
+    S.offline = false;
+  } catch (e) {
+    if (e.status === 401) return;
+    const saved = ls.get("inbox");
+    if (!e.status && saved) { S.data = saved.data; S.offline = true; S.savedAt = saved.saved; }
+    else S.err = e.message || "The inbox did not load.";
+  }
+  render();
+}
+function enqueue(entry, wait = UNDO_MS) {  // sent after the Undo window, or at once (wait 0)
+  const q = queue();
+  q.push({...entry, due: Date.now() + wait});
+  ls.set("queue", q);
+  setTimeout(flush, wait + 50);
+}
+let flushing = false;
+async function flush() {
+  if (flushing) return;
+  flushing = true;
+  try {
+    for (const x of queue()) {
+      if (x.due > Date.now()) continue;
+      try {
+        await call(x.path, x.body);
+      } catch (e) {
+        if (!e.status) { S.offline = true; render(); break; }  // offline: it stays queued, sent once back online
+        if (e.status === 401) break;
+        toast(`Not saved: ${e.message}`);
+      }
+      ls.set("queue", queue().filter(y => y.key !== x.key));
+    }
+  } finally { flushing = false; }
+}
+function take(id) {
+  const items = S.data.items, i = items.findIndex(x => x.id === id);
+  return i < 0 ? [null, -1] : [items.splice(i, 1)[0], i];
+}
+function answer(id, choice, label) {
+  const [it, i] = take(id);
+  if (!it) return;
+  const key = id + ":" + Date.now();
+  enqueue({key, id, path: "answers", body: {[id]: {choice, note: ""}}});
+  saveData(S.data);
+  toast(label + (S.offline ? " (queued, sent when you are back online)" : ""), () => {
+    ls.set("queue", queue().filter(y => y.key !== key));
+    S.data.items.splice(i, 0, it); saveData(S.data);
+  });
+}
+function isoUtc(d) { return d.toISOString().replace(/\.\d{3}Z$/, "Z"); }
+function snoozeTimes() {
+  const now = new Date(), at = (days, h) => { const d = new Date(now); d.setDate(d.getDate() + days); d.setHours(h, 0, 0, 0); return d; };
+  const out = [];
+  if (now.getHours() < 17) out.push(["Later today, 18:00", at(0, 18)]);
+  out.push(["Tomorrow, 09:00", at(1, 9)]);
+  const toMon = (8 - now.getDay()) % 7 || 7;
+  if (toMon > 1) out.push(["Monday, 09:00", at(toMon, 9)]);
+  return out;
+}
+function snooze(id, label, when) {
+  const [it, i] = take(id);
+  if (!it) return;
+  const key = id + ":" + Date.now(), until = isoUtc(when);
+  enqueue({key, id, path: "snooze", body: {id, until}});
+  S.data.snoozed.push({...it, until});
+  S.data.snoozed.sort((a, b) => a.until < b.until ? -1 : 1);
+  saveData(S.data);
+  S.sheet = null;
+  toast("Snoozed until " + label, () => {
+    ls.set("queue", queue().filter(y => y.key !== key));
+    S.data.snoozed = S.data.snoozed.filter(x => x.id !== id);
+    S.data.items.splice(i, 0, it); saveData(S.data);
+  });
+}
+function bringBack(id) {
+  const s = S.data.snoozed.find(x => x.id === id);
+  if (!s) return;
+  const pending = queue().find(y => y.id === id && y.path === "snooze");
+  if (pending) ls.set("queue", queue().filter(y => y.key !== pending.key));  // never sent: nothing to take back
+  else enqueue({key: id + ":" + Date.now(), id, path: "snooze", body: {id, until: null}}, 0);
+  S.data.snoozed = S.data.snoozed.filter(x => x.id !== id);
+  const {until, snooze: _, ...item} = s;
+  S.data.items.unshift(item);
+  saveData(S.data);
+  render();
+}
+let tt;
+function toast(msg, undo) {
+  clearTimeout(tt);
+  S.toast = {msg, undo};
+  render();
+  tt = setTimeout(() => set({toast: null}), UNDO_MS);
+}
+function undo() { const t = S.toast; clearTimeout(tt); S.toast = null; if (t && t.undo) t.undo(); render(); }
+
+/* ---------- digest and the notice ---------- */
+async function loadDigest() {
+  try { const d = await call("digest"); S.digest = d; ls.set("digest", d); }
+  catch (e) { if (e.status === 401) return; S.digest = ls.get("digest"); if (!S.digest) S.err = e.message; if (!e.status) S.offline = true; }
+  render();
+}
+const pushOk = () => "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+function b64u(s) { const p = "=".repeat((4 - s.length % 4) % 4), b = atob((s + p).replace(/-/g, "+").replace(/_/g, "/")); return Uint8Array.from(b, c => c.charCodeAt(0)); }
+async function setPush(on) {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC", time = (S.me && S.me.phone.time) || "08:00";
+  try {
+    let sub = null;
+    if (on) {
+      if (!pushOk() || await Notification.requestPermission() !== "granted") { toast("Notifications are blocked for this app in the phone's settings."); return; }
+      const reg = await navigator.serviceWorker.ready, {key} = await call("push/key");
+      const s = await reg.pushManager.subscribe({userVisibleOnly: true, applicationServerKey: b64u(key)});
+      sub = {endpoint: s.endpoint};
+    } else if (pushOk()) {
+      const reg = await navigator.serviceWorker.getRegistration(APP), s = reg && await reg.pushManager.getSubscription();
+      if (s) await s.unsubscribe();
+    }
+    S.me = await call("settings", {push: sub, time, tz});
+  } catch (e) { if (e.status !== 401) toast(e.message || "Could not change the notice."); }
+  ls.set("askPush", false);
+  if (S.view === "push") S.view = "main";
+  render();
+}
+async function setTime(time) {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  try { S.me = await call("settings", {time, tz}); toast("The digest now comes at " + time + "."); } catch (e) { if (e.status !== 401) toast(e.message); }
+}
+async function signOut() {
+  try { await call("signout", {}); } catch (_) {}
+  wipe();
+  set({view: "pair", data: null, me: null});
+}
+
+/* ---------- screens ---------- */
+const ago = iso => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return isNaN(m) ? "" : m < 60 ? m + " min" : m < 1440 ? Math.round(m / 60) + " h" : Math.round(m / 1440) + " d"; };
+const hm = iso => new Date(iso).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+const when = iso => { const d = new Date(iso), t = new Date(); return (d.toDateString() === t.toDateString() ? "today" : d.toLocaleDateString([], {weekday: "short", day: "numeric", month: "short"})) + ", " + hm(iso); };
+const KIND = {action: ["Waiting approval", "k-action"], urgent: ["Urgent", "k-urgent"]};
+const appIcon = () => `<div class="icon-app" aria-hidden="true">${esc(LABEL[0].toUpperCase())}</div>`;
+function topbar(title) {
+  const name = S.me ? S.me.instance.name : LABEL;
+  return `<header class="top"><div style="flex:1"><div class="inst"><span class="dot ${S.offline ? "off" : ""}"></span>${esc(name)}</div><h1>${title}</h1></div></header>`;
+}
+function tabbar() {
+  const n = S.data ? S.data.items.length : 0;
+  const t = (k, ic, l, b = "") => `<button data-tab="${k}" ${S.tab === k ? 'aria-current="page"' : ""}><span class="ic" aria-hidden="true">${ic}</span><span>${l}${b}</span></button>`;
+  return `<nav class="tabbar">${t("inbox", "▤", "Inbox", n ? `<span class="badge">${n}</span>` : "")}${t("digest", "◷", "Digest")}${t("settings", "⚙", "Settings")}</nav>`;
+}
+const V = {};
+V.loading = () => `<div class="center"><div class="sk"></div><div class="sk"></div></div>`;
+V.pair = () => `<main class="center">${appIcon()}
+  <h2>Sign in this phone</h2>
+  <p>On your computer, open the dashboard, then <b>Settings › People &amp; instances › Phones › Add a phone</b>. Scan the QR code with the camera, or type the 6 digits here.</p>
+  <label for="code" class="small">Pairing code</label>
+  <input id="code" class="codein" inputmode="numeric" autocomplete="one-time-code" maxlength="7" placeholder="000 000" value="${esc(S.code)}">
+  ${S.pairErr ? `<div class="banner err" role="alert">${esc(S.pairErr)}</div>` : ""}
+  <button class="btn pri full" data-act="code" ${S.busy ? "disabled" : ""}>Continue</button>
+  <p class="small">The code works once and for 5 minutes. Your computer then asks which number this phone shows.</p>
+  ${standalone ? `<p class="small">Already signed in in the browser? The installed app keeps its own sign-in: pair it here once.</p>`
+    : installEvt ? `<button class="btn full" data-act="install">Install the app</button>`
+    : `<p class="small">To install: Share › Add to Home Screen. This app talks to this one factory instance only.</p>`}</main>`;
+V.scanning = () => `<main class="center">${appIcon()}<h2>Opening the pairing request…</h2></main>`;
+V.confirm = () => `<main class="center">${appIcon()}
+  <h2>Confirm on your computer</h2>
+  <p>Your computer asks which number this phone shows. Pick this one there:</p>
+  <div class="num" aria-live="polite">${esc(S.number)}</div>
+  <p class="small">This page cannot sign anyone in by itself. A wrong number or Deny cancels the request.</p></main>`;
+V.refused = () => `<main class="center"><div class="big-ic" aria-hidden="true">⊘</div>
+  <h2>${/expired/i.test(S.pairErr) ? "This pairing request expired" : "This phone was not signed in"}</h2>
+  <p role="alert">${esc(S.pairErr)}</p>
+  <button class="btn pri full" data-act="again">Start again</button></main>`;
+V.removed = () => `<main class="center"><div class="big-ic" aria-hidden="true">⊘</div><h2>This phone was removed</h2>
+  <p>Someone removed this phone from the dashboard (Settings › Phones). The inbox is hidden and the saved copy is wiped.</p>
+  <button class="btn pri full" data-act="again">Pair again</button></main>`;
+V.push = () => `<main class="center"><div class="big-ic" aria-hidden="true">◷</div>
+  <h2>One notice a day</h2>
+  <p>Each morning at <b>${esc((S.me && S.me.phone.time) || "08:00")}</b> the app sends one notice: yesterday's CI results and what merged. Nothing else pushes to the phone.</p>
+  <button class="btn pri full" data-act="push-on">Allow notifications</button>
+  <button class="btn full" data-act="push-skip">Not now</button></main>`;
+function itemCard(it) {
+  const [kl, kc] = KIND[it.kind] || ["Message", "k-other"];
+  const opts = (it.options || []).map(([k, l]) => `<button class="btn ${k === it.reco ? "pri" : ""}" data-answer="${esc(it.id)}" data-choice="${esc(k)}" data-label="${esc(l)}">${esc(l)}${k === it.reco ? " ★" : ""}</button>`).join("");
+  return `<article class="item"><div class="kind ${kc}">${kl} · ${esc(it.project)}</div><h2>${esc(it.title)}</h2>
+    <div class="meta">${esc(it.context)}${it.at ? " · " + ago(it.at) : ""}</div>
+    <div class="acts">${opts}<button class="btn" data-snooze="${esc(it.id)}">⏰ Snooze</button></div></article>`;
+}
+V.inbox = () => {
+  let b = "";
+  if (!S.data && S.err) b = `<div class="banner err" role="alert">${esc(S.err)}</div><div class="empty"><div class="big" aria-hidden="true">⚠</div><p>The inbox did not load.</p><button class="btn pri" data-act="retry">Try again</button></div>`;
+  else if (!S.data) b = `<div class="sk"></div><div class="sk"></div><div class="sk"></div>`;
+  else {
+    if (S.offline) b += `<div class="banner off" role="status">Offline. Showing the inbox saved ${S.savedAt ? when(S.savedAt) : "earlier"}. Answers you give now are queued and sent when you are back online.</div>`;
+    if (S.me && !S.me.phone.push && pushOk()) b += `<button class="banner off" style="width:100%;text-align:left" data-act="push-on">Daily digest notices are off. Tap to turn them on.</button>`;
+    const all = S.data.items, na = all.filter(i => i.kind === "action").length;
+    const items = all.filter(i => S.filter === "all" || (S.filter === "action" ? i.kind === "action" : i.kind !== "action"));
+    const chip = (k, l) => `<button data-filter="${k}" aria-pressed="${S.filter === k}">${l}</button>`;
+    b += `<div class="chips">${chip("all", "All")}${chip("action", "Approvals " + na)}${chip("msg", "Messages")}</div>`;
+    b += items.length ? items.map(itemCard).join("") : `<div class="empty"><div class="big" aria-hidden="true">✓</div><p><b>Inbox zero.</b><br>Nothing waits for you.</p></div>`;
+    if (S.data.snoozed.length) b += `<div class="sec">Snoozed (${S.data.snoozed.length})</div>` + S.data.snoozed.map(s =>
+      `<div class="row snoozed"><span>${esc(s.title)}<br><span class="small">back ${when(s.until)}</span></span><button class="btn" data-back="${esc(s.id)}">Bring back</button></div>`).join("");
+  }
+  return topbar("Inbox") + `<main class="body">${b}</main>`;
+};
+V.digest = () => {
+  const d = S.digest;
+  let b;
+  if (!d && S.err) b = `<div class="banner err" role="alert">The digest did not load: ${esc(S.err)}</div><button class="btn pri" data-act="retry">Try again</button>`;
+  else if (!d) b = `<div class="sk"></div><div class="sk"></div>`;
+  else if (!d.ci.pass && !d.ci.fail && !d.merged.length) b = `<div class="empty"><div class="big" aria-hidden="true">◷</div><p>No CI runs and no merges on ${esc(d.day)}.<br>No notice was sent.</p></div>`;
+  else b = (S.offline ? `<div class="banner off" role="status">Offline. This is the digest saved earlier.</div>` : "") +
+    `<div class="sec">${esc(d.day)} · CI</div><div class="row"><span>Runs passed</span><span class="ok mono">${d.ci.pass}</span></div><div class="row"><span>Runs failed</span><span class="no mono">${d.ci.fail}</span></div>` +
+    d.failed.map(f => `<div class="row"><span class="no">✕ ${esc(f.name)}</span><span class="small">${esc(f.repo)} · ${f.runs}×</span></div>`).join("") +
+    `<div class="sec">Merged (${d.merged.length})</div>` + d.merged.map(m => `<div class="row"><span><span class="mono small">#${m.number}</span> ${esc(m.title)}</span><span class="small">${esc(m.repo)}</span></div>`).join("") +
+    `<div class="sec">Still open</div><button class="btn full" data-tab="inbox">${d.waiting} item${d.waiting === 1 ? "" : "s"} wait in the inbox →</button>`;
+  return topbar("Digest") + `<main class="body">${b}</main>`;
+};
+V.settings = () => {
+  const p = S.me ? S.me.phone : null;
+  return topbar("Settings") + `<main class="body">
+  <div class="sec">This app is connected to</div>
+  <div class="row"><span>${esc(S.me ? S.me.instance.name : LABEL)}</span><span class="mono small">${esc(location.host + APP.replace(/m\/$/, ""))}</span></div>
+  <p class="small">One install talks to one instance. For another team, install the app from that team's address.</p>
+  <div class="sec">Daily digest notice</div>
+  <div class="row"><span>Notice</span>${pushOk() ? `<button class="btn" data-act="${p && p.push ? "push-off" : "push-on"}">${p && p.push ? "On" : "Off"}</button>` : `<span class="small">not supported here</span>`}</div>
+  <div class="row"><label for="dtime">Time</label><input id="dtime" type="time" value="${esc(p ? p.time : "08:00")}"></div>
+  <div class="sec">Sign-in</div>
+  <div class="row"><span>Session</span><span class="small">renews each day you open the app, ends after 30 days unused</span></div>
+  <button class="btn bad full" style="margin-top:14px" data-act="signout">Sign out and unpair this phone</button></main>`;
+};
+function sheet() {
+  const it = S.sheet && S.data && S.data.items.find(i => i.id === S.sheet);
+  if (!it) return "";
+  const t = new Date(), max = new Date(t.getTime() + 13 * 864e5), day = d => d.toLocaleDateString("en-CA");
+  return `<div class="sheet-bg" data-act="unsheet"><div class="sheet" role="dialog" aria-label="Snooze"><h3>Snooze “${esc(it.title)}”</h3>
+    ${snoozeTimes().map(([l, d], n) => `<button class="opt" data-when="${n}">${l}</button>`).join("")}
+    <label class="opt">Pick a date <input id="sdate" type="date" min="${day(new Date(t.getTime() + 864e5))}" max="${day(max)}"></label>
+    <button class="btn full" style="margin-top:8px" data-act="unsheet">Cancel</button></div></div>`;
+}
+function render() {
+  const main = ["inbox", "digest", "settings"].includes(S.tab) && S.view === "main";
+  $("#app").innerHTML = main ? V[S.tab]() + tabbar() + sheet() : V[S.view]();
+  if (S.toast) $("#app").insertAdjacentHTML("beforeend", `<div class="toast" role="status"><span>${esc(S.toast.msg)}</span>${S.toast.undo ? `<button data-act="undo">Undo</button>` : ""}</div>`);
+}
+
+/* ---------- events ---------- */
+document.addEventListener("click", e => {
+  const el = e.target.closest("button,[data-act],.opt");
+  if (!el) return;
+  const d = el.dataset;
+  if (d.tab) { S.tab = d.tab; history.replaceState(null, "", d.tab === "digest" ? "#digest" : location.pathname); if (d.tab === "digest") loadDigest(); render(); }
+  else if (d.filter) set({filter: d.filter});
+  else if (d.answer) answer(d.answer, d.choice, d.label);
+  else if (d.snooze) set({sheet: d.snooze});
+  else if (d.back) bringBack(d.back);
+  else if (d.when !== undefined) { const [l, w] = snoozeTimes()[+d.when]; snooze(S.sheet, l, w); }
+  else if (d.act === "unsheet" && (e.target === el)) set({sheet: null});
+  else if (d.act === "undo") undo();
+  else if (d.act === "code") { S.code = $("#code").value; startPair({code: S.code.replace(/\s/g, "")}); }
+  else if (d.act === "again") { history.replaceState(null, "", APP); set({view: "pair", pairErr: "", code: ""}); }
+  else if (d.act === "retry") { S.err = ""; S.tab === "digest" ? loadDigest() : loadInbox(); }
+  else if (d.act === "push-on") setPush(true);
+  else if (d.act === "push-off") setPush(false);
+  else if (d.act === "push-skip") { ls.set("askPush", false); set({view: "main"}); }
+  else if (d.act === "signout") signOut();
+  else if (d.act === "install" && installEvt) { installEvt.prompt(); installEvt = null; }
+});
+document.addEventListener("change", e => {
+  if (e.target.id === "sdate" && e.target.value) {
+    const [y, m, dd] = e.target.value.split("-").map(Number), w = new Date(y, m - 1, dd, 9, 0, 0);
+    snooze(S.sheet, "on " + w.toLocaleDateString(), w);
+  } else if (e.target.id === "dtime" && e.target.value) setTime(e.target.value);
+});
+document.addEventListener("keydown", e => { if (e.key === "Enter" && e.target.id === "code") document.querySelector('[data-act="code"]').click(); if (e.key === "Escape" && S.sheet) set({sheet: null}); });
+addEventListener("online", () => { S.offline = false; flush().then(() => S.view === "main" && loadInbox()); });
+addEventListener("offline", () => set({offline: true}));
+addEventListener("hashchange", () => { if (location.hash === "#digest" && S.view === "main") { S.tab = "digest"; loadDigest(); } });
+
+/* ---------- start ---------- */
+async function boot() {
+  if (R) { set({view: "scanning"}); return startPair({r: R}); }
+  try {
+    S.me = await call("me");
+  } catch (e) {
+    if (e.status === 401) return;
+    const saved = ls.get("inbox");  // offline, or the server is down: the saved inbox, if this phone has one
+    if (!saved) return set({view: "pair", pairErr: e.status ? e.message : "No connection. The app needs the network once to sign in."});
+    Object.assign(S, {view: "main", data: saved.data, savedAt: saved.saved, offline: true, digest: ls.get("digest")});
+    return render();
+  }
+  S.view = ls.get("askPush") && pushOk() && !S.me.phone.push ? "push" : "main";
+  render();
+  await flush();
+  await loadInbox();
+  if (S.tab === "digest") loadDigest();
+}
+if ("serviceWorker" in navigator && !R) navigator.serviceWorker.register(APP + "sw.js", {scope: APP}).catch(() => {});
+boot();
+</script>
+</body>
+</html>

@@ -16,11 +16,15 @@ GET  /api/team         people and their roles (team.view); POST changes them (te
 POST /api/team/notify  {"person", "notify", "digest_time"}: one person's mail choice (team.save_notify)
 POST /api/inbox/send|nudge|timeout|takeback  {"item", ...}: the owner (or a member, for what waits on them) sends an item on, or the owner manages one sent (delegate.py)
 POST /api/inbox/handback  {"item", "note"} and /api/inbox/answer (as /api/answers): the person an item was sent to
+GET  /api/phones       Settings > Phones: pairing requests and paired phones (phone.py; owner). POST /api/phones/pair,
+                       /confirm {"id", "number"}, /deny {"id"}, /remove {"id"}
+GET  /pair, /m/...     the phone app (phone.py): no Access login and no key; its api needs the phone's session cookie
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
-Requests from this machine need ?k=KEY (~/.factory/.key). Requests that came through the Cloudflare
-tunnel need a valid Access JWT (access_jwt.py) instead.
+Requests from this machine need the key (~/.factory/.key): the factory_key cookie, an X-Factory-Key header, or
+?k=KEY. A page opened with ?k= answers with the cookie and the same address without the key. Requests that came
+through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
 """
 import base64
 import hashlib
@@ -34,10 +38,11 @@ import threading
 import traceback
 from datetime import datetime, timedelta, timezone
 from contextlib import ExitStack, closing
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, notify, office, phone, pm, qr, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -46,8 +51,12 @@ MAX_NAME = 140
 MAX_STEPS = 2000
 MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><body style='font:16px system-ui;"
                b"padding:2rem;background:#08090a;color:#d0d6e0'><p>Open the dashboard's public URL and sign in "
-               b"with Cloudflare Access. From this machine, add <code>?k=</code> and the key in "
-               b"<code>~/.factory/.key</code>.</p>")
+               b"with Cloudflare Access. From this machine, open it once with <code>?k=</code> and the key in "
+               b"<code>~/.factory/.key</code>: the page keeps it in a cookie and drops it from the address.</p>")
+KEY_COOKIE = "factory_key"
+PHONE_COOKIE = "factory_phone"  # the phone's session (phone.py), HttpOnly, on <instance>/m/ only
+CLAIM_COOKIE = "factory_pair"  # a phone's claim on one pairing request, until the desktop confirms it
+PHONE_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "template", "phone.html")
 
 
 def csp(page):
@@ -2475,6 +2484,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
+    "/api/phones",  # none: this instance's phones.json
     "/api/queue",  # none
     "/api/roadmap",  # none
     "/api/supervisor",  # the instance's own push token in its secrets/
@@ -2493,6 +2503,10 @@ INSTANCE_LOCAL_POST = frozenset({
     "/api/inbox/takeback",  # none
     "/api/inbox/timeout",  # none
     "/api/levels",  # none
+    "/api/phones/confirm",  # none: this instance's phones.json
+    "/api/phones/deny",  # none
+    "/api/phones/pair",  # none
+    "/api/phones/remove",  # none
     "/api/projects",  # none: reads the local design-kit git repo named in the instance's config
     "/api/protos",  # none
     "/api/queue",  # none; its agent action relays to the machine's agents and is refused separately
@@ -2533,6 +2547,19 @@ def instances_data(who, current):
             "current": current}
 
 
+def phones_pair(h):
+    """POST /api/phones/pair: a pairing request, with the link the QR holds and the QR itself. The link names the
+    request only; the code is shown beside it, for a phone that types it instead."""
+    got = phone.new_request({"email": h.who.email} if h.who.email else {"key": True})
+    base = config.get("notify.url")
+    if not (isinstance(base, str) and re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?", base)):
+        host = h.headers.get("Host", "")
+        tunnel = h.headers.get("Cf-Ray") or h.headers.get("Cf-Connecting-Ip")
+        base = ("https://" if tunnel else "http://") + (host if re.fullmatch(r"[A-Za-z0-9.-]+(:[0-9]{1,5})?", host) else "127.0.0.1")
+    url = base.rstrip("/") + h.prefix + "pair?r=" + got["r"]
+    return 200, {"id": got["id"], "code": got["code"], "expires": got["expires"], "url": url, "qr": qr.svg(url)}
+
+
 def save_team(h, patch):
     """POST /api/team: team.save, then what follows a saved change. A removed person's items go back to the owner.
     An invite is mailed when the mailer is set up; either way the answer carries the instance's link for the screen."""
@@ -2555,6 +2582,7 @@ def save_team(h, patch):
     return status, body
 
 
+PHONE_PATH = re.compile(r"(?:/i/([a-z0-9][a-z0-9-]{0,39}))?(/pair|/m|/m/.*)")  # the phone app (Handler._phone)
 INSTANCE_PREFIX = re.compile(r"/i/([a-z0-9][a-z0-9-]{0,39})(/.*)?")  # /i/<id>/...: the instance a request is for
 THREAD_MSGS_PATH = re.compile(r"^/api/threads/([^/]+)/messages$")
 UPLOAD_PATH = re.compile(r"^/api/uploads/([0-9a-f]{24})$")
@@ -2740,6 +2768,10 @@ POST_ROUTES = {
     "/api/inbox/snooze": lambda h, b: save_snooze(b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
+    "/api/phones/confirm": lambda h, b: phone.confirm(b.get("id"), b.get("number")) if isinstance(b, dict) else (400, {"error": "expected {id, number}"}),
+    "/api/phones/deny": lambda h, b: phone.deny(b.get("id")) if isinstance(b, dict) else (400, {"error": "expected {id}"}),
+    "/api/phones/pair": lambda h, b: phones_pair(h),
+    "/api/phones/remove": lambda h, b: phone.remove(b.get("id")) if isinstance(b, dict) else (400, {"error": "expected {id}"}),
     "/api/pm": lambda h, b: save_pm(b),
     "/api/pm/talk": lambda h, b: save_pm_talk(b),
     "/api/projects": lambda h, b: create_project(b),
@@ -2798,7 +2830,8 @@ class Handler(BaseHTTPRequestHandler):
         it is instance #1, and the request is bound to that instance's home for the rest of its life."""
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        given = q.get("k", [""])[0].encode()
+        in_query = q.get("k", [""])[0]
+        given = (in_query or self.headers.get("X-Factory-Key", "") or self._cookie(KEY_COOKIE)).encode()
         self.prefix = "/"  # where this instance's page is: save_team puts it in an invite
         with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
             if not access_jwt.allowed(self.headers):
@@ -2885,7 +2918,21 @@ class Handler(BaseHTTPRequestHandler):
         self.who = team.OWNER  # the machine key: the operator, on every instance
         if self._closed_here(path):  # but the machine's routes answer at the root, not through another instance's home
             return None
+        if in_query and self.command == "GET" and not path.startswith("/api/"):
+            # a page opened with ?k=: the key moves to a cookie and out of the address bar and the history
+            rest = "&".join(x for x in url.query.split("&") if x and not x.startswith("k="))
+            self._send(303, b"", "text/plain; charset=utf-8", [
+                ("Location", url.path + ("?" + rest if rest else "")),
+                ("Set-Cookie", f"{KEY_COOKIE}={in_query}; Path=/; Max-Age={30 * 86400}; HttpOnly; SameSite=Strict")])
+            return None
         return path
+
+    def _cookie(self, name):
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return c[name].value if name in c else ""
 
     @staticmethod
     def _service_route(path):
@@ -2923,6 +2970,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(500, {"error": f"server error ({type(e).__name__}); see the server log"})
 
     def _get(self):
+        if self._phone():
+            return
         p = self._gate()
         if p is None:
             return
@@ -3008,6 +3057,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, team.view(self.who))
         if p == "/api/instances":
             return self._json(200, instances_data(self.who, self.instance))
+        if p == "/api/phones":  # who paired which phone is the owner's, reads too
+            if why := team.refusal(self.who, "/api/phones/pair"):
+                return self._json(403, {"error": why, "refused": "role"})
+            return self._json(200, phone.listing())
         if p == "/api/office":
             office_file = store.path("site", "office.json")
             try:
@@ -3123,6 +3176,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
 
     def _post(self):
+        if self._phone():
+            return
         p = self._gate()
         if p is None:
             return
@@ -3158,6 +3213,156 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, RecursionError):
             return self._json(400, {"error": "body is not JSON"})
         self._json(*POST_ROUTES[route](self, patch))
+
+    # ---------- the phone app (phone.py) ----------
+
+    def _phone(self):
+        """True (after answering) for the phone app's paths: /pair, /m/ and /m/api/..., on instance #1 or under
+        /i/<id>/. They skip the Access login and the machine key: the pairing routes need nothing, every other api
+        route needs the phone's session cookie. An instance id that does not exist answers as one where nothing is
+        paired, so these routes never say which ids exist."""
+        url = urlparse(self.path)
+        m = PHONE_PATH.fullmatch(url.path)
+        if not m:
+            return False
+        iid, sub = m.group(1), m.group(2)
+        try:
+            reg = store.instances()
+        except store.FactoryError as e:
+            sys.stderr.write(f"factory serve: {e}\n")
+            self._json(500, {"error": "the instance registry is invalid; see the server log"})
+            return True
+        if reg is not None:
+            store.REQUIRE_BOUND = True
+            real = iid or store.primary_id(reg)
+            known = real in reg
+            label = "Factory" if known and reg[real].get("primary") else iid
+            name = (reg[real].get("name") or real) if known else ""
+        else:
+            real, known, label, name = None, iid is None, iid or "Factory", "Factory"
+        if known:
+            self._scope.enter_context(store.bind(store.instance_dir(real, reg) if reg is not None else store.root(), real))
+        self.phone_base = (f"/i/{iid}/" if iid else "/") + "m/"
+        if self.command == "GET":
+            self._phone_get(sub, label, name, known)
+        else:
+            self._phone_post(sub, known)
+        return True
+
+    def _pjson(self, code, obj, cookies=()):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
+                   [("Set-Cookie", c) for c in cookies])
+
+    def _set_cookie(self, name, value, path, max_age):
+        secure = "; Secure" if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip") else ""
+        return f"{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"
+
+    def _session(self, known):
+        """(phone id, entry, who, cookies to send) for the session cookie, or None after answering 401."""
+        try:
+            if not known:
+                raise phone.Refused(401, {"error": "This phone is not signed in.", "signedOut": True})
+            pid, p, renewed = phone.auth(self._cookie(PHONE_COOKIE))
+            who = phone.who(p)
+            if who is None:  # whoever paired it is no longer an owner here
+                raise phone.Refused(401, {"error": "This phone was removed from the dashboard.", "removed": True})
+        except phone.Refused as e:
+            self._pjson(e.status, e.body)
+            return None
+        cookies = [self._set_cookie(PHONE_COOKIE, self._cookie(PHONE_COOKIE), self.phone_base, phone.SESSION_DAYS * 86400)] if renewed else []
+        return pid, p, who, cookies
+
+    def _phone_get(self, sub, label, name, known):
+        if sub == "/m":
+            return self._send(302, b"", "text/plain; charset=utf-8", [("Location", self.phone_base)])
+        if sub in ("/pair", "/m/"):
+            try:
+                with open(PHONE_PAGE, encoding="utf-8") as f:
+                    page = f.read().replace("__APP__", self.phone_base).replace("__LABEL__", label).encode("utf-8")
+            except FileNotFoundError:
+                return self._json(503, {"error": "template/phone.html is missing"})
+            return self._send(200, page, "text/html; charset=utf-8", [
+                ("Content-Security-Policy", csp(page).replace("default-src 'none';", "default-src 'none'; manifest-src 'self'; worker-src 'self';"))])
+        if sub == "/m/manifest.webmanifest":
+            return self._send(200, phone.manifest(label).encode(), "application/manifest+json")
+        if sub == "/m/sw.js":
+            return self._send(200, phone.SW.encode(), "text/javascript; charset=utf-8")
+        if sub in ("/m/icon-192.png", "/m/icon-512.png"):
+            return self._send(200, phone.icon(label, int(sub[-7:-4])), "image/png")
+        if sub == "/m/api/pair/status":
+            claim = self._cookie(CLAIM_COOKIE)
+            try:
+                if not known:
+                    raise phone.Refused(410, {"error": "No pairing in progress on this phone. Start again."})
+                body, token = phone.status(claim)
+            except phone.Refused as e:
+                return self._pjson(e.status, e.body, [self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)])
+            cookies = [self._set_cookie(PHONE_COOKIE, token, self.phone_base, phone.SESSION_DAYS * 86400),
+                       self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)] if token else []
+            return self._pjson(200, body, cookies)
+        if not sub.startswith("/m/api/"):
+            return self._json(404, {"error": "not found"})
+        s = self._session(known)
+        if s is None:
+            return
+        pid, p, who, cookies = s
+        if sub == "/m/api/me":
+            return self._pjson(200, phone.me(pid, p, name), cookies)
+        if sub == "/m/api/inbox":
+            return self._pjson(200, phone.inbox_view(), cookies)
+        if sub == "/m/api/digest":
+            d = phone.digest_data()
+            waiting = len(phone.inbox_view()["items"])
+            title, body = phone.notice_text(d, waiting)
+            return self._pjson(200, {**d, "waiting": waiting, "notice": None if phone.digest_empty(d) else {"title": title, "body": body}}, cookies)
+        if sub == "/m/api/push/key":
+            return self._pjson(200, {"key": phone.public_key()}, cookies)
+        return self._json(404, {"error": "not found"})
+
+    def _phone_post(self, sub, known):
+        if self.command != "POST":
+            return self._json(405, {"error": "GET or POST"})
+        if sub not in ("/m/api/pair/start", "/m/api/answers", "/m/api/snooze", "/m/api/settings", "/m/api/signout"):
+            return self._json(404, {"error": "not found"})
+        # the session is a cookie: refuse what another page can forge, as _post does
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            return self._json(415, {"error": "send application/json"})
+        if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            return self._json(403, {"error": "cross-site request refused"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if not 0 < length <= MAX_BODY:
+            return self._json(413, {"error": "body too large or empty"})
+        try:
+            body = json.loads(self.rfile.read(length), parse_constant=_no_constant)
+        except (ValueError, RecursionError):
+            return self._json(400, {"error": "body is not JSON"})
+        if sub == "/m/api/pair/start":
+            if not isinstance(body, dict) or len(body) != 1 or not isinstance(body.get("r", body.get("code")), str):
+                return self._json(400, {"error": "expected {r} or {code}"})
+            try:
+                if not known:
+                    raise phone.Refused(410 if "r" in body else 400, {"error": phone.EXPIRED if "r" in body else phone.WRONG_CODE})
+                number, claim = phone.start(r=body.get("r"), code=body.get("code"), ua=self.headers.get("User-Agent", ""))
+            except phone.Refused as e:
+                return self._pjson(e.status, e.body)
+            return self._pjson(200, {"number": number}, [self._set_cookie(CLAIM_COOKIE, claim, self.phone_base + "api/pair/", 600)])
+        s = self._session(known)
+        if s is None:
+            return
+        pid, _, who, cookies = s
+        if sub == "/m/api/signout":
+            phone.sign_out(pid)
+            return self._pjson(200, {"signedOut": True}, [self._set_cookie(PHONE_COOKIE, "", self.phone_base, 0)])
+        if sub == "/m/api/settings":
+            return self._pjson(*phone.settings(pid, body), cookies)
+        route = "/api/answers" if sub == "/m/api/answers" else "/api/inbox/snooze"
+        if why := team.refusal(who, route):
+            return self._pjson(403, {"error": why, "refused": "role"})
+        status, out = save_answers(body, who) if route == "/api/answers" else save_snooze(body)
+        return self._pjson(status, out, cookies)
 
     def log_message(self, fmt, *args):
         # never log the query string: it carries the key
