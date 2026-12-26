@@ -224,6 +224,33 @@ class MergeTest(FlowBase):
         feature_record(1, 3, run_id="t-new")
         self.assertEqual(self.rows()["widgets"]["thread"], "t-new")
 
+    def test_rows_naming_other_runs_do_not_force_a_read_each_time(self):
+        snapshot(life("widgets", "Build", 1))
+        reads, real = [], flow.t3.connect
+        with mock.patch.object(flow.t3, "connect", side_effect=lambda *a, **k: reads.append(1) or real(*a, **k)):
+            for _ in range(3):  # a drawer names one row's run, the table another's
+                flow._live_threads([{"id": "a", "project": "widgets", "run": "y"}], [], {})
+                flow._live_threads([{"id": "b", "project": "widgets", "run": "x"}], [], {})
+        self.assertEqual(len(reads), 2)  # the first read, then one more for the run it had not seen
+
+    def test_a_new_run_while_t3_fails_keeps_the_last_good_read(self):
+        snapshot(life("widgets", "Build", 1))
+        self.thread("t-run", "widgets builder", run="running")
+        feature_record(1, 3, run_id="t-run")
+        self.assertEqual(self.rows()["widgets"]["thread"], "t-run")
+        with mock.patch.object(flow.t3, "connect", side_effect=OSError("gone")), \
+                mock.patch.object(pm.time, "time", return_value=time.time() + 61):
+            self.rows()  # serves the good read; its background refresh fails
+            for _ in range(100):
+                if pm._retry_at:
+                    break
+                threading.Event().wait(0.05)
+            self.assertTrue(pm._retry_at, "the refresh thread did not finish")
+            feature_record(2, 3, run_id="t-later")  # a run the kept read has not seen
+            got = flow.data(NOW)
+        self.assertNotIn("sessions could not be read, so owners may be wrong (gone)", got["warnings"])
+        self.assertIn("sessions could not be read again, so owners may be out of date", got["warnings"])
+
     def test_unreadable_sessions_warn_and_a_stale_read_says_so(self):
         snapshot(life("widgets", "Build", 1))
         with mock.patch.object(flow.t3, "connect", side_effect=OSError("gone")):
@@ -243,6 +270,7 @@ class MergeTest(FlowBase):
                 if pm._retry_at:
                     break
                 threading.Event().wait(0.05)
+            self.assertTrue(pm._retry_at, "the refresh thread did not finish")
             got = flow.data(NOW)
         self.assertEqual(got["rows"][0]["thread"], "t-run")  # the last good read stays
         self.assertIn("sessions could not be read again, so owners may be out of date", got["warnings"])
