@@ -63,32 +63,6 @@ def gh_env():
     return {**env, "HOME": home, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
 
 
-# The git an added instance may run through run(): local reads only. Network git is refused, because no environment
-# can strip what a repo's own config holds (a token in its remote URL or an extraHeader) or what the machine's
-# ~/.netrc gives curl.
-LOCAL_GIT = frozenset({"rev-parse", "show", "log"})  # what the factory runs there; none of them starts fsmonitor or a diff tool
-
-
-def _git_subcommand(args):
-    """The subcommand of a git argv (after `git`): the first argument past the global options."""
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in ("-C", "-c") else 1
-    return args[i] if i < len(args) else None
-
-
-def no_credentials_env():
-    """The environment of a non-gh process of an added instance, a second guard under the LOCAL_GIT list: no GitHub
-    or git variable, no ssh agent, no global or system git config, an empty credential helper set at the command
-    level (it outranks the repo's own config), no lazy fetch, no prompts and ssh with no key."""
-    drop = ("GH_", "GITHUB_", "GIT_", "SSH_")
-    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
-    return {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
-            "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "credential.helper",
-            "GIT_CONFIG_VALUE_0": "", "GIT_CONFIG_KEY_1": "core.fsmonitor", "GIT_CONFIG_VALUE_1": "false",
-            "GIT_CONFIG_KEY_2": "diff.external", "GIT_CONFIG_VALUE_2": "", "GIT_SSH_COMMAND": "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null"}
-
-
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
@@ -96,11 +70,8 @@ def run(*cmd):
     tool = os.path.basename(cmd[0])
     if tool == "gh":  # the door for gh: an added instance runs it with its own token only
         env = gh_env()
-    elif store.added_instance():  # git or anything else: nothing of the machine's to sign in with
-        if tool == "git" and _git_subcommand(cmd[1:]) not in LOCAL_GIT:
-            raise GithubRefused("network git is not available on this instance: a repo's own config or the machine's "
-                                "files could sign it in with the machine's credentials")
-        env = no_credentials_env()
+    elif store.added_instance():  # git and the rest would run with the machine's files and credentials
+        raise GithubRefused(f"{tool} is not available on this instance: only gh runs here, with the instance's own token")
     else:
         env = None
     try:

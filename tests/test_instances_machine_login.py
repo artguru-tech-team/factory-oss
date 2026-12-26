@@ -78,11 +78,12 @@ class AddedInstanceNoGithubTest(unittest.TestCase):
         self.assertEqual((code, self.calls()), (0, []))
         self.assertEqual([w for w in data["warnings"] if re.search(r"gh\b|github|PRs? ", w, re.I)], [])  # no banner either
 
-    def test_sources_run_refuses_gh_there_but_not_other_commands(self):
+    def test_sources_run_refuses_gh_there_and_every_other_command(self):
         with self.on_acme():
-            with self.assertRaises(sources.GithubRefused):
-                sources.run("gh", "api", "user")
-            self.assertEqual(sources.run("echo", "ok").strip(), "ok")
+            for argv in (("gh", "api", "user"), ("echo", "ok")):
+                with self.assertRaises(sources.GithubRefused, msg=argv):
+                    sources.run(*argv)
+        self.assertEqual(sources.run("echo", "ok").strip(), "ok")  # instance #1
         self.assertEqual(self.calls(), [])
 
     def test_the_jobs_cron_wraps_make_no_gh_call_on_an_added_instance(self):
@@ -304,35 +305,15 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertNotIn("SSH_AUTH_SOCK", env)
         self.assertNotIn("MACHINE-TOKEN", env.values())
 
-    def test_an_added_instance_runs_only_local_git(self):
+    def test_an_added_instance_runs_no_git_through_the_door(self):
         repo = os.path.join(self.root, "repo")
         subprocess.run(["git", "init", "-q", repo], check=True)
         with self.on_acme():
-            for argv in (("git", "-C", repo, "fetch", "origin"), ("/usr/bin/git", "-c", "x.y=1", "push"),
-                         ("git", "archive", "--remote=origin", "HEAD"), ("git", "remote", "update"),
-                         ("git", "-C", repo, "diff")):
+            for argv in (("git", "-C", repo, "fetch", "origin"), ("/usr/bin/git", "-C", repo, "rev-parse", "HEAD"),
+                         ("git", "--git-dir", "log", "fetch")):
                 with self.assertRaises(sources.GithubRefused, msg=argv):
                     sources.run(*argv)
-            self.assertEqual(sources.run("git", "-C", repo, "rev-parse", "--is-inside-work-tree").strip(), "true")
-
-    def test_the_git_env_of_an_added_instance_has_no_machine_credential(self):
-        repo = os.path.join(self.root, "repo")
-        subprocess.run(["git", "init", "-q", repo], check=True)
-        subprocess.run(["git", "-C", repo, "config", "credential.helper", "store"], check=True)  # the repo's own helper
-        with mock.patch.dict(os.environ, {"SSH_AUTH_SOCK": "MACHINE-AGENT"}):
-            env = sources.no_credentials_env()
-        helpers = subprocess.run(["git", "-C", repo, "config", "--get-all", "credential.helper"], env=env,
-                                 capture_output=True, text=True, check=True).stdout.splitlines()
-        self.assertEqual(helpers[-2:], ["store", ""])  # the command-level empty helper comes last and resets the list
-        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_NO_LAZY_FETCH"]), (os.devnull, "1"))
-        self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"} & set(env))
-
-    def test_git_of_the_merge_on_instance_1_keeps_the_machine_login(self):
-        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/machine/config"}), \
-                mock.patch.object(implement.subprocess, "run") as run:
-            implement._git(self.root, "fetch", "origin")
-        env = run.call_args.kwargs["env"]
-        self.assertEqual((env["GH_TOKEN"], env["XDG_CONFIG_HOME"]), ("MACHINE-TOKEN", "/machine/config"))
+        self.assertEqual(sources.run("git", "-C", repo, "rev-parse", "--is-inside-work-tree").strip(), "true")  # instance #1
 
     def test_git_of_the_merge_needs_the_instance_token(self):
         os.remove(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN))
