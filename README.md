@@ -129,9 +129,15 @@ Values are read via `factory config get <key>`, updated via `factory config set 
 | `access.machine_aud` | AUD tag of the Access app that covers only `/api/machines` (service tokens, see "Office: more machines") | Unset (machine pushes through the tunnel are refused, unless the service token is on the dashboard app itself) |
 | `team.people` | The people who may log in and what each may do, one entry per person (see "Team and roles") | Unset (one owner: whoever passes the login) |
 | `office.public_frame_ancestors` | List of origins allowed in `frame-ancestors` CSP header for the public office server | Unset (`'self'` only) |
-| `runner.backend` | How the factory launches, reads and messages agent sessions (`factory/runner.py`): `t3` (T3 threads) or `claude` (headless `claude -p` sessions); an unknown name is an error | `t3` |
+| `runner.backend` | How the factory launches, reads and messages agent sessions (`factory/runner.py`): `t3` (T3 threads), `claude` (headless `claude -p` sessions) or `opencode` (headless `opencode run --format json` sessions on any provider/model); an unknown name is an error | `t3` |
 | `runner.claude.bin` | Executable name or path for the `claude` runner backend | `claude` |
 | `runner.claude.args` | Extra CLI arguments passed to `claude -p` by the `claude` runner backend (JSON list of strings, set with `--as-json`). Headless runs cannot ask for approval, so the default allows the tools the lanes use; a turn with no result or an error result counts as failed (refused tool calls alone do not: each feature stage checks its real outcome) | `--permission-mode acceptEdits` plus `--allowedTools` for `git`, `gh`, `factory`, `python3`, `pytest`, `node`, `npm`, `npx`, `ls`, `cat`, `mkdir` |
+| `runner.opencode.bin` | Executable name or path for the `opencode` runner backend | `opencode` |
+| `runner.opencode.model` | Model passed to `opencode run -m` (required for the `opencode` backend, e.g. `provider/model`) | Unset |
+| `runner.opencode.variant` | Optional model variant passed as `--variant` (e.g. a reasoning-effort level) | Unset |
+| `runner.idle_seconds` | Headless-run watchdog: kill a live run whose `out.jsonl` has not grown for this many seconds (exit 124: the run fails and the feature goes to `fail`, which `factory feature retry` relaunches) | `3300`, or `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` + 600 s when higher |
+| `runner.max_minutes` | Headless-run watchdog: kill a live run after this many minutes total (exit 124, failed) | `240` |
+| `runner.<backend>.account` / `runner.<backend>.family` | When both are set for the `claude` or `opencode` backend, a failed run whose stderr or error events mention a quota/rate limit marks that account and family out via `quota.set_mark` (the matched line is always kept in `meta.json` as `limit`) | Unset |
 | `kit.repo` | Path to local git clone of the DS migration kit repo | Unset (kit source disabled: a `ds-kit` project shows empty, the build warns and `factory doctor` fails) |
 | `kit.ref` | Git ref or branch to read kit documents from | `main` |
 | `kit.gh` | GitHub `owner/repo` for migration kit PRs | Unset |
