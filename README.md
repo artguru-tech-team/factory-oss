@@ -6,6 +6,7 @@ The owner's control page for the AI software factory: what waits on the owner, w
 - Decisions from validation: `docs/DECISIONS.md` (binding).
 - Design authority: `docs/DESIGN.md`. Product context: `docs/PRODUCT.md`.
 - Data contract and its changes from the prototype: `docs/DATA.md`.
+- Several instances on one machine (turn on, add, people, GitHub access): `docs/INSTANCES.md`.
 
 ## Install
 
