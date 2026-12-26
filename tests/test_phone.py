@@ -602,6 +602,21 @@ class PhoneTest(unittest.TestCase):
             self.assertEqual(phone.run_digest(now=now, send=lambda e: None)[0]["status"], "push service unreachable")
             sent = phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)
         self.assertTrue(sent[0]["sent"])
+        # a push service that refuses for good (403: a changed VAPID key) drops the subscription instead of retrying
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            self.assertEqual(phone.run_digest(now=now + timedelta(days=1), send=lambda e: 403)[0]["status"], 403)
+            self.assertEqual(phone.run_digest(now=now + timedelta(days=1, minutes=15), send=lambda e: 201), [])
+        self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])
+
+    def test_phone_digest_exits_1_when_a_notice_failed(self):
+        from factory import cli
+        err = io.StringIO()
+        for done, code in (([], 0), ([{"phone": "p", "sent": False, "status": "nothing to report"}], 0),
+                           ([{"phone": "p", "sent": False, "status": "push service unreachable"}], 1),
+                           ([{"phone": "p", "sent": False, "status": "github unreachable"}], 1)):
+            with mock.patch.object(phone, "run_digest", return_value=done), contextlib.redirect_stdout(io.StringIO()), \
+                 contextlib.redirect_stderr(err):
+                self.assertEqual(cli.main(["phone", "digest"]) or 0, code, done)
 
     def test_a_github_failure_is_retried_not_cached(self):
         ph = self.pair()

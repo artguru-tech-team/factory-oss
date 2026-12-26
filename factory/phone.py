@@ -491,8 +491,8 @@ def run_digest(now=None, send=None):
             p = cur["phones"].get(pid)
             if p is None:
                 continue
-            if status in (404, 410):  # the browser dropped the subscription
-                p.pop("push", None)
+            if status and 400 <= status < 500 and status != 429:  # dropped (404, 410) or refused for good (403: a changed
+                p.pop("push", None)                                # VAPID key): the phone shows the notice off, to turn on again
             elif empty or (status is not None and 200 <= status < 300):  # unreachable: the next run tries again
                 p["sent"] = day
             store.write(STATE, cur)

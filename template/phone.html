@@ -277,7 +277,10 @@ async function setTime(time) {
   try { S.me = await call("settings", {time, tz}); toast("The digest now comes at " + time + "."); } catch (e) { if (e.status !== 401) toast(e.message); }
 }
 async function signOut() {
-  try { await call("signout", {}); } catch (_) {}
+  try { await call("signout", {}); }
+  catch (e) {  // the HttpOnly session only ends on the server: stay signed in until it confirms (401: it already ended)
+    if (e.status !== 401) { toast(down(e) ? "Could not sign out while offline. Try again when online." : "Could not sign out: " + e.message); return; }
+  }
   wipe();
   set({view: "pair", data: null, me: null});
 }
@@ -374,7 +377,7 @@ V.settings = () => {
   <p class="small">One install talks to one instance. For another team, install the app from that team's address.</p>
   <div class="sec">Daily digest notice</div>
   <div class="row"><span>Notice</span>${noDigest() ? `<span class="small">not available on this instance</span>` : pushOk() ? `<button class="btn" data-act="${p && p.push ? "push-off" : "push-on"}">${p && p.push ? "On" : "Off"}</button>` : `<span class="small">not supported here</span>`}</div>
-  <div class="row"><label for="dtime">Time</label><input id="dtime" type="time" value="${esc(p ? p.time : "08:00")}"></div>
+  ${noDigest() ? "" : `<div class="row"><label for="dtime">Time</label><input id="dtime" type="time" value="${esc(p ? p.time : "08:00")}"></div>`}
   <div class="sec">Sign-in</div>
   <div class="row"><span>Session</span><span class="small">renews each day you open the app, ends after 30 days unused</span></div>
   <button class="btn bad full" style="margin-top:14px" data-act="signout">Sign out and unpair this phone</button></main>`;
