@@ -182,6 +182,8 @@ DEFAULT_RELEASE = {
     "queue_actions": {},
     "queue_log": [],
     "queue_asked": {},
+    "day_overrides": {},
+    "day_override_used": [],
 }
 
 ALLOWED_FLOWS = ("release-branch", "gitflow", "pr", "factory")
@@ -267,6 +269,10 @@ def release():
             data["queue_log"] = []
         if "queue_asked" not in data:
             data["queue_asked"] = {}
+        if "day_overrides" not in data:
+            data["day_overrides"] = {}
+        if "day_override_used" not in data:
+            data["day_override_used"] = []
         products = data.get("products")
         paused = data.get("paused")
         holds = data.get("holds")
@@ -277,6 +283,7 @@ def release():
         queue_actions = data.get("queue_actions")
         queue_log = data.get("queue_log")
         queue_asked = data.get("queue_asked")
+        day_overrides = data.get("day_overrides")
         ok = (
             isinstance(products, dict)
             and isinstance(paused, dict)
@@ -290,6 +297,9 @@ def release():
             and all(isinstance(x, dict) for x in queue_log)
             and isinstance(queue_asked, dict)
             and all(isinstance(k, str) and isinstance(v, list) for k, v in queue_asked.items())
+            and isinstance(day_overrides, dict)
+            and all(isinstance(k, str) and isinstance(v, dict) for k, v in day_overrides.items())
+            and isinstance(data.get("day_override_used"), list)
         )
         if ok:
             for k, v in products.items():
@@ -619,6 +629,8 @@ def decide(
     now_tunis = now_utc.astimezone(TUNIS)
     today_tunis = now_tunis.date()
     weekday_tunis = now_tunis.weekday()
+    # an owner-approved override for today lifts the day rules (weekend wait, Friday bug/fix filter) and nothing else
+    day_free = ((state.get("day_overrides") or {}).get(product) or {}).get("date") == today_tunis.isoformat()
 
     unmapped_list = unmapped if isinstance(unmapped, list) else []
     unmapped_count = len(unmapped_list) if isinstance(unmapped, list) else int(unmapped or 0)
@@ -709,7 +721,7 @@ def decide(
             return _wait("today's earlier release is still open", routine=True)
 
     # 6. wait if Saturday or Sunday (Africa/Tunis)
-    if weekday_tunis in (5, 6):
+    if weekday_tunis in (5, 6) and not day_free:
         return _wait("weekend", routine=True)
 
     # 7. wait if not ci_green
@@ -725,7 +737,7 @@ def decide(
         held_reasons[p["number"]] = f"over the {cap}-PR cap"
 
     # 9. Friday: keep only green PRs labelled bug/fix; none -> wait
-    if weekday_tunis == 4:
+    if weekday_tunis == 4 and not day_free:
         friday_kept = []
         for p in kept:
             labels = p.get("labels") or []
@@ -760,7 +772,7 @@ def decide(
         all_reds = [p for p in candidate_prs if p.get("color") == "red"]
         friday_held = [
             p["number"] for p in candidate_prs
-            if weekday_tunis == 4
+            if weekday_tunis == 4 and not day_free
             and (p.get("color") != "green" or not {"bug", "fix"} & set(p.get("labels") or []))
         ]
         wait_reason = None
@@ -918,6 +930,68 @@ def resume(product: str = "*") -> dict:
     return data["paused"]
 
 
+def override_ask(products: list[str], why: str, thread: str = "", now: datetime | None = None) -> dict:
+    """Open the one kind of ask a day override accepts: option a = release these products today despite the
+    weekend or Friday rule. The item carries release_override {products, date}; allow() checks it, not free text."""
+    with store.lock():
+        data = release()
+        unknown = [p for p in products if p not in data.get("products", {})]
+        if not products or unknown:
+            raise FactoryError(f"unknown product(s): {', '.join(unknown) or '(none given)'}")
+        day = _now_utc(now).astimezone(TUNIS).date().isoformat()
+        names = ", ".join(products)
+        project = data["products"][products[0]].get("project") or "release"
+        return store.insert_ask_item(
+            project, "action", f"Release {names} today ({day}) despite the weekend or Friday rule?",
+            f"The day rules hold {names} today. Yes lifts them for today only; every other gate still applies.",
+            why, [["a", f"Yes: release {names} today"], ["b", "No: wait for the next normal run"]], "b",
+            "The day rules exist because fewer people watch a weekend or Friday release.", "release", thread,
+            extra={"release_override": {"products": list(products), "date": day}})
+
+
+def allow(product: str, ask_id: str, now: datetime | None = None) -> dict:
+    """Skip the day rules (weekend wait, Friday bug/fix filter) for `product` today, Africa/Tunis time.
+
+    Only an ask opened by override_ask() for this product and today, answered "a" by the owner today, grants it,
+    once per product. Trust assumption: an answer without `by` is the owner's (the inbox write path adds `by` for
+    every agent and worker answer)."""
+    with store.lock():
+        data = release()
+        if product not in data.get("products", {}):
+            raise FactoryError(f"unknown product {product!r}")
+        day = _now_utc(now).astimezone(TUNIS).date().isoformat()
+        box = store.inbox()
+        item = next((x for x in box.get("items", []) + box.get("resolved", []) if x.get("id") == ask_id), None)
+        grant = (item or {}).get("release_override")
+        if not isinstance(grant, dict):
+            raise FactoryError(f"ask {ask_id!r} is not a release override ask: open one with `factory release override-ask`")
+        if product not in (grant.get("products") or []) or grant.get("date") != day:
+            raise FactoryError(f"ask {ask_id!r} covers {grant.get('products')} on {grant.get('date')}, not {product!r} on {day}")
+        ans = store.read("answers.json", {}).get(ask_id) or item.get("answer")
+        if not isinstance(ans, dict) or ans.get("by"):
+            raise FactoryError(f"ask {ask_id!r} has no owner answer (unanswered, or answered by an agent)")
+        if ans.get("choice") != "a":
+            raise FactoryError(f"ask {ask_id!r}: the owner chose {ans.get('choice')!r}, not 'a' (release today)")
+        try:
+            answered = datetime.fromisoformat(str(ans.get("at")).replace("Z", "+00:00")).astimezone(TUNIS).date().isoformat()
+        except ValueError:
+            answered = None
+        if answered != day:
+            raise FactoryError(f"ask {ask_id!r} was answered on {answered}, not today ({day})")
+        key = f"{ask_id}:{product}"
+        used = data.setdefault("day_override_used", [])
+        if key in used:
+            raise FactoryError(f"ask {ask_id!r} already granted {product!r} a day override")
+        used.append(key)
+        data["day_override_used"] = used[-1000:]  # an ask is only valid on its own day, so old keys can go
+        data["day_overrides"][product] = {"date": day, "ask": ask_id}
+        data["journal"].append({"at": _format_time(now), "product": product, "event": "day-override", "prs": [],
+                                "sha": None, "note": f"ask {ask_id}, {day}", "repo": data["products"][product].get("repo", "")})
+        data["journal"] = data["journal"][-500:]
+        save_release(data)
+    return data["day_overrides"][product]
+
+
 UNHOLD_AFTER = timedelta(hours=24)  # a rollback hold can be lifted after this
 
 
@@ -1002,7 +1076,10 @@ def _build_product_status(data: dict, product: str, today_tunis: str, global_pau
     started_entries = [e for e in all_prod_journal if e.get("event") == "started"]
     last_started = started_entries[-1] if started_entries else None
     prod_journal = all_prod_journal[-5:]
+    override = data.get("day_overrides", {}).get(product)
+    override = override if override and override.get("date") == today_tunis else None
     obj = {
+        "override": override,
         "paused": paused,
         "hold": hold,
         "verdict": verdict,
@@ -1014,6 +1091,7 @@ def _build_product_status(data: dict, product: str, today_tunis: str, global_pau
     lines = [
         f"paused: {'yes' if paused else 'no'}",
         f"hold: {hold['since']} ({hold['issue']})" if hold else "hold: none",
+        f"day override: {override['date']} (ask {override['ask']})" if override else "day override: none",
         f"today's verdict: {verdict.get('verdict', 'unknown')}" if verdict else "today's verdict: none",
         "journal:",
     ]

@@ -48,7 +48,13 @@ check, rollback command, extra allowed pushes, comms sender) come from the produ
     `Cut from: <baseSha>` line (not `origin/develop`) only when the verdict is `ship-all`, which
     means nothing is held. If any PR is held (no-release label, PR cap, Friday filter,
     cherry-pick conflict), the shape is `cherry-pick`.
-11. **Every `factory ask` takes `--project <project-id>`**, read from the `project` field of
+11. **Day override.** When the owner wants a release on a weekend or a Friday that the day rules block,
+    open the ask with `factory release override-ask <product>... --why "<what ships and why today>"`.
+    Once the owner answers "a" the same day, run `factory release allow <product> --ask <id>` for each
+    product it names. The CLI refuses any other ask, an agent's answer, another day's answer and a second
+    use. It lasts until the end of today (Africa/Tunis); every other gate still applies.
+    `factory --json release status <product>` shows it as `override`.
+12. **Every `factory ask` takes `--project <project-id>`**, read from the `project` field of
     `factory --json release status <product>`.
 
 ## The release run
