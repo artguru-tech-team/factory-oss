@@ -175,6 +175,9 @@ main{padding:0 16px 96px;min-width:0}
 .ib.flash{animation:snz-flash 1.6s ease-out}
 @keyframes snz-flash{from{background:rgba(228,242,34,.12)}to{background:transparent}}
 .snz-btn{width:26px;height:26px;margin-top:8px}
+.ib-exp{width:26px;height:26px;margin-top:8px}
+.ib-exp svg{transition:transform .15s}
+.ib-exp[aria-expanded=true] svg{transform:rotate(90deg)}
 .badge.back{color:var(--lime);background:rgba(228,242,34,.12);height:18px;font-size:11px}
 .badge.snz{color:#c9b4fb;background:rgba(139,92,246,.18)}
 .snz-h{display:flex;align-items:center;gap:8px;width:100%;padding:10px 14px;border:0;border-top:.5px solid var(--graphite);background:none;cursor:pointer;text-align:left;font-size:12px;color:var(--fog)}
@@ -196,7 +199,7 @@ main{padding:0 16px 96px;min-width:0}
 .snz-err{margin:0 14px 10px 40px;padding:8px 10px;border-radius:6px;background:rgba(235,87,87,.08);box-shadow:inset 0 0 0 1px rgba(235,87,87,.35);font-size:12px;color:var(--mist);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .snz-memo{margin:0 0 10px;padding:8px 10px;border-radius:6px;background:var(--wash2);box-shadow:inset 0 0 0 1px var(--line);font-size:12px;color:var(--fog)}
 .snz-memo b{color:#c9b4fb;font-weight:510}
-@media (max-width:720px){.snz-btn{width:40px;height:40px;margin-top:6px}.snz-mi{height:44px}.snz-pick input,.snz-pick .btn.sm{height:44px;font-size:16px}}
+@media (max-width:720px){.snz-btn,.ib-exp{width:40px;height:40px;margin-top:6px}.snz-mi{height:44px}.snz-pick input,.snz-pick .btn.sm{height:44px;font-size:16px}}
 /* Inbox Focus mode: one item at a time (template/ui/focus.js). The bar at the bottom stays put; nothing scrolls sideways. */
 #focus,#focusSnz{position:fixed;inset:0}
 #focus{z-index:30;background:var(--void);display:flex;flex-direction:column}
@@ -3954,10 +3957,10 @@ function leverRow(l){
   const sub=a?`<span class="ok">Answered${a.by?` by ${esc(a.by.name)}`:""} · ${esc((l.options.find(o=>o[0]===a.choice)||[,a.choice])[1])}${a.files?.length?` · with ${vbKinds(a.files)}`:""}</span>`:`${esc(DATA.products[p.product]?.name||p.product)} · ${esc(p.name)} · ${esc(l.short)}`;  // run lanes share one name across products
   const closedNotice=open&&closedInfo[l.id]?closedMsg(closedInfo[l.id],true):"",whyNot=open?tmWhyNot(l):"",ro=dlViewer()&&dlHolds(l); // ro: read only, nothing to answer
   const asleep=snzAsleep(l),back=snzBack(l),err=SNZ.rows[l.id]?.err;
-  return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}">
+  return `<div class="ib ${open?"open":""} ${a?"done":""} ${asleep?"snoozed":""} ${back?"back":""} ${SNZ.flash===l.id?"flash":""}" data-id="${l.id}" data-focus-row="${esc(l.id)}" tabindex="0">
    <div class="ib-top">
-    <button class="ib-row" type="button" aria-expanded="${open}" data-lever="${l.id}">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</button>
-    ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}
+    <div class="ib-row">${a?leverIcon("applied"):leverIcon(asleep?"snoozed":l.kind)}<span style="min-width:0"><span class="t">${esc(l.title)} <span class="badge mono" style="font-size:11px;padding:0 5px;height:18px;margin-left:4px;vertical-align:1px" ${T("Target T3 session handle that asked this question.")}>${esc(target)}</span></span><br><span class="s">${sub} ${back?`<span class="badge back">Back from snooze · snoozed ${snzDay(l.snooze.at)}</span>`:""} ${dlTag(l)}${tmRouteTag(l)}</span></span>${asleep?`<span class="when" style="color:#c9b4fb" ${T("Comes back at this time, in your time zone.")}>back ${snzBackAt(l.snooze.until)}</span>`:`<span class="when" ${T(a?"Time the answer was saved (UTC).":"How long this item has been waiting for your answer.")}>${a?hm(a.at):ago(l.at)}</span>`}</div>
+    ${askButton("inbox",l.id)}${ro?"":t3Btn(l.thread,"ic","Open in T3",l.target)}${snzButton(l)}<button type="button" class="icon-btn ib-exp" data-lever="${esc(l.id)}" aria-expanded="${open}" aria-label="${open?"Hide":"Show"} answer options"><svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M4.5 2l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
    </div>
    ${SNZ.menu===l.id?snzMenu(l):""}
    ${asleep&&!open?`<div class="snz-acts">${snzWhyNot(l)?"":`<button type="button" class="linkbtn" data-snz-off="${l.id}" ${SNZ.rows[l.id]?.busy?"disabled":""}>Un-snooze</button>`}<span>snoozed ${snzDay(l.snooze.at)}</span></div>`:""}

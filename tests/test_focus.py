@@ -79,6 +79,21 @@ class FocusData(unittest.TestCase):
         self.assertIsNone(build.focus_data(self.lever(project="nope"), [], [self.PROJECT], {})["due"])
         self.assertIsNone(build.focus_data(self.lever(), [], [{**self.PROJECT, "phases": []}], {})["due"])
 
+    def test_unblocks_names_list_the_handles_project_and_prs(self):
+        project = {**self.PROJECT, "name": "Shop", "prs": ["Acme/App#7", "acme/app#8"]}
+        prs = {"acme/app#7": ["Retry policy", "pass", "Open"], "acme/app#8": ["Footer", "pass", "Open"]}
+        agents = [{"thread": "t-1", "hc": "A1B", "state": "waiting", "parent": "C2D"},
+                  {"thread": "t-0", "hc": "C2D", "state": "waiting"},
+                  {"thread": "t-2", "hc": "EEE", "state": "running"}]
+        got = build.focus_data(self.lever(context="Changes: https://github.com/acme/app/pull/8 and #7."), agents, [project], prs)
+        self.assertEqual(got["unblocks"], {"agents": 2, "projects": 1, "prs": 2})
+        self.assertEqual(got["unblocksNames"], {"agents": ["A1B", "C2D"], "projects": ["Shop"], "prs": ["Acme/App#7", "acme/app#8"]})
+
+    def test_unblocks_names_fall_back_to_the_thread_and_project_id(self):
+        got = build.focus_data(self.lever(thread="t-x"), [{"thread": "t-x", "state": "waiting"}], [self.PROJECT], {})
+        self.assertEqual(got["unblocks"], {"agents": 1, "projects": 1, "prs": 0})
+        self.assertEqual(got["unblocksNames"], {"agents": ["t-x"], "projects": ["shop"], "prs": []})
+
 
 @unittest.skipUnless(shutil.which("node"), "node is needed to run the page's queue order")
 class QueueOrder(unittest.TestCase):
@@ -138,6 +153,28 @@ class QueueOrder(unittest.TestCase):
                          ["1 agent, 2 projects, 1 PR", "nothing yet", "3 agents"])
         self.assertEqual(node("['2026-11-12','2026-11-15','2026-11-10',null].map(d=>focusDueText({due:d},new Date('2026-11-12T20:00:00Z')))", None),
                          ["Due today", "Due in 3 d", "Overdue by 2 d", "No deadline"])
+
+    def test_focus_pin_puts_that_item_first_and_keeps_the_rest_ranked(self):
+        items = [self.item("a", agents=3), self.item("b", agents=2), self.item("c", agents=1)]
+        got = lambda i: node("focusPin(arg.q,arg.id).map(l=>l.id)", {"q": items, "id": i})
+        self.assertEqual(got("b"), ["b", "a", "c"])
+        self.assertEqual(got("a"), ["a", "b", "c"])
+        self.assertEqual(got("c"), ["c", "a", "b"])
+        self.assertEqual(got("missing"), ["a", "b", "c"])
+        self.assertEqual(got(None), ["a", "b", "c"])
+        self.assertEqual(got(""), ["a", "b", "c"])
+        self.assertEqual(node("focusPin([],arg)", "a"), [])
+
+    def test_the_unblocks_tooltip_names_the_handles_project_and_prs(self):
+        lever = {"unblocks": {"agents": 2, "projects": 1, "prs": 2},
+                 "unblocksNames": {"agents": ["A1B", "C2D"], "projects": ["Shop"], "prs": ["acme/app#11", "acme/app#12"]}}
+        self.assertEqual(node("focusUnbTip(arg)", lever),
+                         "Waiting on this answer: 2 agents (A1B, C2D); 1 project (Shop); 2 PRs (acme/app#11, acme/app#12).")
+        self.assertEqual(node("focusUnbTip(arg)", {"unblocks": {"agents": 0, "projects": 0, "prs": 0}, "unblocksNames": {}}),
+                         "Nothing waits on this answer yet.")
+        self.assertEqual(node("focusUnbTip(arg)", {"unblocks": {"agents": 1}, "unblocksNames": {}}),
+                         "Waiting on this answer: 1 agent.")
+        self.assertEqual(node("focusUnbTip(null)", None), "Nothing waits on this answer yet.")
 
     def test_snooze_times_follow_the_local_clock(self):
         got = lambda t, tz: node("focusSnoozeTimes(new Date(arg))", t, tz)

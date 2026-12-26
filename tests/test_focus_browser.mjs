@@ -181,6 +181,89 @@ try {
   clean("viewer", v);
   await v.ctx.close();
 
+  // ---------------- clicking a row or Enter opens Focus on that item first; inline controls stay inline ----------------
+  const r = await login("olive", 1280, 900, { timezoneId: TZ });
+  await go(r.page);
+  await teamReady(r.page);
+  await r.page.waitForSelector(`#main [data-focus-row="${ids.f3}"]`);
+  const ranked = await r.page.evaluate(() => focusOrder(openLevers("all"), []).map(l => l.id));
+  check("row open: the baseline queue has the 10 owner items ranked", ranked.length === 10 && ranked[0] === ids.top && ranked.includes(ids.f3), ranked.join());
+  await r.page.locator(`#main [data-focus-row="${ids.f3}"] .ib-row`).click();
+  await r.page.waitForSelector("#focus .fc-card");
+  check("row click opens Focus on the clicked item first", (await cardId(r.page)) === ids.f3 && (await queue(r.page))[0] === ids.f3, await cardId(r.page));
+  check("row click keeps the rest in ranked order", JSON.stringify(await queue(r.page)) === JSON.stringify([ids.f3, ...ranked.filter(id => id !== ids.f3)]), JSON.stringify(await queue(r.page)));
+  check("row click leaves the count at all 10 items", (await left(r.page)) === "10 of 10 left", await left(r.page));
+  await r.page.keyboard.press("Escape");
+  await r.page.locator("#focus .fc-head").waitFor({ state: "detached" });
+
+  // the expand button and the inline form keep the Inbox's own behavior, and open no Focus
+  await r.page.locator(`#main [data-focus-row="${ids.f6}"] .ib-exp`).click();
+  await r.page.waitForSelector(`#main [data-form="${ids.f6}"]`);
+  check("row button keeps the inline form and opens no Focus", (await r.page.locator("#focus .fc-head").count()) === 0 && (await r.page.locator(`#main [data-form="${ids.f6}"]`).isVisible()));
+  await r.page.locator(`#main [data-form="${ids.f6}"] textarea`).click();
+  check("clicking in the inline form does not open Focus", (await r.page.locator("#focus .fc-head").count()) === 0 && await r.page.evaluate(() => document.activeElement?.name === "note"));
+  await r.page.locator(`#main [data-focus-row="${ids.f6}"] .ib-exp`).click();
+  await r.page.locator(`#main [data-form="${ids.f6}"]`).waitFor({ state: "detached" });
+
+  // Enter on a focused row opens Focus on that item first
+  await r.page.locator(`#main [data-focus-row="${ids.f4}"]`).focus();
+  await r.page.keyboard.press("Enter");
+  await r.page.waitForSelector("#focus .fc-card");
+  check("Enter on a focused row opens Focus on that item first", (await cardId(r.page)) === ids.f4 && (await queue(r.page))[0] === ids.f4, await cardId(r.page));
+  check("Enter keeps the rest in ranked order", JSON.stringify(await queue(r.page)) === JSON.stringify([ids.f4, ...ranked.filter(id => id !== ids.f4)]), JSON.stringify(await queue(r.page)));
+  await r.page.keyboard.press("Escape");
+  await r.page.locator("#focus .fc-head").waitFor({ state: "detached" });
+  check("focusOpen with an id that is not waiting does nothing", !(await r.page.evaluate(id => { focusOpen(id); const on = focusOn(); if (on) focusClose(); return on; }, "missing")));
+
+  // the Unblocks badge tooltip names the handles, project and PRs; counts stay as before
+  await openFocus(r.page);
+  const topUnb = await r.page.evaluate(id => { const l = DATA.levers.find(x => x.id === id); return { u: l.unblocks, n: l.unblocksNames }; }, ids.top);
+  const wantTip = `Waiting on this answer: 1 agent (${topUnb.n.agents[0]}); 1 project (Pay); 2 PRs (acme/app#11, acme/app#12).`;
+  check("the Unblocks badge tooltip names the handles, project and PRs",
+    (await r.page.locator(".fc-chips .badge.unb").getAttribute("data-tip")) === wantTip
+      && topUnb.u.agents === 1 && topUnb.u.projects === 1 && topUnb.u.prs === 2
+      && topUnb.n.agents.length === 1 && topUnb.n.projects.join() === "Pay" && topUnb.n.prs.join() === "acme/app#11,acme/app#12"
+      && (await r.page.locator(".fc-chips .badge.unb").innerText()) === "Unblocks: 1 agent, 1 project, 2 PRs", wantTip);
+  await r.page.locator(".fc-chips .badge.unb").hover();
+  await r.page.waitForSelector("#tip:not([hidden])");
+  check("desktop hover shows the badge tooltip with the names", (await r.page.locator("#tip").innerText()) === wantTip, await r.page.locator("#tip").innerText());
+  await r.page.keyboard.press("Escape");
+  await r.page.locator("#focus .fc-head").waitFor({ state: "detached" });
+  clean("row open and desktop badge tooltip", r);
+  await r.ctx.close();
+
+  const mt = await login("olive", 390, 844, { hasTouch: true, isMobile: true, timezoneId: TZ });
+  await go(mt.page);
+  await teamReady(mt.page);
+  await mt.page.tap("#main [data-focus-open]");
+  await mt.page.waitForSelector("#focus .fc-card");
+  const coarse = await mt.page.evaluate(() => matchMedia("(hover:none)").matches);
+  await mt.page.tap(".fc-chips .badge.unb");
+  await mt.page.waitForSelector("#tip:not([hidden])");
+  check("mobile tap shows the badge tooltip with the names", coarse && (await mt.page.locator("#tip").innerText()) === wantTip, `${coarse} ${await mt.page.locator("#tip").innerText()}`);
+  await mt.page.tap("[data-fa=exit]");
+  clean("mobile badge tooltip", mt);
+  await mt.ctx.close();
+
+  // an errored inbox does not open Focus from a row or Enter
+  const bad = await login("olive", 1280, 900, { timezoneId: TZ });
+  await go(bad.page);
+  await teamReady(bad.page);
+  await bad.page.waitForSelector(`#main [data-focus-row="${ids.f3}"]`);
+  bad.expect();
+  await bad.page.route("**/api/inbox/open*", x => x.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "boom" }) }));
+  await bad.page.evaluate(() => pollInbox());
+  await bad.page.waitForSelector(".focus-err");
+  await bad.page.locator(`#main [data-focus-row="${ids.f3}"] .ib-row`).click();
+  check("row click opens nothing while the inbox is in error", (await bad.page.locator("#focus .fc-head").count()) === 0 && (await bad.page.locator("#main [data-focus-row]").count()) === 10);
+  await bad.page.locator(`#main [data-focus-row="${ids.f3}"]`).focus();
+  await bad.page.keyboard.press("Enter");
+  check("Enter on a row opens nothing while the inbox is in error", (await bad.page.locator("#focus .fc-head").count()) === 0);
+  await bad.page.unroute("**/api/inbox/open*");
+  bad.errors.length = 0; bad.bad.length = 0;  // the 500 above was forced
+  clean("row open while errored", bad);
+  await bad.ctx.close();
+
   // ---------------- the owner: c1 to c7 ----------------
   const o = await login("olive", 1280, 900, { timezoneId: TZ });
   await go(o.page);
