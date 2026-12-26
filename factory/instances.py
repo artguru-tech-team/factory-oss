@@ -69,7 +69,7 @@ def _write_sample(product, product_name, by):
             item = store.insert_ask_item(
                 launch["id"], "applied", title, title[:80],
                 f"A sample item for {product_name}, applied by default: it shows how Today lists agent choices.",
-                options, "a", "Sample content: Remove sample content on the Today banner clears it.", "starter", None)
+                options, "a", "Sample content: the instance owner can remove it or keep it.", "starter", None)
             item_ids.append(item["id"])
         now = store.now_iso()
         extra = store.read("agents-extra.json", {})
@@ -107,7 +107,7 @@ def remove_sample(by="sample remove"):
     team and the policies stay. Closed, not deleted: their ids stay taken, so roles, links and items that point at
     them never attach to a new project. Every step runs under the config lock and can run again, and the marker is
     cleared last, so a failure halfway leaves sample content that Remove finishes. A sample project the owner put work
-    on (an open item of its own, a plan, PRs or next steps) stays open. Returns {items, projects (closed), kept, agents}."""
+    on (an open item of its own, a plan, PRs, next steps, a feature link, files or updates) stays open, with its agent. Returns {items, projects (closed), kept, agents}."""
     done = {}
 
     def apply(marker):  # under the config lock, so a Keep in between cannot be overtaken
@@ -123,7 +123,8 @@ def remove_sample(by="sample remove"):
             if proj.get("closedAt"):  # by a Remove that failed later on, or by hand: closed either way
                 closed.append(pid)
                 continue
-            if pid in real_work or any(proj.get(k) for k in ("next", "prs", "phases", "scopes")):
+            if (pid in real_work or any(proj.get(k) for k in ("next", "prs", "phases", "scopes", "feat", "match", "files"))
+                    or os.path.exists(store.path("updates", f"{pid}.jsonl"))):
                 kept_open.append(pid)  # the owner put real work on it: it is theirs now, not sample content
                 continue
             proj.pop("parked", None)  # untouched, so it has no plan or roadmap row: closing it is setting closedAt
@@ -134,9 +135,8 @@ def remove_sample(by="sample remove"):
             box["items"] = kept
             store.write("inbox.json", box)
         extra = store.read("agents-extra.json", {})
-        sample_pids = {pid for _, pid in pairs}
-        gone = [h for h in agents if isinstance(extra.get(h), dict) and extra[h].get("project") in sample_pids]
-        if gone:  # only the sample agent rows: a later agent under the same handle works on something else
+        gone = [h for h in agents if isinstance(extra.get(h), dict) and extra[h].get("project") in closed]
+        if gone:  # only a sample row on a closed sample project: an agent on a kept or other project stays
             store.write("agents-extra.json", {h: v for h, v in extra.items() if h not in gone})
         done.update(items=sorted(ids), projects=closed, kept=kept_open, agents=gone)
         return {"sample": False}
