@@ -817,7 +817,7 @@ DEVELOP_CI_STALE = timedelta(hours=6)
 
 def check_develop_ci(ctx):
     """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red.
-    A red snapshot older than DEVELOP_CI_STALE is only flagged as stale: it may be green by now."""
+    A red snapshot older than DEVELOP_CI_STALE is judged on ctx["base_ci_live"] (read again by load_ctx) instead."""
     rel, now, out = ctx["release"], ctx["now"], []
     qroot = rel.get("queue") or {}
     for prod, cfg in sorted((rel.get("products") or {}).items()):
@@ -828,18 +828,23 @@ def check_develop_ci(ctx):
         if (bci.get("state") or tr.get("ci_state") or ("red" if tr.get("blocked") and tr.get("develop_agent") else None)) != "red":
             continue
         branch = queue._clean_gh_text(bci.get("branch") or queue.wanted_base(cfg), 80)
-        since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at") or qroot.get("at"))
-        # the release jobs refresh the snapshot Mon-Fri only: an old "red" may be green by now, so it never opens a crit
-        if snap_dt is None or now - snap_dt > DEVELOP_CI_STALE:
-            age = f"{int((now - snap_dt).total_seconds() // 3600)}h old" if snap_dt else "undated"
-            out.append(finding(f"{prod}:develop-ci-snapshot-stale", "warn", f"{prod}: {branch} CI snapshot is stale",
-                               f"The release queue snapshot is {age} and last said {branch} CI was red. "
-                               f"Refresh it: factory release queue --product {prod}", {"kind": "record"}))
-            continue
+        since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at"))
+        if snap_dt is None or now - snap_dt > DEVELOP_CI_STALE:  # the release jobs refresh it Mon-Fri only
+            live = (ctx.get("base_ci_live") or {}).get(prod) or {}
+            if live.get("state") == "green":
+                continue
+            if live.get("state") != "red":  # an old red alone never opens a crit
+                when = snap_dt.strftime("%Y-%m-%d %H:%M UTC") if snap_dt else "an undated run"
+                out.append(finding(f"{prod}:develop-ci-snapshot-stale", "warn", f"{prod}: {branch} CI snapshot is stale",
+                                   f"The release queue snapshot from {when} said {branch} CI was red and a live read gave no verdict"
+                                   f" ({queue._clean_gh_text(live.get('reason') or 'not read', 120)}). "
+                                   f"Refresh it: factory release queue --product {prod}", {"kind": "record"}))
+                continue
+            bci, snap_dt, since_dt = live, now, _parse(live.get("since_at"))
         red_24h = bool(since_dt and (now - since_dt) > timedelta(hours=24))
         nothing = [e for e in (rel.get("queue_log") or []) if isinstance(e, dict) and e.get("product") == prod and e.get("repo_pr") == f"{prod}:develop-fix"
                    and re.search(r"\bnothing\s+to\s+fix\b", str(e.get("note") or ""), re.I) and (eat := _parse(e.get("at")))
-                   and (eat >= since_dt if since_dt else (now - eat) <= timedelta(days=7)) and (snap_dt is None or snap_dt >= eat)]
+                   and (eat >= since_dt if since_dt else (now - eat) <= timedelta(days=7)) and snap_dt >= eat]
         if red_24h or nothing:
             why = ([f"{branch} CI red >24h"] if red_24h else []) + ([f"develop-fix reported '{queue._clean_gh_text(nothing[-1].get('note'), 80)}'"] if nothing else [])
             reason = queue._clean_gh_text(bci.get("reason") or tr.get("reason") or f"{branch} CI is red", 200)
@@ -884,13 +889,20 @@ def _num(key, default):
 
 def load_ctx(now):
     rel = release.release()
-    queue_today = {}
+    queue_today, base_ci_live = {}, {}  # base_ci_live: products whose queue snapshot is stale and not green
     for name, cfg in (rel.get("products") or {}).items():
         if cfg.get("mode") == "live":
             try:
                 queue_today[name] = queue.today(name, now=now)
             except Exception:
                 pass  # a product whose queue cannot be read has no develop-fix claim to compare
+            ps = ((rel.get("queue") or {}).get("products") or {}).get(name) or {}
+            snap = _parse(ps.get("at"))
+            if (ps.get("base_ci") or {}).get("state") != "green" and (snap is None or now - snap > DEVELOP_CI_STALE):
+                try:
+                    base_ci_live[name] = queue.base_ci(cfg.get("repo") or "", queue.wanted_base(cfg))
+                except Exception as e:
+                    base_ci_live[name] = {"state": "unknown", "reason": str(e) or type(e).__name__}
     logs = config.get("supervisor.jobs")
     logs = {k: v for k, v in logs.items() if os.path.basename(k) == k and type(v) in (int, float)} if isinstance(logs, dict) else {}
     mtimes = {}
@@ -926,7 +938,7 @@ def load_ctx(now):
         account_budgets = []
         acct_budget_meta = {"unattributedUsd": 0.0, "warnings": [f"account budget check failed: {e or type(e).__name__}"]}
     return {
-        "release": rel, "queue_today": queue_today, "now": now, "jobs": logs, "mtimes": mtimes,
+        "release": rel, "queue_today": queue_today, "base_ci_live": base_ci_live, "now": now, "jobs": logs, "mtimes": mtimes,
         "job_runs": jobs.load(),
         "products": store.products(),
         "merged_prs": sources._merged_prs(),
