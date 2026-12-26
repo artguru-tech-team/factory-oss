@@ -57,6 +57,7 @@ class FlowBase(Base):
     def setUp(self):
         super().setUp()
         store.write("inbox.json", {"seq": 0, "items": [], "resolved": []})
+        pm._launch_cache.clear()  # the T3 sessions read is cached across calls
         no_github = mock.patch.object(sources, "gh_json", side_effect=AssertionError("Flow must not call GitHub"))
         no_github.start()
         self.addCleanup(no_github.stop)
@@ -210,6 +211,8 @@ class MergeTest(FlowBase):
             "thread": "t-off", "goal": "g", "every_hours": 3, "max_per_day": 3, "enabled": False}}})
         self.assertIsNone(self.rows()["widgets"]["thread"])
         self.thread("t-run", "wdg builder", run="running")
+        self.assertIsNone(self.rows()["widgets"]["thread"])  # the sessions read is cached (pm._cached)
+        pm._launch_cache.clear()
         self.assertEqual(self.rows()["widgets"]["thread"], "t-run")
 
     def test_resolved_questions_stop_waiting_at_once(self):
