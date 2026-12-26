@@ -3031,7 +3031,7 @@ def release_unhold(a):
 
 
 def release_allow(a):
-    res = release.allow(a.product, a.ask)
+    res = release.allow(a.product, a.ask, a.choice)
     return res, f"ok: {a.product} skips the weekend and Friday rules on {res['date']} (ask {res['ask']})"
 
 
@@ -4659,7 +4659,8 @@ def parser():
 
     p = cmd(g, "allow", release_allow, "skip the weekend and Friday rules for a product today (owner-answered ask)", write=True)
     p.add_argument("product", help="product name")
-    p.add_argument("--ask", required=True, help="inbox ask id whose answer came from the owner, not an agent")
+    p.add_argument("--ask", required=True, help="inbox ask id that names the product and that the owner answered today")
+    p.add_argument("--choice", required=True, help="the option that grants the override (the owner must have picked it)")
 
     p = cmd(g, "reland", release_reland, "put rolled-back PRs back in the plan (false-alarm rollback)", write=True)
     p.add_argument("product", help="product name")
