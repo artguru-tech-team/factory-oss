@@ -300,19 +300,27 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertEqual((env["GH_TOKEN"], env["GIT_CONFIG_GLOBAL"]), ("acme-own-token", os.devnull))
         self.assertNotIn("MACHINE-TOKEN", env.values())
 
-    def test_git_of_an_added_instance_has_no_machine_credential(self):
+    def test_an_added_instance_runs_only_local_git(self):
+        repo = os.path.join(self.root, "repo")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        with self.on_acme():
+            for argv in (("git", "-C", repo, "fetch", "origin"), ("/usr/bin/git", "-c", "x.y=1", "push"),
+                         ("git", "archive", "--remote=origin", "HEAD"), ("git", "remote", "update")):
+                with self.assertRaises(sources.GithubRefused, msg=argv):
+                    sources.run(*argv)
+            self.assertEqual(sources.run("git", "-C", repo, "rev-parse", "--is-inside-work-tree").strip(), "true")
+
+    def test_the_git_env_of_an_added_instance_has_no_machine_credential(self):
         repo = os.path.join(self.root, "repo")
         subprocess.run(["git", "init", "-q", repo], check=True)
         subprocess.run(["git", "-C", repo, "config", "credential.helper", "store"], check=True)  # the repo's own helper
-        with mock.patch.dict(os.environ, {"SSH_AUTH_SOCK": "MACHINE-AGENT"}), self.on_acme():
-            helpers = sources.run("git", "-C", repo, "config", "--get-all", "credential.helper").splitlines()
-            with mock.patch.object(sources.subprocess, "run") as run:
-                sources.run("/usr/bin/git", "-C", repo, "fetch", "origin")
+        with mock.patch.dict(os.environ, {"SSH_AUTH_SOCK": "MACHINE-AGENT"}):
+            env = sources.no_credentials_env()
+        helpers = subprocess.run(["git", "-C", repo, "config", "--get-all", "credential.helper"], env=env,
+                                 capture_output=True, text=True, check=True).stdout.splitlines()
         self.assertEqual(helpers[-2:], ["store", ""])  # the command-level empty helper comes last and resets the list
-        env = run.call_args.kwargs["env"]
-        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_TERMINAL_PROMPT"]), (os.devnull, "0"))
+        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_NO_LAZY_FETCH"]), (os.devnull, "1"))
         self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"} & set(env))
-        self.assertNotIn("MACHINE-TOKEN", env.values())
 
     def test_git_of_the_merge_needs_the_instance_token(self):
         os.remove(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN))
