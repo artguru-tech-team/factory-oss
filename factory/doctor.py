@@ -20,7 +20,7 @@ FIX = (
     ("relay", "Point it at a webhook: factory relay set --webhook <url>."),
     ("t3 database", "Open the T3 app once so it creates its database, or set FACTORY_T3_DB to its path."),
     ("token scan", "Set FACTORY_USAGE_CACHE to the usage cache file the token scan writes."),
-    ("gh", "Sign in to GitHub: gh auth login."),
+    ("gh", "Instance #1: sign in to GitHub with gh auth login. An added instance: factory --instance <id> secret set github-token."),
     ("repo ", "Check the owner/repo name given to factory product set, and that gh can read it."),
     ("access", "factory config set access.team https://<team>.cloudflareaccess.com and access.aud <tag>."),
 )

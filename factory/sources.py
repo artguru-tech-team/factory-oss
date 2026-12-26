@@ -20,23 +20,63 @@ class GithubRefused(FactoryError):
     """gh is the machine's GitHub login: an instance other than #1 may not use it."""
 
 
-GITHUB_REFUSED = "GitHub is not available on this instance (it has no GitHub access of its own yet)"
+GITHUB_REFUSED = ("GitHub is not available on this instance: it has no GitHub token of its own. The machine's operator "
+                  "saves one with `factory --instance {iid} secret set github-token` (the token on stdin)")
+GITHUB_UNREADABLE = ("GitHub is not available on this instance: its saved GitHub token cannot be read (wrong mode or "
+                     "owner, or not one line). The machine's operator saves it again with "
+                     "`factory --instance {iid} secret set github-token`")
+GITHUB_TOKEN = "github-token"  # an added instance's own token, in its secrets/ (never the machine's gh login)
+GH_CONFIG = "gh-config"  # an added instance's own, empty gh config dir: gh never reads the machine's hosts.yml
+GH_HOME = "gh-home"  # its own, empty HOME for gh and the git gh signs in: never the machine's ~/.netrc or ~/.ssh
+
+
+def _instance_token():
+    """(token, None), or (None, why it cannot be used). A token file of the wrong mode or owner is not "no token":
+    the answer says so, so the fix named is the right one."""
+    from . import secrets
+    if not os.path.exists(store.path("secrets", GITHUB_TOKEN)):
+        return None, GITHUB_REFUSED.format(iid=os.path.basename(store.home()))
+    try:
+        return secrets.get_secret(GITHUB_TOKEN), None
+    except (FactoryError, OSError):  # their text names the machine's path: the page of an added instance never shows it
+        return None, GITHUB_UNREADABLE.format(iid=os.path.basename(store.home()))
 
 
 def github_allowed():
-    """False on an added instance: callers skip their GitHub reads and show no data, not an error."""
-    return not store.added_instance()
+    """False on an added instance with no token of its own: callers skip their GitHub reads and show no data."""
+    return not store.added_instance() or _instance_token()[0] is not None
+
+
+def gh_env():
+    """The environment of a gh process: None (inherit, the machine's login) on instance #1. On an added instance,
+    its own token, its own empty config dir and HOME, with every GH_, GITHUB_ and SSH_ variable of the machine dropped.
+    Every gh process passes env=gh_env()."""
+    if not store.added_instance():
+        return None
+    token, why = _instance_token()
+    if token is None:
+        raise GithubRefused(why)
+    cfg, home = store.path(GH_CONFIG), store.path(GH_HOME)
+    store.mkdir(cfg)
+    store.mkdir(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_", "SSH_"))}
+    return {**env, "HOME": home, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
 
 
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
 def run(*cmd):
-    if cmd[0] == "gh" and not github_allowed():  # the one door for gh: every caller goes through here
-        raise GithubRefused(GITHUB_REFUSED)
+    tool = os.path.basename(cmd[0])
+    if tool == "gh":  # the door for gh: an added instance runs it with its own token only
+        env = gh_env()
+    elif store.added_instance():  # git and the rest would run with the machine's files and credentials
+        raise GithubRefused(f"{tool} is not available on this instance: only gh runs here, with the instance's own token")
+    else:
+        env = None
     try:
-        with _gh_slots if cmd[0] == "gh" else nullcontext():
-            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120).stdout
+        with _gh_slots if tool == "gh" else nullcontext():
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env).stdout
     except FileNotFoundError:
         raise FactoryError(f"{cmd[0]} is not installed")
     except subprocess.CalledProcessError as e:
