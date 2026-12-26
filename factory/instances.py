@@ -89,6 +89,10 @@ def _sample_marker(marker):
     It is config, so a hand edit must not point a write elsewhere or fail halfway."""
     if not isinstance(marker, dict) or marker.get("sample") is not True:
         raise FactoryError("this instance has no sample content")
+    for key in ("items", "agents"):
+        v = marker.get(key) or []
+        if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+            raise FactoryError(f"config starter.{key} must be a list of ids")
     projects = marker.get("projects") or []
     if not isinstance(projects, list) or not all(isinstance(x, list) and len(x) == 2 for x in projects):
         raise FactoryError("config starter.projects must be a list of [product, project id] pairs")
@@ -99,14 +103,21 @@ def _sample_marker(marker):
 
 
 def remove_sample(by="sample remove"):
-    """Delete the sample inbox items and agent and close the sample projects, in the current home; the product, the
+    """Close the sample projects and delete the sample inbox items and agent, in the current home; the product, the
     team and the policies stay. Closed, not deleted: their ids stay taken, so roles, links and items that point at
-    them never attach to a new project. Returns {items, projects, agents} for the page to drop."""
+    them never attach to a new project. Every step runs under the config lock and can run again, and the marker is
+    cleared last, so a failure halfway leaves sample content that Remove finishes. Returns {items, projects, agents}."""
     done = {}
 
     def apply(marker):  # under the config lock, so a Keep in between cannot be overtaken
         marker = _sample_marker(marker)
-        ids, agents = set(marker.get("items") or []), marker.get("agents") or []
+        ids, agents, pairs = set(marker.get("items") or []), marker.get("agents") or [], marker.get("projects") or []
+        now = store.now_iso()
+        for product, pid in pairs:  # a sample project has no plan or roadmap row: closing it is setting closedAt
+            proj = store.read(store.project_rel(product, pid), None)
+            if isinstance(proj, dict) and not proj.get("closedAt"):
+                proj.pop("parked", None)
+                store.save_project({**proj, "closedAt": now, "closeNote": "Sample content removed."})
         box = store.inbox()
         kept = [x for x in box["items"] if x.get("id") not in ids]
         if len(kept) != len(box["items"]):
@@ -115,15 +126,9 @@ def remove_sample(by="sample remove"):
         extra = store.read("agents-extra.json", {})
         if any(h in extra for h in agents):
             store.write("agents-extra.json", {h: v for h, v in extra.items() if h not in agents})
-        done.update(items=sorted(ids), projects=[pid for _, pid in marker.get("projects") or []], agents=agents)
+        done.update(items=sorted(ids), projects=[pid for _, pid in pairs], agents=agents)
         return {"sample": False}
     config.update("starter", apply, by=by)
-    from . import pm  # late: pm imports most of the package
-    for pid in done["projects"]:
-        try:
-            pm.close(pid, "Sample content removed.", by="owner")
-        except FactoryError:
-            pass  # closed already, or gone: nothing left to close
     return done
 
 
