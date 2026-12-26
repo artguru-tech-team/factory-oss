@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, gtm, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1903,6 +1903,14 @@ def save_doctor(_body):
     return 200, doctor.run()
 
 
+def gtm_data():
+    """GET /api/gtm: each product's GTM state (counting mode, goal progress, channel counts, baseline) and the lost-without-baseline lines."""
+    try:
+        return 200, gtm.overview()
+    except store.FactoryError as e:
+        return 500, {"error": str(e)}
+
+
 def growth_data():
     """GET /api/growth: the growth agent page (products, ranked ideas, decisions, rules, runs)."""
     try:
@@ -2472,6 +2480,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/effort",  # none
     "/api/events",  # none
     "/api/growth",  # none
+    "/api/gtm",  # none
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
     "/api/levels",  # none
@@ -3041,6 +3050,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(*control_data())
         if p == "/api/growth":
             return self._json(*growth_data())
+        if p == "/api/gtm":
+            return self._json(*gtm_data())
         if p == "/api/support-outputs":
             return self._json(*support_outputs_data(parse_qs(urlparse(self.path).query)))
         if p == "/api/release":
