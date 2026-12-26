@@ -5,7 +5,6 @@ import json
 import math
 import os
 import re
-import shutil
 import signal
 import subprocess
 import sys
@@ -15,7 +14,7 @@ import traceback
 import unicodedata
 from datetime import datetime, timezone
 
-from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
+from . import ask as asks, assign, autopilot, budget, cases, comms, config, cron, delegate, dispatch, effort, feature, fit, growth, instances, jobs, levels, merges, office, otlp, pm, quota, relay, release, roadmap, runner, screens, store, suggestions, supervisor, t3, team, tokens, uploads
 from .comms import CommsValidationError
 from .store import FactoryError, check_id, lock, now_iso, slug
 
@@ -68,15 +67,11 @@ project_of_kind = store.project_of_kind
 
 # ---------- products ----------
 
-def new_product(key, name=None):
-    return {"name": name or key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]}
-
-
 def product_set(a):
     check_id(a.key, "product key")
     with lock():
         ps = store.products()
-        cur = ps.get(a.key) or new_product(a.key)
+        cur = ps.get(a.key) or store.new_product(a.key)
         if a.name:
             cur["name"] = a.name
         for field, val in (("workspaces", a.workspace), ("repos", a.repo), ("run_labels", a.run_label)):
@@ -1428,45 +1423,8 @@ def instances_init(a):
 
 
 def instances_add(a):
-    """Create an added instance: its home, with the owner as its only person and its first product, then its registry
-    entry. The home is complete before the entry exists, so the server never serves a half-made instance."""
-    check_id(a.id, "instance id")
-    check_id(a.product, "product key")
-    name, owner = text(a.name, "--name").strip(), text(a.owner_name, "--owner-name").strip()
-    for flag, v in (("--name", name), ("--owner-name", owner), ("--product-name", a.product_name or "x")):
-        if len(v) > team.MAX_NAME or not v.isprintable():
-            raise FactoryError(f"{flag} must be one line of at most {team.MAX_NAME} characters")
-    email = team._email(a.owner_email)
-    if not email:
-        raise FactoryError("--owner-email must be an email address (ASCII)")
-    with lock():
-        reg = store.instances()
-        if reg is None:
-            raise FactoryError("this factory has one instance: run `factory instances init` first")
-        if a.id in reg:
-            raise FactoryError(f"instance {a.id!r} already exists")
-        if any(str(e.get("name", "")).strip().lower() == name.lower() for e in reg.values()):
-            raise FactoryError(f"an instance named {name!r} already exists")
-        rel = f"instances/{a.id}"
-        d = os.path.join(store.root(), rel)
-        if os.path.exists(d):
-            raise FactoryError(f"{rel} already exists in the factory home: move it away or pick another id")
-        try:
-            with store.bind(d, a.id):
-                pid = team._new_id(owner, {})
-                config.update("team", lambda _: {"people": {pid: {"email": email, "name": owner, "role": "owner"}}},
-                              by="instances add")
-                store.write("products.json", {a.product: new_product(a.product, a.product_name)})
-        except BaseException:
-            shutil.rmtree(d, ignore_errors=True)
-            raise
-        entry = {"name": name, "dir": rel, "createdAt": now_iso()}
-        doc = store.read(store.REGISTRY, {})
-        doc["instances"][a.id] = entry
-        store.write(store.REGISTRY, doc)
-        store.forget_instances()
-    return {"id": a.id, **entry, "owner": email, "product": a.product}, \
-        f"ok: instance {a.id} ({name}); owner {email}, first product {a.product}"
+    row = instances.create(a.id, a.name, a.owner_email, a.owner_name, a.product, a.product_name)
+    return row, f"ok: instance {a.id} ({row['name']}); owner {row['owner']}, first product {a.product}"
 
 
 def instances_list(a):
