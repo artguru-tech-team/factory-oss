@@ -70,10 +70,6 @@ def _h(s):
     return hashlib.sha256(s.encode()).hexdigest()
 
 
-def _iso(dt):
-    return store.iso(dt)
-
-
 def _dt(s):
     return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
@@ -103,7 +99,7 @@ def _expired(q, now):
 
 
 def _close(q, state, now):
-    q["state"], q["closed"] = state, _iso(now)
+    q["state"], q["closed"] = state, store.iso(now)
 
 
 # ---------- desktop side ----------
@@ -119,9 +115,9 @@ def new_request(by, now=None):
         code = next(c for c in iter(lambda: f"{pysecrets.randbelow(10 ** 6):06d}", None) if _h(c) not in live)
         r = pysecrets.token_urlsafe(16)
         rid = _h(r)[:16]
-        st["requests"][rid] = {"r": _h(r), "code": _h(code), "at": _iso(now), "state": "new", "by": by}
+        st["requests"][rid] = {"r": _h(r), "code": _h(code), "at": store.iso(now), "state": "new", "by": by}
         store.write(STATE, st)
-    return {"id": rid, "r": r, "code": code, "expires": _iso(now + PAIR_TTL)}
+    return {"id": rid, "r": r, "code": code, "expires": store.iso(now + PAIR_TTL)}
 
 
 def confirm(rid, number, now=None):
@@ -140,7 +136,7 @@ def confirm(rid, number, now=None):
             _close(q, "refused", now)
             store.write(STATE, st)
             return 409, {"error": "Wrong number: the request is cancelled and the phone stays signed out.", "state": "refused"}
-        q["state"], q["approved"] = "approved", _iso(now)
+        q["state"], q["approved"] = "approved", store.iso(now)
         store.write(STATE, st)
     return 200, {"state": "approved"}
 
@@ -166,7 +162,7 @@ def remove(pid, now=None):
         p = st["phones"].get(pid) if isinstance(pid, str) else None
         if not p or p.get("removed"):
             return 404, {"error": "No such phone."}
-        p["removed"] = _iso(now)
+        p["removed"] = store.iso(now)
         p.pop("push", None)
         store.write(STATE, st)
     return 200, {"removed": pid}
@@ -179,7 +175,7 @@ def listing(now=None):
     reqs = []
     for rid, q in st["requests"].items():
         if q["state"] in ("new", "scanned") and not _expired(q, now):
-            reqs.append({"id": rid, "state": q["state"], "at": q["at"], "expires": _iso(_dt(q["at"]) + PAIR_TTL),
+            reqs.append({"id": rid, "state": q["state"], "at": q["at"], "expires": store.iso(_dt(q["at"]) + PAIR_TTL),
                          **({"device": q.get("ua", ""), "scanned": q.get("scanned"), "choices": q["choices"]}
                             if q["state"] == "scanned" else {})})
         elif q.get("closed") and _dt(q["closed"]) + PAIR_TTL > now:
@@ -219,7 +215,7 @@ def start(r=None, code=None, ua="", now=None):
             code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
             hit = next((q for q in st["requests"].values() if q["code"] == _h(code) and q["state"] in ("new", "scanned")),
                        None) if re.fullmatch(r"[0-9]{6}", code) else None  # a closed request may share an old code
-            if hit is None or hit["state"] not in ("new", "scanned"):
+            if hit is None:
                 raise Refused(400, {"error": WRONG_CODE})
         else:
             hit = next((q for q in st["requests"].values() if isinstance(r, str) and q["r"] == _h(r)), None)
@@ -243,7 +239,7 @@ def start(r=None, code=None, ua="", now=None):
                 decoys.add(d)
         claim = pysecrets.token_urlsafe(32)
         hit.update(state="scanned", number=number, choices=sorted(decoys | {number}), claim=_h(claim),
-                   ua=_device(ua), scanned=_iso(now))
+                   ua=_device(ua), scanned=store.iso(now))
         store.write(STATE, st)
     return number, claim
 
@@ -266,7 +262,7 @@ def status(claim, now=None):
         if q["state"] == "approved" and now <= _dt(q["approved"]) + CLAIM_GRACE:
             token = pysecrets.token_urlsafe(32)
             pid = _h(token)[:12]
-            st["phones"][pid] = {"token": _h(token), "by": q["by"], "ua": q.get("ua", ""), "at": _iso(now), "last": _iso(now)}
+            st["phones"][pid] = {"token": _h(token), "by": q["by"], "ua": q.get("ua", ""), "at": store.iso(now), "last": store.iso(now)}
             _close(q, "used", now)
             store.write(STATE, st)
             return {"state": "paired"}, token
@@ -302,7 +298,7 @@ def auth(token, now=None):
             raise Refused(401, {"error": "The session ended after 30 days unused. Pair this phone again.", "signedOut": True})
         renewed = _dt(p["last"]) + TOUCH_EVERY <= now
         if renewed:
-            p["last"] = _iso(now)
+            p["last"] = store.iso(now)
             store.write(STATE, st)
     return pid, p, renewed
 
@@ -314,10 +310,6 @@ def who(phone):
         return team.OWNER
     w = team.person(by.get("email") or "")
     return w if w.owner else None
-
-
-def sign_out(pid, now=None):
-    return remove(pid, now)
 
 
 def settings(pid, patch):

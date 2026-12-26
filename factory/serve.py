@@ -3359,7 +3359,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         pid, _, who, cookies = s
         if sub == "/m/api/signout":
-            phone.sign_out(pid)
+            phone.remove(pid)
             return self._json(200, {"signedOut": True}, [self._set_cookie(PHONE_COOKIE, "", self.phone_base, 0)])
         if sub == "/m/api/settings":
             return self._json(*phone.settings(pid, body), cookies)
