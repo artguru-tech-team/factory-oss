@@ -1356,7 +1356,38 @@ class MultiInstance(unittest.TestCase):
     MACHINE_POST = {"/api/alerts", "/api/assign", "/api/autopilot", "/api/ask", "/api/board", "/api/bugs",
                     "/api/budget", "/api/control", "/api/release",
                     "/api/doctor", "/api/features", "/api/messages",
-                    "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+                    "/api/instances", "/api/pm", "/api/pm/talk", "/api/questions", "/api/quota", "/api/review-routing"}
+
+    NEW = {"name": "North Shop", "ownerEmail": "nora@example.com", "ownerName": "Nora", "productName": "Sample Store"}
+
+    def test_an_owner_of_instance_1_creates_an_instance_and_nobody_else_can(self):
+        before = tree(self.tmp.name)
+        self.assertEqual(self.req("/i/acme-studio/api/instances", self.NEW, email="ann@example.com")[0], 403)  # owner elsewhere
+        self.assertEqual(self.req("/api/instances", self.NEW, email="dan@example.com")[0], 403)  # member of instance #1
+        self.assertEqual(self.req("/api/instances", self.NEW, email="stranger@example.com")[0], 403)
+        for bad in ({**self.NEW, "productName": " "}, {**self.NEW, "ownerEmail": "nope"}, {**self.NEW, "name": "acme studio"},
+                    {**self.NEW, "name": 3}, {**self.NEW, "sample": "yes"}, ["x"]):
+            code, body = self.instances_of("/api/instances", body=bad, email="olive@example.com")
+            self.assertEqual(code, 400, bad)
+            self.assertIn("error", body)
+        self.assertEqual(tree(self.tmp.name), before)
+        code, body = self.instances_of("/api/instances", body=self.NEW, email="olive@example.com")
+        self.assertEqual(code, 200, body)
+        self.assertEqual((body["created"]["id"], body["created"]["product"]), ("north-shop", "sample-store"))
+        self.assertNotIn("north-shop", [i["id"] for i in body["instances"]])  # olive did not make herself its owner
+        self.assertEqual(self.req("/i/north-shop/api/team", email="olive@example.com")[0], 403)
+        code, team_view = self.instances_of("/i/north-shop/api/team", email="nora@example.com")
+        self.assertEqual(code, 200)
+        self.assertEqual([p["name"] for p in team_view["people"]], ["Nora"])
+        with store.bind(os.path.join(self.tmp.name, "instances", "north-shop")):
+            self.assertIs(config.get("starter")["sample"], True)  # sample content by default
+        self.assertEqual(self.instances_of("/api/instances", body=self.NEW, email="olive@example.com")[0], 400)  # once only
+        code, body = self.instances_of(f"/api/instances?k={self.key}", body={**self.NEW, "name": "South Shop", "id": "south", "sample": False})
+        self.assertEqual(code, 200)
+        self.assertIn("south", [i["id"] for i in body["instances"]])  # the machine key is in every instance
+        with store.bind(os.path.join(self.tmp.name, "instances", "south")):
+            self.assertIsNone(config.get("starter"))
+            self.assertEqual(store.inbox()["items"], [])
 
     def test_every_post_route_is_named_machine_wide_or_instance_local(self):
         self.assertEqual(set(serve.POST_ROUTES) - {team.MACHINE_ROUTE}, self.LOCAL_POST | self.MACHINE_POST)
