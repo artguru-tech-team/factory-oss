@@ -812,19 +812,66 @@ def check_relay(ctx):
     return out
 
 
+DEVELOP_CI_STALE = timedelta(hours=6)
+
+
+def _snapshot_red_stale(ps, now):
+    """(red, stale) for one product's queue snapshot; the release jobs refresh it Mon-Fri only."""
+    if not isinstance(ps, dict) or ps.get("error"):
+        return False, False
+    bci, tr = ps.get("base_ci") or {}, ps.get("train") or {}
+    red = (bci.get("state") or tr.get("ci_state") or ("red" if tr.get("blocked") and tr.get("develop_agent") else None)) == "red"
+    snap = _parse(ps.get("at"))
+    return red, snap is None or now - snap > DEVELOP_CI_STALE
+
+
+def _live_base_ci(name, cfg, ps, now):
+    """Base CI read live, stamped read_at. A read with no verdict falls back to the last good read stored by run(),
+    when that is newer than the snapshot and itself within DEVELOP_CI_STALE; else the snapshot decides."""
+    try:
+        got = queue.base_ci(cfg.get("repo") or "", queue.wanted_base(cfg))
+    except Exception as e:
+        got = {"state": "unknown", "reason": str(e) or type(e).__name__}
+    if got.get("state") in ("green", "red"):
+        return {**got, "read_at": store.iso(now)}
+    try:
+        last = (store.read(REL, {}).get("base_ci_live") or {}).get(name)
+    except Exception:
+        last = None
+    snap = _parse(ps.get("at"))
+    if (isinstance(last, dict) and (at := _parse(last.get("read_at"))) and now - at <= DEVELOP_CI_STALE
+            and (snap is None or at > snap)):
+        return last  # an old good read expires like the snapshot: a long outage must not hide a new red
+    return got
+
+
 def check_develop_ci(ctx):
-    """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red."""
+    """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red.
+    A stale red snapshot is judged on ctx["base_ci_live"] (the newest good read, see _live_base_ci). With no verdict
+    anywhere newer, the snapshot still decides, so an escalated finding is not resolved and filed again, and a stale
+    warn says why."""
     rel, now, out = ctx["release"], ctx["now"], []
     qroot = rel.get("queue") or {}
     for prod, cfg in sorted((rel.get("products") or {}).items()):
         ps = (qroot.get("products") or {}).get(prod)
-        if not isinstance(cfg, dict) or cfg.get("mode") != "live" or not isinstance(ps, dict) or ps.get("error"):
+        red, stale = _snapshot_red_stale(ps, now)
+        if not isinstance(cfg, dict) or cfg.get("mode") != "live" or not red:
             continue
         bci, tr = ps.get("base_ci") or {}, ps.get("train") or {}
-        if (bci.get("state") or tr.get("ci_state") or ("red" if tr.get("blocked") and tr.get("develop_agent") else None)) != "red":
-            continue
         branch = queue._clean_gh_text(bci.get("branch") or queue.wanted_base(cfg), 80)
-        since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at") or qroot.get("at"))
+        since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at"))
+        live = (ctx.get("base_ci_live") or {}).get(prod) or {} if stale else {}
+        if live.get("state") == "green":
+            continue
+        if live.get("state") == "red":
+            # a red read from commit statuses alone has no since_at: the snapshot's red age still counts
+            bci, snap_dt, since_dt = live, _parse(live.get("read_at")) or now, _parse(live.get("since_at")) or since_dt
+        elif stale:
+            when = snap_dt.strftime("%Y-%m-%d %H:%M UTC") if snap_dt else "an undated run"
+            out.append(finding(f"{prod}:develop-ci-snapshot-stale", "warn", f"{prod}: {branch} CI snapshot is stale",
+                               f"The release queue snapshot from {when} said {branch} CI was red and a live read gave no verdict"
+                               f" ({queue._clean_gh_text(live.get('reason') or 'not read', 120)}). "
+                               f"Refresh it: factory release queue --product {prod}", {"kind": "record"}))
         red_24h = bool(since_dt and (now - since_dt) > timedelta(hours=24))
         nothing = [e for e in (rel.get("queue_log") or []) if isinstance(e, dict) and e.get("product") == prod and e.get("repo_pr") == f"{prod}:develop-fix"
                    and re.search(r"\bnothing\s+to\s+fix\b", str(e.get("note") or ""), re.I) and (eat := _parse(e.get("at")))
@@ -873,13 +920,16 @@ def _num(key, default):
 
 def load_ctx(now):
     rel = release.release()
-    queue_today = {}
+    queue_today, base_ci_live = {}, {}  # base_ci_live: products whose queue snapshot is red and stale
     for name, cfg in (rel.get("products") or {}).items():
         if cfg.get("mode") == "live":
             try:
                 queue_today[name] = queue.today(name, now=now)
             except Exception:
                 pass  # a product whose queue cannot be read has no develop-fix claim to compare
+            ps = ((rel.get("queue") or {}).get("products") or {}).get(name)
+            if all(_snapshot_red_stale(ps, now)):
+                base_ci_live[name] = _live_base_ci(name, cfg, ps, now)
     logs = config.get("supervisor.jobs")
     logs = {k: v for k, v in logs.items() if os.path.basename(k) == k and type(v) in (int, float)} if isinstance(logs, dict) else {}
     mtimes = {}
@@ -915,7 +965,7 @@ def load_ctx(now):
         account_budgets = []
         acct_budget_meta = {"unattributedUsd": 0.0, "warnings": [f"account budget check failed: {e or type(e).__name__}"]}
     return {
-        "release": rel, "queue_today": queue_today, "now": now, "jobs": logs, "mtimes": mtimes,
+        "release": rel, "queue_today": queue_today, "base_ci_live": base_ci_live, "now": now, "jobs": logs, "mtimes": mtimes,
         "job_runs": jobs.load(),
         "products": store.products(),
         "merged_prs": sources._merged_prs(),
@@ -1424,6 +1474,10 @@ def run(live=None, now=None, ctx=None, only=None):
                 rec.pop("deferred_since", None)
                 report["resolved"].append(sig)
                 evs.append(("finding.resolved", sig, rec.get("severity"), (rec.get("action") or {}).get("project")))
+        good = {p: v for p, v in (ctx.get("base_ci_live") or {}).items() if v.get("state") in ("green", "red")}
+        if good:  # _live_base_ci falls back to these when a later read has no verdict
+            prev = st.get("base_ci_live")
+            st["base_ci_live"] = {**(prev if isinstance(prev, dict) else {}), **good}
         if only is None:
             st["last_run"], st["live"] = iso, live
             try:
