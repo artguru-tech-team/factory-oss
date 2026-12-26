@@ -2486,9 +2486,11 @@ def feature_advance(a):
         raise FactoryError("use <id> or --all, not both")
     if not a.all and not a.id:
         raise FactoryError("pass a feature id or --all")
+    if not 1 <= a.settle <= 7:
+        raise FactoryError("--settle must be between 1 and 7")
     if a.all:
-        return feature.advance_all()
-    return feature.advance(a.id)
+        return feature.advance_all(settle=a.settle)
+    return feature.advance_one(a.id, settle=a.settle)
 
 
 def feature_retry(a):
@@ -4454,9 +4456,10 @@ def parser():
     p.add_argument("--project", help="filter by project id")
     p = cmd(gf, "show", feature_show, "show one feature")
     p.add_argument("id")
-    p = cmd(gf, "advance", feature_advance, "check current stage and advance at most one transition", write=True)
+    p = cmd(gf, "advance", feature_advance, "check current stage and advance (--settle chains up to N pure transitions)", write=True)
     p.add_argument("id", nargs="?", help="feature id (omit with --all)")
     p.add_argument("--all", action="store_true", help="advance every non-released feature")
+    p.add_argument("--settle", type=int, default=1, help="up to N transitions per feature in one call (1-7, default 1)")
     p = cmd(gf, "retry", feature_retry, "relaunch the current stage's agent after failure", write=True)
     p.add_argument("id")
 
