@@ -551,6 +551,10 @@ def products():
     return read("products.json", {})
 
 
+def new_product(key, name=None):
+    return {"name": name or key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]}
+
+
 def project_rel(product, pid):
     return os.path.join("products", product, "projects", pid + ".json")
 
