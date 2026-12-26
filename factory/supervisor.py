@@ -825,10 +825,30 @@ def _snapshot_red_stale(ps, now):
     return red, snap is None or now - snap > DEVELOP_CI_STALE
 
 
+def _live_base_ci(name, cfg, ps, now):
+    """Base CI read live, stamped read_at. A read with no verdict falls back to the last good read stored by run(),
+    when that is newer than the snapshot: the snapshot is the oldest fact, never the tie-breaker."""
+    try:
+        got = queue.base_ci(cfg.get("repo") or "", queue.wanted_base(cfg))
+    except Exception as e:
+        got = {"state": "unknown", "reason": str(e) or type(e).__name__}
+    if got.get("state") in ("green", "red"):
+        return {**got, "read_at": store.iso(now)}
+    try:
+        last = (store.read(REL, {}).get("base_ci_live") or {}).get(name)
+    except Exception:
+        last = None
+    snap = _parse(ps.get("at"))
+    if isinstance(last, dict) and (at := _parse(last.get("read_at"))) and (snap is None or at > snap):
+        return last
+    return got
+
+
 def check_develop_ci(ctx):
     """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red.
-    A stale red snapshot is judged on ctx["base_ci_live"] (read again by load_ctx). A read with no verdict is no news:
-    the snapshot still decides, so an escalated finding is not resolved and filed again, and a stale warn says why."""
+    A stale red snapshot is judged on ctx["base_ci_live"] (the newest good read, see _live_base_ci). With no verdict
+    anywhere newer, the snapshot still decides, so an escalated finding is not resolved and filed again, and a stale
+    warn says why."""
     rel, now, out = ctx["release"], ctx["now"], []
     qroot = rel.get("queue") or {}
     for prod, cfg in sorted((rel.get("products") or {}).items()):
@@ -843,7 +863,7 @@ def check_develop_ci(ctx):
         if live.get("state") == "green":
             continue
         if live.get("state") == "red":
-            bci, snap_dt, since_dt = live, now, _parse(live.get("since_at"))
+            bci, snap_dt, since_dt = live, _parse(live.get("read_at")) or now, _parse(live.get("since_at"))
         elif stale:
             when = snap_dt.strftime("%Y-%m-%d %H:%M UTC") if snap_dt else "an undated run"
             out.append(finding(f"{prod}:develop-ci-snapshot-stale", "warn", f"{prod}: {branch} CI snapshot is stale",
@@ -905,11 +925,9 @@ def load_ctx(now):
                 queue_today[name] = queue.today(name, now=now)
             except Exception:
                 pass  # a product whose queue cannot be read has no develop-fix claim to compare
-            if all(_snapshot_red_stale(((rel.get("queue") or {}).get("products") or {}).get(name), now)):
-                try:
-                    base_ci_live[name] = queue.base_ci(cfg.get("repo") or "", queue.wanted_base(cfg))
-                except Exception as e:
-                    base_ci_live[name] = {"state": "unknown", "reason": str(e) or type(e).__name__}
+            ps = ((rel.get("queue") or {}).get("products") or {}).get(name)
+            if all(_snapshot_red_stale(ps, now)):
+                base_ci_live[name] = _live_base_ci(name, cfg, ps, now)
     logs = config.get("supervisor.jobs")
     logs = {k: v for k, v in logs.items() if os.path.basename(k) == k and type(v) in (int, float)} if isinstance(logs, dict) else {}
     mtimes = {}
@@ -1454,6 +1472,9 @@ def run(live=None, now=None, ctx=None, only=None):
                 rec.pop("deferred_since", None)
                 report["resolved"].append(sig)
                 evs.append(("finding.resolved", sig, rec.get("severity"), (rec.get("action") or {}).get("project")))
+        good = {p: v for p, v in (ctx.get("base_ci_live") or {}).items() if v.get("state") in ("green", "red")}
+        if good:  # _live_base_ci falls back to these when a later read has no verdict
+            st["base_ci_live"] = {**(st.get("base_ci_live") or {}), **good}
         if only is None:
             st["last_run"], st["live"] = iso, live
             try:
