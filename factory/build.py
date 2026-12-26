@@ -946,6 +946,7 @@ def collect(now=None):
     except FactoryError as e:
         warnings.append(str(e))
         bug_repos = {}
+    starter_marker = config.get("starter")
     data = {
         "builtAt": iso(now),
         "t3": t3_cfg,
@@ -985,6 +986,7 @@ def collect(now=None):
         "prs": all_prs, "log": log_rows(box, raw, ids), "provColors": PROV_COLORS,
         "warnings": list(dict.fromkeys(warnings)), "relayConfigured": bool(relay.get_webhook()),
         "machineRoutes": not store.added_instance(),  # false: the page hides the screens that read the machine's routes
+        "starter": isinstance(starter_marker, dict) and starter_marker.get("sample") is True,  # the Today banner until removed or kept
         "officeInstalled": bool(os.path.exists(store.path("site", "office.html"))),
     }
     if t3_cfg:  # every session the page links to, so a closed one shows a disabled button
