@@ -25,7 +25,6 @@ GITHUB_REFUSED = ("GitHub is not available on this instance: it has no GitHub to
 GITHUB_UNREADABLE = ("GitHub is not available on this instance: its saved GitHub token cannot be read (wrong mode or "
                      "owner, or not one line). The machine's operator saves it again with "
                      "`factory --instance {iid} secret set github-token`")
-REMOTE_GIT = frozenset({"fetch", "push", "pull", "clone", "ls-remote", "remote", "submodule", "fetch-pack", "send-pack"})  # git that would sign in with the machine's credentials
 GITHUB_TOKEN = "github-token"  # an added instance's own token, in its secrets/ (never the machine's gh login)
 GH_CONFIG = "gh-config"  # an added instance's own, empty gh config dir: gh never reads the machine's hosts.yml
 
@@ -62,13 +61,28 @@ def gh_env():
     return {**env, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
 
 
+def no_credentials_env():
+    """The environment of a non-gh process of an added instance: no GitHub or git variable, no ssh agent, no global
+    or system git config, an empty credential helper set at the command level (it outranks the repo's own config),
+    no prompts and ssh with no key. Remote git can then only reach what needs no sign-in, whatever the subcommand."""
+    drop = ("GH_", "GITHUB_", "GIT_", "SSH_")
+    env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
+    return {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
+            "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper",
+            "GIT_CONFIG_VALUE_0": "", "GIT_SSH_COMMAND": "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null"}
+
+
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
 
 
 def run(*cmd):
-    env = gh_env() if cmd[0] == "gh" else None  # the door for gh: an added instance runs it with its own token only
-    if cmd[0] == "git" and REMOTE_GIT & set(cmd[1:]) and store.added_instance():
-        raise GithubRefused("remote git is not available on this instance: it would sign in with the machine's credentials")
+    tool = os.path.basename(cmd[0])
+    if tool == "gh":  # the door for gh: an added instance runs it with its own token only
+        env = gh_env()
+    elif store.added_instance():  # git or anything else: nothing of the machine's to sign in with
+        env = no_credentials_env()
+    else:
+        env = None
     try:
         with _gh_slots if cmd[0] == "gh" else nullcontext():
             return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env).stdout

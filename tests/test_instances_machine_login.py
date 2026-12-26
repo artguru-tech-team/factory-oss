@@ -300,10 +300,24 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertEqual((env["GH_TOKEN"], env["GIT_CONFIG_GLOBAL"]), ("acme-own-token", os.devnull))
         self.assertNotIn("MACHINE-TOKEN", env.values())
 
-    def test_remote_git_is_refused_through_the_door(self):
-        with self.on_acme():
-            with self.assertRaises(sources.GithubRefused):
-                sources.run("git", "-C", self.root, "fetch", "-q", "origin")
+    def test_git_of_an_added_instance_has_no_machine_credential(self):
+        repo = os.path.join(self.root, "repo")
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "config", "credential.helper", "store"], check=True)  # the repo's own helper
+        with mock.patch.dict(os.environ, {"SSH_AUTH_SOCK": "MACHINE-AGENT"}), self.on_acme():
+            helpers = sources.run("git", "-C", repo, "config", "--get-all", "credential.helper").splitlines()
+            with mock.patch.object(sources.subprocess, "run") as run:
+                sources.run("/usr/bin/git", "-C", repo, "fetch", "origin")
+        self.assertEqual(helpers[-2:], ["store", ""])  # the command-level empty helper comes last and resets the list
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_TERMINAL_PROMPT"]), (os.devnull, "0"))
+        self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"} & set(env))
+        self.assertNotIn("MACHINE-TOKEN", env.values())
+
+    def test_git_of_the_merge_needs_the_instance_token(self):
+        os.remove(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN))
+        with self.on_acme(), self.assertRaises(sources.GithubRefused):
+            implement._git(self.root, "status")
 
     def test_an_unreadable_token_says_so(self):
         os.chmod(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN), 0o644)
@@ -313,6 +327,15 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
                 sources.run("gh", "api", "user")
         self.assertNotIn(self.root, str(caught.exception))  # the machine's paths never reach the instance's page
         self.assertEqual(self.calls(), [])
+
+    def test_a_token_on_two_lines_says_it_cannot_be_read(self):
+        path = os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN)
+        with open(path, "w") as f:
+            f.write("one\ntwo\n")
+        with self.on_acme():
+            self.assertFalse(sources.github_allowed())
+            with self.assertRaisesRegex(sources.GithubRefused, "cannot be read"):
+                sources.run("gh", "api", "user")
 
     def test_instance_1_keeps_the_machine_login(self):
         sources.run("gh", "api", "user")
