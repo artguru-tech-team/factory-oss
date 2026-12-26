@@ -85,7 +85,7 @@ def _write_sample(product, product_name, by):
 def _starter_marker():
     marker = config.get("starter")
     if not isinstance(marker, dict) or marker.get("sample") is not True:
-        raise store.FactoryError("this instance has no sample content")
+        raise FactoryError("this instance has no sample content")
     return marker
 
 
