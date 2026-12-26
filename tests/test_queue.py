@@ -2954,4 +2954,26 @@ class RealDevelopCITest(unittest.TestCase):
         rel2["queue"]["products"]["app"]["base_ci"]["since_at"] = since_old
         self.assertEqual(len(supervisor.check_develop_ci({"now": self.mon, "release": rel2})), 1)
 
+    def test_supervisor_develop_ci_stale_snapshot_is_not_red(self):
+        # Friday's red snapshot read on Saturday (release jobs run Mon-Fri): a warn to refresh, never develop-red
+        since_old = (self.mon - timedelta(hours=40)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        snap_at = (self.mon - timedelta(hours=7)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rel = release.release()
+        rel["queue"] = {"at": self.mon.strftime("%Y-%m-%dT%H:%M:%SZ"), "products": {"app": {
+            "at": snap_at, "base_ci": {"state": "red", "branch": "develop", "since_at": since_old, "reason": "pytest failing"}}}}
+        rel["queue_log"] = []
+        findings = supervisor.check_develop_ci({"now": self.mon, "release": rel})
+        self.assertEqual([f["signature"] for f in findings], ["app:develop-ci-snapshot-stale"])
+        self.assertEqual(findings[0]["severity"], "warn")
+        self.assertEqual(findings[0]["action"]["kind"], "record")
+        self.assertIn("7h old", findings[0]["evidence"])
+        self.assertIn("factory release queue --product app", findings[0]["evidence"])
+        # an undated snapshot is stale too
+        del rel["queue"]["products"]["app"]["at"], rel["queue"]["at"]
+        self.assertEqual(supervisor.check_develop_ci({"now": self.mon, "release": rel})[0]["signature"], "app:develop-ci-snapshot-stale")
+        # a fresh snapshot still opens the crit
+        rel["queue"]["products"]["app"]["at"] = (self.mon - timedelta(hours=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        findings = supervisor.check_develop_ci({"now": self.mon, "release": rel})
+        self.assertEqual([(f["signature"], f["severity"]) for f in findings], [("app:develop-red", "crit")])
+
 

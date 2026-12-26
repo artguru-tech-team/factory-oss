@@ -812,8 +812,12 @@ def check_relay(ctx):
     return out
 
 
+DEVELOP_CI_STALE = timedelta(hours=6)
+
+
 def check_develop_ci(ctx):
-    """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red."""
+    """Escalate when base CI is red >24h or develop-fix logged 'nothing to fix' and stays red.
+    A red snapshot older than DEVELOP_CI_STALE is only flagged as stale: it may be green by now."""
     rel, now, out = ctx["release"], ctx["now"], []
     qroot = rel.get("queue") or {}
     for prod, cfg in sorted((rel.get("products") or {}).items()):
@@ -825,6 +829,13 @@ def check_develop_ci(ctx):
             continue
         branch = queue._clean_gh_text(bci.get("branch") or queue.wanted_base(cfg), 80)
         since_dt, snap_dt = _parse(bci.get("since_at")), _parse(ps.get("at") or qroot.get("at"))
+        # the release jobs refresh the snapshot Mon-Fri only: an old "red" may be green by now, so it never opens a crit
+        if snap_dt is None or now - snap_dt > DEVELOP_CI_STALE:
+            age = f"{int((now - snap_dt).total_seconds() // 3600)}h old" if snap_dt else "undated"
+            out.append(finding(f"{prod}:develop-ci-snapshot-stale", "warn", f"{prod}: {branch} CI snapshot is stale",
+                               f"The release queue snapshot is {age} and last said {branch} CI was red. "
+                               f"Refresh it: factory release queue --product {prod}", {"kind": "record"}))
+            continue
         red_24h = bool(since_dt and (now - since_dt) > timedelta(hours=24))
         nothing = [e for e in (rel.get("queue_log") or []) if isinstance(e, dict) and e.get("product") == prod and e.get("repo_pr") == f"{prod}:develop-fix"
                    and re.search(r"\bnothing\s+to\s+fix\b", str(e.get("note") or ""), re.I) and (eat := _parse(e.get("at")))
