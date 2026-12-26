@@ -2554,16 +2554,13 @@ def create_instance(h, b):
     try:
         row = instances.create(iid, fields["name"], fields["ownerEmail"], fields["ownerName"], product,
                                fields["productName"], by=f"instances page ({h.who.id or 'owner'})", sample=sample)
-    except store.FactoryError as e:
-        try:
-            listed = iid in (store.instances() or {})
-        except store.FactoryError:
-            listed = False  # a broken registry: e says so
-        taken = not (fields["id"] or "").strip() and (listed or os.path.exists(os.path.join(store.root(), "instances", iid)))
-        if not taken:  # the page has no id field: when the id made from the name is taken, say so in its words
+    except instances.IdTaken as e:
+        if (fields["id"] or "").strip():
             return 400, {"error": str(e)}
-        hint = "use some letters a-z in the name" if iid == "x" else "change the name"
+        hint = "use some letters a-z in the name" if iid == "x" else "change the name"  # the page has no id field
         return 400, {"error": f"The name gives the id {iid!r}, which is taken: {hint}."}
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
     return 200, {"created": row, **instances_data(h.who, h.instance)}
 
 
