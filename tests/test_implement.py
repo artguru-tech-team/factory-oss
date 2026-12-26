@@ -1326,7 +1326,6 @@ class RecordTest(unittest.TestCase):
         os.remove(blocker)
         t1 = self.show("i1")["tickets"][0]
         self.assertEqual((t1["status"], t1.get("patch"), bool(t1.get("spool_task"))), ("building", None, True))
-        t1 = self.show("i1")["tickets"][0]
         verdict = os.path.join(self.spool, "out", "implement", f"{t1['spool_task']}.json.result.json")
         os.link(verdict, verdict + ".planted")  # a second name for the gate's file: never trusted
         self.assertIn("t1 invalid patch (the gate verdict file is not the gate user's own (uid "
