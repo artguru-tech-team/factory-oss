@@ -1433,6 +1433,9 @@ def instances_add(a):
     check_id(a.id, "instance id")
     check_id(a.product, "product key")
     name, owner = text(a.name, "--name").strip(), text(a.owner_name, "--owner-name").strip()
+    for flag, v in (("--name", name), ("--owner-name", owner), ("--product-name", a.product_name or "x")):
+        if len(v) > team.MAX_NAME or not v.isprintable():
+            raise FactoryError(f"{flag} must be one line of at most {team.MAX_NAME} characters")
     email = team._email(a.owner_email)
     if not email:
         raise FactoryError("--owner-email must be an email address (ASCII)")

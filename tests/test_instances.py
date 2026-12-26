@@ -352,7 +352,11 @@ class AddTest(Base):
                 (("instances", "add", "Bad_Id", "--name", "New", "--owner-email", "n@example.com",
                   "--owner-name", "N", "--product", "p"), "instance id"),
                 (("instances", "add", "new-one", "--name", "New", "--owner-email", "n@example.com",
-                  "--owner-name", "  ", "--product", "p"), "owner-name")):
+                  "--owner-name", "  ", "--product", "p"), "owner-name"),
+                (("instances", "add", "new-one", "--name", "x" * 81, "--owner-email", "n@example.com",
+                  "--owner-name", "N", "--product", "p"), "at most"),
+                (("instances", "add", "new-one", "--name", "New", "--owner-email", "n@example.com",
+                  "--owner-name", "N\nM", "--product", "p"), "one line")):
             code, _, err = self.run_cli(*argv)
             self.assertEqual(code, 1, argv)
             self.assertIn(says, err)
