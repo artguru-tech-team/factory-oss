@@ -53,7 +53,7 @@ function starterPost(action){
     .then(b=>{starterBusy=false;DATA.starter=false;
       const r=b.removed||{},has=(list,id)=>(list||[]).includes(id);  // the built page lists them until the next build
       DATA.levers=DATA.levers.filter(l=>!has(r.items,l.id));const at=new Date().toISOString();DATA.projects=DATA.projects.map(p=>has(r.projects,p.id)&&!p.closedAt?{...p,closedAt:at,closeNote:"Sample content removed."}:p);DATA.agents=DATA.agents.filter(a=>!has(r.agents,a.hc));
-      render();ffToast(action==="remove"?"Sample content removed. The policies and the product stay.":"Sample content kept.");pollInbox()})
+      render();const kept=(r.kept||[]).length;ffToast(action!=="remove"?"Sample content kept.":"Sample content removed. The policies and the product stay"+(kept?`, and ${kept===1?"a sample project you used stays":"the sample projects you used stay"} open.`:"."));pollInbox()})
     .catch(err=>{starterBusy=false;
       if(err.status===400&&/no sample content/.test(err.message)){DATA.starter=false;render();ffToast("The sample content was already removed or kept.");return}  // a page built before that
       renderPreservingDraft();ffToast(err.message||"The server did not answer",false,true)});
