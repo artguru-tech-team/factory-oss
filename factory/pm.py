@@ -1568,13 +1568,13 @@ def _run(cache, key, fn, fut, keep=None):
     return hit
 
 
-def _cached_hit(key, fn, cache=None, max_age=STALE_MAX):
+def _cached_hit(key, fn, cache=None, max_age=STALE_MAX, ttl=UNRELEASED_TTL):
     """Cached (time, value, error) for key (see `_cached`)."""
     cache = _launch_cache if cache is None else cache
     flight = (id(cache), key)
     with _cache_lock:
         hit, now = cache.get(key), time.time()
-        if hit and now - hit[0] < (UNRELEASED_ERROR_TTL if hit[2] else UNRELEASED_TTL):
+        if hit and now - hit[0] < (UNRELEASED_ERROR_TTL if hit[2] else ttl):
             return hit
         stale = bool(hit) and hit[2] is None and (max_age is None or now - hit[0] < max_age)
         retry, err = _retry_at.get(flight, (0, None))
@@ -1594,12 +1594,12 @@ def _cached_hit(key, fn, cache=None, max_age=STALE_MAX):
     return _run(cache, key, fn, fut) if lead else fut.result()
 
 
-def _cached(key, fn, cache=None, max_age=STALE_MAX):
-    """fn() kept 10 min (a failure: 60 s) in cache (default: the launch cache). Returns (value, error).
+def _cached(key, fn, cache=None, max_age=STALE_MAX, ttl=UNRELEASED_TTL):
+    """fn() kept ttl seconds, default 10 min (a failure: 60 s) in cache (default: the launch cache). Returns (value, error).
     An expired good read up to max_age seconds old (None: any age) is served at once while one background
     thread refreshes it; a failed refresh keeps it (returned with the error) and is retried after 60 s. Any other call waits for the
     read of that key: one in flight at a time."""
-    _, val, err = _cached_hit(key, fn, cache, max_age)
+    _, val, err = _cached_hit(key, fn, cache, max_age, ttl)
     return val, err
 
 

@@ -285,15 +285,17 @@ def _live_threads(rows, warnings, cfg):
     """{item id: (thread id, role name)} for the project rows with a live session: its feature run, its autopilot
     session, then its other agents that have not failed. One read of T3 for the whole table."""
     from . import ask  # ask imports this module for its item context
-    def read():  # ~5 s on a busy T3 database: kept by pm._cached and refreshed in the background
+    def read():  # ~5 s on a busy T3 database: a read over 60 s old is served at once and refreshed in the background
         products, projects = store.products(), store.projects()
         with closing(t3.connect()) as con:
             proj = t3.load_projections(con)
             return proj["threads"], t3.agents(products, projects, con=con, proj=proj)[0]
     try:
-        got, err = pm._cached((store.home(), "flow.sessions"), read)  # a failed refresh keeps the last good read
+        got, err = pm._cached((store.home(), "flow.sessions"), read, ttl=60, max_age=600)
         if got is None:
             raise RuntimeError(err)
+        if err:  # the refresh failed: the owners come from the last good read
+            warnings.append("sessions could not be read again, so owners may be out of date")
         threads, agents = got
         auto = store.autopilot()["projects"]
     except Exception as e:

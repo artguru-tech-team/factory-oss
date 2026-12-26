@@ -215,6 +215,16 @@ class MergeTest(FlowBase):
         pm._launch_cache.clear()
         self.assertEqual(self.rows()["widgets"]["thread"], "t-run")
 
+    def test_unreadable_sessions_warn_and_a_stale_read_says_so(self):
+        snapshot(life("widgets", "Build", 1))
+        with mock.patch.object(flow.t3, "connect", side_effect=OSError("gone")):
+            got = flow.data(NOW)
+        self.assertIn("sessions could not be read, so owners may be wrong (RuntimeError)", got["warnings"])
+        self.assertEqual(got["rows"][0]["owner"], {"kind": "person", "name": "You"})
+        with mock.patch.object(flow.pm, "_cached", return_value=(({}, []), "gone")):  # last good read, refresh failed
+            got = flow.data(NOW)
+        self.assertIn("sessions could not be read again, so owners may be out of date", got["warnings"])
+
     def test_resolved_questions_stop_waiting_at_once(self):
         snapshot(life("widgets", "Build", 1, asked="d7"))
         self.assertEqual((self.rows()["widgets"]["waitsOnYou"], self.rows()["widgets"]["next"]), (False, "latest update"))
