@@ -1423,8 +1423,19 @@ def instances_init(a):
 
 
 def instances_add(a):
-    row = instances.create(a.id, a.name, a.owner_email, a.owner_name, a.product, a.product_name)
+    row = instances.create(a.id, a.name, a.owner_email, a.owner_name, a.product, a.product_name,
+                           sample=not a.no_sample)
     return row, f"ok: instance {a.id} ({row['name']}); owner {row['owner']}, first product {a.product}"
+
+
+def sample_remove(a):
+    instances.remove_sample()
+    return {"sample": False}, "ok: sample content removed"
+
+
+def sample_keep(a):
+    instances.keep_sample()
+    return {"sample": False}, "ok: sample content kept"
 
 
 def instances_list(a):
@@ -1448,7 +1459,7 @@ def instances_show(a):
 # is safe for an instance other than #1.
 INSTANCE_COMMANDS = frozenset({
     "product", "project", "upload", "plan", "loop", "update", "answers", "resolve", "snooze", "config", "proto",
-    "board", "events", "whoami", "levels", "secret"})
+    "board", "events", "whoami", "levels", "secret", "sample"})
 
 
 KILL_GRACE = 5  # seconds a run gets to leave after SIGTERM
@@ -4349,12 +4360,17 @@ def parser():
     p.add_argument("--owner-name", required=True, help="name of its first owner")
     p.add_argument("--product", required=True, help="key of its first product")
     p.add_argument("--product-name", help="display name of the first product (default: the key)")
+    p.add_argument("--no-sample", action="store_true", help="do not add starter sample content")
     cmd(g, "list", instances_list, "list the instances")
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
     p = cmd(g, "each", instances_each, "run a command once per instance, with FACTORY_HOME set to each one; exit 1 if any run fails")
     p.add_argument("--timeout", type=int, default=540, help="seconds the whole job may take, all instances together; a run still going then is killed, an instance not started is skipped (default 540, under the 10-minute build window)")
     p.add_argument("argv", nargs="+", metavar="command", help="the command and its arguments, after --")
+
+    g = group("sample", "starter sample content of this instance")
+    cmd(g, "remove", sample_remove, "remove the sample items, projects and agent", write=True)
+    cmd(g, "keep", sample_keep, "keep the sample content and stop marking it as sample", write=True)
 
     g = group("key", "access keys")
     cmd(g, "rotate", key_rotate, "rotate the dashboard ?k= key", write=True)
