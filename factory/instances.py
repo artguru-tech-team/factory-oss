@@ -106,27 +106,39 @@ def remove_sample(by="sample remove"):
     """Close the sample projects and delete the sample inbox items and agent, in the current home; the product, the
     team and the policies stay. Closed, not deleted: their ids stay taken, so roles, links and items that point at
     them never attach to a new project. Every step runs under the config lock and can run again, and the marker is
-    cleared last, so a failure halfway leaves sample content that Remove finishes. Returns {items, projects, agents}."""
+    cleared last, so a failure halfway leaves sample content that Remove finishes. A sample project the owner put work
+    on (an open item of its own, a plan, PRs or next steps) stays open. Returns {items, projects (closed), kept, agents}."""
     done = {}
 
     def apply(marker):  # under the config lock, so a Keep in between cannot be overtaken
         marker = _sample_marker(marker)
         ids, agents, pairs = set(marker.get("items") or []), marker.get("agents") or [], marker.get("projects") or []
-        now = store.now_iso()
-        for product, pid in pairs:  # a sample project has no plan or roadmap row: closing it is setting closedAt
+        now, box = store.now_iso(), store.inbox()
+        real_work = {x.get("project") for x in box["items"] if x.get("id") not in ids}
+        closed, kept_open = [], []
+        for product, pid in pairs:
             proj = store.read(store.project_rel(product, pid), None)
-            if isinstance(proj, dict) and not proj.get("closedAt"):
-                proj.pop("parked", None)
-                store.save_project({**proj, "closedAt": now, "closeNote": "Sample content removed."})
-        box = store.inbox()
+            if not isinstance(proj, dict):
+                continue
+            if proj.get("closedAt"):  # by a Remove that failed later on, or by hand: closed either way
+                closed.append(pid)
+                continue
+            if pid in real_work or any(proj.get(k) for k in ("next", "prs", "phases", "scopes")):
+                kept_open.append(pid)  # the owner put real work on it: it is theirs now, not sample content
+                continue
+            proj.pop("parked", None)  # untouched, so it has no plan or roadmap row: closing it is setting closedAt
+            store.write(store.project_rel(product, pid), {**proj, "closedAt": now, "closeNote": "Sample content removed."})
+            closed.append(pid)
         kept = [x for x in box["items"] if x.get("id") not in ids]
         if len(kept) != len(box["items"]):
             box["items"] = kept
             store.write("inbox.json", box)
         extra = store.read("agents-extra.json", {})
-        if any(h in extra for h in agents):
-            store.write("agents-extra.json", {h: v for h, v in extra.items() if h not in agents})
-        done.update(items=sorted(ids), projects=[pid for _, pid in pairs], agents=agents)
+        sample_pids = {pid for _, pid in pairs}
+        gone = [h for h in agents if isinstance(extra.get(h), dict) and extra[h].get("project") in sample_pids]
+        if gone:  # only the sample agent rows: a later agent under the same handle works on something else
+            store.write("agents-extra.json", {h: v for h, v in extra.items() if h not in gone})
+        done.update(items=sorted(ids), projects=closed, kept=kept_open, agents=gone)
         return {"sample": False}
     config.update("starter", apply, by=by)
     return done
