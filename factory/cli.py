@@ -3031,8 +3031,13 @@ def release_unhold(a):
 
 
 def release_allow(a):
-    res = release.allow(a.product, a.ask, a.choice)
+    res = release.allow(a.product, a.ask)
     return res, f"ok: {a.product} skips the weekend and Friday rules on {res['date']} (ask {res['ask']})"
+
+
+def release_override_ask(a):
+    item = release.override_ask(a.products, a.why, thread=a.thread or "")
+    return item, f"{item['id']}"
 
 
 def release_reland(a):
@@ -4659,8 +4664,12 @@ def parser():
 
     p = cmd(g, "allow", release_allow, "skip the weekend and Friday rules for a product today (owner-answered ask)", write=True)
     p.add_argument("product", help="product name")
-    p.add_argument("--ask", required=True, help="inbox ask id that names the product and that the owner answered today")
-    p.add_argument("--choice", required=True, help="the option that grants the override (the owner must have picked it)")
+    p.add_argument("--ask", required=True, help="an ask opened by `release override-ask` for this product today, answered 'a' by the owner today")
+
+    p = cmd(g, "override-ask", release_override_ask, "ask the owner to lift the weekend and Friday rules today", write=True)
+    p.add_argument("products", nargs="+", help="product names")
+    p.add_argument("--why", required=True, help="context for the owner: what ships and why today")
+    p.add_argument("--thread", default="", help="thread to answer in")
 
     p = cmd(g, "reland", release_reland, "put rolled-back PRs back in the plan (false-alarm rollback)", write=True)
     p.add_argument("product", help="product name")

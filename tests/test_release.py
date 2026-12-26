@@ -1875,25 +1875,23 @@ class ReleaseDayOverrideTest(unittest.TestCase):
         code, _, err = run("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch",
                            "--project", "p")
         self.assertEqual(code, 0, err)
-        opts = [["a", "Yes: release app today"], ["b", "No: wait"]]
-        store.write("inbox.json", {"seq": 3, "items": [
-            {"id": "owner-ask", "title": "Release app today?", "short": "", "context": "", "options": opts},
-            {"id": "agent-ask", "title": "Release app today?", "short": "", "context": "", "options": opts},
-            {"id": "other-ask", "title": "Rename the docs page?", "short": "", "context": "", "options": opts},
-        ], "resolved": []})
+        self.ask = release.override_ask(["app"], "ship the fix", now=self.fri)["id"]
         self.answer(self.fri)
         self.ci = True
 
-    def answer(self, when, choice="a", ask="owner-ask"):
-        """The owner answers `ask` at `when`; agent-ask always carries an agent's answer."""
+    def answer(self, when, choice="a", ask=None, by=None):
+        """Answer `ask` (default: today's override ask) at `when`; by=... makes it an agent's answer."""
         at = when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         ans = store.read("answers.json", {})
-        ans[ask] = {"choice": choice, "note": "", "at": at}
-        ans["agent-ask"] = {"choice": "a", "note": "", "at": at, "by": {"id": "pm", "name": "PM"}}
+        ans[ask or self.ask] = {"choice": choice, "note": "", "at": at, **({"by": by} if by else {})}
         store.write("answers.json", ans)
 
-    def grant(self, when, ask="owner-ask", choice="a"):
-        return release.allow("app", ask, choice, now=when)
+    def grant(self, when, ask=None):
+        return release.allow("app", ask or self.ask, now=when)
+
+    def saturday_ask(self):
+        self.ask = release.override_ask(["app"], "ship the fix", now=self.sat)["id"]
+        self.answer(self.sat)
 
     def plan(self, now, prs=None):
         prs = [make_pr(1, color="green", labels=["feature"])] if prs is None else prs
@@ -1905,7 +1903,7 @@ class ReleaseDayOverrideTest(unittest.TestCase):
 
     def test_saturday_waits_then_ships_then_expires(self):
         self.assertEqual(self.plan(self.sat)["reasons"], ["weekend"])
-        self.answer(self.sat); self.grant(self.sat)
+        self.saturday_ask(); self.grant(self.sat)
         v = self.plan(self.sat)
         self.assertEqual((v["verdict"], v["ship"]), ("ship-all", [1]))
         self.assertEqual(self.plan(self.sun)["reasons"], ["weekend"])  # the next day it is gone
@@ -1920,24 +1918,34 @@ class ReleaseDayOverrideTest(unittest.TestCase):
         self.grant(self.fri)
         self.assertEqual(self.plan(self.sat)["reasons"], ["weekend"])
 
-    def test_agent_unanswered_and_missing_asks_refused(self):
-        for ask in ("agent-ask", "never-asked"):
-            with self.assertRaises(FactoryError) as cm:
-                self.grant(self.fri, ask=ask)
-            self.assertIn("no owner answer", str(cm.exception))
-        store.write("answers.json", {})
-        with self.assertRaises(FactoryError):
+    def test_agent_unanswered_missing_and_plain_asks_refused(self):
+        self.answer(self.fri, by={"id": "pm", "name": "PM"})
+        with self.assertRaises(FactoryError) as cm:
             self.grant(self.fri)
+        self.assertIn("no owner answer", str(cm.exception))
+        store.write("answers.json", {})
+        with self.assertRaises(FactoryError) as cm:
+            self.grant(self.fri)
+        self.assertIn("no owner answer", str(cm.exception))
+        with self.assertRaises(FactoryError) as cm:
+            self.grant(self.fri, ask="never-asked")
+        self.assertIn("not a release override ask", str(cm.exception))
+        plain = store.add_ask_item("p", "action", "Release app today?", "", "", [["a", "yes"], ["b", "no"]], "a", "",
+                                   "pm", "")["id"]  # same words, but not an override ask
+        self.answer(self.fri, ask=plain)
+        with self.assertRaises(FactoryError) as cm:
+            self.grant(self.fri, ask=plain)
+        self.assertIn("not a release override ask", str(cm.exception))
         self.assertEqual(release.release()["day_overrides"], {})
         self.assertEqual(self.plan(self.fri)["verdict"], "wait")
 
     def test_unknown_product_refused(self):
         with self.assertRaises(FactoryError) as cm:
-            release.allow("nope", "owner-ask", "a", now=self.fri)
+            release.allow("nope", self.ask, now=self.fri)
         self.assertIn("unknown product", str(cm.exception))
 
     def test_red_ci_and_pause_still_block(self):
-        self.answer(self.sat); self.grant(self.sat)
+        self.saturday_ask(); self.grant(self.sat)
         self.ci = False
         self.assertEqual(self.plan(self.sat)["reasons"], ["CI is not green"])
         self.ci = True
@@ -1953,32 +1961,59 @@ class ReleaseDayOverrideTest(unittest.TestCase):
         self.assertEqual((v["verdict"], v["ship"]), ("ship-all", [1, 2]))
 
     def test_status_shows_override_and_journal(self):
-        self.answer(datetime.now(timezone.utc))
-        code, obj, err = run("release", "allow", "app", "--ask", "owner-ask", "--choice", "a")
+        code, item, err = run("release", "override-ask", "app", "--why", "ship the fix")
+        self.assertEqual(code, 0, err)
+        self.answer(datetime.now(timezone.utc), ask=item["id"])
+        code, obj, err = run("release", "allow", "app", "--ask", item["id"])
         self.assertEqual(code, 0, err)
         code, st, err = run("release", "status", "app")
         self.assertEqual(code, 0, err)
-        self.assertEqual(st["override"]["ask"], "owner-ask")
+        self.assertEqual(st["override"]["ask"], item["id"])
         self.assertEqual(st["override"]["date"], obj["date"])
         self.assertEqual(st["journal"][-1]["event"], "day-override")
-        self.assertIn("owner-ask", st["journal"][-1]["note"])
+        self.assertIn(item["id"], st["journal"][-1]["note"])
         obj, _ = release.status("app", now=datetime.fromisoformat(obj["date"] + "T00:00:00+01:00") + timedelta(days=1, hours=1))
         self.assertIsNone(obj["override"])
 
-    def test_wrong_choice_unrelated_ask_and_stale_answer_refused(self):
+    def test_no_answer_other_product_and_stale_ask_refused(self):
         self.answer(self.fri, choice="b")  # the owner said no
         with self.assertRaises(FactoryError) as cm:
             self.grant(self.fri)
         self.assertIn("not 'a'", str(cm.exception))
-        self.answer(self.fri, ask="other-ask")  # owner-answered, but about something else
+        run("release", "product", "add", "web", "--repo", "acme/web", "--flow", "release-branch", "--project", "p")
+        self.answer(self.fri)
         with self.assertRaises(FactoryError) as cm:
-            self.grant(self.fri, ask="other-ask")
-        self.assertIn("does not name", str(cm.exception))
-        self.answer(self.fri)  # answered Friday, used Saturday
+            release.allow("web", self.ask, now=self.fri)  # the ask names app only
+        self.assertIn("not 'web'", str(cm.exception))
+        self.answer(self.sat)  # Friday's ask, answered and used on Saturday
+        with self.assertRaises(FactoryError) as cm:
+            self.grant(self.sat)
+        self.assertIn("not 'app' on 2026-11-07", str(cm.exception))
+        self.ask = release.override_ask(["app"], "x", now=self.sat)["id"]
+        self.answer(self.fri)  # today's ask carrying yesterday's answer time
         with self.assertRaises(FactoryError) as cm:
             self.grant(self.sat)
         self.assertIn("not today", str(cm.exception))
         self.assertEqual(release.release()["day_overrides"], {})
+
+    def test_resolved_ask_grants_and_bad_answer_time_refused(self):
+        ans = store.read("answers.json", {})
+        ans[self.ask]["at"] = "not a time"
+        store.write("answers.json", ans)
+        with self.assertRaises(FactoryError) as cm:
+            self.grant(self.fri)
+        self.assertIn("answered on None", str(cm.exception))
+        with store.lock():
+            store.close_item(self.ask)  # resolved, with the owner's answer kept only on the item
+            box = store.inbox()
+            box["resolved"][-1]["answer"] = {"choice": "a", "note": "", "at": "2026-11-06T06:00:00Z"}
+            store.write("inbox.json", box)
+        store.write("answers.json", {})
+        self.assertEqual(self.grant(self.fri)["ask"], self.ask)
+
+    def test_override_ask_refuses_unknown_products(self):
+        with self.assertRaises(FactoryError):
+            release.override_ask(["app", "nope"], "x", now=self.fri)
 
     def test_one_answer_grants_a_product_once(self):
         self.grant(self.fri)

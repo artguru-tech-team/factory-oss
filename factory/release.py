@@ -183,6 +183,7 @@ DEFAULT_RELEASE = {
     "queue_log": [],
     "queue_asked": {},
     "day_overrides": {},
+    "day_override_used": [],
 }
 
 ALLOWED_FLOWS = ("release-branch", "gitflow", "pr", "factory")
@@ -270,6 +271,8 @@ def release():
             data["queue_asked"] = {}
         if "day_overrides" not in data:
             data["day_overrides"] = {}
+        if "day_override_used" not in data:
+            data["day_override_used"] = []
         products = data.get("products")
         paused = data.get("paused")
         holds = data.get("holds")
@@ -296,6 +299,7 @@ def release():
             and all(isinstance(k, str) and isinstance(v, list) for k, v in queue_asked.items())
             and isinstance(day_overrides, dict)
             and all(isinstance(k, str) and isinstance(v, dict) for k, v in day_overrides.items())
+            and isinstance(data.get("day_override_used"), list)
         )
         if ok:
             for k, v in products.items():
@@ -926,43 +930,63 @@ def resume(product: str = "*") -> dict:
     return data["paused"]
 
 
-def allow(product: str, ask_id: str, choice: str, now: datetime | None = None) -> dict:
+def override_ask(products: list[str], why: str, thread: str = "", now: datetime | None = None) -> dict:
+    """Open the one kind of ask a day override accepts: option a = release these products today despite the
+    weekend or Friday rule. The item carries release_override {products, date}; allow() checks it, not free text."""
+    with store.lock():
+        data = release()
+        unknown = [p for p in products if p not in data.get("products", {})]
+        if not products or unknown:
+            raise FactoryError(f"unknown product(s): {', '.join(unknown) or '(none given)'}")
+        day = _now_utc(now).astimezone(TUNIS).date().isoformat()
+        names = ", ".join(products)
+        project = data["products"][products[0]].get("project") or "release"
+        return store.insert_ask_item(
+            project, "action", f"Release {names} today ({day}) despite the weekend or Friday rule?",
+            f"The day rules hold {names} today. Yes lifts them for today only; every other gate still applies.",
+            why, [["a", f"Yes: release {names} today"], ["b", "No: wait for the next normal run"]], "b",
+            "The day rules exist because fewer people watch a weekend or Friday release.", "release", thread,
+            extra={"release_override": {"products": list(products), "date": day}})
+
+
+def allow(product: str, ask_id: str, now: datetime | None = None) -> dict:
     """Skip the day rules (weekend wait, Friday bug/fix filter) for `product` today, Africa/Tunis time.
 
-    One owner answer grants one product one day: the ask must name the product, carry the owner's answer (no `by`)
-    with exactly `choice`, be answered today, and not have granted this product before."""
-    # ponytail: binding is by text (the product named in the ask) and by the stated choice, not by a typed
-    # "override" ask kind; a dedicated ask kind is the upgrade if this is ever misused.
+    Only an ask opened by override_ask() for this product and today, answered "a" by the owner today, grants it,
+    once per product. Trust assumption: an answer without `by` is the owner's (the inbox write path adds `by` for
+    every agent and worker answer)."""
     with store.lock():
         data = release()
         if product not in data.get("products", {}):
             raise FactoryError(f"unknown product {product!r}")
+        day = _now_utc(now).astimezone(TUNIS).date().isoformat()
         box = store.inbox()
         item = next((x for x in box.get("items", []) + box.get("resolved", []) if x.get("id") == ask_id), None)
-        ans = store.read("answers.json", {}).get(ask_id) or (item or {}).get("answer")
-        if not item or not isinstance(ans, dict) or ans.get("by"):
-            raise FactoryError(f"ask {ask_id!r} has no owner answer (unanswered, unknown, or answered by an agent)")
-        if ans.get("choice") != choice:
-            raise FactoryError(f"ask {ask_id!r}: the owner chose {ans.get('choice')!r}, not {choice!r}")
-        text = " ".join(str(item.get(k) or "") for k in ("title", "short", "context")).lower()
-        if product.lower() not in text:
-            raise FactoryError(f"ask {ask_id!r} does not name {product!r}")
-        tz_now = _now_utc(now).astimezone(TUNIS)
-        day = tz_now.date().isoformat()
+        grant = (item or {}).get("release_override")
+        if not isinstance(grant, dict):
+            raise FactoryError(f"ask {ask_id!r} is not a release override ask: open one with `factory release override-ask`")
+        if product not in (grant.get("products") or []) or grant.get("date") != day:
+            raise FactoryError(f"ask {ask_id!r} covers {grant.get('products')} on {grant.get('date')}, not {product!r} on {day}")
+        ans = store.read("answers.json", {}).get(ask_id) or item.get("answer")
+        if not isinstance(ans, dict) or ans.get("by"):
+            raise FactoryError(f"ask {ask_id!r} has no owner answer (unanswered, or answered by an agent)")
+        if ans.get("choice") != "a":
+            raise FactoryError(f"ask {ask_id!r}: the owner chose {ans.get('choice')!r}, not 'a' (release today)")
         try:
             answered = datetime.fromisoformat(str(ans.get("at")).replace("Z", "+00:00")).astimezone(TUNIS).date().isoformat()
         except ValueError:
             answered = None
         if answered != day:
-            raise FactoryError(f"ask {ask_id!r} was answered on {answered}, not today ({day}): ask again")
-        if any(e.get("event") == "day-override" and e.get("product") == product and (e.get("note") or "").startswith(f"ask {ask_id},")
-               for e in data["journal"]):
+            raise FactoryError(f"ask {ask_id!r} was answered on {answered}, not today ({day})")
+        key = f"{ask_id}:{product}"
+        used = data.setdefault("day_override_used", [])
+        if key in used:
             raise FactoryError(f"ask {ask_id!r} already granted {product!r} a day override")
-        label = next((o[1] for o in item.get("options") or [] if isinstance(o, list) and o and o[0] == choice), "")
-        data["day_overrides"][product] = {"date": day, "ask": ask_id, "choice": choice}
+        used.append(key)
+        data["day_override_used"] = used[-1000:]  # an ask is only valid on its own day, so old keys can go
+        data["day_overrides"][product] = {"date": day, "ask": ask_id}
         data["journal"].append({"at": _format_time(now), "product": product, "event": "day-override", "prs": [],
-                                "sha": None, "note": f"ask {ask_id}, {day}, choice {choice}: {label}"[:300],
-                                "repo": data["products"][product].get("repo", "")})
+                                "sha": None, "note": f"ask {ask_id}, {day}", "repo": data["products"][product].get("repo", "")})
         data["journal"] = data["journal"][-500:]
         save_release(data)
     return data["day_overrides"][product]
