@@ -55,6 +55,7 @@ MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><b
                b"<code>~/.factory/.key</code>: the page keeps it in a cookie and drops it from the address.</p>")
 KEY_COOKIE = "factory_key"
 PHONE_COOKIE = "factory_phone"  # the phone's session (phone.py), HttpOnly, on <instance>/m/ only
+SESSION_AGE = phone.SESSION_DAYS * 86400  # the phone cookie's Max-Age, renewed on use
 CLAIM_COOKIE = "factory_pair"  # a phone's claim on one pairing request, until the desktop confirms it
 PHONE_PAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "template", "phone.html")
 
@@ -2809,8 +2810,9 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _json(self, code, obj):
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+    def _json(self, code, obj, cookies=()):
+        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
+                   [("Set-Cookie", c) for c in cookies])
 
     other_instance = False  # a person on an instance other than #1: the machine's agents are not theirs
 
@@ -3193,17 +3195,9 @@ class Handler(BaseHTTPRequestHandler):
         # A cross-site JSON POST needs a preflight, which this server never grants (no OPTIONS).
         # octet-stream needs that preflight too
         want = "application/octet-stream" if p == "/api/uploads" else "application/json"
-        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != want:
-            return self._json(415, {"error": f"send {want}"})
-        if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
-            return self._json(403, {"error": "cross-site request refused"})
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = -1
-        max_body = MAX_MACHINE_BODY if m_push else uploads.SLICE if p == "/api/uploads" else MAX_BODY
-        if not 0 < length <= max_body:
-            return self._json(413, {"error": "body too large or empty"})
+        length = self._read_body(want, MAX_MACHINE_BODY if m_push else uploads.SLICE if p == "/api/uploads" else MAX_BODY)
+        if not length:
+            return
         if p == "/api/uploads":
             data = self.rfile.read(length)
             if len(data) != length:
@@ -3216,6 +3210,22 @@ class Handler(BaseHTTPRequestHandler):
         self._json(*POST_ROUTES[route](self, patch))
 
     # ---------- the phone app (phone.py) ----------
+
+    def _read_body(self, want, max_body):
+        """The checks every POST passes (a cookie or the Access login is the credential, so refuse what another page
+        can forge: a cross-site JSON POST needs a preflight, which this server never grants). The body length, or
+        None after answering."""
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != want:
+            return self._json(415, {"error": f"send {want}"})
+        if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
+            return self._json(403, {"error": "cross-site request refused"})
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if not 0 < length <= max_body:
+            return self._json(413, {"error": "body too large or empty"})
+        return length
 
     def _phone(self):
         """True (after answering) for the phone app's paths: /pair, /m/ and /m/api/..., on instance #1 or under
@@ -3250,10 +3260,6 @@ class Handler(BaseHTTPRequestHandler):
             self._phone_post(sub, known)
         return True
 
-    def _pjson(self, code, obj, cookies=()):
-        self._send(code, json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8",
-                   [("Set-Cookie", c) for c in cookies])
-
     def _set_cookie(self, name, value, path, max_age):
         secure = "; Secure" if self.headers.get("Cf-Ray") or self.headers.get("Cf-Connecting-Ip") else ""
         return f"{name}={value}; Path={path}; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"
@@ -3268,9 +3274,9 @@ class Handler(BaseHTTPRequestHandler):
             if who is None:  # whoever paired it is no longer an owner here
                 raise phone.Refused(401, {"error": "This phone was removed from the dashboard.", "removed": True})
         except phone.Refused as e:
-            self._pjson(e.status, e.body)
+            self._json(e.status, e.body)
             return None
-        cookies = [self._set_cookie(PHONE_COOKIE, self._cookie(PHONE_COOKIE), self.phone_base, phone.SESSION_DAYS * 86400)] if renewed else []
+        cookies = [self._set_cookie(PHONE_COOKIE, self._cookie(PHONE_COOKIE), self.phone_base, SESSION_AGE)] if renewed else []
         return pid, p, who, cookies
 
     def _phone_get(self, sub, label, name, known):
@@ -3297,10 +3303,10 @@ class Handler(BaseHTTPRequestHandler):
                     raise phone.Refused(410, {"error": "No pairing in progress on this phone. Start again."})
                 body, token = phone.status(claim)
             except phone.Refused as e:
-                return self._pjson(e.status, e.body, [self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)])
-            cookies = [self._set_cookie(PHONE_COOKIE, token, self.phone_base, phone.SESSION_DAYS * 86400),
+                return self._json(e.status, e.body, [self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)])
+            cookies = [self._set_cookie(PHONE_COOKIE, token, self.phone_base, SESSION_AGE),
                        self._set_cookie(CLAIM_COOKIE, "", self.phone_base + "api/pair/", 0)] if token else []
-            return self._pjson(200, body, cookies)
+            return self._json(200, body, cookies)
         if not sub.startswith("/m/api/"):
             return self._json(404, {"error": "not found"})
         s = self._session(known)
@@ -3308,16 +3314,16 @@ class Handler(BaseHTTPRequestHandler):
             return
         pid, p, who, cookies = s
         if sub == "/m/api/me":
-            return self._pjson(200, phone.me(pid, p, name), cookies)
+            return self._json(200, phone.me(pid, p, name), cookies)
         if sub == "/m/api/inbox":
-            return self._pjson(200, phone.inbox_view(), cookies)
+            return self._json(200, phone.inbox_view(), cookies)
         if sub == "/m/api/digest":
             d = phone.digest_data()
             waiting = len(phone.inbox_view()["items"])
             title, body = phone.notice_text(d, waiting)
-            return self._pjson(200, {**d, "waiting": waiting, "notice": None if phone.digest_empty(d) else {"title": title, "body": body}}, cookies)
+            return self._json(200, {**d, "waiting": waiting, "notice": None if phone.digest_empty(d) else {"title": title, "body": body}}, cookies)
         if sub == "/m/api/push/key":
-            return self._pjson(200, {"key": phone.public_key()}, cookies)
+            return self._json(200, {"key": phone.public_key()}, cookies)
         return self._json(404, {"error": "not found"})
 
     def _phone_post(self, sub, known):
@@ -3325,17 +3331,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(405, {"error": "GET or POST"})
         if sub not in ("/m/api/pair/start", "/m/api/answers", "/m/api/snooze", "/m/api/settings", "/m/api/signout"):
             return self._json(404, {"error": "not found"})
-        # the session is a cookie: refuse what another page can forge, as _post does
-        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
-            return self._json(415, {"error": "send application/json"})
-        if self.headers.get("Sec-Fetch-Site", "same-origin") != "same-origin":
-            return self._json(403, {"error": "cross-site request refused"})
-        try:
-            length = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            length = -1
-        if not 0 < length <= MAX_BODY:
-            return self._json(413, {"error": "body too large or empty"})
+        length = self._read_body("application/json", MAX_BODY)  # the session is a cookie: the same checks as _post
+        if not length:
+            return
         try:
             body = json.loads(self.rfile.read(length), parse_constant=_no_constant)
         except (ValueError, RecursionError):
@@ -3348,22 +3346,22 @@ class Handler(BaseHTTPRequestHandler):
                     raise phone.Refused(410 if "r" in body else 400, {"error": phone.EXPIRED if "r" in body else phone.WRONG_CODE})
                 number, claim = phone.start(r=body.get("r"), code=body.get("code"), ua=self.headers.get("User-Agent", ""))
             except phone.Refused as e:
-                return self._pjson(e.status, e.body)
-            return self._pjson(200, {"number": number}, [self._set_cookie(CLAIM_COOKIE, claim, self.phone_base + "api/pair/", 600)])
+                return self._json(e.status, e.body)
+            return self._json(200, {"number": number}, [self._set_cookie(CLAIM_COOKIE, claim, self.phone_base + "api/pair/", 600)])
         s = self._session(known)
         if s is None:
             return
         pid, _, who, cookies = s
         if sub == "/m/api/signout":
             phone.sign_out(pid)
-            return self._pjson(200, {"signedOut": True}, [self._set_cookie(PHONE_COOKIE, "", self.phone_base, 0)])
+            return self._json(200, {"signedOut": True}, [self._set_cookie(PHONE_COOKIE, "", self.phone_base, 0)])
         if sub == "/m/api/settings":
-            return self._pjson(*phone.settings(pid, body), cookies)
+            return self._json(*phone.settings(pid, body), cookies)
         route = "/api/answers" if sub == "/m/api/answers" else "/api/inbox/snooze"
         if why := team.refusal(who, route):
-            return self._pjson(403, {"error": why, "refused": "role"})
+            return self._json(403, {"error": why, "refused": "role"})
         status, out = save_answers(body, who) if route == "/api/answers" else save_snooze(body)
-        return self._pjson(status, out, cookies)
+        return self._json(status, out, cookies)
 
     def log_message(self, fmt, *args):
         # never log the query string: it carries the key
