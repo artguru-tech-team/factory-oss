@@ -2568,7 +2568,8 @@ def save_starter(patch):
         if patch["action"] == "remove":
             removed = instances.remove_sample(by="starter banner")
         else:
-            removed = instances.keep_sample(by="starter banner") or {}
+            instances.keep_sample(by="starter banner")
+            removed = {}
     except store.FactoryError as e:
         return 400, {"error": str(e)}
     return 200, {"starter": False, "removed": removed}  # the built page still lists them until the next build
