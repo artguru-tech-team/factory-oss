@@ -1266,6 +1266,12 @@ class RecordTest(unittest.TestCase):
             f.write('{"task": ')  # a verdict not readable yet waits for the next run, spending no attempt
         self.assertEqual(cli_run("implement", "advance", "i1")[1], "launched none\n")
         self.assertEqual((self.statuses()[0], self.show("i1")["tickets"][0]["spool_task"]), ("building", t1["spool_task"]))
+        rec = implement._read("i1")
+        rec["tickets"][0]["spool_at"] = "2000-01-01T00:00:00Z"
+        feature._write_feature(rec, implement._rel)  # still unreadable after 6 h: invalid, never a wait forever
+        self.assertIn("t1 invalid patch (unreadable gate verdict): sent back to its builder",
+                      cli_run("implement", "advance", "i1")[1])
+        self.assertNotEqual(self.show("i1")["tickets"][0]["spool_task"], t1["spool_task"])
         self.verdict(1, patch=patch)
         out = cli_run("implement", "advance", "i1")[1]
         self.assertIn("t1 built by the isolated builder\nt1 merged at ", out)
