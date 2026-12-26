@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from factory import cli, config, cron, doctor, store, team
+from factory import cli, config, cron, doctor, instances, store, team
 
 TEAM = {"people": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"}}}
 
@@ -394,6 +394,186 @@ class AddTest(Base):
         self.assertEqual(code, 0, err)
         with store.bind(store.instance_dir("north-shop")):
             self.assertEqual(store.products()["shop"]["name"], "shop")
+
+
+class SampleTest(Base):
+    ARGS = AddTest.ARGS
+    run_cli = InitTest.run_cli
+
+    def setUp(self):
+        super().setUp()
+        config.set_value("team", TEAM)
+        write_registry(self.root)
+        self.main_before = self.main_data()
+
+    def main_data(self):
+        return {k: v for k, v in tree(self.root).items()
+                if not k.startswith("instances" + os.sep)
+                and k not in ("instances.json", ".lock", "events.jsonl", "events.1.jsonl", "events.lock")}
+
+    def add(self, *extra):
+        code, _, err = self.run_cli(*self.ARGS, *extra)
+        self.assertEqual(code, 0, err)
+        return store.instance_dir("north-shop")
+
+    def assert_main_untouched(self):
+        self.assertEqual(self.main_data(), self.main_before)
+
+    def test_create_with_sample(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            box = store.inbox()
+            self.assertEqual(len(box["items"]), 3)
+            self.assertEqual([x["title"] for x in box["items"]], [
+                "Review the starter launch plan for Sample Store",
+                "Approve the first Sample Store release checklist",
+                "Connect a data source for Sample Store"])
+            for item in box["items"]:
+                self.assertEqual((item["kind"], item["from"]), ("applied", "starter"))
+                self.assertEqual(item["reco"], "a")
+                self.assertEqual(item["options"][0], ["a", "Approve"])
+            projects = store.projects()
+            self.assertEqual(len(projects), 2)
+            self.assertEqual({p["name"] for p in projects},
+                             {"Sample Store launch", "Sample Store import fix"})
+            self.assertTrue(all(p["kind"] == "build" and p["product"] == "shop" for p in projects))
+            launch = next(p for p in projects if p["name"] == "Sample Store launch")
+            extra = store.read("agents-extra.json", {})
+            agent = extra["planner1"]
+            self.assertEqual((agent["state"], agent["task"], agent["product"], agent["project"]),
+                             ("waiting", "Sample Store starter plan", "shop", launch["id"]))
+            self.assertTrue(agent["since"] and agent["updatedAt"])
+            starter = config.get("starter")
+            self.assertTrue(starter["sample"])
+            self.assertEqual(starter["items"], [x["id"] for x in box["items"]])
+            self.assertEqual(sorted(starter["projects"]), sorted([["shop", p["id"]] for p in projects]))
+            self.assertEqual(starter["agents"], ["planner1"])
+            self.assertEqual(store.products()["shop"]["name"], "Sample Store")
+        self.assert_main_untouched()
+
+    def test_create_without_sample(self):
+        d = self.add("--no-sample")
+        with store.bind(d, "north-shop"):
+            self.assertEqual(store.inbox()["items"], [])
+            self.assertEqual(store.projects(), [])
+            self.assertNotIn("planner1", store.read("agents-extra.json", {}))
+            self.assertIsNone(config.get("starter"))
+            self.assertEqual(store.products()["shop"]["name"], "Sample Store")
+            self.assertTrue(team.person("nora@example.com").owner)
+        self.assert_main_untouched()
+
+    def test_sample_remove_deletes_only_the_sample_content(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            sample_ids = [x["id"] for x in store.inbox()["items"]]
+            store.resolve_item(sample_ids[0])  # a resolved sample item is history: removal leaves it alone
+            launch = next(p for p in store.projects() if p["name"] == "Sample Store launch")
+            unrelated = store.add_ask_item(launch["id"], "applied", "Keep me", "Keep me", "Not sample", [["a", "Yes"]],
+                                           "a", "not sample", "owner", None)  # real work filed on a sample project
+        code, _, err = self.run_cli("--instance", "north-shop", "sample", "remove")
+        self.assertEqual(code, 0, err)
+        with store.bind(d, "north-shop"):
+            box = store.inbox()
+            self.assertEqual([x["id"] for x in box["items"]], [unrelated["id"]])
+            self.assertEqual([x["id"] for x in box["resolved"]], [sample_ids[0]])
+            projects = {p["name"]: p for p in store.projects()}  # closed, not deleted
+            self.assertEqual(len(projects), 2)
+            self.assertIsNone(projects["Sample Store launch"].get("closedAt"))  # it has real work: it stays open
+            self.assertEqual(projects["Sample Store import fix"].get("closeNote"), "Sample content removed.")
+            self.assertTrue(projects["Sample Store import fix"].get("closedAt"))
+            again = store.add_project("shop", "build", "Sample Store import fix 2")
+            self.assertNotIn(again["id"], {p["id"] for p in projects.values()})  # a closed sample id is never given again
+            self.assertIn("planner1", store.read("agents-extra.json", {}))  # its project, the launch, stays open
+            self.assertEqual(config.get("starter"), {"sample": False})
+            self.assertEqual(store.products()["shop"]["name"], "Sample Store")
+            self.assertTrue(team.person("nora@example.com").owner)
+        code, _, err = self.run_cli("--instance", "north-shop", "sample", "remove")
+        self.assertEqual(code, 1)
+        self.assertIn("no sample content", err)
+        self.assert_main_untouched()
+
+    def test_a_broken_marker_is_refused_before_anything_is_removed(self):
+        d = self.add()
+        for key, bad in (("projects", [["shop"]]), ("items", [["d1"]]), ("agents", "planner1"), ("agents", 5)):  # hand edits
+            with store.bind(d, "north-shop"):
+                good = config.get("starter")
+                config.update("starter", lambda m: {**m, key: bad})
+                before = len(store.inbox()["items"])
+            code, _, err = self.run_cli("--instance", "north-shop", "sample", "remove")
+            self.assertEqual(code, 1, (key, bad))
+            self.assertIn(f"starter.{key}", err)
+            with store.bind(d, "north-shop"):
+                self.assertEqual(len(store.inbox()["items"]), before)
+                self.assertIn("planner1", store.read("agents-extra.json", {}))
+                self.assertFalse(any(p.get("closedAt") for p in store.projects()))
+                config.update("starter", lambda m: good)
+
+    def test_remove_keeps_a_used_project_and_a_later_agent_under_the_sample_handle(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            fix = next(p for p in store.projects() if p["name"] == "Sample Store import fix")
+            store.save_project({**fix, "next": ["ship the importer"]})  # the owner planned real work on it
+            extra = store.read("agents-extra.json", {})
+            store.write("agents-extra.json", {**extra, "planner1": {**extra["planner1"], "project": "other"}})
+            done = instances.remove_sample()
+            self.assertEqual((done["kept"], done["agents"]), ([fix["id"]], []))
+            self.assertIsNone(store.find_project(fix["id"]).get("closedAt"))
+            self.assertIn("planner1", store.read("agents-extra.json", {}))  # not the sample row any more
+
+    def test_remove_keeps_a_project_with_updates_and_its_agent(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            launch = next(p for p in store.projects() if p["name"] == "Sample Store launch")
+            store.append_line(f"updates/{launch['id']}.jsonl", {"text": "started the real launch"})
+            done = instances.remove_sample()
+            self.assertEqual((done["kept"], done["agents"]), ([launch["id"]], []))  # planner1 works on the kept project
+            self.assertIn("planner1", store.read("agents-extra.json", {}))
+
+    def test_remove_and_keep_refuse_an_instance_without_sample_content(self):
+        self.add("--no-sample")
+        for what in ("remove", "keep"):
+            code, _, err = self.run_cli("--instance", "north-shop", "sample", what)
+            self.assertEqual(code, 1, what)
+            self.assertIn("no sample content", err)
+
+    def test_a_remove_that_fails_halfway_is_finished_by_the_next_one(self):
+        d = self.add()
+        real, calls = store.write, []
+        def failing(rel, data):  # the second sample project cannot be saved
+            if "/projects/" in rel:
+                calls.append(rel)
+                if len(calls) == 2:
+                    raise OSError("disk full")
+            return real(rel, data)
+        with store.bind(d, "north-shop"), mock.patch.object(store, "write", failing):
+            with self.assertRaises(OSError):
+                instances.remove_sample()
+        with store.bind(d, "north-shop"):
+            self.assertTrue(config.get("starter")["sample"])  # the marker is cleared last: Remove can run again
+            done = instances.remove_sample()
+            self.assertEqual(len(done["projects"]), 2)
+            self.assertTrue(all(p.get("closedAt") for p in store.projects()))
+            self.assertNotIn("planner1", store.read("agents-extra.json", {}))
+            self.assertFalse(config.get("starter")["sample"])
+
+    def test_sample_keep_keeps_everything(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            ids = [x["id"] for x in store.inbox()["items"]]
+            pids = sorted(p["id"] for p in store.projects())
+        code, _, err = self.run_cli("--instance", "north-shop", "sample", "keep")
+        self.assertEqual(code, 0, err)
+        with store.bind(d, "north-shop"):
+            self.assertEqual([x["id"] for x in store.inbox()["items"]], ids)
+            self.assertEqual(sorted(p["id"] for p in store.projects()), pids)
+            self.assertIn("planner1", store.read("agents-extra.json", {}))
+            self.assertEqual(config.get("starter"), {"sample": False})
+            self.assertEqual(store.products()["shop"]["name"], "Sample Store")
+            self.assertTrue(team.person("nora@example.com").owner)
+        code, _, err = self.run_cli("--instance", "north-shop", "sample", "keep")
+        self.assertEqual(code, 1)
+        self.assertIn("no sample content", err)
+        self.assert_main_untouched()
 
 
 class EachTest(Base):
