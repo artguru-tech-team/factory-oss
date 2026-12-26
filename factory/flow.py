@@ -293,7 +293,8 @@ def _live_threads(rows, warnings, cfg):
     try:
         got, err = pm._cached((store.home(), "flow.sessions"), read, ttl=60, max_age=600)
         if got is None:
-            raise RuntimeError(err)
+            warnings.append(f"sessions could not be read, so owners may be wrong ({err})")
+            return {}
         if err:  # the refresh failed: the owners come from the last good read
             warnings.append("sessions could not be read again, so owners may be out of date")
         threads, agents = got

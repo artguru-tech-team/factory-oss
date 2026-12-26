@@ -1,6 +1,7 @@
 import json
 import os
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -57,7 +58,8 @@ class FlowBase(Base):
     def setUp(self):
         super().setUp()
         store.write("inbox.json", {"seq": 0, "items": [], "resolved": []})
-        pm._launch_cache.clear()  # the T3 sessions read is cached across calls
+        for c in (pm._launch_cache, pm._retry_at, pm._refreshing):  # the T3 sessions read is cached across calls
+            c.clear()
         no_github = mock.patch.object(sources, "gh_json", side_effect=AssertionError("Flow must not call GitHub"))
         no_github.start()
         self.addCleanup(no_github.stop)
@@ -219,10 +221,23 @@ class MergeTest(FlowBase):
         snapshot(life("widgets", "Build", 1))
         with mock.patch.object(flow.t3, "connect", side_effect=OSError("gone")):
             got = flow.data(NOW)
-        self.assertIn("sessions could not be read, so owners may be wrong (RuntimeError)", got["warnings"])
+        self.assertIn("sessions could not be read, so owners may be wrong (gone)", got["warnings"])
         self.assertEqual(got["rows"][0]["owner"], {"kind": "person", "name": "You"})
-        with mock.patch.object(flow.pm, "_cached", return_value=(({}, []), "gone")):  # last good read, refresh failed
+        for c in (pm._launch_cache, pm._retry_at):
+            c.clear()
+        self.thread("t-run", "widgets builder", run="running")
+        feature_record(1, 3, run_id=launched("widgets builder"))
+        self.assertEqual(self.rows()["widgets"]["thread"], "t-run")  # a good read, kept
+        later = time.time() + 61
+        with mock.patch.object(flow.t3, "connect", side_effect=OSError("gone")), \
+                mock.patch.object(pm.time, "time", return_value=later):
+            self.assertEqual(self.rows()["widgets"]["thread"], "t-run")  # served at once; the refresh runs behind it
+            for _ in range(100):  # the refresh thread records its failure
+                if pm._retry_at:
+                    break
+                threading.Event().wait(0.05)
             got = flow.data(NOW)
+        self.assertEqual(got["rows"][0]["thread"], "t-run")  # the last good read stays
         self.assertIn("sessions could not be read again, so owners may be out of date", got["warnings"])
 
     def test_resolved_questions_stop_waiting_at_once(self):
