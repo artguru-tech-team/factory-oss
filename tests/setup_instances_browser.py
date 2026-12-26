@@ -69,7 +69,7 @@ def main():
             seed(iid, c)
     subprocess.check_call([bin_path, "instances", "each", "--", bin_path, "build"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     tokens = {e.split("@")[0]: jwt.encode({"iss": TEAM_URL, "aud": "aud-1", "email": e}, key, algorithm="RS256")
-              for e in ("olive@example.com", "dan@example.com", "ann@example.com")}
+              for e in ("olive@example.com", "dan@example.com", "ann@example.com", "north-shop@example.com")}
     srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
     sys.stdout.write(json.dumps({"url": f"http://127.0.0.1:{srv.server_address[1]}", "factoryHome": root, "tokens": tokens,
                                  "content": CONTENT}) + "\n")

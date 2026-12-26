@@ -90,28 +90,31 @@ def _starter_marker():
 
 
 def remove_sample(by="sample remove"):
-    """Delete the sample inbox items, projects and agent in the current home, then clear the starter marker."""
+    """Delete the sample inbox items, projects and agent in the current home, then clear the starter marker.
+    Returns what was sample content: {items: [ids], projects: [ids], agents: [handles]}, for the page to drop."""
     marker = _starter_marker()
     ids = set(marker.get("items") or [])
+    projects, marked_agents = marker.get("projects") or [], marker.get("agents") or []
     with store.lock():
         box = store.inbox()
         kept = [x for x in box["items"] if x.get("id") not in ids]
         if len(kept) != len(box["items"]):
             box["items"] = kept
             store.write("inbox.json", box)
-        for product, pid in marker.get("projects") or []:
+        for product, pid in projects:
             check_id(product, "product key")  # the marker is config: a hand edit must not point a delete elsewhere
             check_id(pid, "project id")
             rel = store.project_rel(product, pid)
             if os.path.exists(store.path(rel)):
                 os.unlink(store.path(rel))
         extra = store.read("agents-extra.json", {})
-        agents = [h for h in marker.get("agents") or [] if h in extra]
+        agents = [h for h in marked_agents if h in extra]
         for h in agents:
             extra.pop(h)
         if agents:
             store.write("agents-extra.json", extra)
     config.update("starter", lambda _: {"sample": False}, by=by)
+    return {"items": sorted(ids), "projects": [pid for _, pid in projects], "agents": marked_agents}
 
 
 def keep_sample(by="sample keep"):

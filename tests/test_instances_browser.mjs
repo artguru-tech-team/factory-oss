@@ -12,7 +12,7 @@
 //
 // Usage: PLAYWRIGHT=/path/to/playwright/index.mjs SHOTS_DIR=/tmp/shots node tests/test_instances_browser.mjs
 
-import { spawn } from "node:child_process";
+import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -240,12 +240,56 @@ try {
     check(`${width} px: no console error or failed API call (create)`, own.errors.length === 0, own.errors.slice(0, 5).join(" | "));
     await own.ctx.close();
   }
+  // the pages of the instances the form made (the server never builds on its own; cron does)
+  const testEnv = base => ({
+    FACTORY_T3_DB: path.join(base, "statev2.sqlite"), FACTORY_USAGE_CACHE: path.join(base, "usage-scan-cache.json"),
+    FACTORY_OPENCODE_DB: path.join(base, "opencode.db"), FACTORY_ANTIGRAVITY_DIR: path.join(base, "antigravity"),
+    FACTORY_CLAUDE_PROJECTS: path.join(base, "projects"), FACTORY_CLAUDE_SKILLS: path.join(base, "skills"),
+    FACTORY_AGENTS_SKILLS: path.join(base, "agents-skills"), FACTORY_PLUGINS_FILE: path.join(base, "plugins.json"),
+    FACTORY_T3_CACHE_DIR: path.join(base, "t3-caches"),
+  });
+  execFileSync(path.join(repoRoot, "bin", "factory"), ["instances", "each", "--", path.join(repoRoot, "bin", "factory"), "build"], {
+    env: { ...process.env, FACTORY_HOME: info.factoryHome, ...testEnv(info.factoryHome) }, stdio: "pipe",
+  });
   const added = await login("ann");
   await added.page.goto(`${info.url}/i/acme-studio/#/all/settings/team/people`, { waitUntil: "networkidle" });
   await added.page.waitForSelector("[data-tm-add]", { timeout: 5000 }).catch(() => {});
   check("the owner of an added instance has no Create a new instance", (await added.page.$("[data-ic-form]")) === null
     && (await text(added.page)).includes("Add a person"));
   await added.ctx.close();
+
+  // starter content banner (multi-tenant phase 4): north-shop's owner removes the sample from its Today
+  const nora = await login("north-shop");
+  await nora.page.goto(`${info.url}/i/north-shop/#/all/inbox/waiting`, { waitUntil: "networkidle" });
+  await nora.page.waitForSelector("[data-starter-banner]", { timeout: 5000 }).catch(() => {});
+  const banner = await nora.page.$eval("[data-starter-banner]", el => el.innerText).catch(() => "");
+  check("north-shop Today shows the Starter content banner", banner.includes("Starter content. This instance has sample items, projects and an agent for its first product. Remove them, or keep them as your own."), banner);
+  const starterBtns = await nora.page.$$eval("[data-starter]", els => els.map(e => e.textContent.trim()));
+  check("the banner offers Remove sample content and Keep it", starterBtns.join() === "Remove sample content,Keep it", starterBtns.join());
+  check("north-shop Today shows its sample item", (await text(nora.page)).includes("Review the starter launch plan for Sample Store"));
+  await nora.page.screenshot({ path: path.join(outDir, "07-starter-before.png") });
+  const sampleNames = () => nora.page.evaluate(() => [...DATA.projects.map(p => p.name), ...DATA.agents.map(a => a.hc)]);
+  const beforeNames = await sampleNames();
+  check("north-shop's page lists its sample project and agent", beforeNames.includes("Sample Store launch") && beforeNames.includes("planner1"), beforeNames.join());
+  await nora.page.click('[data-starter="remove"]');
+  await nora.page.waitForFunction(() => !document.querySelector("[data-starter-banner]") && !document.querySelector("#main").innerText.includes("Review the starter launch plan for Sample Store"), { timeout: 5000 }).catch(() => {});
+  const afterStarter = await text(nora.page);
+  check("after Remove sample content the banner is gone", (await nora.page.$("[data-starter-banner]")) === null);
+  check("after Remove sample content the sample item is gone", !afterStarter.includes("Review the starter launch plan for Sample Store"), afterStarter.slice(0, 200));
+  check("after Remove sample content the toast says the policies and product stay", (await nora.page.innerText("#toast").catch(() => "")).includes("Sample content removed. The policies and the product stay."));
+  const afterNames = await sampleNames();
+  check("after Remove the page drops the sample projects and agent without a rebuild", !afterNames.some(n => n.startsWith("Sample Store") || n === "planner1"), afterNames.join());
+  await nora.page.reload({ waitUntil: "networkidle" });  // the built page is from before the remove until the next build
+  await nora.page.waitForSelector("[data-starter-banner]", { timeout: 5000 }).catch(() => {});
+  if (await nora.page.$("[data-starter-banner]")) {
+    await nora.page.click('[data-starter="remove"]');
+    await nora.page.waitForFunction(() => !document.querySelector("[data-starter-banner]"), { timeout: 5000 }).catch(() => {});
+    check("a page built before the remove drops the banner on a second click", (await nora.page.$("[data-starter-banner]")) === null);
+    nora.errors.splice(0, nora.errors.length, ...nora.errors.filter(e => !e.startsWith("400 /i/north-shop/api/starter") && !e.includes("status of 400")));  // that 400 is the expected answer
+  }
+  await nora.page.screenshot({ path: path.join(outDir, "08-starter-after.png") });
+  check("north-shop: no console error or failed API call (starter banner)", nora.errors.length === 0, nora.errors.slice(0, 5).join(" | "));
+  await nora.ctx.close();
 } catch (err) {
   problems.push(`test crashed: ${err.stack || err}`);
 }

@@ -38,3 +38,24 @@ document.addEventListener("submit",e=>{
     .then(b=>{IC.busy=false;IC.made=b.created;IC.f={name:"",productName:"",ownerName:"",ownerEmail:"",sample:true};instList={instances:b.instances,current:b.current};ffToast("Instance created.");render()})
     .catch(err=>{IC.busy=false;IC.err=err.message;render()});
 });
+
+/* ---------- Starter content banner: the owner of a new instance removes or keeps its sample content ---------- */
+var starterBusy=false;  // var: the first render() calls starterBanner() before this file's own statements
+function starterBanner(){
+  if(!DATA.starter||!dlOwner())return "";
+  const dis=starterBusy?"disabled":"";
+  return `<div class="banner starter-banner" data-starter-banner role="status"><span><b style="color:var(--paper)">Starter content.</b> This instance has sample items, projects and an agent for its first product. Remove them, or keep them as your own.</span><span class="starter-acts"><button type="button" class="btn sm" data-starter="remove" ${dis}>Remove sample content</button><button type="button" class="btn sm" data-starter="keep" ${dis}>Keep it</button></span></div>`;
+}
+function starterPost(action){
+  if(starterBusy)return;
+  starterBusy=true;renderPreservingDraft();
+  ffPostJson("api/starter",{action})
+    .then(b=>{starterBusy=false;DATA.starter=false;
+      const r=b.removed||{},has=(list,id)=>(list||[]).includes(id);  // the built page lists them until the next build
+      DATA.levers=DATA.levers.filter(l=>!has(r.items,l.id));DATA.projects=DATA.projects.filter(p=>!has(r.projects,p.id));DATA.agents=DATA.agents.filter(a=>!has(r.agents,a.hc));
+      render();ffToast(action==="remove"?"Sample content removed. The policies and the product stay.":"Sample content kept.");pollInbox()})
+    .catch(err=>{starterBusy=false;
+      if(err.status===400&&/no sample content/.test(err.message)){DATA.starter=false;render();ffToast("The sample content was already removed or kept.");return}  // a page built before that
+      renderPreservingDraft();ffToast(err.message||"The server did not answer",false,true)});
+}
+document.addEventListener("click",e=>{const b=e.target.closest?.("[data-starter]");if(b)starterPost(b.dataset.starter)});
