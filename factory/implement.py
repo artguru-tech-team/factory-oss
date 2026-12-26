@@ -654,9 +654,9 @@ def _timed_out(t):
 
 
 def _pickup(rec, t):
-    """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal or no verdict in
-    fixlane.TIMEOUT_HOURS holds it invalid, which sends it back as a new spool task (then a fresh one,
-    then the owner). The judged task folder is removed. Returns a line for advance, or None while the build runs;
+    """One look at t's spool task. A gate-checked patch makes the ticket built; a refusal, or no readable verdict
+    in fixlane.TIMEOUT_HOURS (an unreadable one waits until then), holds it invalid, which sends it back as a new
+    spool task (then a fresh one, then the owner). The judged task folder is removed. Returns a line for advance, or None while the build runs;
     raises FactoryError, leaving the ticket waiting, when the verdict cannot be looked at. The caller holds the
     record lock."""
     task_id, base, pos = t["spool_task"], t["spool_base"], t["position"]
