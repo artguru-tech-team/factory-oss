@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest import mock
 
-from factory import cli, config, cron, doctor, store, team
+from factory import cli, config, cron, doctor, instances, store, team
 
 TEAM = {"people": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"}}}
 
@@ -492,16 +492,39 @@ class SampleTest(Base):
 
     def test_a_broken_marker_is_refused_before_anything_is_removed(self):
         d = self.add()
+        for key, bad in (("projects", [["shop"]]), ("items", [["d1"]]), ("agents", "planner1"), ("agents", 5)):  # hand edits
+            with store.bind(d, "north-shop"):
+                good = config.get("starter")
+                config.update("starter", lambda m: {**m, key: bad})
+                before = len(store.inbox()["items"])
+            code, _, err = self.run_cli("--instance", "north-shop", "sample", "remove")
+            self.assertEqual(code, 1, (key, bad))
+            self.assertIn(f"starter.{key}", err)
+            with store.bind(d, "north-shop"):
+                self.assertEqual(len(store.inbox()["items"]), before)
+                self.assertIn("planner1", store.read("agents-extra.json", {}))
+                self.assertFalse(any(p.get("closedAt") for p in store.projects()))
+                config.update("starter", lambda m: good)
+
+    def test_a_remove_that_fails_halfway_is_finished_by_the_next_one(self):
+        d = self.add()
+        real, calls = store.write, []
+        def failing(rel, data):  # the second sample project cannot be saved
+            if "/projects/" in rel:
+                calls.append(rel)
+                if len(calls) == 2:
+                    raise OSError("disk full")
+            return real(rel, data)
+        with store.bind(d, "north-shop"), mock.patch.object(store, "write", failing):
+            with self.assertRaises(OSError):
+                instances.remove_sample()
         with store.bind(d, "north-shop"):
-            config.update("starter", lambda m: {**m, "projects": [["shop"]]})  # a hand edit
-            before = len(store.inbox()["items"])
-        code, _, err = self.run_cli("--instance", "north-shop", "sample", "remove")
-        self.assertEqual(code, 1)
-        self.assertIn("starter.projects", err)
-        with store.bind(d, "north-shop"):
-            self.assertEqual(len(store.inbox()["items"]), before)
-            self.assertIn("planner1", store.read("agents-extra.json", {}))
-            self.assertTrue(config.get("starter")["sample"])
+            self.assertTrue(config.get("starter")["sample"])  # the marker is cleared last: Remove can run again
+            done = instances.remove_sample()
+            self.assertEqual(len(done["projects"]), 2)
+            self.assertTrue(all(p.get("closedAt") for p in store.projects()))
+            self.assertNotIn("planner1", store.read("agents-extra.json", {}))
+            self.assertFalse(config.get("starter")["sample"])
 
     def test_sample_keep_keeps_everything(self):
         d = self.add()
