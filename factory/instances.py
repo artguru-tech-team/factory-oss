@@ -69,7 +69,7 @@ def _write_sample(product, product_name, by):
             item = store.insert_ask_item(
                 launch["id"], "applied", title, title[:80],
                 f"A sample item for {product_name}, applied by default: it shows how Today lists agent choices.",
-                options, "a", "Sample content: the instance owner can remove it or keep it.", "starter", None)
+                options, "a", "Sample content: Remove sample content on the Today banner clears it.", "starter", None)
             item_ids.append(item["id"])
         now = store.now_iso()
         extra = store.read("agents-extra.json", {})
