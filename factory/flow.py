@@ -285,20 +285,28 @@ def _live_threads(rows, warnings, cfg):
     """{item id: (thread id, role name)} for the project rows with a live session: its feature run, its autopilot
     session, then its other agents that have not failed. One read of T3 for the whole table."""
     from . import ask  # ask imports this module for its item context
-    def read():  # ~5 s on a busy T3 database: a read over 60 s old is served at once and refreshed in the background
-        products, projects = store.products(), store.projects()
-        with closing(t3.connect()) as con:
-            proj = t3.load_projections(con)
-            return proj["threads"], t3.agents(products, projects, con=con, proj=proj)[0]
     try:
-        got, err = pm._cached((store.home(), "flow.sessions"), read, ttl=60, max_age=600)
+        auto = store.autopilot()["projects"]
+        # the runs and autopilot sessions the rows name: one the cached read has not seen was started since
+        named = frozenset([r["run"] for r in rows if r.get("run")] + [e["thread"] for e in auto.values() if e.get("thread")])
+
+        def read():  # ~5 s on a busy T3 database: a read over 60 s old is served at once and refreshed in the background
+            products, projects = store.products(), store.projects()
+            with closing(t3.connect()) as con:
+                proj = t3.load_projections(con)
+                return named, proj["threads"], t3.agents(products, projects, con=con, proj=proj)[0]
+        key = (store.home(), "flow.sessions")
+        got, err = pm._cached(key, read, ttl=60, max_age=600)
+        if got is not None and not named <= got[0]:  # read again now, so a session just started shows as owner
+            with pm._cache_lock:
+                pm._launch_cache.pop(key, None)
+            got, err = pm._cached(key, read, ttl=60, max_age=600)
         if got is None:
             warnings.append(f"sessions could not be read, so owners may be wrong ({err})")
             return {}
         if err:  # the refresh failed: the owners come from the last good read
             warnings.append("sessions could not be read again, so owners may be out of date")
-        threads, agents = got
-        auto = store.autopilot()["projects"]
+        _, threads, agents = got
     except Exception as e:
         warnings.append(f"sessions could not be read, so owners may be wrong ({type(e).__name__})")
         return {}

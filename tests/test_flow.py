@@ -217,6 +217,13 @@ class MergeTest(FlowBase):
         pm._launch_cache.clear()
         self.assertEqual(self.rows()["widgets"]["thread"], "t-run")
 
+    def test_a_run_started_after_the_cached_read_owns_at_once(self):
+        snapshot(life("widgets", "Build", 1))
+        self.assertIsNone(self.rows()["widgets"]["thread"])  # cached with no session
+        self.thread("t-new", "widgets builder", run="running")
+        feature_record(1, 3, run_id="t-new")
+        self.assertEqual(self.rows()["widgets"]["thread"], "t-new")
+
     def test_unreadable_sessions_warn_and_a_stale_read_says_so(self):
         snapshot(life("widgets", "Build", 1))
         with mock.patch.object(flow.t3, "connect", side_effect=OSError("gone")):
