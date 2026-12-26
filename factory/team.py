@@ -206,6 +206,7 @@ RULES = {
     "/api/inbox/takeback": OWNER_ONLY,
     "/api/inbox/timeout": OWNER_ONLY,
     "/api/inbox/snooze": OWNER_ONLY,
+    "/api/instances": OWNER_ONLY,  # and only on instance #1: serve.INSTANCE_LOCAL_POST leaves it out
     "/api/levels": OWNER_ONLY,
     "/api/messages": OWNER_ONLY,
     "/api/pm": OWNER_ONLY,

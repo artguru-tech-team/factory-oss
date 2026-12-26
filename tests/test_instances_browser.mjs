@@ -214,6 +214,38 @@ try {
   await phone.page.screenshot({ path: path.join(outDir, "05-phone-acme.png") });
   check("no console error or failed API call (phone)", phone.errors.length === 0, phone.errors.slice(0, 5).join(" | "));
   await phone.ctx.close();
+
+  // create an instance (multi-tenant phase 4): an owner of instance #1 has the form; the owner of an added one has none
+  for (const [width, iid] of [[1280, "north-shop"], [390, "south-shop"]]) {
+    const own = await login("olive", width, 900);
+    await own.page.goto(`${info.url}/#/all/settings/team/people`, { waitUntil: "networkidle" });
+    await own.page.waitForSelector("[data-ic-form]", { timeout: 5000 }).catch(() => {});
+    check(`${width} px: an owner of instance #1 sees Create a new instance`, (await own.page.$("[data-ic-form]")) !== null);
+    const name = iid === "north-shop" ? "North Shop" : "South Shop";
+    await own.page.fill("#ic-name", name);
+    await own.page.fill("#ic-productName", "Sample Store");
+    await own.page.fill("#ic-ownerName", "Nora");
+    await own.page.fill("#ic-ownerEmail", `${iid}@example.com`);
+    if (iid === "south-shop") await own.page.uncheck("[data-ic-sample]");
+    const withForm = await overflow(own.page);  // the form adds no width (the picker's top bar has its own 390 px check)
+    const without = await own.page.evaluate(() => { const box = document.querySelector("[data-ic-form]").closest(".box");
+      box.style.display = "none"; const w = document.documentElement.scrollWidth - window.innerWidth; box.style.display = ""; return w; });
+    check(`${width} px: the form adds no horizontal scroll`, withForm <= Math.max(0, without), `${withForm} vs ${without}: ${await wide(own.page)}`);
+    await own.page.click("[data-ic-form] button[type=submit]");
+    await own.page.waitForSelector("[data-ic-form] ~ p.ok, p.ok[role=status]", { timeout: 5000 }).catch(() => {});
+    const t = await text(own.page);
+    check(`${width} px: the page says where its owner signs in`, t.includes(`Created ${name}`) && t.includes(`/i/${iid}/`), t.slice(-400));
+    check(`${width} px: the form is empty again`, (await own.page.inputValue("#ic-name")) === "");
+    await own.page.screenshot({ path: path.join(outDir, `06-create-${width}.png`), fullPage: true });
+    check(`${width} px: no console error or failed API call (create)`, own.errors.length === 0, own.errors.slice(0, 5).join(" | "));
+    await own.ctx.close();
+  }
+  const added = await login("ann");
+  await added.page.goto(`${info.url}/i/acme-studio/#/all/settings/team/people`, { waitUntil: "networkidle" });
+  await added.page.waitForSelector("[data-tm-add]", { timeout: 5000 }).catch(() => {});
+  check("the owner of an added instance has no Create a new instance", (await added.page.$("[data-ic-form]")) === null
+    && (await text(added.page)).includes("Add a person"));
+  await added.ctx.close();
 } catch (err) {
   problems.push(`test crashed: ${err.stack || err}`);
 }

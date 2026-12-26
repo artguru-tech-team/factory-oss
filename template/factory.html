@@ -12532,7 +12532,7 @@ function viewTeam(sec){
    ${d.problems.length?`<div class="banner stop"><span><b style="color:var(--paper)">This screen cannot save until the team config is fixed:</b> ${esc(d.problems.join("; "))}</span></div>`:""}
    ${d.me.owner?"":d.me.pm?.length?`<div class="banner"><b style="color:var(--paper)">You are PM.</b> You set who reviews and views your projects. Everything else is the owner's, apart from your own notifications. <span class="tm-chips" style="margin-top:6px">${d.me.pm.map(id=>tmBtn(`data-tm-proj="${esc(id)}"`,esc(tmProjName(id)),"Set who reviews and views this project.","btn sm tm-go")).join("")}</span></div>`:`<div class="banner warn"><span><b style="color:var(--paper)">Read only.</b> Only an owner can change the team${d.me.id?", apart from your own notifications":""}.</span></div>`}
    ${n===1&&edit?`<div class="ff-empty" style="margin-top:12px"><div class="big">Only the owner is on this team</div><div>Add someone below, then use Assign projects.</div></div>`:""}
-   ${body}${edit?tmAddHtml():""}${tmPermsHtml()}`;
+   ${body}${edit?tmAddHtml():""}${instCreateHtml()}${tmPermsHtml()}`;
 }
 /* every change goes through here: the server checks it and returns the new team */
 function tmSave(body,done){
