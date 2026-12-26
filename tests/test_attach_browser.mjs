@@ -174,7 +174,7 @@ for (const [w, h] of [[1440, 900], [390, 844]]) {
 
   await p.fill(`${form} textarea`, "Ship it. The video shows the button.");
   await p.click(`${form} button[type=submit]`);
-  await p.waitForFunction(id => document.querySelector(`#main [data-lever="${id}"]`)?.textContent.includes("with 1 video and 3 images"), lever);
+  await p.waitForFunction(id => document.querySelector(`#main .ib[data-id="${id}"]`)?.textContent.includes("with 1 video and 3 images"), lever);
   const saved = read("answers.json")[lever];
   ok(saved.files.length === 4, `4 files saved: ${JSON.stringify(saved.files)}`);
   ok(read("relay.json").some(e => e.text.includes(saved.files[0].id)), "the agent's message names the file");

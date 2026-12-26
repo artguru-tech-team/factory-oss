@@ -1064,16 +1064,20 @@ def focus_data(lv, agents, projects, prs):
     for k in (p or {}).get("prs") or []:
         mine.setdefault(k.split("#")[1], []).append(k)
     added = store.added_instance()  # an added instance owns its projects' PRs and its linked threads, not the machine's
-    named = set()
+    named = {}
     for repo, num, bare in PR_IN_TEXT.findall(text):
         key = f"{repo}#{num}" if num else (mine[bare][0] if len(mine.get(bare, [])) == 1 else None)
         row = next((v for k, v in prs.items() if key and k.lower() == key.lower()), None)
         if row and row[2] not in ("Merged", "Closed") and (not added or key.lower() in own):
-            named.add(key.lower())
+            named[key.lower()] = key
     asked = next((a for a in agents if lv.get("thread") and a.get("thread") == lv["thread"]), None)
     paused = lambda a: a.get("state") == "waiting" and t3.own_row(a) and (a is asked or bool(asked and asked.get("parent")) and a.get("hc") == asked["parent"])  # the asking session, and the one that started it
-    return {"unblocks": {"agents": sum(1 for a in agents if paused(a)),
-                         "projects": int(live and any(ph[6] for ph in phases)), "prs": len(named)},
+    waiting = [a for a in agents if paused(a)]
+    blocked = live and any(ph[6] for ph in phases)
+    return {"unblocks": {"agents": len(waiting), "projects": int(blocked), "prs": len(named)},
+            "unblocksNames": {"agents": [a.get("hc") or a.get("thread") for a in waiting if a.get("hc") or a.get("thread")],
+                              "projects": [p.get("name") or p["id"]] if blocked else [],
+                              "prs": sorted(named.values())},
             "due": min((ph[4] for ph in phases if ph[4]), default=None) if live else None}
 
 

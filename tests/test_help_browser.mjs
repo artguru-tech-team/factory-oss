@@ -459,7 +459,7 @@ try {
       // Expanded inline inbox item & growth "Why?"
       await page.goto(url + "#/all/today/waiting", { waitUntil: "networkidle" });
       await waitStable(page);
-      await page.locator("#main .ib-row").first().click();
+      await page.locator("#main .ib-exp").first().click();
       await page.waitForTimeout(80);
       record(await collectHits(page, `${tag} #/all/today/waiting[expanded]`, ["#main"]));
 

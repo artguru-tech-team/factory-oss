@@ -1,7 +1,7 @@
 /* ---------- Inbox Focus mode: the order of the queue and the words about it ----------
    Pure functions, no page globals: tests/test_focus.py loads this file alone in node.
-   An item is a lever of the page: its `unblocks` {agents, projects, prs} and `due` (a day, or null) come from
-   build.focus_data. Functions only: the first render() calls them before this file has run. */
+   An item is a lever of the page: its `unblocks` {agents, projects, prs}, `unblocksNames` of those names and
+   `due` (a day, or null) come from build.focus_data. Functions only: the first render() calls them before this file has run. */
 function focusScore(l){const u=l.unblocks||{};return (u.agents|0)+(u.projects|0)+(u.prs|0)}
 // the end of its UTC day; no deadline is Infinity, so it sorts last
 function focusDueAt(l){const t=l.due?Date.parse(l.due+"T23:59:59Z"):NaN;return isNaN(t)?Infinity:t}
@@ -14,6 +14,11 @@ function focusOrder(levers,skipped){
   const fresh=levers.filter(l=>!sk.includes(l.id)).sort(focusRank);
   return fresh.concat(sk.map(id=>levers.find(l=>l.id===id)).filter(Boolean));
 }
+// a clicked item opens first for this Focus session; the rest keep their ranked order behind it
+function focusPin(queue,id){
+  const i=id?queue.findIndex(l=>l.id===id):-1;
+  return i<=0?queue:[queue[i]].concat(queue.slice(0,i),queue.slice(i+1));
+}
 function focusPlural(n,w){return n+" "+w+(n===1?"":"s")}
 function focusUnbText(u){
   u=u||{};
@@ -22,6 +27,19 @@ function focusUnbText(u){
   if(u.projects)p.push(focusPlural(u.projects,"project"));
   if(u.prs)p.push(focusPlural(u.prs,"PR"));
   return p.length?p.join(", "):"nothing yet";
+}
+// the Unblocks badge's tooltip: the counts and the handles, project names and repo#number PRs behind them
+function focusUnbTip(l){
+  const u=l&&l.unblocks||{},n=l&&l.unblocksNames||{},p=[];
+  const add=(count,word,names)=>{
+    if(!count)return;
+    const list=(names||[]).filter(Boolean);
+    p.push(focusPlural(count,word)+(list.length?" ("+list.join(", ")+")":""));
+  };
+  add(u.agents|0,"agent",n.agents);
+  add(u.projects|0,"project",n.projects);
+  add(u.prs|0,"PR",n.prs);
+  return p.length?"Waiting on this answer: "+p.join("; ")+".":"Nothing waits on this answer yet.";
 }
 // "Due today", "Due in 3 d", "Overdue by 2 d", or "No deadline"; now is a Date
 function focusDueText(l,now){

@@ -1,8 +1,8 @@
 /* ---------- Inbox Focus mode: one waiting item at a time, full width, keys first ----------
    The queue order and its words are in focus-order.js. Answering and snoozing go through the Inbox's own requests
    (ibPostAnswer, snzSave), so roles, held asks and the snooze rules are the Inbox's. Functions and var only:
-   the first render() calls these before this file has run. */
-var FOCUS={sig:null,opener:null,open:false,prod:"all",skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0}};
+   the first render() calls these before this file has run. A click on an open Inbox row opens Focus on that item first (FOCUS.pin). */
+var FOCUS={sig:null,opener:null,open:false,prod:"all",pin:null,skipped:[],skips:[],total:0,sel:null,cur:null,card:null,ro:false,busy:false,snz:false,n:{answered:0,snoozed:0}};
 var INBOX_ERR=false;  // the last refresh of the open items failed
 function focusOn(){return Boolean(FOCUS&&FOCUS.open)}
 function focusCur(){return FOCUS.card}
@@ -40,16 +40,20 @@ function focusSetErr(v){
 // when a snooze comes back, in the browser's time zone
 function snzBackAt(until){return focusLocalAt(until)}
 
-function focusQueue(){return focusOrder(openLevers(FOCUS.prod),FOCUS.skipped)}
-function focusOpen(){
+function focusQueue(){return focusPin(focusOrder(openLevers(FOCUS.prod),FOCUS.skipped),FOCUS.pin)}
+// true when Focus opened. id: an Inbox row clicked, shown first; the rest keep their ranked order
+function focusOpen(id){
   const prod=prodOK(route.product)?route.product:"all";
-  if(focusState(prod)!=="ok")return;
-  Object.assign(FOCUS,{sig:null,opener:document.activeElement,open:true,prod,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0}});
-  FOCUS.total=openLevers(prod).length;
+  if(focusState(prod)!=="ok")return false;
+  const open=openLevers(prod);
+  if(id&&!open.some(l=>l.id===id))return false;
+  Object.assign(FOCUS,{sig:null,opener:id||null,open:true,prod,pin:id||null,skipped:[],skips:[],sel:null,cur:null,card:null,busy:false,snz:false,n:{answered:0,snoozed:0}});
+  FOCUS.total=open.length;
   document.body.classList.add("focus-on");
   $(".app").inert=true;$("#bottombar").inert=true;
   $("#focus").hidden=false;
   focusDraw();
+  return true;
 }
 function focusClose(){
   FOCUS.open=false;FOCUS.snz=false;FOCUS.sig=null;
@@ -57,7 +61,8 @@ function focusClose(){
   $(".app").inert=false;$("#bottombar").inert=false;
   $("#focus").hidden=true;$("#focus").innerHTML="";$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
   renderPreservingDraft();  // a half-typed Inbox answer stays
-  $("#main [data-focus-open]")?.focus();
+  // back to the row Focus was opened from, else to the Focus button
+  (FOCUS.opener&&$(`#main [data-focus-row="${CSS.escape(FOCUS.opener)}"]`)||$("#main [data-focus-open]"))?.focus();
 }
 function focusHead(left,total){
   const done=total?Math.round((total-left)/total*100):100;
@@ -108,8 +113,8 @@ function focusDraw(){
   // the card as a string; the poll and window focus redraw it every few seconds, and an unchanged card is left alone
   const html=`${focusHead(left,FOCUS.total)}
    <div class="fc-body"><article class="fc-card%SWAP%" data-id="${esc(l.id)}" tabindex="-1">
-    <div class="fc-chips"><span class="badge unb" ${T("Agents, projects and PRs waiting on this answer.")}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
-    <div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>
+    <div class="fc-chips"><span class="badge unb" ${T(focusUnbTip(l))}>Unblocks: ${esc(focusUnbText(l.unblocks))}</span><span class="badge ${soon?"due":""}" ${T("The soonest due day of an unfinished phase of its project.")}>${esc(due)}</span><span class="badge">${esc(prod)}${p?" · "+esc(p.name):""}</span><span class="badge mono">${esc(l.id)}</span></div>
+    <div class="fc-first" id="fcFirst"><b>Why this is first.</b> ${esc(FOCUS.pin===l.id?"You opened this one from the Inbox. The rest follow, most blocked first.":focusWhy(l,q.slice(1),FOCUS.skipped,new Date()))}</div>
     <h2>${esc(l.title)}</h2>
     ${l.short?`<p class="fc-q">${esc(l.short)}</p>`:""}
     <div class="fc-ctx">${dlBanner(l)}<p style="margin:0">${renderContext(l.context)}</p></div>
@@ -161,6 +166,7 @@ function focusAnswer(){
 function focusNext(){
   const l=focusCur();if(!l||FOCUS.busy||FOCUS.snz)return;
   const alone=focusQueue().length===1;
+  if(FOCUS.pin===l.id)FOCUS.pin=null;
   FOCUS.skipped=FOCUS.skipped.filter(x=>x!==l.id).concat(l.id);
   if(!FOCUS.skips.includes(l.id))FOCUS.skips.push(l.id);
   FOCUS.cur=null;
@@ -198,6 +204,9 @@ document.addEventListener("click",e=>{
   const o=e.target.closest("[data-focus-open]");
   if(o){focusOpen();return}
   if(e.target.closest("[data-focus-retry]")){focusRetry();return}
+  const row=e.target.closest("[data-focus-row]");
+  // a half-typed inline answer, or a Focus that cannot open: the row expands inline as before, through its chevron
+  if(row){if(dirty||!focusOpen(row.dataset.focusRow))row.closest(".ib")?.querySelector(".ib-exp")?.click();return}
   const b=e.target.closest("[data-fa]");if(!b||!focusOn())return;
   const a=b.dataset.fa;
   if(a==="pick")focusPick(+b.dataset.k);
