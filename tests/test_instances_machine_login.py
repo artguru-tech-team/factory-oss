@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from factory import autopilot, build, cli, config, ds_kit, feature, implement, levels, questions, runner, sources, store, tokens
+from factory import autopilot, build, cli, config, ds_kit, feature, implement, levels, pm, questions, runner, sources, store, tokens
 from tests import datasource_env
 from tests.test_instances import TEAM, write_registry
 
@@ -282,6 +282,17 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertEqual(len(calls), 2, calls)
         self.assertTrue(calls[1].startswith("token=MACHINE-TOKEN"), calls)
 
+    def test_the_pm_pr_state_cache_is_per_instance(self):
+        caches = []
+        src = {"rel": {}, "repos": {}, "sigs": [], "protos": [], "merged": {}, "shipped": {}}
+        project = {"id": "acme-proj", "prs": [f"{REPO}#7"], "phases": [], "createdAt": "2026-10-20T00:00:00Z"}
+        with mock.patch.object(pm.sources, "pr_state", side_effect=lambda *a, cache, **k: caches.append(cache) or (None, None)):
+            with self.on_acme():
+                pm._reached("A", "acme-prod", project, None, src, pm.datetime.now(pm.timezone.utc), [])
+            pm._reached("A", "acme-prod", project, None, src, pm.datetime.now(pm.timezone.utc), [])
+        self.assertEqual(len(caches), 2)
+        self.assertIsNot(caches[0], caches[1])  # a PR state read with acme's token never answers instance #1
+
     def test_git_of_the_merge_signs_in_with_the_instance_token(self):
         with self.on_acme(), mock.patch.object(implement.subprocess, "run") as run:
             implement._git(self.root, "fetch", "origin")
@@ -298,8 +309,9 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         os.chmod(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN), 0o644)
         with self.on_acme():
             self.assertFalse(sources.github_allowed())
-            with self.assertRaisesRegex(sources.GithubRefused, "cannot be read"):
+            with self.assertRaisesRegex(sources.GithubRefused, "cannot be read") as caught:
                 sources.run("gh", "api", "user")
+        self.assertNotIn(self.root, str(caught.exception))  # the machine's paths never reach the instance's page
         self.assertEqual(self.calls(), [])
 
     def test_instance_1_keeps_the_machine_login(self):

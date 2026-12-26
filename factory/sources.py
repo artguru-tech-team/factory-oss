@@ -22,8 +22,10 @@ class GithubRefused(FactoryError):
 
 GITHUB_REFUSED = ("GitHub is not available on this instance: it has no GitHub token of its own. The machine's operator "
                   "saves one with `factory --instance {iid} secret set github-token` (the token on stdin)")
-GITHUB_UNREADABLE = "GitHub is not available on this instance: its saved GitHub token cannot be read ({why})"
-REMOTE_GIT = frozenset({"fetch", "push", "pull", "clone", "ls-remote"})  # git that would sign in with the machine's credentials
+GITHUB_UNREADABLE = ("GitHub is not available on this instance: its saved GitHub token cannot be read (wrong mode or "
+                     "owner, or not one line). The machine's operator saves it again with "
+                     "`factory --instance {iid} secret set github-token`")
+REMOTE_GIT = frozenset({"fetch", "push", "pull", "clone", "ls-remote", "remote", "submodule", "fetch-pack", "send-pack"})  # git that would sign in with the machine's credentials
 GITHUB_TOKEN = "github-token"  # an added instance's own token, in its secrets/ (never the machine's gh login)
 GH_CONFIG = "gh-config"  # an added instance's own, empty gh config dir: gh never reads the machine's hosts.yml
 
@@ -36,8 +38,8 @@ def _instance_token():
         return None, GITHUB_REFUSED.format(iid=os.path.basename(store.home()))
     try:
         return secrets.get_secret(GITHUB_TOKEN), None
-    except (FactoryError, OSError) as e:
-        return None, GITHUB_UNREADABLE.format(why=e)
+    except (FactoryError, OSError):  # their text names the machine's path: the page of an added instance never shows it
+        return None, GITHUB_UNREADABLE.format(iid=os.path.basename(store.home()))
 
 
 def github_allowed():
