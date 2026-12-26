@@ -20,6 +20,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
 FID_RE = re.compile(r"^f[0-9]+$")
 GH_TIMEOUT = 60
 MAX_ERRORS = 3  # errors in a row before a feature fails: one gh timeout or 5xx only retries next run
+MAX_CONFLICT_FIXES = 5  # merge conflicts sent back to the reviewer before a feature fails
 
 PROTO_BRIEF = (
     "Follow the factory-prototyper agent and the factory-policies skill.\n"
@@ -54,7 +55,11 @@ REVIEW_BRIEF = (
     "and in the `spec` review JSON include every case id in `cases` (never `clean` with a failed case, an untested "
     "non-manual case, or an open `wrong`).\n"
     "Run the review loop from the factory-policies skill on PR #{pr} of {repo}; "
-    "when a round is clean, post the `factory/review=success` status on the exact head SHA; never merge.{builder_note}"
+    "when a round is clean, post the `factory/review=success` status on the exact head SHA; never merge.\n"
+    "First check `gh pr view {pr} -R {repo} --json mergeable`: if it is CONFLICTING, merge the default branch "
+    "into factory/feat/{id} (`git fetch origin && git merge origin/<default branch>`), resolve every conflict "
+    "keeping the intent of both sides (both entries in logs such as DECISIONS.md, both imports, relations and "
+    "styles), run the tests, push, and review the new head.{builder_note}"
 )
 
 
@@ -863,7 +868,7 @@ def _advance_released(rec, now_dt, now_iso, by="pm"):
         repo = rec["repo"]
         pr_info = _gh_json(
             "pr", "view", str(pr_num), "-R", repo, "--json",
-            "state,isDraft,headRefOid,baseRefName,headRepositoryOwner,statusCheckRollup,mergeCommit",
+            "state,isDraft,headRefOid,baseRefName,headRepositoryOwner,statusCheckRollup,mergeCommit,mergeable",
         )
         if not isinstance(pr_info, dict):
             raise FactoryError(f"PR #{pr_num} on {repo} returned invalid JSON")
@@ -941,6 +946,30 @@ def _advance_released(rec, now_dt, now_iso, by="pm"):
                     ),
                 )
             return _advance_result(rec, "none", pending_ev)
+
+        mergeable = pr_info.get("mergeable")
+        if mergeable == "UNKNOWN":  # GitHub is still computing it: look again next run
+            return _advance_result(rec, "none", f"PR #{pr_num} mergeability pending")
+        if mergeable == "CONFLICTING":  # the base moved under the PR: the reviewer merges it in, resolves, re-reviews
+            fixes = (rec.get("conflict_fixes") or 0) + 1
+            if fixes > MAX_CONFLICT_FIXES:
+                return fail_merge(f"PR #{pr_num} has merge conflicts ({MAX_CONFLICT_FIXES} fixes tried)")
+            with _launching(rec, f"conflict:{head_sha}",
+                            f"Launch reviewer to resolve conflicts for feature {fid} PR #{pr_num}",
+                            f"PR #{pr_num} conflicts with {base_ref}.", now_dt, by) as who:
+                if (blocked := _blocked(rec, who, now_dt)):
+                    return _advance_result(rec, "none", blocked)
+                note = (f"\nPR #{pr_num} conflicts with {base_ref}: merge origin/{base_ref} into factory/feat/{fid}, "
+                        "resolve, run the tests and push before reviewing.")
+                new_run_id = _launch(_review_brief(rec, note), f"feature {fid}: resolve conflicts", fid)
+            _resolve_if_open(ask_id)
+            updated = _move(
+                fid, now_dt, now_iso,
+                f"PR #{pr_num} conflicts with {base_ref}; launched reviewer to resolve ({new_run_id})", "reviewed",
+                at=4, cur="run", run_id=new_run_id, ask_id=None, review_sha=None, conflict_fixes=fixes,
+                msg=None, since=now_iso,
+            )
+            return _advance_result(updated, "conflict", f"PR #{pr_num} conflicts; reviewer resolving")
 
         # a refused merge raises: advance counts it, and the feature fails after MAX_ERRORS in a row
         _gh(

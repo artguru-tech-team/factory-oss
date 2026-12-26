@@ -1017,6 +1017,71 @@ class FeatureTest(unittest.TestCase):
             gh_calls,
         )
 
+    def test_merge_conflict_sends_back_to_reviewer_then_fails_after_max_fixes(self):
+        rec = self.ok("feature", "Conflict merge", "--repo", "acme/app", "--project", "p1")
+        fid = rec["id"]
+
+        def put_at_merge(sha):
+            with store.lock():
+                r = store.read(f"features/{fid}.json", {})
+                r.update(at=6, cur="wait", pr=32, review_sha=sha, ask_id="ask-c")
+                store.write(f"features/{fid}.json", r)
+                store.write("answers.json", {"ask-c": {"choice": "merge", "at": store.now_iso()}})
+
+        gh_calls = []
+        state = {"mergeable": "CONFLICTING", "sha": "sha-c1"}
+
+        def fake_gh(*args):
+            gh_calls.append(args)
+            if args[:2] == ("pr", "view") and "statusCheckRollup" in args[-1]:
+                return json.dumps({
+                    "state": "OPEN", "isDraft": False, "headRefOid": state["sha"],
+                    "baseRefName": "main", "headRepositoryOwner": {"login": "acme"},
+                    "statusCheckRollup": [], "mergeCommit": None, "mergeable": state["mergeable"],
+                })
+            if args[:2] == ("repo", "view"):
+                return json.dumps({"defaultBranchRef": {"name": "main"}})
+            if args[0] == "api" and "statuses" in args[1]:
+                return json.dumps([{"context": "factory/review", "state": "success", "creator": {"login": "bot"}}])
+            if args[:2] == ("api", "user"):
+                return "bot\n"
+            raise AssertionError(f"unexpected gh {args}")
+
+        put_at_merge("sha-c1")
+        launches_before = len(self.runner_state.launched)
+        with mock.patch.object(feature, "_gh", side_effect=fake_gh):
+            res = self.ok("feature", "advance", fid)
+        self.assertEqual(res["at"], 4)
+        self.assertEqual(res["cur"], "run")
+        self.assertFalse(any(c[:2] == ("pr", "merge") for c in gh_calls))
+        rec = self.ok("feature", "show", fid)
+        self.assertEqual(rec["conflict_fixes"], 1)
+        self.assertIsNone(rec["review_sha"])
+        self.assertEqual(len(self.runner_state.launched), launches_before + 1)
+        self.assertTrue(any("conflicts with main" in h["event"] for h in rec["history"]))
+
+        # GitHub still computing: wait, no merge, no failure
+        put_at_merge("sha-c1")
+        state["mergeable"] = "UNKNOWN"
+        with mock.patch.object(feature, "_gh", side_effect=fake_gh):
+            res = self.ok("feature", "advance", fid)
+        self.assertEqual(res["at"], 6)
+        self.assertNotEqual(res["cur"], "fail")
+        self.assertFalse(any(c[:2] == ("pr", "merge") for c in gh_calls))
+
+        # past MAX_CONFLICT_FIXES the feature fails instead of looping
+        state["mergeable"] = "CONFLICTING"
+        with store.lock():
+            r = store.read(f"features/{fid}.json", {})
+            r["conflict_fixes"] = feature.MAX_CONFLICT_FIXES
+            store.write(f"features/{fid}.json", r)
+        put_at_merge("sha-c1")
+        with mock.patch.object(feature, "_gh", side_effect=fake_gh):
+            self.ok("feature", "advance", fid)
+        rec = self.ok("feature", "show", fid)
+        self.assertEqual(rec["cur"], "fail")
+        self.assertIn("merge conflicts", rec["msg"])
+
     # Fix 2: Trusted reviewer
     def test_trusted_reviewer_config_and_fail_closed(self):
         def gh_status(login, user_out="gh-owner", user_err=None):
