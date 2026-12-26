@@ -476,11 +476,13 @@ class SampleTest(Base):
             box = store.inbox()
             self.assertEqual([x["id"] for x in box["items"]], [unrelated["id"]])
             self.assertEqual([x["id"] for x in box["resolved"]], [sample_ids[0]])
-            projects = store.projects()  # closed, not deleted: the item above still has its project
+            projects = {p["name"]: p for p in store.projects()}  # closed, not deleted
             self.assertEqual(len(projects), 2)
-            self.assertTrue(all(p.get("closedAt") and p.get("closeNote") == "Sample content removed." for p in projects))
-            again = store.add_project("shop", "build", "Sample Store launch 2")
-            self.assertNotIn(again["id"], {p["id"] for p in projects})  # a closed sample id is never given again
+            self.assertIsNone(projects["Sample Store launch"].get("closedAt"))  # it has real work: it stays open
+            self.assertEqual(projects["Sample Store import fix"].get("closeNote"), "Sample content removed.")
+            self.assertTrue(projects["Sample Store import fix"].get("closedAt"))
+            again = store.add_project("shop", "build", "Sample Store import fix 2")
+            self.assertNotIn(again["id"], {p["id"] for p in projects.values()})  # a closed sample id is never given again
             self.assertNotIn("planner1", store.read("agents-extra.json", {}))
             self.assertEqual(config.get("starter"), {"sample": False})
             self.assertEqual(store.products()["shop"]["name"], "Sample Store")
@@ -505,6 +507,25 @@ class SampleTest(Base):
                 self.assertIn("planner1", store.read("agents-extra.json", {}))
                 self.assertFalse(any(p.get("closedAt") for p in store.projects()))
                 config.update("starter", lambda m: good)
+
+    def test_remove_keeps_a_used_project_and_a_later_agent_under_the_sample_handle(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            fix = next(p for p in store.projects() if p["name"] == "Sample Store import fix")
+            store.save_project({**fix, "next": ["ship the importer"]})  # the owner planned real work on it
+            extra = store.read("agents-extra.json", {})
+            store.write("agents-extra.json", {**extra, "planner1": {**extra["planner1"], "project": "other"}})
+            done = instances.remove_sample()
+            self.assertEqual((done["kept"], done["agents"]), ([fix["id"]], []))
+            self.assertIsNone(store.find_project(fix["id"]).get("closedAt"))
+            self.assertIn("planner1", store.read("agents-extra.json", {}))  # not the sample row any more
+
+    def test_remove_and_keep_refuse_an_instance_without_sample_content(self):
+        self.add("--no-sample")
+        for what in ("remove", "keep"):
+            code, _, err = self.run_cli("--instance", "north-shop", "sample", what)
+            self.assertEqual(code, 1, what)
+            self.assertIn("no sample content", err)
 
     def test_a_remove_that_fails_halfway_is_finished_by_the_next_one(self):
         d = self.add()

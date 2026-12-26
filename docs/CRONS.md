@@ -61,7 +61,7 @@ With `instances.json` (see `factory instances init`), each instance has its own 
 last, so a failed add leaves nothing behind. `--product-name` sets the product's display name (the key by default).
 Unless `--no-sample` is given, the home also gets sample content: two build projects, three items applied by default
 and one agent, so Today is not empty. Its owner clears them with `factory --instance <id> sample remove` (the items and
-the agent go, the projects are closed so their ids are never reused) or `sample keep`; the Today banner does the same.
+the agent go, the projects are closed so their ids are never reused, except one the owner put work on, which stays open) or `sample keep`; the Today banner does the same.
 The next cron tick runs the jobs below on it too.
 Five jobs work on that data, so their cron lines run through `factory instances each --timeout <seconds> -- <command>`,
 one run per instance with `FACTORY_HOME` set to that instance's home: `build`, `autopilot`, `sweep`, `relay` and
