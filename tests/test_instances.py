@@ -299,6 +299,92 @@ class InitTest(Base):
         self.assertEqual(self.run_cli("--instance", "nope", "config", "get", "owner.name")[0], 1)
 
 
+class AddTest(Base):
+    ARGS = ("instances", "add", "north-shop", "--name", "North Shop", "--owner-email", "Nora@Example.com",
+            "--owner-name", "Nora", "--product", "shop", "--product-name", "Sample Store")
+
+    run_cli = InitTest.run_cli
+
+    def setUp(self):
+        super().setUp()
+        config.set_value("team", TEAM)
+        write_registry(self.root)
+
+    def test_needs_instances_enabled(self):
+        os.remove(os.path.join(self.root, "instances.json"))
+        store.forget_instances()
+        code, _, err = self.run_cli(*self.ARGS)
+        self.assertEqual(code, 1)
+        self.assertIn("instances init", err)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "instances", "north-shop")))
+
+    def test_creates_a_home_with_its_owner_and_first_product(self):
+        code, out, err = self.run_cli(*self.ARGS)
+        self.assertEqual(code, 0, err)
+        entry = store.instances()["north-shop"]
+        self.assertEqual((entry["name"], entry["dir"]), ("North Shop", "instances/north-shop"))
+        self.assertNotIn("primary", entry)
+        d = store.instance_dir("north-shop")
+        with store.bind(d, "north-shop"):
+            self.assertFalse(store.is_primary())
+            who = team.person("nora@example.com")
+            self.assertTrue(who.owner)
+            self.assertEqual(who.name, "Nora")
+            self.assertFalse(team.person("olive@example.com").owner)  # instance #1's owner is not on it
+            self.assertEqual(store.products()["shop"]["name"], "Sample Store")
+            self.assertEqual(store.products()["shop"]["repos"], [])  # no machine repo: its own token comes later
+        code, out, _ = self.run_cli("--instance", "north-shop", "product", "list")
+        self.assertEqual(code, 0)
+        self.assertIn("shop", out)
+        with store.bind(self.root, "main"):  # instance #1 is untouched
+            self.assertTrue(team.person("olive@example.com").owner)
+            self.assertNotIn("shop", store.products())
+
+    def test_refusals_change_nothing(self):
+        before = tree(self.root)
+        for argv, says in (
+                (("instances", "add", "acme-studio", "--name", "New", "--owner-email", "n@example.com",
+                  "--owner-name", "N", "--product", "p"), "already exists"),
+                (("instances", "add", "new-one", "--name", " acme STUDIO ", "--owner-email", "n@example.com",
+                  "--owner-name", "N", "--product", "p"), "named"),
+                (("instances", "add", "new-one", "--name", "New", "--owner-email", "not-an-email",
+                  "--owner-name", "N", "--product", "p"), "email"),
+                (("instances", "add", "Bad_Id", "--name", "New", "--owner-email", "n@example.com",
+                  "--owner-name", "N", "--product", "p"), "instance id"),
+                (("instances", "add", "new-one", "--name", "New", "--owner-email", "n@example.com",
+                  "--owner-name", "  ", "--product", "p"), "owner-name")):
+            code, _, err = self.run_cli(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn(says, err)
+        self.assertEqual({k: v for k, v in tree(self.root).items() if k != ".lock"},
+                         {k: v for k, v in before.items() if k != ".lock"})
+
+    def test_a_folder_already_there_is_never_adopted(self):
+        stray = os.path.join(self.root, "instances", "north-shop")
+        store.mkdir(stray)
+        with open(os.path.join(stray, "config.json"), "w") as f:
+            f.write("{}")
+        code, _, err = self.run_cli(*self.ARGS)
+        self.assertEqual(code, 1)
+        self.assertIn("already exists", err)
+        self.assertNotIn("north-shop", store.instances())
+        with open(os.path.join(stray, "config.json")) as f:
+            self.assertEqual(f.read(), "{}")
+
+    def test_a_failed_write_leaves_no_half_made_instance(self):
+        real = store.write
+
+        def fail(rel, data):
+            if rel == "products.json":
+                raise OSError("disk full")
+            return real(rel, data)
+        with mock.patch.object(store, "write", fail):
+            code, _, err = self.run_cli(*self.ARGS)
+        self.assertEqual(code, 1)
+        self.assertNotIn("north-shop", store.instances())
+        self.assertFalse(os.path.exists(os.path.join(self.root, "instances", "north-shop")))
+
+
 class EachTest(Base):
     """`instances each -- <cmd>`: what cron wraps around the jobs that work on one instance's data."""
 

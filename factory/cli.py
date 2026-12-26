@@ -5,6 +5,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -67,11 +68,15 @@ project_of_kind = store.project_of_kind
 
 # ---------- products ----------
 
+def new_product(key, name=None):
+    return {"name": name or key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]}
+
+
 def product_set(a):
     check_id(a.key, "product key")
     with lock():
         ps = store.products()
-        cur = ps.get(a.key, {"name": a.key, "workspaces": [], "repos": [], "run_labels": ["bug", "small-feature"]})
+        cur = ps.get(a.key) or new_product(a.key)
         if a.name:
             cur["name"] = a.name
         for field, val in (("workspaces", a.workspace), ("repos", a.repo), ("run_labels", a.run_label)):
@@ -1420,6 +1425,45 @@ def instances_init(a):
         store.write(store.REGISTRY, {"version": 1, "instances": {"main": entry}})
         store.forget_instances()
     return {"id": "main", **entry}, "ok: instances enabled; instance #1 is `main`. Restart `factory serve` to isolate requests by instance"
+
+
+def instances_add(a):
+    """Create an added instance: its home, with the owner as its only person and its first product, then its registry
+    entry. The home is complete before the entry exists, so the server never serves a half-made instance."""
+    check_id(a.id, "instance id")
+    check_id(a.product, "product key")
+    name, owner = text(a.name, "--name").strip(), text(a.owner_name, "--owner-name").strip()
+    email = team._email(a.owner_email)
+    if not email:
+        raise FactoryError("--owner-email must be an email address (ASCII)")
+    with lock():
+        reg = store.instances()
+        if reg is None:
+            raise FactoryError("this factory has one instance: run `factory instances init` first")
+        if a.id in reg:
+            raise FactoryError(f"instance {a.id!r} already exists")
+        if any(str(e.get("name", "")).strip().lower() == name.lower() for e in reg.values()):
+            raise FactoryError(f"an instance named {name!r} already exists")
+        rel = f"instances/{a.id}"
+        d = os.path.join(store.root(), rel)
+        if os.path.exists(d):
+            raise FactoryError(f"{rel} already exists in the factory home: move it away or pick another id")
+        try:
+            with store.bind(d, a.id):
+                pid = team._new_id(owner, {})
+                config.update("team", lambda _: {"people": {pid: {"email": email, "name": owner, "role": "owner"}}},
+                              by="instances add")
+                store.write("products.json", {a.product: new_product(a.product, a.product_name)})
+        except BaseException:
+            shutil.rmtree(d, ignore_errors=True)
+            raise
+        entry = {"name": name, "dir": rel, "createdAt": now_iso()}
+        doc = store.read(store.REGISTRY, {})
+        doc["instances"][a.id] = entry
+        store.write(store.REGISTRY, doc)
+        store.forget_instances()
+    return {"id": a.id, **entry, "owner": email, "product": a.product}, \
+        f"ok: instance {a.id} ({name}); owner {email}, first product {a.product}"
 
 
 def instances_list(a):
@@ -4337,6 +4381,13 @@ def parser():
     g = group("instances", "the instances on this machine (each one has its own home)")
     p = cmd(g, "init", instances_init, "enable instances: this home becomes instance #1 (`main`); no file moves")
     p.add_argument("--name", required=True, help="display name of instance #1")
+    p = cmd(g, "add", instances_add, "create an added instance with its owner and first product", write=True)
+    p.add_argument("id", help="instance id, e.g. acme-studio")
+    p.add_argument("--name", required=True, help="display name")
+    p.add_argument("--owner-email", required=True, help="login email of its first owner")
+    p.add_argument("--owner-name", required=True, help="name of its first owner")
+    p.add_argument("--product", required=True, help="key of its first product")
+    p.add_argument("--product-name", help="display name of the first product (default: the key)")
     cmd(g, "list", instances_list, "list the instances")
     p = cmd(g, "show", instances_show, "one instance and where its home is")
     p.add_argument("id")
