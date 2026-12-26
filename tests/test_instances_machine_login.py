@@ -294,10 +294,14 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertIsNot(caches[0], caches[1])  # a PR state read with acme's token never answers instance #1
 
     def test_git_of_the_merge_signs_in_with_the_instance_token(self):
-        with self.on_acme(), mock.patch.object(implement.subprocess, "run") as run:
+        with mock.patch.dict(os.environ, {"SSH_AUTH_SOCK": "MACHINE-AGENT"}), self.on_acme(), \
+                mock.patch.object(implement.subprocess, "run") as run:
             implement._git(self.root, "fetch", "origin")
         env = run.call_args.kwargs["env"]
         self.assertEqual((env["GH_TOKEN"], env["GIT_CONFIG_GLOBAL"]), ("acme-own-token", os.devnull))
+        self.assertEqual(env["HOME"], os.path.join(self.acme, sources.GH_HOME))  # never the machine's ~/.netrc
+        self.assertEqual(os.listdir(env["HOME"]), [])
+        self.assertNotIn("SSH_AUTH_SOCK", env)
         self.assertNotIn("MACHINE-TOKEN", env.values())
 
     def test_an_added_instance_runs_only_local_git(self):
