@@ -751,7 +751,7 @@ def _git(cwd, *args):
     # its config is git's default, never one a tenant or an agent wrote, so no remote URL token or extraHeader is in it.
     # No global or system config is read (GIT_ENV). The only credential is gh's: on an added instance, its own token.
     base = sources.gh_env() or os.environ
-    env = {k: v for k, v in base.items() if not k.startswith(("GIT_", "XDG_CONFIG_HOME"))} | GIT_ENV
+    env = {k: v for k, v in base.items() if not k.startswith("GIT_")} | GIT_ENV
     try:
         return subprocess.run(["git", "-C", cwd, *GIT_CFG, *args], capture_output=True, text=True, check=True,
                               timeout=300, env=env).stdout

@@ -66,7 +66,7 @@ def gh_env():
 # The git an added instance may run through run(): local reads only. Network git is refused, because no environment
 # can strip what a repo's own config holds (a token in its remote URL or an extraHeader) or what the machine's
 # ~/.netrc gives curl.
-LOCAL_GIT = frozenset({"rev-parse", "show", "log", "cat-file", "diff", "status", "ls-files", "ls-tree", "merge-base"})
+LOCAL_GIT = frozenset({"rev-parse", "show", "log"})  # what the factory runs there; none of them starts fsmonitor or a diff tool
 
 
 def _git_subcommand(args):
@@ -84,8 +84,9 @@ def no_credentials_env():
     drop = ("GH_", "GITHUB_", "GIT_", "SSH_")
     env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
     return {**env, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull, "GIT_TERMINAL_PROMPT": "0",
-            "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper",
-            "GIT_CONFIG_VALUE_0": "", "GIT_SSH_COMMAND": "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null"}
+            "GIT_ASKPASS": "", "SSH_ASKPASS": "", "GIT_NO_LAZY_FETCH": "1", "GIT_CONFIG_COUNT": "3", "GIT_CONFIG_KEY_0": "credential.helper",
+            "GIT_CONFIG_VALUE_0": "", "GIT_CONFIG_KEY_1": "core.fsmonitor", "GIT_CONFIG_VALUE_1": "false",
+            "GIT_CONFIG_KEY_2": "diff.external", "GIT_CONFIG_VALUE_2": "", "GIT_SSH_COMMAND": "ssh -F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityFile=/dev/null"}
 
 
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits

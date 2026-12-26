@@ -309,7 +309,8 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         subprocess.run(["git", "init", "-q", repo], check=True)
         with self.on_acme():
             for argv in (("git", "-C", repo, "fetch", "origin"), ("/usr/bin/git", "-c", "x.y=1", "push"),
-                         ("git", "archive", "--remote=origin", "HEAD"), ("git", "remote", "update")):
+                         ("git", "archive", "--remote=origin", "HEAD"), ("git", "remote", "update"),
+                         ("git", "-C", repo, "diff")):
                 with self.assertRaises(sources.GithubRefused, msg=argv):
                     sources.run(*argv)
             self.assertEqual(sources.run("git", "-C", repo, "rev-parse", "--is-inside-work-tree").strip(), "true")
@@ -325,6 +326,13 @@ class AddedInstanceOwnTokenTest(unittest.TestCase):
         self.assertEqual(helpers[-2:], ["store", ""])  # the command-level empty helper comes last and resets the list
         self.assertEqual((env["GIT_CONFIG_GLOBAL"], env["GIT_NO_LAZY_FETCH"]), (os.devnull, "1"))
         self.assertFalse({"GH_TOKEN", "GITHUB_TOKEN", "SSH_AUTH_SOCK"} & set(env))
+
+    def test_git_of_the_merge_on_instance_1_keeps_the_machine_login(self):
+        with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": "/machine/config"}), \
+                mock.patch.object(implement.subprocess, "run") as run:
+            implement._git(self.root, "fetch", "origin")
+        env = run.call_args.kwargs["env"]
+        self.assertEqual((env["GH_TOKEN"], env["XDG_CONFIG_HOME"]), ("MACHINE-TOKEN", "/machine/config"))
 
     def test_git_of_the_merge_needs_the_instance_token(self):
         os.remove(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN))
