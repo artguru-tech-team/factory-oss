@@ -100,6 +100,8 @@ def remove_sample(by="sample remove"):
             box["items"] = kept
             store.write("inbox.json", box)
         for product, pid in marker.get("projects") or []:
+            check_id(product, "product key")  # the marker is config: a hand edit must not point a delete elsewhere
+            check_id(pid, "project id")
             rel = store.project_rel(product, pid)
             if os.path.exists(store.path(rel)):
                 os.unlink(store.path(rel))
