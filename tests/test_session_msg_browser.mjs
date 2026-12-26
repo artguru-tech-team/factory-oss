@@ -53,7 +53,7 @@ async function runView(name, viewport, { free, known, race }) {
   console.log(`[${name}] ${viewport.width}x${viewport.height} (${free}, ${known}, ${race})`);
   const d = `#drawer [data-lm=${free}]`;
   let page = await open(viewport, free);
-  const busyHc = (await page.locator(`#drawer [data-focus-row=${known}] .badge`).first().innerText()).trim();
+  const busyHc = (await page.locator(`#drawer [data-lever=${known}] .badge`).first().innerText()).trim();
   // the server links the picked session, but this reply says the question went to busy: the badge must follow the reply
   await page.route("**/api/messages*", async route => {
     if (route.request().method() !== "POST") return route.continue();
@@ -90,7 +90,7 @@ async function runView(name, viewport, { free, known, race }) {
   check("message quotes the question", sent[0]?.raw.endsWith("): Expiry script ready, run it Thursday."), sent[0]?.raw);
   const item = readJson("inbox.json", { items: [] }).items.find(i => i.id === free);
   check("inbox.json links the question to the picked session", item?.thread === sent[0]?.thread && Boolean(item?.thread));
-  const badge = (await page.locator(`#drawer [data-focus-row=${free}] .badge`).first().innerText()).trim();
+  const badge = (await page.locator(`#drawer [data-lever=${free}] .badge`).first().innerText()).trim();
   check("row badge names the session the server reported", badge === busyHc && badge !== hc, `${badge} vs ${busyHc}`);
   check("a sent message does not hold the refresh", await page.evaluate(() => !lmDraft()));
   // a failed message holds the refresh for 5 minutes, not forever
@@ -132,7 +132,7 @@ async function runView(name, viewport, { free, known, race }) {
   await page.waitForFunction(id => DATA.levers.find(l => l.id === id).thread === "busy", race);
   check("refused send shows the reason", (await page.locator(r).innerText()).includes("belongs to another session"));
   check("refused send keeps the text", await page.inputValue(`${r} [data-lm-text]`) === "Ship it");
-  check("row retargets to the session the question has", (await page.locator(`#drawer [data-focus-row=${race}] .badge`).first().innerText()).trim() === busyHc);
+  check("row retargets to the session the question has", (await page.locator(`#drawer [data-lever=${race}] .badge`).first().innerText()).trim() === busyHc);
   check("nothing queued for the refused send", !readJson("relay.json", []).some(e => (e.raw || "").startsWith(`About ${race} (`)));
   // the status poll reports a failure: lmPoll stamps failedAt, so the refresh holds
   await page.route("**/api/messages*", async route => {

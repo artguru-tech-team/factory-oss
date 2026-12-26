@@ -193,8 +193,20 @@ try {
   check("row click opens Focus on the clicked item first", (await cardId(r.page)) === ids.f3 && (await queue(r.page))[0] === ids.f3, await cardId(r.page));
   check("row click keeps the rest in ranked order", JSON.stringify(await queue(r.page)) === JSON.stringify([ids.f3, ...ranked.filter(id => id !== ids.f3)]), JSON.stringify(await queue(r.page)));
   check("row click leaves the count at all 10 items", (await left(r.page)) === "10 of 10 left", await left(r.page));
+  check("a pinned item says it was opened from the Inbox", (await r.page.locator("#fcFirst").innerText()).includes("You opened this one from the Inbox"), await r.page.locator("#fcFirst").innerText());
   await r.page.keyboard.press("Escape");
   await r.page.locator("#focus .fc-head").waitFor({ state: "detached" });
+  check("Esc returns keyboard focus to the row Focus was opened from", await r.page.evaluate(id => document.activeElement?.dataset?.focusRow === id, ids.f3));
+  // rows Focus cannot show (answered, or drawn in the project drawer) keep the inline expand on the row itself
+  const rowKinds = await r.page.evaluate(id => {
+    const l = DATA.levers.find(x => x.id === id), drawer = leverRow(l);
+    answers[id] = { choice: l.options[0][0], at: new Date().toISOString() };
+    const answered = leverRow(l, true);
+    delete answers[id];
+    return { drawer, answered };
+  }, ids.f3);
+  check("a drawer row expands inline and carries no Focus hook", !rowKinds.drawer.includes("data-focus-row") && rowKinds.drawer.includes(`class="ib-row" type="button" aria-expanded="false" data-lever="${ids.f3}"`));
+  check("an answered Inbox row expands inline and carries no Focus hook", !rowKinds.answered.includes("data-focus-row") && rowKinds.answered.includes(`data-lever="${ids.f3}"`) && !rowKinds.answered.includes("ib-exp"));
 
   // the expand button and the inline form keep the Inbox's own behavior, and open no Focus
   await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
@@ -202,6 +214,15 @@ try {
   check("row button keeps the inline form and opens no Focus", (await r.page.locator("#focus .fc-head").count()) === 0 && (await r.page.locator(`#main [data-form="${ids.f6}"]`).isVisible()));
   await r.page.locator(`#main [data-form="${ids.f6}"] textarea`).click();
   check("clicking in the inline form does not open Focus", (await r.page.locator("#focus .fc-head").count()) === 0 && await r.page.evaluate(() => document.activeElement?.name === "note"));
+  await r.page.locator(`#main [data-form="${ids.f6}"] input[name=c]`).first().check();
+  await r.page.locator(`#main [data-form="${ids.f6}"] textarea`).fill("half typed");
+  await r.page.locator(`#main [data-focus-row="${ids.f4}"]`).click();
+  const asked = r.errors.indexOf("unexpected dialog: Discard your unsaved answer?");
+  check("with a half-typed inline answer a row click opens no Focus and asks before discarding (dismissed: the draft stays)",
+    (await r.page.locator("#focus .fc-head").count()) === 0 && asked >= 0 && (await r.page.locator(`#main [data-form="${ids.f6}"] textarea`).inputValue()) === "half typed");
+  if (asked >= 0) r.errors.splice(asked, 1);  // the prompt is the expected guard here
+  await r.page.evaluate(() => { dirty = false; });
+  if (!(await r.page.locator(`#main [data-form="${ids.f6}"]`).count())) await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
   await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
   await r.page.locator(`#main [data-form="${ids.f6}"]`).waitFor({ state: "detached" });
 
@@ -255,10 +276,10 @@ try {
   await bad.page.evaluate(() => pollInbox());
   await bad.page.waitForSelector(".focus-err");
   await bad.page.locator(`#main [data-focus-row="${ids.f3}"]`).click();
-  check("row click opens nothing while the inbox is in error", (await bad.page.locator("#focus .fc-head").count()) === 0 && (await bad.page.locator("#main [data-focus-row]").count()) === 10);
+  check("row click while the inbox is in error expands the row inline, no Focus", (await bad.page.locator("#focus .fc-head").count()) === 0 && (await bad.page.locator(`#main [data-form="${ids.f3}"]`).count()) === 1);
   await bad.page.locator(`#main [data-focus-row="${ids.f3}"]`).focus();
   await bad.page.keyboard.press("Enter");
-  check("Enter on a row opens nothing while the inbox is in error", (await bad.page.locator("#focus .fc-head").count()) === 0);
+  check("Enter on a row opens no Focus while the inbox is in error", (await bad.page.locator("#focus .fc-head").count()) === 0);
   await bad.page.unroute("**/api/inbox/open*");
   bad.errors.length = 0; bad.bad.length = 0;  // the 500 above was forced
   clean("row open while errored", bad);
