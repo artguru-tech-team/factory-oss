@@ -62,7 +62,7 @@ function focusClose(){
   $("#focus").hidden=true;$("#focus").innerHTML="";$("#focusSnz").hidden=true;$("#focusSnz").innerHTML="";
   renderPreservingDraft();  // a half-typed Inbox answer stays
   // back to the row Focus was opened from, else to the Focus button
-  ($(`#main [data-focus-row="${FOCUS.opener}"]`)||$("#main [data-focus-open]"))?.focus();
+  (FOCUS.opener&&$(`#main [data-focus-row="${CSS.escape(FOCUS.opener)}"]`)||$("#main [data-focus-open]"))?.focus();
 }
 function focusHead(left,total){
   const done=total?Math.round((total-left)/total*100):100;
@@ -205,7 +205,7 @@ document.addEventListener("click",e=>{
   if(o){focusOpen();return}
   if(e.target.closest("[data-focus-retry]")){focusRetry();return}
   const row=e.target.closest("[data-focus-row]");
-  // a half-typed inline answer, or a Focus that cannot open: the row expands inline as before (its chevron keeps the discard check)
+  // a half-typed inline answer, or a Focus that cannot open: the row expands inline as before, through its chevron
   if(row){if(dirty||!focusOpen(row.dataset.focusRow))row.closest(".ib")?.querySelector(".ib-exp")?.click();return}
   const b=e.target.closest("[data-fa]");if(!b||!focusOn())return;
   const a=b.dataset.fa;

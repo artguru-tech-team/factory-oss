@@ -13940,6 +13940,7 @@ function ibPostAnswer(id,choice,note,files){
 function ibAnswerSaved(id,choice,b){
   const {held,...saved}=b;
   for(const k in answers)delete answers[k];Object.assign(answers,saved);delete lvDrafts[id];
+  if(id===openLever)dirty=false;  // its draft is saved now (also when Focus answered it): nothing left to discard
   syncProtoWrongFromAnswer(id,choice);
   askDecided(id,choice,held);
 }

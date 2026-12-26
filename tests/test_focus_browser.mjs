@@ -223,6 +223,10 @@ try {
   if (asked >= 0) r.errors.splice(asked, 1);  // the prompt is the expected guard here
   await r.page.evaluate(() => { dirty = false; });
   if (!(await r.page.locator(`#main [data-form="${ids.f6}"]`).count())) await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
+  // an item answered while its inline draft is open leaves nothing to discard: rows open Focus again
+  await r.page.evaluate(id => { dirty = true; openLever = id; ibAnswerSaved(id, "a", { ...answers, [id]: { choice: "a", at: new Date().toISOString() } }); }, ids.f6);
+  check("answering the item with the open inline draft clears the unsaved flag", await r.page.evaluate(() => dirty === false));
+  await r.page.evaluate(id => { delete answers[id]; render(); }, ids.f6);  // back to the open, unanswered f6 form the next step closes
   await r.page.locator(`#main .ib[data-id="${ids.f6}"] .ib-exp`).click();
   await r.page.locator(`#main [data-form="${ids.f6}"]`).waitFor({ state: "detached" });
 
