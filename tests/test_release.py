@@ -946,8 +946,9 @@ class ReleaseTest(unittest.TestCase):
             "project": "c2e",
             "lastStarted": None,
             "journal": [],
+            "override": None,
         })
-        self.assertEqual(set(res.keys()), {"paused", "hold", "verdict", "mode", "project", "lastStarted", "journal"})
+        self.assertEqual(set(res.keys()), {"paused", "hold", "verdict", "mode", "project", "lastStarted", "journal", "override"})
 
         t0 = datetime(2026, 11, 5, 10, 0, 0, tzinfo=timezone.utc)
         release.record("app", "rolled-back", note="broken deploy", now=t0)
@@ -1857,6 +1858,97 @@ class ReleaseDecideTest(unittest.TestCase):
         res = release.decide(prs, self.empty_state, "c2e", True, self.mon)
         self.assertEqual((res["verdict"], res["ship"]), ("cherry-pick", list(range(1, 11))))
         self.assertEqual([h["reason"] for h in res["held"]], ["over the 10-PR cap"] * 2)
+
+
+class ReleaseDayOverrideTest(unittest.TestCase):
+    """`factory release allow`: an owner-answered ask lifts the weekend and Friday rules for today only."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        os.environ["FACTORY_HOME"] = self.tmp.name
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(os.environ.pop, "FACTORY_HOME", None)
+        tz = ZoneInfo("Africa/Tunis")
+        self.fri = datetime(2026, 11, 6, 7, 30, tzinfo=tz)
+        self.sat = datetime(2026, 11, 7, 7, 30, tzinfo=tz)
+        self.sun = datetime(2026, 11, 8, 7, 30, tzinfo=tz)
+        code, _, err = run("release", "product", "add", "app", "--repo", "acme/app", "--flow", "release-branch",
+                           "--project", "p")
+        self.assertEqual(code, 0, err)
+        store.write("answers.json", {
+            "owner-ask": {"choice": "a", "note": "", "at": "2026-11-06T06:00:00Z"},
+            "agent-ask": {"choice": "a", "note": "", "at": "2026-11-06T06:00:00Z", "by": {"id": "pm", "name": "PM"}},
+        })
+        self.ci = True
+
+    def plan(self, now, prs=None):
+        prs = [make_pr(1, color="green", labels=["feature"])] if prs is None else prs
+        with mock.patch("factory.release.newest_green_sha", return_value=(None, None)), \
+             mock.patch("factory.release.unreleased_prs", return_value=(prs, "basesha", [])), \
+             mock.patch("factory.release.ci_green", side_effect=lambda *a, **k: self.ci), \
+             mock.patch("factory.relay.enqueue_message"):
+            return release.plan(now=now, dry=True)["app"]
+
+    def test_saturday_waits_then_ships_then_expires(self):
+        self.assertEqual(self.plan(self.sat)["reasons"], ["weekend"])
+        release.allow("app", "owner-ask", now=self.sat)
+        v = self.plan(self.sat)
+        self.assertEqual((v["verdict"], v["ship"]), ("ship-all", [1]))
+        self.assertEqual(self.plan(self.sun)["reasons"], ["weekend"])  # the next day it is gone
+
+    def test_friday_non_fix_waits_then_ships(self):
+        self.assertEqual(self.plan(self.fri)["reasons"], ["Friday: no green bug/fix PR"])
+        release.allow("app", "owner-ask", now=self.fri)
+        v = self.plan(self.fri)
+        self.assertEqual((v["verdict"], v["ship"]), ("ship-all", [1]))
+
+    def test_friday_override_expires_next_day(self):
+        release.allow("app", "owner-ask", now=self.fri)
+        self.assertEqual(self.plan(self.sat)["reasons"], ["weekend"])
+
+    def test_agent_unanswered_and_missing_asks_refused(self):
+        for ask in ("agent-ask", "never-asked"):
+            with self.assertRaises(FactoryError) as cm:
+                release.allow("app", ask, now=self.fri)
+            self.assertIn("no owner answer", str(cm.exception))
+        store.write("answers.json", {})
+        with self.assertRaises(FactoryError):
+            release.allow("app", "owner-ask", now=self.fri)
+        self.assertEqual(release.release()["day_overrides"], {})
+        self.assertEqual(self.plan(self.fri)["verdict"], "wait")
+
+    def test_unknown_product_refused(self):
+        with self.assertRaises(FactoryError) as cm:
+            release.allow("nope", "owner-ask", now=self.fri)
+        self.assertIn("unknown product", str(cm.exception))
+
+    def test_red_ci_and_pause_still_block(self):
+        release.allow("app", "owner-ask", now=self.sat)
+        self.ci = False
+        self.assertEqual(self.plan(self.sat)["reasons"], ["CI is not green"])
+        self.ci = True
+        release.pause("app")
+        self.assertEqual(self.plan(self.sat)["reasons"], ["paused"])
+
+    def test_factory_flow_friday_override(self):
+        state = {"products": {"app": {"flow": "factory", "pr_cap": 1}}}
+        prs = [make_pr(1, color="green", labels=["feature"]), make_pr(2, "2026-11-01T11:00:00Z", labels=["feature"])]
+        self.assertEqual(release.decide(prs, state, "app", True, self.fri)["verdict"], "wait")
+        state["day_overrides"] = {"app": {"date": "2026-11-06", "ask": "owner-ask"}}
+        v = release.decide(prs, state, "app", True, self.fri)  # over the cap: the factory ships all of main
+        self.assertEqual((v["verdict"], v["ship"]), ("ship-all", [1, 2]))
+
+    def test_status_shows_override_and_journal(self):
+        code, obj, err = run("release", "allow", "app", "--ask", "owner-ask")
+        self.assertEqual(code, 0, err)
+        code, st, err = run("release", "status", "app")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(st["override"]["ask"], "owner-ask")
+        self.assertEqual(st["override"]["date"], obj["date"])
+        self.assertEqual(st["journal"][-1]["event"], "day-override")
+        self.assertIn("owner-ask", st["journal"][-1]["note"])
+        obj, _ = release.status("app", now=datetime.fromisoformat(obj["date"] + "T00:00:00+01:00") + timedelta(days=1, hours=1))
+        self.assertIsNone(obj["override"])
 
 
 class ReleasePlanTest(unittest.TestCase):

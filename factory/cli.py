@@ -3030,6 +3030,11 @@ def release_unhold(a):
     return res, f"ok: unheld {a.product}"
 
 
+def release_allow(a):
+    res = release.allow(a.product, a.ask)
+    return res, f"ok: {a.product} skips the weekend and Friday rules on {res['date']} (ask {res['ask']})"
+
+
 def release_reland(a):
     entry = release.reland(a.product, a.pr, note=a.note)
     return entry, f"ok: relanded {', '.join(f'#{n}' for n in entry['prs'])} on {a.product}: the next plan can ship them"
@@ -4651,6 +4656,10 @@ def parser():
 
     p = cmd(g, "unhold", release_unhold, "lift a hold on a product after 24h", write=True)
     p.add_argument("product", help="product name")
+
+    p = cmd(g, "allow", release_allow, "skip the weekend and Friday rules for a product today (owner-answered ask)", write=True)
+    p.add_argument("product", help="product name")
+    p.add_argument("--ask", required=True, help="inbox ask id whose answer came from the owner, not an agent")
 
     p = cmd(g, "reland", release_reland, "put rolled-back PRs back in the plan (false-alarm rollback)", write=True)
     p.add_argument("product", help="product name")
