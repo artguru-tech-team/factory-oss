@@ -13,7 +13,8 @@ def create(iid, name, owner_email, owner_name, product, product_name=None, by="i
     check_id(iid, "instance id")
     check_id(product, "product key")
     name, owner = str(name or "").strip(), str(owner_name or "").strip()
-    for what, v in (("name", name), ("owner name", owner), ("product name", product_name or "x")):
+    product_name = str(product_name or "").strip() or None  # none or blank: the product key is its name
+    for what, v in (("name", name), ("owner name", owner), ("product name", product_name or product)):
         if not v:
             raise FactoryError(f"give the {what}")
         if len(v) > team.MAX_NAME or not v.isprintable():
@@ -41,14 +42,15 @@ def create(iid, name, owner_email, owner_name, product, product_name=None, by="i
                 store.write("products.json", {product: first})
                 if sample:
                     _write_sample(product, first["name"], by)
+            entry = {"name": name, "dir": rel, "createdAt": store.now_iso()}
+            doc = store.read(store.REGISTRY, {})
+            doc["instances"][iid] = entry
+            store.write(store.REGISTRY, doc)  # last, and atomic: the instance exists only once this is written
         except BaseException:
-            shutil.rmtree(d, ignore_errors=True)
+            shutil.rmtree(d, ignore_errors=True)  # a failed registry write leaves no folder that blocks a retry
             raise
-        entry = {"name": name, "dir": rel, "createdAt": store.now_iso()}
-        doc = store.read(store.REGISTRY, {})
-        doc["instances"][iid] = entry
-        store.write(store.REGISTRY, doc)
-        store.forget_instances()
+        finally:
+            store.forget_instances()
     return {"id": iid, **entry, "owner": email, "product": product}
 
 
@@ -66,8 +68,8 @@ def _write_sample(product, product_name, by):
         for title in titles:
             item = store.insert_ask_item(
                 launch["id"], "applied", title, title[:80],
-                f"Starter sample for {product_name}. Approve to keep going, or hold it for later.",
-                options, "a", "This is sample content the owner can remove or keep.", "starter", None)
+                f"A sample item for {product_name}, applied by default: it shows how Today lists agent choices.",
+                options, "a", "Sample content: Remove sample content on the Today banner clears it.", "starter", None)
             item_ids.append(item["id"])
         now = store.now_iso()
         extra = store.read("agents-extra.json", {})
@@ -82,42 +84,49 @@ def _write_sample(product, product_name, by):
     }, by=by)
 
 
-def _starter_marker():
-    marker = config.get("starter")
+def _sample_marker(marker):
+    """The starter marker while it holds sample content, its project pairs checked; else FactoryError.
+    It is config, so a hand edit must not point a write elsewhere or fail halfway."""
     if not isinstance(marker, dict) or marker.get("sample") is not True:
         raise FactoryError("this instance has no sample content")
+    projects = marker.get("projects") or []
+    if not isinstance(projects, list) or not all(isinstance(x, list) and len(x) == 2 for x in projects):
+        raise FactoryError("config starter.projects must be a list of [product, project id] pairs")
+    for product, pid in projects:
+        check_id(product, "product key")
+        check_id(pid, "project id")
     return marker
 
 
 def remove_sample(by="sample remove"):
-    """Delete the sample inbox items, projects and agent in the current home, then clear the starter marker.
-    Returns what was sample content: {items: [ids], projects: [ids], agents: [handles]}, for the page to drop."""
-    marker = _starter_marker()
-    ids = set(marker.get("items") or [])
-    projects, marked_agents = marker.get("projects") or [], marker.get("agents") or []
-    with store.lock():
+    """Delete the sample inbox items and agent and close the sample projects, in the current home; the product, the
+    team and the policies stay. Closed, not deleted: their ids stay taken, so roles, links and items that point at
+    them never attach to a new project. Returns {items, projects, agents} for the page to drop."""
+    done = {}
+
+    def apply(marker):  # under the config lock, so a Keep in between cannot be overtaken
+        marker = _sample_marker(marker)
+        ids, agents = set(marker.get("items") or []), marker.get("agents") or []
         box = store.inbox()
         kept = [x for x in box["items"] if x.get("id") not in ids]
         if len(kept) != len(box["items"]):
             box["items"] = kept
             store.write("inbox.json", box)
-        for product, pid in projects:
-            check_id(product, "product key")  # the marker is config: a hand edit must not point a delete elsewhere
-            check_id(pid, "project id")
-            rel = store.project_rel(product, pid)
-            if os.path.exists(store.path(rel)):
-                os.unlink(store.path(rel))
         extra = store.read("agents-extra.json", {})
-        agents = [h for h in marked_agents if h in extra]
-        for h in agents:
-            extra.pop(h)
-        if agents:
-            store.write("agents-extra.json", extra)
-    config.update("starter", lambda _: {"sample": False}, by=by)
-    return {"items": sorted(ids), "projects": [pid for _, pid in projects], "agents": marked_agents}
+        if any(h in extra for h in agents):
+            store.write("agents-extra.json", {h: v for h, v in extra.items() if h not in agents})
+        done.update(items=sorted(ids), projects=[pid for _, pid in marker.get("projects") or []], agents=agents)
+        return {"sample": False}
+    config.update("starter", apply, by=by)
+    from . import pm  # late: pm imports most of the package
+    for pid in done["projects"]:
+        try:
+            pm.close(pid, "Sample content removed.", by="owner")
+        except FactoryError:
+            pass  # closed already, or gone: nothing left to close
+    return done
 
 
 def keep_sample(by="sample keep"):
-    """Keep the sample content and only clear the starter marker in the current home."""
-    _starter_marker()
-    config.update("starter", lambda _: {"sample": False}, by=by)
+    """Keep the sample content as the instance's own and only clear the starter marker in the current home."""
+    config.update("starter", lambda m: _sample_marker(m) and {"sample": False}, by=by)

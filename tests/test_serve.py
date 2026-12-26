@@ -1382,6 +1382,9 @@ class MultiInstance(unittest.TestCase):
         with store.bind(os.path.join(self.tmp.name, "instances", "north-shop")):
             self.assertIs(config.get("starter")["sample"], True)  # sample content by default
         self.assertEqual(self.instances_of("/api/instances", body=self.NEW, email="olive@example.com")[0], 400)  # once only
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "North-Shop!"}, email="olive@example.com")
+        self.assertEqual(code, 400)  # another name, the same derived id: the error says where the id came from
+        self.assertIn("comes from the name", body["error"])
         code, body = self.instances_of(f"/api/instances?k={self.key}", body={**self.NEW, "name": "South Shop", "id": "south", "sample": False})
         self.assertEqual(code, 200)
         self.assertIn("south", [i["id"] for i in body["instances"]])  # the machine key is in every instance
