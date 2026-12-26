@@ -168,5 +168,8 @@ Chosen while building (recorded as applied asks d3479 and d3480):
 - No passkey: the session is an HttpOnly cookie, renewed on use, ended after 30 days unused (the prototype's Skip path).
 - The digest day is yesterday in UTC over the products' repos; an empty day sends no notice. Answers and snoozes leave the phone 5 s later, so Undo cancels them.
 - The manifest names the app "Factory" on instance #1 and "Factory <instance id>" elsewhere, with its own icon colour, so it never says which instances exist.
-- On the desktop, a page opened with `?k=` swaps the key for an HttpOnly cookie and drops it from the address bar.
+- On the desktop, a page opened with `?k=` moves the key to the tab's sessionStorage and drops it from the address bar and the history. Not a cookie: a cookie on `127.0.0.1` goes to every port of the machine.
+- Wrong typed codes are limited per client (10 in 5 minutes, in memory), never per instance, so nobody can block the owner's pairing.
+- A phone answer on an item already answered elsewhere is refused (409), so a late offline answer never replaces a newer one.
+- Each instance's app keeps its offline data under its own address in the shared storage, and signing out wipes only that.
 - Only an owner pairs a phone, and the phone acts as that owner, checked again on every request.

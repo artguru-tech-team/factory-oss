@@ -22,9 +22,8 @@ GET  /pair, /m/...     the phone app (phone.py): no Access login and no key; its
 
 Every POST route is in POST_ROUTES, and team.RULES says who may call it.
 
-Requests from this machine need the key (~/.factory/.key): the factory_key cookie, an X-Factory-Key header, or
-?k=KEY. A page opened with ?k= answers with the cookie and the same address without the key. Requests that came
-through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
+Requests from this machine need the key (~/.factory/.key): ?k=KEY or an X-Factory-Key header. The page moves ?k=
+out of the address bar into the tab's sessionStorage. Requests that came through the Cloudflare tunnel need a valid Access JWT (access_jwt.py) instead.
 """
 import base64
 import hashlib
@@ -52,8 +51,11 @@ MAX_STEPS = 2000
 MISSING_KEY = (b"<!doctype html><meta charset=utf-8><title>Missing key</title><body style='font:16px system-ui;"
                b"padding:2rem;background:#08090a;color:#d0d6e0'><p>Open the dashboard's public URL and sign in "
                b"with Cloudflare Access. From this machine, open it once with <code>?k=</code> and the key in "
-               b"<code>~/.factory/.key</code>: the page keeps it in a cookie and drops it from the address.</p>")
-KEY_COOKIE = "factory_key"
+               b"<code>~/.factory/.key</code>: the page drops it from the address and keeps it for this tab.</p>"
+               # a reload of a page that dropped ?k=: retry once with the tab's key; a refused key is forgotten
+               b"<script>try{const u=new URL(location.href),k=sessionStorage.getItem('factory-key');"
+               b"if(u.searchParams.has('k'))sessionStorage.removeItem('factory-key');"
+               b"else if(k){u.searchParams.set('k',k);location.replace(u.href)}}catch(_){}</script>")
 PHONE_COOKIE = "factory_phone"  # the phone's session (phone.py), HttpOnly, on <instance>/m/ only
 SESSION_AGE = phone.SESSION_DAYS * 86400  # the phone cookie's Max-Age, renewed on use
 CLAIM_COOKIE = "factory_pair"  # a phone's claim on one pairing request, until the desktop confirms it
@@ -2832,8 +2834,7 @@ class Handler(BaseHTTPRequestHandler):
         it is instance #1, and the request is bound to that instance's home for the rest of its life."""
         url = urlparse(self.path)
         q = parse_qs(url.query)
-        in_query = q.get("k", [""])[0]
-        given = (in_query or self.headers.get("X-Factory-Key", "") or self._cookie(KEY_COOKIE)).encode()
+        given = (q.get("k", [""])[0] or self.headers.get("X-Factory-Key", "")).encode()
         self.prefix = "/"  # where this instance's page is: save_team puts it in an invite
         with store.bind(store.root()):  # the Access settings and the machine key belong to the machine
             if not access_jwt.allowed(self.headers):
@@ -2919,14 +2920,6 @@ class Handler(BaseHTTPRequestHandler):
             return None
         self.who = team.OWNER  # the machine key: the operator, on every instance
         if self._closed_here(path):  # but the machine's routes answer at the root, not through another instance's home
-            return None
-        if in_query and self.command == "GET" and self.headers.get("Sec-Fetch-Mode") == "navigate":
-            # a browser opened a page with ?k=: the key moves to a cookie and out of the address bar and the history.
-            # Scripts (the watchdog's curl, tests) send no Sec-Fetch-Mode and keep getting the page itself
-            rest = "&".join(x for x in url.query.split("&") if x and not x.startswith("k="))
-            self._send(303, b"", "text/plain; charset=utf-8", [
-                ("Location", url.path + ("?" + rest if rest else "")),
-                ("Set-Cookie", f"{KEY_COOKIE}={in_query}; Path=/; Max-Age={30 * 86400}; HttpOnly; SameSite=Strict")])
             return None
         return path
 
@@ -3247,13 +3240,13 @@ class Handler(BaseHTTPRequestHandler):
             store.REQUIRE_BOUND = True
             real = iid or store.primary_id(reg)
             known = real in reg
-            label = "Factory" if known and reg[real].get("primary") else iid
             name = (reg[real].get("name") or real) if known else ""
         else:
-            real, known, label, name = None, iid is None, iid or "Factory", "Factory"
+            real, known, name = None, iid is None, "Factory"
         if known:
             self._scope.enter_context(store.bind(store.instance_dir(real, reg) if reg is not None else store.root(), real))
         self.phone_base = (f"/i/{iid}/" if iid else "/") + "m/"
+        label = iid or "Factory"  # the address's own id: the label never says which id is the primary
         if self.command == "GET":
             self._phone_get(sub, label, name, known)
         else:
@@ -3341,11 +3334,16 @@ class Handler(BaseHTTPRequestHandler):
         if sub == "/m/api/pair/start":
             if not isinstance(body, dict) or len(body) != 1 or not isinstance(body.get("r", body.get("code")), str):
                 return self._json(400, {"error": "expected {r} or {code}"})
+            client = self.headers.get("Cf-Connecting-Ip") or self.client_address[0]  # the tunnel sets it per visitor
             try:
+                if "code" in body:  # wrong codes count per client and per process, the same on every instance id
+                    phone.code_limit(client)
                 if not known:
                     raise phone.Refused(410 if "r" in body else 400, {"error": phone.EXPIRED if "r" in body else phone.WRONG_CODE})
                 number, claim = phone.start(r=body.get("r"), code=body.get("code"), ua=self.headers.get("User-Agent", ""))
             except phone.Refused as e:
+                if e.body.get("error") == phone.WRONG_CODE:
+                    phone.code_limit(client, wrong=True)
                 return self._json(e.status, e.body)
             return self._json(200, {"number": number}, [self._set_cookie(CLAIM_COOKIE, claim, self.phone_base + "api/pair/", 600)])
         s = self._session(known)
@@ -3360,6 +3358,10 @@ class Handler(BaseHTTPRequestHandler):
         route = "/api/answers" if sub == "/m/api/answers" else "/api/inbox/snooze"
         if why := team.refusal(who, route):
             return self._json(403, {"error": why, "refused": "role"})
+        if route == "/api/answers" and isinstance(body, dict):  # the phone only shows unanswered items: a queued
+            done = store.read("answers.json", {})              # offline answer never replaces a newer one
+            if k := next((k for k in body if k in done), None):
+                return self._json(409, {"error": "Already answered on another device. This answer was not saved.", "id": k}, cookies)
         status, out = save_answers(body, who) if route == "/api/answers" else save_snooze(body)
         return self._json(status, out, cookies)
 

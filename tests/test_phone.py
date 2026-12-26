@@ -63,6 +63,7 @@ class PhoneTest(unittest.TestCase):
         self.addCleanup(flag.stop)
         self.addCleanup(self.tmp.cleanup)
         store.forget_instances()
+        phone._misses.clear()
         store.write("inbox.json", {"seq": 3, "resolved": [], "items": [
             {"id": "a1", "project": "billing", "kind": "action", "title": "Merge PR #212", "context": "Review clean.",
              "options": [["a", "Approve"], ["b", "Decline"]], "reco": "a", "at": "2026-12-26T08:00:00Z", "from": "claude"},
@@ -262,9 +263,13 @@ class PhoneTest(unittest.TestCase):
         req = self.add_phone()
         ph = self.phone_client()
         wrong = "%06d" % ((int(req["code"]) + 1) % 10 ** 6)
-        for _ in range(phone.MAX_CODE_FAILS):
-            self.assertEqual(ph.req("/m/api/pair/start", {"code": wrong})[0], 400)
+        for i in range(phone.MAX_CODE_FAILS):  # wrong codes on an id that does not exist count the same
+            self.assertEqual(ph.req("/i/nope/m/api/pair/start" if i % 2 else "/m/api/pair/start", {"code": wrong})[0], 400)
         self.assertEqual(ph.req("/m/api/pair/start", {"code": req["code"]}), (429, {"error": phone.TOO_MANY}))
+        # per client: a stranger guessing codes never locks the owner's own phone out
+        mine = self.phone_client()
+        mine.headers["Cf-Connecting-Ip"] = "198.51.100.7"
+        self.assertEqual(mine.req("/m/api/pair/start", {"code": req["code"]})[0], 200)
 
     def test_the_desktop_routes_are_the_owners(self):
         anon = Client(self.port)
@@ -361,6 +366,14 @@ class PhoneTest(unittest.TestCase):
         with mock.patch.object(phone, "digest_data", return_value=digest):
             phone.run_digest(now=datetime(2026, 12, 29, 8, tzinfo=timezone.utc), send=lambda e: 410)
         self.assertFalse(ph.req("/m/api/me")[1]["phone"]["push"])
+        # a time between two cron runs is due at the run before it: 23:50 is sent by the 23:45 run, not never
+        late = self.pair()
+        late.req("/m/api/settings", {"push": {"endpoint": ep}, "time": "23:50", "tz": "UTC"})
+        late_sent = []
+        with mock.patch.object(phone, "digest_data", return_value=digest):
+            phone.run_digest(now=datetime(2026, 12, 30, 23, 30, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
+            phone.run_digest(now=datetime(2026, 12, 30, 23, 45, tzinfo=timezone.utc), send=lambda e: late_sent.append(e) or 201)
+        self.assertEqual(late_sent, [ep])
         # the notice's text, and a tap opens the Digest screen
         with mock.patch.object(phone, "digest_data", return_value=digest):
             d = ph.req("/m/api/digest")[1]
@@ -380,7 +393,8 @@ class PhoneTest(unittest.TestCase):
     def test_push_endpoints_are_push_services_only(self):
         ok = ("https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/abc", "https://updates.push.services.mozilla.com/wpush/v2/x")
         bad = ("http://fcm.googleapis.com/x", "https://127.0.0.1/x", "https://evil.example/fcm.googleapis.com",
-               "https://fcm.googleapis.com.evil.example/x", "https://u:p@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x", None, 3)
+               "https://fcm.googleapis.com.evil.example/x", "https://u:p@fcm.googleapis.com/x", "https://fcm.googleapis.com:8443/x",
+               "https://fcm.googleapis.com:99999/x", "https://fcm.googleapis.com:x/x", None, 3)
         self.assertTrue(all(phone.push_endpoint_ok(e) for e in ok))
         self.assertFalse(any(phone.push_endpoint_ok(e) for e in bad))
         ph = self.pair()
@@ -419,7 +433,7 @@ class PhoneTest(unittest.TestCase):
         st, sw = self.phone_client().req("/m/sw.js")
         self.assertEqual(st, 200)
         self.assertIn(b'c.add("./")', sw)  # the app shell is cached on install
-        self.assertIn(b'caches.match(e.request.mode === "navigate" ? "./"', sw)  # and served when the network is gone
+        self.assertIn(b'c.match(e.request.mode === "navigate" ? "./"', sw)  # and served when the network is gone
         with open(serve.PHONE_PAGE, encoding="utf-8") as f:
             src = f.read()
         self.assertIn('addEventListener("online"', src)
@@ -437,7 +451,7 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual(self.desk.req("/api/phones")[1]["phones"], [])
         with open(serve.PHONE_PAGE, encoding="utf-8") as f:
             src = f.read()
-        self.assertIn("localStorage.clear()", src)  # signedOut(b) wipes the saved inbox before it shows "removed"
+        self.assertIn("if (k.startsWith(APP)) localStorage.removeItem(k)", src)  # signedOut(b) wipes this app's saved inbox before it shows "removed"
         # signing out on the phone ends the session too
         ph = self.pair()
         self.assertEqual(ph.req("/m/api/signout", {})[0], 200)
@@ -472,23 +486,39 @@ class PhoneTest(unittest.TestCase):
         self.assertEqual((man["short_name"], man["start_url"], man["scope"]), ("acme-studio", "./", "./"))
         self.assertEqual(Client(self.port).req("/m/manifest.webmanifest")[1]["short_name"], "Factory")
 
-    # ---------- the key leaves the address bar ----------
+    # ---------- the machine key ----------
 
-    def test_page_key_moves_to_a_cookie(self):
+    def test_machine_key_never_goes_in_a_cookie(self):
+        # a cookie on 127.0.0.1 reaches every port of the machine: the key stays in ?k= or a header
         c = Client(self.port)
-        self.assertEqual(Client(self.port).req(f"/?k={self.key}")[0], 200)  # a script: the page, no redirect
-        st, _ = c.req(f"/?k={self.key}&x=1", headers={"Sec-Fetch-Mode": "navigate"})
-        self.assertEqual(st, 303)
-        self.assertEqual(c.last.getheader("Location"), "/?x=1")
-        cookie = c.last.getheader("Set-Cookie")
-        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
-            self.assertIn(flag, cookie)
-        self.assertEqual(c.req("/"), (200, b"<p>page</p>"))
-        self.assertEqual(c.req("/api/answers")[0], 200)
+        for headers in ({}, {"Sec-Fetch-Mode": "navigate"}):
+            self.assertEqual(c.req(f"/?k={self.key}", headers=headers), (200, b"<p>page</p>"))
+            self.assertIsNone(c.last.getheader("Set-Cookie"))
+        self.assertEqual(c.req("/api/answers", headers={"Cookie": f"factory_key={self.key}"})[0], 403)
         self.assertEqual(Client(self.port).req("/api/answers", headers={"X-Factory-Key": self.key})[0], 200)
         self.assertEqual(Client(self.port).req("/api/answers", headers={"X-Factory-Key": "wrong"})[0], 403)
         # through the tunnel the key in any form is not a login
-        self.assertEqual(c.req("/api/answers", headers={"Cf-Ray": "x"})[0], 403)
+        self.assertEqual(c.req(f"/api/answers?k={self.key}", headers={"Cf-Ray": "x"})[0], 403)
+
+    def test_a_queued_phone_answer_never_replaces_a_newer_one(self):
+        ph = self.pair()
+        self.assertEqual(self.desk.req("/api/answers", {"a1": {"choice": "b", "note": ""}})[0], 200)
+        st, b = ph.req("/m/api/answers", {"a1": {"choice": "a", "note": ""}})  # sent late, from the offline queue
+        self.assertEqual((st, b["id"]), (409, "a1"))
+        self.assertEqual(self.desk.req("/api/answers")[1]["a1"]["choice"], "b")
+
+    def test_a_github_failure_is_retried_not_cached(self):
+        ph = self.pair()
+        ph.req("/m/api/settings", {"push": {"endpoint": "https://fcm.googleapis.com/fcm/send/abc"}, "time": "08:00", "tz": "UTC"})
+        now = datetime(2026, 12, 26, 9, tzinfo=timezone.utc)
+        runs = [{"conclusion": "success", "workflowName": "ci"}]
+        with mock.patch.object(phone, "_repos", return_value=["acme/app"]), \
+             mock.patch.object(phone.sources, "github_allowed", return_value=True):
+            with mock.patch.object(phone.sources, "gh_json", side_effect=store.FactoryError("502")):
+                self.assertEqual(phone.run_digest(now=now, send=lambda e: 201), [{"phone": mock.ANY, "sent": False, "status": "github unreachable"}])
+            self.assertIsNone(store.read(phone.DIGEST_REL, None))
+            with mock.patch.object(phone.sources, "gh_json", side_effect=[runs, []]):
+                self.assertTrue(phone.run_digest(now=now + timedelta(minutes=15), send=lambda e: 201)[0]["sent"])
 
 
 class QrTest(unittest.TestCase):

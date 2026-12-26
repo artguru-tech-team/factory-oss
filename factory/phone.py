@@ -25,6 +25,7 @@ import os
 import re
 import secrets as pysecrets
 import struct
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -44,7 +45,7 @@ PAIR_TTL = timedelta(minutes=5)
 CLAIM_GRACE = timedelta(seconds=60)  # after the desktop confirms, the phone's next poll picks up its session
 SESSION_DAYS = 30
 TOUCH_EVERY = timedelta(hours=1)  # a session's last use is written at most this often
-MAX_CODE_FAILS = 10  # wrong typed codes in one PAIR_TTL: then codes are refused until the window passes
+MAX_CODE_FAILS = 10  # wrong typed codes from one client in one PAIR_TTL: then its codes are refused until the window passes
 KEEP = timedelta(days=SESSION_DAYS)  # how long a closed request or a removed phone stays (it says "removed")
 DEFAULT_TIME = "08:00"
 PUSH_HOSTS = ("fcm.googleapis.com", ".push.apple.com", ".push.services.mozilla.com", ".notify.windows.com")
@@ -88,8 +89,6 @@ def _load():
     for k in ("requests", "phones"):
         if not isinstance(st.get(k), dict):
             st[k] = {}
-    if not isinstance(st.get("fails"), list):
-        st["fails"] = []
     return st
 
 
@@ -97,7 +96,6 @@ def _prune(st, now):
     st["requests"] = {k: q for k, q in st["requests"].items() if _dt(q["at"]) + KEEP > now}
     st["phones"] = {k: p for k, p in st["phones"].items()
                     if _dt(p.get("removed") or p["last"]) + KEEP > now}
-    st["fails"] = [f for f in st["fails"] if _dt(f) + PAIR_TTL > now]
 
 
 def _expired(q, now):
@@ -194,6 +192,23 @@ def listing(now=None):
 
 # ---------- phone side ----------
 
+_misses = {}  # client address -> times of its wrong codes. ponytail: in memory, a restart clears it; fine for 6 digits that live 5 min
+_misses_lock = threading.Lock()
+
+
+def code_limit(client, wrong=False, now=None):
+    """Refused(429) once `client` typed MAX_CODE_FAILS wrong codes in PAIR_TTL; wrong=True counts one more.
+    Per client, so a stranger cannot lock the owner out of pairing."""
+    now = _now(now)
+    with _misses_lock:
+        for c in [c for c, t in _misses.items() if t[-1] + PAIR_TTL <= now]:
+            del _misses[c]
+        times = [t for t in _misses.get(client, []) if t + PAIR_TTL > now]
+        if wrong:
+            _misses[client] = times + [now]
+        elif len(times) >= MAX_CODE_FAILS:
+            raise Refused(429, {"error": TOO_MANY})
+
 def start(r=None, code=None, ua="", now=None):
     """The phone opened the QR link (r) or typed the code. Returns (number, claim token); raises Refused."""
     now = _now(now)
@@ -202,13 +217,8 @@ def start(r=None, code=None, ua="", now=None):
         _prune(st, now)
         if code is not None:
             code = re.sub(r"\s", "", code) if isinstance(code, str) else ""
-            if len(st["fails"]) >= MAX_CODE_FAILS:
-                store.write(STATE, st)
-                raise Refused(429, {"error": TOO_MANY})
             hit = next((q for q in st["requests"].values() if q["code"] == _h(code)), None) if re.fullmatch(r"[0-9]{6}", code) else None
             if hit is None or hit["state"] not in ("new", "scanned"):
-                st["fails"].append(_iso(now))
-                store.write(STATE, st)
                 raise Refused(400, {"error": WRONG_CODE})
         else:
             hit = next((q for q in st["requests"].values() if isinstance(r, str) and q["r"] == _h(r)), None)
@@ -355,7 +365,11 @@ def push_endpoint_ok(ep):
         return False
     u = urlparse(ep)
     host = (u.hostname or "").lower()
-    return (u.scheme == "https" and not u.username and not u.password and u.port in (None, 443)
+    try:
+        port = u.port
+    except ValueError:  # a port that is not a number, or out of range
+        return False
+    return (u.scheme == "https" and not u.username and not u.password and port in (None, 443)
             and any(host == h or (h.startswith(".") and host.endswith(h)) for h in PUSH_HOSTS))
 
 
@@ -399,7 +413,7 @@ def digest_data(day=None, now=None):
     cache = store.read(DIGEST_REL, {})
     if isinstance(cache, dict) and cache.get("day") == day:
         return cache
-    out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0}
+    out = {"day": day, "ci": {"pass": 0, "fail": 0}, "failed": [], "merged": [], "repos": 0, "errors": 0}
     if sources.github_allowed():
         failed = {}
         for repo in _repos():
@@ -409,6 +423,7 @@ def digest_data(day=None, now=None):
                 prs = sources.gh_json("pr", "list", "--repo", repo, "--state", "merged", "--search", f"merged:{day}",
                                       "--limit", "100", "--json", "number,title")
             except (FactoryError, ValueError):
+                out["errors"] += 1
                 continue
             out["repos"] += 1
             for run in runs:
@@ -421,7 +436,8 @@ def digest_data(day=None, now=None):
                     failed[k] = failed.get(k, 0) + 1
             out["merged"] += [{"repo": repo, "number": p["number"], "title": p.get("title", "")} for p in prs]
         out["failed"] = [{"name": n, "repo": r, "runs": c} for (n, r), c in sorted(failed.items(), key=lambda x: -x[1])]
-    store.write(DIGEST_REL, out)
+    if not out["errors"]:  # a failed read is retried on the next call, never cached for the day
+        store.write(DIGEST_REL, out)
     return out
 
 
@@ -437,6 +453,11 @@ def notice_text(d, waiting):
     return title, body
 
 
+def _slot(hhmm):
+    """The cron run (every 15 minutes) at or before a chosen time: 23:50 is due at 23:45, which a run reaches."""
+    return "%s:%02d" % (hhmm[:2], int(hhmm[3:]) // 15 * 15)
+
+
 def run_digest(now=None, send=None):
     """Cron: one notice per phone that allowed it, once a day, at or after its local time. Returns what it did."""
     now = _now(now)
@@ -448,11 +469,13 @@ def run_digest(now=None, send=None):
         if p.get("removed") or not p.get("push") or _dt(p["last"]) + timedelta(days=SESSION_DAYS) <= now:
             continue
         local = now.astimezone(ZoneInfo(p.get("tz") or "UTC"))
-        if local.strftime("%H:%M") >= p.get("time", DEFAULT_TIME) and p.get("sent") != local.strftime("%Y-%m-%d"):
+        if local.strftime("%H:%M") >= _slot(p.get("time", DEFAULT_TIME)) and p.get("sent") != local.strftime("%Y-%m-%d"):
             due.append((pid, local.strftime("%Y-%m-%d")))
     if not due:
         return done
     d = digest_data(now=now)
+    if d.get("errors"):  # GitHub did not answer: nothing is marked sent, the next cron run tries again
+        return [{"phone": pid, "sent": False, "status": "github unreachable"} for pid, _ in due]
     for pid, day in due:
         status = None if digest_empty(d) else send(st["phones"][pid]["push"]["endpoint"])
         with store.lock(LOCK):
@@ -465,7 +488,8 @@ def run_digest(now=None, send=None):
             elif status is None or 200 <= status < 300:
                 p["sent"] = day
             store.write(STATE, cur)
-        done.append({"phone": pid, "sent": status is not None and 200 <= status < 300, "status": status})
+        done.append({"phone": pid, "sent": status is not None and 200 <= status < 300,
+                     "status": "nothing to report" if status is None else status})
     return done
 
 
@@ -550,7 +574,7 @@ def manifest(label):
 
 
 SW = r"""// The factory phone app's service worker: the app shell offline, and the daily digest notice.
-const SHELL = "factory-shell-v1";
+const SHELL = "factory-shell-v1:" + self.registration.scope;  // one cache per instance's app (phone.html wipe)
 self.addEventListener("install", e => { e.waitUntil(caches.open(SHELL).then(c => c.add("./")).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(self.clients.claim()); });
 self.addEventListener("fetch", e => {
@@ -559,7 +583,7 @@ self.addEventListener("fetch", e => {
   e.respondWith(fetch(e.request).then(r => {
     if (r.ok && e.request.mode === "navigate") { const c = r.clone(); caches.open(SHELL).then(s => s.put("./", c)); }
     return r;
-  }).catch(() => caches.match(e.request.mode === "navigate" ? "./" : e.request).then(r => r || Response.error())));
+  }).catch(() => caches.open(SHELL).then(c => c.match(e.request.mode === "navigate" ? "./" : e.request)).then(r => r || Response.error())));
 });
 self.addEventListener("push", e => {
   e.waitUntil(fetch("api/digest?notice=1", {credentials: "same-origin"}).then(r => r.ok ? r.json() : null).catch(() => null)

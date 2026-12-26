@@ -175,7 +175,9 @@ class ServerTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as cm:  # the missing-key page is HTML too
             urllib.request.urlopen(self.base + "/", timeout=5)
         cm.exception.close()
-        self.assertIn("script-src 'none';", cm.exception.headers["Content-Security-Policy"])
+        # its one script (retry with the tab's key after a reload) is the only one allowed
+        self.assertEqual(cm.exception.headers["Content-Security-Policy"].count("'sha256-"), 1)
+        self.assertEqual(cm.exception.headers["Content-Security-Policy"], serve.csp(serve.MISSING_KEY))
         # the real template has exactly one inline script, the one the hash covers
         with open(os.path.join(os.path.dirname(__file__), "..", "template", "factory.html"), "rb") as f:
             self.assertEqual(serve.csp(f.read()).count("'sha256-"), 1)

@@ -80,8 +80,10 @@ const API = APP + "api/";
 const LABEL = document.title;
 const R = location.pathname.endsWith("/pair") ? new URLSearchParams(location.search).get("r") : null;
 const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-const ls = {get: k => { try { return JSON.parse(localStorage.getItem(k)); } catch (_) { return null; } },
-            set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (_) {} }};
+// every instance's app shares this origin's storage: each keeps its own keys, under its own address
+const ls = {get: k => { try { return JSON.parse(localStorage.getItem(APP + k)); } catch (_) { return null; } },
+            set: (k, v) => { try { localStorage.setItem(APP + k, JSON.stringify(v)); } catch (_) {} }};
+const SHELL = "factory-shell-v1:" + new URL(APP, location.href).href;  // the service worker's cache name (phone.py SW)
 let S = {view: "loading", tab: location.hash === "#digest" ? "digest" : "inbox", filter: "all", data: null, me: null,
          digest: null, sheet: null, toast: null, offline: false, err: "", number: null, pairErr: "", code: "", busy: false};
 const $ = s => document.querySelector(s);
@@ -100,8 +102,8 @@ async function call(path, body) {
   return b;
 }
 function wipe() {
-  try { localStorage.clear(); } catch (_) {}
-  if (self.caches) caches.keys().then(ks => ks.forEach(k => caches.delete(k))).catch(() => {});
+  try { for (const k of Object.keys(localStorage)) if (k.startsWith(APP)) localStorage.removeItem(k); } catch (_) {}
+  if (self.caches) caches.delete(SHELL).catch(() => {});
 }
 function signedOut(b) {
   wipe();
@@ -162,7 +164,7 @@ function enqueue(entry, wait = UNDO_MS) {  // sent after the Undo window, or at 
 }
 let flushing = false;
 async function flush() {
-  if (flushing) return;
+  if (flushing) return setTimeout(flush, 500);  // a timer that fires mid-flush comes back for its entry
   flushing = true;
   try {
     for (const x of queue()) {

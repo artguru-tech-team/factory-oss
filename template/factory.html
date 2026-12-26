@@ -3036,7 +3036,11 @@ dialog.ask-p.big{width:min(900px,100vw)}
 const DATA=/*DATA*/null;
 const NOW=new Date(),DAY=864e5,D=s=>new Date(s+"T00:00:00Z");
 // the key only matters from this machine; through the tunnel the Cloudflare Access login is the gate
-const K=new URLSearchParams(location.search).get("k"),Q=K?"?k="+encodeURIComponent(K):"";
+// ?k= leaves the address bar (and the history) for this tab's sessionStorage, which no other port or tab reads
+const K=(()=>{const k=new URLSearchParams(location.search).get("k");
+  if(!k){try{return sessionStorage.getItem("factory-key")}catch(_){return null}}
+  try{sessionStorage.setItem("factory-key",k)}catch(_){}
+  const u=new URL(location.href);u.searchParams.delete("k");history.replaceState(history.state,"",u.pathname+u.search+u.hash);return k})(),Q=K?"?k="+encodeURIComponent(K):"";
 
 /* ---------- helpers ---------- */
 const $=s=>document.querySelector(s);
@@ -12028,7 +12032,7 @@ const routeOfView=(...v)=>ROUTES[viewOf(v.filter(Boolean).join("/"))];
 const navLabel=(...v)=>routeOfView(...v).name;
 const prodOK=p=>p==="all"||Object.prototype.hasOwnProperty.call(DATA.products,p);
 /* the tabs only the owner sees: what they sent out */
-const DL_OWNER_VIEWS=new Set(["inbox/delegated","inbox/queue"]);
+const DL_OWNER_VIEWS=new Set(["inbox/delegated","inbox/queue","settings/phones"]);  // tabs only an owner sees
 /* a place in the menu, and the link to a screen named by its view: call sites say what they open, not where it sits */
 const navHref=(p,g,t,s=pillsOf(tabDef(g,t))[0][0])=>`#/${prodOK(p)?p:"all"}/${g}/${t}${s?"/"+s:""}`;
 const hrefOf=(p,...v)=>{const at=routeOfView(...v),open=openOf(v.filter(Boolean).join("/"));return navHref(p,at.g,at.t,at.s)+(open?"/"+open:"")};

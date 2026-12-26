@@ -47,6 +47,9 @@ desk.on("pageerror", e => problems.push(`desktop page error: ${e.message}`));
 desk.on("dialog", d => d.accept());
 await desk.goto(`${base}/?k=${key}`);
 check("desktop: key gone from the address", !desk.url().includes(key), desk.url());
+check("desktop: key in no cookie", !(await desk.context().cookies()).some(c => c.value.includes(key)));
+await desk.reload();
+check("desktop: a reload keeps the key for this tab", !desk.url().includes(key) && (await desk.evaluate(() => sessionStorage.getItem("factory-key"))) === key);
 await desk.evaluate(() => { location.hash = navHref("all", "settings", "people", "phones"); });
 await desk.waitForSelector('[data-ph="add"]');
 await shot(desk, "desk-phones-empty");
@@ -94,7 +97,7 @@ await desk.waitForFunction(() => document.querySelectorAll('[data-ph="remove"]')
 await ph.click(`[data-answer="${ids.merge}"][data-choice="a"]`);
 await ph.waitForSelector(".toast");
 check("approved item leaves the phone inbox", await ph.locator(`[data-answer="${ids.merge}"]`).count() === 0);
-const answered = async id => desk.evaluate(async id => (await (await fetch("api/answers")).json())[id], id);
+const answered = async id => desk.evaluate(async id => (await (await fetch("api/answers" + Q)).json())[id], id);
 await ph.waitForTimeout(6000);
 check("the answer shows on the desktop", (await answered(ids.merge))?.choice === "a", JSON.stringify(await answered(ids.merge)));
 
@@ -117,10 +120,10 @@ check("saved inbox shows offline", await ph.waitForSelector(`[data-answer="${ids
 await ph.click(`[data-answer="${ids.deploy}"][data-choice="b"]`);
 await shot(ph, "phone-6-offline");
 await ph.waitForTimeout(6000);
-check("offline answer is queued", await ph.evaluate(() => JSON.parse(localStorage.getItem("queue") || "[]").length) === 1);
+check("offline answer is queued", await ph.evaluate(() => JSON.parse(localStorage.getItem(APP + "queue") || "[]").length) === 1);
 check("not on the server while offline", !(await answered(ids.deploy)));
 await phoneCtx.setOffline(false);
-await ph.waitForFunction(() => JSON.parse(localStorage.getItem("queue") || "[]").length === 0, null, { timeout: 8000 }).catch(() => {});
+await ph.waitForFunction(() => JSON.parse(localStorage.getItem(APP + "queue") || "[]").length === 0, null, { timeout: 8000 }).catch(() => {});
 check("queued answer sent once online", (await answered(ids.deploy))?.choice === "b", JSON.stringify(await answered(ids.deploy)));
 
 // c29: removed on the desktop
@@ -151,3 +154,5 @@ if (problems.length) {
   process.exit(1);
 }
 console.log("ok: phone browser test");
+proc.kill();
+process.exit(0);
