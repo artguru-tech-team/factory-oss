@@ -2968,6 +2968,9 @@ class RealDevelopCITest(unittest.TestCase):
         findings = check({"app": {"state": "red", "since_at": iso(40), "reason": "pytest failing on abc1234"}})
         self.assertEqual([(f["signature"], f["severity"]) for f in findings], [("app:develop-red", "crit")])
         self.assertIn("abc1234", findings[0]["evidence"])
+        # a live red with no since_at (statuses only) keeps the snapshot's 40h red age
+        findings = check({"app": {"state": "red", "since_at": "", "reason": "ci failing on abc1234"}})
+        self.assertEqual([(f["signature"], f["severity"]) for f in findings], [("app:develop-red", "crit")])
         # live read failed or missing: no news, so the snapshot's develop-red stays (an escalated record is not
         # resolved and filed again) and a warn says the snapshot is stale; its evidence carries no hourly age
         for live in ({"app": {"state": "unknown", "reason": "gh 502"}}, {}):

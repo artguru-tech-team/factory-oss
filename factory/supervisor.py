@@ -864,7 +864,8 @@ def check_develop_ci(ctx):
         if live.get("state") == "green":
             continue
         if live.get("state") == "red":
-            bci, snap_dt, since_dt = live, _parse(live.get("read_at")) or now, _parse(live.get("since_at"))
+            # a red read from commit statuses alone has no since_at: the snapshot's red age still counts
+            bci, snap_dt, since_dt = live, _parse(live.get("read_at")) or now, _parse(live.get("since_at")) or since_dt
         elif stale:
             when = snap_dt.strftime("%Y-%m-%d %H:%M UTC") if snap_dt else "an undated run"
             out.append(finding(f"{prod}:develop-ci-snapshot-stale", "warn", f"{prod}: {branch} CI snapshot is stale",
