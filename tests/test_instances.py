@@ -483,7 +483,7 @@ class SampleTest(Base):
             self.assertTrue(projects["Sample Store import fix"].get("closedAt"))
             again = store.add_project("shop", "build", "Sample Store import fix 2")
             self.assertNotIn(again["id"], {p["id"] for p in projects.values()})  # a closed sample id is never given again
-            self.assertNotIn("planner1", store.read("agents-extra.json", {}))
+            self.assertIn("planner1", store.read("agents-extra.json", {}))  # its project, the launch, stays open
             self.assertEqual(config.get("starter"), {"sample": False})
             self.assertEqual(store.products()["shop"]["name"], "Sample Store")
             self.assertTrue(team.person("nora@example.com").owner)
@@ -519,6 +519,15 @@ class SampleTest(Base):
             self.assertEqual((done["kept"], done["agents"]), ([fix["id"]], []))
             self.assertIsNone(store.find_project(fix["id"]).get("closedAt"))
             self.assertIn("planner1", store.read("agents-extra.json", {}))  # not the sample row any more
+
+    def test_remove_keeps_a_project_with_updates_and_its_agent(self):
+        d = self.add()
+        with store.bind(d, "north-shop"):
+            launch = next(p for p in store.projects() if p["name"] == "Sample Store launch")
+            store.append_line(f"updates/{launch['id']}.jsonl", {"text": "started the real launch"})
+            done = instances.remove_sample()
+            self.assertEqual((done["kept"], done["agents"]), ([launch["id"]], []))  # planner1 works on the kept project
+            self.assertIn("planner1", store.read("agents-extra.json", {}))
 
     def test_remove_and_keep_refuse_an_instance_without_sample_content(self):
         self.add("--no-sample")
