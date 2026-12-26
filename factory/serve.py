@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -2533,6 +2533,31 @@ def instances_data(who, current):
             "current": current}
 
 
+def create_instance(h, b):
+    """POST /api/instances {name, ownerEmail, ownerName, productName, sample?, id?, product?}: an owner of instance #1 (or this
+    machine) creates an instance. The route is not in INSTANCE_LOCAL_POST, so every other instance refuses it.
+    id and product default to the slugs of name and productName; sample (default true) adds the starter content. Answers the picker's list with the new one in it
+    for the machine; a person who did not name themselves its owner does not see it there."""
+    if not isinstance(b, dict):
+        return 400, {"error": "send a JSON object"}
+    fields = {k: b.get(k) for k in ("name", "ownerEmail", "ownerName", "productName", "id", "product")}
+    if any(v is not None and not isinstance(v, str) for v in fields.values()):
+        return 400, {"error": "every field is text"}
+    sample = b.get("sample", True)
+    if not isinstance(sample, bool):
+        return 400, {"error": "sample is true or false"}
+    if not (fields["productName"] or "").strip():
+        return 400, {"error": "give the first product's name"}
+    iid = (fields["id"] or "").strip() or store.slug(fields["name"] or "")[:40].strip("-")
+    product = (fields["product"] or "").strip() or store.slug(fields["productName"] or "")[:40].strip("-")
+    try:
+        row = instances.create(iid, fields["name"], fields["ownerEmail"], fields["ownerName"], product,
+                               fields["productName"], by=f"instances page ({h.who.id or 'owner'})", sample=sample)
+    except store.FactoryError as e:
+        return 400, {"error": str(e)}
+    return 200, {"created": row, **instances_data(h.who, h.instance)}
+
+
 def save_team(h, patch):
     """POST /api/team: team.save, then what follows a saved change. A removed person's items go back to the owner.
     An invite is mailed when the mailer is set up; either way the answer carries the instance's link for the screen."""
@@ -2738,6 +2763,7 @@ POST_ROUTES = {
     "/api/inbox/takeback": lambda h, b: delegate.api("takeback", h.who, b),
     "/api/inbox/timeout": lambda h, b: delegate.api("timeout", h.who, b),
     "/api/inbox/snooze": lambda h, b: save_snooze(b),
+    "/api/instances": lambda h, b: create_instance(h, b),
     "/api/levels": lambda h, b: save_levels(b),
     "/api/messages": lambda h, b: save_message(b),
     "/api/pm": lambda h, b: save_pm(b),
