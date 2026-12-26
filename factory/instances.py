@@ -6,6 +6,11 @@ from . import config, store, team
 from .store import FactoryError, check_id
 
 
+
+class IdTaken(FactoryError):
+    """The instance id is in the registry or its folder exists: a caller that made the id can say so in its terms."""
+
+
 def create(iid, name, owner_email, owner_name, product, product_name=None, by="instances add", sample=True):
     """Write instances/<iid> with the owner as its only person, its first product and (when sample is true)
     starter content, then its registry entry. The home is complete before the entry exists, so the server never
@@ -27,13 +32,13 @@ def create(iid, name, owner_email, owner_name, product, product_name=None, by="i
         if reg is None:
             raise FactoryError("this factory has one instance: run `factory instances init` first")
         if iid in reg:
-            raise FactoryError(f"instance {iid!r} already exists")
+            raise IdTaken(f"instance {iid!r} already exists")
         if any(str(e.get("name", "")).strip().lower() == name.lower() for e in reg.values()):
             raise FactoryError(f"an instance named {name!r} already exists")
         rel = f"instances/{iid}"
         d = os.path.join(store.root(), rel)
         if os.path.exists(d):
-            raise FactoryError(f"{rel} already exists in the factory home: move it away or pick another id")
+            raise IdTaken(f"{rel} already exists in the factory home: move it away or pick another id")
         try:
             with store.bind(d, iid):
                 pid = team._new_id(owner, {})

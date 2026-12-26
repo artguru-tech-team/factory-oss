@@ -1389,6 +1389,8 @@ class MultiInstance(unittest.TestCase):
         self.assertEqual(code, 200, body)  # no letter a-z: the id is "x"
         code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "Ресторан"}, email="olive@example.com")
         self.assertEqual(body["error"], "The name gives the id 'x', which is taken: use some letters a-z in the name.")
+        code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "North-Shop!", "ownerEmail": "nope"}, email="olive@example.com")
+        self.assertIn("email", body["error"])  # another problem with the request is named first, not hidden by the id
         code, body = self.instances_of("/api/instances", body={**self.NEW, "name": "Other", "id": "north-shop"}, email="olive@example.com")
         self.assertEqual(body["error"], "instance 'north-shop' already exists")  # an id given by the caller: the plain answer
         code, body = self.instances_of(f"/api/instances?k={self.key}", body={**self.NEW, "name": "South Shop", "id": "south", "sample": False})
