@@ -71,7 +71,7 @@ def product_set(a):
     check_id(a.key, "product key")
     with lock():
         ps = store.products()
-        cur = ps.get(a.key) or store.new_product(a.key)
+        cur = ps.get(a.key, store.new_product(a.key))
         if a.name:
             cur["name"] = a.name
         for field, val in (("workspaces", a.workspace), ("repos", a.repo), ("run_labels", a.run_label)):
