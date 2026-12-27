@@ -261,6 +261,6 @@ def _rebuild():
     the lock; a failure is logged and the answer stays true (the token is gone either way)."""
     from . import build
     try:
-        build.build()
+        build.render(build.collect())  # the page only: no roadmap sync or other network step in a request
     except Exception as e:
         print(f"warning: github-access rebuild after remove: {e}", file=sys.stderr)

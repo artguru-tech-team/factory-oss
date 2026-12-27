@@ -145,8 +145,10 @@ function ghCard(){
       body+=`<div class="banner warn" role="alert" data-testid="gh-hidden" style="margin:0 0 12px"><b style="color:var(--paper)">The token cannot see ${esc(hiddenRepos.join(", "))}.</b> Open the token on GitHub, add ${hiddenRepos.length===1?"this repository":"these repositories"} under “Repository access”, and give it read access to pull requests, issues and contents. Then check again.
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><a class="btn sm" href="${ghTokenUrl()}" target="_blank" rel="noopener">Open GitHub ↗</a><button type="button" class="btn sm" data-act="gh-recheck"${s.checking?" disabled":""}>${s.checking?"Checking…":"Check again"}</button></div></div>`;
     }
-    if(d&&d.error){
-      body+=`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0 0 12px">${esc(d.error)}</div>`;
+    const unchecked=repos.filter(r=>r.visible==null);
+    if(unchecked.length){  // a token set from the CLI, or a check that timed out or hit a limit: say why, offer a retry
+      body+=`<div class="banner warn" role="status" data-testid="gh-unchecked" style="margin:0 0 12px"><b style="color:var(--paper)">Not checked yet:</b> ${unchecked.map(r=>`<span class="mono">${esc(r.repo)}</span>${r.error?` (${esc(r.error)})`:""}`).join(", ")}
+        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button type="button" class="btn sm" data-act="gh-recheck"${s.checking?" disabled":""}>${s.checking?"Checking…":"Check again"}</button></div></div>`;
     }
     body+=`<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-act="gh-replace">Replace token</button><button type="button" class="btn danger" data-act="gh-remove"${s.removing?" disabled":""}>${s.removing?"Removing…":"Remove"}</button></div>`;
   }else{
@@ -190,7 +192,7 @@ function setupProducts(){
         :!connected?"<span class=\"badge\">No token</span>"
         :r.visible===true?"<span class=\"badge rec\">Visible</span>"
         :r.visible===false?"<span class=\"badge rb\">Token cannot see it</span>"
-        :"<span class=\"badge\">Not checked</span>";
+        :`<span class="badge" title="${esc(r.error||"Not checked yet")}">Not checked</span>`;
       rows.push(`<tr><td style="color:var(--paper);font-weight:510">${esc(r.productName)}</td><td class="mono">${esc(r.repo)}</td><td>${st}</td>${canEdit?`<td style="text-align:right"><button type="button" class="btn sm danger" data-act="repo-remove" data-product="${esc(r.product)}" data-repo="${esc(r.repo)}" aria-label="Remove ${esc(r.repo)}">Remove</button></td>`:""}</tr>`);
     }
   }

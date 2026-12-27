@@ -361,13 +361,17 @@ print("{{}}")
         self.assertEqual((code, a["login"]), (200, "acme-bot"))
         self.assertEqual((code2, n["login"]), (200, "north-bot"))
 
-        # Remove on acme-studio -> north-shop keeps its token and login
+        # Remove on acme-studio -> north-shop keeps its token, login, repos and GitHub data
+        with store.bind(self.north, "north-shop"):
+            store.write("board-cache.json", {"cards": [{"id": "n-1", "title": "North bug"}], "fetchedAt": "2026-12-27T00:00:00Z"})
+            before = {rel: store.read(rel, None) for rel in ("products.json", "board-cache.json", "config.json")}
         code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"}, email="ann@example.com")
         self.assertEqual(code, 200)
         code, n_after = self.req("/i/north-shop/api/github-access", email="nora@example.com")
         self.assertEqual((code, n_after["connected"], n_after["login"]), (200, True, "north-bot"))
         with store.bind(self.north, "north-shop"):
             self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-other")
+            self.assertEqual({rel: store.read(rel, None) for rel in before}, before)
         with store.bind(self.acme, "acme-studio"):
             self.assertFalse(sources.github_allowed())
 

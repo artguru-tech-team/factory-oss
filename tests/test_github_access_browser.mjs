@@ -22,6 +22,7 @@ const { chromium } = await import(
 
 const binDir = fs.mkdtempSync(path.join(os.tmpdir(), "gh-shim-"));
 const unhideFlag = path.join(binDir, "unhide");
+const unlimitFlag = path.join(binDir, "unlimit");
 const shimPath = path.join(binDir, "gh");
 fs.writeFileSync(shimPath, `#!/usr/bin/env python3
 import json, os, sys
@@ -37,6 +38,9 @@ if len(args) == 2 and args[0] == "api" and args[1].startswith("repos/"):
     repo = args[1][len("repos/"):]
     if repo == "example/gallery" and tok == "tok-hidden" and not os.path.exists(${JSON.stringify(unhideFlag)}):
         print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    if repo == "example/gallery" and tok == "tok-limit" and not os.path.exists(${JSON.stringify(unlimitFlag)}):
+        print("gh: API rate limit exceeded (HTTP 403)", file=sys.stderr)
         sys.exit(1)
     print(json.dumps({"full_name": repo}))
     sys.exit(0)
@@ -89,6 +93,7 @@ const shots = {
   c11: "/tmp/github-access-c11.png",
   c12: "/tmp/github-access-c12.png",
   c14: "/tmp/github-access-c14.png",
+  unchecked: "/tmp/github-access-unchecked.png",
   c17: "/tmp/github-access-c17.png",
 };
 
@@ -199,6 +204,21 @@ try {
   await ann.page.waitForFunction(() => !document.querySelector('[data-testid="gh-hidden"]'));
   check("c14: Check again clears hidden banner and marks row Visible",
     (await ann.page.innerText("#sec-products")).includes("Visible"));
+
+  // A repo that could not be checked (rate limit) says why and offers Check again
+  await ann.page.click('[data-act="gh-replace"]');
+  await ann.page.waitForSelector("#ghToken");
+  await ann.page.fill("#ghToken", "tok-limit");
+  await ann.page.click('#ghForm button[type="submit"]');
+  await ann.page.waitForSelector('[data-testid="gh-unchecked"]');
+  const uncheckedText = await ann.page.innerText('[data-testid="gh-unchecked"]');
+  check("unchecked: banner names the repo, the reason and Check again",
+    uncheckedText.includes("example/gallery") && uncheckedText.includes("rate limit") && uncheckedText.includes("Check again"), uncheckedText);
+  await ann.page.locator("#main").screenshot({ path: shots.unchecked });
+  fs.writeFileSync(unlimitFlag, "1");
+  await ann.page.click('[data-act="gh-recheck"]');
+  await ann.page.waitForFunction(() => !document.querySelector('[data-testid="gh-unchecked"]'));
+  check("unchecked: Check again clears the banner", true);
 
   // c15: malformed repo refused, valid repo added
   ann.setAllow400(true);
