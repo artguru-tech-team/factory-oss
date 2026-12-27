@@ -533,13 +533,37 @@ class FixLaneCollectTest(FixLaneTestBase):
         self.assertEqual(len(actions), 2)
         self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
 
-    def test_a_closed_fix_pr_leaves_a_closed_or_already_stuck_issue_alone(self):
-        for env in ({"FAKE_GH_ISSUE_STATE": "CLOSED"}, {"FAKE_GH_ISSUE_LABELS": "factory,stuck"}):
-            task_id = self._seed_pushed_task()
-            with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", **env}):
-                self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "closed")
-            self.assertEqual(self.read_gh_actions(), [], env)
-            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+    def test_a_closed_fix_pr_leaves_a_closed_issue_alone(self):
+        task_id = self._seed_pushed_task()
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", "FAKE_GH_ISSUE_STATE": "CLOSED"}):
+            self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "closed")
+        self.assertEqual(self.read_gh_actions(), [])
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_lost_comment_is_posted_on_the_next_run(self):
+        task_id = self._seed_pushed_task()
+        real = fixlane.sources.run
+
+        def comment_fails(*args, **kw):
+            if args[1:3] == ("issue", "comment"):
+                raise RuntimeError("502")
+            return real(*args, **kw)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", "FAKE_GH_ISSUE_LABELS": "factory,stuck"}):
+            with mock.patch.object(fixlane.sources, "run", side_effect=comment_fails), mock.patch("sys.stderr", io.StringIO()):
+                fixlane.collect(now=NOW)
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "pushed")
+            fixlane.collect(now=NOW)
+        self.assertEqual(len([a for a in self.read_gh_actions() if a[:2] == ["issue", "comment"]]), 1)
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_failed_write_after_a_known_close_does_not_ask_for_review(self):
+        task_id = self._seed_pushed_task()
+        fixlane._record(task_id, NOW, reviewPending=True)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}), mock.patch("sys.stderr", io.StringIO()), \
+             mock.patch.object(fixlane, "_settle", side_effect=RuntimeError("502")), \
+             mock.patch.object(fixlane, "_ask_review", return_value=False) as ask:
+            fixlane.collect(now=NOW)
+        ask.assert_not_called()
 
     def test_a_failing_pr_check_still_sends_the_review_request(self):
         task_id = self._seed_pushed_task()
