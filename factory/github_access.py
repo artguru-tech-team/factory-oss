@@ -128,23 +128,31 @@ def _save_token(who, patch):
     try:
         _record(_by(who), login, repo_results, fresh=True)
     except Exception:  # the token and its status change together or not at all
-        if old:
-            secrets.set_secret_value(sources.GITHUB_TOKEN, old)
-        else:
-            secrets.delete_secret(sources.GITHUB_TOKEN)
+        try:
+            if old:
+                secrets.set_secret_value(sources.GITHUB_TOKEN, old)
+            else:
+                secrets.delete_secret(sources.GITHUB_TOKEN)
+        except Exception as undo:
+            print(f"github access: could not undo the token save: {type(undo).__name__}", file=sys.stderr)
         raise
     return view(who)
 
 
-def _remove_token(who):
-    # GitHub data first and the token last: a failure part way never leaves cached data without a token
+def _drop_github_caches():
     for cache_rel in ("board-cache.json", "pr-history.json"):
         try:
             os.remove(store.path(cache_rel))
         except FileNotFoundError:
             pass
+
+
+def _remove_token(who):
+    # GitHub data first and the token last: a failure part way never leaves cached data without a token
+    _drop_github_caches()
     config.update("github", lambda _: {"login": None, "savedAt": None, "repos": {}}, by=_by(who))
     secrets.delete_secret(sources.GITHUB_TOKEN)
+    _drop_github_caches()  # again: a refresh that ran meanwhile with the old token may have written them
     return view(who)
 
 

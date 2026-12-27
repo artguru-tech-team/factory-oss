@@ -345,6 +345,21 @@ print("{{}}")
         with store.bind(self.acme, "acme-studio"):
             self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-all")
 
+    def test_a_refresh_during_remove_leaves_no_cache_behind(self):
+        from factory import secrets
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        cache = os.path.join(self.acme, "board-cache.json")
+        real_delete = secrets.delete_secret
+
+        def refresh_then_delete(name):  # a board refresh with the old token writes its cache mid-remove
+            with open(cache, "w") as f:
+                f.write("{}")
+            return real_delete(name)
+        with mock.patch.object(secrets, "delete_secret", side_effect=refresh_then_delete):
+            code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+        self.assertEqual(code, 200)
+        self.assertFalse(os.path.exists(cache))
+
     def test_a_failed_status_write_puts_the_old_token_back(self):
         from factory import github_access, secrets
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
