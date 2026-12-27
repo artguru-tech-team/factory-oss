@@ -965,6 +965,28 @@ def _blocked_prs(rules, dry, now):
     return acted, lines
 
 
+def _settle(task_id, task, repo, number, now):
+    """The gate fences "Fixes #N", so no fix PR closes its issue: close the issue here once the PR
+    merged, and flag it stuck when the PR was closed unmerged. None while the PR is open."""
+    url = task["pr_url"]
+    pr = task.get("pr") or url.rstrip("/").rsplit("/", 1)[-1]
+    out = sources.run("gh", "pr", "view", str(pr), "--repo", repo, "--json", "state")
+    pr_state = (json.loads(out).get("state") or "").upper()
+    if pr_state == "MERGED":  # gh skips the comment on an issue already closed by hand
+        sources.run("gh", "issue", "close", str(number), "--repo", repo, "--comment", f"Fixed by {url}")
+    elif pr_state == "CLOSED":
+        issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state"))
+        if (issue.get("state") or "").upper() == "OPEN":
+            sources.run("gh", "issue", "edit", str(number), "--repo", repo, "--add-label", "stuck")
+            sources.run("gh", "issue", "comment", str(number), "--repo", repo, "--body",
+                        f"Fix PR {url} was closed without merging. To try again: factory fixlane retry {repo}#{number}")
+    else:
+        return None
+    outcome = pr_state.lower()
+    _record(task_id, now, state=outcome, reviewPending=False)
+    return {"id": task_id, "outcome": outcome, "pr_url": url}
+
+
 def collect(now=None):
     try:
         with fixlane_flock():
@@ -989,6 +1011,11 @@ def _collect_locked(now=None):
         github_repo = task.get("github") or task.get("repo")
         number = task.get("number")
         try:
+            if task.get("state") == "pushed" and task.get("pr_url"):
+                settled = _settle(task_id, task, github_repo, number, now)
+                if settled:
+                    collected.append(settled)
+                    continue
             if task.get("state") == "pushed" and task.get("reviewPending") and review_thread:
                 _record(task_id, now, reviewPending=_ask_review(review_thread, github_repo, number, task.get("pr"), task["pr_url"], now))
                 continue

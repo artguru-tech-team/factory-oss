@@ -506,6 +506,32 @@ class FixLaneCollectTest(FixLaneTestBase):
         self.assertEqual(len(self.read_gh_actions()), len(actions))
         self.assertEqual(len(relay.load_outbox()), len(outbox))
 
+    def _seed_pushed_task(self):
+        task_id = self._seed_running_task()
+        fixlane._record(task_id, NOW, state="pushed", pr=99, pr_url="https://github.com/o/r/pull/99", reviewPending=False)
+        return task_id
+
+    def test_a_merged_fix_pr_closes_its_issue_once(self):
+        task_id = self._seed_pushed_task()
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}):
+            res, _ = fixlane.collect(now=NOW)
+            self.assertEqual(res["collected"], [{"id": task_id, "outcome": "merged", "pr_url": "https://github.com/o/r/pull/99"}])
+            self.assertEqual(self.read_gh_actions(), [["issue", "close", "139", "--repo", "o/r", "--comment", "Fixed by https://github.com/o/r/pull/99"]])
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "merged")
+            self.assertEqual(fixlane.collect(now=NOW)[0]["collected"], [])
+        self.assertEqual(len(self.read_gh_actions()), 1)
+
+    def test_a_fix_pr_closed_unmerged_flags_its_issue_stuck(self):
+        task_id = self._seed_pushed_task()
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}):
+            res, _ = fixlane.collect(now=NOW)
+        self.assertEqual(res["collected"][0]["outcome"], "closed")
+        actions = self.read_gh_actions()
+        self.assertIn(["issue", "edit", "139", "--repo", "o/r", "--add-label", "stuck"], actions)
+        body = next(a for a in actions if a[:2] == ["issue", "comment"])[-1]
+        self.assertIn("factory fixlane retry o/r#139", body)
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
     def test_collect_push_mismatch_refused(self):
         # Item 2: Gate result mismatch stops with refused and reason
         task_id = self._seed_running_task()
