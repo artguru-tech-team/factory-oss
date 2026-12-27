@@ -30,7 +30,7 @@ def main():
                                   extra={"rewrite": rw} if rw else None)["id"]
 
     ids = {
-        "orig": ask("Credits pack order not delivered: check the supplier, then I refund EUR 12.40", "action"),
+        "orig": ask("Credits pack order not delivered: check the supplier, then I refund EUR 12.40 SLOW", "action"),  # SLOW: the loading state stays visible
         "done": ask("Question about the refund of the order from the 21/12 for the credits pack"),
         "fresh": ask("Fresh ask", "action", rw={"state": "pending", "at": store.iso(now + timedelta(minutes=30))}),
         "gate": ask("Fresh gate about EUR 12.40", rw={"state": "pending", "at": store.iso(now + timedelta(minutes=30))}),

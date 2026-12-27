@@ -146,7 +146,9 @@ class RewriteTest(unittest.TestCase):
                               ("Spend $5", "Spend $50"), ("Cost 1.50 USDT", "Cost 1.50 USD"), ("Pay 40 euros", "Pay 400 euros"),
                               ("Wire 4,215.60 now", "Wire 4,215.06 now"), ("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"),
                               ("Pay 4,215.60 to the supplier", "Pay 4,215.60 USD to the supplier"),  # an invented currency
-                              ("Release on 2026-12-28?", "Release on 2026-12-29?")):
+                              ("Release on 2026-12-28?", "Release on 2026-12-29?"), ("Refund EUR 12k?", "Refund EUR 12?"),
+                              ("Silent since 2026-12-28T10:00:00Z", "Silent since 2026-12-29T10:00:00Z"),
+                              ("Budget 1.2M EUR", "Budget 1.2 EUR")):
             self.assertIsNotNone(refused(before, after), (before, after))
         self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
         self.assertIsNone(refused("Debit 2,450 or more? Balances are in TND", "Debit 2,450 TND or more?"))  # kept

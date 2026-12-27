@@ -25,7 +25,7 @@ DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", 
 # Senders whose items are not rewritten by themselves (the Rewrite button still works): approvals of exact text the
 # owner must read (a customer email, a "Do it" request, a level approval), and the PM memo, whose snoozed line the
 # page draws live.
-VERBATIM = ("comms", "ask", "levels", "pm", "retro", "growth-ask", "release")
+VERBATIM = ("comms", "ask", "levels", "pm", "retro", "growth-ask", "release", "cases", "merges")
 # Answered by line number ("accept 1,3; reject 2"): a rewrite would renumber the lines, so never rewritten, even by hand.
 BY_POSITION = ("retro",)  # template/factory.html RW_NEVER
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
@@ -34,11 +34,12 @@ BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
 _MONEY = r"(?:USDT|USD|EUR|GBP|TND|DT|€|\$|£|euros?|dollars?|dinars?)(?![A-Za-z])"
 _NUM = r"\d+(?:[.,]\d+)*"
+_SFX = r"(?:[kKmMbB]|bn)?(?![A-Za-z])"  # EUR 12k is never EUR 12
 # The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording, and
 # which amount goes with which label (two swapped amounts pass). The prompt still asks the model to keep them.
 KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
-    r"\b\d{4}-\d{2}-\d{2}\b",  # dates: 2026-12-28
-    rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}", rf"\b{_NUM}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
+    r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w-])",  # dates: 2026-12-28, 2026-12-28T10:00:00Z
+    rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}{_SFX}", rf"\b{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
     r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 4,215.60, 0.625
     r"#\d+",  # PRs and issues
     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",  # commits

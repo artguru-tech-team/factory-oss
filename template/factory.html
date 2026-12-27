@@ -3996,7 +3996,7 @@ function snzButton(l){
 }
 function snzMemoList(l){  // the PM memo's live list of snoozed items
   const z=l.from==="pm"?DATA.levers.filter(snzAsleep).sort(snzSoonest):[];
-  return z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(x.title)} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:"";
+  return z.length?`<div class="snz-memo"><b>${SNZ_MEMO}</b> ${z.map(x=>`${esc(x.id)} ${esc(rwT(x,"title"))} <span class="mono">(back ${snzDay(x.snooze.until)})</span>`).join("; ")}.</div>`:"";
 }
 function snzContext(l){
   const ctx=l.from==="pm"?String(l.context||"").split("\n").filter(x=>!x.startsWith(SNZ_MEMO)).join("\n"):l.context;
