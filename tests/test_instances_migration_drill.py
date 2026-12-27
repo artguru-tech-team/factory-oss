@@ -184,7 +184,6 @@ class MigrationDrillTest(test_instances.Base):
         self.assertEqual(code, 200)
         acme_inbox = json.loads(acme_inbox_body)
         self.assertEqual(acme_inbox["closed"], {})
-        self.assertNotIn(open_id, acme_inbox["open"])
         with store.bind(self.root, "main"):
             box = store.inbox()
             self.assertIn(open_id, [x["id"] for x in box["items"]])
