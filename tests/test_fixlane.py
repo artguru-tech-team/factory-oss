@@ -516,10 +516,26 @@ class FixLaneCollectTest(FixLaneTestBase):
         with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}):
             res, _ = fixlane.collect(now=NOW)
             self.assertEqual(res["collected"], [{"id": task_id, "outcome": "merged", "pr_url": "https://github.com/o/r/pull/99"}])
-            self.assertEqual(self.read_gh_actions(), [["issue", "close", "139", "--repo", "o/r", "--comment", "Fixed by https://github.com/o/r/pull/99"]])
+            self.assertEqual(self.read_gh_actions(), [["issue", "edit", "139", "--repo", "o/r", "--remove-label", "building"],
+                                                      ["issue", "close", "139", "--repo", "o/r", "--comment", "Fixed by https://github.com/o/r/pull/99"]])
             self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "merged")
             self.assertEqual(fixlane.collect(now=NOW)[0]["collected"], [])
-        self.assertEqual(len(self.read_gh_actions()), 1)
+        self.assertEqual(len(self.read_gh_actions()), 2)
+
+    def test_a_failed_close_is_tried_again_on_the_next_run(self):
+        task_id = self._seed_pushed_task()
+        real = fixlane.sources.run
+
+        def close_fails(*args, **kw):
+            if args[1:3] == ("issue", "close"):
+                raise RuntimeError("502")
+            return real(*args, **kw)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "MERGED"}):
+            with mock.patch.object(fixlane.sources, "run", side_effect=close_fails), mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(fixlane.collect(now=NOW)[0]["collected"], [])
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "pushed")
+            self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "merged")
+        self.assertEqual(len([a for a in self.read_gh_actions() if a[:2] == ["issue", "close"]]), 1)
 
     def test_a_fix_pr_closed_unmerged_flags_its_issue_stuck(self):
         task_id = self._seed_pushed_task()

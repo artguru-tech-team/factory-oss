@@ -975,6 +975,7 @@ def _settle(task_id, task, repo, number, pr_state, now):
     merged, and flag it stuck when the PR was closed unmerged. None while the PR is open."""
     url = task["pr_url"]
     if pr_state == "MERGED":  # gh skips the comment on an issue already closed by hand
+        sources.run("gh", "issue", "edit", str(number), "--repo", repo, "--remove-label", "building")
         sources.run("gh", "issue", "close", str(number), "--repo", repo, "--comment", f"Fixed by {url}")
     elif pr_state == "CLOSED":
         issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state"))
