@@ -261,6 +261,10 @@ def write_task(tasks_dir, task_json, write_tar):
     return final_dir
 
 
+# a task in these states holds its issue: only `retry` (state retired) frees it
+LIVE_STATES = ("running", "pushed", "closed", "merged")
+
+
 def has_task_dir(tasks_dir, repo, number, state=None):
     if not os.path.isdir(tasks_dir):
         return False
@@ -283,7 +287,7 @@ def has_task_dir(tasks_dir, repo, number, state=None):
                 or repo.lower().endswith("/" + t_gate.lower())
                 or t_repo.lower().endswith("/" + repo.lower())
             ) and t.get("number") == number:
-                if t.get("state") in ("running", "pushed"):
+                if t.get("state") in LIVE_STATES:
                     return True
         else:
             t_json = os.path.join(tasks_dir, entry, "task.json")
@@ -310,7 +314,7 @@ def has_task_in_state(state, repo, number, now=None):
             or t_repo.lower().endswith("/" + repo.lower())
         ) and t.get("number") == number:
             st = t.get("state")
-            if st in ("running", "pushed"):
+            if st in LIVE_STATES:
                 return True
             if st == "stuck":
                 collected_at = t.get("collectedAt") or t.get("startedAt")
@@ -796,7 +800,7 @@ def _list_blocked(repo, prefix):
 
 def _close_option(key, pr_url):
     """(label, steps) of the owner's "close it" answer. A rebuild is promised only when a lane task opened this PR:
-    that task stays `pushed`, so its issue is never picked again until `retry` retires it."""
+    that task stays in LIVE_STATES (pushed, then closed or merged), so its issue is never picked again until `retry` retires it."""
     task = next((t for t in load_state()["tasks"].values() if t.get("pr_url") == pr_url), None)
     if not task:
         return "Close it and delete its branch", "close the PR and delete its branch"
@@ -965,6 +969,31 @@ def _blocked_prs(rules, dry, now):
     return acted, lines
 
 
+def _pr_state(task, repo):
+    pr = task.get("pr") or task["pr_url"].rstrip("/").rsplit("/", 1)[-1]
+    return (json.loads(sources.run("gh", "pr", "view", str(pr), "--repo", repo, "--json", "state")).get("state") or "").upper()
+
+
+def _settle(task_id, task, repo, number, pr_state, now):
+    """The gate fences "Fixes #N", so no fix PR closes its issue: close the issue here once the PR
+    merged, and flag it stuck when the PR was closed unmerged. None while the PR is open."""
+    url = task["pr_url"]
+    if pr_state == "MERGED":  # gh skips the comment on an issue already closed by hand
+        sources.run("gh", "issue", "edit", str(number), "--repo", repo, "--remove-label", "building")
+        sources.run("gh", "issue", "close", str(number), "--repo", repo, "--comment", f"Fixed by {url}")
+    elif pr_state == "CLOSED":
+        issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state"))
+        if (issue.get("state") or "").upper() == "OPEN":
+            return _stop(task_id, task, "closed", [
+                f"Fix PR {url} was closed without merging. If its change already landed, close this issue. "
+                f"To rebuild: delete the PR's branch, then run `factory fixlane retry {repo}#{number}`."], now)
+    else:
+        return None
+    outcome = pr_state.lower()
+    _record(task_id, now, state=outcome, reviewPending=False)
+    return {"id": task_id, "outcome": outcome, "pr_url": url}
+
+
 def collect(now=None):
     try:
         with fixlane_flock():
@@ -989,6 +1018,16 @@ def _collect_locked(now=None):
         github_repo = task.get("github") or task.get("repo")
         number = task.get("number")
         try:
+            if task.get("state") == "pushed" and task.get("pr_url"):
+                try:
+                    pr_state = _pr_state(task, github_repo)
+                except Exception as e:  # GitHub down: the review request below still goes out
+                    pr_state = None
+                    sys.stderr.write(f"fixlane: {github_repo}#{number}: pr state check failed: {e}\n")
+                settled = pr_state and _settle(task_id, task, github_repo, number, pr_state, now)
+                if settled:
+                    collected.append(settled)
+                    continue
             if task.get("state") == "pushed" and task.get("reviewPending") and review_thread:
                 _record(task_id, now, reviewPending=_ask_review(review_thread, github_repo, number, task.get("pr"), task["pr_url"], now))
                 continue
@@ -1141,7 +1180,7 @@ def retry(target):
 
         github_repo = latest.get("github") or latest.get("repo") or repo_part
 
-        if latest_state == "pushed":
+        if latest_state in ("pushed", "closed", "merged"):  # a PR reopened since collect still blocks
             pr = latest.get("pr")
             pr_url = latest.get("pr_url")
             if not pr and pr_url:
