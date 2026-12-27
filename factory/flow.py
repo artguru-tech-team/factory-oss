@@ -234,7 +234,11 @@ def items(now=None):
     records = read("features", "features", lambda: features_data(now, warnings), [])
     read("features", "features",
          lambda: _add_features(rows, records, projects, pm._ts(snap.get("at")), set(every)))
-    cached = read("bug", "bug board", lambda: dict(store.read("board-cache.json", {})), {})
+    if sources.github_allowed():
+        cached = read("bug", "bug board", lambda: dict(store.read("board-cache.json", {})), {})
+    else:
+        cached = {}
+        warnings.append("bug board: no GitHub token saved for this instance")
     rel = read(None, "release.json", release.release)
     read("bug", "bug board", lambda: _bug_rows(rows, cached.get("cards") or [], seen, rel, now))
     if cached.get("error"):

@@ -37,7 +37,7 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, growth, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, store, supervisor, support_outputs, t3, team, uploads, uptime
+from . import access_jwt, ask, assign, autopilot, board, budget, build, cases, comms, config, delegate, doctor, effort, feature, fit, fixlane, flow, github_access, growth, instances, intake, levels, notify, office, pm, questions, quota, queue, relay, release, review, roadmap, sources, store, supervisor, support_outputs, t3, team, uploads, uptime
 
 MAX_BODY = 64 * 1024
 MAX_NOTE = 4000
@@ -1237,10 +1237,15 @@ def save_roadmap(patch):
 
 def board_data():
     """GET /api/board: the cached board (cards, fetchedAt, error, repoErrors) plus auto_promote."""
+    if not sources.github_allowed():
+        return {"cards": [], "fetchedAt": None, "error": None, "repoErrors": {},
+                "auto_promote": board.auto_promote(), "max_per_day": fixlane.max_per_day(),
+                "githubAllowed": False}
     cached = store.read("board-cache.json", {"cards": [], "fetchedAt": None})
     return {"cards": cached.get("cards", []), "fetchedAt": cached.get("fetchedAt"),
             "error": cached.get("error"), "repoErrors": cached.get("repoErrors", {}),
-            "auto_promote": board.auto_promote(), "max_per_day": fixlane.max_per_day()}
+            "auto_promote": board.auto_promote(), "max_per_day": fixlane.max_per_day(),
+            "githubAllowed": True}
 
 
 def board_timeline(query):
@@ -2471,6 +2476,7 @@ INSTANCE_LOCAL_GET = frozenset({
     "/api/changelog",  # none
     "/api/effort",  # none
     "/api/events",  # none
+    "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
     "/api/inbox/open",  # none
     "/api/instances",  # none: the caller's own instances, by id and name
@@ -2484,6 +2490,7 @@ INSTANCE_LOCAL_GET = frozenset({
 INSTANCE_LOCAL_POST = frozenset({
     "/api/answers",  # none; the answer is recorded and never relayed to a thread (see relay.enqueue)
     "/api/effort",  # none
+    "/api/github-access",  # the instance's own GitHub token in its secrets/
     "/api/growth",  # none
     "/api/inbox/answer",  # none
     "/api/inbox/handback",  # none
@@ -2777,6 +2784,7 @@ POST_ROUTES = {
     "/api/doctor": lambda h, b: save_doctor(b),
     "/api/effort": lambda h, b: save_effort(b),
     "/api/features": lambda h, b: save_features(b),
+    "/api/github-access": lambda h, b: github_access.save(h.who, b),
     "/api/growth": lambda h, b: save_growth(b),
     "/api/inbox/answer": lambda h, b: save_answers(b, h.who),
     "/api/inbox/handback": lambda h, b: delegate.api("handback", h.who, b),
@@ -3055,6 +3063,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, changelog_data())
         if p == "/api/team":
             return self._json(200, team.view(self.who))
+        if p == "/api/github-access":
+            return self._json(*github_access.view(self.who))
         if p == "/api/instances":
             return self._json(200, instances_data(self.who, self.instance))
         if p == "/api/office":

@@ -47,6 +47,41 @@ def github_allowed():
     return not store.added_instance() or _instance_token()[0] is not None
 
 
+class TokenRejected(FactoryError):
+    """GitHub rejected the candidate or saved token (HTTP 401)."""
+
+
+_OWNER_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,100}$")
+
+
+def validate_repo_name(repo):
+    """Validate an owner/name repo string using GitHub's allowed characters; returns stripped string or raises FactoryError."""
+    if not isinstance(repo, str):
+        raise FactoryError("repo must be text in the form owner/name")
+    clean = repo.strip()
+    parts = clean.split("/")
+    if len(parts) != 2:
+        raise FactoryError("Malformed repo name: use the form owner/name (e.g. acme/app).")
+    owner, name = parts
+    if not _OWNER_RE.fullmatch(owner) or not _REPO_NAME_RE.fullmatch(name) or name in (".", ".."):
+        raise FactoryError("Malformed repo name: use the form owner/name with GitHub's allowed characters.")
+    return clean
+
+
+def _added_gh_env(token):
+    """Environment for gh on an added instance using a specific token (never the machine's login)."""
+    if not store.added_instance():
+        raise GithubRefused("Instance #1 uses the machine's GitHub login.")
+    if not isinstance(token, str) or not token or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in token):
+        raise FactoryError("Paste a single-line GitHub token with no spaces.")
+    cfg, home = store.path(GH_CONFIG), store.path(GH_HOME)
+    store.mkdir(cfg)
+    store.mkdir(home)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_", "SSH_"))}
+    return {**env, "HOME": home, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
+
+
 def gh_env():
     """The environment of a gh process: None (inherit, the machine's login) on instance #1. On an added instance,
     its own token, its own empty config dir and HOME, with every GH_, GITHUB_ and SSH_ variable of the machine dropped.
@@ -56,14 +91,74 @@ def gh_env():
     token, why = _instance_token()
     if token is None:
         raise GithubRefused(why)
-    cfg, home = store.path(GH_CONFIG), store.path(GH_HOME)
-    store.mkdir(cfg)
-    store.mkdir(home)
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("GH_", "GITHUB_", "SSH_"))}
-    return {**env, "HOME": home, "GH_TOKEN": token, "GH_CONFIG_DIR": cfg, "GH_PROMPT_DISABLED": "1"}
+    return _added_gh_env(token)
 
 
 _gh_slots = threading.BoundedSemaphore(8)  # at most 8 gh processes at once: parallel reads stay under GitHub's secondary limits
+
+
+def _redact(text, token):
+    return text.replace(token, "[redacted]") if token and text else text
+
+
+def run_gh_with_token(token, *args):
+    """Run `gh *args` on an added instance with a candidate or saved token, never the machine's login."""
+    env = _added_gh_env(token)
+    cmd = ("gh", *args)
+    try:
+        with _gh_slots:
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env).stdout
+    except FileNotFoundError:
+        raise FactoryError("gh is not installed on this machine")
+    except subprocess.CalledProcessError as e:
+        raw = _redact((e.stderr or e.stdout or "").strip(), token)
+        lines = raw.splitlines()
+        msg = lines[-1] if lines else f"exit {e.returncode}"
+        low = raw.lower()
+        if "401" in low or "bad credentials" in low or "unauthorized" in low or "requires authentication" in low:
+            raise TokenRejected("GitHub rejected this token (expired, revoked or mistyped).")
+        if "404" in low or "not found" in low or "403" in low or "resource not accessible" in low or "forbidden" in low:
+            raise FactoryError("token cannot see it")
+        raise FactoryError(f"gh {' '.join(args[:2])} failed: {msg}")
+    except subprocess.TimeoutExpired:
+        raise FactoryError("GitHub did not answer in time. Try again.")
+
+
+def check_token_and_repos(token, repos):
+    """Validate a candidate token via `gh api user` and check each repo via `gh api repos/<owner>/<name>`.
+    Returns (login, {repo: {"visible": bool, "error": str | None}})."""
+    out = run_gh_with_token(token, "api", "user")
+    try:
+        user = json.loads(out)
+    except ValueError:
+        raise FactoryError("GitHub returned an unreadable response for user check.")
+    login = user.get("login") if isinstance(user, dict) else None
+    if not isinstance(login, str) or not login.strip():
+        raise FactoryError("GitHub did not return a login for this token.")
+    login = login.strip()
+    seen = {}
+    for repo in repos:
+        key = norm_repo(repo)
+        if not key or key in seen:
+            continue
+        visible, err = check_repo_with_token(token, repo)
+        seen[key] = {"visible": visible, "error": err}
+    return login, seen
+
+
+def check_repo_with_token(token, repo):
+    """Check one repo via `gh api repos/<owner>/<name>` with `token`. Returns (visible, error_or_None)."""
+    clean = validate_repo_name(repo)
+    try:
+        run_gh_with_token(token, "api", f"repos/{clean}")
+        return True, None
+    except TokenRejected:
+        raise
+    except FactoryError as e:
+        msg = str(e)
+        if "token cannot see it" in msg.lower():
+            return False, "Token cannot see it"
+        return False, msg
 
 
 def run(*cmd):

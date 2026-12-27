@@ -1,0 +1,324 @@
+"""Server-side tests for the GitHub access card (multi-tenant phase 4, unit 5, part 2): cases c11-c20."""
+import io
+import json
+import os
+import shutil
+import stat
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from http.server import ThreadingHTTPServer
+from unittest import mock
+
+from factory import access_jwt, build, config, flow, secrets, serve, sources, store
+from tests import datasource_env
+from tests.test_instances import write_registry
+from tests.test_serve import KEY, NoRedirect, token, tunnel
+
+
+class GithubAccessTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = os.path.realpath(self.tmp.name)
+        self.acme = os.path.join(self.root, "instances", "acme-studio")
+        self.north = os.path.join(self.root, "instances", "north-shop")
+        write_registry(self.root, {"north-shop": {"name": "North Shop", "dir": "instances/north-shop"}})
+
+        self.log = os.path.join(self.root, "gh-calls.txt")
+        self.unhide_flag = os.path.join(self.root, "unhide-flag")
+        bin_dir = os.path.join(self.root, "bin")
+        os.makedirs(bin_dir)
+        shim = os.path.join(bin_dir, "gh")
+        with open(shim, "w", encoding="utf-8") as f:
+            f.write(f"""#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+tok = os.environ.get("GH_TOKEN", "")
+with open({self.log!r}, "a", encoding="utf-8") as lf:
+    lf.write(f"tok={{tok}} github={{os.environ.get('GITHUB_TOKEN','')}} cfg={{os.environ.get('GH_CONFIG_DIR','')}} home={{os.environ.get('HOME','')}} args={{' '.join(args)}}\\n")
+if tok in ("tok-bad", "tok-echo-err"):
+    msg = "gh: Bad credentials (HTTP 401)" if tok == "tok-bad" else f"gh: Bad credentials for {{tok}} (HTTP 401)"
+    print(msg, file=sys.stderr)
+    sys.exit(1)
+if args == ["api", "user"]:
+    login = "north-bot" if tok == "tok-other" else "acme-bot"
+    print(json.dumps({{"login": login}}))
+    sys.exit(0)
+if len(args) == 2 and args[0] == "api" and args[1].startswith("repos/"):
+    repo = args[1][len("repos/"):]
+    if repo == "acme/hidden" and tok == "tok-good" and not os.path.exists({self.unhide_flag!r}):
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    if repo == "acme/secret":
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({{"full_name": repo}}))
+    sys.exit(0)
+print("{{}}")
+""")
+        os.chmod(shim, os.stat(shim).st_mode | stat.S_IXUSR)
+
+        nowhere = os.path.join(self.root, "nowhere")
+        signing = mock.MagicMock()
+        signing.get_signing_key_from_jwt.return_value.key = KEY.public_key()
+        env = {
+            "FACTORY_HOME": self.root,
+            "PATH": bin_dir + os.pathsep + os.environ["PATH"],
+            "GH_TOKEN": "MACHINE-TOKEN",
+            "GITHUB_TOKEN": "MACHINE-TOKEN",
+            **datasource_env(nowhere, FACTORY_T3_DB=os.path.join(nowhere, "none.sqlite")),
+        }
+        for p in (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(store, "REQUIRE_BOUND", False),
+            mock.patch.object(access_jwt, "_get_jwks", return_value=signing),
+        ):
+            p.start()
+            self.addCleanup(p.stop)
+
+        people = {
+            "main": {"olive": {"name": "Olive", "email": "olive@example.com", "role": "owner"}},
+            "acme-studio": {
+                "ann": {"name": "Ann", "email": "ann@example.com", "role": "owner"},
+                "dan": {"name": "Dan", "email": "dan@example.com", "role": "member"},
+                "val": {"name": "Val", "email": "val@example.com", "role": "viewer"},
+            },
+            "north-shop": {
+                "nora": {"name": "Nora", "email": "nora@example.com", "role": "owner"},
+            },
+        }
+        for iid, home in (("main", self.root), ("acme-studio", self.acme), ("north-shop", self.north)):
+            with store.bind(home, iid):
+                store.mkdir(home)
+                cfg = {"team": {"people": people[iid]}}
+                if iid == "main":
+                    cfg["access"] = {"team": "https://team.cloudflareaccess.com", "aud": "aud-1"}
+                    store.write("products.json", {"main-prod": {"name": "Main", "repos": ["acme/app"]}})
+                elif iid == "acme-studio":
+                    store.write("products.json", {"acme-prod": {"name": "Acme", "repos": ["acme/app"]}})
+                else:
+                    store.write("products.json", {"north-prod": {"name": "North", "repos": ["north/app"]}})
+                store.write("config.json", cfg)
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), serve.Handler)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.addCleanup(self.srv.server_close)
+        self.addCleanup(self.srv.shutdown)
+        self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
+        self.raw_bodies = []
+
+    def req(self, path, body=None, email="ann@example.com"):
+        headers = dict(tunnel(token(email, aud="aud-1")))
+        data = json.dumps(body).encode("utf-8") if body is not None else None
+        if data is not None:
+            headers["Content-Type"] = "application/json"
+        r = urllib.request.Request(self.base + path, data=data, headers=headers)
+        try:
+            with urllib.request.build_opener(NoRedirect).open(r, timeout=5) as resp:
+                raw = resp.read().decode("utf-8")
+                self.raw_bodies.append(raw)
+                return resp.status, json.loads(raw)
+        except urllib.error.HTTPError as e:
+            raw = e.read().decode("utf-8")
+            self.raw_bodies.append(raw)
+            return e.code, json.loads(raw)
+
+    def calls(self):
+        try:
+            with open(self.log, encoding="utf-8") as f:
+                return f.read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def test_c11_c12_c13_c19_token_lifecycle_and_no_leak(self):
+        # c11: no token yet -> Not connected, canEdit True, repo has no token status
+        code, body = self.req("/i/acme-studio/api/github-access")
+        self.assertEqual(code, 200, body)
+        self.assertFalse(body["connected"])
+        self.assertIsNone(body["login"])
+        self.assertIsNone(body["savedAt"])
+        self.assertTrue(body["canEdit"])
+        self.assertEqual(body["repos"][0]["repo"], "acme/app")
+        self.assertIsNone(body["repos"][0]["visible"])
+
+        # c13: rejected token (401) -> nothing stored, plain explanation
+        for bad_tok in ("tok-bad", "tok-echo-err"):
+            code, err_body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": bad_tok})
+            self.assertEqual(code, 400, err_body)
+            self.assertIn("rejected", err_body["error"].lower())
+            self.assertIn("expired, revoked or mistyped", err_body["error"].lower())
+            self.assertNotIn(bad_tok, json.dumps(err_body))
+        self.assertFalse(os.path.exists(os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN)))
+        with store.bind(self.acme, "acme-studio"):
+            self.assertIsNone(config.get("github"))
+
+        # c12: valid token -> validated with candidate env (never machine token), stored mode 0600, login+savedAt in config
+        code, saved = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        self.assertEqual(code, 200, saved)
+        self.assertTrue(saved["connected"])
+        self.assertEqual(saved["login"], "acme-bot")
+        self.assertTrue(saved["savedAt"])
+        self.assertTrue(saved["repos"][0]["visible"])
+        sec_path = os.path.join(self.acme, "secrets", sources.GITHUB_TOKEN)
+        self.assertEqual(os.stat(sec_path).st_mode & 0o777, 0o600)
+
+        # Reload GET still shows status and never returns the token
+        code, reloaded = self.req("/i/acme-studio/api/github-access")
+        self.assertEqual((code, reloaded["connected"], reloaded["login"]), (200, True, "acme-bot"))
+
+        # c19: replacing a working token with a rejected one keeps the old token in place
+        code, rep_err = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-bad"})
+        self.assertEqual(code, 400, rep_err)
+        self.assertIn("not saved", rep_err["error"].lower())
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-all")
+            self.assertEqual(config.get("github")["login"], "acme-bot")
+            self.assertEqual(sources.gh_json("api", "user")["login"], "acme-bot")
+
+        # Rule 4: verify no response body, config, or event log contains any test token or machine token
+        for call in self.calls():
+            self.assertNotIn("MACHINE-TOKEN", call)
+            self.assertTrue(f"cfg={os.path.join(self.acme, sources.GH_CONFIG)}" in call)
+        with store.bind(self.acme, "acme-studio"):
+            files_text = json.dumps(config.load()) + json.dumps(config.history())
+        for needle in ("tok-all", "tok-bad", "tok-echo-err", "MACHINE-TOKEN"):
+            for raw in self.raw_bodies:
+                self.assertNotIn(needle, raw)
+            self.assertNotIn(needle, files_text)
+
+    def test_c14_hidden_repo_and_check_again(self):
+        with store.bind(self.acme, "acme-studio"):
+            store.write("products.json", {"acme-prod": {"name": "Acme", "repos": ["acme/app", "acme/hidden"]}})
+        code, body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-good"})
+        self.assertEqual(code, 200, body)
+        by_repo = {r["repo"]: r for r in body["repos"]}
+        self.assertTrue(by_repo["acme/app"]["visible"])
+        self.assertFalse(by_repo["acme/hidden"]["visible"])
+        self.assertEqual(by_repo["acme/hidden"]["error"], "Token cannot see it")
+
+        # After granting access on GitHub, Check again updates visibility
+        with open(self.unhide_flag, "w", encoding="utf-8") as f:
+            f.write("1")
+        code, checked = self.req("/i/acme-studio/api/github-access", {"action": "check"})
+        self.assertEqual(code, 200, checked)
+        by_repo2 = {r["repo"]: r for r in checked["repos"]}
+        self.assertTrue(by_repo2["acme/hidden"]["visible"])
+        self.assertIsNone(by_repo2["acme/hidden"]["error"])
+
+    def test_c15_add_repo_validation_and_visibility(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+
+        # Visible repo joins product repos
+        code, added = self.req("/i/acme-studio/api/github-access", {
+            "action": "add-repo", "product": "acme-prod", "repo": "acme/other"})
+        self.assertEqual(code, 200, added)
+        self.assertIn("acme/other", [r["repo"] for r in added["repos"]])
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(store.products()["acme-prod"]["repos"], ["acme/app", "acme/other"])
+
+        # Hidden repo is refused with its name and fix
+        code, hidden = self.req("/i/acme-studio/api/github-access", {
+            "action": "add-repo", "product": "acme-prod", "repo": "acme/secret"})
+        self.assertEqual(code, 400, hidden)
+        self.assertIn("acme/secret", hidden["error"])
+        self.assertIn("Repository access", hidden["error"])
+
+        # Malformed repo names are refused
+        for bad in ("noslash", "a/b/c", "../etc", "-bad/app", "bad-/app", "acme/..", "acme/", "/app", "https://github.com/acme/app"):
+            code, err = self.req("/i/acme-studio/api/github-access", {
+                "action": "add-repo", "product": "acme-prod", "repo": bad})
+            self.assertEqual(code, 400, (bad, err))
+
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(store.products()["acme-prod"]["repos"], ["acme/app", "acme/other"])
+
+    def test_c16_no_token_and_after_remove_never_show_stale_numbers(self):
+        # Without a token, even if stale cache files exist on disk, board_data / flow / build return no GitHub data
+        with store.bind(self.acme, "acme-studio"):
+            store.write("board-cache.json", {"cards": [{"id": "stale-1", "title": "Stale bug"}], "fetchedAt": "2026-12-01T00:00:00Z"})
+            store.write("pr-history.json", {"acme/app prs": {"fetchedAt": "2026-12-01T00:00:00Z", "capped": False, "items": [{"number": 99}]}})
+            self.assertFalse(sources.github_allowed())
+            bd = serve.board_data()
+            self.assertEqual(bd["cards"], [])
+            self.assertFalse(bd["githubAllowed"])
+            fl = flow.data()
+            self.assertEqual([r for r in fl["rows"] if r["type"] == "bug"], [])
+            self.assertTrue(any("no GitHub token" in w for w in fl["warnings"]))
+            collected = build.collect()
+            self.assertFalse(collected["githubAllowed"])
+            self.assertEqual(collected["board"]["cards"], [])
+            self.assertEqual(collected["prCosts"]["rows"], [])
+
+        # Save a token, write cache, then remove the token -> caches cleared & no stale numbers
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        with store.bind(self.acme, "acme-studio"):
+            store.write("board-cache.json", {"cards": [{"id": "live-1", "title": "Live bug"}], "fetchedAt": "2026-12-27T00:00:00Z"})
+            self.assertTrue(sources.github_allowed())
+            self.assertEqual(len(serve.board_data()["cards"]), 1)
+
+        code, removed = self.req("/i/acme-studio/api/github-access", {"action": "remove"})
+        self.assertEqual((code, removed["connected"]), (200, False))
+        with store.bind(self.acme, "acme-studio"):
+            self.assertFalse(sources.github_allowed())
+            self.assertFalse(os.path.exists(store.path("secrets", sources.GITHUB_TOKEN)))
+            self.assertFalse(os.path.exists(store.path("board-cache.json")))
+            self.assertEqual(serve.board_data()["cards"], [])
+            self.assertFalse(build.collect()["githubAllowed"])
+
+    def test_c17_member_and_viewer_read_status_only_and_writes_403(self):
+        self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        for email in ("dan@example.com", "val@example.com"):
+            code, st = self.req("/i/acme-studio/api/github-access", email=email)
+            self.assertEqual(code, 200, (email, st))
+            self.assertTrue(st["connected"])
+            self.assertEqual(st["login"], "acme-bot")
+            self.assertFalse(st["canEdit"])
+            for payload in (
+                {"action": "save", "token": "tok-other"},
+                {"action": "remove"},
+                {"action": "check"},
+                {"action": "add-repo", "product": "acme-prod", "repo": "acme/other"},
+                {"action": "remove-repo", "product": "acme-prod", "repo": "acme/app"},
+            ):
+                code, err = self.req("/i/acme-studio/api/github-access", payload, email=email)
+                self.assertEqual((code, err.get("refused")), (403, "role"), (email, payload, err))
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-all")
+            self.assertEqual(store.products()["acme-prod"]["repos"], ["acme/app"])
+
+    def test_c18_instance_1_refuses_token_routes(self):
+        for prefix in ("", "/i/main"):
+            code, err = self.req(f"{prefix}/api/github-access", email="olive@example.com")
+            self.assertEqual((code, err.get("refused")), (403, "instance"), (prefix, err))
+            for payload in (
+                {"action": "save", "token": "tok-all"},
+                {"action": "remove"},
+                {"action": "check"},
+                {"action": "add-repo", "product": "main-prod", "repo": "acme/other"},
+            ):
+                code, err = self.req(f"{prefix}/api/github-access", payload, email="olive@example.com")
+                self.assertEqual((code, err.get("refused")), (403, "instance"), (prefix, payload, err))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "secrets", sources.GITHUB_TOKEN)))
+
+    def test_c20_two_added_instances_are_isolated(self):
+        code, a = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"}, email="ann@example.com")
+        code2, n = self.req("/i/north-shop/api/github-access", {"action": "save", "token": "tok-other"}, email="nora@example.com")
+        self.assertEqual((code, a["login"]), (200, "acme-bot"))
+        self.assertEqual((code2, n["login"]), (200, "north-bot"))
+
+        # Remove on acme-studio -> north-shop keeps its token and login
+        code, _ = self.req("/i/acme-studio/api/github-access", {"action": "remove"}, email="ann@example.com")
+        self.assertEqual(code, 200)
+        code, n_after = self.req("/i/north-shop/api/github-access", email="nora@example.com")
+        self.assertEqual((code, n_after["connected"], n_after["login"]), (200, True, "north-bot"))
+        with store.bind(self.north, "north-shop"):
+            self.assertEqual(secrets.get_secret(sources.GITHUB_TOKEN), "tok-other")
+        with store.bind(self.acme, "acme-studio"):
+            self.assertFalse(sources.github_allowed())
+
+
+if __name__ == "__main__":
+    unittest.main()
