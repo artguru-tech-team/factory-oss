@@ -138,7 +138,9 @@ def main():
             js = arg_value(argv, "--json") or ""
             if "state" in js:
                 # promote's write check reads the issue's GitHub state and labels
-                print(json.dumps({"state": "open", "labels": [{"name": "intake"}, {"name": "source:sentry"}]}))
+                labels = os.environ.get("FAKE_GH_ISSUE_LABELS", "intake,source:sentry").split(",")
+                print(json.dumps({"state": os.environ.get("FAKE_GH_ISSUE_STATE", "open"),
+                                  "labels": [{"name": n} for n in labels if n]}))
             else:
                 print(json.dumps({"createdAt": "2026-11-02T08:00:00Z"}))
             return
