@@ -526,11 +526,29 @@ class FixLaneCollectTest(FixLaneTestBase):
         with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED"}):
             res, _ = fixlane.collect(now=NOW)
         self.assertEqual(res["collected"][0]["outcome"], "closed")
-        actions = self.read_gh_actions()
-        self.assertIn(["issue", "edit", "139", "--repo", "o/r", "--add-label", "stuck"], actions)
-        body = next(a for a in actions if a[:2] == ["issue", "comment"])[-1]
-        self.assertIn("factory fixlane retry o/r#139", body)
+        actions = [a for a in self.read_gh_actions() if a[0] == "issue"]
+        self.assertEqual(actions[0], ["issue", "edit", "139", "--repo", "o/r", "--remove-label", "building", "--add-label", "stuck"])
+        body = actions[1][-1]
+        self.assertIn("delete the PR's branch, then run `factory fixlane retry o/r#139`", body)
+        self.assertEqual(len(actions), 2)
         self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_closed_fix_pr_leaves_a_closed_or_already_stuck_issue_alone(self):
+        for env in ({"FAKE_GH_ISSUE_STATE": "CLOSED"}, {"FAKE_GH_ISSUE_LABELS": "factory,stuck"}):
+            task_id = self._seed_pushed_task()
+            with mock.patch.dict(os.environ, {"FAKE_GH_PR_STATE": "CLOSED", **env}):
+                self.assertEqual(fixlane.collect(now=NOW)[0]["collected"][0]["outcome"], "closed")
+            self.assertEqual(self.read_gh_actions(), [], env)
+            self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "closed")
+
+    def test_a_failing_pr_check_still_sends_the_review_request(self):
+        task_id = self._seed_pushed_task()
+        fixlane._record(task_id, NOW, reviewPending=True)
+        with mock.patch.dict(os.environ, {"FAKE_GH_PR_VIEW_FAIL": "1"}), mock.patch("sys.stderr", io.StringIO()), \
+             mock.patch.object(fixlane, "_ask_review", return_value=False) as ask:
+            fixlane.collect(now=NOW)
+        ask.assert_called_once()
+        self.assertEqual(fixlane.load_state()["tasks"][task_id]["state"], "pushed")
 
     def test_collect_push_mismatch_refused(self):
         # Item 2: Gate result mismatch stops with refused and reason

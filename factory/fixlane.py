@@ -796,7 +796,7 @@ def _list_blocked(repo, prefix):
 
 def _close_option(key, pr_url):
     """(label, steps) of the owner's "close it" answer. A rebuild is promised only when a lane task opened this PR:
-    that task stays `pushed`, so its issue is never picked again until `retry` retires it."""
+    that task stays `pushed` (then `closed`), so its issue is never picked again until `retry` retires it."""
     task = next((t for t in load_state()["tasks"].values() if t.get("pr_url") == pr_url), None)
     if not task:
         return "Close it and delete its branch", "close the PR and delete its branch"
@@ -975,11 +975,12 @@ def _settle(task_id, task, repo, number, now):
     if pr_state == "MERGED":  # gh skips the comment on an issue already closed by hand
         sources.run("gh", "issue", "close", str(number), "--repo", repo, "--comment", f"Fixed by {url}")
     elif pr_state == "CLOSED":
-        issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state"))
-        if (issue.get("state") or "").upper() == "OPEN":
-            sources.run("gh", "issue", "edit", str(number), "--repo", repo, "--add-label", "stuck")
-            sources.run("gh", "issue", "comment", str(number), "--repo", repo, "--body",
-                        f"Fix PR {url} was closed without merging. To try again: factory fixlane retry {repo}#{number}")
+        issue = json.loads(sources.run("gh", "issue", "view", str(number), "--repo", repo, "--json", "state,labels"))
+        labels = {l.get("name") for l in issue.get("labels") or []}
+        if (issue.get("state") or "").upper() == "OPEN" and "stuck" not in labels:  # stuck: flagged already
+            return _stop(task_id, task, "closed", [
+                f"Fix PR {url} was closed without merging. If its change already landed, close this issue. "
+                f"To rebuild: delete the PR's branch, then run `factory fixlane retry {repo}#{number}`."], now)
     else:
         return None
     outcome = pr_state.lower()
@@ -1012,7 +1013,11 @@ def _collect_locked(now=None):
         number = task.get("number")
         try:
             if task.get("state") == "pushed" and task.get("pr_url"):
-                settled = _settle(task_id, task, github_repo, number, now)
+                try:
+                    settled = _settle(task_id, task, github_repo, number, now)
+                except Exception as e:  # GitHub down: the review request below still goes out
+                    settled = None
+                    sys.stderr.write(f"fixlane: {github_repo}#{number}: pr state check failed: {e}\n")
                 if settled:
                     collected.append(settled)
                     continue
