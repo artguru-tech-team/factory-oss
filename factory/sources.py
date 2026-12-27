@@ -59,7 +59,7 @@ def validate_repo_name(repo):
     """Validate an owner/name repo string using GitHub's allowed characters; returns stripped string or raises FactoryError."""
     if not isinstance(repo, str):
         raise FactoryError("repo must be text in the form owner/name")
-    clean = repo.strip()
+    clean = re.sub(r"^https?://github\.com/", "", repo.strip()).removesuffix(".git")  # a pasted URL works too
     parts = clean.split("/")
     if len(parts) != 2:
         raise FactoryError("Malformed repo name: use the form owner/name (e.g. acme/app).")
@@ -117,6 +117,8 @@ def run_gh_with_token(token, *args):
         low = raw.lower()
         if "401" in low or "bad credentials" in low or "unauthorized" in low or "requires authentication" in low:
             raise TokenRejected("GitHub rejected this token (expired, revoked or mistyped).")
+        if "rate limit" in low:
+            raise FactoryError("GitHub's rate limit was reached: try again in a few minutes.")
         if "404" in low or "not found" in low or "403" in low or "resource not accessible" in low or "forbidden" in low:
             raise FactoryError("token cannot see it")
         raise FactoryError(f"gh {' '.join(args[:2])} failed: {msg}")
@@ -147,18 +149,20 @@ def check_token_and_repos(token, repos):
 
 
 def check_repo_with_token(token, repo):
-    """Check one repo via `gh api repos/<owner>/<name>` with `token`. Returns (visible, error_or_None)."""
-    clean = validate_repo_name(repo)
+    """Check one repo via `gh api repos/<owner>/<name>` with `token`. Returns (visible, error_or_None): visible is
+    False only when GitHub says the token cannot see it, and None when the repo could not be checked (a malformed
+    name, a timeout, a rate limit)."""
     try:
+        clean = validate_repo_name(repo)
         run_gh_with_token(token, "api", f"repos/{clean}")
         return True, None
     except TokenRejected:
         raise
     except FactoryError as e:
         msg = str(e)
-        if "token cannot see it" in msg.lower():
+        if msg == "token cannot see it":
             return False, "Token cannot see it"
-        return False, msg
+        return None, msg
 
 
 def run(*cmd):

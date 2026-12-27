@@ -1,4 +1,4 @@
-"""Server-side tests for the GitHub access card (multi-tenant phase 4, unit 5, part 2): cases c11-c20."""
+"""Server-side tests for the GitHub access card: cases c11-c20."""
 import io
 import json
 import os
@@ -267,6 +267,44 @@ print("{{}}")
             self.assertFalse(os.path.exists(store.path("board-cache.json")))
             self.assertEqual(serve.board_data()["cards"], [])
             self.assertFalse(build.collect()["githubAllowed"])
+
+        # The served page is a snapshot: Remove rebuilds it, so a reload by anyone shows no GitHub data.
+        r = urllib.request.Request(self.base + "/i/acme-studio/", headers=dict(tunnel(token("dan@example.com", aud="aud-1"))))
+        with urllib.request.build_opener(NoRedirect).open(r, timeout=30) as resp:
+            page = resp.read().decode("utf-8")
+        self.assertIn('"githubAllowed": false', page.replace('"githubAllowed":false', '"githubAllowed": false'))
+
+    def test_a_bad_product_repo_does_not_block_a_save(self):
+        with store.bind(self.acme, "acme-studio"):
+            store.write("products.json", {"acme-prod": {"name": "Acme", "repos": ["acme/app", "Acme_Inc/app"]}})
+        code, body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        self.assertEqual((code, body["connected"]), (200, True))
+        rows = {r["repo"]: r for r in body["repos"]}
+        self.assertTrue(rows["acme/app"]["visible"])
+        self.assertIsNone(rows["Acme_Inc/app"]["visible"])  # not checked, never "token cannot see it"
+        self.assertIn("Malformed", rows["Acme_Inc/app"]["error"])
+
+    def test_reading_the_status_never_calls_github(self):
+        with store.bind(self.acme, "acme-studio"):
+            store.write_text(os.path.join("secrets", sources.GITHUB_TOKEN), "tok-bad\n")  # set with `secret set`, now revoked
+            before = len(config.history("github"))
+        for email in ("val@example.com", "dan@example.com", "ann@example.com"):
+            code, body = self.req("/i/acme-studio/api/github-access", email=email)
+            self.assertEqual((code, body["connected"], body["login"]), (200, True, None))
+        self.assertEqual(self.calls(), [])
+        with store.bind(self.acme, "acme-studio"):
+            self.assertEqual(len(config.history("github")), before)
+
+    def test_only_a_401_is_reported_as_rejected(self):
+        code, body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-bad"})
+        self.assertEqual((code, body.get("rejected")), (400, True))
+        with mock.patch.object(sources, "run_gh_with_token", side_effect=sources.FactoryError("GitHub did not answer in time. Try again.")):
+            code, body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
+        self.assertEqual(code, 400)
+        self.assertNotIn("rejected", body)
+
+    def test_a_pasted_github_url_is_a_repo_name(self):
+        self.assertEqual(sources.validate_repo_name(" https://github.com/acme/app.git "), "acme/app")
 
     def test_c17_member_and_viewer_read_status_only_and_writes_403(self):
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})

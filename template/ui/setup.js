@@ -151,7 +151,7 @@ function ghCard(){
     body+=`<div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn" data-act="gh-replace">Replace token</button><button type="button" class="btn danger" data-act="gh-remove"${s.removing?" disabled":""}>${s.removing?"Removing…":"Remove"}</button></div>`;
   }else{
     if(s.saveErr){
-      body+=`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0 0 12px"><b style="color:var(--paper)">GitHub rejected ${s.replacing?"the new":"this"} token.</b> ${esc(s.saveErr)}</div>`;
+      body+=`<div class="banner stop" role="alert" data-testid="gh-rejected" style="margin:0 0 12px"><b style="color:var(--paper)">${s.rejected?`GitHub rejected ${s.replacing?"the new":"this"} token.`:`${s.replacing?"The new token was":"The token was"} not saved.`}</b> ${esc(s.saveErr)}</div>`;
     }
     if(s.removed&&!s.replacing){
       body+=`<div class="banner warn" role="status" data-testid="gh-removed" style="margin:0 0 12px"><b style="color:var(--paper)">Token removed.</b> It is deleted from this instance. GitHub pages now show no data until a new token is saved.</div>`;
@@ -306,9 +306,9 @@ document.addEventListener("submit",e=>{
       }
       render();
     },err=>{
-      s.saving=false;s.saveErr=err.message||"GitHub rejected this token.";
+      s.saving=false;s.saveErr=err.message||"The token was not saved.";s.rejected=!!err.body?.rejected;
       render();
-      ffToast(s.replacing?"GitHub rejected the new token. The old one is still in use.":"Token rejected by GitHub. Nothing was saved.",false,true);
+      ffToast(s.rejected?(s.replacing?"GitHub rejected the new token. The old one is still in use.":"Token rejected by GitHub. Nothing was saved."):(s.replacing?"The new token was not saved. The old one is still in use.":"Nothing was saved."),false,true);
     });
     return;
   }

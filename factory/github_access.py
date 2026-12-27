@@ -1,10 +1,12 @@
 """GitHub access management for added instances: per-instance token and repo checks."""
 import os
+import threading
 
 from . import config, secrets, sources, store
 from .store import FactoryError
 
 MAX_TOKEN_LEN = 500
+_actions = threading.Lock()  # ponytail: one lock for every instance; save, remove and check are rare and owner-only
 
 
 def _text(v):
@@ -61,14 +63,7 @@ def view(who):
     if not connected and why and "cannot be read" in why:
         unreadable = why
     meta = _clean_meta(config.get("github"))
-    error = None
-    repos = _all_repos(products)
-    if connected and (meta["login"] is None or any(sources.norm_repo(r) not in meta["repos"] for r in repos)):
-        try:
-            login, checked = sources.check_token_and_repos(token, repos)
-            meta = _clean_meta(_record("github-access (sync)", login, checked))
-        except FactoryError as e:
-            error = str(e)
+    # A read never calls GitHub: a token saved with `secret set` shows as not checked until the owner checks it.
     repo_map = meta["repos"]
     rows = []
     for pkey, prod in products.items():
@@ -87,7 +82,7 @@ def view(who):
         "login": meta["login"] if connected else None,
         "savedAt": meta["savedAt"] if connected else None,
         "unreadable": unreadable,
-        "error": error,
+        "error": None,
         "canEdit": bool(who.owner),
         "products": [{"key": k, "name": v.get("name") or k} for k, v in products.items()],
         "repos": rows,
@@ -111,10 +106,12 @@ def _save_token(who, patch):
     except sources.TokenRejected:
         if was_replacing:
             return 400, {
-                "error": "GitHub answered 401 Bad credentials: the token is rejected (expired, revoked or mistyped), so the new token was not saved. The existing token stays in use."
+                "error": "GitHub answered 401 Bad credentials: the token is rejected (expired, revoked or mistyped), so the new token was not saved. The existing token stays in use.",
+                "rejected": True,
             }
         return 400, {
-            "error": "GitHub answered 401 Bad credentials: the token is rejected (expired, revoked or mistyped). Create a new token and paste it here."
+            "error": "GitHub answered 401 Bad credentials: the token is rejected (expired, revoked or mistyped). Create a new token and paste it here.",
+            "rejected": True,
         }
     except FactoryError as e:
         msg = str(e)
@@ -135,6 +132,8 @@ def _remove_token(who):
             os.remove(store.path(cache_rel))
         except FileNotFoundError:
             pass
+    from . import build  # the served page is a snapshot: rebuild it so a reload shows no GitHub data (c16)
+    build.build()
     return view(who)
 
 
@@ -245,15 +244,11 @@ def save(who, patch):
         return 403, {"error": "Instance #1 uses the machine's GitHub login.", "refused": "instance"}
     if not isinstance(patch, dict):
         return 400, {"error": "expected a JSON object"}
-    action = patch.get("action")
-    if action == "save":
-        return _save_token(who, patch)
-    if action == "remove":
-        return _remove_token(who)
-    if action == "check":
-        return _check_saved(who)
-    if action == "add-repo":
-        return _add_repo(who, patch)
-    if action == "remove-repo":
-        return _remove_repo(who, patch)
-    return 400, {"error": "action must be save, remove, check, add-repo or remove-repo"}
+    actions = {"save": lambda: _save_token(who, patch), "remove": lambda: _remove_token(who),
+               "check": lambda: _check_saved(who), "add-repo": lambda: _add_repo(who, patch),
+               "remove-repo": lambda: _remove_repo(who, patch)}
+    run = actions.get(patch.get("action"))
+    if run is None:
+        return 400, {"error": "action must be save, remove, check, add-repo or remove-repo"}
+    with _actions:  # a remove during a save's GitHub check must not be undone by that save
+        return run()
