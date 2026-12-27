@@ -25,7 +25,7 @@ DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", 
 # Senders whose items are not rewritten by themselves (the Rewrite button still works): approvals of exact text the
 # owner must read (a customer email, a "Do it" request, a level approval), and the PM memo, whose snoozed line the
 # page draws live.
-VERBATIM = ("comms", "ask", "levels", "pm", "retro")
+VERBATIM = ("comms", "ask", "levels", "pm", "retro", "growth-ask", "release")
 # Answered by line number ("accept 1,3; reject 2"): a rewrite would renumber the lines, so never rewritten, even by hand.
 BY_POSITION = ("retro",)  # template/factory.html RW_NEVER
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
@@ -34,7 +34,10 @@ BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
 _MONEY = r"(?:USDT|USD|EUR|GBP|TND|DT|€|\$|£|euros?|dollars?|dinars?)(?![A-Za-z])"
 _NUM = r"\d+(?:[.,]\d+)*"
+# The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording, and
+# which amount goes with which label (two swapped amounts pass). The prompt still asks the model to keep them.
 KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
+    r"\b\d{4}-\d{2}-\d{2}\b",  # dates: 2026-12-28
     rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}", rf"\b{_NUM}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
     r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 2,801.53, 0.7995
     r"#\d+",  # PRs and issues
@@ -162,8 +165,14 @@ def check(item, rw):
     if missing:
         raise GuardError(f"The rewrite dropped {', '.join(json.dumps(m) for m in missing)}. The original text is kept.")
     allowed = {*kept, *values("\n".join(str(t) for _, t in item.get("options") or []))}  # it may name an option
-    bare = {v for v in kept if BARE.fullmatch(v)}  # "1,309 TND" may stand for a bare 1,309
-    added = [v for v in found if v not in allowed and not (BARE.search(v) and BARE.search(v).group() in bare)]
+    allowed |= {"#" + n for n in re.findall(r"/(?:pull|issues)/(\d+)\b", " ".join(kept))}  # a PR link may be "#12"
+    bare, text = {v for v in kept if BARE.fullmatch(v)}, original_text(item)
+
+    def stands_for_bare(v):  # "1,309 TND" may stand for a bare 1,309, but only with a currency the item itself names
+        n = BARE.search(v)
+        cur = v.replace(n.group(), "").strip() if n else ""
+        return bool(n) and n.group() in bare and (not cur or cur in text)
+    added = [v for v in found if v not in allowed and not stands_for_bare(v)]
     if added:
         raise GuardError(f"The rewrite changed or added {', '.join(json.dumps(a) for a in added)}. "
                          "The original text is kept.")
@@ -209,8 +218,8 @@ def _set(item_id, rw, original):
     with store.lock():
         box = store.inbox()
         it = _find(box, item_id)
-        if not it or original_text(it) != original:
-            return None
+        if not it or original_text(it) != original or (it.get("rewrite") or {}).get("state") != "pending":
+            return None  # closed, edited, or undone meanwhile
         it["rewrite"] = rw
         store.write("inbox.json", box)
         return it
@@ -231,9 +240,14 @@ def run(item_id):
     """Rewrite one open item now and store the result, done or failed. Returns its rewrite."""
     if store.added_instance():
         raise FactoryError("this instance has no model login of its own, so it rewrites nothing")
-    item = _open(store.inbox(), item_id)
-    if item.get("from") in BY_POSITION:
-        raise FactoryError("this item is answered by its line numbers, so it stays as written")
+    with store.lock():
+        box = store.inbox()
+        item = _open(box, item_id)
+        if item.get("from") in BY_POSITION:
+            raise FactoryError("this item is answered by its line numbers, so it stays as written")
+        if (item.get("rewrite") or {}).get("state") != "pending":  # an undo while it runs drops the result
+            item["rewrite"] = pending()
+            store.write("inbox.json", box)
     original = original_text(item)
     try:
         rw = {"state": "done", "at": store.now_iso(), **check(item, call_model(item))}
