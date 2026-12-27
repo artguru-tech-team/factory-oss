@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import threading
+import time
 from contextlib import closing, nullcontext
 from datetime import date, datetime, timedelta, timezone
 
@@ -101,13 +102,16 @@ def _redact(text, token):
     return text.replace(token, "[redacted]") if token and text else text
 
 
-def run_gh_with_token(token, *args):
+CHECK_SECONDS = 60  # a whole token check (user plus every repo) holds the instance's lock at most this long
+
+
+def run_gh_with_token(token, *args, timeout=20):
     """Run `gh *args` on an added instance with a candidate or saved token, never the machine's login."""
     env = _added_gh_env(token)
     cmd = ("gh", *args)
     try:
         with _gh_slots:
-            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=120, env=env).stdout
+            return subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=timeout, env=env).stdout
     except FileNotFoundError:
         raise FactoryError("gh is not installed on this machine")
     except subprocess.CalledProcessError as e:
@@ -115,7 +119,7 @@ def run_gh_with_token(token, *args):
         lines = raw.splitlines()
         msg = lines[-1] if lines else f"exit {e.returncode}"
         low = raw.lower()
-        if "401" in low or "bad credentials" in low or "unauthorized" in low or "requires authentication" in low:
+        if re.search(r"\bhttp 401\b", low) or "bad credentials" in low or "requires authentication" in low:
             raise TokenRejected("GitHub rejected this token (expired, revoked or mistyped).")
         if "rate limit" in low:
             raise FactoryError("GitHub's rate limit was reached: try again in a few minutes.")
@@ -138,23 +142,28 @@ def check_token_and_repos(token, repos):
     if not isinstance(login, str) or not login.strip():
         raise FactoryError("GitHub did not return a login for this token.")
     login = login.strip()
+    deadline = time.monotonic() + CHECK_SECONDS
     seen = {}
     for repo in repos:
         key = norm_repo(repo)
         if not key or key in seen:
             continue
-        visible, err = check_repo_with_token(token, repo)
+        left = deadline - time.monotonic()
+        if left < 1:
+            seen[key] = {"visible": None, "error": "GitHub was slow: use Check again"}
+            continue
+        visible, err = check_repo_with_token(token, repo, timeout=min(20, left))
         seen[key] = {"visible": visible, "error": err}
     return login, seen
 
 
-def check_repo_with_token(token, repo):
+def check_repo_with_token(token, repo, timeout=20):
     """Check one repo via `gh api repos/<owner>/<name>` with `token`. Returns (visible, error_or_None): visible is
     False only when GitHub says the token cannot see it, and None when the repo could not be checked (a malformed
     name, a timeout, a rate limit)."""
     try:
         clean = validate_repo_name(repo)
-        run_gh_with_token(token, "api", f"repos/{clean}")
+        run_gh_with_token(token, "api", f"repos/{clean}", timeout=timeout)
         return True, None
     except TokenRejected:
         raise

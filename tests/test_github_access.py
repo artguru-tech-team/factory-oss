@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -302,6 +303,26 @@ print("{{}}")
             code, body = self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
         self.assertEqual(code, 400)
         self.assertNotIn("rejected", body)
+
+    def test_a_401_is_read_from_the_http_status_not_any_substring(self):
+        def gh_fails(stderr):
+            err = subprocess.CalledProcessError(1, ["gh"], stderr=stderr)
+            with store.bind(self.acme, "acme-studio"), mock.patch.object(sources.subprocess, "run", side_effect=err):
+                sources.run_gh_with_token("tok", "api", "repos/acme/app401")
+        with self.assertRaises(sources.TokenRejected):
+            gh_fails("gh: Bad credentials (HTTP 401)")
+        with self.assertRaises(sources.FactoryError) as e:
+            gh_fails("gh: Not Found (HTTP 404) for repos/acme/app401, unauthorized-tools")
+        self.assertNotIsInstance(e.exception, sources.TokenRejected)
+        self.assertEqual(str(e.exception), "token cannot see it")
+
+    def test_a_slow_check_stops_at_its_deadline_and_leaves_repos_unchecked(self):
+        with mock.patch.object(sources, "CHECK_SECONDS", 0), \
+                mock.patch.object(sources, "run_gh_with_token", return_value='{"login": "acme-bot"}') as gh:
+            login, seen = sources.check_token_and_repos("tok", ["acme/app", "acme/web"])
+        self.assertEqual(gh.call_count, 1)  # the user check only
+        self.assertEqual((login, {r["visible"] for r in seen.values()}), ("acme-bot", {None}))
+        self.assertIn("Check again", seen["acme/app"]["error"])
 
     def test_a_failing_rebuild_still_answers_that_the_token_is_removed(self):
         self.req("/i/acme-studio/api/github-access", {"action": "save", "token": "tok-all"})
