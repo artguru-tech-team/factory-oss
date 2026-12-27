@@ -11,7 +11,9 @@ factory instances init --name "Demo instance"
 ```
 
 The machine's home becomes instance #1, with the id `main`. The command writes `instances.json` and nothing
-else: no file moves and no data changes. Until you run it, the factory runs as one instance, as it always did.
+else: no file moves and no data changes. It needs a team with an owner in the config first, and it refuses
+otherwise. Restart `factory serve` afterwards: the running server isolates requests by instance only after a
+restart. Until you run `init`, the factory runs as one instance, as it always did.
 A test (`tests/test_instances_migration_drill.py`) builds a home with data, runs `init` and an `add`, and checks
 that instance #1 reads the same data as before.
 
@@ -28,14 +30,19 @@ An owner of instance #1 can also create one from the page (Settings > People & i
 offers that form.
 
 The new instance lives in `<home>/instances/<id>`. Its home starts with its owner as the only person, its first
-product, and the built-in default policies. Unless you pass `--no-sample` (or uncheck seeding on the page), it
-also gets sample Today items, projects and one agent, and Today shows a Starter content banner. The owner
+product, and the built-in default policies. Unless you pass `--no-sample` (or uncheck "Add sample items,
+projects and an agent" on the page), it also gets sample Today items, projects and one agent, and Today shows
+a Starter content banner. The owner
 removes them with the banner's button or `factory --instance acme-studio sample remove`, or keeps them with
-`sample keep`. A sample project that already holds real work is kept, and the command says so.
+`sample keep`. A sample project that already holds real work (an open item, a plan, a PR, an update) is kept
+open with its agent. The banner's message names the kept projects; the CLI prints only `ok: sample content
+removed`.
 
-`factory instances list` and `factory instances show <id>` print the registry. Any command runs on an added
-instance with `factory --instance <id> ...` or `FACTORY_INSTANCE=<id>`. Commands that read the machine (`serve`,
-`build`, `quota`, `cron sync` and others) refuse `--instance`.
+`factory instances list` and `factory instances show <id>` print the registry. These commands run on an added
+instance with `factory --instance <id> ...` or `FACTORY_INSTANCE=<id>`: `answers`, `board`, `config`, `events`,
+`levels`, `loop`, `plan`, `product`, `project`, `proto`, `resolve`, `sample`, `secret`, `snooze`, `update`,
+`upload` and `whoami` (`INSTANCE_COMMANDS` in `factory/cli.py`). Every other command uses the machine and
+refuses `--instance`; the error lists the ones that take it.
 
 ## People and roles
 
@@ -53,5 +60,6 @@ with its own token, which the operator saves with
 factory --instance acme-studio secret set github-token   # the token on stdin
 ```
 
-Without a token, its jobs make no GitHub call and its page says what is missing. `factory doctor` names the
-command too. Every other command that `sources.run` would start (git included) is refused on an added instance.
+Without a token, its jobs make no GitHub call, and its page shows no pull request or board data. `factory
+doctor` checks only the machine's login, so it does not report a missing instance token. Every other command
+that `sources.run` would start (git included) is refused on an added instance.
