@@ -158,10 +158,11 @@ try {
   const todayRetry = async (user, prefix, label, own, other) => {
     const s = await login(user);
     const path = `${prefix}/api/inbox/open`;
-    let calls = 0;
+    // Every GET fails until the test arms the route right before Retry.
+    let armed = false;
     await s.page.route(u => u.pathname === path, async route => {
       if (route.request().method() !== "GET") return route.continue();
-      if (calls++ === 0) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "inbox down" }) });
+      if (!armed) return route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "inbox down" }) });
       const res = await route.fetch();
       const body = await res.json();
       return route.fulfill({ response: res, json: { ...body, open: [] } });
@@ -177,15 +178,31 @@ try {
     check(`Today (${label}): its item shows, the other instance's does not`, before.includes(own) && !before.includes(other), before.slice(0, 200));
     check(`Today (${label}): expected single 500 recorded`, s.bad.length === 1 && s.bad[0] === `500 GET ${path}`, s.bad.join(" | "));
     check(`Today (${label}): no page errors on forced 500`, s.pageErrors.length === 0, s.pageErrors.join(" | "));
+    // The window's first focus (a click) polls the inbox too: take it now, while the route still fails.
+    await s.page.locator(".focus-err").click({ position: { x: 4, y: 4 } });
+    await s.page.waitForTimeout(500);
+    check(`Today (${label}): still in error after the focus poll`, (await s.page.locator(".focus-err").count()) === 1);
     s.expect();
 
-    await s.page.evaluate(() => { window.__marker = 1; });
+    // The page also polls on a 30 s timer, so a matching response alone does not prove Retry sent it: count the
+    // inbox GETs started while the Retry click is being handled.
+    await s.page.evaluate(() => {
+      window.__marker = 1;
+      window.__retryGets = 0;
+      let inRetry = false;
+      document.addEventListener("click", e => { if (e.target.closest("[data-focus-retry]")) { inRetry = true; setTimeout(() => { inRetry = false; }, 0); } }, true);
+      const f = window.fetch;
+      window.fetch = (u, o) => { if (inRetry && String(u).includes("api/inbox/open")) window.__retryGets++; return f(u, o); };
+    });
+    armed = true;
     const loadsBefore = s.loads;
     const answered = s.page.waitForResponse(r => new URL(r.url()).pathname === path && r.request().method() === "GET");
     await s.page.locator("[data-focus-retry]").click();
     const res = await answered;
     check(`Today (${label}): the Retry request succeeds`, res.ok(), `status ${res.status()}`);
-    await s.page.waitForFunction(own => !document.querySelector("#main").innerText.includes(own), own);
+    await s.page.waitForFunction(own => !document.querySelector("#main").innerText.includes(own), own, { timeout: 10000 });
+    const retryGets = await s.page.evaluate(() => window.__retryGets);
+    check(`Today (${label}): Retry itself sent the request`, retryGets === 1, `${retryGets} inbox GETs from the Retry click`);
 
     const marker = await s.page.evaluate(() => window.__marker);
     check(`Today (${label}): the list follows the Retry's answer`, !(await s.page.innerText("#main")).includes(own));
