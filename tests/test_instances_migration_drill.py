@@ -139,7 +139,7 @@ class MigrationDrillTest(test_instances.Base):
 
         # No file of the old home was rewritten (only instances.json, instances/, .lock, and the CLI audit log append).
         after_add_tree = test_instances.tree(self.root)
-        ignored = {"instances.json", ".lock", "events.jsonl", "events.1.jsonl", "events.lock"}
+        ignored = {"instances.json", ".lock", "events.jsonl", "events.lock"}
         kept_before = {k: v for k, v in before_tree.items() if k not in ignored}
         kept_after = {k: v for k, v in after_add_tree.items()
                       if k not in ignored and not k.startswith("instances" + os.sep)}
@@ -184,14 +184,11 @@ class MigrationDrillTest(test_instances.Base):
         self.assertEqual(code, 200)
         acme_inbox = json.loads(acme_inbox_body)
         self.assertEqual(acme_inbox["closed"], {})
-        self.assertEqual(
-            [x["id"] for x in before_inbox["items"] if x["id"] == open_id],
-            [open_id],
-        )
-        self.assertEqual(
-            [x["id"] for x in before_inbox["resolved"] if x["id"] == resolved_id],
-            [resolved_id],
-        )
+        self.assertNotIn(open_id, acme_inbox["open"])
+        with store.bind(self.root, "main"):
+            box = store.inbox()
+            self.assertIn(open_id, [x["id"] for x in box["items"]])
+            self.assertIn(resolved_id, [x["id"] for x in box["resolved"]])
 
     def test_access_owner_reads_migrated_instance_1_and_is_isolated_from_new_instance(self):
         self._build_single_instance_home()
