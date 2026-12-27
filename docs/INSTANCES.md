@@ -35,11 +35,11 @@ projects and an agent" on the page), it also gets sample Today items, projects a
 a Starter content banner. The owner
 removes them with the banner's button or `factory --instance acme-studio sample remove`, or keeps them with
 `sample keep`. A sample project that already holds real work (an open item, a plan, a PR, an update) is kept
-open with its agent. The banner's message names the kept projects; the CLI prints only `ok: sample content
-removed`.
+open with its agent. The banner's message says that a used sample project stays open, without naming it; the
+CLI prints only `ok: sample content removed`.
 
-`factory instances list` and `factory instances show <id>` print the registry. These commands run on an added
-instance with `factory --instance <id> ...` or `FACTORY_INSTANCE=<id>`: `answers`, `board`, `config`, `events`,
+`factory instances list` and `factory instances show <id>` print the registry. The commands that run on an
+added instance, with `factory --instance <id> ...` or `FACTORY_INSTANCE=<id>`, are `answers`, `board`, `config`, `events`,
 `levels`, `loop`, `plan`, `product`, `project`, `proto`, `resolve`, `sample`, `secret`, `snooze`, `update`,
 `upload` and `whoami` (`INSTANCE_COMMANDS` in `factory/cli.py`). Every other command uses the machine and
 refuses `--instance`; the error lists the ones that take it.
