@@ -1048,7 +1048,6 @@ def public_view(data):
 
 def lever(it, handles=None):
     """An open inbox item as the page lists it. handles: {thread id: agent handle}."""
-    stored = it
     if it.get("ask_to"):  # a held "Do it"
         it = ask.today_row(it)
     lv = {k: it.get(k) for k in ("id", "project", "kind", "title", "short", "from", "at", "context", "options", "reco", "why", "thread")}
@@ -1062,8 +1061,7 @@ def lever(it, handles=None):
         lv["noSend"] = why  # the page shows a lock instead of Send to...
     lv.update(delegate.view(it))  # delegation, returned, history, notes: only when the item was sent on
     lv["snooze"] = it.get("snooze")
-    # the page shows this text in place of the agent's; not when today_row changed the row (its agent closed)
-    lv["rewrite"] = rewrite.view(it.get("rewrite")) if it is stored else None
+    lv["rewrite"] = rewrite.view(it.get("rewrite"))  # the page shows this text in place of the agent's
     return lv
 
 

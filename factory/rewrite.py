@@ -26,22 +26,26 @@ DEFAULT_ARGS = ("-p", "--model", "haiku", "--tools", "", "--strict-mcp-config", 
 # owner must read (a customer email, a "Do it" request, a level approval), and the PM memo, whose snoozed line the
 # page draws live.
 VERBATIM = ("comms", "ask", "levels", "pm", "retro", "growth-ask", "release", "cases", "merges")
-# Answered by line number ("accept 1,3; reject 2"): a rewrite would renumber the lines, so never rewritten, even by hand.
-BY_POSITION = ("retro",)  # template/factory.html RW_NEVER
+# Never rewritten, not even by the Rewrite button (template/factory.html RW_NEVER): the retro is answered by line
+# number ("accept 1,3"), which a rewrite would renumber; a held "Do it" names the agent Approve reaches, and the page
+# redraws that line live once the agent closes (ask.today_row), which a stored rewrite would hide.
+NEVER = {"retro": "is answered by its line numbers", "ask": "names the agent Approve reaches, which can change"}
 ENV_OFF = "FACTORY_INBOX_REWRITE"  # "off": no automatic rewrite (the test suite sets it)
 BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "factory")
 
 URL = re.compile(r"https?://[^\s<>\"'`)\]]+")
 _MONEY = r"(?:USDT|USD|EUR|GBP|TND|DT|€|\$|£|euros?|dollars?|dinars?)(?![A-Za-z])"
-_NUM = r"\d+(?:[.,]\d+)*"
-_SFX = r"(?:\s?(?:thousand|million|billion)|[kKmMbB]|bn)?(?![A-Za-z])"  # EUR 12k or EUR 12 million is never EUR 12
+_NUM = r"(?:\d{1,3}(?:[ \u00a0]\d{3})+|\d+)(?:[.,]\d+)*(?!\d)"  # 12, 1,250.00, 1 200 (never cut short: 12mn is not 1)
+_SFX = r"(?:\s?(?:(?i:thousand|million|billion)|[kKmMbB]|bn|mn))?(?![A-Za-z])"  # EUR 12k or 12 Million is never EUR 12
+_TZ = r"(?:\s?(?:UTC|GMT|Z|CET|CEST|EET|EEST|WET|WEST|BST|IST|EST|EDT|CST|CDT|PST|PDT)(?:[+-]\d{1,2})?\b)?"
 # The guard checks these values only. Not checked: plain counts and durations ("3 days"), names and wording (meaning: d3560), and
 # which amount goes with which label (two swapped amounts pass). The prompt still asks the model to keep them.
 KEPT = re.compile("|".join((  # each match is a whole value: "EUR 120" is never "EUR 12"
     r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?(?![\w:])",  # dates: 2026-12-28, 2026-12-28T10:00:00Z
-    r"\b\d{1,2}:\d{2}(?::\d{2})?\b",  # times of day: 14:00 (in "2026-12-28 14:00 UTC")
-    rf"(?<![A-Za-z]){_MONEY}\s?{_NUM}{_SFX}", rf"\b{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, 1,250.00 EUR, 20%
-    r"\b\d{1,3}(?:,\d{3})+(?:\.\d+)?\b", r"\b\d+\.\d+\b",  # bare amounts: 4,215.60, 0.625
+    rf"\b\d{{1,2}}(?::\d{{2}}(?::\d{{2}})?\s?(?i:[ap]\.?m\.?)?|h\d{{2}}|\s?(?i:[ap]\.?m\.?))(?![\w:]){_TZ}",  # times: 14:00 UTC, 2pm, 14h00
+    r"\bv?\d+(?:\.\d+){2,}\b",  # versions: 1.2.3
+    rf"(?<![A-Za-z]){_MONEY}\s?-?{_NUM}{_SFX}", rf"(?<![\w.,-])-?{_NUM}{_SFX}\s?(?:{_MONEY}|%)",  # amounts: EUR 12.40, -50 EUR, 20%
+    rf"\b\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?(?!\d){_SFX}", rf"\b\d+\.\d+(?!\d){_SFX}",  # bare amounts: 4,215.60, 0.625
     r"#\d+",  # PRs and issues
     r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b",  # commits
     r"\b[ad]\d{2,}\b",  # inbox items
@@ -242,8 +246,8 @@ def run(item_id):
     with store.lock():
         box = store.inbox()
         item = _open(box, item_id)
-        if item.get("from") in BY_POSITION:
-            raise FactoryError("this item is answered by its line numbers, so it stays as written")
+        if item.get("from") in NEVER:
+            raise FactoryError(f"this item {NEVER[item['from']]}, so it stays as written")
         if (item.get("rewrite") or {}).get("state") != "pending":  # an undo while it runs drops the result
             item["rewrite"] = pending()
             store.write("inbox.json", box)

@@ -11,7 +11,7 @@ import unittest
 from datetime import timedelta
 from unittest import mock
 
-from factory import ask, build, cli, config, notify, rewrite, serve, store, team
+from factory import build, cli, config, notify, rewrite, serve, store, team
 from tests import datasource_env
 
 REAL_START = rewrite.start
@@ -67,6 +67,7 @@ class RewriteTest(unittest.TestCase):
         self.assertLessEqual(len(rw["lines"]), 3)
         self.assertTrue(0 < len(rw["steps"]) <= 5)
         self.assertRegex(rw["short"], rewrite.TIME)
+        self.assertIn("verb first", rewrite.PROMPT)  # a regex cannot judge it; the prompt asks and the owner checks (c9)
         for bad in ({**rw, "title": "x" * 80}, {**rw, "lines": ["a", "b", "c", "d"]}, {**rw, "steps": ["s"] * 6},
                     {"title": "Refund?", "short": "Next: answer", "lines": [" ".join(rewrite.kept_values(item))], "steps": ["Open it."]},
                     {**rw, "steps": []},  # an action item needs steps
@@ -156,12 +157,20 @@ class RewriteTest(unittest.TestCase):
                               ("Release on 2026-12-28 14:00 UTC?", "Release on 2026-12-28 16:00 UTC?"),
                               ("Approve EUR 12 million budget?", "Approve EUR 12 thousand budget?"),
                               ("Refund 1,975 (paid in TND; our fee is USD 10)?", "Refund USD 1,975 (fee USD 10)?"),
-                              ("Refund 1,975 after echo $HOME?", "Refund $1,975 after echo $HOME?")):
+                              ("Refund 1,975 after echo $HOME?", "Refund $1,975 after echo $HOME?"),
+                              ("Budget EUR 12 Million", "Budget EUR 12 Thousand"), ("Budget 12 Million EUR", "Budget 12 Thousand EUR"),
+                              ("Ship 1,975 units", "Ship 1,975 million units"), ("Budget EUR 12mn", "Budget EUR 17mn"),
+                              ("Budget EUR 12 m", "Budget EUR 12 k"), ("Upgrade to 1.2.3", "Upgrade to 1.2.4"),
+                              ("Pay 1 200 DT", "Pay 9 200 DT"), ("Delta -50 EUR", "Delta 50 EUR"), ("Meet at 2pm", "Meet at 3pm"),
+                              ("Meet at 14h00", "Meet at 15h00"), ("Deploy 2026-12-28 14:00 UTC", "Deploy 2026-12-28 14:00 CET")):
             self.assertIsNotNone(refused(before, after), (before, after))
         self.assertIn('added "EUR 3"', refused("Refund EUR 12.40?", "Refund EUR 12.40 plus EUR 3?"))
         self.assertIsNone(refused("Debit 2,450 or more? Balances are in TND", "Debit 2,450 TND or more?"))  # kept
         self.assertIsNone(refused("https://github.com/o/r/pull/12 is blocked", "PR #12 is blocked: https://github.com/o/r/pull/12"))
         self.assertIsNone(refused("Debit the balance?", "Debit 3,118.40?", [["b", "Debit 3,118.40 of balance"]]))
+        self.assertIsNone(refused("Pay EUR 12 and USD 10 by 14:00 UTC, see https://example.com/at/10:30",
+                                  "By 14:00 UTC: pay EUR 12 and USD 10 (https://example.com/at/10:30)"))  # reordered, kept
+        self.assertIsNone(refused("Score 3:1, ship 3 items of 200 each", "Ship 3 items of 200 each (score 3:1)"))
         self.assertEqual(rewrite.check({"title": "x", "short": "", "context": ""},
                                        {"title": "Do it", "short": "about 2 min", "steps": ["1. Open it.", "2) Save."]})["steps"],
                          ["Open it.", "Save."])
@@ -200,14 +209,13 @@ class RewriteTest(unittest.TestCase):
 
     def test_page_constants_match_the_server(self):
         html = open(build.TEMPLATE, encoding="utf-8").read()
-        self.assertIn(f"RW_MAX={rewrite.PENDING_MAX}e3,RW_NEVER={json.dumps(list(rewrite.BY_POSITION))};", html)
+        self.assertIn(f"RW_MAX={rewrite.PENDING_MAX}e3,RW_NEVER={json.dumps(list(rewrite.NEVER), separators=(",", ":"))};", html)
 
-    def test_a_held_do_it_whose_agent_closed_shows_its_live_row_not_the_rewrite(self):
-        item = {**self.item(self.ask("Refund EUR 12.40?")), "ask_to": ["t-fixer", "fixer"]}
-        with mock.patch.object(ask, "today_row", side_effect=lambda it: {**it, "short": "Do it by the PM"}):
-            self.assertIsNone(build.lever(item)["rewrite"])
-        with mock.patch.object(ask, "today_row", side_effect=lambda it: it):
-            self.assertEqual(build.lever(item)["rewrite"]["state"], "done")
+    def test_a_held_do_it_is_never_rewritten(self):  # its row names who Approve reaches, redrawn live by ask.today_row
+        item = store.add_ask_item("ops", "action", "Do it: ship the fix", "", "", [["a", "Approve"], ["b", "Reject"]],
+                                  "a", "", "ask", None)
+        self.assertEqual(serve.save_rewrite({"id": item["id"]})[0], 400)
+        self.assertNotIn("rewrite", self.item(item["id"]))
 
     def test_undo_drops_the_rewrite_and_a_closed_item_is_never_written(self):
         item_id = self.ask("Refund EUR 12.40?")
